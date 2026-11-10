@@ -12,9 +12,12 @@ import (
 // pipelineRunningStatuses 运行中的活跃态（汇总口径 + 可暂停态）。
 var pipelineRunningStatuses = []string{"dispatching", "coding", "testing", "reporting"}
 
-// pipelineRunning 是否运行中（dispatching/coding/testing/reporting）。
-func pipelineRunning(status string) bool {
-	for _, st := range pipelineRunningStatuses {
+// pipelineTerminalStatuses 终态集合（进入即写 finished_at；Cancel 的守卫排除集）。
+var pipelineTerminalStatuses = []string{"success", "failed", "cancelled", "rejected"}
+
+// pipelineTerminal 是否终态（进入即写 finished_at）。
+func pipelineTerminal(status string) bool {
+	for _, st := range pipelineTerminalStatuses {
 		if st == status {
 			return true
 		}
@@ -22,13 +25,15 @@ func pipelineRunning(status string) bool {
 	return false
 }
 
-// pipelineTerminal 是否终态（进入即写 finished_at）。
-func pipelineTerminal(status string) bool {
-	switch status {
-	case "success", "failed", "cancelled", "rejected":
-		return true
+// pipelineGuardErr 条件更新守卫失败（RowsAffected==0，即不存在或状态不符）时，
+// 读取当前状态构造明确错误；并发下的最终裁决以 UPDATE 的 WHERE 为准，
+// 此处读库仅用于报错文案，不参与守卫。
+func (s *Store) pipelineGuardErr(id int64, expect string) error {
+	p, err := s.GetPipeline(id)
+	if err != nil {
+		return err // 不存在（ErrNotFound）
 	}
-	return false
+	return fmt.Errorf("流水线 %d 状态为 %s，%s", id, p.Status, expect)
 }
 
 // CreatePipeline 建流水线并连同 task 行一起写入（P0 一管道一任务），事务。
@@ -66,10 +71,12 @@ func (s *Store) GetPipeline(id int64) (*model.AgentPipeline, error) {
 	return &p, nil
 }
 
-// ListPipelines 按 id 倒序取流水线；limit<=0 默认 100，上限 500。
+// ListPipelines 按 id 倒序取流水线；limit<=0 默认 100，>500 收敛到 500。
 func (s *Store) ListPipelines(limit int) ([]model.AgentPipeline, error) {
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 {
 		limit = 100
+	} else if limit > 500 {
+		limit = 500
 	}
 	out := []model.AgentPipeline{}
 	return out, s.db.Order("id DESC").Limit(limit).Find(&out).Error
@@ -168,60 +175,69 @@ func (s *Store) SavePipelineResult(id int64, testReport, diffStat string, pushed
 
 // ReviewPipeline 人工审核：仅 waiting_review 可审（waiting_review 由 runner 先行设置）；
 // approve→success，驳回→rejected；写 review_comment/review_by/finished_at。
+// 前置校验并入 UPDATE 的 WHERE（条件更新原子化，防并发改状态穿过校验）。
 func (s *Store) ReviewPipeline(id int64, approve bool, comment, by string) error {
-	p, err := s.GetPipeline(id)
-	if err != nil {
-		return err
-	}
-	if p.Status != "waiting_review" {
-		return fmt.Errorf("流水线 %d 状态为 %s，仅 waiting_review 可审核", id, p.Status)
-	}
 	status := "rejected"
 	if approve {
 		status = "success"
 	}
-	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).Updates(map[string]any{
-		"status": status, "review_comment": comment, "review_by": by, "finished_at": Now(),
-	}).Error
+	res := s.db.Model(&model.AgentPipeline{}).
+		Where("id = ? AND status = ?", id, "waiting_review").
+		Updates(map[string]any{
+			"status": status, "review_comment": comment, "review_by": by, "finished_at": Now(),
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return s.pipelineGuardErr(id, "仅 waiting_review 可审核")
+	}
+	return nil
 }
 
-// PausePipeline 暂停：仅运行中（dispatching/coding/testing/reporting）可。
+// PausePipeline 暂停：仅运行中（dispatching/coding/testing/reporting）可；
+// 前置校验并入 UPDATE 的 WHERE（条件更新原子化）。
 func (s *Store) PausePipeline(id int64) error {
-	p, err := s.GetPipeline(id)
-	if err != nil {
-		return err
+	res := s.db.Model(&model.AgentPipeline{}).
+		Where("id = ? AND status IN ?", id, pipelineRunningStatuses).
+		Updates(map[string]any{"status": "paused"})
+	if res.Error != nil {
+		return res.Error
 	}
-	if !pipelineRunning(p.Status) {
-		return fmt.Errorf("状态 %s 不可暂停，仅运行中流水线可暂停", p.Status)
+	if res.RowsAffected == 0 {
+		return s.pipelineGuardErr(id, "仅运行中（dispatching/coding/testing/reporting）可暂停")
 	}
-	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
-		Updates(map[string]any{"status": "paused"}).Error
+	return nil
 }
 
-// ResumePipelineToQueued 恢复：paused→queued（重新排队等认领）。
+// ResumePipelineToQueued 恢复：paused→queued（重新排队等认领）；
+// 前置校验并入 UPDATE 的 WHERE（条件更新原子化）。
 func (s *Store) ResumePipelineToQueued(id int64) error {
-	p, err := s.GetPipeline(id)
-	if err != nil {
-		return err
+	res := s.db.Model(&model.AgentPipeline{}).
+		Where("id = ? AND status = ?", id, "paused").
+		Updates(map[string]any{"status": "queued", "stage": "dispatching"})
+	if res.Error != nil {
+		return res.Error
 	}
-	if p.Status != "paused" {
-		return fmt.Errorf("状态 %s 不可恢复，仅 paused 可", p.Status)
+	if res.RowsAffected == 0 {
+		return s.pipelineGuardErr(id, "仅 paused 可恢复")
 	}
-	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
-		Updates(map[string]any{"status": "queued", "stage": "dispatching"}).Error
+	return nil
 }
 
-// CancelPipeline 终止：非终态→cancelled（不可恢复）+ finished_at。
+// CancelPipeline 终止：非终态→cancelled（不可恢复）+ finished_at；
+// 前置校验并入 UPDATE 的 WHERE（条件更新原子化）。
 func (s *Store) CancelPipeline(id int64) error {
-	p, err := s.GetPipeline(id)
-	if err != nil {
-		return err
+	res := s.db.Model(&model.AgentPipeline{}).
+		Where("id = ? AND status NOT IN ?", id, pipelineTerminalStatuses).
+		Updates(map[string]any{"status": "cancelled", "finished_at": Now()})
+	if res.Error != nil {
+		return res.Error
 	}
-	if pipelineTerminal(p.Status) {
-		return fmt.Errorf("流水线 %d 已终态 %s，不可取消", id, p.Status)
+	if res.RowsAffected == 0 {
+		return s.pipelineGuardErr(id, "已终态，不可取消")
 	}
-	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
-		Updates(map[string]any{"status": "cancelled", "finished_at": Now()}).Error
+	return nil
 }
 
 // AppendEvent 追加流水线事件：同事务内取管道内 max(seq)+1 再插入，

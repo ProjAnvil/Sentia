@@ -3,6 +3,7 @@ package store
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"sentia/internal/model"
@@ -325,6 +326,13 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	if len(full) != 6 {
 		t.Fatalf("ListPipelines(0) 默认应回全部 6 条, got %d", len(full))
 	}
+	big, err := s.ListPipelines(9999)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(big) != 6 {
+		t.Fatalf("ListPipelines(9999) 应 clamp 到上限而非重置默认, got %d", len(big))
+	}
 	for i := 1; i < len(full); i++ {
 		if full[i-1].ID < full[i].ID {
 			t.Fatalf("ListPipelines 应按 id DESC: %+v", full)
@@ -332,6 +340,32 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	}
 	if _, err := s.GetPipeline(9999); err == nil {
 		t.Fatal("GetPipeline 不存在应报错")
+	}
+}
+
+// TestPipelineGuardStaleStatus 条件更新守卫：状态不符时拒绝（错误含当前状态）且零写入。
+func TestPipelineGuardStaleStatus(t *testing.T) {
+	s := openAgentStore(t)
+	p := mustPipeline(t, s, "queued") // 非 waiting_review、非运行中、非 paused
+
+	if err := s.ReviewPipeline(p.ID, true, "x", "y"); err == nil || !strings.Contains(err.Error(), "状态为") {
+		t.Fatalf("Review 守卫应拒绝并说明状态不符, got %v", err)
+	}
+	if err := s.PausePipeline(p.ID); err == nil || !strings.Contains(err.Error(), "状态为") {
+		t.Fatalf("Pause 守卫应拒绝并说明状态不符, got %v", err)
+	}
+	if err := s.ResumePipelineToQueued(p.ID); err == nil || !strings.Contains(err.Error(), "状态为") {
+		t.Fatalf("Resume 守卫应拒绝并说明状态不符, got %v", err)
+	}
+	got, err := s.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "queued" || got.FinishedAt.IsZero() == false || got.ReviewBy != "" || got.Stage != "dispatching" {
+		t.Fatalf("守卫拒绝后不应有任何写入: %+v", got)
+	}
+	if err := s.ReviewPipeline(9999, true, "x", "y"); err == nil {
+		t.Fatal("不存在的流水线审核应报错")
 	}
 }
 
