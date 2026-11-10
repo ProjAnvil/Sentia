@@ -176,12 +176,12 @@
           <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">来源</span><span>market：{{ registryName(registryId) }}</span></div>
           <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">描述</span><span>{{ installTarget.description || '暂无描述' }}</span></div>
           <div class="rounded-lg bg-warning/10 border border-warning/30 p-3 text-xs leading-relaxed">
-            安装后此插件将注入 agent 运行环境（skills/hooks/MCP），由 runner 在流水线执行时物化。
+            安装后此插件将注入 agent 运行环境（skills/hooks/MCP），由 runner 在执行时物化。
           </div>
         </div>
         <div class="modal-action">
           <button class="btn" :disabled="installing" @click="installDlg = false">取消</button>
-          <button class="btn btn-primary" :class="{ loading: installing }" @click="confirmInstall">确认安装</button>
+          <button class="btn btn-primary" :class="{ loading: installing }" :disabled="installing" @click="confirmInstall">确认安装</button>
         </div>
       </div>
       <form method="dialog" class="modal-backdrop" @click="installDlg = false"><button>close</button></form>
@@ -190,7 +190,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   addRegistry, deleteRegistry, installPlugin, listPlugins, listRegistries,
   refreshRegistry, togglePlugin, uninstallPlugin,
@@ -225,6 +225,13 @@ const installTarget = ref<PluginCatalogItem | null>(null)
 const installing = ref(false)
 
 const installedMap = computed(() => new Map(plugins.value.map((p) => [p.name, p])))
+
+// 切换来源即弃置上一来源的目录：安装请求用当前 select 值作 registry_id，
+// 旧目录若不清空会出现「看着 A 来源的卡片、实际装到 B 来源」的错配
+watch(registryId, () => {
+  catalog.value = []
+  catalogLoaded.value = false
+})
 const registryName = (id: number) => registries.value.find((r) => r.id === id)?.name || '—'
 const updatable = (item: PluginCatalogItem) => {
   const p = installedMap.value.get(item.name)
@@ -366,7 +373,8 @@ async function confirmInstall() {
   installing.value = true
   try {
     const existed = installedMap.value.has(item.name)
-    // 后端 market/git 强制非空 rev；目录项无 rev 字段，以 version 充当 pin，缺失退 "HEAD"
+    // rev 由后端在安装时解析落库：version 视为 tag pin，空/"HEAD" 会被克隆
+    // registry 解析为真实 HEAD hash（可复现），故沿用 version||"HEAD" 即可
     await installPlugin({
       name: item.name,
       registry_id: reg.id,

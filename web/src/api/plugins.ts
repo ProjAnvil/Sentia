@@ -12,7 +12,8 @@ export interface PluginItem {
 }
 
 // refresh 返回的市场目录项：marketplace.json 的 plugins 条目，无 rev 字段——
-// 安装时以 version 充当 rev pin（version 缺失退 "HEAD"，见 handleInstallPlugin 必填校验）。
+// 安装时传 version（视为 tag pin，缺失退 "HEAD"），由后端把空/"HEAD" 解析为
+// registry 当前 HEAD 的真实 hash 落库（pin 可复现，响应体回显解析后 rev）。
 export interface PluginCatalogItem {
   name: string; version: string; description: string
 }
@@ -25,7 +26,8 @@ export const deleteRegistry = (id: number) => api.delete(`/plugin-registries/${i
 // 同步 clone 源仓库读 marketplace.json（可能较慢，调用方需 spinner）；克隆/读取失败 502。
 export const refreshRegistry = (id: number) =>
   api.post<{ plugins: PluginCatalogItem[] }>(`/plugin-registries/${id}/refresh`)
-// 同名幂等：新建 201 / 覆盖更新 200；market/git 须带 registry_id 与非空 rev，local 归零 registry_id。
+// 同名幂等：新建 201 / 覆盖更新 200；market/git 须带 registry_id（rev 空/"HEAD"
+// 由后端克隆 registry 解析真实 HEAD hash，其余原样落库），local 归零 registry_id。
 export const installPlugin = (body: {
   name: string; registry_id: number; source_type: string; version?: string; rev: string
 }) => api.post<PluginItem>('/plugins', body)

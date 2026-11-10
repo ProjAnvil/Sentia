@@ -563,8 +563,58 @@ func (s *Server) handleDeletePluginRegistry(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
+// cloneRegistryTemp 把 registry 源克隆到一次性临时目录并返回路径（调用方
+// 负责 os.RemoveAll）。目录名由 os.MkdirTemp 生成——此前 refresh 用固定名
+// <DataDir>/tmp/registry-<id>，install 侧解析 rev 复用同段逻辑后并发触发会
+// 互踩，改唯一临时目录（此前 review 的 deferred minor 一并修复）。
+func (s *Server) cloneRegistryTemp(reg *model.PluginRegistry) (string, error) {
+	base := filepath.Join(s.DataDir, "tmp")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", fmt.Errorf("创建临时目录失败: %w", err)
+	}
+	tmp, err := os.MkdirTemp(base, fmt.Sprintf("registry-%d-", reg.ID))
+	if err != nil {
+		return "", fmt.Errorf("创建临时目录失败: %w", err)
+	}
+	// CloneOrPull 以「目录存在」判定为已有克隆走 Pull 分支，MkdirTemp 预建的
+	// 空目录会被误判；这里只用 MkdirTemp 保证名字唯一，随即删除交由全新克隆。
+	_ = os.Remove(tmp)
+	if err := gitutil.CloneOrPull(tmp, reg.GitURL, ""); err != nil {
+		_ = os.RemoveAll(tmp)
+		return "", fmt.Errorf("克隆 registry 源失败: %w", err)
+	}
+	return tmp, nil
+}
+
+// resolveRegistryHead 克隆 registry 源并返回其当前 HEAD 的 commit hash，
+// 供安装时把 rev="HEAD"/空 解析为可复现的 pin。失败与 refresh 克隆同口径
+// （502 语义，由调用方映射）。
+func (s *Server) resolveRegistryHead(reg *model.PluginRegistry) (string, error) {
+	tmp, err := s.cloneRegistryTemp(reg)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	hash, err := gitutil.HeadHash(tmp)
+	if err != nil {
+		return "", fmt.Errorf("解析 registry HEAD 失败: %w", err)
+	}
+	return hash, nil
+}
+
+// resolvePluginRev 归一 market/git 插件的 rev pin：空或 "HEAD" 解析为该
+// 插件所属 registry 当前 HEAD 的真实 hash（"HEAD" 直接落库会随上游推送
+// 漂移，pin 不可复现），其余 rev（hash/tag）原样返回。
+func (s *Server) resolvePluginRev(reg *model.PluginRegistry, rev string) (string, error) {
+	rev = strings.TrimSpace(rev)
+	if rev != "" && rev != "HEAD" {
+		return rev, nil
+	}
+	return s.resolveRegistryHead(reg)
+}
+
 // handleRefreshPluginRegistry 拉取 registry 源读 .claude-plugin/
-// marketplace.json，返回市场目录（浏览用，不落库）。克隆到临时目录，
+// marketplace.json，返回市场目录（浏览用，不落库）。克隆到一次性临时目录，
 // 用后即删；克隆/读取失败 → 502 带原因。
 func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
 	// refresh 为只读浏览(不落库、不审计),仅做权限校验。
@@ -579,15 +629,9 @@ func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件 registry 不存在"})
 	}
-	tmp := filepath.Join(s.DataDir, "tmp", fmt.Sprintf("registry-%d", id))
-	_ = os.RemoveAll(tmp) // 清掉上次残留，保证每次全新克隆
-	if err := os.MkdirAll(filepath.Dir(tmp), 0o755); err != nil {
-		return c.Status(fiber.StatusInternalServerError).
-			JSON(fiber.Map{"error": fmt.Sprintf("创建临时目录失败: %v", err)})
-	}
-	if err := gitutil.CloneOrPull(tmp, reg.GitURL, ""); err != nil {
-		return c.Status(fiber.StatusBadGateway).
-			JSON(fiber.Map{"error": fmt.Sprintf("克隆 registry 源失败: %v", err)})
+	tmp, err := s.cloneRegistryTemp(reg)
+	if err != nil {
+		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
 	}
 	defer os.RemoveAll(tmp)
 	data, err := os.ReadFile(filepath.Join(tmp, ".claude-plugin", "marketplace.json"))
@@ -640,8 +684,12 @@ func (s *Server) handlePlugins(c *fiber.Ctx) error {
 }
 
 // handleInstallPlugin 登记插件清单项（幂等：同名覆盖更新）。market/git 项
-// 须指定已登记的 registry_id + rev pin；local 项目录约定位于
-// <DataDir>/agent/plugins/<name>（物化时校验），registry_id 强制归零。
+// 须指定已登记的 registry_id + rev pin：rev 为空或 "HEAD" 时克隆该 registry
+// 解析当前 HEAD 的真实 hash 落库（"HEAD" 直接存库会随上游推送漂移，pin 不可
+// 复现；非 tag 名的 rev 也会拖到运行期 checkout 才失败），其余 rev（hash/tag）
+// 原样存；响应体回显解析后的 rev。local 项目录约定位于
+// <DataDir>/agent/plugins/<name>（物化时校验），registry_id 强制归零、rev
+// 语义保持调用方传入值（不经 registry 解析）。
 func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -660,12 +708,15 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 		if body.RegistryID <= 0 {
 			return bodyErr(c, errors.New("market/git 插件必须指定 registry_id"))
 		}
-		if _, err := s.findRegistry(body.RegistryID); err != nil {
+		reg, err := s.findRegistry(body.RegistryID)
+		if err != nil {
 			return bodyErr(c, fmt.Errorf("registry %d 不存在", body.RegistryID))
 		}
-		if strings.TrimSpace(body.Rev) == "" {
-			return bodyErr(c, errors.New("market/git 插件必须指定 rev（pin 的 commit/tag/分支）"))
+		rev, err := s.resolvePluginRev(reg, body.Rev)
+		if err != nil {
+			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
 		}
+		body.Rev = rev
 	case "local":
 		body.RegistryID = 0
 	default:
