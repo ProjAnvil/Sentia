@@ -122,7 +122,7 @@
         </table>
         <p class="text-xs text-base-content/50">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
         <div class="card-actions justify-end">
-          <button class="btn btn-primary btn-sm" :disabled="!canDispatch" :title="!canDispatch ? `feature 状态为 ${feature?.state}，不可下发` : undefined" @click="confirmDlg = true">确认下发</button>
+          <button class="btn btn-primary btn-sm" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="confirmDlg = true">确认下发</button>
         </div>
       </div>
     </div>
@@ -151,7 +151,7 @@
         <p class="text-xs text-base-content/50 mt-3">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
         <div class="modal-action">
           <button class="btn" :disabled="creating" @click="confirmDlg = false">取消</button>
-          <button class="btn btn-primary" :class="{ loading: creating }" @click="submit">确认下发</button>
+          <button class="btn btn-primary" :class="{ loading: creating }" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="submit">确认下发</button>
         </div>
       </div>
       <form method="dialog" class="modal-backdrop" @click="confirmDlg = false"><button>close</button></form>
@@ -162,7 +162,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, errMsg } from '../api/http'
+import { api } from '../api/http'
 import { createPipeline, executors as fetchExecutors } from '../api/pipelines'
 import { toast, confirmDialog } from '../ui/feedback'
 
@@ -188,6 +188,7 @@ const executor = ref('')
 const features = ref<FeatureRow[]>([])
 const feature = ref<FeatureRow | null>(null)
 const specVersions = ref<SpecVerRow[]>([])
+const artifacts = ref<any>({})
 const repos = ref<RepoRow[]>([])
 const executors = ref<ExecutorRow[]>([])
 
@@ -203,6 +204,16 @@ const creating = ref(false)
 const canDispatch = computed(() => !!feature.value && ['planned', 'implementing'].includes(feature.value.state))
 const selectedSpec = computed(() => specVersions.value.find((v) => v.version === specVer.value) || null)
 const selectedRepo = computed(() => repos.value.find((r) => r.id === repoId.value) || null)
+// plan 预检：后端 LatestPlan 缺失会直接 400，前端提前闸掉（字段同 FeatureDetail plan tab）。
+const hasPlan = computed(() => !!artifacts.value?.plan)
+// 终提闸门：feature 状态 / spec 冻结 / plan 存在（三项均为后端强校验），
+// 任一不满足则 step4 与确认 modal 的「确认下发」禁用 + title 说明原因。
+const dispatchBlock = computed(() => {
+  if (!canDispatch.value) return `feature 状态为 ${feature.value?.state}，不可下发`
+  if (!selectedSpec.value?.frozen) return 'spec 未冻结，请先在 Feature 详情冻结后再下发'
+  if (!hasPlan.value) return '尚未生成 plan，请先完成 B5 生成 plan'
+  return undefined
+})
 
 // 各步「下一步」就绪条件；未就绪按钮禁用 + title 提示原因。
 const canNext = computed(() => !nextHint.value)
@@ -224,12 +235,12 @@ const snippet = (s: string) => (s || '').slice(0, 100).replace(/\s+/g, ' ')
 
 async function next() {
   if (!canNext.value) return
-  // 未冻结版本可选中，但离开 step1 前需二次确认（后端仅接受冻结基线）。
+  // 未冻结版本可选中，但离开 step1 前需二次确认（终提被闸，仅供预览后续步骤）。
   if (step.value === 1) {
     const cur = selectedSpec.value
     if (cur && !cur.frozen) {
       const go = await confirmDialog(
-        `Spec v${cur.version} 未冻结。下发以冻结版本为基线，服务端将拒绝未冻结 spec；建议先在 Feature 详情冻结后再继续。仍要继续吗？`,
+        `Spec v${cur.version} 未冻结。未冻结版本可继续预览后续步骤，但最终无法提交下发；请先在 Feature 详情冻结 spec。`,
         '未冻结版本警告'
       )
       if (!go) return
@@ -256,7 +267,7 @@ async function loadExecutors() {
 }
 
 async function submit() {
-  if (creating.value) return
+  if (creating.value || dispatchBlock.value) return
   creating.value = true
   try {
     const { data } = await createPipeline({
@@ -269,33 +280,36 @@ async function submit() {
     toast(`流水线 #${data.id} 已创建并进入队列`, 'success')
     confirmDlg.value = false
     router.push(`/pipelines/${data.id}`)
-  } catch (e) {
-    toast(errMsg(e), 'error')
+  } catch {
+    // http 拦截器已统一 toast 错误；modal 保持打开可重试。
   } finally {
     creating.value = false
   }
 }
 
-// 切换 feature：重拉详情 + spec 版本（并预取 repo 列表），清空下游选择。
+// 切换 feature：重拉详情 + spec 版本 + artifacts（plan 预检；并预取 repo 列表），清空下游选择。
 watch(featureId, async (id) => {
   feature.value = null
   specVersions.value = []
   specVer.value = null
   repoId.value = null
   baseBranch.value = ''
+  artifacts.value = {}
   if (!id) return
   loadingSpecs.value = true
   const needRepos = !repos.value.length
   if (needRepos) loadingRepos.value = true
   try {
-    const [f, sp, rs] = await Promise.all([
+    const [f, sp, rs, art] = await Promise.all([
       api.get(`/features/${id}`),
       api.get(`/features/${id}/specs`),
       needRepos ? api.get('/repos') : Promise.resolve({ data: repos.value }),
+      api.get(`/features/${id}/artifacts`),
     ])
     feature.value = f.data
     specVersions.value = sp.data || []
     if (needRepos) repos.value = rs.data || []
+    artifacts.value = art.data || {}
     // 默认最新冻结版本；若无任何冻结版本则落在最新版本（行内 badge 警告 + 二次确认）。
     const latestFrozen = specVersions.value.find((v) => v.frozen)
     specVer.value = latestFrozen?.version ?? specVersions.value[0]?.version ?? null
