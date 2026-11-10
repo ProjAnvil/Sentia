@@ -1,0 +1,56 @@
+// 全局辅助：登录、console error 收集、toast 断言
+import { test, expect, type Page } from '@playwright/test'
+
+export const ADMIN = { email: 'admin@sentia.local', password: 'sentia-admin' }
+export const PM = { email: 'pm@jiade.demo', password: 'demo123' }
+
+/** 收集页面 console error，测试结束断言为空（排除已知的非应用错误）。 */
+export function watchConsole(page: Page): string[] {
+  const errors: string[] = []
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return
+    const text = msg.text()
+    // 忽略浏览器内部/网络层面的噪音（如下载、prefetch、4xx 资源加载提示）
+    if (text.includes('Download is done') || text.includes('net::ERR_ABORTED') || text.includes('Failed to load resource')) return
+    errors.push(text)
+  })
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`))
+  return errors
+}
+
+export async function login(page: Page, creds = PM) {
+  await page.goto('/login')
+  await page.getByPlaceholder('邮箱').fill(creds.email)
+  await page.getByPlaceholder('密码').fill(creds.password)
+  await page.getByRole('button', { name: '登录' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  // 侧边栏与顶栏用户区出现
+  await expect(page.locator('aside nav.menu')).toBeVisible()
+  await expect(page.locator('header').getByText('退出')).toBeVisible()
+}
+
+export async function expectNoErrors(errors: string[]) {
+  expect(errors, `console 出现错误:\n${errors.join('\n')}`).toEqual([])
+}
+
+/** 断言 toast 出现，可传正则约束文案。 */
+export async function expectToast(page: Page, pattern?: RegExp) {
+  const alert = page.locator('.toast .alert').last()
+  await expect(alert).toBeVisible()
+  if (pattern) await expect(alert).toContainText(pattern)
+}
+
+/** 按 fieldset 的 legend 文本填写对话框内字段。 */
+export async function fillLegend(page: Page, legend: string, value: string) {
+  const fs = page
+    .locator('dialog[open] .modal-box fieldset', { has: page.locator('legend', { hasText: legend }) })
+    .first()
+  await fs.locator('input, textarea').first().fill(value)
+}
+
+/** 在确认对话框（FeedbackHost）点击确定/取消。 */
+export async function confirmDialog(page: Page, yes: boolean) {
+  const dlg = page.locator('dialog[open]').last()
+  await expect(dlg).toBeVisible()
+  await dlg.getByRole('button', { name: yes ? '确定' : '取消' }).click()
+}

@@ -1,0 +1,1030 @@
+// Package workflow 实现 PRD B 层：八步主流程 + 四道人工 gate。
+// 节点执行顺序：run → 节点完成 → 等 gate → 确认（推进 feature 状态机）→ 下一节点。
+// LLM 不可用时每步走规则降级（D6：模型是质量放大器，不是功能开关）。
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	lgraph "github.com/smallnest/langgraphgo/graph"
+
+	"sentia/internal/knotapi"
+	"sentia/internal/llm"
+	"sentia/internal/model"
+	"sentia/internal/store"
+)
+
+type Engine struct {
+	St  *store.Store
+	LLM llm.Provider
+	// OnGateWait 节点进入 gate 等待时的通知回调（可选，由 server 注入 webhook/审计）。
+	OnGateWait func(featureID int64, nodeID, title string)
+}
+
+func New(st *store.Store, p llm.Provider) *Engine {
+	return &Engine{St: st, LLM: p}
+}
+
+// Resume 从 run 当前位置继续执行，直到等待 gate 或全部完成。
+// 编排底座为 langgraphgo（LangGraph 的 Go 移植）：workflow 图即 LangGraph 图，
+// 节点状态以 workflow_nodes 表为准（幂等跳过已完成节点），gate 用 Interrupt 挂起等人。
+func (e *Engine) Resume(ctx context.Context, runID int64) error {
+	// 驳回回跳：存在带目标步的 rejected 节点时，先把目标步范围重置为 pending。
+	if _, err := e.St.ResetRejectedToTarget(runID); err != nil {
+		return err
+	}
+	return e.invoke(ctx, runID)
+}
+
+// invoke 构建 LangGraph 图并执行；节点进入 gate 等待时返回 nil（人工介入点）。
+func (e *Engine) invoke(ctx context.Context, runID int64) error {
+	run, err := e.St.GetRun(runID)
+	if err != nil {
+		return err
+	}
+	g := e.buildGraph()
+	runnable, err := g.Compile()
+	if err != nil {
+		return err
+	}
+	_, err = runnable.Invoke(ctx, RunState{RunID: runID, FeatureID: run.FeatureID})
+	if err != nil {
+		var interrupt *lgraph.GraphInterrupt
+		if errors.As(err, &interrupt) {
+			return nil // 节点在 gate 处 Interrupt 挂起，等待人工决策
+		}
+		return err
+	}
+	return nil
+}
+
+// RunState 是 LangGraph 图状态：run 上下文 + 驳回回跳路由。
+type RunState struct {
+	RunID     int64  `json:"run_id"`
+	FeatureID int64  `json:"feature_id"`
+	RouteTo   string `json:"route_to,omitempty"` // 驳回目标步（如 B6）
+	Halt      bool   `json:"halt,omitempty"`     // 驳回到头：终止流程
+}
+
+// buildGraph 构建 B1→gate→B2→…→B8→END 的 LangGraph 状态图。
+// 每道 gate 是 human-in-the-loop 挂起点（节点内 Interrupt），
+// 驳回带目标步时经条件边回跳（如 B7 驳回至 B6）。
+func (e *Engine) buildGraph() *lgraph.StateGraph[RunState] {
+	g := lgraph.NewStateGraph[RunState]()
+	steps := []string{"B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"}
+	for i, nodeID := range steps {
+		g.AddNode(nodeID, "workflow node "+nodeID, e.nodeFn(nodeID))
+		if i == len(steps)-1 {
+			g.AddEdge(nodeID, lgraph.END)
+			continue
+		}
+		next := steps[i+1]
+		g.AddConditionalEdge(nodeID, func(_ context.Context, state RunState) string {
+			if state.Halt {
+				return lgraph.END
+			}
+			if state.RouteTo != "" {
+				to := state.RouteTo
+				state.RouteTo = ""
+				return to
+			}
+			return next
+		})
+	}
+	g.SetEntryPoint("B1")
+	return g
+}
+
+// nodeFn 返回 LangGraph 节点函数：执行业务逻辑 → 落库快照 → 置 waiting_gate →
+// graph.Interrupt 挂起等待人工（human-in-the-loop）。已完成节点幂等跳过。
+func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState, error) {
+	return func(ctx context.Context, state RunState) (RunState, error) {
+		runID := state.RunID
+		node, err := e.St.GetNode(runID, nodeID)
+		if err != nil {
+			return state, err
+		}
+		switch node.Status {
+		case "done":
+			return state, nil // 已完成：幂等跳过（驳回回跳时目标步已被重置为 pending，会重跑）
+		case "waiting_gate":
+			// 已产出快照，直接挂起等人工。
+		default:
+			// pending / running / failed / rejected：执行业务逻辑。
+			if _, err := e.St.SetNodeStatus(runID, nodeID, "running", "", ""); err != nil {
+				return state, err
+			}
+			if err := e.St.SetRunStatus(runID, "running", nodeID); err != nil {
+				return state, err
+			}
+			if err := e.execNode(ctx, nodeID, state.FeatureID, runID, node.InputJSON); err != nil {
+				// 节点失败：run 进入 paused，可重试（B1/B5 验收标准要求）。
+				_, _ = e.St.SetNodeStatus(runID, nodeID, "failed", "", err.Error())
+				_ = e.St.SetRunStatus(runID, "paused", nodeID)
+				return state, err
+			}
+			if _, err := e.St.SetNodeStatus(runID, nodeID, "waiting_gate", "", ""); err != nil {
+				return state, err
+			}
+			if e.OnGateWait != nil {
+				if run, err := e.St.GetRun(runID); err == nil {
+					e.OnGateWait(run.FeatureID, nodeID, node.Title)
+				}
+			}
+			if err := e.St.SetRunStatus(runID, "waiting_gate", nodeID); err != nil {
+				return state, err
+			}
+		}
+		// gate 挂起点：Interrupt 暂停图，人工经 DecideGate 落库决策后重入即继续。
+		if _, ierr := lgraph.Interrupt(ctx, map[string]any{
+			"node": nodeID, "title": node.Title, "gate_role": node.GateRole,
+		}); ierr != nil {
+			return state, ierr
+		}
+		return state, nil
+	}
+}
+
+// execNode 执行单个节点的业务逻辑并把产出写入快照（节点定义见 model.WorkflowSteps）。
+func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID int64, inputJSON string) error {
+	var input map[string]any
+	_ = json.Unmarshal([]byte(inputJSON), &input)
+
+	var out map[string]any
+	var err error
+	switch nodeID {
+	case "B1":
+		out, err = e.b1ParsePRD(ctx, featureID, input)
+	case "B2":
+		out, err = e.b2RecommendRepos(ctx, featureID)
+	case "B3":
+		out, err = e.b3Explore(ctx, featureID)
+	case "B4":
+		out, err = e.b4Spec(ctx, featureID)
+	case "B5":
+		out, err = e.b5Plan(ctx, featureID)
+	case "B6":
+		out, err = e.b6TestCases(ctx, featureID)
+	case "B7":
+		out, err = e.b7Acceptance(ctx, featureID)
+	case "B8":
+		out, err = e.b8Release(ctx, featureID, runID)
+	default:
+		return fmt.Errorf("未知节点 %s", nodeID)
+	}
+	if err != nil {
+		return err
+	}
+	b, _ := json.Marshal(out)
+	return e.St.SetNodeInput(runID, nodeID, string(b))
+}
+
+// ConfirmGate 确认 gate：推进 feature 状态机，继续执行下一节点。
+func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, userName string, userID int64) error {
+	if err := e.St.DecideGate(runID, nodeID, true, comment, userName, userID, ""); err != nil {
+		return err
+	}
+	run, err := e.St.GetRun(runID)
+	if err != nil {
+		return err
+	}
+	// B4 架构审核通过：冻结 spec 当前版本（PRD 验收「通过后 spec 冻结版本」）。
+	if nodeID == "B4" {
+		if err := e.St.FreezeSpec(run.FeatureID); err != nil {
+			return err
+		}
+	}
+	if to, ok := model.NodeAdvancesState[nodeID]; ok {
+		if err := e.St.AdvanceFeature(run.FeatureID, to, userName, userID); err != nil {
+			return err
+		}
+	}
+	if nodeID == "B8" {
+		return e.St.SetRunStatus(runID, "done", "")
+	}
+	return e.Resume(ctx, runID)
+}
+
+// RejectGate 驳回 gate：填意见，可指定驳回目标步（空=重跑本节点）。
+func (e *Engine) RejectGate(runID int64, nodeID, comment, rejectTarget, userName string, userID int64) error {
+	return e.St.DecideGate(runID, nodeID, false, comment, userName, userID, rejectTarget)
+}
+
+// ---------- B1 解析 PRD：需求条目化 + 歧义标注 ----------
+
+func (e *Engine) b1ParsePRD(ctx context.Context, featureID int64, input map[string]any) (map[string]any, error) {
+	prd := str(input["prd_text"])
+	feat, err := e.St.GetFeature(featureID)
+	if err != nil {
+		return nil, err
+	}
+	if prd == "" {
+		prd = feat.Title + "\n" + feat.Description
+	}
+	items := []model.Requirement{}
+	if e.LLM.Available() {
+		if parsed, err := e.llmParsePRD(ctx, prd); err == nil && len(parsed) > 0 {
+			items = parsed
+		}
+	}
+	if len(items) == 0 {
+		items = ruleParsePRD(prd)
+	}
+	if err := e.St.ReplaceRequirements(featureID, items); err != nil {
+		return nil, err
+	}
+	reqs, _ := e.St.ListRequirements(featureID)
+	ids := []int64{}
+	for _, r := range reqs {
+		ids = append(ids, r.ID)
+		e.St.IndexEntity(store.ChunkSource{
+			EntityType: "requirement", EntityID: r.ID,
+			Title: fmt.Sprintf("需求条目 #%d: %s", r.ID, r.Title),
+			Text:  fmt.Sprintf("%s\n%s\n歧义: %s", r.Title, r.Description, r.Ambiguity),
+		})
+	}
+	return map[string]any{"requirement_ids": ids, "count": len(ids)}, nil
+}
+
+func (e *Engine) llmParsePRD(ctx context.Context, prd string) ([]model.Requirement, error) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"items": map[string]any{"type": "array", "items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"title":       map[string]any{"type": "string"},
+					"description": map[string]any{"type": "string"},
+					"ambiguity":   map[string]any{"type": "string"},
+				},
+			}},
+		},
+	}
+	raw, err := e.LLM.Structured(ctx,
+		"你是需求分析师。把 PRD 拆成需求条目。有歧义处写入 ambiguity，无歧义留空字符串。",
+		"PRD 内容：\n"+prd, schema)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Items []model.Requirement `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// ruleParsePRD 规则降级：按 markdown 标题与编号行拆条目；命中歧义词标注。
+func ruleParsePRD(prd string) []model.Requirement {
+	items := []model.Requirement{}
+	var cur *model.Requirement
+	flush := func() {
+		if cur != nil && strings.TrimSpace(cur.Title) != "" {
+			items = append(items, *cur)
+		}
+	}
+	for _, line := range strings.Split(prd, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "#") {
+			flush()
+			cur = &model.Requirement{Title: strings.TrimSpace(strings.TrimLeft(t, "#")), Description: ""}
+			continue
+		}
+		mark := ambiguityOf(t)
+		if cur == nil {
+			cur = &model.Requirement{Title: t}
+			if mark != "" {
+				cur.Ambiguity = mark
+			}
+			flush()
+			cur = nil
+			continue
+		}
+		cur.Description += t + "\n"
+		if mark != "" {
+			if cur.Ambiguity != "" {
+				cur.Ambiguity += "; "
+			}
+			cur.Ambiguity += mark
+		}
+	}
+	flush()
+	if len(items) == 0 && strings.TrimSpace(prd) != "" {
+		items = append(items, model.Requirement{Title: "整体需求", Description: prd})
+	}
+	return items
+}
+
+func ambiguityOf(line string) string {
+	marks := []string{}
+	for _, kw := range []string{"TBD", "待定", "待确认", "？", "?", "或者", "可能", "暂不确定"} {
+		if strings.Contains(line, kw) {
+			marks = append(marks, "含歧义词「"+kw+"」")
+		}
+	}
+	return strings.Join(marks, "; ")
+}
+
+// ---------- B2 挂靠微服务：候选推荐 ----------
+
+func (e *Engine) b2RecommendRepos(ctx context.Context, featureID int64) (map[string]any, error) {
+	reqs, err := e.St.ListRequirements(featureID)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := e.St.ListRepos()
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range reqs {
+		text := r.Title + " " + r.Description
+		picked := []model.RequirementRepo{}
+		if e.LLM.Available() && len(repos) > 0 {
+			if sel, err := e.llmPickRepos(ctx, text, repos); err == nil && len(sel) > 0 {
+				picked = sel
+			}
+		}
+		if len(picked) == 0 {
+			picked = rulePickRepos(text, repos)
+		}
+		if err := e.St.SetRequirementRepos(r.ID, picked); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"requirement_count": len(reqs)}, nil
+}
+
+func (e *Engine) llmPickRepos(ctx context.Context, reqText string, repos []model.Repo) ([]model.RequirementRepo, error) {
+	names := []string{}
+	for _, r := range repos {
+		names = append(names, fmt.Sprintf("%d:%s(%s)", r.ID, r.Name, r.Description))
+	}
+	s, err := e.LLM.Complete(ctx, "你是架构师。为需求挑选最相关的微服务，每行输出 repo_id:理由。只输出相关项。",
+		fmt.Sprintf("需求：%s\n候选服务：\n%s", reqText, strings.Join(names, "\n")))
+	if err != nil {
+		return nil, err
+	}
+	out := []model.RequirementRepo{}
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) < 2 {
+			continue
+		}
+		var id int64
+		if _, err := fmt.Sscanf(parts[0], "%d", &id); err != nil {
+			continue
+		}
+		reason := parts[1]
+		if len(parts) == 3 {
+			reason = parts[1] + ":" + parts[2]
+		}
+		name := ""
+		for _, r := range repos {
+			if r.ID == id {
+				name = r.Name
+			}
+		}
+		out = append(out, model.RequirementRepo{RepoID: id, RepoName: name, Reason: reason})
+	}
+	return out, nil
+}
+
+// rulePickRepos 规则降级：需求关键词与 repo 名称/描述的重合度评分。
+func rulePickRepos(text string, repos []model.Repo) []model.RequirementRepo {
+	kws := keywords(text)
+	type scored struct {
+		repo model.Repo
+		hits int
+	}
+	scores := []scored{}
+	for _, r := range repos {
+		hits := 0
+		hay := strings.ToLower(r.Name + " " + r.Description)
+		for _, k := range kws {
+			if strings.Contains(hay, k) {
+				hits += 2
+			}
+		}
+		scores = append(scores, scored{r, hits})
+	}
+	out := []model.RequirementRepo{}
+	for _, sc := range scores {
+		if sc.hits > 0 {
+			out = append(out, model.RequirementRepo{
+				RepoID:   sc.repo.ID,
+				RepoName: sc.repo.Name,
+				Reason:   fmt.Sprintf("关键词重合度 %d", sc.hits),
+			})
+		}
+	}
+	if len(out) == 0 && len(repos) > 0 {
+		out = append(out, model.RequirementRepo{
+			RepoID:   repos[0].ID,
+			RepoName: repos[0].Name,
+			Reason:   "无重合信号，默认推荐首个服务（待人工调整）",
+		})
+	}
+	return out
+}
+
+func keywords(text string) []string {
+	stop := map[string]bool{"的": true, "了": true, "和": true, "与": true, "在": true, "是": true, "要": true, "the": true, "a": true, "to": true, "of": true}
+	out := []string{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return r == ' ' || r == ',' || r == '，' || r == '。' || r == '\n' || r == '、' || r == '/'
+	}) {
+		w = strings.TrimSpace(w)
+		if w != "" && !stop[w] && len(w) >= 2 {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// ---------- B3 探索：代码 + API + DB/缓存 + 环境 → 上下文报告 ----------
+
+func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any, error) {
+	repoIDs, err := e.St.FeatureRepoIDs(featureID)
+	if err != nil {
+		return nil, err
+	}
+	var sb strings.Builder
+	sb.WriteString("# 探索报告\n\n")
+	for _, rid := range repoIDs {
+		repo, err := e.St.GetRepo(rid)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&sb, "## 仓库 %s (%s)\n\n", repo.Name, repo.URL)
+		files, _ := e.St.ListRepoFiles(rid)
+		sb.WriteString("### 文件结构（前 50）\n\n")
+		for i, f := range files {
+			if i >= 50 {
+				sb.WriteString(fmt.Sprintf("- … 共 %d 个文件\n", len(files)))
+				break
+			}
+			sb.WriteString(fmt.Sprintf("- `%s` (%d bytes)\n", f.Path, f.Size))
+		}
+		// A3 数据面在 Knot：经 repo_groups 关联表按分组 ID 取该 repo 的接口（ADR 0003，改名不断链）。
+		apis, _ := knotapi.ListAPIsByGroupIDs(e.St.DB(), e.St.ListRepoGroups(rid))
+		if len(apis) > 0 {
+			sb.WriteString("\n### 相关接口\n\n")
+			for _, a := range apis {
+				fmt.Fprintf(&sb, "- [%s] %s %s `%s` (api#%d)\n", a.Type, a.Method, a.Endpoint, a.Name, a.ID)
+			}
+		}
+	}
+	dbs, _ := e.St.ListDatabases()
+	repoSet := map[int64]bool{}
+	for _, rid := range repoIDs {
+		repoSet[rid] = true
+	}
+	if len(dbs) > 0 {
+		sb.WriteString("\n## 数据库快照\n\n")
+		for _, d := range dbs {
+			if d.LatestSnapshot == 0 || !repoSet[d.RepoID] {
+				continue
+			}
+			fmt.Fprintf(&sb, "- %s [%s] 快照 v%d\n", d.Name, d.DBType, d.LatestSnapshot)
+		}
+	}
+	// 优先取挂了本 feature 的 key；没有则退化为挂靠 repo 的 key。
+	keys, _ := e.St.ListRedisKeysByFeature(featureID)
+	if len(keys) == 0 {
+		keys, _ = e.St.ListRedisKeysByRepos(repoIDs)
+	}
+	if len(keys) > 0 {
+		sb.WriteString("\n## 缓存 key 引用\n\n")
+		for _, k := range keys {
+			fmt.Fprintf(&sb, "- `%s` TTL=%s 场景:%s\n", k.KeyPattern, k.TTL, k.Scenario)
+		}
+	}
+	fmt.Fprintf(&sb, "\n## 可用运行时（A11 探测）\n\n- %s\n", e.St.ProbeSummary())
+	report := sb.String()
+	if e.LLM.Available() {
+		if summarized, err := e.LLM.Complete(ctx,
+			"你是架构师。把以下探索材料整理成结构化的探索报告：涉及模块、接口、表结构、缓存 key 引用。每条结论附来源引用。",
+			report); err == nil && summarized != "" {
+			report = summarized
+		}
+	}
+	if err := e.St.SaveExplorationReport(featureID, report); err != nil {
+		return nil, err
+	}
+	e.St.IndexEntity(store.ChunkSource{EntityType: "exploration", EntityID: featureID,
+		Title: "探索报告", Text: report})
+	return map[string]any{"report_chars": len(report)}, nil
+}
+
+// ---------- B4 生成 spec（SDD：User Stories + FR 编号 + SC，对齐 Spec Kit spec-template） ----------
+
+func (e *Engine) b4Spec(ctx context.Context, featureID int64) (map[string]any, error) {
+	feat, err := e.St.GetFeature(featureID)
+	if err != nil {
+		return nil, err
+	}
+	report, _ := e.St.LatestExplorationReport(featureID)
+	reqs, _ := e.St.ListRequirements(featureID)
+	tplName, tplContent, tplVer, _ := e.St.DefaultTemplate("spec")
+
+	vars := map[string]string{
+		"feature_title":      feat.Title,
+		"date":               time.Now().Format("2006-01-02"),
+		"status":             "Draft（待架构组审核）",
+		"input":              truncate(feat.Description, 200),
+		"user_stories":       buildUserStories(reqs),
+		"edge_cases":         buildEdgeCases(reqs),
+		"fr_list":            buildFRList(reqs),
+		"entities":           buildEntities(report),
+		"sc_list":            buildSCList(reqs),
+		"assumptions":        buildAssumptions(reqs),
+		"exploration_summary": report,
+		"api_changes":        "（来自探索报告的接口变更，见上下文）",
+		"schema_changes":     "（来自 A4 schema diff，见上下文）",
+	}
+	spec := render(tplContent, vars)
+	if e.LLM.Available() {
+		if polished, err := e.LLM.Complete(ctx,
+			"你是资深工程师。基于模板草稿与探索报告写出可评审的微服务 spec。严格遵守模板的 SDD 章节结构（User Scenarios / Functional Requirements FR-编号 / Success Criteria SC-编号 / Assumptions），不得删减章节。",
+			spec); err == nil && polished != "" {
+			spec = polished
+		}
+		// evaluator-optimizer 循环（PRD：只用于 B4 spec 生成）：
+		// 生成 → 自评 → 按意见修订，最多 2 轮；评审通过（PASS）或 LLM 不可用时退出。
+		for i := 0; i < 2; i++ {
+			critique, err := e.LLM.Complete(ctx,
+				"你是严格的架构评审。检查 spec 的完整性、与需求条目的一致性、可执行性。只输出问题列表；没有问题输出 PASS。",
+				spec)
+			if err != nil || critique == "" {
+				break
+			}
+			if strings.Contains(strings.ToUpper(critique), "PASS") && len(critique) < 200 {
+				break
+			}
+			revised, err := e.LLM.Complete(ctx,
+				"按评审意见修订 spec，保持章节结构，输出完整修订版。",
+				spec+"\n\n评审意见：\n"+critique)
+			if err != nil || revised == "" {
+				break
+			}
+			spec = revised
+		}
+	}
+	ver, err := e.St.SaveSpec(featureID, spec, false)
+	if err != nil {
+		return nil, err
+	}
+	e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: featureID,
+		Title: fmt.Sprintf("Spec v%d: %s", ver, feat.Title), Text: spec})
+	return map[string]any{"spec_version": ver, "template": tplName, "template_version": tplVer}, nil
+}
+
+// buildUserStories：每条需求条目 → 一个独立可测的用户故事（P1..Pn）。
+func buildUserStories(reqs []model.Requirement) string {
+	if len(reqs) == 0 {
+		return "（B1 未产出需求条目，spec 待补）"
+	}
+	var sb strings.Builder
+	for i, r := range reqs {
+		p := fmt.Sprintf("P%d", i+1)
+		fmt.Fprintf(&sb, "### User Story %d - %s (Priority: %s)\n\n", i+1, r.Title, p)
+		fmt.Fprintf(&sb, "%s\n\n", firstLine(r.Description, r.Title))
+		fmt.Fprintf(&sb, "**Why this priority**: %s\n\n", whyPriority(i, r))
+		fmt.Fprintf(&sb, "**Independent Test**: 可通过验收矩阵中 US%d 对应的用例独立验证（%s）。\n\n", i+1, r.Title)
+		sb.WriteString("**Acceptance Scenarios**:\n\n")
+		fmt.Fprintf(&sb, "1. **Given** 前置条件已满足, **When** 执行「%s」主流程, **Then** 返回成功且结果符合预期\n", r.Title)
+		fmt.Fprintf(&sb, "2. **Given** 构造边界输入（空值/最大长度/并发）, **When** 触发「%s」, **Then** 系统行为符合边界预期\n", r.Title)
+		fmt.Fprintf(&sb, "3. **Given** 构造非法输入或依赖故障, **When** 触发「%s」, **Then** 返回明确错误码，不产生脏数据\n\n", r.Title)
+		sb.WriteString("---\n\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func whyPriority(i int, r model.Requirement) string {
+	if r.Ambiguity != "" {
+		return "核心价值待澄清（存在歧义标注），先按最高优先级推进以便尽早暴露问题"
+	}
+	if i == 0 {
+		return "该故事是核心主流程，独立交付即构成最小可用价值（MVP）"
+	}
+	return fmt.Sprintf("在 P%d 之上的增量价值，可独立开发、独立测试、独立演示", i)
+}
+
+// buildFRList：FR-001 编号 + MUST 句式（NEEDS CLARIFICATION 标注歧义）。
+func buildFRList(reqs []model.Requirement) string {
+	var sb strings.Builder
+	for i, r := range reqs {
+		fmt.Fprintf(&sb, "- **FR-%03d**: System MUST %s", i+1, normFR(r.Title, r.Description))
+		if r.Ambiguity != "" {
+			fmt.Fprintf(&sb, " [NEEDS CLARIFICATION: %s]", r.Ambiguity)
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+func normFR(title, desc string) string {
+	t := strings.TrimSpace(title)
+	if d := strings.TrimSpace(firstLine(desc, "")); d != "" && !strings.Contains(d, t) {
+		return fmt.Sprintf("支持「%s」——%s", t, d)
+	}
+	return fmt.Sprintf("支持「%s」", t)
+}
+
+func buildEdgeCases(reqs []model.Requirement) string {
+	var sb strings.Builder
+	for _, r := range reqs {
+		fmt.Fprintf(&sb, "- 「%s」在边界条件（空值/上限/并发）下的行为？\n", r.Title)
+		fmt.Fprintf(&sb, "- 「%s」在依赖故障（下游超时/DB 不可用）时如何降级？\n", r.Title)
+		if r.Ambiguity != "" {
+			fmt.Fprintf(&sb, "- 「%s」歧义未消除前的默认行为是什么？（%s）\n", r.Title, r.Ambiguity)
+		}
+	}
+	return sb.String()
+}
+
+func buildEntities(report string) string {
+	if report == "" {
+		return "- （待探索报告确认涉及的数据实体）"
+	}
+	return "- 数据实体与表结构以探索报告的 A4 schema 快照为准；接口出入参见 A3 接口定义。"
+}
+
+func buildSCList(reqs []model.Requirement) string {
+	var sb strings.Builder
+	for i := range reqs {
+		fmt.Fprintf(&sb, "- **SC-%03d**: 「%s」对应验收场景全部通过，用例覆盖率 100%%，P99 延迟达标\n", i+1, reqs[i].Title)
+	}
+	sb.WriteString("- **SC-999**: 发布后无 P1/P2 级线上问题（回滚说明可执行）\n")
+	return sb.String()
+}
+
+func buildAssumptions(reqs []model.Requirement) string {
+	var sb strings.Builder
+	sb.WriteString("- 需求条目以 B1 解析结果为准；歧义条目在消除前按当前默认行为实现\n")
+	for _, r := range reqs {
+		if r.Ambiguity != "" {
+			fmt.Fprintf(&sb, "- 「%s」存在待澄清点：%s\n", r.Title, r.Ambiguity)
+		}
+	}
+	sb.WriteString("- 依赖服务与数据以探索报告（B3）与 A4 schema 快照为准\n")
+	return sb.String()
+}
+
+func firstLine(s, def string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return t
+		}
+	}
+	return def
+}
+
+// ---------- B5 生成 plan（SDD tasks-template：Phase 组织 + T 编号 + US 追溯） ----------
+
+func (e *Engine) b5Plan(ctx context.Context, featureID int64) (map[string]any, error) {
+	feat, err := e.St.GetFeature(featureID)
+	if err != nil {
+		return nil, err
+	}
+	spec, specVer, _, _ := e.St.LatestSpec(featureID)
+	reqs, _ := e.St.ListRequirements(featureID)
+	_, tplContent, _, _ := e.St.DefaultTemplate("plan")
+	repoIDs, _ := e.St.FeatureRepoIDs(featureID)
+	repos, _ := e.St.ListRepos()
+	repoNames := []string{}
+	for _, rid := range repoIDs {
+		for _, r := range repos {
+			if r.ID == rid {
+				repoNames = append(repoNames, r.Name)
+			}
+		}
+	}
+
+	// Phase 1/2：Setup + Foundational（共享基建）
+	var tasks strings.Builder
+	tasks.WriteString("### Phase 1: Setup (Shared Infrastructure)\n\n")
+	tasks.WriteString("**Purpose**: 项目初始化与基本结构\n\n")
+	fmt.Fprintf(&tasks, "- [ ] T001 按 spec v%d 建立分支与目录结构\n", specVer)
+	fmt.Fprintf(&tasks, "- [ ] T002 [P] 更新接口文档（A3）与 DB schema 迁移（A4 快照对齐）\n\n")
+	tasks.WriteString("### Phase 2: Foundational (Blocking Prerequisites)\n\n")
+	tasks.WriteString("**Purpose**: 用户故事实现前必须完成的核心基建\n\n")
+	fmt.Fprintf(&tasks, "- [ ] T003 契约先行：定义 %s 的接口契约与错误码\n", strings.Join(repoNames, " / "))
+	tasks.WriteString("- [ ] T004 [P] 配置日志、监控与降级开关\n")
+	tasks.WriteString("\n**Checkpoint**: 基建就绪，用户故事可并行开工\n\n")
+	// Phase 3+：按用户故事组织
+	tid := 5
+	for i, r := range reqs {
+		fmt.Fprintf(&tasks, "### Phase %d: User Story %d - %s (Priority: P%d) 🎯 %s\n\n", i+3, i+1, r.Title, i+1, map[bool]string{true: "MVP", false: ""}[i == 0])
+		fmt.Fprintf(&tasks, "**Goal**: %s（追溯 FR-%03d / US%d）\n\n", firstLine(r.Description, r.Title), i+1, i+1)
+		fmt.Fprintf(&tasks, "- [ ] T%03d [US%d] 实现「%s」主流程\n", tid, i+1, r.Title)
+		tid++
+		fmt.Fprintf(&tasks, "- [ ] T%03d [P] [US%d] 边界与异常路径处理（对齐 FR-%03d 的 Edge Cases）\n", tid, i+1, i+1)
+		tid++
+		fmt.Fprintf(&tasks, "- [ ] T%03d [P] [US%d] 契约测试与用例联调（对齐 SC-%03d）\n\n", tid, i+1, i+1)
+		tid++
+	}
+	// 估点：按 T 编号
+	var estimates strings.Builder
+	for t := 1; t < tid; t++ {
+		points := 1
+		if t%3 == 0 {
+			points = 2
+		}
+		fmt.Fprintf(&estimates, "- T%03d: %d 点\n", t, points)
+	}
+
+	plan := render(tplContent, map[string]string{
+		"feature_title":     feat.Title,
+		"feature_id":        fmt.Sprintf("%d", featureID),
+		"date":              time.Now().Format("2006-01-02"),
+		"spec_version":      fmt.Sprintf("%d", specVer),
+		"summary":           firstLine(spec, "见 spec v"+fmt.Sprintf("%d", specVer)),
+		"tech_language":     "Go 1.27（感知自仓库 go.mod / 探测结果）",
+		"tech_dependencies": strings.Join(repoNames, ", ") + "（微服务，gRPC/RabbitMQ 见物料图谱 CALLS 边）",
+		"tech_storage":      "各服务独占数据库（A4 快照为准）",
+		"tech_testing":      "平台内用例集（B6/A5）+ 服务单测",
+		"tech_platform":     "Linux 容器（Jiade 演示环境）",
+		"tech_project_type": "微服务",
+		"tech_performance":  "见 spec SC 指标（P99 延迟）",
+		"tech_constraints":  "向后兼容；缓存一致性（Redis key 设计见 A4）",
+		"tech_scale":        strings.Join(repoNames, " / ") + "，QPS 见 SC 指标",
+		"source_tree":       strings.Join(repoNames, "/\n") + "/\n├── cmd/<svc>/main.go\n├── api/\n├── service/\n└── repo/",
+		"structure_decision": "沿用各微服务现有 api → service → repo → domain 纵切分层",
+		"complexity_rows":   "| - | - | - |",
+		"tasks":             tasks.String(),
+		"deps":              "- T001 → T002/T003/T004（Setup 先行）\n- 每个 US 的 T 编号连续，[P] 任务可并行\n- schema 变更先于代码变更",
+		"estimates":         estimates.String(),
+	})
+	if e.LLM.Available() {
+		if refined, err := e.LLM.Complete(ctx,
+			"你是开发组长。把 spec 拆成可执行 plan，严格遵守模板的 SDD 结构：Technical Context 九字段、Constitution Check、Phase 组织的任务（T 编号、[P] 可并行、[US-n] 追溯）。",
+			plan); err == nil && refined != "" {
+			plan = refined
+		}
+	}
+	ver, err := e.St.SavePlan(featureID, plan)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"plan_version": ver}, nil
+}
+
+// ---------- B6 生成测试用例（入 A5） ----------
+
+func (e *Engine) b6TestCases(ctx context.Context, featureID int64) (map[string]any, error) {
+	reqs, err := e.St.ListRequirements(featureID)
+	if err != nil {
+		return nil, err
+	}
+	env := e.St.ProbeSummary()
+	created := []int64{}
+	// B6 规则降级时优先用 testcase 模板渲染（A6：模板接线）。
+	_, testcaseTpl, _, tplErr := e.St.DefaultTemplate("testcase")
+	kinds := []struct{ title, given, when, expected, priority string }{
+		{"Happy Path", "前置条件已满足，环境与依赖可用", "执行主流程的标准输入", "返回成功，数据落库正确", "P1"},
+		{"Boundary", "构造临界值输入（空/最大/最小/并发）", "触发边界条件", "系统行为符合边界预期，无异常", "P2"},
+		{"Error Path", "构造非法输入或依赖故障", "触发校验失败/依赖超时/DB 不可用", "返回明确错误码，不产生脏数据", "P2"},
+	}
+	for i, r := range reqs {
+		var cases []model.TestCase
+		if e.LLM.Available() {
+			cases, _ = e.llmGenCases(ctx, r.Title, r.Description, env)
+		}
+		if len(cases) == 0 {
+			for _, k := range kinds {
+				pre, steps, exp := "Given "+k.given, "When "+k.when, "Then "+k.expected
+				if tplErr == nil {
+					doc := render(testcaseTpl, map[string]string{
+						"requirement_title": r.Title, "us_id": fmt.Sprintf("US%d", i+1), "fr_id": fmt.Sprintf("FR%d", r.ID),
+						"priority": k.priority, "given": k.given, "when": k.when, "expected": k.expected, "env_runtime": env,
+					})
+					if p2, s2, e2, ok := extractScenario(doc); ok {
+						pre, steps, exp = p2, s2, e2
+					}
+				}
+				cases = append(cases, model.TestCase{
+					FeatureID: featureID, RequirementID: r.ID,
+					Title: fmt.Sprintf("[%s][US%d] %s — %s", k.priority, i+1, r.Title, k.title),
+					Preconditions: pre,
+					Steps:         steps,
+					Expected:      exp,
+					EnvRuntime:    env,
+				})
+			}
+		}
+		for i := range cases {
+			c := cases[i]
+			c.FeatureID = featureID
+			c.RequirementID = r.ID
+			if c.EnvRuntime == "" {
+				c.EnvRuntime = env
+			}
+			if err := e.St.CreateTestCase(&c); err != nil {
+				return nil, err
+			}
+			created = append(created, c.ID)
+			e.St.IndexEntity(store.ChunkSource{EntityType: "testcase", EntityID: c.ID,
+				Title: "用例: " + c.Title, Text: c.Preconditions + "\n" + c.Steps + "\n" + c.Expected})
+		}
+	}
+	return map[string]any{"case_count": len(created)}, nil
+}
+
+func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]model.TestCase, error) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"cases": map[string]any{"type": "array", "items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"title":         map[string]any{"type": "string"},
+					"preconditions": map[string]any{"type": "string"},
+					"steps":         map[string]any{"type": "string"},
+					"expected":      map[string]any{"type": "string"},
+				},
+			}},
+		},
+	}
+	raw, err := e.LLM.Structured(ctx, "你是测试专家。按 SDD Acceptance Scenario 格式设计用例：preconditions 以 Given 开头，steps 以 When 开头，expected 以 Then 开头；标题带 [优先级][US 编号] 前缀；覆盖 Happy Path / Boundary / Error Path 三类。",
+		fmt.Sprintf("需求：%s\n描述：%s\n执行环境：%s", title, desc, env), schema)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Cases []model.TestCase `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out.Cases, nil
+}
+
+// ---------- B7 验收：需求 × 用例覆盖矩阵 ----------
+
+func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]any, error) {
+	reqs, err := e.St.ListRequirements(featureID)
+	if err != nil {
+		return nil, err
+	}
+	cases, _ := e.St.ListTestCases(featureID)
+	byReq := map[int64][]model.TestCase{}
+	for _, c := range cases {
+		byReq[c.RequirementID] = append(byReq[c.RequirementID], c)
+	}
+	var sb strings.Builder
+	sb.WriteString("# 验收报告：需求 × 用例矩阵\n\n")
+	uncovered := 0
+	for _, r := range reqs {
+		cs := byReq[r.ID]
+		fmt.Fprintf(&sb, "## %s\n\n", r.Title)
+		if len(cs) == 0 {
+			uncovered++
+			sb.WriteString("**未覆盖** ⚠️\n\n")
+			continue
+		}
+		for _, c := range cs {
+			res := c.Result
+			if res == "" {
+				res = "未执行"
+			}
+			fmt.Fprintf(&sb, "- %s — 结果: %s\n", c.Title, res)
+		}
+		sb.WriteString("\n")
+	}
+	fmt.Fprintf(&sb, "\n未覆盖需求条目数：%d\n", uncovered)
+	report := sb.String()
+	if e.LLM.Available() {
+		if summarized, err := e.LLM.Complete(ctx,
+			"你是产品经理。核对以下验收矩阵，输出结论与风险，未覆盖项高亮。", report); err == nil && summarized != "" {
+			report = summarized
+		}
+	}
+	e.St.IndexEntity(store.ChunkSource{EntityType: "acceptance", EntityID: featureID,
+		Title: "验收报告", Text: report})
+	e.St.SaveAcceptanceReport(featureID, report)
+	return map[string]any{"uncovered": uncovered, "requirement_count": len(reqs)}, nil
+}
+
+// ---------- B8 发布单（入 A10） ----------
+
+func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (map[string]any, error) {
+	feat, err := e.St.GetFeature(featureID)
+	if err != nil {
+		return nil, err
+	}
+	cases, _ := e.St.ListTestCases(featureID)
+	pass, fail := 0, 0
+	for _, c := range cases {
+		switch c.Result {
+		case "pass":
+			pass++
+		case "fail":
+			fail++
+		}
+	}
+	// Changes 按需求条目 + FR/US 追溯（SDD release 结构）
+	var changes strings.Builder
+	reqs, _ := e.St.ListRequirements(featureID)
+	for i, r := range reqs {
+		fmt.Fprintf(&changes, "- **US%d / FR-%03d** %s：实现并验收\n", i+1, i+1, r.Title)
+	}
+	if changes.Len() == 0 {
+		changes.WriteString("- 详见 spec 与探索报告\n")
+	}
+	var trace strings.Builder
+	trace.WriteString("- Spec / Plan / 用例集：见 feature 产物物料（可按版本回放）\n")
+	fmt.Fprintf(&trace, "- 用例执行：通过 %d，失败 %d，共 %d\n", pass, fail, len(cases))
+	trace.WriteString("- 物料图谱：feature 节点双向关联可回放\n")
+	note := fmt.Sprintf("Feature: %s\n用例执行：通过 %d，失败 %d，共 %d。",
+		feat.Title, pass, fail, len(cases))
+	_, tplContent, _, _ := e.St.DefaultTemplate("release")
+	version := fmt.Sprintf("v0.1.%d", time.Now().Unix()%100000)
+	payload := map[string]any{"run_id": runID, "feature_id": featureID, "cases_pass": pass, "cases_fail": fail}
+	rel := &model.Release{
+		FeatureID: featureID,
+		Version:   version,
+		ReleaseNote: render(tplContent, map[string]string{
+			"version": version, "date": time.Now().Format("2006-01-02"),
+			"feature_title": feat.Title,
+			"summary":       note,
+			"changes":       changes.String(),
+			"traceability":  trace.String(),
+			"migration":     "按发布单步骤执行；schema 变更先行备份。",
+			"release_note":  note,
+			"rollback_note": "回滚：恢复上一发布版本，按复杂度追踪表反向执行，清理新增缓存 key。",
+		}),
+		RollbackNote: "恢复上一版本；按发布单反向执行。",
+		Status:       "draft", PayloadJSON: mustJSONStr(payload),
+	}
+	if e.LLM.Available() {
+		if rn, err := e.LLM.Complete(ctx, "你是运维。基于验收信息写 release note 与回滚说明。",
+			note+"\n\n回滚要求：可执行、分步骤。"); err == nil && rn != "" {
+			rel.ReleaseNote = rn
+		}
+	}
+	if err := e.St.CreateRelease(rel); err != nil {
+		return nil, err
+	}
+	e.St.IndexEntity(store.ChunkSource{EntityType: "release", EntityID: rel.ID,
+		Title: "发布单 " + version, Text: rel.ReleaseNote + "\n" + rel.RollbackNote})
+	return map[string]any{"release_id": rel.ID, "version": version}, nil
+}
+
+// ---------- 工具 ----------
+
+var scenarioRe = regexp.MustCompile(`(?m)- \*\*(Given|When|Then)\*\*\s*(.+)$`)
+
+// extractScenario 从 testcase 模板渲染结果中提取 Given/When/Then 三要素。
+func extractScenario(doc string) (pre, steps, exp string, ok bool) {
+	m := map[string]string{}
+	for _, mm := range scenarioRe.FindAllStringSubmatch(doc, -1) {
+		m[mm[1]] = strings.TrimSpace(mm[2])
+	}
+	if m["Given"] == "" || m["When"] == "" || m["Then"] == "" {
+		return "", "", "", false
+	}
+	return "Given " + m["Given"], "When " + m["When"], "Then " + m["Then"], true
+}
+
+func render(tpl string, vars map[string]string) string {
+	out := tpl
+	for k, v := range vars {
+		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
+	}
+	return out
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+func str(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func mustJSONStr(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

@@ -1,0 +1,114 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// TestWithTools 验证 function calling 循环：首轮模型请求工具，次轮拿到结果后给出最终回答。
+func TestWithTools(t *testing.T) {
+	var gotTools []toolSpec
+	var toolResult string
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var req chatReq
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			gotTools = req.Tools
+			json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id":   "call_1",
+						"type": "function",
+						"function": map[string]any{
+							"name":      "lookup",
+							"arguments": `{"query":"acct"}`,
+						},
+					}},
+				}}},
+			})
+			return
+		}
+		// 第二轮：应带 assistant(tool_calls) + tool 消息
+		if len(req.Messages) != 4 || req.Messages[3].Role != "tool" || req.Messages[3].ToolCallID != "call_1" {
+			t.Errorf("第二轮消息不对: %+v", req.Messages)
+		}
+		toolResult = req.Messages[3].Content
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": "最终回答"}}},
+		})
+	}))
+	defer srv.Close()
+
+	o := &openAI{base: srv.URL, model: "m", client: srv.Client()}
+	ans, err := o.WithTools(context.Background(), "sys", "user", []Tool{{
+		Name:        "lookup",
+		Description: "查物料",
+		Parameters:  map[string]any{"type": "object"},
+		Run: func(ctx context.Context, args string) (string, error) {
+			if args != `{"query":"acct"}` {
+				t.Errorf("工具参数不对: %s", args)
+			}
+			return "工具结果", nil
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "最终回答" {
+		t.Errorf("回答不对: %s", ans)
+	}
+	if len(gotTools) != 1 || gotTools[0].Function.Name != "lookup" {
+		t.Errorf("工具声明没传出: %+v", gotTools)
+	}
+	if toolResult != "工具结果" {
+		t.Errorf("工具结果没回灌: %s", toolResult)
+	}
+}
+
+// TestWithToolsNoCall 模型直接回答时不走工具循环。
+func TestWithToolsNoCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": "直接回答"}}},
+		})
+	}))
+	defer srv.Close()
+	o := &openAI{base: srv.URL, model: "m", client: srv.Client()}
+	ans, err := o.WithTools(context.Background(), "s", "u", nil)
+	if err != nil || ans != "直接回答" {
+		t.Fatalf("ans=%q err=%v", ans, err)
+	}
+}
+
+// TestMaskOutbound 验证 llm.mask 脱敏规则在出站前生效。
+func TestMaskOutbound(t *testing.T) {
+	get := mapGetter(func(key string) string {
+		if key == "llm.mask" {
+			return "\\d{11}\nAKIA[0-9A-Z]+"
+		}
+		return ""
+	})
+	d := &Dynamic{Src: get}
+	out := d.maskOutbound("手机号 13812345678，密钥 AKIAIOSFODNN7EXAMPLE 完")
+	if strings.Contains(out, "13812345678") || strings.Contains(out, "AKIAIOSFODNN7EXAMPLE") {
+		t.Errorf("脱敏失败: %s", out)
+	}
+	if !strings.Contains(out, "[已脱敏]") {
+		t.Errorf("缺少替换标记: %s", out)
+	}
+}
+
+type mapGetter func(key string) string
+
+func (f mapGetter) GetSetting(key string) string { return f(key) }
+
+var _ = io.Discard

@@ -1,0 +1,944 @@
+// Package store: 物料实体 CRUD（A 层）、workflow 产物持久化（B 层）。GORM 实现。
+package store
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"sentia/internal/model"
+)
+
+var ErrNotFound = gorm.ErrRecordNotFound
+
+// ---------- 项目（A1） ----------
+
+func (s *Store) CreateProject(p *model.Project) error {
+	p.CreatedAt = Now()
+	return s.db.Create(p).Error
+}
+
+func (s *Store) UpdateProject(p *model.Project) error {
+	return s.db.Model(p).Updates(map[string]any{
+		"name": p.Name, "description": p.Description, "group_name": p.GroupName,
+		"start_date": p.StartDate, "end_date": p.EndDate,
+	}).Error
+}
+
+func (s *Store) DeleteProject(id int64) error {
+	return s.db.Delete(&model.Project{}, id).Error
+}
+
+type ProjectWithCounts struct {
+	model.Project
+	FeatureCount int64 `json:"feature_count"`
+	RepoCount    int64 `json:"repo_count"`
+}
+
+func (s *Store) ListProjects() ([]ProjectWithCounts, error) {
+	out := []ProjectWithCounts{}
+	err := s.db.Table("projects AS p").
+		Select(`p.*,
+		  (SELECT COUNT(*) FROM features f WHERE f.project_id = p.id) AS feature_count,
+		  (SELECT COUNT(*) FROM repos r WHERE r.project_id = p.id) AS repo_count`).
+		Order("p.id DESC").Scan(&out).Error
+	return out, err
+}
+
+// ---------- 代码库（A2） ----------
+
+func (s *Store) CreateRepo(r *model.Repo, tokenEnc string) error {
+	r.TokenEnc = tokenEnc
+	r.CreatedAt = Now()
+	return s.db.Create(r).Error
+}
+
+func (s *Store) UpdateRepo(r *model.Repo, tokenEnc string) error {
+	updates := map[string]any{
+		"project_id": r.ProjectID, "name": r.Name, "url": r.URL,
+		"branch_strategy": r.BranchStrategy, "default_branch": r.DefaultBranch, "description": r.Description,
+	}
+	if tokenEnc != "" {
+		updates["token_enc"] = tokenEnc
+	}
+	return s.db.Model(&model.Repo{}).Where("id = ?", r.ID).Updates(updates).Error
+}
+
+// DeleteRepo 删除 repo 并级联解除 repo_groups 关联（ADR 0003：只删关联行，Knot 数据不动）。
+func (s *Store) DeleteRepo(id int64) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("repo_id = ?", id).Delete(&model.RepoGroup{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.Repo{}, id).Error
+	})
+}
+
+func (s *Store) GetRepo(id int64) (*model.Repo, error) {
+	var r model.Repo
+	if err := s.db.First(&r, id).Error; err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Store) ListRepos() ([]model.Repo, error) {
+	// api_count 经 repo_groups 关联表统计（ADR 0003，前缀 knot_ 见 internal/knotapi）。
+	// knot 表尚未创建（首次启动 graph.New 早于引擎建表）时计 0，不阻断列表。
+	apiCount := `(SELECT COUNT(*) FROM knot_apis ka JOIN repo_groups rg ON rg.group_id = ka.group_id WHERE rg.repo_id = r.id) AS api_count`
+	if !s.db.Migrator().HasTable("knot_apis") || !s.db.Migrator().HasTable("repo_groups") {
+		apiCount = `0 AS api_count`
+	}
+	// 计算列回填：Repo 的项目名/三个计数字段带 gorm:"-"，Scan 不映射（恒零的存量 bug），
+	// 先扫进带列标签的行结构再回填，单条 SQL 不加往返。
+	type repoRow struct {
+		model.Repo
+		ProjectName string `gorm:"column:project_name"`
+		FileCount   int    `gorm:"column:file_count"`
+		APICount    int    `gorm:"column:api_count"`
+		DBCount     int    `gorm:"column:db_count"`
+	}
+	rows := []repoRow{}
+	err := s.db.Table("repos AS r").
+		Select(`r.*, p.name AS project_name,
+		  (SELECT COUNT(*) FROM repo_files f WHERE f.repo_id = r.id) AS file_count,
+		  ` + apiCount + `,
+		  (SELECT COUNT(*) FROM databases_ d WHERE d.repo_id = r.id) AS db_count`).
+		Joins("JOIN projects p ON p.id = r.project_id").
+		Order("r.id DESC").Scan(&rows).Error
+	out := make([]model.Repo, len(rows))
+	for i := range rows {
+		rows[i].Repo.ProjectName = rows[i].ProjectName
+		rows[i].Repo.FileCount = rows[i].FileCount
+		rows[i].Repo.APICount = rows[i].APICount
+		rows[i].Repo.DBCount = rows[i].DBCount
+		out[i] = rows[i].Repo
+	}
+	return out, err
+}
+
+func (s *Store) RepoTokenEnc(id int64) (string, error) {
+	var r model.Repo
+	if err := s.db.Select("token_enc").First(&r, id).Error; err != nil {
+		return "", err
+	}
+	return r.TokenEnc, nil
+}
+
+// ReplaceRepoFiles 重建 repo 文件索引（A2：注册后产出文件索引，HEAD 变化增量更新）。
+func (s *Store) ReplaceRepoFiles(repoID int64, files []model.RepoFile) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("repo_id = ?", repoID).Delete(&model.RepoFile{}).Error; err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(files, 200).Error
+	})
+}
+
+func (s *Store) ListRepoFiles(repoID int64) ([]model.RepoFile, error) {
+	out := []model.RepoFile{}
+	return out, s.db.Where("repo_id = ?", repoID).Order("path").Find(&out).Error
+}
+
+// ---------- 数据库 / 快照 / diff（A4） ----------
+
+func (s *Store) CreateDatabase(d *model.Database, dsnEnc string) error {
+	d.DSNEnc = dsnEnc
+	d.CreatedAt = Now()
+	return s.db.Create(d).Error
+}
+
+func (s *Store) DeleteDatabase(id int64) error {
+	return s.db.Delete(&model.Database{}, id).Error
+}
+
+func (s *Store) ListDatabases() ([]model.Database, error) {
+	out := []model.Database{}
+	err := s.db.Table("databases_ AS d").
+		Select(`d.*, r.name AS repo_name`).
+		Joins("JOIN repos r ON r.id = d.repo_id").
+		Order("d.id DESC").Scan(&out).Error
+	if err != nil {
+		return out, err
+	}
+	// latest_snapshot 是计算列：LatestSnapshot 字段带 gorm:"-"，Scan 不映射，
+	// 这里用分组 MAX(version) 统一回填，保证快照后列表即时更新。
+	var vers []struct {
+		DatabaseID int64 `gorm:"column:database_id"`
+		V          int   `gorm:"column:v"`
+	}
+	if err := s.db.Table("schema_snapshots").
+		Select("database_id, MAX(version) AS v").
+		Group("database_id").Scan(&vers).Error; err == nil {
+		byID := map[int64]int{}
+		for _, x := range vers {
+			byID[x.DatabaseID] = x.V
+		}
+		for i := range out {
+			out[i].LatestSnapshot = byID[out[i].ID]
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) DatabaseDSNEnc(id int64) (string, error) {
+	var d model.Database
+	if err := s.db.Select("dsn_enc").First(&d, id).Error; err != nil {
+		return "", err
+	}
+	return d.DSNEnc, nil
+}
+
+func (s *Store) DatabaseType(id int64) (string, error) {
+	var d model.Database
+	if err := s.db.Select("db_type").First(&d, id).Error; err != nil {
+		return "", err
+	}
+	return d.DBType, nil
+}
+
+// SaveSnapshot 存快照并生成与上一版的 diff（版本化）。
+func (s *Store) SaveSnapshot(databaseID int64, schemaJSON string) (version int, diffJSON string, err error) {
+	var prev model.SchemaSnapshot
+	prevErr := s.db.Where("database_id = ?", databaseID).Order("version DESC").First(&prev).Error
+	diffJSON = SchemaDiffJSON(prev.SchemaJSON, schemaJSON)
+	ver := 1
+	if prevErr == nil {
+		ver = prev.Version + 1
+	}
+	snap := model.SchemaSnapshot{DatabaseID: databaseID, Version: ver, SchemaJSON: schemaJSON, CreatedAt: Now()}
+	if err := s.db.Create(&snap).Error; err != nil {
+		return 0, "", err
+	}
+	if prevErr == nil {
+		diff := model.SchemaDiff{DatabaseID: databaseID, FromVersion: prev.Version, ToVersion: ver, DiffJSON: diffJSON, CreatedAt: Now()}
+		_ = s.db.Create(&diff).Error
+	}
+	return ver, diffJSON, nil
+}
+
+func (s *Store) ListSnapshots(databaseID int64) ([]model.SchemaSnapshot, error) {
+	out := []model.SchemaSnapshot{}
+	return out, s.db.Where("database_id = ?", databaseID).Order("version DESC").Find(&out).Error
+}
+
+func (s *Store) ListDiffs(databaseID int64) ([]model.SchemaDiff, error) {
+	out := []model.SchemaDiff{}
+	return out, s.db.Where("database_id = ?", databaseID).Order("id DESC").Find(&out).Error
+}
+
+// ---------- Redis key 设计（A4，手动录入） ----------
+
+func (s *Store) CreateRedisKey(k *model.RedisKeyDesign) error {
+	k.CreatedAt = Now()
+	return s.db.Create(k).Error
+}
+
+func (s *Store) DeleteRedisKey(id int64) error {
+	return s.db.Delete(&model.RedisKeyDesign{}, id).Error
+}
+
+func (s *Store) ListRedisKeys(repoID int64) ([]model.RedisKeyDesign, error) {
+	out := []model.RedisKeyDesign{}
+	q := s.db.Table("redis_keys AS k").
+		Select("k.*, r.name AS repo_name").
+		Joins("JOIN repos r ON r.id = k.repo_id")
+	if repoID > 0 {
+		q = q.Where("k.repo_id = ?", repoID)
+	}
+	return out, q.Order("k.id DESC").Scan(&out).Error
+}
+
+// ListRedisKeysByFeature 取挂了某 feature 的 key（A4 验收）。
+func (s *Store) ListRedisKeysByFeature(featureID int64) ([]model.RedisKeyDesign, error) {
+	out := []model.RedisKeyDesign{}
+	return out, s.db.Table("redis_keys AS k").
+		Select("k.*, r.name AS repo_name").
+		Joins("JOIN repos r ON r.id = k.repo_id").
+		Where("k.feature_id = ?", featureID).
+		Order("k.id DESC").Scan(&out).Error
+}
+
+// ListRedisKeysByRepos 取一组 repo 的 key（B3 探索按挂靠过滤的兜底）。
+func (s *Store) ListRedisKeysByRepos(repoIDs []int64) ([]model.RedisKeyDesign, error) {
+	out := []model.RedisKeyDesign{}
+	if len(repoIDs) == 0 {
+		return out, nil
+	}
+	return out, s.db.Table("redis_keys AS k").
+		Select("k.*, r.name AS repo_name").
+		Joins("JOIN repos r ON r.id = k.repo_id").
+		Where("k.repo_id IN ?", repoIDs).
+		Order("k.id DESC").Scan(&out).Error
+}
+
+// ---------- 测试用例（A5） ----------
+
+func (s *Store) CreateTestCase(c *model.TestCase) error {
+	c.CreatedAt = Now()
+	return s.db.Create(c).Error
+}
+
+func (s *Store) UpdateTestCase(c *model.TestCase) error {
+	return s.db.Model(c).Updates(map[string]any{
+		"title": c.Title, "preconditions": c.Preconditions, "steps": c.Steps,
+		"expected": c.Expected, "env_runtime": c.EnvRuntime, "result": c.Result,
+		"requirement_id": c.RequirementID, "feature_id": c.FeatureID,
+	}).Error
+}
+
+func (s *Store) DeleteTestCase(id int64) error {
+	return s.db.Delete(&model.TestCase{}, id).Error
+}
+
+func (s *Store) ListTestCases(featureID int64) ([]model.TestCase, error) {
+	out := []model.TestCase{}
+	q := s.db.Table("test_cases AS c").
+		Select("c.*, r.title AS requirement_title").
+		Joins("LEFT JOIN requirements r ON r.id = c.requirement_id")
+	if featureID > 0 {
+		q = q.Where("c.feature_id = ?", featureID)
+	}
+	return out, q.Order("c.id").Scan(&out).Error
+}
+
+// ---------- 模板（A6） ----------
+
+func (s *Store) ListTemplates(kind string) ([]model.Template, error) {
+	out := []model.Template{}
+	q := s.db.Order("kind, version DESC")
+	if kind != "" {
+		q = q.Where("kind = ?", kind)
+	}
+	return out, q.Find(&out).Error
+}
+
+func (s *Store) CreateTemplate(name, kind, content string, isDefault bool, rollout int) error {
+	if rollout < 0 || rollout > 100 {
+		return fmt.Errorf("灰度比例必须在 0-100 之间")
+	}
+	var maxVer int
+	s.db.Model(&model.Template{}).Where("name = ?", name).Select("COALESCE(MAX(version), 0)").Scan(&maxVer)
+	return s.db.Create(&model.Template{
+		Name: name, Kind: kind, Content: content, Version: maxVer + 1, IsDefault: isDefault, Rollout: rollout, CreatedAt: Now(),
+	}).Error
+}
+
+// DefaultTemplate 取某 kind 当前生效的默认模板；跳过灰度为 0（停用）的版本（A6）。
+func (s *Store) DefaultTemplate(kind string) (name, content string, version int, err error) {
+	var t model.Template
+	err = s.db.Where("kind = ? AND rollout > 0", kind).Order("is_default DESC, version DESC").First(&t).Error
+	return t.Name, t.Content, t.Version, err
+}
+
+// ---------- feature（A9）+ 状态机 ----------
+
+func (s *Store) CreateFeature(f *model.Feature) error {
+	f.State = "draft"
+	f.CreatedAt = Now()
+	f.UpdatedAt = Now()
+	return s.db.Create(f).Error
+}
+
+func (s *Store) UpdateFeature(f *model.Feature) error {
+	return s.db.Model(f).Updates(map[string]any{
+		"project_id": f.ProjectID, "title": f.Title, "description": f.Description,
+		"iteration_id": f.IterationID, "updated_at": Now(),
+	}).Error
+}
+
+func (s *Store) DeleteFeature(id int64) error {
+	return s.db.Delete(&model.Feature{}, id).Error
+}
+
+func (s *Store) GetFeature(id int64) (*model.Feature, error) {
+	var f model.Feature
+	err := s.db.Table("features AS f").
+		Select("f.*, p.name AS project_name, sp.name AS sprint_name").
+		Joins("JOIN projects p ON p.id = f.project_id").
+		Joins("LEFT JOIN sprints sp ON sp.id = f.iteration_id").
+		Where("f.id = ?", id).Scan(&f).Error
+	if err != nil {
+		return nil, err
+	}
+	if f.ID == 0 {
+		return nil, ErrNotFound
+	}
+	return &f, nil
+}
+
+func (s *Store) ListFeatures(projectID int64) ([]model.Feature, error) {
+	return s.listFeatures(projectID, 0)
+}
+
+// ListFeaturesBySprint 取某迭代下的 feature（A8 验收：列表导出）。
+func (s *Store) ListFeaturesBySprint(sprintID int64) ([]model.Feature, error) {
+	return s.listFeatures(0, sprintID)
+}
+
+func (s *Store) listFeatures(projectID, sprintID int64) ([]model.Feature, error) {
+	out := []model.Feature{}
+	q := s.db.Table("features AS f").
+		Select("f.*, p.name AS project_name, sp.name AS sprint_name").
+		Joins("JOIN projects p ON p.id = f.project_id").
+		Joins("LEFT JOIN sprints sp ON sp.id = f.iteration_id")
+	if projectID > 0 {
+		q = q.Where("f.project_id = ?", projectID)
+	}
+	if sprintID > 0 {
+		q = q.Where("f.iteration_id = ?", sprintID)
+	}
+	return out, q.Order("f.id DESC").Scan(&out).Error
+}
+
+// AdvanceFeature 推进状态机；非法跳转返回错误并记审计。
+func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error {
+	f, err := s.GetFeature(id)
+	if err != nil {
+		return err
+	}
+	if !model.CanTransition(f.State, to) {
+		s.Audit(userID, byUser, "feature.state.rejected", "feature", id,
+			fmt.Sprintf("非法跳转 %s → %s", f.State, to))
+		return fmt.Errorf("非法状态跳转: %s → %s", f.State, to)
+	}
+	from := f.State
+	if err := s.db.Model(&model.Feature{}).Where("id = ?", id).
+		Update("state", to).Error; err != nil {
+		return err
+	}
+	s.Audit(userID, byUser, "feature.state", "feature", id, fmt.Sprintf("%s → %s", from, to))
+	return nil
+}
+
+// FeatureCycleStats 北极星指标基线：每个 feature 从 draft 到 released 的耗时。
+func (s *Store) FeatureCycleStats() (map[string]any, error) {
+	var row struct {
+		Total       int64    `json:"total"`
+		Released    int64    `json:"released"`
+		AvgCycleDay float64  `json:"avg_cycle_days"`
+	}
+	err := s.db.Table("features").Select(
+		`COUNT(*) AS total,
+		 SUM(CASE WHEN state = 'released' THEN 1 ELSE 0 END) AS released,
+		 AVG(CASE WHEN state = 'released' THEN (julianday(updated_at) - julianday(created_at)) END) AS avg_cycle_day`).
+		Scan(&row).Error
+	if err != nil {
+		return map[string]any{}, err
+	}
+	return map[string]any{
+		"total": row.Total, "released": row.Released, "avg_cycle_days": row.AvgCycleDay,
+	}, nil
+}
+
+// ---------- 周期（A8） ----------
+
+func (s *Store) CreateSprint(sp *model.Sprint) error {
+	return s.db.Create(sp).Error
+}
+
+func (s *Store) DeleteSprint(id int64) error {
+	return s.db.Delete(&model.Sprint{}, id).Error
+}
+
+func (s *Store) ListSprints(projectID int64) ([]model.Sprint, error) {
+	out := []model.Sprint{}
+	q := s.db.Table("sprints AS s").
+		Select("s.*, (SELECT COUNT(*) FROM features f WHERE f.iteration_id = s.id) AS feature_count")
+	if projectID > 0 {
+		q = q.Where("s.project_id = ?", projectID)
+	}
+	return out, q.Order("s.id DESC").Scan(&out).Error
+}
+
+// ---------- 发布记录（A10） ----------
+
+func (s *Store) CreateRelease(r *model.Release) error {
+	r.CreatedAt = Now()
+	return s.db.Create(r).Error
+}
+
+func (s *Store) ArchiveRelease(id int64) error {
+	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("status", "archived").Error
+}
+
+// LatestRelease 取 feature 最新发布单。
+func (s *Store) LatestRelease(featureID int64) (*model.Release, error) {
+	var r model.Release
+	if err := s.db.Where("feature_id = ?", featureID).Order("id DESC").First(&r).Error; err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// SetReleaseWebhookStatus 记录 CI webhook 投递状态。
+func (s *Store) SetReleaseWebhookStatus(id int64, status string) error {
+	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("webhook_status", status).Error
+}
+
+// UpdateReleasePayload 更新发布单 payload（补充代码 diff 等）。
+func (s *Store) UpdateReleasePayload(id int64, payload string) error {
+	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("payload_json", payload).Error
+}
+
+func (s *Store) ListReleases(featureID int64) ([]model.Release, error) {
+	out := []model.Release{}
+	q := s.db.Table("releases AS r").
+		Select("r.*, f.title AS feature_title").
+		Joins("JOIN features f ON f.id = r.feature_id")
+	if featureID > 0 {
+		q = q.Where("r.feature_id = ?", featureID)
+	}
+	return out, q.Order("r.id DESC").Scan(&out).Error
+}
+
+// ---------- 环境探测（A11） ----------
+
+func (s *Store) ReplaceProbes(results []model.ProbeResult) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("1 = 1").Delete(&model.ProbeResult{}).Error; err != nil {
+			return err
+		}
+		for i := range results {
+			results[i].DiscoveredAt = Now()
+		}
+		if len(results) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(results, 50).Error
+	})
+}
+
+func (s *Store) ListProbes() ([]model.ProbeResult, error) {
+	out := []model.ProbeResult{}
+	return out, s.db.Order("kind, name").Find(&out).Error
+}
+
+func (s *Store) ProbeSummary() string {
+	probes, err := s.ListProbes()
+	if err != nil || len(probes) == 0 {
+		return "未发现可用运行时"
+	}
+	out := ""
+	for _, p := range probes {
+		out += fmt.Sprintf("%s(%s %s) ", p.Name, p.Version, p.Path)
+	}
+	return out
+}
+
+// ---------- 需求条目与关联（B1/B2 产物） ----------
+
+func (s *Store) ReplaceRequirements(featureID int64, items []model.Requirement) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var ids []int64
+		tx.Model(&model.Requirement{}).Where("feature_id = ?", featureID).Pluck("id", &ids)
+		if len(ids) > 0 {
+			if err := tx.Where("requirement_id IN ?", ids).Delete(&model.RequirementRepo{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("feature_id = ?", featureID).Delete(&model.Requirement{}).Error; err != nil {
+			return err
+		}
+		for i := range items {
+			items[i].ID = 0
+			items[i].FeatureID = featureID
+			items[i].CreatedAt = Now()
+			if err := tx.Create(&items[i]).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) UpdateRequirement(id int64, title, description, ambiguity string) error {
+	return s.db.Model(&model.Requirement{}).Where("id = ?", id).
+		Updates(map[string]any{"title": title, "description": description, "ambiguity": ambiguity}).Error
+}
+
+func (s *Store) DeleteRequirement(id int64) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("requirement_id = ?", id).Delete(&model.RequirementRepo{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("requirement_id = ?", id).Delete(&model.TestCase{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.Requirement{}, id).Error
+	})
+}
+
+func (s *Store) ListRequirements(featureID int64) ([]model.Requirement, error) {
+	out := []model.Requirement{}
+	err := s.db.Table("requirements AS r").
+		Select(`r.*, (SELECT COUNT(*) FROM test_cases c WHERE c.requirement_id = r.id) AS case_count`).
+		Where("r.feature_id = ?", featureID).
+		Order("r.id").Scan(&out).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		var repos []model.RequirementRepo
+		if err := s.db.Table("requirement_repos AS rr").
+			Select("rr.*, rp.name AS repo_name").
+			Joins("JOIN repos rp ON rp.id = rr.repo_id").
+			Where("rr.requirement_id = ?", out[i].ID).Scan(&repos).Error; err == nil {
+			out[i].Repos = repos
+		}
+	}
+	return out, nil
+}
+
+// SetRequirementRepos 保存 B2 确认结果。
+func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("requirement_id = ?", reqID).Delete(&model.RequirementRepo{}).Error; err != nil {
+			return err
+		}
+		for _, r := range repos {
+			r.RequirementID = reqID
+			r.RepoName = ""
+			if err := tx.Create(&r).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// FeatureRepoIDs 汇总某 feature 下所有需求条目挂靠的 repo。
+func (s *Store) FeatureRepoIDs(featureID int64) ([]int64, error) {
+	var ids []int64
+	err := s.db.Table("requirement_repos").
+		Distinct("repo_id").
+		Where("requirement_id IN (?)",
+			s.db.Table("requirements").Select("id").Where("feature_id = ?", featureID)).
+		Pluck("repo_id", &ids).Error
+	return ids, err
+}
+
+// ---------- 探索报告 / spec / plan ----------
+
+func (s *Store) SaveExplorationReport(featureID int64, content string) error {
+	return s.db.Exec(`INSERT INTO exploration_reports(feature_id, content, created_at) VALUES(?,?,?)`,
+		featureID, content, Now()).Error
+}
+
+func (s *Store) LatestExplorationReport(featureID int64) (string, error) {
+	var content string
+	err := s.db.Table("exploration_reports").
+		Select("content").Where("feature_id = ?", featureID).
+		Order("id DESC").Limit(1).Scan(&content).Error
+	if err != nil {
+		return "", err
+	}
+	if content == "" {
+		return "", errors.New("无探索报告")
+	}
+	return content, nil
+}
+
+// SaveAcceptanceReport 保存 B7 验收报告。
+func (s *Store) SaveAcceptanceReport(featureID int64, content string) error {
+	return s.db.Exec(`INSERT INTO acceptance_reports(feature_id, content, created_at) VALUES(?,?,?)`,
+		featureID, content, Now()).Error
+}
+
+// LatestAcceptanceReport 取 feature 最新验收报告内容。
+func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
+	var content string
+	err := s.db.Table("acceptance_reports").
+		Select("content").Where("feature_id = ?", featureID).
+		Order("id DESC").Limit(1).Scan(&content).Error
+	if err != nil {
+		return "", err
+	}
+	if content == "" {
+		return "", errors.New("无验收报告")
+	}
+	return content, nil
+}
+
+// SaveSpec 保存 spec 新版本；freeze=true 时冻结当前版本（B4）。
+func (s *Store) SaveSpec(featureID int64, content string, freeze bool) (int, error) {
+	var version int
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if freeze {
+			if err := tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND frozen = 0`, featureID).Error; err != nil {
+				return err
+			}
+		}
+		var maxVer int
+		tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ?`, featureID).Scan(&maxVer)
+		version = maxVer + 1
+		return tx.Exec(`INSERT INTO specs(feature_id, content, version, frozen, created_at) VALUES(?,?,?,0,?)`,
+			featureID, content, version, Now()).Error
+	})
+	if err != nil {
+		return 0, err
+	}
+	return version, nil
+}
+
+// FreezeSpec 冻结 feature 当前最新 spec 版本（B4 gate 通过时调用）。
+func (s *Store) FreezeSpec(featureID int64) error {
+	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ?)`,
+		featureID, featureID).Error
+}
+
+func (s *Store) LatestSpec(featureID int64) (content string, version int, frozen bool, err error) {	var row struct {
+		Content string
+		Version int
+		Frozen  int
+	}
+	err = s.db.Table("specs").Select("content, version, frozen").
+		Where("feature_id = ?", featureID).Order("version DESC").Limit(1).Scan(&row).Error
+	if err != nil || row.Version == 0 {
+		return "", 0, false, errors.New("无 spec")
+	}
+	return row.Content, row.Version, row.Frozen == 1, nil
+}
+
+func (s *Store) SavePlan(featureID int64, content string) (int, error) {
+	var maxVer int
+	s.db.Table("plans").Where("feature_id = ?", featureID).
+		Select("COALESCE(MAX(version), 0)").Scan(&maxVer)
+	if err := s.db.Exec(`INSERT INTO plans(feature_id, content, version, created_at) VALUES(?,?,?,?)`,
+		featureID, content, maxVer+1, Now()).Error; err != nil {
+		return 0, err
+	}
+	return maxVer + 1, nil
+}
+
+func (s *Store) LatestPlan(featureID int64) (string, error) {
+	var content string
+	err := s.db.Table("plans").Select("content").Where("feature_id = ?", featureID).
+		Order("version DESC").Limit(1).Scan(&content).Error
+	if content == "" {
+		return "", errors.New("无 plan")
+	}
+	return content, err
+}
+
+// ExplorationReport 表未建模（直接 SQL），这里补 AutoMigrate 用不到的建表。
+func (s *Store) ensureReportTable() error {
+	return s.db.Exec(`CREATE TABLE IF NOT EXISTS exploration_reports (
+	  id INTEGER PRIMARY KEY AUTOINCREMENT,
+	  feature_id INTEGER NOT NULL,
+	  content TEXT NOT NULL,
+	  created_at TEXT NOT NULL)`).Error
+}
+
+// ---------- KB 文档（感知引擎产物） ----------
+
+func (s *Store) SaveKBDoc(repoID int64, kind, content string) error {
+	var doc model.KBDoc
+	err := s.db.Where("repo_id = ? AND kind = ?", repoID, kind).First(&doc).Error
+	if err != nil {
+		doc = model.KBDoc{RepoID: repoID, Kind: kind, Content: content, CreatedAt: Now()}
+		return s.db.Create(&doc).Error
+	}
+	doc.Content = content
+	doc.CreatedAt = Now()
+	return s.db.Save(&doc).Error
+}
+
+func (s *Store) ListKBDocs(repoID int64) ([]model.KBDoc, error) {
+	out := []model.KBDoc{}
+	return out, s.db.Where("repo_id = ?", repoID).Order("kind").Find(&out).Error
+}
+
+// UpdateRepoHead 记录索引时的 HEAD（A2：HEAD 变化后增量更新）。
+func (s *Store) UpdateRepoHead(id int64, head string) error {
+	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("last_head", head).Error
+}
+
+func (s *Store) UpdateRepoLocalPath(id int64, localPath string) error {
+	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("local_path", localPath).Error
+}
+
+// ---------- 打磨增补：spec 版本 / 发布单编辑 / 过程指标 ----------
+
+// SpecVersion 是 spec 版本（驳回后快照对比）。
+type SpecVersion struct {
+	Version   int       `json:"version"`
+	Content   string    `json:"content"`
+	Frozen    bool      `json:"frozen"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (s *Store) ListSpecs(featureID int64) ([]SpecVersion, error) {
+	out := []SpecVersion{}
+	err := s.db.Table("specs").Select("version, content, frozen, created_at").
+		Where("feature_id = ?", featureID).Order("version DESC").Scan(&out).Error
+	return out, err
+}
+
+// UpdateRelease 发布单确认前可编辑（B8 验收）。
+func (s *Store) UpdateRelease(id int64, releaseNote, rollbackNote string) error {
+	return s.db.Model(&model.Release{}).Where("id = ?", id).
+		Updates(map[string]any{"release_note": releaseNote, "rollback_note": rollbackNote}).Error
+}
+
+// ProcessStats 过程指标：gate 一次通过率 / 月均完成 workflow / chatbot 周活。
+func (s *Store) ProcessStats() map[string]any {
+	var approves, rejects int64
+	s.db.Model(&model.AuditLog{}).Where("action = 'gate.approve'").Count(&approves)
+	s.db.Model(&model.AuditLog{}).Where("action = 'gate.reject'").Count(&rejects)
+	passRate := 0.0
+	if approves+rejects > 0 {
+		passRate = float64(approves) / float64(approves+rejects) * 100
+	}
+	type monthRow struct {
+		Month string `json:"month"`
+		Count int64  `json:"count"`
+	}
+	var months []monthRow
+	s.db.Table("workflow_runs").Select("substr(created_at, 1, 7) AS month, COUNT(*) AS count").
+		Where("status = 'done'").Group("month").Order("month DESC").Limit(6).Scan(&months)
+	var weeklyActive int64
+	s.db.Table("chat_messages").Where("substr(created_at, 1, 10) >= date('now', '-7 days')").
+		Distinct("session_id").Count(&weeklyActive)
+	return map[string]any{
+		"gate_pass_rate":        passRate,
+		"gate_approves":         approves,
+		"gate_rejects":          rejects,
+		"workflows_done_months": months,
+		"chatbot_weekly_active": weeklyActive,
+	}
+}
+
+// ListAllRepoCalls 返回全部服务间调用关系（图谱 CALLS 边数据源）。
+func (s *Store) ListAllRepoCalls() ([]model.RepoCall, error) {
+	out := []model.RepoCall{}
+	return out, s.db.Find(&out).Error
+}
+
+// ReplaceRepoCalls 重建某 repo 的出向调用。
+func (s *Store) ReplaceRepoCalls(fromRepoID int64, calls []model.RepoCall) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("from_repo_id = ?", fromRepoID).Delete(&model.RepoCall{}).Error; err != nil {
+			return err
+		}
+		for _, c := range calls {
+			c.FromRepoID = fromRepoID
+			if err := tx.Create(&c).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ---------- 平台设置（网页配置，密钥加密落库） ----------
+
+// Setting 是平台配置项。secret=true 的值 AES-GCM 加密存储，接口永不回传明文。
+type Setting struct {
+	Key       string    `json:"key" gorm:"primaryKey;size:128"`
+	Value     string    `json:"-" gorm:"type:text"`
+	Secret    bool      `json:"secret" gorm:"-"`
+	IsSecret  int       `json:"-" gorm:"column:is_secret"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (Setting) TableName() string { return "settings" }
+
+// KnownSettings 定义合法设置项：是否密钥 + 展示名。
+var KnownSettings = map[string]struct {
+	Secret bool
+	Name   string
+}{
+	"llm.base":       {false, "LLM 端点地址"},
+	"llm.key":        {true, "LLM API Key"},
+	"llm.model":      {false, "LLM 模型"},
+	"llm.mask":       {false, "LLM 出站脱敏（每行一条正则）"},
+	"ci.webhook":     {true, "CI Webhook 地址"},
+	"probe.disabled": {false, "关闭的探测项"},
+}
+
+// SetSetting 写入设置；密钥项加密。value 为空 = 删除。
+func (s *Store) SetSetting(key, value string) error {
+	def, ok := KnownSettings[key]
+	if !ok {
+		return fmt.Errorf("未知设置项: %s", key)
+	}
+	if value == "" {
+		return s.db.Where("key = ?", key).Delete(&Setting{}).Error
+	}
+	stored := value
+	if def.Secret && s.vault != nil {
+		enc, err := s.vault.Encrypt(value)
+		if err != nil {
+			return err
+		}
+		stored = "enc:" + enc
+	}
+	entry := Setting{Key: key, Value: stored, IsSecret: bool2int(def.Secret), UpdatedAt: Now()}
+	return s.db.Where("key = ?", key).
+		Assign(map[string]any{"value": entry.Value, "is_secret": entry.IsSecret, "updated_at": entry.UpdatedAt}).
+		FirstOrCreate(&entry).Error
+}
+
+// GetSetting 读设置明文（内部使用）。
+func (s *Store) GetSetting(key string) string {
+	var row Setting
+	// 用 Find 而非 First：设置项可能未配置，Find 对空结果不报错、不产生 record not found 日志
+	if err := s.db.Select("value").Where("key = ?", key).Limit(1).Find(&row).Error; err != nil {
+		return ""
+	}
+	if strings.HasPrefix(row.Value, "enc:") && s.vault != nil {
+		if plain, err := s.vault.Decrypt(strings.TrimPrefix(row.Value, "enc:")); err == nil {
+			return plain
+		}
+		return ""
+	}
+	return row.Value
+}
+
+// SettingView 是接口返回形式：密钥项只回传是否已配置。
+type SettingView struct {
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Secret   bool   `json:"secret"`
+	Set      bool   `json:"set"`
+	Value    string `json:"value,omitempty"`
+	Updated  string `json:"updated_at,omitempty"`
+}
+
+// ListSettings 返回全部已知设置项（密钥脱敏）。
+func (s *Store) ListSettings() []SettingView {
+	out := []SettingView{}
+	var rows []Setting
+	_ = s.db.Find(&rows).Error
+	byKey := map[string]Setting{}
+	for _, r := range rows {
+		byKey[r.Key] = r
+	}
+	for key, def := range KnownSettings {
+		v := SettingView{Key: key, Name: def.Name, Secret: def.Secret}
+		if row, ok := byKey[key]; ok {
+			v.Set = row.Value != ""
+			v.Updated = row.UpdatedAt.Format("2006-01-02 15:04")
+			if !def.Secret {
+				v.Value = s.GetSetting(key)
+			}
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+func bool2int(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

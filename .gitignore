@@ -1,0 +1,5 @@
+data/*.db*
+web/node_modules/
+web/dist/
+bin/
+e2e/node_modules/

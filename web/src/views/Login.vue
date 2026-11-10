@@ -1,0 +1,41 @@
+<template>
+  <div class="min-h-screen flex items-center justify-center bg-base-200">
+    <div class="card bg-base-100 w-96 shadow-xl">
+      <div class="card-body">
+        <h2 class="card-title text-2xl">Sentia</h2>
+        <p class="text-sm text-base-content/60 -mt-1">研发物料感知与交付平台</p>
+        <form class="mt-4 space-y-3" @submit.prevent="submit">
+          <input v-model="email" class="input input-bordered w-full" placeholder="邮箱" />
+          <input v-model="password" type="password" class="input input-bordered w-full" placeholder="密码" />
+          <button class="btn btn-primary w-full" :class="{ loading }" type="submit">登录</button>
+        </form>
+        <p class="text-xs text-base-content/50 mt-4">默认管理员：admin@sentia.local / sentia-admin</p>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuth } from '../stores/auth'
+import { toast } from '../ui/feedback'
+
+const email = ref('')
+const password = ref('')
+const loading = ref(false)
+const router = useRouter()
+const auth = useAuth()
+
+async function submit() {
+  loading.value = true
+  try {
+    await auth.login(email.value, password.value)
+    router.push('/')
+  } catch (e: any) {
+    toast(e?.response?.data?.error || '登录失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+</script>

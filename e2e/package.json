@@ -1,0 +1,16 @@
+{
+  "name": "sentia-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Sentia Web 前端 Playwright 端到端测试",
+  "scripts": {
+    "test": "playwright test",
+    "test:auth": "playwright test tests/auth.spec.ts tests/permission.spec.ts",
+    "test:pages": "playwright test tests/pages.spec.ts tests/navigation.spec.ts",
+    "test:interactions": "playwright test tests/interactions-pm.spec.ts tests/interactions-admin.spec.ts tests/interactions-misc.spec.ts",
+    "test:screenshots": "playwright test tests/screenshots.spec.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.0"
+  }
+}

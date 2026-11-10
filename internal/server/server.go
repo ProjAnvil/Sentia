@@ -1,0 +1,2128 @@
+// Package server 暴露全部 REST API、SSE chatbot 与内嵌 SPA。基于 Fiber。
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"log"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"runtime/debug"
+
+	"github.com/ProjAnvil/knot/backend"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+
+	"sentia/internal/chatbot"
+	"sentia/internal/ddl"
+	"sentia/internal/gitutil"
+	"sentia/internal/graph"
+	"sentia/internal/knotapi"
+	"sentia/internal/llm"
+	"sentia/internal/model"
+	"sentia/internal/prddoc"
+	"sentia/internal/probe"
+	"sentia/internal/secrets"
+	"sentia/internal/sense"
+	"sentia/internal/store"
+	"sentia/internal/webui"
+	"sentia/internal/workflow"
+)
+
+type Server struct {
+	St            *store.Store
+	Vault         *secrets.Vault
+	Engine        *workflow.Engine
+	Bot           *chatbot.Bot
+	LLM           llm.Provider
+	Addr          string
+	DataDir       string
+	G             *graph.Graph
+	ProbeDisabled []string
+	Knot          *knot.Knot // 嵌入的 API 管理引擎（每进程一个，供 chatbot/workflow 直接调 Import/Export）
+}
+
+func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
+	// Knot 引擎每进程仅创建一次（表前缀为进程级全局）；失败即启动失败，避免带病运行。
+	k, err := knotapi.New(st.DB())
+	if err != nil {
+		return nil, fmt.Errorf("knot 引擎初始化失败: %w", err)
+	}
+	// 旧自研 A3 数据（apis 表）迁移到 Knot 表：幂等；失败仅告警，不阻断启动。
+	if err := knotapi.MigrateLegacyAPIs(st.DB()); err != nil {
+		log.Printf("server: 旧接口数据迁移失败（已回滚，下次启动重试）: %v", err)
+	}
+	// repo_groups 关联回填（ADR 0003：存量库同名弱关联一次性固化为关联表行；幂等）。
+	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
+		log.Printf("server: repo 分组关联回填失败: %v", err)
+	}
+	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k}
+	// gate 等待通知：审计 + CI webhook（确认人通过订阅的机器人接收）。
+	e.OnGateWait = func(featureID int64, nodeID, title string) {
+		s.St.Audit(0, "system", "gate.pending", "workflow", featureID, fmt.Sprintf("%s %s 等待确认", nodeID, title))
+		s.notifyGateWebhook(featureID, nodeID, title)
+	}
+	return s, nil
+}
+
+// notifyGateWebhook 向 ci.webhook 推送 gate.pending 事件（未配置则跳过）。
+func (s *Server) notifyGateWebhook(featureID int64, nodeID, title string) {
+	url := s.St.GetSetting("ci.webhook")
+	if url == "" {
+		url = os.Getenv("SENTIA_CI_WEBHOOK")
+	}
+	if url == "" {
+		return
+	}
+	feat, err := s.St.GetFeature(featureID)
+	featTitle := ""
+	if err == nil {
+		featTitle = feat.Title
+	}
+	body, _ := json.Marshal(map[string]any{
+		"event": "gate.pending", "node": nodeID, "node_title": title,
+		"feature_id": featureID, "feature_title": featTitle,
+		"message":    fmt.Sprintf("功能「%s」的 %s %s 已就绪，等待 gate 确认", featTitle, nodeID, title),
+	})
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+// probeDisabled 运行时读设置（网页可配），环境变量为兜底。
+func (s *Server) probeDisabled() []string {
+	v := s.St.GetSetting("probe.disabled")
+	if v == "" {
+		v = os.Getenv("SENTIA_PROBE_DISABLE")
+	}
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
+}
+
+// touchGraph 物料变更后防抖重建图谱（G1）。
+func (s *Server) touchGraph() {
+	if s.G != nil {
+		s.G.RefreshDebounced()
+	}
+}
+
+// userOf 取当前登录用户。
+func userOf(c *fiber.Ctx) *model.User {
+	u, _ := c.Locals("user").(*model.User)
+	return u
+}
+
+// require 检查 RBAC；拒绝时记审计并返回 fiber 错误（由 ErrorHandler 统一输出，避免重复写响应）。
+func (s *Server) require(c *fiber.Ctx, action string) (*model.User, error) {
+	u := userOf(c)
+	if err := s.St.Require(u, action); err != nil {
+		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0, action+" "+c.Method()+" "+c.Path())
+		return nil, fiber.NewError(fiber.StatusForbidden, err.Error())
+	}
+	return u, nil
+}
+
+func bodyErr(c *fiber.Ctx, err error) error {
+	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+}
+
+func idParam(c *fiber.Ctx, name string) (int64, error) {
+	return strconv.ParseInt(c.Params(name), 10, 64)
+}
+
+// ---------- 路由 ----------
+
+func (s *Server) Handler() *fiber.App {
+	app := fiber.New(fiber.Config{
+		BodyLimit: 32 << 20, // OpenAPI 导入与 PRD 上传
+		ErrorHandler: func(c *fiber.Ctx, err error) error {
+			code := fiber.StatusInternalServerError
+			var fe *fiber.Error
+			if errors.As(err, &fe) {
+				code = fe.Code
+			}
+			return c.Status(code).JSON(fiber.Map{"error": err.Error()})
+		},
+	})
+
+	// 认证
+	app.Use(recover.New(recover.Config{
+		EnableStackTrace: true,
+		StackTraceHandler: func(c *fiber.Ctx, e any) {
+			fmt.Printf("[panic] %s %s: %v\n%s", c.Method(), c.Path(), e, debug.Stack())
+		},
+	}))
+	app.Post("/api/auth/login", s.handleLogin)
+	app.Post("/api/auth/logout", s.handleLogout)
+
+	api := app.Group("/api", s.authMiddleware)
+	// 读侧 RBAC（A7）：GET 统一要求 feature:read；白名单为登录态/引导/chat 自身数据。
+	api.Use(func(c *fiber.Ctx) error {
+		if c.Method() != fiber.MethodGet {
+			return c.Next()
+		}
+		p := c.Path()
+		if p == "/api/auth/me" || p == "/api/onboarding" || strings.HasPrefix(p, "/api/chat") {
+			return c.Next()
+		}
+		// /apis 等被 group 前缀匹配误伤的路径没有注入用户，放行给 SPA。
+		if userOf(c) == nil {
+			return c.Next()
+		}
+		_, err := s.require(c, "feature:read")
+		if err != nil {
+			return err
+		}
+		return c.Next()
+	})
+	api.Get("/auth/me", s.handleMe)
+	api.Get("/stats/dashboard", s.handleDashboard)
+
+	// C 层：组织与权限
+	api.Get("/users", s.handleUsers)
+	api.Post("/users", s.handleCreateUser)
+	api.Put("/users/:id", s.handleUpdateUser)
+	api.Delete("/users/:id", s.handleDeleteUser)
+	api.Post("/users/:id/password", s.handleSetPassword)
+	api.Post("/users/:id/groups", s.handleSetUserGroup)
+	api.Get("/groups", s.handleGroups)
+	api.Get("/groups/:name/members", s.handleGroupMembers)
+	api.Get("/matrix", s.handleMatrix)
+	api.Put("/matrix", s.handleSetMatrix)
+
+	// A1 项目
+	api.Get("/projects", s.handleProjects)
+	api.Post("/projects", s.handleCreateProject)
+	api.Put("/projects/:id", s.handleUpdateProject)
+	api.Delete("/projects/:id", s.handleDeleteProject)
+	api.Get("/projects/:id/members", s.handleProjectMembers)
+	api.Post("/projects/:id/members", s.handleAddProjectMember)
+	api.Delete("/projects/:id/members/:uid", s.handleRemoveProjectMember)
+
+	// A2 代码库
+	api.Get("/repos", s.handleRepos)
+	api.Post("/repos", s.handleCreateRepo)
+	api.Put("/repos/:id", s.handleUpdateRepo)
+	api.Delete("/repos/:id", s.handleDeleteRepo)
+	api.Post("/repos/:id/scan", s.handleScanRepo)
+	api.Get("/repos/:id/files", s.handleRepoFiles)
+	api.Get("/repos/:id/kb", s.handleKBDocs)
+	api.Post("/repos/:id/kb", s.handleGenKB)
+	// repo ↔ Knot 分组关联（ADR 0003，Sentia 自维护；写权限同 repo 更新）
+	api.Get("/repos/:id/groups", s.handleRepoGroups)
+	api.Put("/repos/:id/groups", s.handleSetRepoGroups)
+
+	// A3 API 接口：数据面已全部切换到嵌入的 Knot 引擎，CRUD/导入/导出统一走
+	// /api/knot/*（见下方 Mount）；旧 /api/apis 与 /api/repos/:id/openapi 已删除。
+
+	// A4 数据库 / 缓存
+	api.Get("/databases", s.handleDatabases)
+	api.Post("/databases", s.handleCreateDatabase)
+	api.Delete("/databases/:id", s.handleDeleteDatabase)
+	api.Post("/databases/:id/snapshot", s.handleSnapshot)
+	api.Get("/databases/:id/snapshots", s.handleSnapshots)
+	api.Get("/databases/:id/diffs", s.handleDiffs)
+	api.Get("/redis-keys", s.handleRedisKeys)
+	api.Post("/redis-keys", s.handleCreateRedisKey)
+	api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
+
+	// A5 测试用例
+	api.Get("/test-cases", s.handleTestCases)
+	api.Post("/test-cases", s.handleCreateTestCase)
+	api.Put("/test-cases/:id", s.handleUpdateTestCase)
+	api.Delete("/test-cases/:id", s.handleDeleteTestCase)
+
+	// A6 模板
+	api.Get("/templates", s.handleTemplates)
+	api.Post("/templates", s.handleCreateTemplate)
+
+	// A8 周期
+	api.Get("/sprints", s.handleSprints)
+	api.Post("/sprints", s.handleCreateSprint)
+	api.Delete("/sprints/:id", s.handleDeleteSprint)
+
+	// A9 feature
+	api.Get("/features", s.handleFeatures)
+	api.Post("/features", s.handleCreateFeature)
+	api.Get("/features/:id", s.handleGetFeature)
+	api.Put("/features/:id", s.handleUpdateFeature)
+	api.Delete("/features/:id", s.handleDeleteFeature)
+	api.Post("/features/:id/advance", s.handleAdvanceFeature)
+	api.Post("/features/:id/prd", s.handleUploadPRD)
+	api.Put("/features/:id/spec", s.handleSaveSpec)
+	api.Put("/features/:id/plan", s.handleSavePlan)
+	api.Get("/features/:id/specs", s.handleListSpecs)
+
+	// G1 物料图谱
+	api.Get("/graph/impact", s.handleGraphImpact)
+
+	// A10 发布记录
+	api.Get("/releases", s.handleReleases)
+	api.Put("/releases/:id", s.handleUpdateRelease)
+	api.Post("/releases/:id/archive", s.handleArchiveRelease)
+	api.Post("/releases/:id/resend-webhook", s.handleResendWebhook)
+
+	// A11 环境探测
+	api.Get("/probes", s.handleProbes)
+	api.Post("/probes/refresh", s.handleRefreshProbes)
+
+	// B 层 workflow
+	api.Get("/features/:id/requirements", s.handleRequirements)
+	api.Put("/requirements/:id", s.handleUpdateRequirement)
+	api.Delete("/requirements/:id", s.handleDeleteRequirement)
+	api.Put("/requirements/:id/repos", s.handleSetReqRepos)
+	api.Post("/features/:id/runs", s.handleStartRun)
+	api.Get("/features/:id/runs", s.handleListRuns)
+	api.Get("/runs/:id", s.handleGetRun)
+	api.Get("/runs/:id/nodes", s.handleRunNodes)
+	api.Post("/runs/:id/nodes/:node/approve", s.handleGateApprove)
+	api.Post("/runs/:id/nodes/:node/reject", s.handleGateReject)
+	api.Post("/runs/:id/nodes/:node/branch", s.handleBranch)
+	api.Post("/runs/:id/resume", s.handleResume)
+	api.Post("/runs/:id/nodes/:node/rerun", s.handleRerunNode)
+	api.Get("/features/:id/artifacts", s.handleArtifacts)
+
+	// D 层 chatbot
+	api.Get("/chat/sessions", s.handleChatSessions)
+	api.Post("/chat/sessions", s.handleNewChatSession)
+	api.Get("/chat/sessions/:id/messages", s.handleChatMessages)
+	api.Post("/chat", s.handleChat)
+
+	// 平台设置（网页配置）
+	api.Get("/settings", s.handleListSettings)
+	api.Put("/settings", s.handlePutSetting)
+	api.Post("/settings/test-llm", s.handleTestLLM)
+
+	// 首次使用引导
+	api.Get("/onboarding", s.handleOnboarding)
+
+	// 审计
+	api.Get("/audit", s.handleAudit)
+
+	// Knot API 管理（A3 增强侧）：路由挂 /api/knot，认证复用上方 /api group 的
+	// authMiddleware 与 GET 读侧 RBAC（Fiber 中间件按注册顺序前缀匹配，Mount 必须在其后）。
+	// Mount 对同一引擎幂等，Handler() 重复调用不会重复注册路由。
+	if s.Knot != nil {
+		s.Knot.Mount(app)
+	}
+
+	// 内嵌 SPA
+	dist, err := fs.Sub(webui.FS, "dist")
+	if err != nil {
+		dist = webui.FS
+	}
+	app.Get("/*", func(c *fiber.Ctx) error {
+		// API 路径不走 SPA 兜底：已删路由（如 /api/apis）应 404 而非回 HTML。
+		if strings.HasPrefix(c.Path(), "/api/") {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		}
+		p := strings.TrimPrefix(c.Path(), "/")
+		if p == "" {
+			p = "index.html"
+		}
+		f, err := dist.Open(p)
+		if err != nil {
+			// SPA fallback
+			p = "index.html"
+			f, err = dist.Open(p)
+			if err != nil {
+				return c.Status(fiber.StatusNotFound).SendString("not found")
+			}
+		}
+		st, err := f.Stat()
+		if err != nil || st.IsDir() {
+			f.Close()
+			p = "index.html"
+			f, err = dist.Open(p)
+			if err != nil {
+				return c.Status(fiber.StatusNotFound).SendString("not found")
+			}
+		}
+		defer f.Close()
+		data, err := io.ReadAll(f)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).SendString("read error")
+		}
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".html":
+			c.Set("Content-Type", "text/html; charset=utf-8")
+		case ".js":
+			c.Set("Content-Type", "application/javascript; charset=utf-8")
+		case ".css":
+			c.Set("Content-Type", "text/css; charset=utf-8")
+		case ".svg":
+			c.Set("Content-Type", "image/svg+xml")
+		default:
+			c.Set("Content-Type", "application/octet-stream")
+		}
+		return c.Send(data)
+	})
+	return app
+}
+
+// authMiddleware 校验 Bearer token 或 cookie，注入当前用户。
+// 仅处理 /api 与 /api/ 前缀；/apis 等前端路由放行给 SPA。
+func (s *Server) authMiddleware(c *fiber.Ctx) error {
+	p := c.Path()
+	if p != "/api" && !strings.HasPrefix(p, "/api/") {
+		return c.Next()
+	}
+	token := strings.TrimPrefix(c.Get("Authorization"), "Bearer ")
+	if token == "" {
+		token = c.Cookies("sentia_token")
+	}
+	u, err := s.St.UserBySession(token)
+	if err != nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "未登录或会话过期"})
+	}
+	c.Locals("user", u)
+	return c.Next()
+}
+
+// ---------- 认证 ----------
+
+func (s *Server) handleLogin(c *fiber.Ctx) error {
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.St.GetUserByEmail(body.Email)
+	if err != nil || s.St.CheckPassword(u, body.Password) != nil {
+		if err == nil {
+			s.St.Audit(u.ID, u.Name, "auth.login.failed", "user", u.ID, "")
+		}
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "邮箱或密码错误"})
+	}
+	token, err := s.St.CreateSession(u.ID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "auth.login", "user", u.ID, "")
+	return c.JSON(fiber.Map{"token": token, "user": u})
+}
+
+func (s *Server) handleLogout(c *fiber.Ctx) error {
+	token := strings.TrimPrefix(c.Get("Authorization"), "Bearer ")
+	_ = s.St.DeleteSession(token)
+	c.ClearCookie("sentia_token")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleMe(c *fiber.Ctx) error {
+	u := userOf(c)
+	groups, _ := s.St.GroupsOf(u.ID)
+	return c.JSON(fiber.Map{
+		"user": u, "groups": groups, "llm_available": s.LLM.Available(),
+	})
+}
+
+func (s *Server) handleDashboard(c *fiber.Ctx) error {
+	feats, err := s.St.ListFeatures(0)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	byState := map[string]int{}
+	for _, f := range feats {
+		byState[f.State]++
+	}
+	cycle, _ := s.St.FeatureCycleStats()
+	repos, _ := s.St.ListRepos()
+	apiCount, _ := knotapi.CountAPIs(s.St.DB())
+	probes, _ := s.St.ListProbes()
+	process := s.St.ProcessStats()
+	return c.JSON(fiber.Map{
+		"features_by_state": byState, "feature_total": len(feats),
+		"cycle": cycle, "repo_count": len(repos), "api_count": apiCount,
+		"probe_count": len(probes), "process": process,
+	})
+}
+
+// ---------- C 层 ----------
+
+func (s *Server) handleUsers(c *fiber.Ctx) error {
+	users, err := s.St.ListUsers()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(users)
+}
+
+func (s *Server) handleCreateUser(c *fiber.Ctx) error {
+	u, err := s.require(c, "org:write")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Email    string   `json:"email"`
+		Name     string   `json:"name"`
+		Password string   `json:"password"`
+		IsAdmin  bool     `json:"is_admin"`
+		Groups   []string `json:"groups"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	nu, err := s.St.CreateUser(body.Email, body.Name, body.Password, body.IsAdmin, body.Groups)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "user.create", "user", nu.ID, body.Email)
+	return c.JSON(nu)
+}
+
+func (s *Server) handleUpdateUser(c *fiber.Ctx) error {
+	me := userOf(c)
+	id, _ := idParam(c, "id")
+	if me.ID != id && !me.IsAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "只能修改自己或管理员操作"})
+	}
+	var body struct {
+		Name        string `json:"name"`
+		IsAdmin     bool   `json:"is_admin"`
+		ActiveGroup string `json:"active_group"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	// 防提权：is_admin 仅管理员可改；普通用户改自己时强制保持 false
+	if !me.IsAdmin {
+		body.IsAdmin = false
+	}
+	if err := s.St.UpdateUser(id, body.Name, body.IsAdmin, body.ActiveGroup); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(me.ID, me.Name, "user.update", "user", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleDeleteUser(c *fiber.Ctx) error {
+	u, err := s.require(c, "org:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if id == u.ID {
+		return bodyErr(c, errors.New("不能删除自己"))
+	}
+	if err := s.St.DeleteUser(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "user.delete", "user", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleSetPassword(c *fiber.Ctx) error {
+	me := userOf(c)
+	id, _ := idParam(c, "id")
+	if me.ID != id && !me.IsAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "只能改自己密码或管理员操作"})
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.SetPassword(id, body.Password); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleSetUserGroup(c *fiber.Ctx) error {
+	u, err := s.require(c, "org:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		Group  string `json:"group"`
+		Member bool   `json:"member"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.SetUserGroup(id, body.Group, body.Member); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "user.group", "user", id, fmt.Sprintf("%s=%v", body.Group, body.Member))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleGroups(c *fiber.Ctx) error {
+	groups, err := s.St.ListGroups()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(groups)
+}
+
+func (s *Server) handleGroupMembers(c *fiber.Ctx) error {
+	members, err := s.St.GroupMembers(c.Params("name"))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(members)
+}
+
+func (s *Server) handleMatrix(c *fiber.Ctx) error {
+	m, err := s.St.ListMatrix()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(m)
+}
+
+func (s *Server) handleSetMatrix(c *fiber.Ctx) error {
+	u, err := s.require(c, "matrix:write")
+	if err != nil {
+		return err
+	}
+	var body model.RoleMatrixEntry
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.SetMatrix(body.Role, body.Action, body.Allowed); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "matrix.update", "role_matrix", 0, fmt.Sprintf("%s %s=%v", body.Role, body.Action, body.Allowed))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A1 项目 ----------
+
+func (s *Server) handleProjects(c *fiber.Ctx) error {
+	list, err := s.St.ListProjects()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleCreateProject(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	var p model.Project
+	if err := c.BodyParser(&p); err != nil {
+		return bodyErr(c, err)
+	}
+	if strings.TrimSpace(p.Name) == "" {
+		return bodyErr(c, errors.New("项目名称不能为空"))
+	}
+	if err := s.St.CreateProject(&p); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "project.create", "project", p.ID, p.Name)
+	s.touchGraph()
+	s.St.IndexEntity(store.ChunkSource{EntityType: "project", EntityID: p.ID, Title: "项目 " + p.Name, Text: p.Name + "\n" + p.Description})
+	return c.JSON(p)
+}
+
+func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var p model.Project
+	if err := c.BodyParser(&p); err != nil {
+		return bodyErr(c, err)
+	}
+	p.ID = id
+	if err := s.St.UpdateProject(&p); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "project.update", "project", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleDeleteProject(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteProject(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "project.delete", "project", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleProjectMembers(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListProjectMembers(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleAddProjectMember(c *fiber.Ctx) error {
+	u, err := s.require(c, "org:write")
+	if err != nil {
+		return err
+	}
+	pid, _ := idParam(c, "id")
+	var body struct {
+		UserID int64  `json:"user_id"`
+		Role   string `json:"role"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.SetProjectMember(pid, body.UserID, body.Role); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "project.member", "project", pid, fmt.Sprintf("user=%d role=%s", body.UserID, body.Role))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
+	u, err := s.require(c, "org:write")
+	if err != nil {
+		return err
+	}
+	pid, _ := idParam(c, "id")
+	uid, _ := idParam(c, "uid")
+	if err := s.St.RemoveProjectMember(pid, uid); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "project.member.remove", "project", pid, fmt.Sprintf("user=%d", uid))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A2 代码库 ----------
+
+func (s *Server) handleRepos(c *fiber.Ctx) error {
+	list, err := s.St.ListRepos()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		model.Repo
+		Token string `json:"token"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	tokenEnc, err := s.Vault.Encrypt(body.Token)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err := s.St.CreateRepo(&body.Repo, tokenEnc); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "repo.create", "repo", body.Repo.ID, body.Repo.Name)
+	return c.JSON(body.Repo)
+}
+
+func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		model.Repo
+		Token string `json:"token"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	body.Repo.ID = id
+	tokenEnc := ""
+	if body.Token != "" {
+		tokenEnc, err = s.Vault.Encrypt(body.Token)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+	}
+	if err := s.St.UpdateRepo(&body.Repo, tokenEnc); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "repo.update", "repo", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleDeleteRepo(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteRepo(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.RemoveIndex("repo", id)
+	s.St.Audit(u.ID, u.Name, "repo.delete", "repo", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleRepoGroups 列出 repo 关联的 Knot 分组 ID（ADR 0003）。
+func (s *Server) handleRepoGroups(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetRepo(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在"})
+	}
+	return c.JSON(fiber.Map{"groupIds": s.St.ListRepoGroups(id)})
+}
+
+// handleSetRepoGroups 全量替换 repo 的分组关联（body {groupIds:[...]}，空数组清空；
+// 校验分组真实存在；权限同 repo 更新 entity:write）。
+func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var body struct {
+		GroupIDs []uint `json:"groupIds"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetRepo(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在"})
+	}
+	// 去重后校验：所有分组 ID 必须存在于 knot_groups（knot 表未建时非空列表直接拒绝）。
+	seen := map[uint]bool{}
+	uniq := make([]uint, 0, len(body.GroupIDs))
+	for _, gid := range body.GroupIDs {
+		if !seen[gid] {
+			seen[gid] = true
+			uniq = append(uniq, gid)
+		}
+	}
+	if n := knotapi.CountGroupsByIDs(s.St.DB(), uniq); len(uniq) > 0 && n != int64(len(uniq)) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "存在无效的分组 ID"})
+	}
+	if err := s.St.SetRepoGroups(id, uniq); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", id, fmt.Sprintf("group_ids=%v", uniq))
+	s.touchGraph() // 关联变化影响图谱 PROVIDES/REFERENCES 边
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// repoLocalPath 解析 repo 的本地路径：远程 git 地址克隆到 DataDir/repos/<id>。
+func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
+	if repo.LocalPath != "" {
+		return repo.LocalPath, nil
+	}
+	if !gitutil.IsRemoteURL(repo.URL) {
+		return repo.URL, nil
+	}
+	dir := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", repo.ID))
+	token, err := s.Vault.Decrypt(repo.TokenEnc)
+	if err != nil {
+		return "", err
+	}
+	if err := gitutil.CloneOrPull(dir, repo.URL, token); err != nil {
+		return "", err
+	}
+	if err := s.St.UpdateRepoLocalPath(repo.ID, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// SenseRepo 感知一个代码库：确保本地副本 → 文件索引（内容哈希）→ KB 四件套 → HEAD 记录 → 向量索引。
+// HEAD 未变化且已有索引时可跳过（增量）。返回统计信息。
+func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
+	repo, err := s.St.GetRepo(repoID)
+	if err != nil {
+		return nil, err
+	}
+	root, err := s.repoLocalPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	if root == "" {
+		return nil, errors.New("repo 路径为空")
+	}
+	head, _ := gitutil.HeadHash(root)
+	if !force && head != "" && repo.LastHead == head {
+		files, _ := s.St.ListRepoFiles(repoID)
+		if len(files) > 0 {
+			return map[string]any{"files": len(files), "head": head, "incremental": true, "skipped": true}, nil
+		}
+	}
+	files := []model.RepoFile{}
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			base := d.Name()
+			if base == ".git" || base == "node_modules" || base == "vendor" || base == "dist" || strings.HasPrefix(base, ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if len(files) >= 5000 {
+			return io.EOF
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		h := sha256.New()
+		if info.Size() < 2<<20 {
+			if b, err := os.ReadFile(path); err == nil {
+				h.Write(b)
+			} else {
+				h.Write([]byte(rel))
+			}
+		} else {
+			h.Write([]byte(rel))
+		}
+		files = append(files, model.RepoFile{
+			RepoID: repoID, Path: filepath.ToSlash(rel), Size: info.Size(),
+			ContentHash: fmt.Sprintf("%x", h.Sum(nil)[:8]),
+		})
+		return nil
+	})
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	if err := s.St.ReplaceRepoFiles(repoID, files); err != nil {
+		return nil, err
+	}
+	// KB 四件套 + 向量索引。
+	kb := sense.KBDocs(repo, files)
+	for kind, content := range kb {
+		if err := s.St.SaveKBDoc(repoID, kind, content); err != nil {
+			return nil, err
+		}
+		s.St.IndexEntity(store.ChunkSource{EntityType: "kb", EntityID: int64(fnvHash(repoID, kind)),
+			Title: fmt.Sprintf("KB %s: %s", kind, repo.Name), Text: content})
+	}
+	var sb strings.Builder
+	for i, f := range files {
+		if i >= 200 {
+			break
+		}
+		sb.WriteString(f.Path + "\n")
+	}
+	s.St.IndexEntity(store.ChunkSource{EntityType: "repo", EntityID: repoID,
+		Title: "代码库 " + repo.Name,
+		Text:  repo.Name + "\n" + repo.Description + "\n文件索引：\n" + sb.String()})
+	if head != "" {
+		_ = s.St.UpdateRepoHead(repoID, head)
+	}
+	return map[string]any{"files": len(files), "head": head, "incremental": repo.LastHead != ""}, nil
+}
+
+func fnvHash(a int64, b string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(fmt.Sprintf("%d:%s", a, b)))
+	return int64(h.Sum64() % (1 << 62))
+}
+
+// handleScanRepo 感知代码库（A2 + M1：注册后产出文件索引与 KB，HEAD 变化增量更新）。
+func (s *Server) handleScanRepo(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		Force bool `json:"force"`
+	}
+	_ = c.BodyParser(&body)
+	result, err := s.SenseRepo(id, body.Force)
+	if err != nil {
+		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "repo.scan", "repo", id, fmt.Sprintf("%v", result))
+	s.touchGraph()
+	return c.JSON(result)
+}
+
+func (s *Server) handleRepoFiles(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListRepoFiles(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleKBDocs(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListKBDocs(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleGenKB(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	result, err := s.SenseRepo(id, true)
+	if err != nil {
+		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "repo.sense", "repo", id, fmt.Sprintf("%v", result))
+	list, _ := s.St.ListKBDocs(id)
+	return c.JSON(list)
+}
+
+// ---------- A4 数据库 ----------
+
+func (s *Server) handleDatabases(c *fiber.Ctx) error {
+	list, err := s.St.ListDatabases()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		model.Database
+		DSN string `json:"dsn"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if strings.TrimSpace(body.Name) == "" {
+		return bodyErr(c, errors.New("数据库名称不能为空"))
+	}
+	if body.RepoID == 0 {
+		return bodyErr(c, errors.New("必须选择所属代码库"))
+	}
+	dsnEnc, err := s.Vault.Encrypt(body.DSN)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err := s.St.CreateDatabase(&body.Database, dsnEnc); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "database.create", "database", body.Database.ID, body.Name)
+	s.touchGraph()
+	// D4：数据库属敏感物料，检索限运维/架构/admin。
+	s.St.IndexEntity(store.ChunkSource{
+		EntityType: "database", EntityID: body.Database.ID,
+		Title:      "数据库 " + body.Name,
+		Text:       fmt.Sprintf("数据库 %s（%s），所属代码库 ID %d", body.Name, body.Database.DBType, body.RepoID),
+		AllowedRoles: []string{"运维", "架构", "admin"},
+	})
+	return c.JSON(body.Database)
+}
+
+func (s *Server) handleDeleteDatabase(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteDatabase(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "database.delete", "database", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleSnapshot(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	dbType, err := s.St.DatabaseType(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	dsnEnc, err := s.St.DatabaseDSNEnc(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	dsn, err := s.Vault.Decrypt(dsnEnc)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	snap, err := ddl.SnapshotDB(dbType, dsn)
+	if err != nil {
+		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+	}
+	ver, diffJSON, err := s.St.SaveSnapshot(id, snap)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "database.snapshot", "database", id, fmt.Sprintf("version=%d", ver))
+	return c.JSON(fiber.Map{"version": ver, "diff": json.RawMessage(diffJSON)})
+}
+
+func (s *Server) handleSnapshots(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListSnapshots(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleDiffs(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListDiffs(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleRedisKeys(c *fiber.Ctx) error {
+	repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
+	list, err := s.St.ListRedisKeys(repoID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleCreateRedisKey(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	var k model.RedisKeyDesign
+	if err := c.BodyParser(&k); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.CreateRedisKey(&k); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.IndexEntity(store.ChunkSource{EntityType: "redis_key", EntityID: k.ID,
+		Title: "Redis key " + k.KeyPattern,
+		Text: fmt.Sprintf("key=%s ttl=%s value=%s 序列化=%s 场景=%s feature_id=%d", k.KeyPattern, k.TTL, k.ValueStruct, k.Serialization, k.Scenario, k.FeatureID)})
+	s.St.Audit(u.ID, u.Name, "rediskey.create", "redis_key", k.ID, k.KeyPattern)
+	s.touchGraph()
+	return c.JSON(k)
+}
+
+func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteRedisKey(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.RemoveIndex("redis_key", id)
+	s.St.Audit(u.ID, u.Name, "rediskey.delete", "redis_key", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A5 测试用例 ----------
+
+func (s *Server) handleTestCases(c *fiber.Ctx) error {
+	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
+	list, err := s.St.ListTestCases(featureID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleCreateTestCase(c *fiber.Ctx) error {
+	u, err := s.require(c, "testcase:write")
+	if err != nil {
+		return err
+	}
+	var tc model.TestCase
+	if err := c.BodyParser(&tc); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.CreateTestCase(&tc); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.IndexEntity(store.ChunkSource{EntityType: "testcase", EntityID: tc.ID,
+		Title: "用例: " + tc.Title, Text: tc.Preconditions + "\n" + tc.Steps + "\n" + tc.Expected})
+	s.St.Audit(u.ID, u.Name, "testcase.create", "testcase", tc.ID, tc.Title)
+	s.touchGraph()
+	return c.JSON(tc)
+}
+
+func (s *Server) handleUpdateTestCase(c *fiber.Ctx) error {
+	u, err := s.require(c, "testcase:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var tc model.TestCase
+	if err := c.BodyParser(&tc); err != nil {
+		return bodyErr(c, err)
+	}
+	tc.ID = id
+	if err := s.St.UpdateTestCase(&tc); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "testcase.update", "testcase", id, fmt.Sprintf("result=%s", tc.Result))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleDeleteTestCase(c *fiber.Ctx) error {
+	u, err := s.require(c, "testcase:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteTestCase(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.RemoveIndex("testcase", id)
+	s.St.Audit(u.ID, u.Name, "testcase.delete", "testcase", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A6 模板 ----------
+
+func (s *Server) handleTemplates(c *fiber.Ctx) error {
+	list, err := s.St.ListTemplates(c.Query("kind"))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleCreateTemplate(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Name      string `json:"name"`
+		Kind      string `json:"kind"`
+		Content   string `json:"content"`
+		IsDefault bool   `json:"is_default"`
+		Rollout   int    `json:"rollout"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.Rollout == 0 {
+		body.Rollout = 100
+	}
+	if err := s.St.CreateTemplate(body.Name, body.Kind, body.Content, body.IsDefault, body.Rollout); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "template.create", "template", 0, body.Name)
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A8 周期 ----------
+
+func (s *Server) handleSprints(c *fiber.Ctx) error {
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	list, err := s.St.ListSprints(projectID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleCreateSprint(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	var sp model.Sprint
+	if err := c.BodyParser(&sp); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.CreateSprint(&sp); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "sprint.create", "sprint", sp.ID, sp.Name)
+	s.touchGraph()
+	return c.JSON(sp)
+}
+
+func (s *Server) handleDeleteSprint(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteSprint(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "sprint.delete", "sprint", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A9 feature ----------
+
+func (s *Server) handleFeatures(c *fiber.Ctx) error {
+	if sid, _ := strconv.ParseInt(c.Query("sprint_id"), 10, 64); sid > 0 {
+		list, err := s.St.ListFeaturesBySprint(sid)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(list)
+	}
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	list, err := s.St.ListFeatures(projectID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleGetFeature(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	feat, err := s.St.GetFeature(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(feat)
+}
+
+func (s *Server) handleCreateFeature(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	var f model.Feature
+	if err := c.BodyParser(&f); err != nil {
+		return bodyErr(c, err)
+	}
+	f.CreatedBy = u.Name
+	if err := s.St.CreateFeature(&f); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: f.ID,
+		Title: "Feature: " + f.Title, Text: f.Title + "\n" + f.Description})
+	s.St.Audit(u.ID, u.Name, "feature.create", "feature", f.ID, f.Title)
+	s.touchGraph()
+	return c.JSON(f)
+}
+
+func (s *Server) handleUpdateFeature(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var f model.Feature
+	if err := c.BodyParser(&f); err != nil {
+		return bodyErr(c, err)
+	}
+	f.ID = id
+	if err := s.St.UpdateFeature(&f); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: f.ID,
+		Title: "Feature: " + f.Title, Text: f.Title + "\n" + f.Description})
+	s.St.Audit(u.ID, u.Name, "feature.update", "feature", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleDeleteFeature(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteFeature(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.RemoveIndex("feature", id)
+	s.St.Audit(u.ID, u.Name, "feature.delete", "feature", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		To string `json:"to"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.AdvanceFeature(id, body.To, u.Name, u.ID); err != nil {
+		return bodyErr(c, err)
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A10 发布 ----------
+
+func (s *Server) handleReleases(c *fiber.Ctx) error {
+	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
+	list, err := s.St.ListReleases(featureID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleArchiveRelease(c *fiber.Ctx) error {
+	u, err := s.require(c, "gate:confirm")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.ArchiveRelease(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "release.archive", "release", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// finalizeRelease 归档最新发布单（A10），补算代码 diff 摘要，并触发 CI webhook（M4）。
+func (s *Server) finalizeRelease(featureID int64) {
+	rel, err := s.St.LatestRelease(featureID)
+	if err != nil {
+		return
+	}
+	// 代码 diff 摘要：每个挂靠 repo 的最近一次 commit 变化。
+	repoIDs, _ := s.St.FeatureRepoIDs(featureID)
+	codeDiffs := []map[string]any{}
+	for _, rid := range repoIDs {
+		repo, err := s.St.GetRepo(rid)
+		if err != nil {
+			continue
+		}
+		root := repo.LocalPath
+		if root == "" {
+			if gitutil.IsRemoteURL(repo.URL) {
+				root, _ = s.repoLocalPath(repo)
+			} else {
+				root = repo.URL
+			}
+		}
+		if root == "" {
+			continue
+		}
+		head, files, err := gitutil.LastCommitDiff(root)
+		if err != nil {
+			continue
+		}
+		codeDiffs = append(codeDiffs, map[string]any{
+			"repo": repo.Name, "head": head, "files": files,
+		})
+	}
+	var payload map[string]any
+	_ = json.Unmarshal([]byte(rel.PayloadJSON), &payload)
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["code_diff"] = codeDiffs
+	b, _ := json.Marshal(payload)
+	_ = s.St.UpdateReleasePayload(rel.ID, string(b))
+	_ = s.St.ArchiveRelease(rel.ID)
+	s.fireWebhook(rel.ID)
+}
+
+// fireWebhook 向 SENTIA_CI_WEBHOOK 投递发布事件（异步，状态落库可重发）。
+func (s *Server) fireWebhook(releaseID int64) {
+	url := s.St.GetSetting("ci.webhook")
+	if url == "" {
+		url = os.Getenv("SENTIA_CI_WEBHOOK") // 旧部署兜底
+	}
+	if url == "" {
+		_ = s.St.SetReleaseWebhookStatus(releaseID, "未配置 CI Webhook（设置页配置）")
+		return
+	}
+	var release model.Release
+	if err := s.St.DB().First(&release, releaseID).Error; err != nil {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{
+		"event":        "release",
+		"release_id":   release.ID,
+		"version":      release.Version,
+		"feature_id":   release.FeatureID,
+		"release_note": release.ReleaseNote,
+		"payload":      json.RawMessage(release.PayloadJSON),
+	})
+	go func() {
+		client := &http.Client{Timeout: 15 * time.Second}
+		resp, err := client.Post(url, "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			_ = s.St.SetReleaseWebhookStatus(releaseID, "failed: "+err.Error())
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			_ = s.St.SetReleaseWebhookStatus(releaseID, fmt.Sprintf("failed: status %d", resp.StatusCode))
+			return
+		}
+		_ = s.St.SetReleaseWebhookStatus(releaseID, "delivered")
+	}()
+}
+
+func (s *Server) handleResendWebhook(c *fiber.Ctx) error {
+	u, err := s.require(c, "gate:confirm")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	s.fireWebhook(id)
+	s.St.Audit(u.ID, u.Name, "release.webhook.resend", "release", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- A11 探测 ----------
+
+func (s *Server) handleProbes(c *fiber.Ctx) error {
+	list, err := s.St.ListProbes()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleRefreshProbes(c *fiber.Ctx) error {
+	u := userOf(c)
+	results := probe.RunAll(s.probeDisabled())
+	if err := s.St.ReplaceProbes(results); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "probe.refresh", "probe", 0, fmt.Sprintf("count=%d", len(results)))
+	return c.JSON(fiber.Map{"count": len(results), "results": results})
+}
+
+// ---------- B 层 ----------
+
+func (s *Server) handleRequirements(c *fiber.Ctx) error {
+	fid, _ := idParam(c, "id")
+	list, err := s.St.ListRequirements(fid)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleUpdateRequirement(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Ambiguity   string `json:"ambiguity"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.UpdateRequirement(id, body.Title, body.Description, body.Ambiguity); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "requirement.update", "requirement", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleDeleteRequirement(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.DeleteRequirement(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "requirement.delete", "requirement", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleSetReqRepos(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var repos []model.RequirementRepo
+	if err := c.BodyParser(&repos); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.SetRequirementRepos(id, repos); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "requirement.repos", "requirement", id, fmt.Sprintf("count=%d", len(repos)))
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// gateRoleAllowed 校验确认人属于该 gate 角色组（或 admin）。
+func (s *Server) gateRoleAllowed(u *model.User, role string) bool {
+	if u.IsAdmin {
+		return true
+	}
+	groups, _ := s.St.GroupsOf(u.ID)
+	for _, g := range groups {
+		if g == role {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleStartRun(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	fid, _ := idParam(c, "id")
+	var body struct {
+		PRDText string `json:"prd_text"`
+	}
+	_ = c.BodyParser(&body)
+	run, err := s.St.CreateRun(fid, 0, u.Name)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if body.PRDText != "" {
+		b, _ := json.Marshal(map[string]string{"prd_text": body.PRDText})
+		_ = s.St.SetNodeInput(run.ID, "B1", string(b))
+	}
+	s.St.Audit(u.ID, u.Name, "workflow.start", "workflow_run", run.ID, fmt.Sprintf("feature=%d", fid))
+	s.touchGraph()
+	if err := s.Engine.Resume(context.Background(), run.ID); err != nil {
+		return c.JSON(fiber.Map{"run_id": run.ID, "warning": err.Error()})
+	}
+	return c.JSON(fiber.Map{"run_id": run.ID})
+}
+
+func (s *Server) handleListRuns(c *fiber.Ctx) error {
+	fid, _ := idParam(c, "id")
+	list, err := s.St.ListRuns(fid)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleGetRun(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	run, err := s.St.GetRun(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(run)
+}
+
+func (s *Server) handleRunNodes(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListRunNodes(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleGateApprove(c *fiber.Ctx) error {
+	u, err := s.require(c, "gate:confirm")
+	if err != nil {
+		return err
+	}
+	rid, _ := idParam(c, "id")
+	node := c.Params("node")
+	nodeRow, err := s.St.GetNode(rid, node)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	if !s.gateRoleAllowed(u, nodeRow.GateRole) {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("gate %s 需要 %s 组确认", node, nodeRow.GateRole)})
+	}
+	var body struct {
+		Comment string `json:"comment"`
+	}
+	_ = c.BodyParser(&body)
+	if err := s.Engine.ConfirmGate(context.Background(), rid, node, body.Comment, u.Name, u.ID); err != nil {
+		return bodyErr(c, err)
+	}
+	s.touchGraph()
+	if node == "B8" {
+		// M4：运维确认后归档 A10 并触发 CI webhook。
+		if run, err := s.St.GetRun(rid); err == nil {
+			s.finalizeRelease(run.FeatureID)
+		}
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleGateReject(c *fiber.Ctx) error {
+	u, err := s.require(c, "gate:confirm")
+	if err != nil {
+		return err
+	}
+	rid, _ := idParam(c, "id")
+	node := c.Params("node")
+	nodeRow, err := s.St.GetNode(rid, node)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	if !s.gateRoleAllowed(u, nodeRow.GateRole) {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("gate %s 需要 %s 组确认", node, nodeRow.GateRole)})
+	}
+	var body struct {
+		Comment      string `json:"comment"`
+		RejectTarget string `json:"reject_target"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.Comment == "" {
+		return bodyErr(c, errors.New("驳回必须填写意见"))
+	}
+	// 目标步校验：必须是 B1-B8 中步序早于被驳回节点的节点。
+	target := strings.TrimSpace(strings.ToUpper(body.RejectTarget))
+	if target != "" {
+		tn, err := s.St.GetNode(rid, target)
+		if err != nil || tn.Step >= nodeRow.Step {
+			return bodyErr(c, errors.New("驳回目标步必须是本节点之前的流程节点（如 B6）"))
+		}
+	}
+	if err := s.Engine.RejectGate(rid, node, body.Comment, target, u.Name, u.ID); err != nil {
+		return bodyErr(c, err)
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleBranch(c *fiber.Ctx) error {
+	u, err := s.require(c, "gate:confirm")
+	if err != nil {
+		return err
+	}
+	rid, _ := idParam(c, "id")
+	node := c.Params("node")
+	newID, err := s.St.BranchFromGate(rid, node, u.Name)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "workflow.branch", "workflow_run", newID, fmt.Sprintf("from run=%d node=%s", rid, node))
+	return c.JSON(fiber.Map{"run_id": newID})
+}
+
+func (s *Server) handleResume(c *fiber.Ctx) error {
+	_, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	rid, _ := idParam(c, "id")
+	if err := s.Engine.Resume(context.Background(), rid); err != nil {
+		return bodyErr(c, err)
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleRerunNode(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	rid, _ := idParam(c, "id")
+	node := c.Params("node")
+	// 不预先置 pending：LangGraph 节点函数按状态幂等执行
+	// （done 跳过 / waiting_gate 挂起 / 其余重跑），
+	// 且 rejected+reject_target 需保持到 Resume 内的回跳重置。
+	s.St.Audit(u.ID, u.Name, "workflow.rerun", "workflow_run", rid, node)
+	if err := s.Engine.Resume(context.Background(), rid); err != nil {
+		return c.JSON(fiber.Map{"ok": true, "warning": err.Error()})
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleArtifacts 汇总 feature 全部产出物料（spec/plan/报告/用例/发布单）。
+func (s *Server) handleArtifacts(c *fiber.Ctx) error {
+	fid, _ := idParam(c, "id")
+	spec, specVer, specFrozen, _ := s.St.LatestSpec(fid)
+	plan, _ := s.St.LatestPlan(fid)
+	report, _ := s.St.LatestExplorationReport(fid)
+	acceptance, _ := s.St.LatestAcceptanceReport(fid)
+	cases, _ := s.St.ListTestCases(fid)
+	releases, _ := s.St.ListReleases(fid)
+	return c.JSON(fiber.Map{
+		"spec": spec, "spec_version": specVer, "spec_frozen": specFrozen,
+		"plan": plan, "exploration": report, "acceptance": acceptance, "test_cases": cases, "releases": releases,
+	})
+}
+
+// ---------- D 层 chatbot ----------
+
+func (s *Server) handleChatSessions(c *fiber.Ctx) error {
+	u := userOf(c)
+	list, err := s.Bot.ListSessions(u.ID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleNewChatSession(c *fiber.Ctx) error {
+	u := userOf(c)
+	var body struct {
+		Title string `json:"title"`
+	}
+	_ = c.BodyParser(&body)
+	id, err := s.Bot.NewSession(u.ID, body.Title)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"id": id})
+}
+
+func (s *Server) handleChatMessages(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.Bot.ListMessages(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+// handleChat SSE 流式问答（prep 非流式，答案流式）。
+func (s *Server) handleChat(c *fiber.Ctx) error {
+	if _, err := s.require(c, "chat:use"); err != nil {
+		return err
+	}
+	u := userOf(c)
+	var body struct {
+		SessionID int64  `json:"session_id"`
+		Message   string `json:"message"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.Message == "" {
+		return bodyErr(c, errors.New("message 不能为空"))
+	}
+	if body.SessionID == 0 {
+		id, err := s.Bot.NewSession(u.ID, truncateStr(body.Message, 20))
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		body.SessionID = id
+	}
+	c.Set("Content-Type", "text/event-stream")
+	c.Set("Cache-Control", "no-cache")
+	c.Set("Connection", "keep-alive")
+	sessID := body.SessionID
+	msg := body.Message
+	ctx := context.Background()
+	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
+		send := func(ev string, v any) {
+			b, _ := json.Marshal(v)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev, b)
+			_ = w.Flush()
+		}
+		send("session", fiber.Map{"session_id": sessID})
+		ans, err := s.Bot.StreamAsk(ctx, u, sessID, msg, func(delta string) error {
+			send("delta", fiber.Map{"text": delta})
+			return nil
+		})
+		if err != nil {
+			send("error", fiber.Map{"error": err.Error()})
+			return
+		}
+		send("done", ans)
+	})
+	return nil
+}
+
+// ---------- 审计 ----------
+
+func (s *Server) handleAudit(c *fiber.Ctx) error {
+	var eid int64
+	if v := c.Query("entity_id"); v != "" {
+		eid, _ = strconv.ParseInt(v, 10, 64)
+	}
+	list, err := s.St.ListAudit(store.AuditFilter{EntityType: c.Query("entity_type"), EntityID: eid, Limit: 300})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+// ---------- 启动 ----------
+
+func (s *Server) Run() error {
+	return s.Handler().Listen(s.Addr)
+}
+
+func truncateStr(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+var _ = time.Now
+
+// ---------- 打磨增补：PRD 上传 / spec·plan 编辑 / 图谱影响面 ----------
+
+// handleUploadPRD 上传 PRD 文件（multipart pdf/txt/md）或链接，解析为 feature 描述（上传即开工的输入侧）。
+func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	feat, err := s.St.GetFeature(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	var text string
+	if fh, err := c.FormFile("file"); err == nil && fh != nil {
+		f, err := fh.Open()
+		if err != nil {
+			return bodyErr(c, err)
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, 21<<20))
+		if err != nil {
+			return bodyErr(c, err)
+		}
+		text, err = prddoc.ExtractFile(fh.Filename, data)
+		if err != nil {
+			return bodyErr(c, err)
+		}
+	} else if url := c.FormValue("url"); url != "" {
+		text, err = prddoc.FetchURL(url)
+		if err != nil {
+			return bodyErr(c, err)
+		}
+	} else {
+		return bodyErr(c, errors.New("缺少文件或 url"))
+	}
+	if len([]rune(text)) > 100000 {
+		text = string([]rune(text)[:100000]) + "\n…（已截断）"
+	}
+	if err := s.St.UpdateFeature(&model.Feature{ID: id, ProjectID: feat.ProjectID, Title: feat.Title, Description: text}); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: id,
+		Title: "Feature: " + feat.Title, Text: feat.Title + "\n" + text})
+	s.touchGraph()
+	s.St.Audit(u.ID, u.Name, "feature.prd.upload", "feature", id, fmt.Sprintf("chars=%d", len(text)))
+	return c.JSON(fiber.Map{"chars": len([]rune(text))})
+}
+
+// handleSaveSpec 人工修订 spec 并保存新版本（B4 驳回后重跑之外的编辑通道）。
+func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.Content == "" {
+		return bodyErr(c, errors.New("content 不能为空"))
+	}
+	ver, err := s.St.SaveSpec(id, body.Content, false)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: id,
+		Title: fmt.Sprintf("Spec v%d", ver), Text: body.Content})
+	s.St.Audit(u.ID, u.Name, "spec.update", "feature", id, fmt.Sprintf("version=%d", ver))
+	return c.JSON(fiber.Map{"version": ver})
+}
+
+// handleSavePlan 人工修订 plan 保存新版本（B5 验收：开发可编辑任务与依赖）。
+func (s *Server) handleSavePlan(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.Content == "" {
+		return bodyErr(c, errors.New("content 不能为空"))
+	}
+	ver, err := s.St.SavePlan(id, body.Content)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "plan.update", "feature", id, fmt.Sprintf("version=%d", ver))
+	return c.JSON(fiber.Map{"version": ver})
+}
+
+func (s *Server) handleListSpecs(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListSpecs(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
+	u, err := s.require(c, "gate:confirm")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		ReleaseNote  string `json:"release_note"`
+		RollbackNote string `json:"rollback_note"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.UpdateRelease(id, body.ReleaseNote, body.RollbackNote); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "release.update", "release", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleGraphImpact 物料影响面（G1：图查询）。
+func (s *Server) handleGraphImpact(c *fiber.Ctx) error {
+	if s.G == nil {
+		return bodyErr(c, errors.New("图谱未启用"))
+	}
+	et := c.Query("entity_type")
+	eid, _ := strconv.ParseInt(c.Query("entity_id"), 10, 64)
+	depth, _ := strconv.Atoi(c.Query("depth"))
+	items, err := s.G.Impact(et, eid, depth)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	return c.JSON(items)
+}
+
+// ---------- 平台设置与引导 ----------
+
+// handleListSettings 全部已知设置项（密钥脱敏）。任何登录用户可读。
+func (s *Server) handleListSettings(c *fiber.Ctx) error {
+	return c.JSON(s.St.ListSettings())
+}
+
+// handlePutSetting 写入设置（仅管理员）。value 为空删除该项。
+func (s *Server) handlePutSetting(c *fiber.Ctx) error {
+	u := userOf(c)
+	if !u.IsAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "仅管理员可修改设置"})
+	}
+	var body struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.Key == "" {
+		return bodyErr(c, errors.New("key 不能为空"))
+	}
+	if err := s.St.SetSetting(body.Key, body.Value); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.Value == "" {
+		s.St.Audit(u.ID, u.Name, "settings.clear", "setting", 0, body.Key)
+	} else {
+		s.St.Audit(u.ID, u.Name, "settings.update", "setting", 0, body.Key)
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleTestLLM 用当前设置测试 LLM 连通性（仅管理员）。
+func (s *Server) handleTestLLM(c *fiber.Ctx) error {
+	u := userOf(c)
+	if !u.IsAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "仅管理员可测试"})
+	}
+	d, ok := s.LLM.(*llm.Dynamic)
+	if !ok {
+		return bodyErr(c, errors.New("LLM  provider 不支持动态配置"))
+	}
+	resp, err := d.TestConnection(context.Background())
+	if err != nil {
+		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "settings.llm.test", "setting", 0, "ok")
+	return c.JSON(fiber.Map{"response": resp})
+}
+
+// handleOnboarding 首次使用引导清单：返回各步骤完成状态与入口路由。
+func (s *Server) handleOnboarding(c *fiber.Ctx) error {
+	var projects, repos, users, features, files int64
+	s.St.DB().Model(&model.Project{}).Count(&projects)
+	s.St.DB().Model(&model.Repo{}).Count(&repos)
+	s.St.DB().Model(&model.User{}).Where("is_admin = 0").Count(&users)
+	s.St.DB().Model(&model.Feature{}).Count(&features)
+	s.St.DB().Table("repo_files").Distinct("repo_id").Count(&files)
+	llmSet := s.St.GetSetting("llm.base") != ""
+	webhookSet := s.St.GetSetting("ci.webhook") != ""
+	steps := []map[string]any{
+		{"key": "llm", "label": "配置 LLM（不配则规则降级，随时可补）", "done": llmSet, "route": "/settings", "optional": true},
+		{"key": "project", "label": "创建第一个项目", "done": projects > 0, "route": "/projects"},
+		{"key": "repo", "label": "接入代码库并感知索引", "done": repos > 0 && files > 0, "route": "/repos"},
+		{"key": "member", "label": "邀请团队成员并分组", "done": users > 0, "route": "/org"},
+		{"key": "prd", "label": "上传 PRD 开工（或点「启动 Workflow」）", "done": features > 0, "route": "/features"},
+		{"key": "ci", "label": "配置 CI 发布 Webhook", "done": webhookSet, "route": "/settings", "optional": true},
+	}
+	done := true
+	for _, st := range steps {
+		if opt, _ := st["optional"].(bool); !opt && !st["done"].(bool) {
+			done = false
+		}
+	}
+	return c.JSON(fiber.Map{"done": done, "steps": steps})
+}

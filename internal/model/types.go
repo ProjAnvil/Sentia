@@ -1,0 +1,465 @@
+// Package model defines all Sentia domain types (PRD section 4: A/B/C/D).
+// 所有结构体直接作为 GORM 模型使用（AutoMigrate 建表）。
+package model
+
+import "time"
+
+// ---------- C. 组织层 ----------
+
+type User struct {
+	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Email        string    `json:"email" gorm:"uniqueIndex;size:255"`
+	Name         string    `json:"name" gorm:"size:255"`
+	PasswordHash string    `json:"-" gorm:"size:255"`
+	IsAdmin      bool      `json:"is_admin"`
+	ActiveGroup  string    `json:"active_group" gorm:"size:64;default:产品"` // chatbot 视角按当前激活组切换
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+func (User) TableName() string { return "users" }
+
+type Group struct {
+	ID   int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	Name string `json:"name" gorm:"uniqueIndex;size:64"` // 产品 / 开发 / 测试 / 运维 / 架构
+}
+
+func (Group) TableName() string { return "groups_" }
+
+type UserGroup struct {
+	UserID  int64 `json:"user_id" gorm:"primaryKey"`
+	GroupID int64 `json:"group_id" gorm:"primaryKey"`
+}
+
+func (UserGroup) TableName() string { return "user_groups" }
+
+type Session struct {
+	Token     string    `json:"-" gorm:"primaryKey;size:64"`
+	UserID    int64     `json:"user_id"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (Session) TableName() string { return "sessions" }
+
+type Project struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Name        string    `json:"name" gorm:"size:255"`
+	Description string    `json:"description" gorm:"type:text"`
+	GroupName   string    `json:"group_name" gorm:"size:64"` // 归属组
+	StartDate   string    `json:"start_date" gorm:"size:32"`
+	EndDate     string    `json:"end_date" gorm:"size:32"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (Project) TableName() string { return "projects" }
+
+type ProjectMember struct {
+	ProjectID int64  `json:"project_id" gorm:"primaryKey"`
+	UserID    int64  `json:"user_id" gorm:"primaryKey"`
+	Role      string `json:"role" gorm:"size:64;default:member"` // 项目内角色
+	User      User   `json:"user" gorm:"foreignKey:UserID;references:ID"`
+}
+
+func (ProjectMember) TableName() string { return "project_members" }
+
+// RoleMatrix 角色 × 动作 授权（A7/C2）。
+type RoleMatrixEntry struct {
+	Role    string `json:"role" gorm:"primaryKey;size:64"`   // 组名或 admin
+	Action  string `json:"action" gorm:"primaryKey;size:64"` // 例如 feature:write
+	Allowed bool   `json:"allowed"`
+}
+
+func (RoleMatrixEntry) TableName() string { return "role_matrix" }
+
+// ---------- A. 物料层 ----------
+
+type Repo struct {
+	ID             int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	ProjectID      int64     `json:"project_id"`
+	ProjectName    string    `json:"project_name" gorm:"-"`
+	Name           string    `json:"name" gorm:"size:255"`
+	URL            string    `json:"url" gorm:"size:512"`
+	LocalPath      string    `json:"local_path" gorm:"size:512"` // 远程克隆后的本地路径；空 = URL 即本地路径
+	LastHead       string    `json:"last_head" gorm:"size:64"`   // 上次索引时的 HEAD
+	TokenEnc       string    `json:"-" gorm:"size:1024"` // 加密存储
+	BranchStrategy string    `json:"branch_strategy" gorm:"size:255"`
+	DefaultBranch  string    `json:"default_branch" gorm:"size:128;default:main"`
+	Description    string    `json:"description" gorm:"type:text"`
+	CreatedAt      time.Time `json:"created_at"`
+	FileCount      int       `json:"file_count" gorm:"-"`
+	APICount       int       `json:"api_count" gorm:"-"`
+	DBCount        int       `json:"db_count" gorm:"-"`
+}
+
+func (Repo) TableName() string { return "repos" }
+
+// RepoGroup 是 repo 与 Knot API 分组的关联（ADR 0003：Sentia 自维护关联表，
+// 取代「分组名 = repo 名」弱关联——repo 改名不断链，Knot 侧不加宿主字段）。
+type RepoGroup struct {
+	RepoID  int64 `json:"repo_id" gorm:"primaryKey;autoIncrement:false"`
+	GroupID uint  `json:"group_id" gorm:"primaryKey;autoIncrement:false"`
+}
+
+func (RepoGroup) TableName() string { return "repo_groups" }
+
+// KBDoc 是感知引擎产出的知识库文档（格式参考 SCV 四件套）。
+type KBDoc struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RepoID    int64     `json:"repo_id"`
+	Kind      string    `json:"kind" gorm:"size:64"` // README / SUMMARY / ARCHITECTURE / FILE_INDEX
+	Content   string    `json:"content" gorm:"type:text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (KBDoc) TableName() string { return "kb_docs" }
+
+type RepoFile struct {
+	RepoID      int64  `json:"repo_id" gorm:"primaryKey"`
+	Path        string `json:"path" gorm:"primaryKey;size:512"`
+	Size        int64  `json:"size"`
+	ContentHash string `json:"content_hash" gorm:"size:64"`
+}
+
+func (RepoFile) TableName() string { return "repo_files" }
+
+// A3 接口实体已下线：数据面由嵌入的 Knot 引擎承载（internal/knotapi，knot_ 前缀表）。
+// 旧表 apis 保留为惰性遗留数据，启动时由 knotapi.MigrateLegacyAPIs 迁移到 Knot 表。
+
+// Database 注册（A4）。
+type Database struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RepoID    int64     `json:"repo_id"`
+	RepoName  string    `json:"repo_name" gorm:"-"`
+	Name      string    `json:"name" gorm:"size:255"`
+	DBType    string    `json:"db_type" gorm:"size:32"` // sqlite | mysql | postgres
+	DSNEnc    string    `json:"-" gorm:"size:1024"`
+	CreatedAt time.Time `json:"created_at"`
+
+	LatestSnapshot int `json:"latest_snapshot" gorm:"-"`
+}
+
+func (Database) TableName() string { return "databases_" }
+
+// SchemaSnapshot 是某次 DDL 感知的完整 schema 快照。
+type SchemaSnapshot struct {
+	ID         int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	DatabaseID int64     `json:"database_id"`
+	Version    int       `json:"version"`
+	SchemaJSON string    `json:"schema_json" gorm:"type:text"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (SchemaSnapshot) TableName() string { return "schema_snapshots" }
+
+// SchemaDiff 两次快照之间的差异（A4 diff，版本化）。
+type SchemaDiff struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	DatabaseID  int64     `json:"database_id"`
+	FromVersion int       `json:"from_version"`
+	ToVersion   int       `json:"to_version"`
+	DiffJSON    string    `json:"diff_json" gorm:"type:text"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (SchemaDiff) TableName() string { return "schema_diffs" }
+
+// RepoCall 是服务间调用关系（来源：gRPC 同步读 / 消息异步），图谱 CALLS 边的数据源。
+type RepoCall struct {
+	FromRepoID int64  `json:"from_repo_id" gorm:"primaryKey"`
+	ToRepoID   int64  `json:"to_repo_id" gorm:"primaryKey"`
+	Kind       string `json:"kind" gorm:"size:16;primaryKey"` // grpc | mq
+	Note       string `json:"note" gorm:"type:text"`
+}
+
+func (RepoCall) TableName() string { return "repo_calls" }
+
+// RedisKeyDesign 缓存 key 设计（A4，手动录入）。
+type RedisKeyDesign struct {
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RepoID        int64     `json:"repo_id"`
+	RepoName      string    `json:"repo_name" gorm:"-"`
+	FeatureID     int64     `json:"feature_id"` // 挂到 feature（A4 验收）
+	KeyPattern    string    `json:"key_pattern" gorm:"size:255"`
+	TTL           string    `json:"ttl" gorm:"size:64"`
+	ValueStruct   string    `json:"value_struct" gorm:"type:text"`
+	Serialization string    `json:"serialization" gorm:"size:64"`
+	Scenario      string    `json:"scenario" gorm:"type:text"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (RedisKeyDesign) TableName() string { return "redis_keys" }
+
+type TestCase struct {
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID     int64     `json:"feature_id"`
+	RequirementID int64     `json:"requirement_id"`
+	Title         string    `json:"title" gorm:"size:255"`
+	Preconditions string    `json:"preconditions" gorm:"type:text"`
+	Steps         string    `json:"steps" gorm:"type:text"`
+	Expected      string    `json:"expected" gorm:"type:text"`
+	EnvRuntime    string    `json:"env_runtime" gorm:"type:text"` // A11 探测到的可用运行时
+	Result        string    `json:"result" gorm:"size:16"`        // pass | fail | ""
+	CreatedAt     time.Time `json:"created_at"`
+
+	RequirementTitle string `json:"requirement_title" gorm:"-"`
+}
+
+func (TestCase) TableName() string { return "test_cases" }
+
+// Template 生成模板（A6），版本化。
+type Template struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Name      string    `json:"name" gorm:"size:255"`
+	Kind      string    `json:"kind" gorm:"size:32"` // spec | plan | testcase | release
+	Content   string    `json:"content" gorm:"type:text"`
+	Version   int       `json:"version"`
+	IsDefault bool      `json:"is_default"`
+	Rollout   int       `json:"rollout" gorm:"default:100"` // 灰度启用比例 0-100；0=停用（A6）
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (Template) TableName() string { return "templates" }
+
+// Feature 状态机（A9）：draft → specified → planned → in_test → accepted → released → archived
+type Feature struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	ProjectID   int64     `json:"project_id"`
+	ProjectName string    `json:"project_name" gorm:"-"`
+	Title       string    `json:"title" gorm:"size:255"`
+	Description string    `json:"description" gorm:"type:text"`
+	State       string    `json:"state" gorm:"size:32;default:draft"`
+	IterationID int64     `json:"iteration_id"`
+	CreatedBy   string    `json:"created_by" gorm:"size:255"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+
+	SprintName string `json:"sprint_name" gorm:"-"`
+}
+
+func (Feature) TableName() string { return "features" }
+
+// Sprint 周期（A8）。
+type Sprint struct {
+	ID           int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	ProjectID    int64  `json:"project_id"`
+	Name         string `json:"name" gorm:"size:255"`
+	StartDate    string `json:"start_date" gorm:"size:32"`
+	EndDate      string `json:"end_date" gorm:"size:32"`
+	FeatureCount int    `json:"feature_count" gorm:"-"`
+}
+
+func (Sprint) TableName() string { return "sprints" }
+
+type Release struct {
+	ID             int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID      int64     `json:"feature_id"`
+	FeatureTitle   string    `json:"feature_title" gorm:"-"`
+	Version        string    `json:"version" gorm:"size:64"`
+	ReleaseNote    string    `json:"release_note" gorm:"type:text"`
+	RollbackNote   string    `json:"rollback_note" gorm:"type:text"`
+	Status         string    `json:"status" gorm:"size:32;default:draft"` // draft | archived
+	WebhookStatus  string    `json:"webhook_status" gorm:"size:255"`        // CI webhook 投递状态
+	PayloadJSON    string    `json:"payload_json" gorm:"type:text"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+func (Release) TableName() string { return "releases" }
+
+// ProbeResult 环境探测结果（A11），存为环境物料。
+type ProbeResult struct {
+	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Kind         string    `json:"kind" gorm:"size:32"` // runtime | toolchain
+	Name         string    `json:"name" gorm:"size:64"` // uv | python3 | java
+	Path         string    `json:"path" gorm:"size:512"`
+	Version      string    `json:"version" gorm:"size:128"`
+	DetailJSON   string    `json:"detail" gorm:"type:text"`
+	DiscoveredAt time.Time `json:"discovered_at"`
+}
+
+func (ProbeResult) TableName() string { return "probes" }
+
+// ---------- B. Workflow 层 ----------
+
+// Requirement 需求条目（B1 产出）。
+type Requirement struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID   int64     `json:"feature_id"`
+	Title       string    `json:"title" gorm:"size:255"`
+	Description string    `json:"description" gorm:"type:text"`
+	Ambiguity   string    `json:"ambiguity" gorm:"type:text"` // 歧义标注，空为无
+	CreatedAt   time.Time `json:"created_at"`
+
+	CaseCount int                `json:"case_count" gorm:"-"`
+	Repos     []RequirementRepo  `json:"repos" gorm:"-"`
+}
+
+func (Requirement) TableName() string { return "requirements" }
+
+// RequirementRepo 是 B2 的产出：需求条目 ↔ repo 关联 + 推荐理由。
+type RequirementRepo struct {
+	RequirementID int64  `json:"requirement_id" gorm:"primaryKey"`
+	RepoID        int64  `json:"repo_id" gorm:"primaryKey"`
+	RepoName      string `json:"repo_name" gorm:"-"`
+	Reason        string `json:"reason" gorm:"type:text"`
+}
+
+func (RequirementRepo) TableName() string { return "requirement_repos" }
+
+type WorkflowRun struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID   int64     `json:"feature_id"`
+	FeatureName string    `json:"feature_name" gorm:"-"`
+	Status      string    `json:"status" gorm:"size:32;default:running"` // running | waiting_gate | paused | failed | done | rejected
+	CurrentNode string    `json:"current_node" gorm:"size:8;default:B1"`
+	BranchOf    int64     `json:"branch_of"` // 从某 gate 分叉：父 run id，0 为主干
+	CreatedBy   string    `json:"created_by" gorm:"size:255"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (WorkflowRun) TableName() string { return "workflow_runs" }
+
+type WorkflowNode struct {
+	RunID        int64     `json:"run_id" gorm:"primaryKey"`
+	NodeID       string    `json:"node_id" gorm:"primaryKey;size:8"` // B1..B8
+	Step         int       `json:"step"`
+	Title        string    `json:"title" gorm:"size:255"`
+	Status       string    `json:"status" gorm:"size:32;default:pending"` // pending | running | waiting_gate | done | failed | rejected
+	InputJSON    string    `json:"input_json" gorm:"type:text"`
+	OutputJSON   string    `json:"output_json" gorm:"type:text"`
+	SnapshotVer  int       `json:"snapshot_version" gorm:"column:snapshot_version"`
+	GateRole     string    `json:"gate_role" gorm:"size:64"`
+	GateComment  string    `json:"gate_comment" gorm:"type:text"`
+	RejectTarget string    `json:"reject_target" gorm:"size:8"` // 驳回目标步（如 B6），空=重跑本节点
+	Error        string    `json:"error" gorm:"type:text"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (WorkflowNode) TableName() string { return "workflow_nodes" }
+
+// GateDecision 确认 / 驳回。
+type GateDecision struct {
+	RunID   int64  `json:"run_id"`
+	NodeID  string `json:"node_id"`
+	Approve bool   `json:"approve"`
+	Comment string `json:"comment"` // 驳回必填
+}
+
+// ---------- D. Chatbot ----------
+
+type ChatSession struct {
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	UserID        int64     `json:"user_id"`
+	Title         string    `json:"title" gorm:"size:255"`
+	LastMessageID int64     `json:"last_message_id"`
+	Summary       string    `json:"summary" gorm:"type:text"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (ChatSession) TableName() string { return "chat_sessions" }
+
+type ChatMessage struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	SessionID int64     `json:"session_id"`
+	Role      string    `json:"role" gorm:"size:16"` // user | assistant
+	Content   string    `json:"content" gorm:"type:text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (ChatMessage) TableName() string { return "chat_messages" }
+
+// VecChunk 是 RAG 索引块（D1）。向量存于 vec0 虚表 vec_chunks_vec。
+type VecChunk struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	EntityType  string    `json:"entity_type" gorm:"size:32;index:idx_vec_entity,priority:1"`
+	EntityID    int64     `json:"entity_id" gorm:"index:idx_vec_entity,priority:2"`
+	Title       string    `json:"title" gorm:"size:255"`
+	ChunkText   string    `json:"chunk_text" gorm:"type:text"`
+	AllowedRoles string   `json:"allowed_roles" gorm:"type:text"` // JSON 数组，空 = 全员可见
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (VecChunk) TableName() string { return "vec_chunks" }
+
+// Citation 物料引用（D3）。
+type Citation struct {
+	EntityType string `json:"entity_type"`
+	EntityID   int64  `json:"entity_id"`
+	Title      string `json:"title"`
+	Excerpt    string `json:"excerpt"`
+}
+
+// AuditLog 全量操作日志，append-only。
+type AuditLog struct {
+	ID         int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Ts         time.Time `json:"ts"`
+	UserID     int64     `json:"user_id"`
+	UserName   string    `json:"user_name" gorm:"size:255"`
+	Action     string    `json:"action" gorm:"size:128;index"`
+	EntityType string    `json:"entity_type" gorm:"size:64;index:idx_audit_ent,priority:1"`
+	EntityID   int64     `json:"entity_id" gorm:"index:idx_audit_ent,priority:2"`
+	Detail     string    `json:"detail" gorm:"type:text"`
+}
+
+func (AuditLog) TableName() string { return "audit_logs" }
+
+// ---------- 常量 ----------
+
+// FeatureStates 合法状态序列。
+var FeatureStates = []string{"draft", "specified", "planned", "in_test", "accepted", "released", "archived"}
+
+// CanTransition 校验状态机前进（A9：只能沿状态机前进）。
+func CanTransition(from, to string) bool {
+	for i, s := range FeatureStates {
+		if s == from {
+			for j := i + 1; j < len(FeatureStates); j++ {
+				if FeatureStates[j] == to {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+// NextState 返回 from 的下一状态。
+func NextState(from string) string {
+	for i, s := range FeatureStates {
+		if s == from && i+1 < len(FeatureStates) {
+			return FeatureStates[i+1]
+		}
+	}
+	return from
+}
+
+// BuiltinGroups 五个内置组（C4）。
+var BuiltinGroups = []string{"产品", "开发", "测试", "运维", "架构"}
+
+// WorkflowStepDef 主 workflow 八步定义（B1–B8）。
+type WorkflowStepDef struct {
+	NodeID   string
+	Step     int
+	Title    string
+	GateRole string
+}
+
+var WorkflowSteps = []WorkflowStepDef{
+	{"B1", 1, "上传产品文档", "产品"},
+	{"B2", 2, "挂靠微服务", "开发"},
+	{"B3", 3, "探索", "开发"},
+	{"B4", 4, "生成 spec", "架构"},
+	{"B5", 5, "生成 plan", "开发"},
+	{"B6", 6, "生成测试用例", "测试"},
+	{"B7", 7, "验收", "产品"},
+	{"B8", 8, "发布文档填写", "运维"},
+}
+
+// NodeAdvancesState 记录每个 gate 通过后 feature 推进到的状态。
+var NodeAdvancesState = map[string]string{
+	"B4": "specified",
+	"B5": "planned",
+	"B6": "in_test",
+	"B7": "accepted",
+	"B8": "released",
+}
