@@ -1,0 +1,344 @@
+// Package store：agent 执行流水线/事件流/插件清单与 spec 快照源（SPEC-AE T3）。
+package store
+
+import (
+	"errors"
+	"fmt"
+
+	"gorm.io/gorm"
+	"sentia/internal/model"
+)
+
+// pipelineRunningStatuses 运行中的活跃态（汇总口径 + 可暂停态）。
+var pipelineRunningStatuses = []string{"dispatching", "coding", "testing", "reporting"}
+
+// pipelineRunning 是否运行中（dispatching/coding/testing/reporting）。
+func pipelineRunning(status string) bool {
+	for _, st := range pipelineRunningStatuses {
+		if st == status {
+			return true
+		}
+	}
+	return false
+}
+
+// pipelineTerminal 是否终态（进入即写 finished_at）。
+func pipelineTerminal(status string) bool {
+	switch status {
+	case "success", "failed", "cancelled", "rejected":
+		return true
+	}
+	return false
+}
+
+// CreatePipeline 建流水线并连同 task 行一起写入（P0 一管道一任务），事务。
+func (s *Store) CreatePipeline(p *model.AgentPipeline) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if p.Status == "" {
+			p.Status = "queued"
+		}
+		if p.Stage == "" {
+			p.Stage = "dispatching"
+		}
+		p.CreatedAt = Now()
+		if err := tx.Create(p).Error; err != nil {
+			return err
+		}
+		if p.RepoID <= 0 {
+			return nil
+		}
+		return tx.Create(&model.AgentPipelineTask{
+			PipelineID: p.ID, RepoID: p.RepoID,
+			BranchName: p.BranchName, DispatchStatus: "pending",
+		}).Error
+	})
+}
+
+// GetPipeline 按 id 取流水线。
+func (s *Store) GetPipeline(id int64) (*model.AgentPipeline, error) {
+	var p model.AgentPipeline
+	if err := s.db.First(&p, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
+// ListPipelines 按 id 倒序取流水线；limit<=0 默认 100，上限 500。
+func (s *Store) ListPipelines(limit int) ([]model.AgentPipeline, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	out := []model.AgentPipeline{}
+	return out, s.db.Order("id DESC").Limit(limit).Find(&out).Error
+}
+
+// PipelineSummaries 看板汇总：运行中（dispatching/coding/testing/reporting）、
+// 等审、今日失败、今日完成。今日按 UTC 日（与 Now() 同源），依据 finished_at。
+func (s *Store) PipelineSummaries() (running, waitingReview, failedToday, doneToday int64, err error) {
+	if err = s.db.Model(&model.AgentPipeline{}).
+		Where("status IN ?", pipelineRunningStatuses).Count(&running).Error; err != nil {
+		return
+	}
+	if err = s.db.Model(&model.AgentPipeline{}).
+		Where("status = ?", "waiting_review").Count(&waitingReview).Error; err != nil {
+		return
+	}
+	day := Now().Format("2006-01-02")
+	if err = s.db.Model(&model.AgentPipeline{}).
+		Where("status = ? AND date(finished_at) = ?", "failed", day).Count(&failedToday).Error; err != nil {
+		return
+	}
+	err = s.db.Model(&model.AgentPipeline{}).
+		Where("status = ? AND date(finished_at) = ?", "success", day).Count(&doneToday).Error
+	return
+}
+
+// ClaimPipeline 原子认领一条 queued 流水线：单语句条件 UPDATE（含子查询选队头）
+// 置 dispatching + started_at/heartbeat_at，事务包裹保证 SQLite 下并发安全；
+// 无候选（影响行数 0）返回 (nil, nil)。
+// P0 单执行器：runnerID 暂不落列（实体无 runner 字段，多执行器路由为 P1，SPEC-AE §4.1），
+// 仅保留签名占位。
+func (s *Store) ClaimPipeline(runnerID string) (*model.AgentPipeline, error) {
+	var claimed model.AgentPipeline
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var id int64
+		if err := tx.Raw(`UPDATE agent_pipelines
+			SET status='dispatching', stage='dispatching', started_at=?, heartbeat_at=?
+			WHERE id = (SELECT id FROM agent_pipelines WHERE status='queued' ORDER BY id LIMIT 1)
+			RETURNING id`, Now(), Now()).Scan(&id).Error; err != nil {
+			return err
+		}
+		if id == 0 {
+			return nil // 无候选
+		}
+		return tx.First(&claimed, id).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	if claimed.ID == 0 {
+		return nil, nil
+	}
+	return &claimed, nil
+}
+
+// UpdatePipelineStatus 更新状态/阶段/错误；空串字段不覆盖；进入终态时写 finished_at。
+func (s *Store) UpdatePipelineStatus(id int64, status, stage, errMsg string) error {
+	updates := map[string]any{}
+	if status != "" {
+		updates["status"] = status
+	}
+	if stage != "" {
+		updates["stage"] = stage
+	}
+	if errMsg != "" {
+		updates["error"] = errMsg
+	}
+	if pipelineTerminal(status) {
+		updates["finished_at"] = Now()
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).Updates(updates).Error
+}
+
+// SetPipelineSession 记录 CLI 会话 id（pause/resume 恢复用）。
+func (s *Store) SetPipelineSession(id int64, sessionID string) error {
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+		Update("session_id", sessionID).Error
+}
+
+// TouchPipelineHeartbeat 刷新心跳时间（90s 无心跳由 runner 侧转 paused）。
+func (s *Store) TouchPipelineHeartbeat(id int64) error {
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+		Update("heartbeat_at", Now()).Error
+}
+
+// SavePipelineResult 回填测试报告 / diff 统计 / 是否已推送。
+func (s *Store) SavePipelineResult(id int64, testReport, diffStat string, pushed bool) error {
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+		Updates(map[string]any{
+			"test_report": testReport, "diff_stat": diffStat, "pushed": pushed,
+		}).Error
+}
+
+// ReviewPipeline 人工审核：仅 waiting_review 可审（waiting_review 由 runner 先行设置）；
+// approve→success，驳回→rejected；写 review_comment/review_by/finished_at。
+func (s *Store) ReviewPipeline(id int64, approve bool, comment, by string) error {
+	p, err := s.GetPipeline(id)
+	if err != nil {
+		return err
+	}
+	if p.Status != "waiting_review" {
+		return fmt.Errorf("流水线 %d 状态为 %s，仅 waiting_review 可审核", id, p.Status)
+	}
+	status := "rejected"
+	if approve {
+		status = "success"
+	}
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).Updates(map[string]any{
+		"status": status, "review_comment": comment, "review_by": by, "finished_at": Now(),
+	}).Error
+}
+
+// PausePipeline 暂停：仅运行中（dispatching/coding/testing/reporting）可。
+func (s *Store) PausePipeline(id int64) error {
+	p, err := s.GetPipeline(id)
+	if err != nil {
+		return err
+	}
+	if !pipelineRunning(p.Status) {
+		return fmt.Errorf("状态 %s 不可暂停，仅运行中流水线可暂停", p.Status)
+	}
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+		Updates(map[string]any{"status": "paused"}).Error
+}
+
+// ResumePipelineToQueued 恢复：paused→queued（重新排队等认领）。
+func (s *Store) ResumePipelineToQueued(id int64) error {
+	p, err := s.GetPipeline(id)
+	if err != nil {
+		return err
+	}
+	if p.Status != "paused" {
+		return fmt.Errorf("状态 %s 不可恢复，仅 paused 可", p.Status)
+	}
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+		Updates(map[string]any{"status": "queued", "stage": "dispatching"}).Error
+}
+
+// CancelPipeline 终止：非终态→cancelled（不可恢复）+ finished_at。
+func (s *Store) CancelPipeline(id int64) error {
+	p, err := s.GetPipeline(id)
+	if err != nil {
+		return err
+	}
+	if pipelineTerminal(p.Status) {
+		return fmt.Errorf("流水线 %d 已终态 %s，不可取消", id, p.Status)
+	}
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+		Updates(map[string]any{"status": "cancelled", "finished_at": Now()}).Error
+}
+
+// AppendEvent 追加流水线事件：同事务内取管道内 max(seq)+1 再插入，
+// 唯一性由复合唯一索引 idx_pipeline_seq 兜底。
+func (s *Store) AppendEvent(pipelineID int64, channel, payload string) (int64, error) {
+	var seq int64
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var maxSeq int64
+		if err := tx.Model(&model.AgentPipelineEvent{}).
+			Where("pipeline_id = ?", pipelineID).
+			Select("COALESCE(MAX(seq), 0)").Scan(&maxSeq).Error; err != nil {
+			return err
+		}
+		seq = maxSeq + 1
+		return tx.Create(&model.AgentPipelineEvent{
+			PipelineID: pipelineID, Seq: seq, Channel: channel,
+			Payload: payload, CreatedAt: Now(),
+		}).Error
+	})
+	return seq, err
+}
+
+// ListEventsAfter 取管道内 seq 大于 afterSeq 的事件（升序）；limit>0 时限条数。
+func (s *Store) ListEventsAfter(pipelineID, afterSeq int64, limit int) ([]model.AgentPipelineEvent, error) {
+	q := s.db.Where("pipeline_id = ? AND seq > ?", pipelineID, afterSeq).Order("seq")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	out := []model.AgentPipelineEvent{}
+	return out, q.Find(&out).Error
+}
+
+// ---------- 插件（E-5：marketplace 源白名单 + 版本 pin 清单） ----------
+
+// ListRegistries 全部插件注册表条目。
+func (s *Store) ListRegistries() ([]model.PluginRegistry, error) {
+	out := []model.PluginRegistry{}
+	return out, s.db.Order("id DESC").Find(&out).Error
+}
+
+// CreateRegistry 登记插件源。
+func (s *Store) CreateRegistry(r *model.PluginRegistry) error {
+	r.CreatedAt = Now()
+	return s.db.Create(r).Error
+}
+
+// DeleteRegistry 删除插件源登记。
+func (s *Store) DeleteRegistry(id int64) error {
+	return s.db.Delete(&model.PluginRegistry{}, id).Error
+}
+
+// ListPlugins 全部已安装插件（含禁用，配置台用）。
+func (s *Store) ListPlugins() ([]model.PluginItem, error) {
+	out := []model.PluginItem{}
+	return out, s.db.Order("id DESC").Find(&out).Error
+}
+
+// UpsertPlugin 幂等写插件清单：有 ID 按主键，否则按 name 定位；存在则更新，否则新建。
+func (s *Store) UpsertPlugin(p *model.PluginItem) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&model.PluginItem{})
+		if p.ID > 0 {
+			q = q.Where("id = ?", p.ID)
+		} else {
+			q = q.Where("name = ?", p.Name)
+		}
+		var existing model.PluginItem
+		err := q.First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			p.CreatedAt = Now()
+			p.UpdatedAt = Now()
+			return tx.Create(p).Error
+		}
+		if err != nil {
+			return err
+		}
+		p.ID = existing.ID
+		p.CreatedAt = existing.CreatedAt
+		p.UpdatedAt = Now()
+		return tx.Save(p).Error
+	})
+}
+
+// TogglePlugin 启用/禁用插件。
+func (s *Store) TogglePlugin(id int64, enabled bool) error {
+	return s.db.Model(&model.PluginItem{}).Where("id = ?", id).
+		Updates(map[string]any{"enabled": enabled, "updated_at": Now()}).Error
+}
+
+// DeletePlugin 卸载插件。
+func (s *Store) DeletePlugin(id int64) error {
+	return s.db.Delete(&model.PluginItem{}, id).Error
+}
+
+// EnabledPlugins 启用中的插件（agent 运行环境装配清单）。
+func (s *Store) EnabledPlugins() ([]model.PluginItem, error) {
+	out := []model.PluginItem{}
+	return out, s.db.Where("enabled = ?", true).Order("id").Find(&out).Error
+}
+
+// ---------- spec/plan 快照源（raw 表） ----------
+
+// GetSpecVersion 按版本取 spec 原文与冻结位（下发时冻结快照用）。
+// 最新 plan 快照复用既有 LatestPlan（entities.go）。
+func (s *Store) GetSpecVersion(featureID int64, version int) (content string, frozen bool, err error) {
+	var row struct {
+		Content string
+		Frozen  int
+	}
+	err = s.db.Table("specs").Select("content, frozen").
+		Where("feature_id = ? AND version = ?", featureID, version).
+		Limit(1).Scan(&row).Error
+	if err != nil {
+		return "", false, err
+	}
+	if row.Content == "" {
+		return "", false, errors.New("spec 版本不存在")
+	}
+	return row.Content, row.Frozen == 1, nil
+}
