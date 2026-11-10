@@ -358,3 +358,15 @@ func (s *Store) GetSpecVersion(featureID int64, version int) (content string, fr
 	}
 	return row.Content, row.Frozen == 1, nil
 }
+
+// ---------- feature 产物（T9 回填：测试报告等 key-value 产物） ----------
+
+// SetFeatureArtifact 写 feature 级产物（key-value，如 test_report）：
+// 同 (feature_id, key) 覆盖更新（幂等）。表为 raw 手动建表
+// （store.go rawTables，与 specs 同款模式）。
+func (s *Store) SetFeatureArtifact(featureID int64, key, content string) error {
+	return s.db.Exec(`INSERT INTO artifacts(feature_id, key, content, updated_at)
+		VALUES(?,?,?,?)
+		ON CONFLICT(feature_id, key) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at`,
+		featureID, key, content, Now()).Error
+}

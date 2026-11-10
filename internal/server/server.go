@@ -53,6 +53,9 @@ type Server struct {
 	G             *graph.Graph
 	ProbeDisabled []string
 	Knot          *knot.Knot // 嵌入的 API 管理引擎（每进程一个，供 chatbot/workflow 直接调 Import/Export）
+	// agentExecutorsMounted 执行器注册幂等标志（mountAgentRoutes；Handler()
+	// 重复调用时避免重复 RegisterExecutor）。
+	agentExecutorsMounted bool
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
@@ -322,6 +325,9 @@ func (s *Server) Handler() *fiber.App {
 
 	// 审计
 	api.Get("/audit", s.handleAudit)
+
+	// E 层 agent 执行（流水线/插件/执行器，SPEC-AE T9）
+	s.mountAgentRoutes(api)
 
 	// Knot API 管理（A3 增强侧）：路由挂 /api/knot，认证复用上方 /api group 的
 	// authMiddleware 与 GET 读侧 RBAC（Fiber 中间件按注册顺序前缀匹配，Mount 必须在其后）。

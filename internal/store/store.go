@@ -116,6 +116,13 @@ func (s *Store) migrate() error {
 		  feature_id INTEGER NOT NULL,
 		  content TEXT NOT NULL,
 		  created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS artifacts (
+		  id INTEGER PRIMARY KEY AUTOINCREMENT,
+		  feature_id INTEGER NOT NULL,
+		  key TEXT NOT NULL,
+		  content TEXT NOT NULL,
+		  updated_at TEXT NOT NULL,
+		  UNIQUE(feature_id, key))`,
 	}
 	for _, stmt := range rawTables {
 		if err := s.db.Exec(stmt).Error; err != nil {

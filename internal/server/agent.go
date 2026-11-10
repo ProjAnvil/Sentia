@@ -1,0 +1,723 @@
+// agent.go 实现 agent 执行层的 HTTP API（SPEC-AE T9）：流水线建立/列表/
+// 详情/日志/diff、审核 gate 与动作、执行器可用性、插件与 registry 管理。
+// 路由挂载见 mountAgentRoutes（由 Handler() 调用）；响应惯例与 server.go
+// 一致：无包装直出实体、写成功 fiber.Map{"ok":true}、错误 bodyErr /
+// fiber.NewError(404/409/502)。
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+
+	"sentia/internal/agent"
+	"sentia/internal/gitutil"
+	"sentia/internal/model"
+	"sentia/internal/store"
+)
+
+// pipelineStaleHeartbeat 心跳超时阈值：运行态超过该时长无心跳视为 stale
+// （与 runner 侧 90s 无心跳转 paused 的口径一致）。
+const pipelineStaleHeartbeat = 90 * time.Second
+
+// pipelineRunningSet 运行态集合（与 store.pipelineRunningStatuses 同口径；
+// store 侧为私有变量，此处独立维护判定 stale 心跳）。
+var pipelineRunningSet = map[string]bool{
+	"dispatching": true, "coding": true, "testing": true, "reporting": true,
+}
+
+// defaultPipelineBudgetUSD 与 ClaudeExecutor 默认预算一致（agent/claude.go）。
+const defaultPipelineBudgetUSD = 5.0
+
+// mountAgentRoutes 挂载 agent 执行层路由（E 层）。GET 走 api 组统一的
+// feature:read 读侧校验；写操作均为 entity:write。
+func (s *Server) mountAgentRoutes(api fiber.Router) {
+	// 执行器注册（幂等）：注册读 store 设置的 claude 实例。Executors() 对
+	// 空表有默认实例回退（FindExecutor("claude") 永远命中），不能作为幂等
+	// 判据，改用 Server 级标志防 Handler() 重复调用导致重复注册。
+	if !s.agentExecutorsMounted {
+		agent.RegisterExecutor(agent.NewClaudeExecutor(s.St.GetSetting))
+		s.agentExecutorsMounted = true
+	}
+
+	// 流水线
+	api.Get("/pipelines", s.handlePipelines)
+	api.Post("/pipelines", s.handleCreatePipeline)
+	api.Get("/pipelines/:id", s.handleGetPipeline)
+	api.Get("/pipelines/:id/logs", s.handlePipelineLogs)
+	api.Get("/pipelines/:id/diff", s.handlePipelineDiff)
+	api.Post("/pipelines/:id/actions", s.handlePipelineAction)
+	api.Post("/pipelines/:id/review", s.handlePipelineReview)
+	api.Post("/pipelines/:id/backfill", s.handlePipelineBackfill)
+
+	// 执行器 / 插件 registry / 插件清单
+	api.Get("/agent/executors", s.handleExecutors)
+	api.Get("/plugin-registries", s.handlePluginRegistries)
+	api.Post("/plugin-registries", s.handleCreatePluginRegistry)
+	api.Delete("/plugin-registries/:id", s.handleDeletePluginRegistry)
+	api.Post("/plugin-registries/:id/refresh", s.handleRefreshPluginRegistry)
+	api.Get("/plugins", s.handlePlugins)
+	api.Post("/plugins", s.handleInstallPlugin)
+	api.Patch("/plugins/:id", s.handleTogglePlugin)
+	api.Delete("/plugins/:id", s.handleDeletePlugin)
+}
+
+// ---------- 流水线 ----------
+
+// handlePipelines 流水线列表（id 倒序）+ 看板汇总。
+func (s *Server) handlePipelines(c *fiber.Ctx) error {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	list, err := s.St.ListPipelines(limit)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	running, waiting, failedToday, doneToday, err := s.St.PipelineSummaries()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{
+		"pipelines": list,
+		"summary": fiber.Map{
+			"running":        running,
+			"waiting_review": waiting,
+			"failed_today":   failedToday,
+			"done_today":     doneToday,
+		},
+	})
+}
+
+// pipelineDetail 单条流水线响应：实体字段 + 派生的 stale_heartbeat。
+type pipelineDetail struct {
+	model.AgentPipeline
+	StaleHeartbeat bool `json:"stale_heartbeat"`
+}
+
+// handleGetPipeline 流水线详情（附加 stale_heartbeat：运行态且心跳>90s）。
+func (s *Server) handleGetPipeline(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return pipelineErr(c, err)
+	}
+	stale := pipelineRunningSet[p.Status] && time.Since(p.HeartbeatAt) > pipelineStaleHeartbeat
+	return c.JSON(pipelineDetail{AgentPipeline: *p, StaleHeartbeat: stale})
+}
+
+// handlePipelineLogs 事件流（seq 升序，after 增量拉取）+ 当前状态。
+func (s *Server) handlePipelineLogs(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return pipelineErr(c, err)
+	}
+	after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
+	events, err := s.St.ListEventsAfter(id, after, 500)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"events": events, "status": p.Status})
+}
+
+// diffFile 与 runner 写入的 DiffStat JSON 同构：[{path,add,del}]。
+type diffFile struct {
+	Path string `json:"path"`
+	Add  int    `json:"add"`
+	Del  int    `json:"del"`
+}
+
+// handlePipelineDiff 变更统计（DiffStat JSON 解析后直出）+ 分支 + 推送位。
+func (s *Server) handlePipelineDiff(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return pipelineErr(c, err)
+	}
+	files := make([]diffFile, 0)
+	if p.DiffStat != "" {
+		if err := json.Unmarshal([]byte(p.DiffStat), &files); err != nil {
+			return c.Status(fiber.StatusInternalServerError).
+				JSON(fiber.Map{"error": fmt.Sprintf("解析 diff_stat 失败: %v", err)})
+		}
+	}
+	return c.JSON(fiber.Map{"files": files, "branch": p.BranchName, "pushed": p.Pushed})
+}
+
+// handleCreatePipeline 建立并排队流水线。校验链：spec 冻结 → feature 状态
+// ∈{planned,implementing} → repo 挂靠（B2）→ 执行器可用；副作用：感知 repo
+// 拿 HEAD → 冻结 spec/plan/插件快照 → CreatePipeline → AdvanceFeature
+// （planned→implementing，幂等）→ 审计 pipeline.create。
+func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		FeatureID   int64  `json:"feature_id"`
+		SpecVersion int    `json:"spec_version"`
+		RepoID      int64  `json:"repo_id"`
+		BaseBranch  string `json:"base_branch"`
+		Executor    string `json:"executor"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.FeatureID <= 0 || body.RepoID <= 0 || body.SpecVersion <= 0 {
+		return bodyErr(c, errors.New("feature_id、spec_version、repo_id 必填且为正整数"))
+	}
+	executorName := strings.TrimSpace(body.Executor)
+	if executorName == "" {
+		executorName = "claude"
+	}
+
+	// ① spec 冻结：只有冻结版本才可作为下发基线（防执行中 spec 漂移）。
+	specContent, frozen, err := s.St.GetSpecVersion(body.FeatureID, body.SpecVersion)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if !frozen {
+		return bodyErr(c, fmt.Errorf("spec 未冻结（feature %d 版本 %d），请先冻结后再下发", body.FeatureID, body.SpecVersion))
+	}
+
+	// ② feature 状态：仅 planned（首次下发）/ implementing（重跑）可建。
+	feat, err := s.St.GetFeature(body.FeatureID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+	}
+	if feat.State != "planned" && feat.State != "implementing" {
+		return bodyErr(c, fmt.Errorf("feature 状态为 %s，仅 planned/implementing 可下发", feat.State))
+	}
+
+	// plan 快照：runner 据此拼装执行提示词，缺 plan 直接拒绝。
+	planContent, err := s.St.LatestPlan(body.FeatureID)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+
+	// ③ repo 挂靠（B2）：feature 需求条目挂靠的 repo 之内。
+	repo, err := s.St.GetRepo(body.RepoID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在"})
+	}
+	repoIDs, err := s.St.FeatureRepoIDs(body.FeatureID)
+	if err == nil && len(repoIDs) > 0 {
+		linked := false
+		for _, rid := range repoIDs {
+			if rid == body.RepoID {
+				linked = true
+				break
+			}
+		}
+		if !linked {
+			return bodyErr(c, fmt.Errorf("repo %d 未挂靠该 feature（挂靠中的 repo: %v）", body.RepoID, repoIDs))
+		}
+	}
+	// TODO(B2): feature 无挂靠数据时仅校验 repo 存在，待 B2 挂靠必填后收紧。
+
+	// ④ 执行器可用性：CLI 不在位等情况下尽早拒绝，避免排队后即失败。
+	ex, err := agent.FindExecutor(executorName)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if ok, reason := ex.Available(); !ok {
+		return bodyErr(c, fmt.Errorf("执行器 %s 不可用: %s", executorName, reason))
+	}
+
+	// 副作用链：感知 repo（确保克隆 + 拿 HEAD）→ 快照冻结 → 建流水线。
+	sensed, err := s.SenseRepo(body.RepoID, false)
+	if err != nil {
+		return c.Status(fiber.StatusBadGateway).
+			JSON(fiber.Map{"error": fmt.Sprintf("感知代码库失败: %v", err)})
+	}
+	head, _ := sensed["head"].(string)
+	if head == "" {
+		head = repo.LastHead
+	}
+	pluginSnapshot, err := s.buildPluginSnapshot()
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	baseBranch := strings.TrimSpace(body.BaseBranch)
+	if baseBranch == "" {
+		baseBranch = repo.DefaultBranch
+	}
+	p := &model.AgentPipeline{
+		FeatureID:      body.FeatureID,
+		RepoID:         body.RepoID,
+		SpecVersion:    body.SpecVersion,
+		SpecSnapshot:   specContent,
+		PlanSnapshot:   planContent,
+		PluginSnapshot: pluginSnapshot,
+		BaseBranch:     baseBranch,
+		BranchName:     agent.BranchName(body.FeatureID),
+		Executor:       executorName,
+		RepoHead:       head,
+		BudgetUSD:      budgetFromSettings(s.St.GetSetting(agent.SettingAgentMaxBudgetUSD)),
+		CreatedBy:      u.Name,
+	}
+	if err := s.St.CreatePipeline(p); err != nil {
+		return c.Status(fiber.StatusInternalServerError).
+			JSON(fiber.Map{"error": fmt.Sprintf("创建流水线失败: %v", err)})
+	}
+	// planned→implementing（幂等：已是 implementing 时 no-op）；失败不回滚
+	// 流水线（排队仍有效），但明确报 409 提示状态不一致。
+	if err := s.St.AdvanceFeature(body.FeatureID, "implementing", u.Name, u.ID); err != nil {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error": fmt.Sprintf("流水线 %d 已创建，但 feature 推进 implementing 失败: %v", p.ID, err),
+		})
+	}
+	s.St.Audit(u.ID, u.Name, "pipeline.create", "pipeline", p.ID,
+		fmt.Sprintf("feature=%d repo=%d executor=%s branch=%s spec=v%d budget=%.2f",
+			body.FeatureID, body.RepoID, executorName, p.BranchName, body.SpecVersion, p.BudgetUSD))
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": p.ID})
+}
+
+// budgetFromSettings 解析 agent.max_budget_usd；空/非法/非正回退默认 5
+// （与 ClaudeExecutor.maxBudgetUSD 同口径）。
+func budgetFromSettings(v string) float64 {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return defaultPipelineBudgetUSD
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f <= 0 {
+		return defaultPipelineBudgetUSD
+	}
+	return f
+}
+
+// pluginSnapshotItem 是 PluginSnapshot JSON 中的一项。契约键名固定
+// （name/source_type/rev/git_url，T7 runner.parsePluginSnapshot 消费）；
+// model.PluginItem.GitURL 带 json:"-"，不能直接序列化实体，须显式组装。
+type pluginSnapshotItem struct {
+	Name       string `json:"name"`
+	SourceType string `json:"source_type"`
+	Rev        string `json:"rev"`
+	GitURL     string `json:"git_url"`
+}
+
+// buildPluginSnapshot 冻结启用插件的快照：market/git 项的 git_url 由
+// RegistryID 查 registry 解析；local 项为本地插件目录（约定
+// <DataDir>/agent/plugins/<name>，物化时原地校验）。任一项无法解析即报错
+// ——宁可建失败，也不下发注定在 coding 阶段物化失败的快照。
+func (s *Server) buildPluginSnapshot() (string, error) {
+	items, err := s.St.EnabledPlugins()
+	if err != nil {
+		return "", fmt.Errorf("读取启用插件失败: %w", err)
+	}
+	regs, err := s.St.ListRegistries()
+	if err != nil {
+		return "", fmt.Errorf("读取插件 registry 失败: %w", err)
+	}
+	regURL := make(map[int64]string, len(regs))
+	for _, r := range regs {
+		regURL[r.ID] = r.GitURL
+	}
+	out := make([]pluginSnapshotItem, 0, len(items)) // 非-nil:空快照序列化为 []
+	for _, it := range items {
+		url := ""
+		switch it.SourceType {
+		case "market", "git":
+			url = regURL[it.RegistryID]
+			if url == "" {
+				return "", fmt.Errorf("插件 %s 的 registry(%d) 未登记或已删除，无法解析 git_url", it.Name, it.RegistryID)
+			}
+			if it.Rev == "" {
+				return "", fmt.Errorf("插件 %s（%s 项）缺少 rev pin", it.Name, it.SourceType)
+			}
+		case "local":
+			url = filepath.Join(s.DataDir, "agent", "plugins", it.Name)
+		default:
+			return "", fmt.Errorf("插件 %s 来源类型 %q 不支持（须为 market|git|local）", it.Name, it.SourceType)
+		}
+		out = append(out, pluginSnapshotItem{
+			Name: it.Name, SourceType: it.SourceType, Rev: it.Rev, GitURL: url,
+		})
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "", fmt.Errorf("序列化插件快照失败: %w", err)
+	}
+	return string(b), nil
+}
+
+// handlePipelineAction 运行控制：pause（运行中→paused）/ resume|retry
+// （paused→queued 重新排队，retry 与 resume 同语义）/ cancel（非终态→cancelled）。
+// 状态不符（store 条件更新守卫）→ 409。
+func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetPipeline(id); err != nil {
+		return pipelineErr(c, err)
+	}
+	switch strings.TrimSpace(body.Action) {
+	case "pause":
+		if err := s.St.PausePipeline(id); err != nil {
+			return conflictErr(c, err)
+		}
+		s.St.Audit(u.ID, u.Name, "pipeline.pause", "pipeline", id, "")
+	case "resume", "retry":
+		if err := s.St.ResumePipelineToQueued(id); err != nil {
+			return conflictErr(c, err)
+		}
+		auditAction := "pipeline.resume"
+		if body.Action == "retry" {
+			auditAction = "pipeline.retry"
+		}
+		s.St.Audit(u.ID, u.Name, auditAction, "pipeline", id, body.Action)
+	case "cancel":
+		if err := s.St.CancelPipeline(id); err != nil {
+			return conflictErr(c, err)
+		}
+		s.St.Audit(u.ID, u.Name, "pipeline.cancel", "pipeline", id, "")
+	default:
+		return bodyErr(c, fmt.Errorf("不支持的动作 %q（须为 pause|resume|cancel|retry）", body.Action))
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handlePipelineReview 人工审核 gate：approve → 流水线 success + feature 推进
+// in_test；reject → 流水线 rejected 终态（重跑 = 新建流水线，历史保留）。
+//
+// 顺序选择（先 Review 后 Advance）：ReviewPipeline 的守卫（仅
+// waiting_review）是严格条件更新，而 AdvanceFeature 幂等且宽松（已 in_test
+// 时 no-op）——先提交人的裁决再推状态，失败窗口只剩「Review 已提交但
+// feature 未推进」，可手动推进补齐；反序则可能出现 feature 已 in_test 而
+// 流水线未过审的更差不一致。
+func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var body struct {
+		Approve bool   `json:"approve"`
+		Comment string `json:"comment"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if !body.Approve && strings.TrimSpace(body.Comment) == "" {
+		return bodyErr(c, errors.New("驳回必须填写 comment"))
+	}
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return pipelineErr(c, err)
+	}
+	if err := s.St.ReviewPipeline(id, body.Approve, body.Comment, u.Name); err != nil {
+		return conflictErr(c, err)
+	}
+	if body.Approve {
+		if err := s.St.AdvanceFeature(p.FeatureID, "in_test", u.Name, u.ID); err != nil {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error": fmt.Sprintf("审核已提交，但 feature 推进 in_test 失败: %v", err),
+			})
+		}
+	}
+	verdict := "approve"
+	if !body.Approve {
+		verdict = "reject"
+	}
+	s.St.Audit(u.ID, u.Name, "pipeline.review", "pipeline", id, verdict+" "+body.Comment)
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handlePipelineBackfill 把流水线测试报告回填到 feature 产物（键 test_report，
+// 幂等覆盖），供 B6 用例/验收侧消费。
+func (s *Server) handlePipelineBackfill(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return pipelineErr(c, err)
+	}
+	if strings.TrimSpace(p.TestReport) == "" {
+		return bodyErr(c, errors.New("流水线尚无测试报告，无法回填"))
+	}
+	if err := s.St.SetFeatureArtifact(p.FeatureID, "test_report", p.TestReport); err != nil {
+		return c.Status(fiber.StatusInternalServerError).
+			JSON(fiber.Map{"error": fmt.Sprintf("写入 feature 产物失败: %v", err)})
+	}
+	s.St.Audit(u.ID, u.Name, "pipeline.backfill", "pipeline", id,
+		fmt.Sprintf("feature=%d test_report", p.FeatureID))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// pipelineErr 流水线读取错误映射：不存在 → 404，其余 → 500。
+func pipelineErr(c *fiber.Ctx, err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "流水线不存在"})
+	}
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+}
+
+// conflictErr 条件更新（状态守卫）失败映射：不存在 → 404，其余视为状态
+// 冲突 → 409（store 守卫错误文案已含当前状态与期望）。
+func conflictErr(c *fiber.Ctx, err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "流水线不存在"})
+	}
+	return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+}
+
+// ---------- 执行器 ----------
+
+// handleExecutors 执行器清单 + 可用性探测。注意 Available() 会实际探测 CLI
+// （LookPath + --version，最坏 ~10s/执行器），属管理端低频接口。
+func (s *Server) handleExecutors(c *fiber.Ctx) error {
+	out := make([]fiber.Map, 0)
+	for _, ex := range agent.Executors() {
+		ok, reason := ex.Available()
+		out = append(out, fiber.Map{"name": ex.Name(), "available": ok, "reason": reason})
+	}
+	return c.JSON(out)
+}
+
+// ---------- 插件 registry ----------
+
+func (s *Server) handlePluginRegistries(c *fiber.Ctx) error {
+	list, err := s.St.ListRegistries()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+// handleCreatePluginRegistry 登记插件源（marketplace/git 白名单条目）。
+func (s *Server) handleCreatePluginRegistry(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Name   string `json:"name"`
+		GitURL string `json:"git_url"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	body.Name, body.GitURL = strings.TrimSpace(body.Name), strings.TrimSpace(body.GitURL)
+	if body.Name == "" || body.GitURL == "" {
+		return bodyErr(c, errors.New("name 与 git_url 必填"))
+	}
+	r := &model.PluginRegistry{Name: body.Name, GitURL: body.GitURL, AddedBy: u.Name}
+	if err := s.St.CreateRegistry(r); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "registry.add", "plugin_registry", r.ID, r.Name+" "+r.GitURL)
+	return c.Status(fiber.StatusCreated).JSON(r)
+}
+
+func (s *Server) handleDeletePluginRegistry(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.findRegistry(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件 registry 不存在"})
+	}
+	if err := s.St.DeleteRegistry(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "registry.delete", "plugin_registry", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleRefreshPluginRegistry 拉取 registry 源读 .claude-plugin/
+// marketplace.json，返回市场目录（浏览用，不落库）。克隆到临时目录，
+// 用后即删；克隆/读取失败 → 502 带原因。
+func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
+	// refresh 为只读浏览(不落库、不审计),仅做权限校验。
+	if _, err := s.require(c, "entity:write"); err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	reg, err := s.findRegistry(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件 registry 不存在"})
+	}
+	tmp := filepath.Join(s.DataDir, "tmp", fmt.Sprintf("registry-%d", id))
+	_ = os.RemoveAll(tmp) // 清掉上次残留，保证每次全新克隆
+	if err := os.MkdirAll(filepath.Dir(tmp), 0o755); err != nil {
+		return c.Status(fiber.StatusInternalServerError).
+			JSON(fiber.Map{"error": fmt.Sprintf("创建临时目录失败: %v", err)})
+	}
+	if err := gitutil.CloneOrPull(tmp, reg.GitURL, ""); err != nil {
+		return c.Status(fiber.StatusBadGateway).
+			JSON(fiber.Map{"error": fmt.Sprintf("克隆 registry 源失败: %v", err)})
+	}
+	defer os.RemoveAll(tmp)
+	data, err := os.ReadFile(filepath.Join(tmp, ".claude-plugin", "marketplace.json"))
+	if err != nil {
+		return c.Status(fiber.StatusBadGateway).
+			JSON(fiber.Map{"error": fmt.Sprintf("读取 marketplace.json 失败: %v", err)})
+	}
+	var manifest struct {
+		Plugins []struct {
+			Name        string `json:"name"`
+			Version     string `json:"version"`
+			Description string `json:"description"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return c.Status(fiber.StatusBadGateway).
+			JSON(fiber.Map{"error": fmt.Sprintf("解析 marketplace.json 失败: %v", err)})
+	}
+	plugins := make([]fiber.Map, 0, len(manifest.Plugins))
+	for _, p := range manifest.Plugins {
+		plugins = append(plugins, fiber.Map{
+			"name": p.Name, "version": p.Version, "description": p.Description,
+		})
+	}
+	return c.JSON(fiber.Map{"plugins": plugins})
+}
+
+// findRegistry 按 id 定位 registry 条目（无专用 Get，列表内匹配）。
+func (s *Server) findRegistry(id int64) (*model.PluginRegistry, error) {
+	list, err := s.St.ListRegistries()
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i], nil
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+// ---------- 插件清单 ----------
+
+func (s *Server) handlePlugins(c *fiber.Ctx) error {
+	list, err := s.St.ListPlugins()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+// handleInstallPlugin 登记插件清单项（幂等：同名覆盖更新）。market/git 项
+// 须指定已登记的 registry_id + rev pin；local 项目录约定位于
+// <DataDir>/agent/plugins/<name>（物化时校验），registry_id 强制归零。
+func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	var body model.PluginItem // GitURL 为 json:"-" 运行时字段，不随请求注入
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	body.Name = strings.TrimSpace(body.Name)
+	if body.Name == "" {
+		return bodyErr(c, errors.New("name 必填"))
+	}
+	switch body.SourceType {
+	case "market", "git":
+		if body.RegistryID <= 0 {
+			return bodyErr(c, errors.New("market/git 插件必须指定 registry_id"))
+		}
+		if _, err := s.findRegistry(body.RegistryID); err != nil {
+			return bodyErr(c, fmt.Errorf("registry %d 不存在", body.RegistryID))
+		}
+		if strings.TrimSpace(body.Rev) == "" {
+			return bodyErr(c, errors.New("market/git 插件必须指定 rev（pin 的 commit/tag/分支）"))
+		}
+	case "local":
+		body.RegistryID = 0
+	default:
+		return bodyErr(c, fmt.Errorf("source_type %q 不支持（须为 market|git|local）", body.SourceType))
+	}
+	body.Enabled = true // 安装即启用；停用走 PATCH
+	body.InstalledBy = u.Name
+	if err := s.St.UpsertPlugin(&body); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "plugin.install", "plugin", body.ID,
+		fmt.Sprintf("%s(%s) rev=%s", body.Name, body.SourceType, body.Rev))
+	return c.Status(fiber.StatusCreated).JSON(body)
+}
+
+// handleTogglePlugin 启用/禁用插件（影响下一次流水线的插件快照）。
+func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.TogglePlugin(id, body.Enabled); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "plugin.toggle", "plugin", id,
+		fmt.Sprintf("enabled=%v", body.Enabled))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleDeletePlugin 卸载插件（清单移除；已下发流水线的快照不受影响）。
+func (s *Server) handleDeletePlugin(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.DeletePlugin(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "plugin.uninstall", "plugin", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
