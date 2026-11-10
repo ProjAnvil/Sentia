@@ -176,6 +176,50 @@ func TestDeleteRepoCascadesRepoGroups(t *testing.T) {
 	}
 }
 
+// ListRepoGroupLinks 全量挂靠映射：设置页反查 groupId→repos 依赖此接口。
+func TestListRepoGroupLinks(t *testing.T) {
+	s := openRepoGroupStore(t)
+
+	// 空库返回长度 0 的非 nil 切片（JSON 序列化为 [] 而非 null）
+	if got := s.ListRepoGroupLinks(); got == nil || len(got) != 0 {
+		t.Fatalf("空库应返回非 nil 空切片: %v", got)
+	}
+
+	db := s.db
+	g1, g2 := mustGroup(t, db, "payment"), mustGroup(t, db, "core")
+	r1 := &model.Repo{ProjectID: 1, Name: "repo-1"}
+	r2 := &model.Repo{ProjectID: 1, Name: "repo-2"}
+	if err := s.CreateRepo(r1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateRepo(r2, ""); err != nil {
+		t.Fatal(err)
+	}
+	// 2 repo × 2 分组，共 3 条关联
+	if err := s.SetRepoGroups(r1.ID, []uint{g2, g1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepoGroups(r2.ID, []uint{g1}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := s.ListRepoGroupLinks()
+	if len(got) != 3 {
+		t.Fatalf("应返回 3 条关联, got %d: %+v", len(got), got)
+	}
+	// 按 repo_id, group_id 排序，结果稳定
+	want := []model.RepoGroup{
+		{RepoID: r1.ID, GroupID: g1},
+		{RepoID: r1.ID, GroupID: g2},
+		{RepoID: r2.ID, GroupID: g1},
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Fatalf("第 %d 条不符: got %+v, want %+v", i, got[i], w)
+		}
+	}
+}
+
 // ListRepos 的计算列回填（存量 bug 修复）：project_name / file_count / api_count / db_count
 // 均带 gorm:"-"，直接 Scan 恒空/恒 0；现经行结构回填真实值，api_count 走关联表。
 func TestListReposComputedColumns(t *testing.T) {

@@ -50,6 +50,15 @@ func (s *Store) GroupRepos(groupID uint) []int64 {
 	return out
 }
 
+// ListRepoGroupLinks 取全量挂靠映射（按 repo_id, group_id 排序，结果稳定），
+// 供设置页反查 groupId→repos；空表返回非 nil 空切片（JSON 序列化为 [] 而非 null）。
+func (s *Store) ListRepoGroupLinks() []model.RepoGroup {
+	links := []model.RepoGroup{}
+	// 查询失败（表缺失等首启窗口）安全返回空
+	_ = s.db.Order("repo_id, group_id").Find(&links).Error
+	return links
+}
+
 // CountAPIsByRepo 经关联表 join knot_apis 统计 repo 的接口数。
 // knot 表可能未建（首启窗口），查询失败/表缺时安全返回 0。
 func (s *Store) CountAPIsByRepo(repoID int64) int64 {

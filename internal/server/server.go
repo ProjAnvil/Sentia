@@ -233,6 +233,8 @@ func (s *Server) Handler() *fiber.App {
 	// repo ↔ Knot 分组关联（ADR 0003，Sentia 自维护；写权限同 repo 更新）
 	api.Get("/repos/:id/groups", s.handleRepoGroups)
 	api.Put("/repos/:id/groups", s.handleSetRepoGroups)
+	// 全量挂靠映射（读侧）：设置页反查 groupId→repos
+	api.Get("/repo-groups", s.handleRepoGroupLinks)
 
 	// A3 API 接口：数据面已全部切换到嵌入的 Knot 引擎，CRUD/导入/导出统一走
 	// /api/knot/*（见下方 Mount）；旧 /api/apis 与 /api/repos/:id/openapi 已删除。
@@ -845,6 +847,18 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", id, fmt.Sprintf("group_ids=%v", uniq))
 	s.touchGraph() // 关联变化影响图谱 PROVIDES/REFERENCES 边
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleRepoGroupLinks 全量挂靠映射（设置页反查 groupId→repos；读侧同 handleRepoGroups
+// 走 api 组的 feature:read，handler 内不加 require）。
+func (s *Server) handleRepoGroupLinks(c *fiber.Ctx) error {
+	links := s.St.ListRepoGroupLinks()
+	// 预分配非 nil 切片，空表序列化为 [] 而非 null
+	out := make([]fiber.Map, 0, len(links))
+	for _, l := range links {
+		out = append(out, fiber.Map{"repo_id": l.RepoID, "group_id": l.GroupID})
+	}
+	return c.JSON(out)
 }
 
 // repoLocalPath 解析 repo 的本地路径：远程 git 地址克隆到 DataDir/repos/<id>。
