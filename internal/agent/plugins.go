@@ -37,6 +37,9 @@ type MaterializedPlugin struct {
 //
 // 任一插件失败即整体失败(错误含插件名)。物化函数不查库,registry 解析
 // 由调用方(T7 runner / T9 handler)完成。
+//
+// 调用前提:同一 pluginsDir 的物化必须串行(v1 由单 runner 串行执行任务
+// 保证);并发调用需调用方自行加锁。
 func MaterializePlugins(pluginsDir string, items []model.PluginItem) ([]MaterializedPlugin, error) {
 	out := make([]MaterializedPlugin, 0, len(items))
 	for _, it := range items {
@@ -90,6 +93,13 @@ func materializeOne(pluginsDir string, it model.PluginItem) (MaterializedPlugin,
 		}
 		// 浅克隆/拉取(纯 go-git);token 语义由 URL 侧承载,此处传空。
 		if err := gitutil.CloneOrPull(target, it.GitURL, ""); err != nil {
+			// 克隆/拉取中途失败会在 target 留下残缺仓(或残留的坏目录),
+			// 下次重试走 pull 分支 PlainOpen 报错、不可自愈——清掉残留,
+			// 让下次从干净 clone 开始。只清理本次物化失败的 target;幂等
+			// 跳过与已成功目录不走此路径。
+			if rmErr := os.RemoveAll(target); rmErr != nil {
+				return MaterializedPlugin{}, fmt.Errorf("插件 %s 克隆失败: %w(清理残留目录 %s 也失败: %v)", it.Name, err, target, rmErr)
+			}
 			return MaterializedPlugin{}, fmt.Errorf("插件 %s 克隆失败: %w", it.Name, err)
 		}
 		// 无全局 identity 的环境需要 local config 才能 checkout/后续 commit。

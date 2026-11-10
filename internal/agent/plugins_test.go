@@ -256,6 +256,53 @@ func TestMaterializeBadPlugin(t *testing.T) {
 	}
 }
 
+func TestMaterializeCleansResidueOnCloneFailure(t *testing.T) {
+	tmp := t.TempDir()
+	pluginsDir := filepath.Join(tmp, "plugins")
+	fx := newPluginFixture(t, "alpha", true)
+
+	// 人为制造坏 target 目录:非 git 内容,使 CloneOrPull 走 pull 分支时
+	// PlainOpen 失败(等价于克隆中途失败留下的残缺仓)。
+	target := filepath.Join(pluginsDir, "alpha@"+fx.head)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatalf("mkdir residue: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "junk.txt"), []byte("not a repo\n"), 0o644); err != nil {
+		t.Fatalf("write junk: %v", err)
+	}
+
+	items := []model.PluginItem{{Name: "alpha", SourceType: "git", Rev: fx.head, GitURL: fx.remote}}
+
+	// 第一次调用:报错(含插件名)且残留目录被清理,可自愈。
+	_, err := MaterializePlugins(pluginsDir, items)
+	if err == nil {
+		t.Fatal("MaterializePlugins(bad residue) = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "alpha") {
+		t.Errorf("error should mention plugin name %q: %s", "alpha", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Errorf("residue dir %s not cleaned after failed materialize: %v", target, err)
+	}
+
+	// 第二次调用(远端正常):从干净 clone 开始,应成功。
+	got, err := MaterializePlugins(pluginsDir, items)
+	if err != nil {
+		t.Fatalf("retry MaterializePlugins: %v", err)
+	}
+	if len(got) != 1 || got[0].Path != target {
+		t.Fatalf("retry = %+v, want path %s", got, target)
+	}
+	if err := ValidatePluginDir(target); err != nil {
+		t.Errorf("retry left invalid plugin dir: %v", err)
+	}
+	if head, err := HeadOf(target); err != nil {
+		t.Fatalf("HeadOf: %v", err)
+	} else if head != fx.head {
+		t.Errorf("retry HEAD = %s, want pinned %s", head, fx.head)
+	}
+}
+
 func TestValidatePluginDir(t *testing.T) {
 	tmp := t.TempDir()
 
