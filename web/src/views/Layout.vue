@@ -50,6 +50,7 @@ const router = useRouter()
 const menu = [
   { path: '/', name: '仪表盘' },
   { path: '/features', name: '功能(Feature)' },
+  { path: '/pipelines', name: '执行流水线' },
   { path: '/apis', name: 'API 接口' },
   { path: '/redis-keys', name: '缓存设计' },
   { path: '/test-cases', name: '测试用例' },

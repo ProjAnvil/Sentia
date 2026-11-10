@@ -28,6 +28,7 @@ const menu = [
   { path: '/settings/databases', name: '数据源' },
   { path: '/settings/probes', name: '运行环境' },
   { path: '/settings/templates', name: '生成配置' },
+  { path: '/settings/plugins', name: '插件中心' },
   { path: '/settings/org', name: '组织与权限' },
   { path: '/settings/projects', name: '组织结构' },
   { path: '/settings/audit', name: '审计日志' },
