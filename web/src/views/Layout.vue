@@ -49,21 +49,14 @@ const router = useRouter()
 
 const menu = [
   { path: '/', name: '仪表盘' },
-  { path: '/features', name: '功能（Feature）' },
-  { path: '/projects', name: '项目' },
-  { path: '/repos', name: '代码库' },
+  { path: '/features', name: '功能(Feature)' },
   { path: '/apis', name: 'API 接口' },
-  { path: '/databases', name: '数据库' },
   { path: '/redis-keys', name: '缓存设计' },
   { path: '/test-cases', name: '测试用例' },
-  { path: '/templates', name: '生成模板' },
   { path: '/sprints', name: '周期' },
   { path: '/releases', name: '发布记录' },
-  { path: '/probes', name: '机器环境' },
-  { path: '/org', name: '组织与权限' },
-  { path: '/audit', name: '审计日志' },
-  { path: '/settings', name: '设置' },
   { path: '/chat', name: 'Chatbot' },
+  { path: '/settings', name: '设置' },
 ]
 
 const isActive = (path: string) => (path === '/' ? route.path === '/' : route.path.startsWith(path))
