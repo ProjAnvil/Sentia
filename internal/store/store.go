@@ -85,6 +85,8 @@ func (s *Store) migrate() error {
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.WorkflowRun{}, &model.WorkflowNode{},
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
+		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
+		&model.PluginRegistry{}, &model.PluginItem{},
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)

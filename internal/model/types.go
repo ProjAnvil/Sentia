@@ -405,22 +405,25 @@ func (AuditLog) TableName() string { return "audit_logs" }
 
 // ---------- 常量 ----------
 
-// FeatureStates 合法状态序列。
-var FeatureStates = []string{"draft", "specified", "planned", "in_test", "accepted", "released", "archived"}
+// FeatureStates 合法状态序列。implementing 为 agent 执行层新增（SPEC-AE），
+// 可被跳过：人工流程 planned 可直达 in_test。
+var FeatureStates = []string{"draft", "specified", "planned", "implementing", "in_test", "accepted", "released", "archived"}
 
 // CanTransition 校验状态机前进（A9：只能沿状态机前进）。
+// 基于 FeatureStates 下标比较：idx(from) < idx(to) 即合法，未知状态非法。
 func CanTransition(from, to string) bool {
-	for i, s := range FeatureStates {
-		if s == from {
-			for j := i + 1; j < len(FeatureStates); j++ {
-				if FeatureStates[j] == to {
-					return true
-				}
-			}
-			return false
+	fi, tj := stateIndex(from), stateIndex(to)
+	return fi >= 0 && tj > fi
+}
+
+// stateIndex 返回状态在 FeatureStates 中的下标，未知返回 -1。
+func stateIndex(s string) int {
+	for i, v := range FeatureStates {
+		if v == s {
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 // NextState 返回 from 的下一状态。
@@ -463,3 +466,85 @@ var NodeAdvancesState = map[string]string{
 	"B7": "accepted",
 	"B8": "released",
 }
+
+// ---------- E. Agent 执行层（SPEC-AE） ----------
+
+// AgentPipeline 一次 agent 执行流水线：spec/plan/plugin 快照冻结 + 执行状态。
+type AgentPipeline struct {
+	ID                               int64     `json:"id" gorm:"primaryKey"`
+	FeatureID                        int64     `json:"feature_id"`
+	RepoID                           int64     `json:"repo_id"`
+	SpecVersion                      int       `json:"spec_version"`
+	SpecSnapshot                     string    `json:"spec_snapshot" gorm:"type:text"`   // 冻结 spec 全文
+	PlanSnapshot                     string    `json:"plan_snapshot" gorm:"type:text"`   // 冻结 plan 全文
+	PluginSnapshot                   string    `json:"plugin_snapshot" gorm:"type:text"` // JSON:[{name,rev,path}]
+	BaseBranch                       string    `json:"base_branch"`
+	BranchName                       string    `json:"branch_name"` // sentia/feature-{fid}-{ts}
+	Executor                         string    `json:"executor"`    // "claude"
+	RepoHead                         string    `json:"repo_head"`   // 下发时 HEAD
+	SessionID                        string    `json:"session_id"`  // CLI 会话,pause/resume 用
+	Status                           string    `json:"status"`      // queued|dispatching|coding|testing|reporting|waiting_review|success|failed|paused|cancelled|rejected
+	Stage                            string    `json:"stage"`       // dispatching|coding|testing|reporting|""(终态)
+	Error                            string    `json:"error" gorm:"type:text"`
+	ReviewComment                    string    `json:"review_comment" gorm:"type:text"`
+	ReviewBy                         string    `json:"review_by"`
+	TestReport                       string    `json:"test_report" gorm:"type:text"` // JSON:TestReport
+	DiffStat                         string    `json:"diff_stat" gorm:"type:text"`   // JSON:[{path,add,del}]
+	Pushed                           bool      `json:"pushed"`
+	BudgetUSD                        float64   `json:"budget_usd"`
+	CreatedBy                        string    `json:"created_by"`
+	HeartbeatAt                      time.Time `json:"heartbeat_at"`
+	CreatedAt, StartedAt, FinishedAt time.Time
+}
+
+func (AgentPipeline) TableName() string { return "agent_pipelines" }
+
+// AgentPipelineTask 多 repo 预留,P0 一管道一任务。
+type AgentPipelineTask struct {
+	ID             int64  `json:"id" gorm:"primaryKey"`
+	PipelineID     int64  `json:"pipeline_id"`
+	RepoID         int64  `json:"repo_id"`
+	BranchName     string `json:"branch_name"`
+	DispatchStatus string `json:"dispatch_status"` // pending|done|failed
+}
+
+func (AgentPipelineTask) TableName() string { return "agent_pipeline_tasks" }
+
+// AgentPipelineEvent 流水线事件流（dispatch|agent|plugin|test|system 频道），seq 管道内唯一。
+type AgentPipelineEvent struct {
+	ID         int64     `json:"-" gorm:"primaryKey"`
+	PipelineID int64     `json:"pipeline_id"`
+	Seq        int64     `json:"seq" gorm:"index:idx_pipeline_seq,unique"`
+	Channel    string    `json:"channel"`                  // dispatch|agent|plugin|test|system
+	Payload    string    `json:"payload" gorm:"type:text"` // JSON:{text:..., data:...}
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (AgentPipelineEvent) TableName() string { return "agent_pipeline_events" }
+
+// PluginRegistry 插件市场/git 注册表条目。
+type PluginRegistry struct {
+	ID        int64     `json:"id" gorm:"primaryKey"`
+	Name      string    `json:"name"`
+	GitURL    string    `json:"git_url"`
+	AddedBy   string    `json:"added_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (PluginRegistry) TableName() string { return "plugin_registries" }
+
+// PluginItem 已安装插件：来源 market|git|local，rev 为 pin 的 commit。
+type PluginItem struct {
+	ID                   int64  `json:"id" gorm:"primaryKey"`
+	Name                 string `json:"name"`
+	RegistryID           int64  `json:"registry_id"` // 0=本地
+	SourceType           string `json:"source_type"` // market|git|local
+	Version              string `json:"version"`
+	Rev                  string `json:"rev"` // pin 的 commit
+	Enabled              bool   `json:"enabled"`
+	InstalledBy          string `json:"installed_by"`
+	OriginRunID          int64  `json:"origin_run_id"` // 0=管理员安装
+	CreatedAt, UpdatedAt time.Time
+}
+
+func (PluginItem) TableName() string { return "plugin_items" }

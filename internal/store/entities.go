@@ -398,10 +398,14 @@ func (s *Store) listFeatures(projectID, sprintID int64) ([]model.Feature, error)
 }
 
 // AdvanceFeature 推进状态机；非法跳转返回错误并记审计。
+// 幂等：当前状态==目标状态时直接返回（不写审计）。
 func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error {
 	f, err := s.GetFeature(id)
 	if err != nil {
 		return err
+	}
+	if f.State == to {
+		return nil
 	}
 	if !model.CanTransition(f.State, to) {
 		s.Audit(userID, byUser, "feature.state.rejected", "feature", id,
