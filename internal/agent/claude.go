@@ -186,6 +186,16 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 			in.OnEvent(channel, text, data)
 		}
 	}
+	// notifySession 在消息流中首次拿到 session_id 时回调(不止结尾)——
+	// runner 据此在 Run 结束前落库,pause-during-run 后 resume 不丢会话。
+	var sessionNotified bool
+	notifySession := func(id string) {
+		if id == "" || sessionNotified || in.OnSession == nil {
+			return
+		}
+		sessionNotified = true
+		in.OnSession(id)
+	}
 
 	msgs, errs := claude.Query(ctx, in.UserPrompt, opts)
 	for msgs != nil || errs != nil {
@@ -208,12 +218,14 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 				if res.SessionID == "" && m.SessionID != "" {
 					res.SessionID = m.SessionID // 结果帧缺 session 时的兜底
 				}
+				notifySession(m.SessionID)
 			case *claude.SystemMessage:
 				emit("system", m.Subtype, m.Data)
 			case *claude.ResultMessage:
 				res.SessionID = m.SessionID
 				res.FinalText = m.Result
 				resultIs = m.IsError
+				notifySession(m.SessionID)
 			}
 		case err, ok := <-errs:
 			if !ok {

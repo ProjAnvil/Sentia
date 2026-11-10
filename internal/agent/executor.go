@@ -22,8 +22,12 @@ type ExecInput struct {
 	Plugins         []MaterializedPlugin
 	BudgetUSD       float64 // 0 = 由执行器按设置兜底(默认 5)
 	MaxTurns        int     // 默认 200
-	ResumeSessionID string  // 非空 = 恢复会话
+	ResumeSessionID string // 非空 = 恢复会话
 	OnEvent         func(channel, text string, data map[string]any)
+	// OnSession 把执行中首次获得的 CLI 会话 ID 即时回传调用方（T7 runner
+	// 据此在 Run 结束前就落库——pause-during-run 后 resume 不丢会话）；
+	// 可为 nil。执行器保证只回调一次（首个携带 session_id 的消息）。
+	OnSession func(sessionID string)
 }
 
 // ExecResult 是一次成功执行的结果:会话 ID(供恢复)与最终回复文本。
@@ -146,6 +150,10 @@ func (f *FakeExecutor) Available() (bool, string) {
 
 func (f *FakeExecutor) Run(in ExecInput) (ExecResult, error) {
 	f.Inputs = append(f.Inputs, in)
+	// Run 开始即回调会话（模拟 claude 首条消息携带 session_id 的即时性）。
+	if in.OnSession != nil && f.Result.SessionID != "" {
+		in.OnSession(f.Result.SessionID)
+	}
 	for _, ev := range f.Events {
 		if in.OnEvent != nil {
 			in.OnEvent(ev.Channel, ev.Text, ev.Data)

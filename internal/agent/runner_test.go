@@ -27,12 +27,25 @@ import (
 
 // ---------- 假 store：RunStore 的 DB 支撑测试实现 ----------
 
-// fakeRunStore 用临时 SQLite 实现 RunStore，方法语义镜像 internal/store 生产
+// fakeRunStore 用临时 SQLite 实现 RunStore，方法语义镜像 internal/store生产
 // 实现（ClaimPipeline 用同款原子条件 UPDATE...RETURNING，UpdatePipelineStatus
 // 终态写 finished_at，AppendEvent 管道内 max(seq)+1）。store.Open 在测试二进制
 // 因 vec0 迁移不可用、Store 字段不可导出，故 runner 依赖经 RunStore 接口注入。
 type fakeRunStore struct {
 	db *gorm.DB
+
+	// ops 记录关键写操作的相对次序（"session:<id>" / "event:<channel>"），
+	// 供"会话即时落库早于 Run 返回"类时序断言（runOne 返回后读取，无并发）。
+	ops []string
+	// pauseBeforeStatus 非空时：该 status 的状态更新落库后，把管道翻成
+	// paused（模拟 API PausePipeline 恰好在 runner 推进到该阶段后落库，
+	// 一次性触发）。覆盖"最后一次 ctx 感知点之后"的 reporting 窗口竞态。
+	pauseBeforeStatus string
+}
+
+// op 追加一条操作次序记录。
+func (f *fakeRunStore) op(s string) {
+	f.ops = append(f.ops, s)
 }
 
 // openRunnerStore 建临时库并 AutoMigrate runner 涉及的表；WAL + busy_timeout
@@ -99,6 +112,16 @@ func (f *fakeRunStore) GetPipeline(id int64) (*model.AgentPipeline, error) {
 }
 
 func (f *fakeRunStore) UpdatePipelineStatus(id int64, status, stage, errMsg string) error {
+	err := f.updatePipelineStatus(id, status, stage, errMsg)
+	if err == nil && f.pauseBeforeStatus != "" && status == f.pauseBeforeStatus {
+		f.pauseBeforeStatus = "" // 一次性触发
+		return f.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+			Update("status", "paused").Error
+	}
+	return err
+}
+
+func (f *fakeRunStore) updatePipelineStatus(id int64, status, stage, errMsg string) error {
 	updates := map[string]any{}
 	if status != "" {
 		updates["status"] = status
@@ -119,6 +142,7 @@ func (f *fakeRunStore) UpdatePipelineStatus(id int64, status, stage, errMsg stri
 }
 
 func (f *fakeRunStore) SetPipelineSession(id int64, sessionID string) error {
+	f.op("session:" + sessionID)
 	return f.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
 		Update("session_id", sessionID).Error
 }
@@ -136,6 +160,7 @@ func (f *fakeRunStore) SavePipelineResult(id int64, testReport, diffStat string,
 }
 
 func (f *fakeRunStore) AppendEvent(pipelineID int64, channel, payload string) (int64, error) {
+	f.op("event:" + channel)
 	var seq int64
 	err := f.db.Transaction(func(tx *gorm.DB) error {
 		var maxSeq int64
@@ -375,6 +400,24 @@ func TestRunnerHappyPath(t *testing.T) {
 		}
 	}
 
+	// 会话即时落库(T7 review Important-3):executor Run 开始即经 OnSession
+	// 落库,早于任何 agent 事件(Run 期间 OnEvent 桥出的),即早于 Run 返回。
+	var firstSession, firstAgentEvent = -1, -1
+	for i, s := range e.st.ops {
+		if strings.HasPrefix(s, "session:") && firstSession < 0 {
+			firstSession = i
+		}
+		if s == "event:agent" && firstAgentEvent < 0 {
+			firstAgentEvent = i
+		}
+	}
+	if firstSession < 0 {
+		t.Fatal("SetPipelineSession 未在 Run 期间被调用(OnSession 未接线)")
+	}
+	if firstAgentEvent >= 0 && firstSession > firstAgentEvent {
+		t.Errorf("会话落库(op#%d)晚于首个 agent 事件(op#%d),want 早于", firstSession, firstAgentEvent)
+	}
+
 	// 事件：各通道齐备、seq 管道内从 1 连续递增、阶段有序。
 	evs := e.events(t, p.ID)
 	if len(evs) < 6 {
@@ -510,6 +553,56 @@ func TestRunnerLocalRepoNoPush(t *testing.T) {
 	}
 	if !hasText(eventTexts(e.events(t, p.ID), "system"), "等待人工审核") {
 		t.Error("system 通道缺 reporting 收尾事件")
+	}
+
+	// 用户仓库的本地 git 配置未被改写(T7 review Important-2):identity 走
+	// 提交时 -c 命令级注入,linked worktree 的 git config 不落共享配置。
+	for _, cfg := range [][2]string{{"user.name", "Sentia Test"}, {"user.email", "test@sentia.local"}} {
+		got := strings.TrimSpace(runTestGit(t, e.fx.work, "config", "--local", cfg[0]))
+		if got != cfg[1] {
+			t.Errorf("用户 repo %s 被改写为 %q, want 保持 %q", cfg[0], got, cfg[1])
+		}
+	}
+	// 快照提交的作者即命令级注入的 sentia-agent 身份。
+	wtDir := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
+	for _, who := range [][2]string{{"--format=%an", "sentia-agent"}, {"--format=%ae", "agent@sentia.local"}} {
+		got := strings.TrimSpace(runTestGit(t, wtDir, "log", "-1", who[0]))
+		if got != who[1] {
+			t.Errorf("快照提交作者(%s)= %q, want %q", who[0], got, who[1])
+		}
+	}
+}
+
+// TestRunnerPauseDuringReporting：pause 落在 reporting 窗口(RunTests 之后、
+// waiting_review 终态写之前)时,runner 终态写前复查状态——不覆盖 API 已写
+// 的 paused,发 system 事件后按 interrupted 语义退出(reporting 前段已完成的
+// 推送/统计保留)。
+func TestRunnerPauseDuringReporting(t *testing.T) {
+	e := newRunnerEnv(t)
+	repo := e.mustRepo(t, e.fx.remote)
+	p := e.mustPipeline(t, repo.ID)
+	// runner 推进到 reporting 的瞬间,模拟 API 并发把管道置 paused。
+	e.st.pauseBeforeStatus = "reporting"
+
+	if err := e.r.runOne(context.Background(), p); err != nil {
+		t.Fatalf("runOne = %v, want nil(paused 退出按 interrupted 语义)", err)
+	}
+
+	got, err := e.st.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "paused" {
+		t.Errorf("Status = %q, want paused(waiting_review 不得覆盖 API 已写的暂停态)", got.Status)
+	}
+	if !got.Pushed || strings.TrimSpace(got.DiffStat) == "" {
+		t.Errorf("reporting 前段结果丢失: Pushed=%v DiffStat=%q", got.Pushed, got.DiffStat)
+	}
+	if !hasText(eventTexts(e.events(t, p.ID), "system"), "暂停") {
+		t.Error("system 通道缺中断说明事件")
+	}
+	if hasText(eventTexts(e.events(t, p.ID), "system"), "等待人工审核") {
+		t.Error("paused 退出不应发 reporting 收尾事件")
 	}
 }
 

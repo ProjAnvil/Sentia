@@ -124,8 +124,11 @@ func atoiOrZero(s string) int {
 	return n
 }
 
-// CommitAll 在 worktreeDir 内暂存全部变更并提交(git add -A && git commit);
-// 无变更时返回 (false, nil)。
+// CommitAll 在 worktreeDir 内暂存全部变更并以 sentia-agent 身份提交
+// (git add -A && git commit)。身份经 git -c 命令级注入,不写仓库配置——
+// linked worktree 的 git config 会落到主仓库的 $GIT_COMMON_DIR/config,
+// 写 config 会改写用户仓库的 user.name/user.email。无变更时返回
+// (false, nil)。
 func CommitAll(worktreeDir, msg string) (bool, error) {
 	if _, err := runGit(worktreeDir, "add", "-A"); err != nil {
 		return false, fmt.Errorf("git add -A in %s: %w", worktreeDir, err)
@@ -137,7 +140,9 @@ func CommitAll(worktreeDir, msg string) (bool, error) {
 	if strings.TrimSpace(out) == "" {
 		return false, nil
 	}
-	if _, err := runGit(worktreeDir, "commit", "-m", msg); err != nil {
+	if _, err := runGit(worktreeDir,
+		"-c", "user.name="+agentGitUser, "-c", "user.email="+agentGitEmail,
+		"commit", "-m", msg); err != nil {
 		return false, fmt.Errorf("git commit in %s: %w", worktreeDir, err)
 	}
 	return true, nil

@@ -118,12 +118,6 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	defer cancel()
 
 	stage := "dispatching"
-	// fail 是统一错误出口：failed 状态 + system 事件 + 包装错误。
-	fail := func(err error) error {
-		_ = r.St.UpdatePipelineStatus(p.ID, "failed", stage, err.Error())
-		r.emit(p.ID, "system", "执行失败("+stage+"): "+err.Error(), nil)
-		return fmt.Errorf("流水线 %d 阶段 %s 失败: %w", p.ID, stage, err)
-	}
 	// interrupted 处理 ctx 取消后的退出：API 已写的 paused/cancelled 不覆盖，
 	// 只发事件；其余取消（如 runner 停机）按 failed 落库，避免流水线卡在
 	// 运行态无人接管。
@@ -136,6 +130,34 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		_ = r.St.UpdatePipelineStatus(p.ID, "failed", stage, "runner 中断: "+err.Error())
 		r.emit(p.ID, "system", "runner 中断("+stage+"): "+err.Error(), nil)
 		return fmt.Errorf("流水线 %d 阶段 %s 被取消: %w", p.ID, stage, err)
+	}
+	// yield 在阶段流转与终态写之前复查执行资格：库内已被 API 置
+	// paused/cancelled（不依赖 ctx——pause 可能落在看门狗 2s 轮询窗口内、
+	// 或最后一次 ctx 感知点之后的 reporting 尾部），或 ctx 已取消时
+	// stop=true 并按 interrupted 语义收尾（不覆盖库内状态，发 system 事件）。
+	yield := func(cause error) (stop bool, retErr error) {
+		if cur, gerr := r.St.GetPipeline(p.ID); gerr == nil &&
+			(cur.Status == "paused" || cur.Status == "cancelled") {
+			r.emit(p.ID, "system", "流水线已"+statusWord(cur.Status)+",runner 中断执行", nil)
+			return true, nil
+		}
+		if ctx.Err() != nil {
+			if cause == nil {
+				cause = ctx.Err()
+			}
+			return true, interrupted(cause)
+		}
+		return false, nil
+	}
+	// fail 是统一错误出口：failed 写之前先 yield 复查（paused/cancelled 或
+	// ctx 取消时不覆盖、走 interrupted 语义），否则 failed 状态 + system 事件。
+	fail := func(err error) error {
+		if stop, yerr := yield(err); stop {
+			return yerr
+		}
+		_ = r.St.UpdatePipelineStatus(p.ID, "failed", stage, err.Error())
+		r.emit(p.ID, "system", "执行失败("+stage+"): "+err.Error(), nil)
+		return fmt.Errorf("流水线 %d 阶段 %s 失败: %w", p.ID, stage, err)
 	}
 
 	// 心跳 goroutine：周期刷新 heartbeat_at，runOne 返回即停。
@@ -182,6 +204,9 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	defer func() { close(wdStop); <-wdDone }()
 
 	// ---------- dispatching ----------
+	if stop, yerr := yield(nil); stop {
+		return yerr
+	}
 	r.setStage(p, "dispatching", "dispatching")
 	r.emit(p.ID, "dispatch", "已认领流水线,开始下发", map[string]any{
 		"feature_id": p.FeatureID, "repo_id": p.RepoID, "branch": p.BranchName,
@@ -218,10 +243,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if err != nil {
 		return fail(err)
 	}
-	// worktree 内设 local git identity（T4 裁决：无全局 identity 环境也可 commit）。
-	if err := setGitIdentity(wt.Dir); err != nil {
-		return fail(err)
-	}
+	// 提交身份由 CommitAll 以 git -c 命令级注入（不写共享配置,见 worktree.go）。
 	if err := writeSnapshotFiles(wt.Dir, p); err != nil {
 		return fail(err)
 	}
@@ -233,6 +255,9 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	})
 
 	// ---------- coding ----------
+	if stop, yerr := yield(nil); stop {
+		return yerr
+	}
 	stage = "coding"
 	r.setStage(p, "coding", "coding")
 	r.emit(p.ID, "system", "进入 coding 阶段", nil)
@@ -262,12 +287,16 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		BudgetUSD:       p.BudgetUSD, // 0 = 执行器按设置兜底
 		ResumeSessionID: p.SessionID, // 非空 = pause/resume 恢复会话
 		OnEvent:         func(channel, text string, data map[string]any) { r.emit(p.ID, channel, text, data) },
+		// 会话 ID 一到手就落库（执行中即回调,不等 Run 结束）——
+		// pause-during-coding 后 resume 不丢会话。
+		OnSession: func(sessionID string) {
+			if err := r.St.SetPipelineSession(p.ID, sessionID); err != nil {
+				log.Printf("[runner] 流水线 %d 会话即时落库失败: %v", p.ID, err)
+			}
+		},
 	})
 	if err != nil {
-		if ctx.Err() != nil {
-			return interrupted(err)
-		}
-		return fail(err)
+		return fail(err) // fail 内部先 yield:paused/cancelled/ctx 取消不落 failed
 	}
 	if res.SessionID != "" {
 		if err := r.St.SetPipelineSession(p.ID, res.SessionID); err != nil {
@@ -276,6 +305,9 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 
 	// ---------- testing ----------
+	if stop, yerr := yield(nil); stop {
+		return yerr
+	}
 	stage = "testing"
 	r.setStage(p, "testing", "testing")
 	r.emit(p.ID, "system", "进入 testing 阶段", nil)
@@ -288,14 +320,14 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		r.emit(p.ID, "test", "执行测试: "+cmd, nil)
 		report, err = RunTests(ctx, wt.Dir, func(line string) { r.emit(p.ID, "test", line, nil) })
 		if err != nil {
-			if ctx.Err() != nil {
-				return interrupted(err)
-			}
-			return fail(err)
+			return fail(err) // fail 内部先 yield:paused/cancelled/ctx 取消不落 failed
 		}
 	}
 
 	// ---------- reporting ----------
+	if stop, yerr := yield(nil); stop {
+		return yerr
+	}
 	stage = "reporting"
 	r.setStage(p, "reporting", "reporting")
 	r.emit(p.ID, "system", "进入 reporting 阶段", nil)
@@ -331,6 +363,11 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if err := r.St.SavePipelineResult(p.ID, string(testJSON), string(diffJSON), pushed); err != nil {
 		return fail(fmt.Errorf("回填执行结果: %w", err))
 	}
+	// 终态写之前的最后一次复查:reporting 尾部（CommitAll/diff/push 可达
+	// 秒级）落进的 paused/cancelled 不得被 waiting_review 覆盖。
+	if stop, yerr := yield(nil); stop {
+		return yerr
+	}
 	if err := r.St.UpdatePipelineStatus(p.ID, "waiting_review", "reporting", ""); err != nil {
 		return fail(fmt.Errorf("流转 waiting_review: %w", err))
 	}
@@ -361,10 +398,6 @@ func (r *Runner) repoLocalPath(repo *model.Repo) (string, error) {
 	}
 	if err := gitutil.CloneOrPull(dir, repo.URL, token); err != nil {
 		return "", fmt.Errorf("克隆/更新 repo %d(%s): %w", repo.ID, repo.URL, err)
-	}
-	// 克隆出的工作副本设 local git identity（后续 checkout/提交可用）。
-	if err := setGitIdentity(dir); err != nil {
-		return "", err
 	}
 	if err := r.St.UpdateRepoLocalPath(repo.ID, dir); err != nil {
 		return "", fmt.Errorf("回写 repo %d 本地路径: %w", repo.ID, err)
@@ -448,17 +481,6 @@ func gitCurrentBranch(dir string) (string, error) {
 		return "", fmt.Errorf("读取 %s 当前分支: %w", dir, err)
 	}
 	return strings.TrimSpace(out), nil
-}
-
-// setGitIdentity 在 dir 设 local git identity（user.name/user.email，复用
-// plugins.go 的 agent 身份常量）。
-func setGitIdentity(dir string) error {
-	for _, cfg := range [][2]string{{"user.name", agentGitUser}, {"user.email", agentGitEmail}} {
-		if _, err := runGit(dir, "config", cfg[0], cfg[1]); err != nil {
-			return fmt.Errorf("在 %s 设 git identity: %w", dir, err)
-		}
-	}
-	return nil
 }
 
 // snapshotPlugin 是 PluginSnapshot JSON 中的一项。契约（progress.md）：快照为
