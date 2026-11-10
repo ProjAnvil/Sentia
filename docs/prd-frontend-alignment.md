@@ -251,6 +251,27 @@ PRD §4-D L207-226。
 
 ---
 
+## 7. 2026-11-11 执行层落地记录（SPEC-AE MVP）
+
+对应 spec：`docs/specs/2026-11-11-agent-execution-layer-spec.md`（ADR 0004/0005）。E-1~E-6 全部完成：
+
+| 编号 | 完成项（实现位置） |
+| --- | --- |
+| E-1 隔离分支下发 | worktree 隔离（`internal/agent/worktree.go`）+ 建立流水线校验链（`internal/server/agent.go` handleCreatePipeline：spec 冻结/feature 状态/repo 挂靠/执行器可用）+ `/pipelines/new` 向导（终提冻结 plan 闸门） |
+| E-2 实时进度 | 事件表 + `GET /api/pipelines/:id/logs` 增量拉取；详情页阶段条/日志流轮询（`web/src/views/PipelineDetail.vue`），刷新后 seq 续传不丢 |
+| E-3 自动测试回传 | 沙箱测试执行与结果解析（`internal/agent/testrun.go`），测试报告页签 + 一键回填 feature 产物（`test_report` 键） |
+| E-4 人工审核 gate | `POST /api/pipelines/:id/review`：approve → success + feature 进 in_test；reject 必填意见 → rejected 终态（重跑=新建流水线，历史保留）；详情页审核页签展示 diff + 报告 |
+| E-5 插件中心 | registry 登记/refresh 浏览/安装确认流（`/settings/plugins`）；快照冻结进流水线（`buildPluginSnapshot`），运行期物化校验（`internal/agent/plugins.go`） |
+| E-6 写动作审计 | 全量 append-only：`agent_pipeline_events`（系统侧）+ 动作级审计（`internal/agent/runner.go` 记录 shell 命令/文件改动/插件装配）；API 侧 pipeline.create/review/retry 等均入审计 |
+
+已知边界（与 spec §8 排期一致）：
+
+- P0 不含 approval_wait（B5.5 中途人工介入节点）、PR 创建（以 branch + diff 展示代替）、多 repo 下发（UI/数据模型按 1:N 预留，选择器单选）。
+- retry 已支持 failed 流水线（T13 裁决后守卫为 paused|failed，failed 重试清 CLI 会话全新执行）。
+- 插件 rev 在安装时解析：空或 `HEAD` 克隆 registry 解析真实 HEAD hash 落库（T14 修复），pin 可复现。
+
+---
+
 ## 附：证据文件索引
 
 | 主题 | 文件 |

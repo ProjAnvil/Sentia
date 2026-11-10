@@ -158,7 +158,7 @@ feature ↔ repo ↔ API ↔ DB/缓存 schema ↔ test case ↔ release
 
 ### B. 功能串联（Workflow 层，核心卖点）
 
-一条主 workflow，八步，四道人工 gate。每步的产出落库为物料，可被后续步骤引用。B1–B8 全部为 Must。
+一条主 workflow，八步，四道人工 gate。每步的产出落库为物料，可被后续步骤引用。B1–B8 全部为 Must。v0.7 增 B5.5 执行节点（半步编号，人工 gate 增至五道）。
 
 | 步 | 名称 | 输入 | AI 动作 | 产出 | 确认人 |
 | --- | --- | --- | --- | --- | --- |

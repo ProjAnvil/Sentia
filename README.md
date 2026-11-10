@@ -44,6 +44,22 @@ make run         # 构建并启动空库（含首次使用引导）
 空库首次登录，仪表盘顶部显示引导清单：配置 LLM（可选）→ 创建项目 → 接入代码库并感知索引 →
 邀请成员分组 → 上传 PRD 开工 → 配置 CI Webhook（可选）。每步带「去设置」跳转，全部完成自动消失。
 
+## Agent 执行流水线
+
+两个进程协作：`sentia serve` 提供 Web 与 API，`sentia agent --data <同一数据目录>` 为独立 runner
+轮询认领任务（`--once` 跑一轮即退，`--interval` 调轮询间隔），可与 serve 同机或分机部署。
+
+MVP 范围一句话：spec 冻结 → 隔离分支下发（git worktree，`sentia/feature-{id}` 分支）→
+agent 编码 → 自动测试 → 人工审核回填（approve 进 in_test / reject 留档重跑）。
+
+- 流水线页面 `/pipelines`：看板汇总 + 列表；详情页含阶段条、轮询日志流、diff 与测试报告页签，
+  支持 pause / resume / retry / cancel（retry 对 failed 流水线为全新执行并清 CLI 会话）。
+- 插件中心 `/settings/plugins`：登记 marketplace / git 源，浏览市场安装（rev 为空或 `HEAD`
+  时安装即解析为真实 hash 落库，pin 可复现），已装插件启用/停用。
+- 设置键：`agent.cli_path`（claude CLI 路径，默认 `claude`）、`agent.model`（模型名，空用 CLI
+  默认）、`agent.max_budget_usd`（单次执行预算上限，默认 5）。CLI 缺席时执行器探测报 warning，
+  下发在建立流水线时即被拒绝。
+
 ## 前端开发
 
 ```bash

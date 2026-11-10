@@ -179,7 +179,7 @@ POST   /api/plugins/:id/approvals         (P2)审批动作
 - 审计:全量 append-only,含动作类型/目标/diff 摘要/关联 run/操作人。
 - 可复现:每 run 落 spec 快照 + plugin_set 快照 + 模板版本,报告可回答"当时用了什么"。
 - 性能:下发到 dispatching 完成 < 30s(repo 已克隆场景);日志事件端到端可见延迟 ≤ 轮询周期(5s);冷启动不受影响(独立 runner 进程)。
-- 部署:runner 为同仓库 cobra 子命令 `sentia-agent`,同一二进制,可同机可分机部署。
+- 部署:runner 为同仓库子命令 `sentia agent`(cmd/sentia switch 分发,非 cobra),同一二进制,可同机可分机部署。
 
 ## 6. 数据模型(表级草案,字段以实现评审为准)
 
@@ -200,7 +200,7 @@ plugin_sets          id, name, items(json: name@rev, skills白名单, hooks启�
 | # | 决策 | 内容 | ADR |
 | --- | --- | --- | --- |
 | 1 | 执行器选型 | **(b) claude-agent-sdk-go 为主执行器 + (a) langchain_golang 为备**(分工而非对赌:(b)=执行器,(a)/现有 langgraphdo=编排)。理由:插件/skills/hooks/MCP/子 agent/沙箱/预算在 (b) 全是一等公民,硬性需求零开发;(a) 无插件层需全自建且永久追赶格式。代价与缓解:CLI 版本 pin、Anthropic 锁定以执行器接口对冲 | **ADR 0004** |
-| 2 | 进程模型 | agent 独立 runner(同仓库 cobra 子命令 `sentia-agent`),不嵌 Sentia 进程 | ADR 0004 |
+| 2 | 进程模型 | agent 独立 runner(同仓库子命令 `sentia agent`,cmd/sentia switch 分发,非 cobra),不嵌 Sentia 进程 | ADR 0004 |
 | 3 | 任务队列 | v1 DB 表 + 轮询认领(条件 UPDATE `WHERE status='queued'`);v2 视吞吐换 Redis Streams/NATS,`ClaimTask/Report` 抽象不变 | ADR 0004 |
 | 4 | 下发方式 | git worktree 每任务一分支;go-git 不支持 worktree,shell 出系统 git;worktree 生命周期 GC 进 runner 职责 | ADR 0005 |
 | 5 | 测试执行 | 双层:agent 沙箱内快速测试(自纠错信号,不作验收依据)+ 正式验收走已有 CI webhook(PRD"不自建 CI"边界:单次验证性执行) | ADR 0005 |
