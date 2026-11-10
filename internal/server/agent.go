@@ -673,12 +673,23 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 	}
 	body.Enabled = true // 安装即启用；停用走 PATCH
 	body.InstalledBy = u.Name
+	// 就近判断新建/更新（同名即更新，与 UpsertPlugin 的 name 定位同口径）：
+	// 新建 201、覆盖更新 200。安装语义按 name 定位，忽略请求携带的 id。
+	body.ID = 0
+	_, lookupErr := s.St.GetPluginByName(body.Name)
+	if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": lookupErr.Error()})
+	}
 	if err := s.St.UpsertPlugin(&body); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	s.St.Audit(u.ID, u.Name, "plugin.install", "plugin", body.ID,
 		fmt.Sprintf("%s(%s) rev=%s", body.Name, body.SourceType, body.Rev))
-	return c.Status(fiber.StatusCreated).JSON(body)
+	status := fiber.StatusCreated
+	if lookupErr == nil {
+		status = fiber.StatusOK // 覆盖更新已有插件
+	}
+	return c.Status(status).JSON(body)
 }
 
 // handleTogglePlugin 启用/禁用插件（影响下一次流水线的插件快照）。
@@ -697,6 +708,14 @@ func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
+	// 前置存在性检查：store.Toggle 对不存在 id 静默成功（0 行受影响），
+	// 这里显式 404，与 registry delete 语义一致。
+	if _, err := s.St.GetPlugin(id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件不存在"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
 	if err := s.St.TogglePlugin(id, body.Enabled); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -714,6 +733,13 @@ func (s *Server) handleDeletePlugin(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
+	}
+	// 前置存在性检查（同 toggle：store.Delete 对不存在 id 静默成功）。
+	if _, err := s.St.GetPlugin(id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件不存在"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	if err := s.St.DeletePlugin(id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})

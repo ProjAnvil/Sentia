@@ -295,6 +295,31 @@ func (s *Store) ListPlugins() ([]model.PluginItem, error) {
 	return out, s.db.Order("id DESC").Find(&out).Error
 }
 
+// GetPlugin 按 id 取插件清单项；不存在返回 ErrNotFound。
+func (s *Store) GetPlugin(id int64) (*model.PluginItem, error) {
+	var p model.PluginItem
+	if err := s.db.First(&p, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
+// GetPluginByName 按插件名取清单项（安装幂等定位，与 UpsertPlugin 同口径）；
+// 不存在返回 ErrNotFound。
+func (s *Store) GetPluginByName(name string) (*model.PluginItem, error) {
+	var p model.PluginItem
+	if err := s.db.Where("name = ?", name).First(&p).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
 // UpsertPlugin 幂等写插件清单：有 ID 按主键，否则按 name 定位；存在则更新，否则新建。
 func (s *Store) UpsertPlugin(p *model.PluginItem) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {

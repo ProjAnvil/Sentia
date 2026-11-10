@@ -494,7 +494,9 @@ type AgentPipeline struct {
 	BudgetUSD                        float64   `json:"budget_usd"`
 	CreatedBy                        string    `json:"created_by"`
 	HeartbeatAt                      time.Time `json:"heartbeat_at"`
-	CreatedAt, StartedAt, FinishedAt time.Time
+	CreatedAt                        time.Time `json:"created_at"`
+	StartedAt                        time.Time `json:"started_at"`
+	FinishedAt                       time.Time `json:"finished_at"`
 }
 
 func (AgentPipeline) TableName() string { return "agent_pipelines" }
@@ -548,7 +550,8 @@ type PluginItem struct {
 	// 仓库 URL;local 项为本地插件目录路径。由 T7 runner/T9 handler 在调用
 	// 物化函数前填充,物化函数自身不查库。
 	GitURL               string `json:"-" gorm:"-"`
-	CreatedAt, UpdatedAt time.Time
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 func (PluginItem) TableName() string { return "plugin_items" }
