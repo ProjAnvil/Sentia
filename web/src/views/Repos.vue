@@ -161,9 +161,16 @@ async function loadGroupRefs() {
 
 async function openAttach(row: any) {
   attachRepo.value = row
-  const { data } = await api.get(`/repos/${row.id}/groups`)
-  attachIds.value = data.groupIds || []
-  groupDlg.value = true
+  try {
+    const { data } = await api.get(`/repos/${row.id}/groups`)
+    // 竞态守卫：响应乱序完成时，仅当发起请求的行仍是当前行才回显，避免 A 的挂靠被写进 B
+    if (attachRepo.value?.id !== row.id) return
+    attachIds.value = data.groupIds || []
+    groupDlg.value = true
+  } catch (e) {
+    // 失败时 modal 保持未开启，状态一致；toast 风格与本文件 save/scan 对齐
+    toast(errMsg(e), 'error')
+  }
 }
 
 async function saveAttach() {
