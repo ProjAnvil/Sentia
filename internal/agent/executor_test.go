@@ -200,6 +200,8 @@ func TestCanUseToolPolicy(t *testing.T) {
 		{"git push 任务分支(短名)", "Bash", "git push origin " + taskBranchForPolicy, true},
 		{"git push 任务分支(全 ref)", "Bash", "git push origin HEAD:refs/heads/" + taskBranchForPolicy, true},
 		{"git push -u 当前分支 HEAD", "Bash", "git push -u origin HEAD", true},
+		{"git push HEAD 小写等效", "Bash", "git push origin head", true},
+		{"git push 任务分支大小写变体", "Bash", "git push origin " + strings.ToUpper(taskBranchForPolicy), false},
 		{"git push 无 refspec", "Bash", "git push", false},
 		{"git push --all", "Bash", "git push --all origin", false},
 		{"git push --mirror", "Bash", "git push --mirror origin", false},
@@ -301,7 +303,7 @@ func TestFakeExecutor(t *testing.T) {
 func TestInterruptRegistry(t *testing.T) {
 	ex := NewClaudeExecutor(nil)
 	called := 0
-	ex.registerCancel(7, func() { called++ })
+	tok := ex.registerCancel(7, func() { called++ })
 
 	ex.Interrupt(7)
 	if called != 1 {
@@ -311,10 +313,35 @@ func TestInterruptRegistry(t *testing.T) {
 	if called != 1 {
 		t.Errorf("未注册的 Interrupt 不应触发 cancel,called = %d", called)
 	}
-	ex.unregisterCancel(7)
+	ex.unregisterCancel(7, tok)
 	ex.Interrupt(7)
 	if called != 1 {
 		t.Errorf("注销后 Interrupt 不应触发 cancel,called = %d", called)
+	}
+}
+
+func TestInterruptRegistrySameID(t *testing.T) {
+	ex := NewClaudeExecutor(nil)
+	called1, called2 := 0, 0
+	tok1 := ex.registerCancel(7, func() { called1++ })
+	tok2 := ex.registerCancel(7, func() { called2++ })
+
+	// 同 ID 并发/续跑:Interrupt 命中最新注册。
+	ex.Interrupt(7)
+	if called2 != 1 || called1 != 0 {
+		t.Fatalf("Interrupt(7) 应触发最新注册,called1=%d called2=%d, want 0/1", called1, called2)
+	}
+	// 先结束的 Run(tok1)注销:条目此刻属 tok2,不得误删。
+	ex.unregisterCancel(7, tok1)
+	ex.Interrupt(7)
+	if called2 != 2 {
+		t.Fatalf("tok1 注销不应影响 tok2 在途注册,第二次 Interrupt 后 called2 = %d, want 2", called2)
+	}
+	// tok2 自己注销后清空。
+	ex.unregisterCancel(7, tok2)
+	ex.Interrupt(7)
+	if called2 != 2 || called1 != 0 {
+		t.Fatalf("tok2 注销后 Interrupt 应 no-op,called1=%d called2=%d, want 0/2", called1, called2)
 	}
 }
 

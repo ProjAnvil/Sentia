@@ -37,13 +37,21 @@ type ClaudeExecutor struct {
 	get func(key string) string // 设置读取(store.GetSetting 注入;nil = 全默认)
 
 	mu      sync.Mutex
-	cancels map[int64]context.CancelFunc // pipelineID → 在途 Run 的 cancel
+	cancels map[int64]*runCancel // pipelineID → 在途 Run 的取消注册
+	nextTok uint64               // 注册 token 自增序号
+}
+
+// runCancel 是一个在途 Run 的取消注册。token 让同 pipelineID 的并发/
+// 续跑注册互不误删:先结束的 Run 注销时只删自己的条目。
+type runCancel struct {
+	token  uint64
+	cancel context.CancelFunc
 }
 
 // NewClaudeExecutor 构造 claude 执行器。get 来自 *store.Store 的
 // GetSetting(测试传 map 闭包);nil 视为全部设置缺省。
 func NewClaudeExecutor(get func(key string) string) *ClaudeExecutor {
-	return &ClaudeExecutor{get: get, cancels: make(map[int64]context.CancelFunc)}
+	return &ClaudeExecutor{get: get, cancels: make(map[int64]*runCancel)}
 }
 
 // Name 实现 Executor。
@@ -100,8 +108,8 @@ func (e *ClaudeExecutor) Available() (bool, string) {
 		if reason == "" {
 			reason = err.Error()
 		}
-		if len(reason) > 200 {
-			reason = reason[:200]
+		if r := []rune(reason); len(r) > 200 { // 按 rune 截断,防切断 UTF-8
+			reason = string(r[:200])
 		}
 		return false, fmt.Sprintf("claude CLI 探测失败(%s --version): %s", cliPath, reason)
 	}
@@ -150,8 +158,8 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 	ctx, cancel := context.WithCancel(in.Ctx)
 	defer cancel()
 	if id, ok := PipelineIDFromContext(in.Ctx); ok {
-		e.registerCancel(id, cancel)
-		defer e.unregisterCancel(id)
+		token := e.registerCancel(id, cancel)
+		defer e.unregisterCancel(id, token)
 	}
 
 	opts := buildClaudeOptions(in)
@@ -231,29 +239,37 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 	return res, nil
 }
 
-// Interrupt 取消 pipelineID 对应的在途 Run(未注册时 no-op)。
+// Interrupt 取消 pipelineID 对应的在途 Run(未注册时 no-op)。同 ID
+// 多个在途注册时取消最新的一个(v1 单 runner 串行,同 ID 并发本身异常)。
 func (e *ClaudeExecutor) Interrupt(pipelineID int64) {
 	e.mu.Lock()
-	cancel := e.cancels[pipelineID]
+	rc := e.cancels[pipelineID]
 	e.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if rc != nil {
+		rc.cancel()
 	}
 }
 
-func (e *ClaudeExecutor) registerCancel(pipelineID int64, cancel context.CancelFunc) {
+// registerCancel 注册取消函数并返回唯一 token;Run 结束时凭 token 注销。
+func (e *ClaudeExecutor) registerCancel(pipelineID int64, cancel context.CancelFunc) uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cancels == nil {
-		e.cancels = make(map[int64]context.CancelFunc)
+		e.cancels = make(map[int64]*runCancel)
 	}
-	e.cancels[pipelineID] = cancel
+	e.nextTok++
+	e.cancels[pipelineID] = &runCancel{token: e.nextTok, cancel: cancel}
+	return e.nextTok
 }
 
-func (e *ClaudeExecutor) unregisterCancel(pipelineID int64) {
+// unregisterCancel 注销自己的注册:条目 token 不匹配(已被更新的
+// 同 ID 注册覆盖)时不删除,避免误杀后续 Run 的 Interrupt 能力。
+func (e *ClaudeExecutor) unregisterCancel(pipelineID int64, token uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	delete(e.cancels, pipelineID)
+	if rc, ok := e.cancels[pipelineID]; ok && rc.token == token {
+		delete(e.cancels, pipelineID)
+	}
 }
 
 // currentBranch 返回 dir 所在仓库当前检出的分支名(detached HEAD 归一为
@@ -361,8 +377,8 @@ func checkPushRefspec(args []string, task string) string {
 			}
 		}
 		dst = normalizeBranch(dst)
-		if dst == "head" {
-			continue // HEAD = 当前(任务)分支
+		if strings.EqualFold(dst, "HEAD") {
+			continue // HEAD(任意大小写)= 当前(任务)分支
 		}
 		if dst != task {
 			return fmt.Sprintf("git push 目标分支 %q 非任务分支 %q,拒绝", dst, task)
@@ -371,11 +387,12 @@ func checkPushRefspec(args []string, task string) string {
 	return ""
 }
 
-// normalizeBranch 统一分支名:剥引号、refs/heads/ 前缀,小写比较用。
+// normalizeBranch 统一分支名:剥引号与 refs/heads/ 前缀。git ref 大小写
+// 敏感,不做大小写归一——任务分支 main 时推 MAIN 必须被拒(会在远端
+// 新建 MAIN);HEAD 的"当前分支"语义由调用方 EqualFold 判定。
 func normalizeBranch(b string) string {
 	b = strings.Trim(b, `"'`)
-	b = strings.TrimPrefix(b, "refs/heads/")
-	return strings.ToLower(b)
+	return strings.TrimPrefix(b, "refs/heads/")
 }
 
 // splitCommand 把复合命令按 ; && || | 换行 拆段。
