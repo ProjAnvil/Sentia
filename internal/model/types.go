@@ -544,6 +544,10 @@ type PluginItem struct {
 	Enabled              bool   `json:"enabled"`
 	InstalledBy          string `json:"installed_by"`
 	OriginRunID          int64  `json:"origin_run_id"` // 0=管理员安装
+	// GitURL 运行时字段(不落库、不序列化):market/git 项为调用方解析出的
+	// 仓库 URL;local 项为本地插件目录路径。由 T7 runner/T9 handler 在调用
+	// 物化函数前填充,物化函数自身不查库。
+	GitURL               string `json:"-" gorm:"-"`
 	CreatedAt, UpdatedAt time.Time
 }
 
