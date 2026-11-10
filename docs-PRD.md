@@ -3,8 +3,8 @@
 | 字段 | 值 |
 | --- | --- |
 | 产品名 | Sentia（拉丁语 sentire，感知） |
-| 版本 | 0.6 |
-| 日期 | 2026-11-09 |
+| 版本 | 0.7 |
+| 日期 | 2026-11-11 |
 | Owner | projanvil |
 | 状态 | 待评审 |
 
@@ -18,6 +18,7 @@
 | 0.4 | 2026-11-09 | 新增 D 节 Chatbot：全物料 RAG + 按组定制回答；参考 Porto chatbot 设计范式 |
 | 0.5 | 2026-11-09 | Knot 方案改定：不修改 Knot 代码，只借鉴功能与代码实现 |
 | 0.6 | 2026-11-09 | 感知引擎 Go 原生（SCV 不再作为依赖）；补用户画像与 JTBD；补全用户故事与验收标准；增设架构组（AI 串联、人类只审核）；全模块 MoSCoW 优先级 |
+| 0.7 | 2026-11-11 | 新增 B5.5 agent 执行层节点（SPEC-AE）：下发隔离分支由 agent 编码并快测，产出 PR diff + 测试报告，架构确认；feature 状态机增 `implementing`；非目标澄清"不自建 CI runner"（agent 执行层的单次验证性执行除外，持续集成仍对接外部 CI）与"不做代码托管"（agent 写操作仅限 `sentia/feature-*` 授权分支）；非功能新增执行器可插拔与 runner 侧 Claude Code CLI 例外 |
 
 ## 0. 一句话定义
 
@@ -59,8 +60,8 @@ Sentia 占这个空位。目标用户是 10–200 人、已微服务化的研发
 
 **非目标**
 
-- 不做代码托管。对接 GitHub / GitLab / Gitea。
-- 不自建 CI runner。对接已有 CI，发 webhook、收回调。
+- 不做代码托管（agent 写操作仅限 `sentia/feature-*` 授权分支）。对接 GitHub / GitLab / Gitea。
+- 不自建 CI runner（agent 执行层的单次验证性执行除外，持续集成仍对接外部 CI）。对接已有 CI，发 webhook、收回调。
 - 不引入独立向量数据库（Qdrant / Milvus / pgvector 集群）。向量检索走 SQLite 插件。
 - 不依赖 SCV 等 Python 组件。感知能力 Go 原生实现（v0.6 决策）。
 - 第一版不做多租户。单组织部署。
@@ -130,7 +131,7 @@ Sentia 占这个空位。目标用户是 10–200 人、已微服务化的研发
 - 探测结果存为环境物料，进 feature 上下文：workflow 的探索、测试执行知道机器上有哪些运行时可用。
 - 触发时机：服务启动时、每日定时、手动刷新。
 
-feature 状态机：`draft → specified → planned → in_test → accepted → released → archived`。状态只能由 workflow 节点或人工 gate 推进。
+feature 状态机：`draft → specified → planned → implementing → in_test → accepted → released → archived`。状态只能由 workflow 节点或人工 gate 推进。
 
 核心链路图（文字版）：
 
@@ -166,6 +167,7 @@ feature ↔ repo ↔ API ↔ DB/缓存 schema ↔ test case ↔ release
 | B3 | 探索 | 关联 repo + A3 + A4 + A11 | 读代码、API 文档、DB/缓存设计，生成上下文报告 | 探索报告 | 开发 |
 | B4 | 生成 spec | 探索报告 + 需求条目 | 按 A6 模板生成微服务 spec（AI 初稿） | spec 文档 | 架构（人工审核） |
 | B5 | 生成 plan | spec | 拆任务、排依赖、估点 | 实施 plan | 开发 |
+| B5.5 | Agent 执行 | spec + plan | 下发隔离分支、agent 编码、快速测试 | PR diff + 测试报告 | 架构 |
 | B6 | 生成测试用例 | spec + plan | 生成测试 spec 与用例（执行参考 A11 运行时） | 用例集（入 A5） | 测试 |
 | B7 | 验收 | 用例结果 + 需求条目 | 逐条核验覆盖率，标注未覆盖项 | 验收报告 | 产品 |
 | B8 | 发布文档填写 | 验收报告 + diff 摘要 | 生成 release note，填充发布单 | 发布单（入 A10） | 运维 |
@@ -230,12 +232,14 @@ chatbot 回答不做自动精修循环。evaluator-optimizer 循环保留给 B4 
 - 交付形态：单个 Go 二进制。内嵌 Vue SPA 静态资源，一条命令启动（`sentia serve`）。
 - 存储：SQLite + 向量插件（sqlite-vec）。不做独立向量库。暂不规划 PostgreSQL。
 - 感知引擎：Sentia 原生 Go 实现，零外部进程依赖（v0.6 决策）。
+- agent runner：runner 侧需安装 Claude Code CLI（执行器实现细节，例外于零外部进程依赖；v0.7）。
 - API 模块：A3 在 Sentia 代码库内借鉴重写（见第 6 节），不依赖 Knot 模块。
 - chatbot：SSE 流式输出。prep 阶段（意图/检索/记忆/拼 prompt）非流式，答案生成流式。
 - 冷启动 < 3 秒（空库）。gate 状态切换 < 300ms。
 - 探索一个中型 repo（< 500 文件）< 10 分钟。
 - 审计：全量操作日志，append-only。
 - LLM：provider 可插拔，OpenAI 兼容端点 / Claude / 本地模型均可。
+- agent 执行器：可插拔，Claude 执行器为默认项而非唯一项（对齐 LLM provider 可插拔先例；v0.7）。
 - 安全：repo token、DB DSN 落库前加密；LLM 出站请求脱敏规则可配；A4 探测账号只读。
 - context 预算：chatbot 拼 prompt 有总字符预算，超限从检索片段侧截断（Porto `_trim_to_budget` 范式）。
 
