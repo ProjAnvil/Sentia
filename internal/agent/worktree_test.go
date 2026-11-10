@@ -216,16 +216,37 @@ func TestPushBranchNoTokenLeak(t *testing.T) {
 		t.Fatalf("CommitAll: %v", err)
 	}
 
-	const token = "super-secret-token-42"
-	err := PushBranch(dest, "https://git.invalid/sentia/repo.git", token, branch)
-	if err == nil {
-		t.Fatal("PushBranch to unreachable host = nil, want error")
+	const remoteURL = "https://git.invalid/sentia/repo.git"
+	cases := []struct {
+		name  string
+		token string
+	}{
+		{"plain-token", "super-secret-token-42"},
+		{"url-reserved-chars", "ab%cd/ef+gh"}, // url.UserPassword 会把它百分号编码进 URL
 	}
-	if strings.Contains(err.Error(), token) {
-		t.Errorf("PushBranch error leaks token: %s", err.Error())
-	}
-	if !strings.Contains(err.Error(), branch) {
-		t.Errorf("PushBranch error should mention branch %q: %s", branch, err.Error())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := PushBranch(dest, remoteURL, tc.token, branch)
+			if err == nil {
+				t.Fatal("PushBranch to unreachable host = nil, want error")
+			}
+			msg := err.Error()
+			if strings.Contains(msg, tc.token) {
+				t.Errorf("PushBranch error leaks raw token: %s", msg)
+			}
+			if pushURL, ok := withTokenAuth(remoteURL, tc.token); ok && strings.Contains(msg, pushURL) {
+				t.Errorf("PushBranch error leaks pushURL (含百分号编码 token): %s", msg)
+			}
+			// 兜底:x-access-token 凭证段必须整体脱敏为 ****。
+			for _, m := range regexp.MustCompile(`x-access-token:[^@]*@`).FindAllString(msg, -1) {
+				if m != "x-access-token:****@" {
+					t.Errorf("PushBranch error 未脱敏凭证段 %q: %s", m, msg)
+				}
+			}
+			if !strings.Contains(msg, branch) {
+				t.Errorf("PushBranch error should mention branch %q: %s", branch, msg)
+			}
+		})
 	}
 }
 
@@ -290,6 +311,50 @@ func TestDiffNumstatRenamesOrBinary(t *testing.T) {
 	}
 	if found.Add != 0 || found.Del != 0 {
 		t.Errorf("blob.bin = %+v, want zero Add/Del for binary", *found)
+	}
+}
+
+// TestScrubToken 直接针对清洗函数做确定性测试:git 2.37+ 的 transport 错误
+// 会自动脱敏凭证(见 e2e TestPushBranchNoTokenLeak),单元层用合成 stderr
+// 覆盖旧版本/其他错误路径下"带凭证 URL 被原样回显"的场景。
+func TestScrubToken(t *testing.T) {
+	const remoteURL = "https://git.invalid/sentia/repo.git"
+	token := "ab%cd/ef+gh" // 含 URL 保留字符;Go 的 url.UserPassword 至少把 % 编码为 %25
+	//(/ + 保持原样),凭证段因此不含原始 token 串,单靠原串匹配清洗不到。
+	pushURL, ok := withTokenAuth(remoteURL, token)
+	if !ok || !strings.Contains(pushURL, "ab%25cd") || strings.Contains(pushURL, "x-access-token:"+token+"@") {
+		t.Fatalf("fixture sanity: pushURL = %q, want percent-encoded credential", pushURL)
+	}
+
+	tests := []struct {
+		name string
+		in   string
+	}{
+		{"raw-token", "fatal: Authentication failed for '" + token + "'"},
+		{"encoded-pushURL", "fatal: unable to access '" + pushURL + "/': Could not resolve host: git.invalid"},
+		{"other-credential-echo", "remote: hook logged https://x-access-token:leaked%2Fcreds@git.invalid/x"},
+		{"no-credential", "fatal: Could not resolve host: git.invalid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := scrubToken(tt.in, token, pushURL)
+			if strings.Contains(got, token) {
+				t.Errorf("scrubToken leaks raw token: %s", got)
+			}
+			if strings.Contains(got, pushURL) {
+				t.Errorf("scrubToken leaks pushURL (含百分号编码 token): %s", got)
+			}
+			for _, m := range regexp.MustCompile(`x-access-token:[^@]*@`).FindAllString(got, -1) {
+				if m != "x-access-token:****@" {
+					t.Errorf("credential segment not masked: %q in %s", m, got)
+				}
+			}
+		})
+	}
+
+	// 无凭证文本应原样保留。
+	if got := scrubToken(tests[3].in, token, pushURL); got != tests[3].in {
+		t.Errorf("scrubToken altered credential-free text: %q", got)
 	}
 }
 

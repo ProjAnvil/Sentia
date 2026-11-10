@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -165,9 +166,7 @@ func PushBranch(worktreeDir, remoteURL, token, branch string) error {
 	if detail == "" {
 		detail = err.Error()
 	}
-	if token != "" {
-		detail = strings.ReplaceAll(detail, token, "****")
-	}
+	detail = scrubToken(detail, token, pushURL)
 	return fmt.Errorf("git push branch %s to %s: %s", branch, hostOf(remoteURL), detail)
 }
 
@@ -188,6 +187,24 @@ func hostOf(remoteURL string) string {
 		return u.Host
 	}
 	return "local"
+}
+
+// tokenCredRe 匹配输出中可能被回显的 x-access-token 凭证段(含 token 被
+// url.UserPassword 百分号编码后的形态);@ 不会被编码,可作段终止符。
+var tokenCredRe = regexp.MustCompile(`x-access-token:[^@]*@`)
+
+// scrubToken 把 token 从错误文本中清除:先替换原始 token 与改写后的完整
+// pushURL(后者包含 token 的百分号编码形式,ReplaceAll 原串匹配不到),
+// 再用正则兜底把整个 x-access-token:…@ 凭证段替换为 ****——git 某些
+// 版本/错误路径会把带凭证的 URL 原样回显进 stderr。
+func scrubToken(s, token, pushURL string) string {
+	if token != "" {
+		s = strings.ReplaceAll(s, token, "****")
+	}
+	if pushURL != "" {
+		s = strings.ReplaceAll(s, pushURL, "****")
+	}
+	return tokenCredRe.ReplaceAllString(s, "x-access-token:****@")
 }
 
 // HeadOf 返回 dir 所在仓库的 HEAD commit hash。
