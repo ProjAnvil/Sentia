@@ -220,6 +220,68 @@ func TestListRepoGroupLinks(t *testing.T) {
 	}
 }
 
+// 终审 I-1：Knot 删分组后 repo_groups 残留死链；读侧（ListRepoGroups /
+// ListRepoGroupLinks）过滤死行，前端全量 PUT 不再携带死 group_id 触发 400。
+func TestRepoGroupsFilterDeadLinks(t *testing.T) {
+	s := openRepoGroupStore(t)
+	db := s.db
+	g1, g2 := mustGroup(t, db, "payment"), mustGroup(t, db, "core")
+	r1 := &model.Repo{ProjectID: 1, Name: "repo-1"}
+	if err := s.CreateRepo(r1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepoGroups(r1.ID, []uint{g1, g2}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Knot 侧删除 g1 分组（repo_groups 残留死行）
+	if err := db.Exec("DELETE FROM knot_groups WHERE id = ?", g1).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if got := s.ListRepoGroups(r1.ID); len(got) != 1 || got[0] != g2 {
+		t.Fatalf("ListRepoGroups 应只返回存活分组: %v", got)
+	}
+	for _, l := range s.ListRepoGroupLinks() {
+		if l.GroupID == g1 {
+			t.Fatalf("ListRepoGroupLinks 不应含死行: %+v", l)
+		}
+	}
+
+	// 全量替换自愈：死链 repo 做一次 PUT（读侧已过滤的 ID 集合回写）后死行消失
+	if err := s.SetRepoGroups(r1.ID, s.ListRepoGroups(r1.ID)); err != nil {
+		t.Fatal(err)
+	}
+	var dead int64
+	db.Model(&model.RepoGroup{}).Where("group_id = ?", g1).Count(&dead)
+	if dead != 0 {
+		t.Fatalf("PUT 后死行应被清除, 残留 %d 行", dead)
+	}
+}
+
+// knot_groups 表未建（首启窗口）时读侧不加死链过滤，避免首启查询报错。
+func TestRepoGroupsWithoutKnotGroupsTable(t *testing.T) {
+	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/noknot-groups.db"), &gorm.Config{
+		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Repo{}, &model.RepoGroup{}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{db: db}
+	if err := db.Create(&model.RepoGroup{RepoID: 1, GroupID: 42}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ListRepoGroups(1); len(got) != 1 || got[0] != 42 {
+		t.Fatalf("knot_groups 缺失时 ListRepoGroups 不应过滤: %v", got)
+	}
+	if got := s.ListRepoGroupLinks(); len(got) != 1 || got[0].GroupID != 42 {
+		t.Fatalf("knot_groups 缺失时 ListRepoGroupLinks 不应过滤: %+v", got)
+	}
+}
+
 // ListRepos 的计算列回填（存量 bug 修复）：project_name / file_count / api_count / db_count
 // 均带 gorm:"-"，直接 Scan 恒空/恒 0；现经行结构回填真实值，api_count 走关联表。
 func TestListReposComputedColumns(t *testing.T) {

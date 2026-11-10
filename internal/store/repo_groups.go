@@ -34,11 +34,15 @@ func (s *Store) SetRepoGroups(repoID int64, groupIDs []uint) error {
 }
 
 // ListRepoGroups 取 repo 关联的 Knot 分组 ID（按 group_id 排序，结果稳定）。
+// knot_groups 已建时过滤 Knot 已删分组的死链（终审 I-1），避免全量 PUT 回写死 ID 触发 400。
 func (s *Store) ListRepoGroups(repoID int64) []uint {
 	out := []uint{}
+	q := s.db.Model(&model.RepoGroup{}).Where("repo_id = ?", repoID)
+	if s.db.Migrator().HasTable("knot_groups") {
+		q = q.Where("group_id IN (SELECT id FROM knot_groups)")
+	}
 	// 查询失败（表缺失等首启窗口）安全返回空
-	_ = s.db.Model(&model.RepoGroup{}).Where("repo_id = ?", repoID).
-		Order("group_id").Pluck("group_id", &out).Error
+	_ = q.Order("group_id").Pluck("group_id", &out).Error
 	return out
 }
 
@@ -52,10 +56,15 @@ func (s *Store) GroupRepos(groupID uint) []int64 {
 
 // ListRepoGroupLinks 取全量挂靠映射（按 repo_id, group_id 排序，结果稳定），
 // 供设置页反查 groupId→repos；空表返回非 nil 空切片（JSON 序列化为 [] 而非 null）。
+// knot_groups 已建时过滤 Knot 已删分组的死链（终审 I-1），与 ListRepoGroups 对称。
 func (s *Store) ListRepoGroupLinks() []model.RepoGroup {
 	links := []model.RepoGroup{}
+	q := s.db.Order("repo_id, group_id")
+	if s.db.Migrator().HasTable("knot_groups") {
+		q = q.Where("group_id IN (SELECT id FROM knot_groups)")
+	}
 	// 查询失败（表缺失等首启窗口）安全返回空
-	_ = s.db.Order("repo_id, group_id").Find(&links).Error
+	_ = q.Find(&links).Error
 	return links
 }
 
