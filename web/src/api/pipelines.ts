@@ -9,8 +9,11 @@ export interface Pipeline {
 
 export const listPipelines = () => api.get('/pipelines')
 export const createPipeline = (b: { feature_id: number; spec_version: number; repo_id: number; base_branch: string; executor: string }) => api.post('/pipelines', b)
-export const getPipeline = (id: number | string) => api.get(`/pipelines/${id}`)
-export const pipelineLogs = (id: number | string, after: number) => api.get(`/pipelines/${id}/logs`, { params: { after } })
+// silent=true 供详情页 5s 轮询复用：失败不 toast（_silent，见 http.ts），由页面自置「连接中断」状态。
+export const getPipeline = (id: number | string, silent = false) =>
+  api.get(`/pipelines/${id}`, silent ? { _silent: true } : undefined)
+export const pipelineLogs = (id: number | string, after: number, silent = false) =>
+  api.get(`/pipelines/${id}/logs`, { params: { after }, ...(silent ? { _silent: true } : {}) })
 export const pipelineAction = (id: number | string, action: string) => api.post(`/pipelines/${id}/actions`, { action })
 export const reviewPipeline = (id: number | string, approve: boolean, comment: string) => api.post(`/pipelines/${id}/review`, { approve, comment })
 export const pipelineDiff = (id: number | string) => api.get(`/pipelines/${id}/diff`)
