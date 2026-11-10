@@ -244,22 +244,32 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if err != nil {
 		return fail(err)
 	}
-	// 基线分支与当前 HEAD 不一致时先检出基线（worktree 从基线 HEAD 建分支）。
-	if p.BaseBranch != "" {
-		cur, berr := gitCurrentBranch(localPath)
-		if berr != nil {
-			return fail(berr)
-		}
-		if cur != p.BaseBranch {
-			if _, err := runGit(localPath, "checkout", p.BaseBranch); err != nil {
-				return fail(fmt.Errorf("检出基线分支 %s: %w", p.BaseBranch, err))
+	// worktree 目录已存在时复用（paused→resume / failed→retry 的重下发：目录
+	// 与分支按 ADR 0005 语义保留，AddWorktree 对已存在目录直接报错，不复用则
+	// 重下发必炸）；同时跳过基线检出——续跑语义是从暂停/失败现场继续，不回拉
+	// 基线。spec/plan 快照重写 + CommitAll 幂等（内容不变时 no-op）。
+	wtDir := filepath.Join(r.DataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
+	var wt *Worktree
+	reused := false
+	if fi, serr := os.Stat(wtDir); serr == nil && fi.IsDir() {
+		wt, reused = &Worktree{Dir: wtDir, Branch: p.BranchName}, true
+	} else {
+		// 基线分支与当前 HEAD 不一致时先检出基线（worktree 从基线 HEAD 建分支）。
+		if p.BaseBranch != "" {
+			cur, berr := gitCurrentBranch(localPath)
+			if berr != nil {
+				return fail(berr)
+			}
+			if cur != p.BaseBranch {
+				if _, err := runGit(localPath, "checkout", p.BaseBranch); err != nil {
+					return fail(fmt.Errorf("检出基线分支 %s: %w", p.BaseBranch, err))
+				}
 			}
 		}
-	}
-	wtDir := filepath.Join(r.DataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
-	wt, err := AddWorktree(localPath, p.BranchName, wtDir)
-	if err != nil {
-		return fail(err)
+		wt, err = AddWorktree(localPath, p.BranchName, wtDir)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	// 提交身份由 CommitAll 以 git -c 命令级注入（不写共享配置,见 worktree.go）。
 	if err := writeSnapshotFiles(wt.Dir, p); err != nil {
@@ -270,6 +280,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 	r.emit(p.ID, "dispatch", "spec/plan 快照已下发到分支 "+p.BranchName, map[string]any{
 		"worktree": wt.Dir, "branch": p.BranchName, "base": p.BaseBranch,
+		"worktree_reused": reused,
 	})
 
 	// ---------- coding ----------
@@ -400,13 +411,15 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 }
 
 // repoLocalPath 解析 repo 的本地工作副本路径（语义对照 server.repoLocalPath，
-// 不反向依赖 server 包）：LocalPath 已有直接用；URL 非远端即本地路径；远端
-// 克隆/更新到 <DataDir>/repos/<repoID> 并回写 LocalPath。
+// 不反向依赖 server 包）：URL 非远端即本地路径（LocalPath 已有优先）；远端
+// repo 无视 DB LocalPath 始终 CloneOrPull 到 <DataDir>/repos/<repoID> 并回写——
+// 首次克隆回写的 LocalPath 若短路复用，基线将永不更新（每条流水线的下发
+// 都应看到远端最新 HEAD）。
 func (r *Runner) repoLocalPath(repo *model.Repo) (string, error) {
-	if repo.LocalPath != "" {
-		return repo.LocalPath, nil
-	}
 	if !gitutil.IsRemoteURL(repo.URL) {
+		if repo.LocalPath != "" {
+			return repo.LocalPath, nil
+		}
 		return repo.URL, nil
 	}
 	dir := filepath.Join(r.DataDir, "repos", strconv.FormatInt(repo.ID, 10))

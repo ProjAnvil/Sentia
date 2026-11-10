@@ -71,8 +71,16 @@ func (s *Server) mountAgentRoutes(api fiber.Router) {
 
 // ---------- 流水线 ----------
 
+// sweepStalePipelines 心跳超时 sweep（读入口顺带调用，阈值 now-90s）：把
+// runner 崩溃后心跳枯竭的运行态流水线转 paused，否则 resume/retry 守卫只认
+// paused|failed，会永久卡运行态。best-effort，失败不阻断读路径。
+func (s *Server) sweepStalePipelines() {
+	s.St.StalePausePipelines(time.Now().Add(-pipelineStaleHeartbeat))
+}
+
 // handlePipelines 流水线列表（id 倒序）+ 看板汇总。
 func (s *Server) handlePipelines(c *fiber.Ctx) error {
+	s.sweepStalePipelines()
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	list, err := s.St.ListPipelines(limit)
 	if err != nil {
@@ -100,7 +108,9 @@ type pipelineDetail struct {
 }
 
 // handleGetPipeline 流水线详情（附加 stale_heartbeat：运行态且心跳>90s）。
+// 入口顺带跑一次心跳 sweep——详情页 5s 轮询是卡死流水线被发现的主要入口。
 func (s *Server) handleGetPipeline(c *fiber.Ctx) error {
+	s.sweepStalePipelines()
 	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
@@ -228,6 +238,17 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		}
 	}
 	// TODO(B2): feature 无挂靠数据时仅校验 repo 存在，待 B2 挂靠必填后收紧。
+
+	// ③b 同 repo 运行中互斥（SPEC-AE §4.1「同一 repo 同时至多一条运行中
+	// 流水线」）：已有排队/运行中的流水线时 409——双开标签/双击提交不再
+	// 产出两条并发流水线（worktree/分支同名互踩）。
+	if active, aerr := s.St.HasActivePipelineForRepo(body.RepoID, 0); aerr != nil {
+		return c.Status(fiber.StatusInternalServerError).
+			JSON(fiber.Map{"error": fmt.Sprintf("检查代码库运行中流水线失败: %v", aerr)})
+	} else if active != nil {
+		return c.Status(fiber.StatusConflict).
+			JSON(fiber.Map{"error": fmt.Sprintf("该代码库已有运行中流水线 #%d", active.ID)})
+	}
 
 	// ④ 执行器可用性：CLI 不在位等情况下尽早拒绝，避免排队后即失败。
 	ex, err := agent.FindExecutor(executorName)

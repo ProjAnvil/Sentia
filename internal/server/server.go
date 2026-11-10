@@ -867,12 +867,15 @@ func (s *Server) handleRepoGroupLinks(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// repoLocalPath 解析 repo 的本地路径：远程 git 地址克隆到 DataDir/repos/<id>。
+// repoLocalPath 解析 repo 的本地路径：本地路径 repo 直接用（LocalPath 已有
+// 优先）；远程 git 地址无视 DB LocalPath 始终 CloneOrPull 到 DataDir/repos/<id>
+// 并回写——首次克隆回写的 LocalPath 若短路复用，SenseRepo/下发感知的基线将
+// 永不更新（force 语义：每次感知都先拉取远端最新）。
 func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
-	if repo.LocalPath != "" {
-		return repo.LocalPath, nil
-	}
 	if !gitutil.IsRemoteURL(repo.URL) {
+		if repo.LocalPath != "" {
+			return repo.LocalPath, nil
+		}
 		return repo.URL, nil
 	}
 	dir := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", repo.ID))

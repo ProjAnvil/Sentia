@@ -300,6 +300,27 @@ func hasText(texts []string, sub string) bool {
 	return false
 }
 
+// dispatchReuseCount 统计 dispatch 通道标记 worktree_reused=true 的事件条数
+// （C1：重下发复用既有 worktree 时 runner 在快照下发事件里置位）。
+func dispatchReuseCount(t *testing.T, e *runnerEnv, pipelineID int64) int {
+	t.Helper()
+	n := 0
+	for _, ev := range e.events(t, pipelineID) {
+		if ev.Channel != "dispatch" {
+			continue
+		}
+		var pl struct {
+			Data struct {
+				WorktreeReused bool `json:"worktree_reused"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(ev.Payload), &pl); err == nil && pl.Data.WorktreeReused {
+			n++
+		}
+	}
+	return n
+}
+
 // ---------- 测试 ----------
 
 // TestRunnerHappyPath：远端 fixture repo（.git 后缀 bare）→ runOne 全程走通，
@@ -714,4 +735,140 @@ func TestRunnerUnavailableExecutor(t *testing.T) {
 	if !hasText(eventTexts(e.events(t, p.ID), "system"), "claude CLI 不在 PATH") {
 		t.Error("system 通道缺不可用原因事件")
 	}
+}
+
+// TestRunnerResumeReusesWorktree（C1 终审）：跑到 coding 后被置 paused →
+// resume（paused→queued）→ 再 runOne 复用既有 worktree 目录成功——此前
+// AddWorktree 对已存在目录直接报错，重下发必炸。断言：目录全程保留、两轮
+// 执行器输入的 Worktree 相同、第二轮 dispatch 事件标记 worktree_reused、
+// 最终 waiting_review。
+func TestRunnerResumeReusesWorktree(t *testing.T) {
+	e := newRunnerEnv(t)
+	repo := e.mustRepo(t, e.fx.remote)
+	p := e.mustPipeline(t, repo.ID)
+	// runner 推进到 coding 的瞬间模拟 API 把管道翻成 paused。
+	e.st.pauseBeforeStatus = "coding"
+
+	// 第一轮：dispatching 正常建 worktree，coding 中途 paused，按
+	// interrupted 语义退出（nil error，不覆盖 paused）。
+	if err := e.r.runOne(context.Background(), p); err != nil {
+		t.Fatalf("runOne #1 = %v, want nil（paused 退出按 interrupted 语义）", err)
+	}
+	got, err := e.st.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "paused" {
+		t.Fatalf("第一轮后 Status = %q, want paused", got.Status)
+	}
+	wtDir := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
+	if fi, serr := os.Stat(wtDir); serr != nil || !fi.IsDir() {
+		t.Fatalf("paused 后 worktree 应保留: %v", serr)
+	}
+	if len(e.fake.Inputs) != 1 {
+		t.Fatalf("第一轮 FakeExecutor.Run 调用 %d 次, want 1", len(e.fake.Inputs))
+	}
+	if n := dispatchReuseCount(t, e, p.ID); n != 0 {
+		t.Errorf("首轮 dispatch 不应标记复用, got %d", n)
+	}
+
+	// resume：paused→queued（镜像 store.ResumePipelineToQueued，session 保留）。
+	if err := e.st.db.Model(&model.AgentPipeline{}).Where("id = ?", p.ID).
+		Updates(map[string]any{"status": "queued", "stage": "dispatching"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	p2, err := e.st.ClaimPipeline("runner-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2 == nil || p2.ID != p.ID {
+		t.Fatalf("resume 后应认领同一条管道, got %+v", p2)
+	}
+
+	// 第二轮：worktree 目录已存在 → 复用（不 AddWorktree、不检出基线），
+	// 快照重写幂等，跑通全流程。
+	if err := e.r.runOne(context.Background(), p2); err != nil {
+		t.Fatalf("runOne #2（resume 复用 worktree）: %v", err)
+	}
+	got, err = e.st.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "waiting_review" {
+		t.Errorf("第二轮后 Status = %q, want waiting_review", got.Status)
+	}
+	if len(e.fake.Inputs) != 2 {
+		t.Fatalf("FakeExecutor.Run 调用 %d 次, want 2", len(e.fake.Inputs))
+	}
+	for i, in := range e.fake.Inputs {
+		if in.Worktree != wtDir {
+			t.Errorf("第 %d 轮 ExecInput.Worktree = %q, want 复用 %q", i+1, in.Worktree, wtDir)
+		}
+	}
+	// resume 会话：第二轮携带第一轮记录的 session_id。
+	if got.SessionID == "" {
+		t.Error("resume 轮 SessionID 为空（应续跑会话）")
+	}
+	if n := dispatchReuseCount(t, e, p.ID); n != 1 {
+		t.Errorf("第二轮 dispatch 应恰有一条 worktree_reused 事件, got %d", n)
+	}
+}
+
+// TestRunnerRetryAfterCodingFailure（C1 终审）：coding 失败 → failed（worktree
+// 保留，ADR 0005 语义）→ retry（failed→queued，全新执行）→ 重跑成功复用同一
+// worktree 目录。此前 AddWorktree 对已存在目录报错，retry 必炸。
+func TestRunnerRetryAfterCodingFailure(t *testing.T) {
+	e := newRunnerEnv(t)
+	e.fake.Err = fmt.Errorf("cli 进程崩溃")
+	repo := e.mustRepo(t, e.fx.remote)
+	p := e.mustPipeline(t, repo.ID)
+
+	// 第一轮：coding 阶段执行器报错 → failed，worktree 保留。
+	if err := e.r.runOne(context.Background(), p); err == nil {
+		t.Fatal("runOne #1 应返回执行错误")
+	}
+	got, err := e.st.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" || got.Stage != "coding" {
+		t.Fatalf("第一轮后 = %s/%s, want failed/coding", got.Status, got.Stage)
+	}
+	wtDir := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
+	if fi, serr := os.Stat(wtDir); serr != nil || !fi.IsDir() {
+		t.Fatalf("failed 后 worktree 应保留: %v", serr)
+	}
+
+	// retry：failed→queued（镜像 store.ResumePipelineToQueued：清 session、
+	// 清 error/finished_at 残留），执行器恢复健康后重跑。
+	e.fake.Err = nil
+	if err := e.st.db.Model(&model.AgentPipeline{}).Where("id = ?", p.ID).
+		Updates(map[string]any{"status": "queued", "stage": "dispatching", "session_id": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	p2, err := e.st.ClaimPipeline("runner-test")
+	if err != nil || p2 == nil || p2.ID != p.ID {
+		t.Fatalf("retry 后应认领同一条管道: %v %+v", err, p2)
+	}
+	if err := e.r.runOne(context.Background(), p2); err != nil {
+		t.Fatalf("runOne #2（retry 复用 worktree）: %v", err)
+	}
+	got, err = e.st.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "waiting_review" {
+		t.Errorf("重跑后 Status = %q, want waiting_review", got.Status)
+	}
+	if !got.Pushed {
+		t.Error("重跑后 Pushed = false, want true（远端 fixture 应推送）")
+	}
+	if len(e.fake.Inputs) != 2 || e.fake.Inputs[0].Worktree != wtDir || e.fake.Inputs[1].Worktree != wtDir {
+		t.Errorf("两轮执行的 Worktree 应同为 %q: %+v", wtDir, e.fake.Inputs)
+	}
+	if n := dispatchReuseCount(t, e, p.ID); n != 1 {
+		t.Errorf("retry 轮 dispatch 应恰有一条 worktree_reused 事件, got %d", n)
+	}
+	// 远端 bare 已收到任务分支（重跑的推送路径走通）。
+	runTestGit(t, e.fx.remote, "rev-parse", "--verify", "refs/heads/"+p.BranchName)
 }

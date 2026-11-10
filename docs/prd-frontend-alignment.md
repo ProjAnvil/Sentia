@@ -269,6 +269,11 @@ PRD §4-D L207-226。
 - P0 不含 approval_wait（B5.5 中途人工介入节点）、PR 创建（以 branch + diff 展示代替）、多 repo 下发（UI/数据模型按 1:N 预留，选择器单选）。
 - retry 已支持 failed 流水线（T13 裁决后守卫为 paused|failed，failed 重试清 CLI 会话全新执行）。
 - 插件 rev 在安装时解析：空或 `HEAD` 克隆 registry 解析真实 HEAD hash 落库（T14 修复），pin 可复现。
+- 临时 HOME 缓期（spec §5.1 后半）：`SettingSources` 已收紧到 project，但「每任务独立临时 HOME」未实现，runner 宿主 `~/.claude` 仍可能泄入执行环境。
+- Sandbox 网络白名单缓期（spec §5.3 前半）：Sandbox 未开启（网络按 repo 需要配白名单未落地），当前仅有 `MaxBudgetUSD` + `MaxTurns` 双上限与 `CanUseTool` Bash/git push 策略兜底。
+- transcript 回传范围为 assistant 文本/工具名而非全量（spec §5.7）：SessionStore 全量回 Sentia 入库未接，事件流只含映射后的消息摘要，审计回放粒度受限。
+- marketplace 子目录 `source` 字段未支持：一仓多插件布局（manifest 的 `source` 指向子目录）安装成功但运行期物化失败（插件根按 registry 根解析），P1 第一周修。
+- Skills 传 `"all"` 而非白名单（spec §4.4）：插件级 skills 白名单未按 manifest 收敛，等 P1 插件审批流一并做。
 
 ---
 

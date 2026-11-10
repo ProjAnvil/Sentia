@@ -303,12 +303,14 @@ func currentBranch(dir string) (string, error) {
 // 只拦 Bash 命令,其余工具放行交 SDK PermissionMode:
 //  1. git push 到非任务分支拒绝:解析 push 参数中的 refspec,目标分支
 //     (去掉 refs/heads/ 前缀后)必须等于任务分支;HEAD/当前分支形态放行;
-//     无 refspec、--all、--mirror 等无法证明只推任务分支的形态一律拒绝。
+//     无 refspec、--all、--mirror、--tags 等无法证明只推任务分支的形态
+//     一律拒绝。
 //  2. curl/wget 访问 169.254.* 与 100.100.*(AWS/阿里云元数据段)拒绝。
 //
 // 解析基于空白分词与 ; && || | 换行 分段,不做完整 shell 语法分析:
-// 引号包裹的 token 剥引号后检查;命令替换 $(git push …) 经分段后的
-// 分词也能命中。误拒可接受(保守),漏拒面尽量小。
+// 引号包裹的 token 剥引号后检查;`git "push"` 这类引号变形经归一文本
+// (引号→空格)重查兜底;命令替换 $(git push …) 经分段后的分词也能命中。
+// 误拒可接受(保守),漏拒面尽量小。
 
 // commandSegmentSeps 用于把复合命令拆成单条命令段。
 const commandSegmentSeps = ";\n|&"
@@ -337,7 +339,10 @@ func canUseToolPolicy(taskBranch string) claude.CanUseToolFunc {
 	}
 }
 
-// inspectSegment 检查单条命令段,返回拒绝原因(空 = 放行)。
+// inspectSegment 检查单条命令段,返回拒绝原因(空 = 放行)。git push 检查在
+// 原始段文本与引号归一文本上各跑一遍(`git "push" origin main` 这类引号
+// 变形在原始文本上不命中 gitPushRe;归一把 `"`/`'` 替换为空格后重查兜底,
+// 双保险——任一遍给出拒绝原因即拒绝,两遍都放行才放行)。
 func inspectSegment(seg string, task string) string {
 	fields := tokenize(seg)
 
@@ -352,12 +357,31 @@ func inspectSegment(seg string, task string) string {
 		}
 	}
 
-	// git push refspec 检查(正则定位,兼容 $(git push …) 形态)。
-	if loc := gitPushRe.FindStringIndex(seg); loc != nil {
-		rest := tokenize(seg[loc[1]:])
-		return checkPushRefspec(rest, task)
+	if reason := checkPushSegment(seg, task); reason != "" {
+		return reason
+	}
+	if norm := normalizeQuotes(seg); norm != seg {
+		if reason := checkPushSegment(norm, task); reason != "" {
+			return reason
+		}
 	}
 	return ""
+}
+
+// checkPushSegment 在一段命令文本中定位 "git push" 并校验其后续参数;
+// 未命中返回空串(交由调用方决定是否在归一文本上重查)。
+func checkPushSegment(seg string, task string) string {
+	loc := gitPushRe.FindStringIndex(seg)
+	if loc == nil {
+		return ""
+	}
+	return checkPushRefspec(tokenize(seg[loc[1]:]), task)
+}
+
+// normalizeQuotes 把段文本中的引号字符替换为空格,用于命令变形兜底:
+// `git "push"` → `git  push `。tokenize 本身按空白分词,归一后 token 不变。
+func normalizeQuotes(s string) string {
+	return strings.NewReplacer(`"`, " ", `'`, " ").Replace(s)
 }
 
 // checkPushRefspec 校验 "git push" 之后的参数;返回拒绝原因(空 = 放行)。
@@ -365,8 +389,8 @@ func checkPushRefspec(args []string, task string) string {
 	var positional []string
 	for _, tok := range args {
 		switch tok {
-		case "--all", "-all", "--mirror", "-mirror":
-			return "git push --all/--mirror 无法限定任务分支,拒绝"
+		case "--all", "-all", "--mirror", "-mirror", "--tags", "-tags":
+			return "git push --all/--mirror/--tags 无法限定任务分支,拒绝"
 		}
 		if strings.HasPrefix(tok, "-") {
 			continue // 旗帜(含 --repo=… 等)跳过

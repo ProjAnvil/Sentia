@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sentia/internal/model"
 )
@@ -307,6 +308,147 @@ func TestPipelineRetrySessionSemantics(t *testing.T) {
 	ps := mustPipeline(t, s, "success")
 	if err := s.ResumePipelineToQueued(ps.ID); err == nil {
 		t.Fatal("success 态不可 resume/retry")
+	}
+}
+
+// TestPipelineRetryClearsResidual（C1 终审 store 侧）：failed→retry 在清空
+// session_id 的同时清掉上次失败的 error 与 finished_at 残留——否则看板
+// failed_today 仍按旧 finished_at 计入当日失败、列表误报错误文案。
+func TestPipelineRetryClearsResidual(t *testing.T) {
+	s := openAgentStore(t)
+	p := mustPipeline(t, s, "queued")
+	if err := s.UpdatePipelineStatus(p.ID, "failed", "coding", "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPipelineSession(p.ID, "sess-old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, failedToday, _, err := s.PipelineSummaries(); err != nil || failedToday != 1 {
+		t.Fatalf("retry 前 failed_today = %d (err %v), want 1", failedToday, err)
+	}
+
+	if err := s.ResumePipelineToQueued(p.ID); err != nil {
+		t.Fatalf("failed retry: %v", err)
+	}
+	got, err := s.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "queued" || got.Stage != "dispatching" {
+		t.Fatalf("retry 后应 queued/dispatching: %+v", got)
+	}
+	if got.SessionID != "" {
+		t.Errorf("retry 后 SessionID = %q, want 清空", got.SessionID)
+	}
+	if got.Error != "" {
+		t.Errorf("retry 后 Error = %q, want 清空", got.Error)
+	}
+	if !got.FinishedAt.IsZero() {
+		t.Errorf("retry 后 FinishedAt = %v, want 清空(NULL)", got.FinishedAt)
+	}
+	if _, _, failedToday, _, err := s.PipelineSummaries(); err != nil || failedToday != 0 {
+		t.Fatalf("retry 后 failed_today = %d (err %v), want 0", failedToday, err)
+	}
+}
+
+// TestStalePausePipelines（I2 终审）心跳超时 sweep：运行态四值且 heartbeat_at
+// 早于阈值的行批量转 paused 并返回受影响行数；心跳新鲜的运行态、零值心跳
+// （旧数据/从未起跳）、queued/paused/终态均不动。
+func TestStalePausePipelines(t *testing.T) {
+	s := openAgentStore(t)
+	db := s.DB()
+	mk := func(status string, hb time.Time) *model.AgentPipeline {
+		p := mustPipeline(t, s, "queued")
+		if err := db.Model(&model.AgentPipeline{}).Where("id = ?", p.ID).
+			Updates(map[string]any{"status": status, "heartbeat_at": hb}).Error; err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	old := time.Now().UTC().Add(-10 * time.Minute)
+	stale1 := mk("coding", old)                          // 命中
+	stale2 := mk("dispatching", old)                     // 命中
+	freshRun := mk("testing", time.Now().UTC())          // 心跳新鲜,不动
+	zeroHB := mk("reporting", time.Time{})               // 零值心跳(旧数据),不动
+	pausedP := mk("paused", old)                         // 已暂停,不动
+	failedP := mk("failed", old)                         // 终态,不动
+	queuedP := mustPipeline(t, s, "queued")              // queued,不动
+
+	n := s.StalePausePipelines(time.Now().UTC().Add(-90 * time.Second))
+	if n != 2 {
+		t.Fatalf("StalePausePipelines = %d, want 2", n)
+	}
+	for _, id := range []int64{stale1.ID, stale2.ID} {
+		got, err := s.GetPipeline(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "paused" {
+			t.Errorf("流水线 %d 应被 sweep 为 paused, got %q", id, got.Status)
+		}
+	}
+	for _, id := range []int64{freshRun.ID, zeroHB.ID, queuedP.ID, pausedP.ID, failedP.ID} {
+		got, err := s.GetPipeline(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == "paused" && id != pausedP.ID {
+			t.Errorf("流水线 %d 不应被 sweep, got %q", id, got.Status)
+		}
+	}
+	// 幂等：再跑一遍无新命中。
+	if n := s.StalePausePipelines(time.Now().UTC().Add(-90 * time.Second)); n != 0 {
+		t.Errorf("重复 sweep 应无新命中, got %d", n)
+	}
+}
+
+// TestHasActivePipelineForRepo（I3 终审）同 repo 运行中互斥判定：queued 与
+// 运行态四值算活跃（多活跃时返回最新一条），waiting_review/paused/终态不算
+// （paused 的现场由 resume 原流水线接续，不阻塞新建）；excludeID 排除自身；
+// 其他 repo 不受影响。
+func TestHasActivePipelineForRepo(t *testing.T) {
+	s := openAgentStore(t)
+	db := s.DB()
+	mk := func(repoID int64, status string) *model.AgentPipeline {
+		p := mustPipeline(t, s, "queued")
+		if err := db.Model(&model.AgentPipeline{}).Where("id = ?", p.ID).
+			Updates(map[string]any{"repo_id": repoID, "status": status}).Error; err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// repo 7：非活跃（waiting_review/paused/failed）+ 两条活跃（coding 早、queued 新）。
+	mk(7, "waiting_review")
+	mk(7, "paused")
+	mk(7, "failed")
+	activeOld := mk(7, "coding")
+	activeNew := mk(7, "queued")
+	// repo 8：仅终态。
+	mk(8, "success")
+
+	got, err := s.HasActivePipelineForRepo(7, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.ID != activeNew.ID {
+		t.Fatalf("应返回 repo 7 最新活跃条 #%d, got %+v", activeNew.ID, got)
+	}
+	got, err = s.HasActivePipelineForRepo(7, activeNew.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.ID != activeOld.ID {
+		t.Fatalf("exclude #%d 后应回落到 #%d, got %+v", activeNew.ID, activeOld.ID, got)
+	}
+	got, err = s.HasActivePipelineForRepo(8, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
+		t.Fatalf("repo 8 无活跃流水线, got %+v", got)
+	}
+	if _, err := s.HasActivePipelineForRepo(999, 0); err != nil {
+		t.Fatalf("不存在 repo 查询应返回 (nil,nil), got %v", err)
 	}
 }
 

@@ -4,6 +4,8 @@ package store
 import (
 	"errors"
 	"fmt"
+	"log"
+	"time"
 
 	"gorm.io/gorm"
 	"sentia/internal/model"
@@ -165,6 +167,45 @@ func (s *Store) TouchPipelineHeartbeat(id int64) error {
 		Update("heartbeat_at", Now()).Error
 }
 
+// StalePausePipelines 心跳超时自愈：运行态（dispatching/coding/testing/
+// reporting）且 heartbeat_at 早于 olderThan 的流水线批量置 paused（runner
+// 崩溃后无人接管——resume/retry 守卫只认 paused|failed，不 sweep 会永久卡
+// 运行态）。heartbeat_at 为零值（旧数据/从未起跳）的行排除。返回受影响
+// 行数；错误仅记日志——调用方是列表/详情入口的顺带 sweep，不阻断读路径。
+func (s *Store) StalePausePipelines(olderThan time.Time) int64 {
+	res := s.db.Model(&model.AgentPipeline{}).
+		Where("status IN ?", pipelineRunningStatuses).
+		Where("heartbeat_at IS NOT NULL AND heartbeat_at != ?", time.Time{}).
+		Where("heartbeat_at < ?", olderThan).
+		Updates(map[string]any{"status": "paused"})
+	if res.Error != nil {
+		log.Printf("[store] StalePausePipelines(olderThan=%s): %v", olderThan.Format(time.RFC3339), res.Error)
+		return 0
+	}
+	return res.RowsAffected
+}
+
+// HasActivePipelineForRepo 同 repo 运行中互斥（SPEC-AE §4.1「同一 repo 同时
+// 至多一条运行中流水线」）：返回该 repo 上排队/运行中的流水线（最新一条），
+// 无冲突返回 nil；excludeID 排除自身（0 = 不排除）。paused 不算——用户显式
+// 暂停的现场不等同在跑，resume 走原流水线。
+func (s *Store) HasActivePipelineForRepo(repoID, excludeID int64) (*model.AgentPipeline, error) {
+	q := s.db.Where("repo_id = ? AND status IN ?", repoID,
+		append([]string{"queued"}, pipelineRunningStatuses...))
+	if excludeID > 0 {
+		q = q.Where("id != ?", excludeID)
+	}
+	var p model.AgentPipeline
+	err := q.Order("id DESC").First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 // SavePipelineResult 回填测试报告 / diff 统计 / 是否已推送。
 func (s *Store) SavePipelineResult(id int64, testReport, diffStat string, pushed bool) error {
 	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
@@ -226,7 +267,13 @@ func (s *Store) ResumePipelineToQueued(id int64) error {
 	}
 	res = s.db.Model(&model.AgentPipeline{}).
 		Where("id = ? AND status = ?", id, "failed").
-		Updates(map[string]any{"status": "queued", "stage": "dispatching", "session_id": ""})
+		Updates(map[string]any{
+			"status": "queued", "stage": "dispatching", "session_id": "",
+			// 清掉上次失败的残留：error 置空（map 更新写零值）；
+			// finished_at 归 NULL（date(finished_at) 对 NULL 返回 NULL，
+			// 不再命中 failed_today 的日期匹配，与查询口径兼容）。
+			"error": "", "finished_at": gorm.Expr("NULL"),
+		})
 	if res.Error != nil {
 		return res.Error
 	}

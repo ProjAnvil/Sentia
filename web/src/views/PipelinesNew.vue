@@ -122,7 +122,7 @@
         </table>
         <p class="text-xs text-base-content/50">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
         <div class="card-actions justify-end">
-          <button class="btn btn-primary btn-sm" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="confirmDlg = true">确认下发</button>
+          <button class="btn btn-primary btn-sm" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="openConfirm">确认下发</button>
         </div>
       </div>
     </div>
@@ -149,6 +149,10 @@
           </tbody>
         </table>
         <p class="text-xs text-base-content/50 mt-3">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
+        <!-- 409（如同 repo 已有运行中流水线）内联展示，modal 保持打开 -->
+        <div v-if="submitErr" role="alert" class="alert alert-error text-sm mt-3 py-2">
+          <span>{{ submitErr }}</span>
+        </div>
         <div class="modal-action">
           <button class="btn" :disabled="creating" @click="confirmDlg = false">取消</button>
           <button class="btn btn-primary" :class="{ loading: creating }" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="submit">确认下发</button>
@@ -162,7 +166,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api } from '../api/http'
+import { api, errMsg } from '../api/http'
 import { createPipeline, executors as fetchExecutors } from '../api/pipelines'
 import { toast, confirmDialog } from '../ui/feedback'
 
@@ -199,6 +203,8 @@ const loadingExecutors = ref(false)
 const executorsLoaded = ref(false)
 const confirmDlg = ref(false)
 const creating = ref(false)
+// 提交冲突（409，如「该代码库已有运行中流水线」）：modal 内联展示，不关闭。
+const submitErr = ref('')
 
 // feature 状态门禁：仅 planned（首次）/ implementing（重跑）可下发。
 const canDispatch = computed(() => !!feature.value && ['planned', 'implementing'].includes(feature.value.state))
@@ -266,6 +272,12 @@ async function loadExecutors() {
   finally { loadingExecutors.value = false }
 }
 
+// 打开确认 modal：清掉上次的提交冲突提示。
+function openConfirm() {
+  submitErr.value = ''
+  confirmDlg.value = true
+}
+
 async function submit() {
   if (creating.value || dispatchBlock.value) return
   creating.value = true
@@ -278,10 +290,13 @@ async function submit() {
       executor: executor.value,
     })
     toast(`流水线 #${data.id} 已创建并进入队列`, 'success')
+    submitErr.value = ''
     confirmDlg.value = false
     router.push(`/pipelines/${data.id}`)
-  } catch {
-    // http 拦截器已统一 toast 错误；modal 保持打开可重试。
+  } catch (e) {
+    // 409 冲突（同 repo 已有运行中流水线等）在 modal 内联展示，modal 保持
+    // 打开可改选/重试；其余错误由 http 拦截器统一 toast。
+    if (e?.response?.status === 409) submitErr.value = errMsg(e)
   } finally {
     creating.value = false
   }

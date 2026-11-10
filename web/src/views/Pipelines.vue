@@ -105,7 +105,8 @@ const summary = ref<{ running: number; waiting_review: number; failed_today: num
 const loading = ref(false)
 const filter = ref('all')
 
-// 阶段顺序与后端 stage 字段口径一致（终态时 stage 清空为 ""）
+// 阶段顺序与后端 stage 字段口径一致（stage 进入终态后保留，从不清空——
+// failed/rejected 停在失败阶段，见 dotClass 终态分支）
 const STAGES = ['dispatching', 'coding', 'testing', 'reporting'] as const
 const STAGE_NAMES: Record<string, string> = { dispatching: '下发', coding: '编码', testing: '测试', reporting: '报告' }
 
@@ -138,16 +139,23 @@ const filtered = computed(() => {
   return list.value
 })
 
+// 阶段圆点着色：先判终态（stage 保留不清空，口径同 PipelineDetail.stageClass）——
+// success 全绿；failed/rejected 按最后 stage：完成段绿 + 失败段 error；
+// cancelled 只点亮已过段灰置其余；非终态按当前 stage：完成段绿、当前段呼吸。
 function dotClass(p: Pipeline, i: number): string {
-  if (p.stage) {
-    const cur = STAGES.indexOf(p.stage as (typeof STAGES)[number])
+  const cur = STAGES.indexOf(p.stage as (typeof STAGES)[number])
+  if (p.status === 'success') return 'bg-success'
+  if (p.status === 'failed' || p.status === 'rejected') {
     if (cur < 0) return 'bg-base-300'
     if (i < cur) return 'bg-success'
-    if (i === cur) return 'bg-primary animate-pulse'
-    return 'bg-base-300'
+    return i === cur ? 'bg-error' : 'bg-base-300'
   }
-  // 终态：stage 已清空；成功=全部完成，其余（失败/取消/驳回）不点亮
-  return p.status === 'success' ? 'bg-success' : 'bg-base-300'
+  if (p.status === 'cancelled') return cur >= 0 && i < cur ? 'bg-success' : 'bg-base-300'
+  if (p.stage && cur >= 0) {
+    if (i < cur) return 'bg-success'
+    if (i === cur) return 'bg-primary animate-pulse'
+  }
+  return 'bg-base-300'
 }
 
 async function load() {

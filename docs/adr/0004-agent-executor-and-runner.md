@@ -67,5 +67,7 @@ PRD 0.7 新增 B5.5 Agent 执行节点：spec 冻结后下发到目标 repo 的�
     模块版本之前，构建隐含「相邻目录布局」约定，异机检出需保证同布局或调整 replace；
   - DB 轮询在多 runner 下有竞争：单语句条件 UPDATE 天然互斥（R10），轮询间隔与任务规模
     需观察。
+  - 安全基线三项缓期到 P1：Sandbox（网络白名单）、每任务临时 HOME、transcript 全量回传
+    （SPEC-AE §5.1/§5.3/§5.7，已知边界清单见 prd-frontend-alignment.md §7）。
 - 后续：AgentExecutor 接口定稿走工程 + 架构联合评审（SPEC-AE Phase 0）；`ClaimTask/Report`
   抽象与执行器接口同批冻结；langchain_golang 第二执行器接入排 Phase 2。
