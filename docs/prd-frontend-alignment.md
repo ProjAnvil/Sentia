@@ -7,6 +7,7 @@
 | 后端代码基线 | `internal/server/server.go`（路由注册 L155–L322）、`internal/knotapi/`、`internal/workflow/engine.go` |
 | 分析日期 | 2026-11-10 |
 | 分析范围 | 只做分析，未改任何代码 |
+| **落地记录** | 2026-11-10 实施：**A2-3 API 分组 ↔ repo 挂靠管理已完成**（设置页「服务与代码库」主入口 + APIs 页轻入口/徽标/孤儿警示；新增 `GET /api/repo-groups` 全量映射端点）；**A1-2/C3 项目成员管理已完成**（Projects 页成员弹窗）；**§3 IA 建议已实施**（设置页分区制 ①–⑧，主页 9 项，旧路径全部 redirect）。Gherkin 两条场景经 UI+API 双侧验证通过。 |
 
 判定口径：
 
