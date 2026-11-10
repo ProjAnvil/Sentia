@@ -72,7 +72,7 @@
             <legend class="fieldset-legend">用户</legend>
             <select v-model="memberForm.user_id" class="select select-bordered w-full">
               <option disabled value="">选择用户</option>
-              <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
+              <option v-for="u in candidateUsers" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
             </select>
           </fieldset>
           <fieldset class="fieldset">
@@ -91,7 +91,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 
@@ -106,6 +106,10 @@ const memberProject = ref<any>(null)
 const members = ref<any[]>([])
 const users = ref<any[]>([])
 const memberForm = ref<{ user_id: number | ''; role: string }>({ user_id: '', role: 'member' })
+// 下拉仅列尚未是成员的用户，避免选中即静默 upsert 改角色
+const candidateUsers = computed(() =>
+  users.value.filter((u: any) => !members.value.some((m: any) => m.user_id === u.id)),
+)
 
 async function load() {
   const [{ data }, { data: g }] = await Promise.all([api.get('/projects'), api.get('/groups')])
@@ -131,12 +135,17 @@ async function del(row: any) {
 async function openMembers(row: any) {
   memberProject.value = row
   memberForm.value = { user_id: '', role: 'member' }
+  members.value = []
+  users.value = []
   memberDlg.value = true
-  const [{ data: m }, { data: u }] = await Promise.all([
-    api.get(`/projects/${row.id}/members`), api.get('/users'),
-  ])
-  members.value = m
-  users.value = u
+  try {
+    const [{ data: m }, { data: u }] = await Promise.all([
+      api.get(`/projects/${row.id}/members`), api.get('/users'),
+    ])
+    if (memberProject.value?.id !== row.id) return // 竞态守卫：已切换到其他项目，丢弃陈旧响应
+    members.value = m
+    users.value = u
+  } catch (e) { toast(errMsg(e), 'error') }
 }
 async function loadMembers() {
   const { data } = await api.get(`/projects/${memberProject.value.id}/members`)
