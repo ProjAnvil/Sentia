@@ -250,6 +250,66 @@ func TestPipelinePauseResumeCancel(t *testing.T) {
 	}
 }
 
+// TestPipelineRetrySessionSemantics T13 裁决：retry/resume 守卫放宽到 failed——
+// paused→queued 保留 session_id（CLI 会话续跑），failed→queued 清空 session_id
+// （全新执行），success 等其余状态仍被拒。
+func TestPipelineRetrySessionSemantics(t *testing.T) {
+	s := openAgentStore(t)
+
+	// paused：resume/retry 保留 session_id
+	pp := mustPipeline(t, s, "queued")
+	if _, err := s.ClaimPipeline("runner-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPipelineSession(pp.ID, "sess-paused"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PausePipeline(pp.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResumePipelineToQueued(pp.ID); err != nil {
+		t.Fatalf("paused resume: %v", err)
+	}
+	got, err := s.GetPipeline(pp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "queued" || got.Stage != "dispatching" {
+		t.Fatalf("paused resume 后应 queued/dispatching: %+v", got)
+	}
+	if got.SessionID != "sess-paused" {
+		t.Fatalf("paused resume 应保留 session_id, got %q", got.SessionID)
+	}
+
+	// failed：retry 清空 session_id
+	pf := mustPipeline(t, s, "queued")
+	if err := s.UpdatePipelineStatus(pf.ID, "failed", "coding", "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPipelineSession(pf.ID, "sess-failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResumePipelineToQueued(pf.ID); err != nil {
+		t.Fatalf("failed retry: %v", err)
+	}
+	got, err = s.GetPipeline(pf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "queued" || got.Stage != "dispatching" {
+		t.Fatalf("failed retry 后应 queued/dispatching: %+v", got)
+	}
+	if got.SessionID != "" {
+		t.Fatalf("failed retry 应清空 session_id, got %q", got.SessionID)
+	}
+
+	// success：仍被拒
+	ps := mustPipeline(t, s, "success")
+	if err := s.ResumePipelineToQueued(ps.ID); err == nil {
+		t.Fatal("success 态不可 resume/retry")
+	}
+}
+
 // TestPipelineSummariesCounts 汇总口径：running=dispatching/coding/testing/reporting、
 // waiting_review 等审、failed_today/done_today 按当日（UTC）finished_at。
 func TestPipelineSummariesCounts(t *testing.T) {

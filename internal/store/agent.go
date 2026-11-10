@@ -210,8 +210,10 @@ func (s *Store) PausePipeline(id int64) error {
 	return nil
 }
 
-// ResumePipelineToQueued 恢复：paused→queued（重新排队等认领）；
-// 前置校验并入 UPDATE 的 WHERE（条件更新原子化）。
+// ResumePipelineToQueued 恢复/重试：paused→queued（保留 session_id，CLI 会话
+// 续跑）或 failed→queued（重试为全新执行，session_id 清空，失败会话不恢复）；
+// 前置校验并入各 UPDATE 的 WHERE（条件更新原子化），两分支状态集互斥、顺序
+// 执行无竞态窗口。
 func (s *Store) ResumePipelineToQueued(id int64) error {
 	res := s.db.Model(&model.AgentPipeline{}).
 		Where("id = ? AND status = ?", id, "paused").
@@ -219,8 +221,17 @@ func (s *Store) ResumePipelineToQueued(id int64) error {
 	if res.Error != nil {
 		return res.Error
 	}
+	if res.RowsAffected > 0 {
+		return nil
+	}
+	res = s.db.Model(&model.AgentPipeline{}).
+		Where("id = ? AND status = ?", id, "failed").
+		Updates(map[string]any{"status": "queued", "stage": "dispatching", "session_id": ""})
+	if res.Error != nil {
+		return res.Error
+	}
 	if res.RowsAffected == 0 {
-		return s.pipelineGuardErr(id, "仅 paused 可恢复")
+		return s.pipelineGuardErr(id, "仅 paused/failed 可恢复或重试")
 	}
 	return nil
 }

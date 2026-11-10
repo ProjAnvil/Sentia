@@ -356,9 +356,9 @@ func (s *Server) buildPluginSnapshot() (string, error) {
 	return string(b), nil
 }
 
-// handlePipelineAction 运行控制：pause（运行中→paused）/ resume|retry
-// （paused→queued 重新排队，retry 与 resume 同语义）/ cancel（非终态→cancelled）。
-// 状态不符（store 条件更新守卫）→ 409。
+// handlePipelineAction 运行控制：pause（运行中→paused）/ resume（paused→queued，
+// 保留 CLI 会话）/ retry（paused|failed→queued；failed 重试为全新执行并清会话）/
+// cancel（非终态→cancelled）。状态不符（store 条件更新守卫）→ 409。
 func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
