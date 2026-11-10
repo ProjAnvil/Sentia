@@ -865,6 +865,12 @@ var KnownSettings = map[string]struct {
 	"llm.mask":       {false, "LLM 出站脱敏（每行一条正则）"},
 	"ci.webhook":     {true, "CI Webhook 地址"},
 	"probe.disabled": {false, "关闭的探测项"},
+	// 执行层设置键（SPEC-AE T10）：常量定义在 internal/agent/claude.go
+	// （agent.SettingAgentCLIPath 等）。agent 包导入本包，反向引用会造成
+	// 导入环，故此处写同值字面量，改键名时两处同步。
+	"agent.cli_path":       {false, "Claude CLI 路径"},
+	"agent.model":          {false, "执行模型"},
+	"agent.max_budget_usd": {false, "单次执行预算 USD"},
 }
 
 // SetSetting 写入设置；密钥项加密。value 为空 = 删除。

@@ -520,6 +520,49 @@ func TestClaimRace(t *testing.T) {
 	}
 }
 
+// TestRunOnce：--once 模式的单轮语义——空库返回 false；有 queued 时恰好
+// 认领执行一条即返回 true（其余保持 queued，不排队消费），执行结果与
+// Loop 路径一致（本地 repo → waiting_review）。
+func TestRunOnce(t *testing.T) {
+	e := newRunnerEnv(t)
+	repo := e.mustRepo(t, e.fx.work) // 本地路径 repo，免推送
+	ctx := context.Background()
+
+	// 空库：无任务，false。
+	if e.r.RunOnce(ctx) {
+		t.Fatal("空库 RunOnce 应返回 false")
+	}
+
+	// 两条 queued：单轮只消费第一条，第二条保持 queued。
+	p1 := e.mustPipeline(t, repo.ID)
+	p2 := e.mustPipeline(t, repo.ID)
+	if !e.r.RunOnce(ctx) {
+		t.Fatal("有 queued 时 RunOnce 应返回 true")
+	}
+	got, err := e.st.GetPipeline(p1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "waiting_review" {
+		t.Fatalf("p1 状态 = %q, want waiting_review", got.Status)
+	}
+	rest, err := e.st.GetPipeline(p2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rest.Status != "queued" {
+		t.Fatalf("p2 状态 = %q, want queued（单轮不连续消费）", rest.Status)
+	}
+
+	// 再各跑一轮：消费第二条，之后空转 false。
+	if !e.r.RunOnce(ctx) {
+		t.Fatal("第二条 queued 应被认领")
+	}
+	if e.r.RunOnce(ctx) {
+		t.Fatal("消费完毕后 RunOnce 应返回 false")
+	}
+}
+
 // TestRunnerLocalRepoNoPush：本地路径 repo（非远端 URL）→ 不推送（Pushed=false）
 // 但完整走到 waiting_review，且不回写 local_path。
 func TestRunnerLocalRepoNoPush(t *testing.T) {

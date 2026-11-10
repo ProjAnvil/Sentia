@@ -28,6 +28,9 @@ const (
 	heartbeatInterval   = 15 * time.Second
 	pauseWatchInterval  = 2 * time.Second
 	defaultPollInterval = 5 * time.Second
+
+	// runnerID P0 单执行器的认领者标识（暂不落列，SPEC-AE §4.1）。
+	runnerID = "sentia-runner-1"
 )
 
 // RunStore 收窄 runner 对 store 的依赖为实际消费的方法集：生产装配传
@@ -75,7 +78,6 @@ func (r *Runner) Loop(ctx context.Context) {
 	if interval <= 0 {
 		interval = defaultPollInterval
 	}
-	const runnerID = "sentia-runner-1" // P0 单执行器，runnerID 暂不落列（SPEC-AE §4.1）
 	for {
 		if ctx.Err() != nil {
 			return
@@ -93,6 +95,22 @@ func (r *Runner) Loop(ctx context.Context) {
 		case <-time.After(interval):
 		}
 	}
+}
+
+// RunOnce 跑一轮认领即退（cmd `agent --once` 模式，供测试/冒烟）：认领一条
+// queued 流水线，认领到则完整执行（含 panic recover）并返回 true；无任务或
+// 认领失败返回 false。与 Loop 共用 runnerID，同一流水线不会被双进程重复认领。
+func (r *Runner) RunOnce(ctx context.Context) bool {
+	p, err := r.St.ClaimPipeline(runnerID)
+	if err != nil {
+		log.Printf("[runner] 认领流水线失败: %v", err)
+		return false
+	}
+	if p == nil {
+		return false
+	}
+	r.runClaimed(ctx, p)
+	return true
 }
 
 // runClaimed 包一轮执行的 panic recover：panic 落 failed + system 事件。

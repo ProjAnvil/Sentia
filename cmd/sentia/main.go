@@ -36,13 +36,15 @@ func main() {
 		serve()
 	case "demo":
 		demoCmd()
+	case "agent":
+		agentCmd()
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Println("Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data ./data]\n  sentia demo  [--data ./data]   预置 Jiade 银行演示数据")
+	fmt.Println("Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data ./data]\n  sentia demo  [--data ./data]   预置 Jiade 银行演示数据\n  sentia agent [--data ./data] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）")
 }
 
 func demoCmd() {
