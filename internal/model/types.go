@@ -513,8 +513,8 @@ func (AgentPipelineTask) TableName() string { return "agent_pipeline_tasks" }
 // AgentPipelineEvent 流水线事件流（dispatch|agent|plugin|test|system 频道），seq 管道内唯一。
 type AgentPipelineEvent struct {
 	ID         int64     `json:"-" gorm:"primaryKey"`
-	PipelineID int64     `json:"pipeline_id"`
-	Seq        int64     `json:"seq" gorm:"index:idx_pipeline_seq,unique"`
+	PipelineID int64     `json:"pipeline_id" gorm:"uniqueIndex:idx_pipeline_seq,priority:1"`
+	Seq        int64     `json:"seq" gorm:"uniqueIndex:idx_pipeline_seq,priority:2"`
 	Channel    string    `json:"channel"`                  // dispatch|agent|plugin|test|system
 	Payload    string    `json:"payload" gorm:"type:text"` // JSON:{text:..., data:...}
 	CreatedAt  time.Time `json:"created_at"`

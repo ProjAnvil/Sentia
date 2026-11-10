@@ -182,3 +182,33 @@ func TestMigrateAgentTables(t *testing.T) {
 		t.Errorf("plugin_items 读回不一致: %+v", gotItem)
 	}
 }
+
+// TestAgentPipelineEventSeqPerPipeline seq 唯一性是管道内的（spec §6：管道内单调）：
+// 两个管道各自插 seq=1 均成功，同一管道重复 seq=1 违反唯一约束。
+func TestAgentPipelineEventSeqPerPipeline(t *testing.T) {
+	s := openAgentStore(t)
+	db := s.DB()
+
+	p1 := &model.AgentPipeline{FeatureID: 1, RepoID: 1, Status: "queued"}
+	p2 := &model.AgentPipeline{FeatureID: 2, RepoID: 1, Status: "queued"}
+	if err := db.Create(p1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(p2).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []*model.AgentPipeline{p1, p2} {
+		if err := db.Create(&model.AgentPipelineEvent{
+			PipelineID: p.ID, Seq: 1, Channel: "system", Payload: "{}",
+		}).Error; err != nil {
+			t.Fatalf("管道 %d 插入 seq=1 应成功: %v", p.ID, err)
+		}
+	}
+
+	if err := db.Create(&model.AgentPipelineEvent{
+		PipelineID: p1.ID, Seq: 1, Channel: "system", Payload: "{}",
+	}).Error; err == nil {
+		t.Fatal("同一管道重复 seq=1 应违反唯一约束")
+	}
+}
