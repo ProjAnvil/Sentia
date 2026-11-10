@@ -13,8 +13,9 @@
             <td>{{ row.group_name }}</td>
             <td>{{ row.feature_count }}</td>
             <td>{{ row.repo_count }}</td>
-            <td class="text-right">
+            <td class="text-right whitespace-nowrap">
               <button class="btn btn-xs btn-ghost text-primary" @click="openEdit(row)">编辑</button>
+              <button class="btn btn-xs btn-ghost text-primary" @click="openMembers(row)">成员</button>
               <button class="btn btn-xs btn-ghost text-error" @click="del(row)">删除</button>
             </td>
           </tr>
@@ -46,6 +47,46 @@
       </div>
       <form method="dialog" class="modal-backdrop" @click="dlg = false"><button>close</button></form>
     </dialog>
+
+    <dialog class="modal" :open="memberDlg">
+      <div class="modal-box">
+        <h3 class="font-bold text-lg mb-3">项目成员{{ memberProject ? ` · ${memberProject.name}` : '' }}</h3>
+        <div class="overflow-x-auto">
+          <table class="table table-zebra table-sm">
+            <thead><tr><th>姓名</th><th>角色</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="m in members" :key="m.user_id">
+                <td>{{ m.user?.name || `#${m.user_id}` }}</td>
+                <td><span class="badge badge-sm badge-ghost">{{ m.role }}</span></td>
+                <td class="text-right">
+                  <button class="btn btn-xs btn-ghost text-error" @click="removeMember(m)">移除</button>
+                </td>
+              </tr>
+              <tr v-if="!members.length"><td colspan="3" class="text-center opacity-50">暂无成员</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="divider text-xs my-2">添加成员</div>
+        <div class="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">用户</legend>
+            <select v-model="memberForm.user_id" class="select select-bordered w-full">
+              <option disabled value="">选择用户</option>
+              <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
+            </select>
+          </fieldset>
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">角色</legend>
+            <input v-model="memberForm.role" class="input input-bordered w-full" placeholder="owner/member" />
+          </fieldset>
+          <button class="btn btn-primary" @click="addMember">添加</button>
+        </div>
+        <div class="modal-action">
+          <button class="btn" @click="memberDlg = false">关闭</button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop" @click="memberDlg = false"><button>close</button></form>
+    </dialog>
   </div>
 </template>
 
@@ -58,6 +99,13 @@ const list = ref<any[]>([])
 const groups = ref<any[]>([])
 const dlg = ref(false)
 const form = ref<any>({})
+
+// 成员管理（C3）
+const memberDlg = ref(false)
+const memberProject = ref<any>(null)
+const members = ref<any[]>([])
+const users = ref<any[]>([])
+const memberForm = ref<{ user_id: number | ''; role: string }>({ user_id: '', role: 'member' })
 
 async function load() {
   const [{ data }, { data: g }] = await Promise.all([api.get('/projects'), api.get('/groups')])
@@ -78,6 +126,40 @@ async function del(row: any) {
   if (!(await confirmDialog(`删除项目 ${row.name}？`))) return
   await api.delete(`/projects/${row.id}`)
   load()
+}
+
+async function openMembers(row: any) {
+  memberProject.value = row
+  memberForm.value = { user_id: '', role: 'member' }
+  memberDlg.value = true
+  const [{ data: m }, { data: u }] = await Promise.all([
+    api.get(`/projects/${row.id}/members`), api.get('/users'),
+  ])
+  members.value = m
+  users.value = u
+}
+async function loadMembers() {
+  const { data } = await api.get(`/projects/${memberProject.value.id}/members`)
+  members.value = data
+}
+async function addMember() {
+  if (!memberForm.value.user_id) { toast('请选择用户', 'warning'); return }
+  try {
+    await api.post(`/projects/${memberProject.value.id}/members`, {
+      user_id: memberForm.value.user_id,
+      role: memberForm.value.role,
+    })
+    memberForm.value = { user_id: '', role: 'member' }
+    loadMembers()
+  } catch { /* 错误已由 http 拦截器统一 toast（如 403） */ }
+}
+async function removeMember(m: any) {
+  const name = m.user?.name || `#${m.user_id}`
+  if (!(await confirmDialog(`移除成员 ${name}？`))) return
+  try {
+    await api.delete(`/projects/${memberProject.value.id}/members/${m.user_id}`)
+    loadMembers()
+  } catch { /* 错误已由 http 拦截器统一 toast（如 403） */ }
 }
 onMounted(load)
 </script>
