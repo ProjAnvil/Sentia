@@ -18,12 +18,24 @@
           <li
             v-for="g in groups"
             :key="g.id"
-            class="group flex items-center gap-1 px-2 py-1.5 rounded cursor-pointer hover:bg-base-200"
+            class="group flex items-start gap-1 px-2 py-1.5 rounded cursor-pointer hover:bg-base-200"
             :class="g.id === currentId ? 'bg-primary/10' : ''"
             @click="selectGroup(g.id)"
           >
-            <span class="flex-1 min-w-0 truncate text-sm" :class="g.id === currentId ? 'font-medium text-primary' : ''">{{ g.name }}</span>
-            <span class="badge badge-ghost badge-sm">{{ g.apis.length }}</span>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-1">
+                <span class="flex-1 min-w-0 truncate text-sm" :class="g.id === currentId ? 'font-medium text-primary' : ''">{{ g.name }}</span>
+                <span class="badge badge-ghost badge-sm">{{ g.apis.length }}</span>
+              </div>
+              <!-- repo 徽标（ADR 0003 轻入口）：最多 2 个 + +n；无挂靠显示孤儿警示 -->
+              <div v-if="repoNamesOf(g.id).length" class="flex flex-wrap gap-0.5 mt-0.5">
+                <span v-for="(n, i) in repoNamesOf(g.id).slice(0, 2)" :key="i" class="badge badge-ghost badge-xs max-w-full truncate">{{ n }}</span>
+                <span v-if="repoNamesOf(g.id).length > 2" class="badge badge-ghost badge-xs">+{{ repoNamesOf(g.id).length - 2 }}</span>
+              </div>
+              <div v-else class="mt-0.5">
+                <span class="badge badge-warning badge-xs">未挂靠</span>
+              </div>
+            </div>
             <span class="flex opacity-0 group-hover:opacity-100 transition-opacity">
               <button class="btn btn-xs btn-ghost px-1" title="重命名" @click.stop="renameGroup(g)">改名</button>
               <button class="btn btn-xs btn-ghost px-1 text-error" title="删除分组" @click.stop="delGroup(g)">删</button>
@@ -202,18 +214,48 @@
       </div>
       <form method="dialog" class="modal-backdrop" @click="exportDlg = false"><button>close</button></form>
     </dialog>
+
+    <!-- 新建 / 重命名分组（ADR 0003 轻入口：名称 + repo 挂靠多选） -->
+    <dialog class="modal" :open="groupDlg">
+      <div class="modal-box">
+        <h3 class="font-bold text-lg mb-3">{{ groupEdit ? '重命名分组' : '新建分组' }}</h3>
+        <div class="space-y-3">
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">分组名称</legend>
+            <input v-model.trim="groupForm.name" class="input input-bordered w-full" placeholder="如：订单服务" />
+          </fieldset>
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">挂靠代码库（repo）</legend>
+            <p class="text-xs text-base-content/40 -mt-1 mb-1">不挂靠也可创建，之后可在 设置→服务与代码库 补挂</p>
+            <div v-if="repos.length" class="flex flex-col max-h-48 overflow-y-auto rounded border border-base-200 divide-y divide-base-200">
+              <label v-for="r in repos" :key="r.id" class="label cursor-pointer justify-start gap-2 px-3 py-1">
+                <input v-model="groupForm.repoIds" type="checkbox" class="checkbox checkbox-xs" :value="r.id" />
+                <span class="label-text text-sm truncate">{{ r.name }}</span>
+              </label>
+            </div>
+            <p v-else class="text-xs text-base-content/40">还没有代码库，可先在 设置→服务与代码库 添加</p>
+          </fieldset>
+        </div>
+        <div class="modal-action">
+          <button class="btn" @click="groupDlg = false">取消</button>
+          <button class="btn btn-primary" :disabled="groupSaving" @click="saveGroup">{{ groupEdit ? '保存' : '创建' }}</button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop" @click="groupDlg = false"><button>close</button></form>
+    </dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, errMsg } from '../api/http'
-import { toast, confirmDialog, promptDialog } from '../ui/feedback'
+import { toast, confirmDialog } from '../ui/feedback'
 
 interface ApiItem { id: number; groupId: number; name: string; endpoint: string; method: string; type: 'HTTP' | 'RPC'; note: string | null; parameters?: ParamRow[]; group?: { id: number; name: string } }
 interface ApiGroup { id: number; name: string; apis: ApiItem[] }
 interface ParamRow { id: number; parentId: number | null; name: string; type: string; description: string | null; required: boolean; paramType: string }
 interface ParamNode { name: string; type: string; required: boolean; description: string; children: ParamNode[] }
+interface RepoItem { id: number; name: string }
 
 const groups = ref<ApiGroup[]>([])
 const currentId = ref<number | null>(null)
@@ -237,6 +279,30 @@ const importing = ref(false)
 const exportDlg = ref(false)
 const exportScope = ref<'group' | 'selected'>('group')
 const exportFormat = ref('openapi')
+
+// ---------- repo 挂靠（ADR 0003 轻入口：建组/改名时挂 repo，侧栏徽标 + 孤儿警示） ----------
+const repos = ref<RepoItem[]>([]) // GET /repos（含 {id,name}）
+const repoLinks = ref<{ repo_id: number; group_id: number }[]>([]) // GET /repo-groups 全量映射
+// groupId → repo 名数组（链接指向已删除 repo 的项跳过，避免徽标出现空名）
+const groupRepos = computed(() => {
+  const nameOf = new Map(repos.value.map((r) => [r.id, r.name]))
+  const m = new Map<number, string[]>()
+  for (const l of repoLinks.value) {
+    const n = nameOf.get(l.repo_id)
+    if (n === undefined) continue
+    m.set(l.group_id, [...(m.get(l.group_id) || []), n])
+  }
+  return m
+})
+function repoNamesOf(gid: number): string[] {
+  return groupRepos.value.get(gid) || []
+}
+
+// 建组 / 改名共用 modal：groupEdit 为 null 时是新建
+const groupDlg = ref(false)
+const groupEdit = ref<ApiGroup | null>(null)
+const groupForm = ref<{ name: string; repoIds: number[] }>({ name: '', repoIds: [] })
+const groupSaving = ref(false)
 
 const currentGroup = computed(() => groups.value.find((g) => g.id === currentId.value) || null)
 const apis = computed(() => currentGroup.value?.apis || [])
@@ -294,8 +360,11 @@ function jumpToGroup(id: number) {
 }
 
 async function load() {
-  const { data } = await api.get('/knot/groups/with-apis')
-  groups.value = data.data || []
+  // 分组树 + 挂靠映射 + repo 列表并行拉取（映射与 repo 支撑侧栏徽标 / 孤儿警示与挂靠 modal）
+  const [groupsRes, linksRes, reposRes] = await Promise.all([api.get('/knot/groups/with-apis'), api.get('/repo-groups'), api.get('/repos')])
+  groups.value = groupsRes.data.data || []
+  repoLinks.value = linksRes.data || []
+  repos.value = reposRes.data || []
   if (!groups.value.some((g) => g.id === currentId.value)) currentId.value = groups.value[0]?.id ?? null
   // 搜索视图下勾选可能跨分组，不做按当前分组的裁剪
   if (!searchMode.value) checkedIds.value = checkedIds.value.filter((id) => apis.value.some((a) => a.id === id))
@@ -311,23 +380,80 @@ function toggleAll() {
 }
 
 // ---------- 分组 ----------
-async function createGroup() {
-  const name = await promptDialog('分组名称', '新建分组', '', true)
-  if (name === null) return
-  try {
-    const { data } = await api.post('/knot/groups', { name: name.trim() })
-    currentId.value = data.data.id
-    toast('分组已创建', 'success')
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
+function createGroup() {
+  groupEdit.value = null
+  groupForm.value = { name: '', repoIds: [] }
+  groupDlg.value = true
 }
-async function renameGroup(g: ApiGroup) {
-  const name = await promptDialog('分组名称', '重命名分组', g.name, true)
-  if (name === null) return
+function renameGroup(g: ApiGroup) {
+  groupEdit.value = g
+  const attached = new Set(repoLinks.value.filter((l) => l.group_id === g.id).map((l) => l.repo_id))
+  groupForm.value = { name: g.name, repoIds: repos.value.filter((r) => attached.has(r.id)).map((r) => r.id) }
+  groupDlg.value = true
+}
+
+// 新建分组后的挂靠：对每个勾选 repo「GET 当前分组 → 追加新组 → PUT 全量回写」，
+// 不覆盖 repo 已挂的其他分组（新组原无挂靠，对称差退化为纯追加）。
+// 逐个执行，失败即停且不回滚已完成项；返回成功写入的 repo 数，中途失败返回 null（toast 由拦截器弹出）。
+async function attachNewGroup(gid: number, repoIds: number[]): Promise<number | null> {
+  let n = 0
+  for (const rid of repoIds) {
+    try {
+      const cur: number[] = (await api.get(`/repos/${rid}/groups`)).data.groupIds || []
+      await api.put(`/repos/${rid}/groups`, { groupIds: cur.includes(gid) ? cur : [...cur, gid] })
+      n++
+    } catch { return null }
+  }
+  return n
+}
+
+// 保存分组 G 的挂靠勾选（选集 S）——对称差回写（ADR 0003 Review Focus 3）：
+//   全量映射 M = GET /repo-groups；受影响 repo = { r : G ∈ M[r] } Δ S（原挂但不选、新选但原不挂）
+//   对每个受影响 r 全量回写 ids = G ∈ M[r] ? M[r] \ {G} : M[r] ∪ {G}，绝不丢 repo 的其他分组
+// 仅改名不动勾选时受影响集为空，自然跳过 PUT。逐个 PUT，失败即停不回滚（modal 留开可基于最新映射重试续传）。
+async function saveGroupAttach(gid: number, selectedIds: number[]): Promise<boolean> {
+  const { data } = await api.get('/repo-groups')
+  const byRepo = new Map<number, number[]>()
+  for (const l of data as { repo_id: number; group_id: number }[]) byRepo.set(l.repo_id, [...(byRepo.get(l.repo_id) || []), l.group_id])
+  const affected: number[] = []
+  for (const [rid, gids] of byRepo) if (gids.includes(gid) && !selectedIds.includes(rid)) affected.push(rid) // 原挂但不选 → 解绑
+  for (const rid of selectedIds) if (!(byRepo.get(rid) || []).includes(gid)) affected.push(rid) // 新选但原不挂 → 挂上
+  for (const rid of affected) {
+    const cur = byRepo.get(rid) || []
+    const ids = cur.includes(gid) ? cur.filter((x) => x !== gid) : [...cur, gid]
+    try { await api.put(`/repos/${rid}/groups`, { groupIds: ids }) } catch { return false }
+  }
+  return true
+}
+
+async function saveGroup() {
+  if (groupSaving.value) return
+  const name = groupForm.value.name.trim()
+  if (!name) return toast('名称必填', 'error')
+  groupSaving.value = true
   try {
-    await api.patch(`/knot/groups/${g.id}`, { name: name.trim() })
-    refresh()
-  } catch (e) { toast(errMsg(e), 'error') }
+    if (groupEdit.value) {
+      const gid = groupEdit.value.id
+      await api.patch(`/knot/groups/${gid}`, { name })
+      if (await saveGroupAttach(gid, groupForm.value.repoIds)) groupDlg.value = false
+    } else {
+      const { data } = await api.post('/knot/groups', { name })
+      const gid = data.data.id
+      const done = await attachNewGroup(gid, groupForm.value.repoIds)
+      // POST 已成功即关 modal（避免重试建出重复分组）；挂靠中途失败不再报成功
+      groupDlg.value = false
+      currentId.value = gid
+      if (done !== null) {
+        toast(done ? `分组已创建并挂靠 ${done} 个代码库` : '未挂靠任何代码库,可在 设置→服务与代码库 补挂', done ? 'success' : 'warning')
+      }
+    }
+  } catch {
+    // 失败 toast（含 PUT 中途失败）由 http.ts 拦截器统一弹出，modal 留开可直接重试
+  } finally {
+    groupSaving.value = false
+    // 无论成败都刷新：侧栏徽标 / 孤儿警示需反映已落库的部分挂靠；改名会波及搜索行的分组名列
+    await refresh()
+  }
 }
 async function delGroup(g: ApiGroup) {
   if (!(await confirmDialog(`删除分组「${g.name}」？组内 ${g.apis.length} 个接口将一并删除。`, '删除分组'))) return
