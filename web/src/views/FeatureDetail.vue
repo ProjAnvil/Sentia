@@ -11,6 +11,7 @@
         <pre class="whitespace-pre-wrap text-sm bg-base-200 rounded p-3 mt-2 max-h-64 overflow-auto">{{ feature.description }}</pre>
         <div class="flex items-center gap-2 mt-3 flex-wrap">
           <button class="btn btn-primary btn-sm" @click="startRun" :disabled="runs.some((r: any) => r.status === 'running' || r.status === 'waiting_gate')">启动 Workflow</button>
+          <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? 'spec 未冻结' : undefined" @click="router.push('/pipelines/new?feature=' + fid)">下发执行</button>
           <button class="btn btn-sm" @click="prdDlg = true">上传 PRD</button>
           <select v-model="advanceTo" class="select select-bordered select-sm w-40">
             <option value="">手动推进状态…</option>
