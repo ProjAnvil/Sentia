@@ -361,7 +361,7 @@ func (s *Store) Seed() error {
 				}).Error; err != nil {
 					return err
 				}
-				log.Printf("store: 模板 %s 已升级到 v%d", t.kind, cur.Version+1)
+				log.Printf("store: template %s upgraded to v%d", t.kind, cur.Version+1)
 			}
 		}
 	}

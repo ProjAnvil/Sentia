@@ -5,6 +5,7 @@ package server
 import (
 	"github.com/gofiber/fiber/v2"
 
+	"sentia/internal/errcode"
 	"sentia/internal/model"
 )
 
@@ -77,7 +78,7 @@ func (s *Server) requireAnyProject(c *fiber.Ctx, action string) (*model.User, er
 	u := userOf(c)
 	if !s.St.AllowedAnyProject(u, action) {
 		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0, action+" "+c.Method()+" "+c.Path())
-		return nil, fiber.NewError(fiber.StatusForbidden, "无权限执行 "+action)
+		return nil, errcode.New(errcode.PERM_DENIED, action)
 	}
 	return u, nil
 }

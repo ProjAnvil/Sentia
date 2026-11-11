@@ -54,10 +54,10 @@ func New(st *store.Store, snap string) *Graph {
 			f.Close()
 			if err == nil {
 				gr.g = loaded
-				log.Printf("graph: 已从快照加载（%d 节点 / %d 边）", loaded.NodeCount(), loaded.EdgeCount())
+				log.Printf("graph: loaded from snapshot (%d nodes / %d edges)", loaded.NodeCount(), loaded.EdgeCount())
 				return gr
 			}
-			log.Println("graph: 快照损坏，重建")
+			log.Println("graph: snapshot corrupted, rebuilding")
 		}
 	}
 	gr.Refresh()
@@ -222,7 +222,7 @@ func (gr *Graph) Refresh() {
 	defer gr.mu.Unlock()
 	g, err := gr.rebuild()
 	if err != nil {
-		log.Println("graph: 重建失败: ", err)
+		log.Println("graph: rebuild failed: ", err)
 		return
 	}
 	old := gr.g
@@ -230,7 +230,7 @@ func (gr *Graph) Refresh() {
 	if old != nil {
 		_ = old.Close()
 	}
-	log.Printf("graph: 已重建（%d 节点 / %d 边）", g.NodeCount(), g.EdgeCount())
+	log.Printf("graph: rebuilt (%d nodes / %d edges)", g.NodeCount(), g.EdgeCount())
 	gr.saveLocked()
 }
 

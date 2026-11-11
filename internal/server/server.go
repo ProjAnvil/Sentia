@@ -71,11 +71,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	}
 	// Migrate legacy homegrown A3 data (apis table) into Knot tables: idempotent; failure only warns, never blocks startup.
 	if err := knotapi.MigrateLegacyAPIs(st.DB()); err != nil {
-		log.Printf("server: 旧接口数据迁移失败（已回滚，下次启动重试）: %v", err)
+		log.Printf("server: legacy API data migration failed (rolled back, will retry next start): %v", err)
 	}
 	// Backfill repo_groups associations (ADR 0003: one-time promotion of legacy same-name weak links into association rows; idempotent).
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
-		log.Printf("server: repo 分组关联回填失败: %v", err)
+		log.Printf("server: repo group association backfill failed: %v", err)
 	}
 	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k}
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
@@ -881,7 +881,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		senseSem <- struct{}{}
 		defer func() { <-senseSem }()
 		if _, err := s.SenseRepo(repoID, false); err != nil {
-			log.Printf("repo %d 注册后自动感知失败（可手动 scan 重试）: %v", repoID, err)
+			log.Printf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err)
 			return
 		}
 		s.touchGraph()
@@ -3076,9 +3076,9 @@ func (s *Server) Run() error {
 	// previous process are marked failed — otherwise the running row never resolves and the re-entry-guard
 	// NOT EXISTS of EnqueuePerception would 409 that repo forever. Runs before the consumer starts.
 	if n, err := s.St.FailStalePerceptions(); err != nil {
-		log.Printf("perception: 启动清扫失败: %v", err)
+		log.Printf("perception: startup sweep failed: %v", err)
 	} else if n > 0 {
-		log.Printf("perception: 启动清扫——%d 条崩溃残留任务已置 failed（进程重启中断）", n)
+		log.Printf("perception: startup sweep — %d stale crashed tasks set to failed (interrupted by process restart)", n)
 	}
 	// Task 9: wire up the perception consumer — run = RunPerception (InProcess shares the same MCP
 	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the

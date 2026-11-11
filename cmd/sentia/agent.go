@@ -29,10 +29,10 @@ func agentCmd() {
 
 	pollInterval, err := time.ParseDuration(*interval)
 	if err != nil {
-		log.Fatalf("非法 --interval %q: %v", *interval, err)
+		log.Fatalf("invalid --interval %q: %v", *interval, err)
 	}
 	if pollInterval <= 0 {
-		log.Fatalf("非法 --interval %q: 必须为正时长", *interval)
+		log.Fatalf("invalid --interval %q: must be a positive duration", *interval)
 	}
 
 	// Wiring order mirrors serve(): MkdirAll -> secrets -> store.Open -> SetVault -> Seed.
@@ -41,16 +41,16 @@ func agentCmd() {
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		log.Fatal("密钥初始化失败: ", err)
+		log.Fatal("secret key init failed: ", err)
 	}
 	st, err := store.Open(filepath.Join(*dataDir, "sentia.db"), embed.NewLocal(store.EmbedDim))
 	if err != nil {
-		log.Fatal("数据库打开失败: ", err)
+		log.Fatal("open database failed: ", err)
 	}
 	defer st.Close()
 	st.SetVault(vault)
 	if err := st.Seed(); err != nil {
-		log.Fatal("种子数据失败: ", err)
+		log.Fatal("seed data failed: ", err)
 	}
 
 	// Executor: register a claude instance reading store settings (agent.cli_path /
@@ -60,14 +60,14 @@ func agentCmd() {
 	agent.RegisterExecutor(agent.NewClaudeExecutor(st.GetSetting))
 	ex, err := agent.FindExecutor("claude")
 	if err != nil {
-		log.Fatal("执行器装配失败: ", err)
+		log.Fatal("executor assembly failed: ", err)
 	}
 	if ok, reason := ex.Available(); ok {
-		log.Printf("执行器探测: %s 可用", ex.Name())
+		log.Printf("executor probe: %s available", ex.Name())
 	} else {
-		log.Printf("执行器探测: %s 不可用: %s", ex.Name(), reason)
+		log.Printf("executor probe: %s unavailable: %s", ex.Name(), reason)
 		if *once {
-			log.Println("warning: --once 模式下执行器不可用，未认领流水线，退出（码 0）")
+			log.Println("warning: no executor available in --once mode; no pipeline claimed, exiting (code 0)")
 			return
 		}
 	}
@@ -77,9 +77,9 @@ func agentCmd() {
 
 	if *once {
 		if r.RunOnce(context.Background()) {
-			log.Println("[runner] 单轮执行完成")
+			log.Println("[runner] single round complete")
 		} else {
-			log.Println("[runner] 无待执行流水线")
+			log.Println("[runner] no pipeline to run")
 		}
 		return
 	}
@@ -88,7 +88,7 @@ func agentCmd() {
 	// in-flight pipeline finalizes per T7 interruption semantics (stored paused/cancelled not overwritten; the rest land failed).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Printf("sentia agent 启动（data=%s, interval=%s），Ctrl+C 退出", *dataDir, pollInterval)
+	log.Printf("sentia agent started (data=%s, interval=%s); Ctrl+C to exit", *dataDir, pollInterval)
 	r.Loop(ctx)
-	log.Println("sentia agent 已退出")
+	log.Println("sentia agent exited")
 }

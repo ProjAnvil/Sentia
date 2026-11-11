@@ -39,7 +39,7 @@ func StartConsumer(ctx context.Context, st *store.Store, run func(context.Contex
 			}
 			task, err := st.ClaimNextPerception()
 			if err != nil {
-				log.Printf("perception: 认领失败: %v", err)
+				log.Printf("perception: claim failed: %v", err)
 				sleepCtx(ctx, emptyPollInterval)
 				continue
 			}
@@ -53,7 +53,7 @@ func StartConsumer(ctx context.Context, st *store.Store, run func(context.Contex
 				result = runErr.Error()
 			}
 			if err := st.FinishPerception(task.ID, result, runErr != nil); err != nil {
-				log.Printf("perception: 任务 %d 收尾失败: %v", task.ID, err)
+				log.Printf("perception: task %d finalize failed: %v", task.ID, err)
 			}
 		}
 	}()

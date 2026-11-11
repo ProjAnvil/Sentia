@@ -56,16 +56,16 @@ func demoCmd() {
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		log.Fatal("密钥初始化失败: ", err)
+		log.Fatal("secret key init failed: ", err)
 	}
 	st, err := store.Open(filepath.Join(*dataDir, "sentia.db"), embed.NewLocal(store.EmbedDim))
 	if err != nil {
-		log.Fatal("数据库打开失败: ", err)
+		log.Fatal("open database failed: ", err)
 	}
 	defer st.Close()
 	st.SetVault(vault)
 	if err := st.Seed(); err != nil {
-		log.Fatal("种子数据失败: ", err)
+		log.Fatal("seed data failed: ", err)
 	}
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
 	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
@@ -74,18 +74,18 @@ func demoCmd() {
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}); err != nil {
-			log.Fatal("创建管理员失败: ", err)
+			log.Fatal("create admin failed: ", err)
 		}
 	}
 	// Knot engine (A3 data plane): set the table prefix and create knot_ tables; the demo seed writes Knot models directly.
 	if _, err := knotapi.New(st.DB()); err != nil {
-		log.Fatal("knot 引擎初始化失败: ", err)
+		log.Fatal("knot engine init failed: ", err)
 	}
 	eng := workflow.New(st, llm.NewDynamic(st))
 	if err := demo.Seed(st, eng, vault, *dataDir); err != nil {
-		log.Fatal("演示数据生成失败: ", err)
+		log.Fatal("demo data generation failed: ", err)
 	}
-	log.Println("演示数据已生成。用 pm@jiade.demo / dev@jiade.demo 等（密码 demo123）登录体验。")
+	log.Println("demo data generated. Log in with pm@jiade.demo / dev@jiade.demo etc. (password demo123) to explore.")
 }
 
 func serve() {
@@ -99,16 +99,16 @@ func serve() {
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		log.Fatal("密钥初始化失败: ", err)
+		log.Fatal("secret key init failed: ", err)
 	}
 	st, err := store.Open(filepath.Join(*dataDir, "sentia.db"), embed.NewLocal(store.EmbedDim))
 	if err != nil {
-		log.Fatal("数据库打开失败: ", err)
+		log.Fatal("open database failed: ", err)
 	}
 	defer st.Close()
 	st.SetVault(vault)
 	if err := st.Seed(); err != nil {
-		log.Fatal("种子数据失败: ", err)
+		log.Fatal("seed data failed: ", err)
 	}
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
 	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
@@ -119,24 +119,24 @@ func serve() {
 	adminPass := envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", adminPass, true, []string{}); err != nil {
-			log.Fatal("创建管理员失败: ", err)
+			log.Fatal("create admin failed: ", err)
 		}
-		log.Printf("已创建默认管理员 admin@sentia.local（密码见 SENTIA_ADMIN_PASSWORD，默认 sentia-admin）")
+		log.Printf("default admin admin@sentia.local created (password: see SENTIA_ADMIN_PASSWORD, default sentia-admin)")
 	}
 	// Run the environment probe once at startup (A11).
 	if results := probe.RunAll(nil); len(results) > 0 {
 		if err := st.ReplaceProbes(results); err != nil {
-			log.Println("环境探测入库失败: ", err)
+			log.Println("environment probe persistence failed: ", err)
 		} else {
-			log.Printf("环境探测完成：%d 项", len(results))
+			log.Printf("environment probe complete: %d items", len(results))
 		}
 	}
 
 	provider := llm.NewDynamic(st)
 	if provider.Available() {
-		log.Println("LLM 已在设置页配置")
+		log.Println("LLM already configured in settings")
 	} else {
-		log.Println("LLM 未配置（设置页可配），workflow 与 chatbot 走规则降级")
+		log.Println("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
 	}
 	eng := workflow.New(st, provider)
 	g := graph.New(st, filepath.Join(*dataDir, "materials.vg"))
@@ -159,7 +159,7 @@ func serve() {
 			case <-probeTicker.C:
 				if results := probe.RunAll(srvProbeDisabled(st)); len(results) > 0 {
 					if err := st.ReplaceProbes(results); err != nil {
-						log.Println("定时探测失败: ", err)
+						log.Println("scheduled probe failed: ", err)
 					}
 				}
 			case <-time.After(repoSenseInterval(st)):
@@ -170,14 +170,14 @@ func serve() {
 				for _, r := range repos {
 					if r.LocalPath != "" || gitutil.IsRemoteURL(r.URL) {
 						if _, err := srv.SenseRepo(r.ID, false); err != nil {
-							log.Printf("repo %d 增量感知失败: %v", r.ID, err)
+							log.Printf("repo %d incremental perception failed: %v", r.ID, err)
 						}
 					}
 				}
 			}
 		}
 	}()
-	log.Printf("Sentia 启动于 http://localhost%s", *addr)
+	log.Printf("Sentia listening on http://localhost%s", *addr)
 	if err := srv.Run(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func migrateEnvSetting(st *store.Store, env, key string) {
 	}
 	if v := os.Getenv(env); v != "" {
 		_ = st.SetSetting(key, v)
-		log.Printf("设置 %s 已从 %s 迁移", key, env)
+		log.Printf("setting %s migrated from %s", key, env)
 	}
 }
 
@@ -227,7 +227,7 @@ func repoSenseInterval(st *store.Store) time.Duration {
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		log.Printf("非法 repo 感知间隔 %q，回退默认 %s", v, def)
+		log.Printf("invalid repo perception interval %q, falling back to default %s", v, def)
 		return def
 	}
 	return d
