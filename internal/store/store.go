@@ -20,6 +20,14 @@ import (
 
 const EmbedDim = 384
 
+// gormLogger 语义同 logger.Default（Warn 级 + 200ms 慢查询 + 着色），但屏蔽
+// record not found——SaveKBDoc/GetPipeline 等用 First() 探测「不存在走创建/404」
+// 是正常分支，默认配置会把它当 error 打满日志。
+var gormLogger = gormlogger.New(
+	log.Default(),
+	gormlogger.Config{SlowThreshold: 200 * time.Millisecond, LogLevel: gormlogger.Warn, Colorful: true, IgnoreRecordNotFoundError: true},
+)
+
 // Store 是 Sentia 的持久层。物料图谱与 RAG 索引共用同一 SQLite 库（PRD D1）。
 type Store struct {
 	db    *gorm.DB
@@ -40,7 +48,7 @@ type Embedder interface {
 func Open(path string, emb Embedder) (*Store, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", path)
 	db, err := gorm.Open(gormlite.Open(dsn), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Warn),
+		Logger: gormLogger,
 	})
 	if err != nil {
 		return nil, err
@@ -73,7 +81,7 @@ func (s *Store) Close() error {
 func OpenPlain(path string, emb Embedder) (*Store, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", path)
 	db, err := gorm.Open(gormlite.Open(dsn), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Warn),
+		Logger: gormLogger,
 	})
 	if err != nil {
 		return nil, err
