@@ -3,7 +3,7 @@
 | 项 | 值 |
 | --- | --- |
 | 日期 | 2026-11-12 |
-| 状态 | Draft v1（待用户拍板） |
+| 状态 | Implemented (P0+P1) 2026-11-12 |
 | 关联 | docs-PRD.md、CSS @scope join 根治（style.css 自托管 join，tailwind#20668）、RBAC v2（菜单注册表）、i18n spec（vue-i18n + labels.ts）、AI 感知与设计物料 spec（2026-11-11） |
 | 诉求来源 | 用户：「研究 https://daisyui.com/components/ 我们是不是要用上这些 component，不要自己写。将整个页面做得更加好看一点，例如 tabs、table、timeline……联络 ProductManager 看看哪里可以用上。根据产品的实际情况选择最适合的组件。」 |
 | 调研来源 | UIUX 全量代码审计（25 个 view + 13 个 ui/ 组件逐个实读）× PM 产品价值分期（PRD M2/M3 窗口）× daisyUI 5.7.50 官方 68 组件目录 |
@@ -61,7 +61,7 @@
 | Layout 侧栏 | 固定 aside | `drawer`+`navbar`（<lg hamburger），menu 结构与 aria-label 不变 | **P0** |
 | 行操作 icon 按钮（Repos/APIs/TestCases 等） | 裸 ghost btn | 包 `tooltip`（内容复用 aria-label/按钮文本） | P1 |
 | FeatureDetail/PipelineDetail 顶部 | 散落返回按钮 | `breadcrumbs breadcrumbs-text-sm` | P1 |
-| PipelineDetail 执行历史 | 手拼列表 | `timeline timeline-vertical timeline-compact` | P1 |
+| PipelineDetail 执行历史 | 手拼列表 | `timeline timeline-vertical timeline-compact` | P2（降级：无阶段时间戳数据，裁定 E1） |
 | DataTable | 各页手写 overflow、空态文案不一 | 内置 `overflow-x-auto` 包裹 + empty slot（删各页副本） | P1 |
 | 侧栏计数角标 | 无 | `indicator`+`badge badge-error badge-xs`（依赖 gate 待办聚合 API，随功能走） | P1(随功能) |
 | PipelineDetail 日志区 | 手写 `bg-neutral` 块 | 外壳 `mockup-window border bg-base-300` + `loading loading-dots` | P2 |
@@ -85,7 +85,7 @@
 - 验收：18 例 e2e 全绿且**零选择器改写**（仅加 class 不动 DOM 结构）；stat 新文案（stat-title/desc）走 vue-i18n 双语；明暗双主题下 stats/status 对比度抽查过关；删除 19 处手写卡 div。
 - 回滚：按组件粒度独立 commit。
 
-**P1（1 迭代：tooltip、breadcrumbs、PipelineDetail timeline、DataTable slot）**
+**P1（1 迭代：tooltip、breadcrumbs、DataTable slot；PipelineDetail timeline 已降级 P2）**
 - 验收：同上 e2e 红线；breadcrumbs 不破坏 `header span.font-semibold` 页名定位（必要时同步改测试并注明）；PipelineDetail timeline 新增区域不落在任何现有 locator 内；空态文案统一后删各页副本且 i18n 键不丢。
 
 **P2（不占核心迭代容量，顺手清偿）**

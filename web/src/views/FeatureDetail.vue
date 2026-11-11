@@ -17,7 +17,7 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/features">{{ t('menu.features') }}</router-link></li>
-          <li class="opacity-60">#{{ feature.id }} {{ feature.title }}</li>
+          <li class="opacity-60" aria-current="page">#{{ feature.id }} {{ feature.title }}</li>
         </ul>
       </div>
       <div class="card bg-base-100 shadow-sm">

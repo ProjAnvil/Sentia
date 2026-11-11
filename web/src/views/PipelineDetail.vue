@@ -14,7 +14,7 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/pipelines">{{ t('menu.pipelines') }}</router-link></li>
-          <li class="opacity-60">#{{ pipeline.id }}</li>
+          <li class="opacity-60" aria-current="page">#{{ pipeline.id }}</li>
         </ul>
       </div>
       <!-- 头部卡：#id + Feature 链接 + spec 版本 + 执行器 + 状态 + 操作 -->

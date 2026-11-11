@@ -2,7 +2,7 @@
   <div role="status" aria-live="polite" aria-label="正在加载，请稍候">
     <!-- cards：镜像 Dashboard 统计卡（stat）栅格 -->
     <div v-if="variant === 'cards'" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-      <div v-for="i in count" :key="i" class="stat bg-base-100 shadow-sm">
+      <div v-for="i in count" :key="i" class="stat place-items-center bg-base-100 shadow-sm">
         <div class="skeleton h-3 w-16"></div>
         <div class="skeleton h-8 w-12"></div>
       </div>

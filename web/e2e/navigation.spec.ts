@@ -64,6 +64,6 @@ test.describe('侧栏导航', () => {
     // 点首个菜单链接（仪表盘）→ 抽屉自动收起（导航回不可见）且路由已切换
     await nav.locator('a').first().click()
     await expect(nav).toBeHidden()
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL('/')
   })
 })
