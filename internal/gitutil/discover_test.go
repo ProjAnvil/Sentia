@@ -268,3 +268,98 @@ func TestDiscoverSkipsVendored(t *testing.T) {
 		t.Fatalf("依赖目录应跳过: %+v %v", got, err)
 	}
 }
+
+// TestProjectIdentityCoexistence 钉死「同一目录 = 同一 repo」不变量：.git 与
+// 多个构建标志共存时只产生一条记录，stack 取优先级首个命中，且递归模式下
+// 项目内部（无论 .git 还是标志识别）的嵌套标志不产生第二行。
+func TestProjectIdentityCoexistence(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "fullstack") // .git + go.mod + package.json + build.gradle
+	b := filepath.Join(root, "jvm")       // pom.xml + build.gradle.kts（无 .git）
+	c := filepath.Join(root, "nest")      // go.mod 标志项目，内层 sub/package.json
+	for _, d := range []string{a, b, c, filepath.Join(c, "sub")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	initRepo(t, a, true, "https://example.com/acme/fullstack.git")
+	touch(t, filepath.Join(a, "go.mod"))
+	touch(t, filepath.Join(a, "package.json"))
+	touch(t, filepath.Join(a, "build.gradle"))
+	touch(t, filepath.Join(b, "pom.xml"))
+	touch(t, filepath.Join(b, "build.gradle.kts"))
+	touch(t, filepath.Join(c, "go.mod"))
+	touch(t, filepath.Join(c, "sub", "package.json"))
+
+	for _, depth := range []int{1, 3} {
+		got, err := DiscoverRepos(root, depth)
+		if err != nil {
+			t.Fatalf("depth=%d: %v", depth, err)
+		}
+		if len(got) != 3 {
+			t.Fatalf("depth=%d: 多标志共存应各目录恰一条（共 3），实际 %d: %+v", depth, len(got), got)
+		}
+		seen := map[string]bool{}
+		for _, it := range got {
+			if seen[it.Path] {
+				t.Fatalf("depth=%d: 路径重复登记 %s", depth, it.Path)
+			}
+			seen[it.Path] = true
+			if strings.Contains(it.Path, filepath.Join(c, "sub")) {
+				t.Fatalf("depth=%d: 标志项目内部嵌套标志不应单列: %s", depth, it.Path)
+			}
+		}
+		byName := map[string]DiscoveredRepo{}
+		for _, it := range got {
+			byName[it.Name] = it
+		}
+		fa := byName["fullstack"]
+		if !fa.HasGit || fa.Stack != "Go" || fa.RemoteURL != "https://example.com/acme/fullstack.git" {
+			t.Fatalf("depth=%d: fullstack 应为 git+Go（go.mod 优先于 gradle/node）: %+v", depth, fa)
+		}
+		if fa.Head == "" || fa.Branch == "" {
+			t.Fatalf("depth=%d: git 元数据缺失: %+v", depth, fa)
+		}
+		jb := byName["jvm"]
+		if jb.HasGit || jb.Stack != "Maven" || jb.Head != "" {
+			t.Fatalf("depth=%d: jvm 应为非 git+Maven（pom 优先于 gradle.kts）: %+v", depth, jb)
+		}
+		if ne := byName["nest"]; ne.HasGit || ne.Stack != "Go" {
+			t.Fatalf("depth=%d: nest 应为非 git+Go: %+v", depth, ne)
+		}
+	}
+}
+
+// TestStackPriorityMatrix 标志优先级两两组合抽查（全序：uv > go.mod > pom.xml
+// > build.gradle(.kts) > package.json）。
+func TestStackPriorityMatrix(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct{ dir string; files []string; want string }{
+		{"gomod_node", []string{"go.mod", "package.json"}, "Go"},
+		{"maven_node", []string{"pom.xml", "package.json"}, "Maven"},
+		{"gradle_node", []string{"build.gradle.kts", "package.json"}, "Gradle"},
+		{"uv_gomod", []string{"uv.lock", "go.mod"}, "uv"},
+	}
+	for _, c := range cases {
+		d := filepath.Join(root, c.dir)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range c.files {
+			touch(t, filepath.Join(d, f))
+		}
+	}
+	got, err := DiscoverRepos(root, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]string{}
+	for _, it := range got {
+		byName[it.Name] = it.Stack
+	}
+	for _, c := range cases {
+		if byName[c.dir] != c.want {
+			t.Fatalf("%s: 期望 stack=%s 实际=%s", c.dir, c.want, byName[c.dir])
+		}
+	}
+}
