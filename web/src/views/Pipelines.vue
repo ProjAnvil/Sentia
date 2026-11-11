@@ -80,7 +80,7 @@
               ></span>
             </div>
           </td>
-          <td><span class="text-xs">Repo #{{ row.repo_id }}</span></td>
+          <td><span class="text-xs">{{ row.repo_name || `Repo #${row.repo_id}` }}</span></td>
           <td><span class="badge badge-sm" :class="pipelineStatusBadgeClass(row.status)">{{ pipelineStatusName(row.status) }}</span></td>
         </tr>
       </template>

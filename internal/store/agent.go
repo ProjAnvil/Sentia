@@ -70,7 +70,40 @@ func (s *Store) GetPipeline(id int64) (*model.AgentPipeline, error) {
 		}
 		return nil, err
 	}
+	s.fillPipelineRepoNames([]*model.AgentPipeline{&p})
 	return &p, nil
+}
+
+// fillPipelineRepoNames 批量回填 RepoName 计算列（活查 repos.name：repo 改名后
+// 各处显示即时跟随，全站挂靠默认以 repo.name 呈现）。
+func (s *Store) fillPipelineRepoNames(list []*model.AgentPipeline) {
+	ids := map[int64]bool{}
+	for _, p := range list {
+		if p.RepoID > 0 {
+			ids[p.RepoID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	keys := make([]int64, 0, len(ids))
+	for id := range ids {
+		keys = append(keys, id)
+	}
+	names := []struct {
+		ID   int64
+		Name string
+	}{}
+	if err := s.db.Table("repos").Select("id, name").Where("id IN ?", keys).Scan(&names).Error; err != nil {
+		return
+	}
+	byID := map[int64]string{}
+	for _, n := range names {
+		byID[n.ID] = n.Name
+	}
+	for _, p := range list {
+		p.RepoName = byID[p.RepoID]
+	}
 }
 
 // ListPipelines 按 id 倒序取流水线；limit<=0 默认 100，>500 收敛到 500；
@@ -87,7 +120,15 @@ func (s *Store) ListPipelines(limit int, projectID int64) ([]model.AgentPipeline
 			s.db.Model(&model.Feature{}).Select("id").Where("project_id = ?", projectID))
 	}
 	out := []model.AgentPipeline{}
-	return out, q.Find(&out).Error
+	if err := q.Find(&out).Error; err != nil {
+		return out, err
+	}
+	ptrs := make([]*model.AgentPipeline, len(out))
+	for i := range out {
+		ptrs[i] = &out[i]
+	}
+	s.fillPipelineRepoNames(ptrs)
+	return out, nil
 }
 
 // PipelineSummaries 看板汇总：运行中（dispatching/coding/testing/reporting）、

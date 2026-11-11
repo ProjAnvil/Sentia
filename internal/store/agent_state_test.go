@@ -212,3 +212,48 @@ func TestAgentPipelineEventSeqPerPipeline(t *testing.T) {
 		t.Fatal("同一管道重复 seq=1 应违反唯一约束")
 	}
 }
+
+// TestPipelineRepoNameLiveRename RepoName 计算列活查 repos.name：Get/List 回填、
+// repo 改名后列表即时跟随（全站挂靠默认以 repo.name 呈现）。
+func TestPipelineRepoNameLiveRename(t *testing.T) {
+	s := openAgentStore(t)
+	if err := dbMigrateReposForAgent(t, s); err != nil {
+		t.Fatal(err)
+	}
+	f := mustFeature(t, s, "流水线命名", "implementing")
+	repo := &model.Repo{ProjectID: f.ProjectID, Name: "order-svc", URL: "git@example:order.git"}
+	if err := s.CreateRepo(repo, ""); err != nil {
+		t.Fatal(err)
+	}
+	p := &model.AgentPipeline{FeatureID: f.ID, RepoID: repo.ID, Status: "queued", CreatedBy: "t"}
+	if err := s.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RepoName != "order-svc" {
+		t.Fatalf("GetPipeline 应回填 repo_name: %+v", got.RepoName)
+	}
+
+	// rename 后（PUT /repos/:id 全量更新走 UpdateRepo）列表即时跟随
+	repo.Name = "订单服务"
+	if err := s.UpdateRepo(repo, ""); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListPipelines(10, 0)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListPipelines: %v %+v", err, list)
+	}
+	if list[0].RepoName != "订单服务" {
+		t.Fatalf("repo 改名后列表应即时跟随: %q", list[0].RepoName)
+	}
+}
+
+// dbMigrateReposForAgent 补建 repos 表（openAgentStore 的迁移清单默认不含）。
+func dbMigrateReposForAgent(t *testing.T, s *Store) error {
+	t.Helper()
+	return s.DB().AutoMigrate(&model.Repo{})
+}

@@ -73,7 +73,7 @@
                   v-model="it.name"
                   class="input input-bordered input-sm w-36"
                   :class="{ 'input-warning': it.name_conflict }"
-                  :title="it.name_conflict ? '与已注册代码库同名，可修改名称后接入' : undefined"
+                  :title="it.name_conflict ? '与已注册代码库同名，可修改名称后接入' : '接入名称，可直接修改'"
                 />
                 <template v-else>{{ it.name }}</template>
               </td>

@@ -1517,7 +1517,8 @@ const derivedRepos = computed(() => {
 const derivedRepoIds = computed(() => new Set(derivedRepos.value.keys()))
 
 function repoNameOf(id: number): string {
-  return derivedRepos.value.get(id) || allRepos.value.find((r) => r.id === id)?.name || `#${id}`
+  // 优先当前 repo.name（rename 即时生效）；B2 快照名只作 repo 已删除时的兜底
+  return allRepos.value.find((r) => r.id === id)?.name || derivedRepos.value.get(id) || `#${id}`
 }
 
 // 并集：PRD 级声明（feature_repos）在前，条目推导仅剩的补后；按名称排序稳定展示

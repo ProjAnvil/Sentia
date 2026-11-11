@@ -570,6 +570,9 @@ type AgentPipeline struct {
 	CreatedAt                        time.Time `json:"created_at"`
 	StartedAt                        time.Time `json:"started_at"`
 	FinishedAt                       time.Time `json:"finished_at"`
+	// RepoName 是列表/详情展示用的计算列（活 JOIN repos.name，rename 后即时更新），
+	// 不落库。
+	RepoName string `json:"repo_name" gorm:"-"`
 }
 
 func (AgentPipeline) TableName() string { return "agent_pipelines" }
