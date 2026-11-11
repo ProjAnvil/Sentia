@@ -1,5 +1,5 @@
 <template>
-  <!-- total===0 时整个分页条不渲染；仅一页时只渲染统计文案不渲染按钮 -->
+  <!-- With total===0 the whole bar is not rendered; with a single page only the summary text renders, no buttons -->
   <div v-if="total > 0" class="flex flex-wrap items-center justify-between gap-2 mt-3">
     <nav v-if="totalPages > 1" aria-label="分页" class="join">
       <button
@@ -59,7 +59,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.page
 const first = computed(() => (props.page - 1) * props.pageSize + 1)
 const last = computed(() => Math.min(props.total, props.page * props.pageSize))
 
-// 超过 7 页折叠为 1 … 4 [5] 6 … 20
+// Beyond 7 pages, collapse to 1 … 4 [5] 6 … 20
 const pages = computed<(number | '…')[]>(() => {
   const tp = totalPages.value
   if (tp <= 7) return Array.from({ length: tp }, (_, i) => i + 1)

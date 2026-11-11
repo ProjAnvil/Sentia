@@ -1,7 +1,7 @@
 <template>
-  <!-- 原生 <dialog>.showModal()：Esc 关闭 + top-layer + 焦点困住由浏览器提供（B1/P2-1）。
-       @cancel 阻止原生关闭改为 emit close，父组件翻 open 状态后由 watch 调 dialog.close()，
-       保证「单一数据源」：open=false 与 dialog 关闭不会脱钩。 -->
+  <!-- Native <dialog>.showModal(): Esc-to-close + top-layer + focus trapping are provided by the browser (B1/P2-1).
+       @cancel blocks the native close and emits close instead; the parent flips the open state and a watch then calls dialog.close(),
+       guaranteeing a "single source of truth": open=false and the dialog being closed never drift apart. -->
   <dialog
     ref="dlg"
     class="modal"
@@ -23,7 +23,7 @@ const props = withDefaults(
   defineProps<{
     open: boolean
     title: string
-    maxW?: string // 附加到 modal-box 的宽度类，如 'max-w-2xl'
+    maxW?: string // width class applied to modal-box, e.g. 'max-w-2xl'
   }>(),
   { maxW: '' },
 )
@@ -34,8 +34,8 @@ const dlg = ref<HTMLDialogElement>()
 const titleEl = ref<HTMLHeadingElement>()
 let triggerEl: HTMLElement | null = null
 
-// 打开时聚焦首个可交互元素（无则标题）；关闭后焦点还原触发元素
-// （复用 FeedbackHost.vue 已验证的 watch 模式）。
+// On open, focus the first interactive element (fallback: the title); on close, restore focus to the trigger element
+// (reuses the watch pattern already proven in FeedbackHost.vue).
 function firstFocusable(): HTMLElement | null {
   const box = dlg.value?.querySelector('.modal-box')
   if (!box) return null
@@ -54,7 +54,7 @@ watch(
       if (el) el.focus()
       else titleEl.value?.focus()
     } else {
-      // open=false 同步关闭（含父组件直接置 false 的路径）
+      // open=false closes synchronously (including the path where the parent sets it to false directly)
       if (dlg.value?.open) dlg.value.close()
       await nextTick()
       triggerEl?.focus?.()

@@ -1,10 +1,10 @@
-// 实体 → 路由目标统一映射（P1-7 §A6）。吸收 FeatureDetail.jumpItem 与
-// Chat.jump/jumpItem 两份重复实现。目标页消费 focus/keyword query 定位
-// （keyword 预填搜索 + DataTable highlightId 行高亮），group 仅 APIs 消费。
+// Unified entity → route-target mapping (P1-7 §A6). Absorbs FeatureDetail.jumpItem and
+// Chat.jump/jumpItem, the two duplicate implementations. Target pages consume focus/keyword queries to locate
+// (keyword prefills search + DataTable highlightId row highlight); group is consumed only by APIs.
 import type { Router } from 'vue-router'
 
-// extra 供目标页定位附加 query（如 spec 分片直达：extra.sr = 系统需求 id，
-// FeatureDetail 消费 ?tab=spec&sr= 切到对应分组，物料关联规格 §9.4）。
+// extra carries extra locating queries for the target page (e.g. direct spec-shard jump: extra.sr = system-requirement id,
+// FeatureDetail consumes ?tab=spec&sr= to switch to that group, materials-to-specs §9.4).
 export function jumpEntity(router: Router, type: string, id: number | string, name?: string, extra?: Record<string, string>) {
   const kw = name ?? String(id)
   switch (type) {
@@ -35,7 +35,7 @@ export function jumpEntity(router: Router, type: string, id: number | string, na
     case 'release':
       router.push({ path: '/releases', query: { focus: String(id), keyword: kw } })
       break
-    // 物料关联规格 §4.10/§9.6：sprint → /sprints 展开高亮该行；project → 项目设置页定位
+    // materials-to-specs §4.10/§9.6: sprint → /sprints expands and highlights the row; project → locates the project settings page
     case 'sprint':
       router.push({ path: '/sprints', query: { focus: String(id), keyword: kw } })
       break

@@ -1,12 +1,12 @@
 <template>
   <div>
-    <!-- 表格级三态：首载骨架 / 错误重试 / 不存在 -->
+    <!-- Table-level tri-state: first-load skeleton / error retry / not found -->
     <PageSkeleton v-if="loading" variant="table" :count="6" />
     <ErrorState v-else-if="error" :error="error" title="列表加载失败" @retry="$emit('retry')" />
     <NotFoundState v-else-if="notFound" title="找不到该内容" desc="内容可能已被删除，或链接不正确。" />
 
     <template v-else>
-      <!-- 搜索行（searchable 开启时渲染；右侧为工具扩展位） -->
+      <!-- Search row (rendered when searchable is on; right side is a toolbar extension slot) -->
       <div v-if="searchable || $slots.toolbar" class="flex flex-wrap items-center gap-2 mb-3">
         <div v-if="searchable" class="join">
           <input
@@ -23,7 +23,7 @@
       </div>
 
       <div class="card bg-base-100 shadow-sm">
-        <!-- 横向滚动内置于卡内（列多/窄屏时表内滚动），页面不再自包 overflow-x-auto -->
+        <!-- Horizontal scrolling lives inside the card (table scrolls when columns are many / screens are narrow); pages no longer wrap their own overflow-x-auto -->
         <div class="overflow-x-auto">
           <table class="table table-zebra" :class="size === 'sm' ? 'table-sm' : ''">
             <thead>
@@ -81,11 +81,11 @@ const props = withDefaults(
     pageSizes?: number[]
     columns?: number
     size?: '' | 'sm'
-    // v-model:keyword（可选外部受控，如 Audit 的「清除筛选」一键重置搜索）
+    // v-model:keyword (optionally controlled externally, e.g. Audit's "clear filters" resetting search in one click)
     keyword?: string
-    // P1-7 跳转定位：目标行高亮。行元素由页面在 #row 插槽上绑定
-    // `:class="highlighted && 'ring-1 ring-primary bg-primary/10'"` 与
-    // `:data-highlight="highlighted || undefined"`（DataTable 负责滚动与 1.5s 闪烁）。
+    // P1-7 jump targeting: highlight the target row. The page binds on the #row slot
+    // `:class="highlighted && 'ring-1 ring-primary bg-primary/10'"` and
+    // `:data-highlight="highlighted || undefined"` (DataTable handles scrolling and the 1.5s flash).
     highlightId?: number | string
   }>(),
   {
@@ -107,7 +107,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{ 'update:page': [n: number]; 'update:keyword': [v: string]; retry: [] }>()
 
-// ---------- 搜索（useDebouncedSearch local 模式） ----------
+// ---------- Search (useDebouncedSearch local mode) ----------
 const searchCfg = computed(() =>
   props.searchable === true
     ? { placeholder: '搜索', predicate: (row: any, kw: string) => JSON.stringify(row).toLowerCase().includes(kw.toLowerCase()) }
@@ -132,16 +132,16 @@ const kw = search.keyword
 const searching = search.searching
 const searchPlaceholder = computed(() => searchCfg.value?.placeholder || '搜索')
 
-// 数据源刷新（reload 换了数组引用）后，若处于搜索态则用当前关键词重新过滤
+// After the data source refreshes (reload swapped the array reference), re-filter with the current keyword if a search is active
 watch(
   () => props.rows,
   () => search.refresh(),
 )
 
-// keyword 为空 → 直接展示全量 rows；非空 → 展示过滤结果
+// Empty keyword → show all rows directly; non-empty → show filtered results
 const displayRows = computed(() => (kw.value ? search.results.value : props.rows))
 
-// ---------- 分页（受控 page + 内部 pageSize） ----------
+// ---------- Pagination (controlled page + internal pageSize) ----------
 const currentPage = computed({
   get: () => props.page,
   set: (v: number) => emit('update:page', v),
@@ -157,12 +157,12 @@ const pageRows = computed(() =>
   props.paginated ? displayRows.value.slice(firstIndex.value, firstIndex.value + innerSize.value) : displayRows.value,
 )
 
-// pageSize 变化 / 数据缩短导致当前页超界 → 钳制到最后一页
+// pageSize change / data shrink leaving the current page out of range → clamp to the last page
 watch(totalPages, (tp) => {
   if (currentPage.value > tp) currentPage.value = tp
 })
 
-// ---------- 跳转定位（P1-7）：highlightId 变化 → 行高亮 + 滚动 + 1.5s 闪烁 ----------
+// ---------- Jump targeting (P1-7): highlightId change → row highlight + scroll + 1.5s flash ----------
 const tbodyEl = ref<HTMLTableSectionElement>()
 const flashId = ref<number | string | null>(null)
 let flashTimer: ReturnType<typeof setTimeout> | null = null
@@ -178,7 +178,7 @@ function tryHighlight(attempt: number) {
   if (hid === undefined || hid === null) return
   const idx = displayRows.value.findIndex((r) => r.id === hid)
   if (idx < 0) {
-    // 搜索防抖未定 / 数据未到：最多再等 5×200ms
+    // Search debounce pending / data not arrived: wait up to another 5×200ms
     if (attempt < 5) setTimeout(() => tryHighlight(attempt + 1), 200)
     return
   }

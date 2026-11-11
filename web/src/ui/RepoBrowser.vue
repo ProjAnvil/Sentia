@@ -1,7 +1,7 @@
 <template>
-  <!-- 代码浏览 drawer（Task 4A）：daisyUI modal-end 右侧抽屉——左文件树（由
-       repo_files 平铺清单构建、目录可折叠）、右 CodeViewer 高亮代码。
-       open/close 复用 AppModal 的「单一数据源」模式：@cancel 阻止原生关闭改 emit。 -->
+  <!-- Code-browsing drawer (Task 4A): daisyUI modal-end right drawer — left file tree (built from the
+       flat repo_files listing, collapsible directories), right CodeViewer with highlighted code.
+       open/close reuses AppModal's "single source of truth" pattern: @cancel blocks the native close and emits instead. -->
   <dialog
     ref="dlg"
     class="modal modal-end"
@@ -14,7 +14,7 @@
         <button class="btn btn-ghost btn-sm shrink-0" @click="emit('close')">{{ t('repoBrowser.close') }}</button>
       </header>
       <div class="flex flex-1 min-h-0">
-        <!-- 左：文件树 -->
+        <!-- Left: file tree -->
         <aside class="w-60 shrink-0 border-r border-base-200 overflow-y-auto p-2" :aria-label="t('repoBrowser.fileTree')">
           <div v-if="listLoading" class="py-8 text-center"><span class="loading loading-spinner"></span></div>
           <div v-else-if="listErr" class="text-sm text-error p-2">
@@ -55,7 +55,7 @@
                 {{ (file.language || '?').toUpperCase() }} · {{ t('repoBrowser.lines', { n: file.total_lines }) }}
               </span>
             </div>
-            <!-- 截断提示（file API 1MB 截断） -->
+            <!-- Truncation notice (file API truncates at 1MB) -->
             <div v-if="file.truncated" class="alert alert-warning text-xs mx-3 mt-3 py-2 shrink-0" role="status">
               {{ t('repoBrowser.truncated') }}
             </div>
@@ -81,7 +81,7 @@ import CodeViewer from './CodeViewer.vue'
 
 const props = withDefaults(
   defineProps<{
-    /** open/close 由父控（同 AppModal 约定） */
+    /** open/close is parent-controlled (same contract as AppModal) */
     open: boolean
     repoId: number
     repoName?: string
@@ -92,7 +92,7 @@ const props = withDefaults(
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
-// ---------- dialog 开关（单一数据源：props.open ↔ dialog.open，同 AppModal） ----------
+// ---------- Dialog toggle (single source of truth: props.open ↔ dialog.open, same as AppModal) ----------
 const dlg = ref<HTMLDialogElement>()
 watch(
   () => props.open,
@@ -104,7 +104,7 @@ watch(
   { immediate: true },
 )
 
-// ---------- 文件清单 → 树（目录折叠；清单量级 ≤5000，全量构建即可） ----------
+// ---------- File listing → tree (collapsible directories; listing scale ≤5000, building in full is fine) ----------
 interface TreeNode { name: string; path: string; dir: boolean; children: TreeNode[] }
 
 const files = ref<{ path: string; size: number }[]>([])
@@ -136,7 +136,7 @@ const tree = computed<TreeNode[]>(() => {
   return root.children
 })
 
-// 折叠态拍平成带缩进深度的行列表（目录仅在其展开时纳入子节点）
+// Flatten the collapsed state into rows with indent depth (a directory contributes children only while expanded)
 const visibleNodes = computed(() => {
   const rows: { name: string; path: string; dir: boolean; depth: number }[] = []
   const walk = (nodes: TreeNode[], depth: number) => {
@@ -154,12 +154,12 @@ function toggle(path: string) {
   else expanded.value.add(path)
 }
 
-// ---------- 单文件内容（GET /repos/:id/file?path=，Task 3） ----------
+// ---------- Single-file content (GET /repos/:id/file?path=, Task 3) ----------
 const file = ref<{ path: string; content: string; language: string; truncated: boolean; total_lines: number } | null>(null)
 const fileLoading = ref(false)
 const fileErr = ref('')
 
-// ---------- 数据加载：打开即拉文件清单（GET /repos/:id/files） ----------
+// ---------- Data loading: fetch the file listing on open (GET /repos/:id/files) ----------
 watch(
   () => [props.open, props.repoId] as const,
   async ([open, id]) => {
@@ -190,7 +190,7 @@ async function openFile(path: string) {
     const { data } = await api.get(`/repos/${props.repoId}/file`, { params: { path }, _silent: true })
     file.value = data
   } catch (e) {
-    fileErr.value = errMsg(e) // 415 二进制 / 404 不存在等由后端语义化返回
+    fileErr.value = errMsg(e) // 415 binary / 404 not-found etc., returned semantically by the backend
   } finally {
     fileLoading.value = false
   }

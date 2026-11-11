@@ -1,7 +1,7 @@
-// spec 分片分组（物料关联规格 v2 §9.4 b/§9.8）：后端 GET /features/:id/specs
-// 保持平铺列表（行含 system_requirement_id / repo_id / repo_name / title，
-// 0/NULL = 分片前的 feature 级全量 legacy 行），响应分组由前端补齐——本模块统一
-// 分组与分组头文案，供 FeatureDetail Spec tab 与 PipelinesNew 向导复用。
+// Spec shard grouping (materials-to-specs v2 §9.4 b/§9.8): the backend GET /features/:id/specs
+// stays a flat list (rows carry system_requirement_id / repo_id / repo_name / title,
+// 0/NULL = the feature-level full legacy row from before sharding); grouping of the response is filled in by the frontend — this module unifies
+// grouping and group-header copy, reused by the FeatureDetail Spec tab and the PipelinesNew wizard.
 import { SPEC_LEGACY_GROUP_LABEL } from './labels'
 
 export interface SpecVerRow {
@@ -16,7 +16,7 @@ export interface SpecVerRow {
 }
 
 export interface SpecGroup {
-  /** 系统需求 id；0 = legacy 全量组（system_requirement_id 为 0/NULL 的行） */
+  /** System-requirement id; 0 = the legacy full group (rows whose system_requirement_id is 0/NULL) */
   srId: number
   repoId: number
   repoName: string
@@ -24,8 +24,8 @@ export interface SpecGroup {
   versions: SpecVerRow[]
 }
 
-// groupSpecVersions 按行内 system_requirement_id 分组，保持后端返回顺序
-// （ORDER BY system_requirement_id, version DESC：组内最新版在前）。
+// groupSpecVersions groups rows by their system_requirement_id, preserving backend return order
+// (ORDER BY system_requirement_id, version DESC: newest version first within a group).
 export function groupSpecVersions(rows: SpecVerRow[] | null | undefined): SpecGroup[] {
   const groups: SpecGroup[] = []
   const idx = new Map<number, number>()
@@ -46,7 +46,7 @@ export function groupSpecVersions(rows: SpecVerRow[] | null | undefined): SpecGr
   return groups
 }
 
-// specGroupLabel 分组头：repo 名 + 系统需求标题；legacy 组用统一术语。
+// specGroupLabel group header: repo name + system-requirement title; the legacy group uses unified terminology.
 export function specGroupLabel(g: SpecGroup): string {
   return g.srId > 0
     ? `${g.repoName || `repo#${g.repoId}`} · ${g.title || `SR${g.srId}`}`

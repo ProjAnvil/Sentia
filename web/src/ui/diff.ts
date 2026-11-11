@@ -1,5 +1,5 @@
-// 行级 LCS diff（P1-3 §A2）：纯函数、零依赖、unified 视图。
-// 行数总和 >3000 时聚合降级：头部/尾部各 200 行 diff + 中段以省略行折叠。
+// Line-level LCS diff (P1-3 §A2): pure functions, zero dependencies, unified view.
+// When total lines >3000, degrade with aggregation: diff the first/last 200 lines each + collapse the middle into omission rows.
 export interface DiffLine {
   type: 'ctx' | 'add' | 'del'
   text: string
@@ -10,7 +10,7 @@ export interface DiffLine {
 const LIMIT = 3000
 const EDGE = 200
 
-// LCS 回溯（dp 从后往前填，Int32Array 平铺；≤3000 行时 dp 最多 ~2.25M 格）
+// LCS backtrack (dp filled back-to-front, flattened Int32Array; at ≤3000 lines dp is at most ~2.25M cells)
 function lcs(a: string[], b: string[]): DiffLine[] {
   const n = a.length
   const m = b.length
@@ -37,7 +37,7 @@ function lcs(a: string[], b: string[]): DiffLine[] {
   return out
 }
 
-// 降级：头/尾各 200 行照常 LCS，中段聚合为省略行（保留增删体量感知）
+// Degradation: head/tail 200 lines each diff via LCS as usual, the middle aggregates into omission rows (keeping a sense of add/remove volume)
 function collapsed(a: string[], b: string[]): DiffLine[] {
   const ah = a.slice(0, EDGE)
   const at = a.slice(-EDGE)
@@ -58,7 +58,7 @@ export function lineDiff(aText: string, bText: string): DiffLine[] {
   return lcs(a, b)
 }
 
-// 结果是否发生了聚合降级（视图据此展示「内容较长，仅展示变更区与前后 200 行」）
+// Whether the result hit aggregation degradation (the view then shows "content is long; only changed regions plus 200 context lines are shown")
 export function diffCollapsed(aText: string, bText: string): boolean {
   return aText.split('\n').length + bText.split('\n').length > LIMIT
 }

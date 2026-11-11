@@ -1,9 +1,9 @@
 <template>
-  <!-- 目录选择器（Browse，Finder 布局）：左侧 sidebar 收藏快捷根，右侧列表视图
-       展示所选目录内容；进入即默认展开一层，行箭头可继续展开（懒加载子目录）。 -->
+  <!-- Directory picker (Browse, Finder layout): left sidebar holds favorite quick roots, the right side is a list view
+       showing the selected directory's contents; entering expands one level by default, row arrows expand further (lazy-loading subdirectories). -->
   <AppModal :open="open" title="选择目录" max-w="max-w-2xl" @close="$emit('close')">
     <div class="flex gap-2 min-h-[320px]">
-      <!-- sidebar：快捷根收藏（fs/browse 无 path 时返回） -->
+      <!-- sidebar: quick-root favorites (returned by fs/browse when no path is given) -->
       <ul class="menu w-36 shrink-0 bg-base-200 rounded-box p-1 self-start gap-0.5">
         <li v-for="r in roots" :key="r.path">
           <button
@@ -15,7 +15,7 @@
         </li>
       </ul>
 
-      <!-- 右侧：当前目录列表视图 -->
+      <!-- Right side: list view of the current directory -->
       <div class="flex-1 min-w-0 flex flex-col gap-1">
         <div class="flex items-center gap-2 text-xs text-base-content/50">
           <span class="truncate flex-1" :title="root">{{ root }}</span>
@@ -92,8 +92,8 @@ const selected = ref('')
 const rootLoading = ref(false)
 const listErr = ref('')
 
-// 可见行 = 当前根的内容（根自身不渲染；depth 1 起）。进入目录默认展开一层，
-// 子目录按 open 逐级缩进懒加载。
+// Visible rows = the current root's contents (the root itself is not rendered; depth starts at 1). Entering a directory expands one level by default,
+// subdirectories lazy-load level by level, indented per open state.
 const visible = computed(() => {
   const out: Node[] = []
   const walk = (p: string, depth: number) => {
@@ -141,7 +141,7 @@ function toggle(n: Node) {
   if (target) target.open = !target.open
 }
 
-// jump：切根/上级通用——建根节点、默认选中并展开一层
+// jump: generic switch-root/go-up — build the root node, select it by default and expand one level
 function jump(p: string) {
   root.value = p
   selected.value = p

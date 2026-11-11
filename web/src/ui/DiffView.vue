@@ -1,5 +1,5 @@
 <template>
-  <!-- 行级 diff 渲染（P1-3 §A2）：oldNo | newNo | 文本；等宽、可滚动、中文长行换行 -->
+  <!-- Line-level diff rendering (P1-3 §A2): oldNo | newNo | text; monospace, scrollable, long CJK lines wrap -->
   <p v-if="!lines.length" class="text-sm text-base-content/40 py-6 text-center">{{ emptyText }}</p>
   <div
     v-else
@@ -24,7 +24,7 @@ import type { DiffLine } from './diff'
 
 withDefaults(defineProps<{ lines: DiffLine[]; emptyText?: string }>(), { emptyText: '两个版本内容相同' })
 
-// 行着色（§0.4）：新增 bg-success/10 text-success、删除 bg-error/10 text-error、上下文默认
+// Line coloring (§0.4): added bg-success/10 text-success, removed bg-error/10 text-error, context default
 function rowClass(l: DiffLine): string {
   if (l.type === 'add') return 'bg-success/10 text-success'
   if (l.type === 'del') return 'bg-error/10 text-error'

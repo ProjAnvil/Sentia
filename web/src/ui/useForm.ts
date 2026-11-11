@@ -1,10 +1,10 @@
-// 表单校验 composable（P1-4 §A3）：声明式规则替代逐页手写。
-// - 不因「未填」禁用提交按钮：允许点击后校验并聚焦第一个错误字段（submit-on-demand）；
-// - 实时性：已出错的字段在 input 时重校验（错消即清）；未触碰字段不显示错误；
-// - 聚焦第一个错误字段：错误字段按视觉契约带 input-error/select-error/textarea-error
-//   类（AppModal 处于 dialog[open] 内），据此定位 DOM，页面无需逐字段注册 ref；
-// - run(fn)：有错不调 fn；无错 submitting=true → await fn → finally 复位
-//   （fn 自行 try/catch toast，服务器字段错误可写回 errors）。
+// Form-validation composable (P1-4 §A3): declarative rules replace per-page hand-rolled code.
+// - submit buttons are never disabled for "not filled in": validate on click and focus the first invalid field (submit-on-demand);
+// - liveness: fields with a shown error re-validate on input (the error clears as soon as it is gone); untouched fields show no errors;
+// - focus the first invalid field: invalid fields carry input-error/select-error/textarea-error
+//   classes per the visual contract (AppModal lives inside dialog[open]); the DOM is located from that, so pages need no per-field refs;
+// - run(fn): errors mean fn is not called; otherwise submitting=true → await fn → finally reset
+//   (fn does its own try/catch toast; server-side field errors can be written back into errors).
 import { nextTick, reactive, ref, watch } from 'vue'
 
 export interface FormRule {
@@ -88,7 +88,7 @@ export function useForm<T extends Record<string, any>>(
     Object.keys(errors).forEach((k) => delete errors[k])
   }
 
-  // 已出错字段随输入重校验（错消即清）；未触碰字段不显示错误
+  // Fields with a shown error re-validate on input (the error clears once gone); untouched fields show no errors
   for (const key of Object.keys(rules)) {
     watch(
       () => (form as any)[key],

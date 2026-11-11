@@ -1,6 +1,6 @@
-// 展示格式化小工具（B5 日期 / C3 等待时长），labels.ts 同级。
+// Display formatting utilities (B5 dates / C3 wait durations), sibling of labels.ts.
 
-// 日期统一 YYYY-MM-DD（空值 → —）
+// Dates unified as YYYY-MM-DD (empty → —)
 export function fmtDate(v: any): string {
   if (!v) return '—'
   const s = String(v)
@@ -12,7 +12,7 @@ export function fmtDate(v: any): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-// gate 等待时长（C3 阶梯）：<60s 刚刚/n 秒；<60m n 分钟；<24h n 小时；≥24h n 天
+// Gate wait duration (C3 ladder): <60s just now / n seconds; <60m n minutes; <24h n hours; ≥24h n days
 export function fmtWaitSeconds(sec: number): string {
   const s = Math.max(0, Math.floor(sec))
   if (s < 60) return s < 10 ? '刚刚' : `${s} 秒`
@@ -21,7 +21,7 @@ export function fmtWaitSeconds(sec: number): string {
   return `${Math.floor(s / 86400)} 天`
 }
 
-// 等待是否超时（≥24h，文本转红的双通道警示）
+// Whether the wait has timed out (≥24h, dual-channel warning via red text)
 export function waitOverdue(sec: number): boolean {
   return sec >= 86400
 }

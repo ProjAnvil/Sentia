@@ -1,8 +1,8 @@
-// 分组挂靠对称差回写（P1-2 §A1）：吸收 APIs.vue 内两份实现
-// （saveGroupAttach 对称差 / attachNewGroup 纯追加），语义不变：
-//   全量映射 M = GET /repo-groups；受影响 repo = { r : G ∈ M[r] } Δ S
-//   对每个受影响 r 全量回写 ids = G ∈ M[r] ? M[r]\{G} : M[r]∪{G}，绝不丢其他分组。
-// 逐 repo PUT，失败即停不回滚（modal 留开可基于最新映射重试续传）。
+// Group-attach symmetric-difference write-back (P1-2 §A1): absorbs two implementations from APIs.vue
+// (saveGroupAttach symmetric difference / attachNewGroup pure append), semantics unchanged:
+//   full mapping M = GET /repo-groups; affected repos = { r : G ∈ M[r] } Δ S
+//   for each affected r, write back the full ids = G ∈ M[r] ? M[r]\{G} : M[r]∪{G}; never drops other groups.
+// One PUT per repo; stop on failure without rollback (the modal stays open so a retry can resume from the latest mapping).
 import { api } from '../api/http'
 
 interface RepoGroupLink {
@@ -19,8 +19,8 @@ async function fetchByRepo(): Promise<Map<number, number[]>> {
   return byRepo
 }
 
-// 保存分组 G 的挂靠勾选（选集 S）。onProgress(done, total) 在每个 PUT 后回调
-// （done 从 0 起，total = 受影响 repo 数）。中途失败返回 { ok:false, done }。
+// Save group G's attach checkboxes (selection S). onProgress(done, total) fires after each PUT
+// (done starts at 0, total = number of affected repos). Mid-way failure returns { ok:false, done }.
 export async function saveGroupAttach(
   gid: number,
   selectedIds: number[],
@@ -29,10 +29,10 @@ export async function saveGroupAttach(
   const byRepo = await fetchByRepo()
   const affected: number[] = []
   for (const [rid, gids] of byRepo) {
-    if (gids.includes(gid) && !selectedIds.includes(rid)) affected.push(rid) // 原挂但不选 → 解绑
+    if (gids.includes(gid) && !selectedIds.includes(rid)) affected.push(rid) // was attached but unchecked → detach
   }
   for (const rid of selectedIds) {
-    if (!(byRepo.get(rid) || []).includes(gid)) affected.push(rid) // 新选但原不挂 → 挂上
+    if (!(byRepo.get(rid) || []).includes(gid)) affected.push(rid) // newly checked but not attached → attach
   }
   const total = affected.length
   let done = 0
@@ -51,8 +51,8 @@ export async function saveGroupAttach(
   return { ok: true, done }
 }
 
-// 新建分组后的挂靠：对每个勾选 repo「GET 当前分组 → 追加新组 → PUT 全量回写」
-// （新组原无挂靠，退化为纯追加）。返回成功写入的 repo 数；中途失败返回 null。
+// Attaching after creating a new group: for each checked repo "GET current groups → append the new group → PUT full write-back"
+// (the new group had no attachments, so it degrades to a pure append). Returns the count of repos written; mid-way failure returns null.
 export async function attachNewGroup(gid: number, repoIds: number[]): Promise<number | null> {
   let n = 0
   for (const rid of repoIds) {

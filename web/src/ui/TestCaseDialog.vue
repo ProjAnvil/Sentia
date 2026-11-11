@@ -1,11 +1,11 @@
 <template>
-  <!-- 用例新建/编辑弹窗（C2）：TestCases 列表与 FeatureDetail cases tab 共用。
-       feature 必选下拉 + requirement 可选下拉；消灭 feature_id:1 硬编码。 -->
+  <!-- Test-case create/edit dialog (C2): shared by the TestCases list and the FeatureDetail cases tab.
+       Required feature dropdown + optional requirement dropdown; eliminates the feature_id:1 hardcode. -->
   <AppModal :open="open" :title="caseId ? '编辑用例' : '新建用例'" max-w="max-w-2xl" @close="$emit('close')">
     <div class="space-y-3">
       <p class="text-xs text-base-content/40 -mt-1">* 为必填</p>
 
-      <!-- Feature：编辑态锁定为只读文本 -->
+      <!-- Feature: locked to read-only text in edit mode -->
       <fieldset v-if="editing" class="fieldset">
         <legend class="fieldset-legend">所属功能</legend>
         <p class="text-sm py-1">#{{ caseRow?.feature_id }} {{ featureTitle }}</p>
@@ -56,7 +56,7 @@
       <fieldset class="fieldset"><legend class="fieldset-legend">步骤</legend><textarea v-model="form.steps" class="textarea textarea-bordered w-full" rows="3"></textarea></fieldset>
       <fieldset class="fieldset"><legend class="fieldset-legend">预期结果</legend><textarea v-model="form.expected" class="textarea textarea-bordered w-full" rows="2"></textarea></fieldset>
 
-      <!-- 执行环境：B6 生成时标注，仅编辑态展示 -->
+      <!-- Execution environment: annotated at B6 generation, shown only in edit mode -->
       <fieldset v-if="editing && caseRow?.env_runtime" class="fieldset">
         <legend class="fieldset-legend">执行环境（B6 生成时标注）</legend>
         <p class="text-xs text-base-content/60 py-1 whitespace-pre-wrap">{{ caseRow.env_runtime }}</p>
@@ -83,8 +83,8 @@ import { useForm } from './useForm'
 const props = withDefaults(
   defineProps<{
     open: boolean
-    caseId?: number | null // 有值 = 编辑态（按 id 从列表端点回填）
-    presetFeatureId?: number // 预选 feature（FeatureDetail cases tab）
+    caseId?: number | null // present = edit mode (backfilled by id from the list endpoint)
+    presetFeatureId?: number // preselected feature (FeatureDetail cases tab)
   }>(),
   { caseId: null, presetFeatureId: undefined },
 )
@@ -109,7 +109,7 @@ const { form, errors, submitting, run, reset } = useForm(
   { feature_id: null as number | null, requirement_id: 0, title: '', preconditions: '', steps: '', expected: '' },
 )
 
-// 变更 feature 时清空 requirement 选择（条目列表随 feature 变化）
+// Clear the requirement selection when feature changes (the entry list varies by feature)
 watch(
   () => form.feature_id,
   (fid) => {
@@ -143,7 +143,7 @@ watch(
         features.value = data || []
       }
       if (props.caseId) {
-        // 无单条 GET 端点：列表端点返回全字段，按 id 取行回填
+        // No single-item GET endpoint: the list endpoint returns all fields, backfill from the row matched by id
         loadingRow.value = true
         const { data } = await api.get('/test-cases', { _silent: true, _skipProject: true })
         caseRow.value = (data || []).find((c: any) => c.id === props.caseId) || null
@@ -172,7 +172,7 @@ async function save() {
     const rid = form.requirement_id || 0
     try {
       if (props.caseId) {
-        // PUT 全字段语义（后端 Updates map 含 feature_id/requirement_id/result/env_runtime）
+        // PUT with full-field semantics (backend Updates map covers feature_id/requirement_id/result/env_runtime)
         await api.put(`/test-cases/${props.caseId}`, {
           ...caseRow.value,
           feature_id: fid,
@@ -196,7 +196,7 @@ async function save() {
       }
       emit('saved')
     } catch {
-      // 失败 toast 由 http.ts 拦截器统一弹出，modal 保持打开可重试
+      // Failure toasts come from the http.ts interceptor; the modal stays open for retry
     }
   })
 }

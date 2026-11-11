@@ -1,6 +1,6 @@
 <template>
   <div role="status" aria-live="polite" aria-label="正在加载，请稍候">
-    <!-- cards：镜像 Dashboard 统计卡（stat）栅格 -->
+    <!-- cards: mirrors the Dashboard stat-card grid -->
     <div v-if="variant === 'cards'" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
       <div v-for="i in count" :key="i" class="stat place-items-center bg-base-100 shadow-sm">
         <div class="skeleton h-3 w-16"></div>
@@ -8,7 +8,7 @@
       </div>
     </div>
 
-    <!-- detail：标题行 + 正文块 -->
+    <!-- detail: title row + body blocks -->
     <div v-else-if="variant === 'detail'" class="space-y-4">
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-5 gap-3">
@@ -23,7 +23,7 @@
       </div>
     </div>
 
-    <!-- table：表格结构占位（每行 5 列） -->
+    <!-- table: table-structure placeholder (5 columns per row) -->
     <div v-else class="card bg-base-100 shadow-sm">
       <table class="table table-zebra">
         <thead>

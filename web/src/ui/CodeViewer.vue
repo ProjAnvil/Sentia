@@ -1,15 +1,15 @@
 <template>
-  <!-- Shiki 高亮封装（Task 4A 代码浏览）：github-light / github-dark 双主题 +
-       defaultColor:false 输出 --shiki-light/--shiki-dark CSS 变量，明暗切换由
-       style.css 的 prefers-color-scheme / data-theme 规则驱动（跟 daisyUI 主题，零重渲染）。
-       精简 bundle：shiki/core + JS 引擎（无 oniguruma wasm），语言白名单逐个
-       动态 import（Vite 拆独立 chunk，dist 不再内嵌全量 200+ 语言）；
-       白名单外扩展名回落纯文本 <pre>，不加载任何 chunk。 -->
+  <!-- Shiki highlighting wrapper (Task 4A code browsing): github-light / github-dark dual themes +
+       defaultColor:false emits --shiki-light/--shiki-dark CSS variables; light/dark switching is driven by the
+       prefers-color-scheme / data-theme rules in style.css (follows the daisyUI theme, zero re-render).
+       Lean bundle: shiki/core + JS engine (no oniguruma wasm); each allowlisted language gets its own
+       dynamic import (Vite splits separate chunks, dist no longer embeds the full 200+ language set);
+       extensions outside the allowlist fall back to a plain <pre>, loading no chunk at all. -->
   <div class="shiki-wrap flex flex-col min-w-0 w-full">
     <div v-if="loading" class="py-10 text-center">
       <span class="loading loading-spinner loading-sm"></span>
     </div>
-    <!-- v-html：shiki 输出（内容经 codeToHtml 实体转义，无注入面） -->
+    <!-- v-html: shiki output (content is entity-escaped by codeToHtml, no injection surface) -->
     <div v-else-if="html" class="overflow-auto" v-html="html"></div>
     <pre
       v-else
@@ -25,18 +25,18 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 
 const props = withDefaults(
   defineProps<{
-    /** 仓库内相对路径——扩展名决定高亮语言 */
+    /** Relative path inside the repo — the extension decides the highlighting language */
     path: string
-    /** 文件内容（file API 已按 1MB 截断） */
+    /** File content (already truncated at 1MB by the file API) */
     content: string
-    /** 服务端 DetectLanguage 白名单 id（扩展名失配时的兜底，可空） */
+    /** Server-side DetectLanguage allowlist id (fallback when the extension mismatches, optional) */
     language?: string
   }>(),
   { language: '' },
 )
 
-// 扩展名/服务端语言 id → Shiki 语言 id + 按需 loader（覆盖服务端 langByExt
-// 白名单全集；白名单之外回落纯文本）。~19 种，与后端 DetectLanguage 对齐。
+// Extension / server language id → Shiki language id + on-demand loader (covers the full server langByExt
+// allowlist; anything outside it falls back to plain text). ~19 entries, aligned with backend DetectLanguage.
 const LANGS: Record<string, () => Promise<any>> = {
   go: () => import('@shikijs/langs/go'),
   ts: () => import('@shikijs/langs/typescript'),
@@ -64,7 +64,7 @@ function resolveLang(): string {
   return LANGS[ext] ? ext : LANGS[props.language] ? props.language : ''
 }
 
-// 单例 highlighter：双主题一次性装载；语言 loadLanguage 按需懒加载
+// Singleton highlighter: dual themes loaded once; languages lazily loaded via loadLanguage on demand
 let highlighter: Promise<HighlighterCore> | null = null
 function getHighlighter(): Promise<HighlighterCore> {
   if (!highlighter) {
@@ -79,7 +79,7 @@ function getHighlighter(): Promise<HighlighterCore> {
 
 const html = ref('')
 const loading = ref(false)
-let seq = 0 // 竞态序号：快速连续切换文件时只保留最后一次渲染结果
+let seq = 0 // race counter: with rapid consecutive file switches only the last render result is kept
 
 async function render() {
   const lang = resolveLang()
@@ -100,7 +100,7 @@ async function render() {
     })
     if (id === seq) html.value = out
   } catch {
-    if (id === seq) html.value = '' // 未知语言等异常：回落纯文本
+    if (id === seq) html.value = '' // unknown language and similar errors: fall back to plain text
   } finally {
     if (id === seq) loading.value = false
   }

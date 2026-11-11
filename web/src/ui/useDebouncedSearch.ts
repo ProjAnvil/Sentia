@@ -1,9 +1,9 @@
-// 搜索防抖 + 竞态守卫（P0-5），逻辑抽自 APIs.vue 的服务端搜索实现。
-// 契约见 docs/specs/2026-11-11-uiux-p0-design.md §2.5：
-// - keyword 清空 → 立即复位（local 模式回到全量、server 模式清结果），不发请求；
-// - 过期响应丢弃（内置递增 seq）；
-// - server 模式请求带 _silent: true（错误由列表自己的 ErrorState 或空结果提示承接）；
-// - server fetcher 可返回数组或 { items, total }（total 用于 truncated 提示）。
+// Search debounce + race guard (P0-5), logic extracted from APIs.vue's server-side search.
+// Contract in docs/specs/2026-11-11-uiux-p0-design.md §2.5:
+// - clearing keyword → immediate reset (local mode back to the full list, server mode clears results), no request fired;
+// - stale responses discarded (built-in incrementing seq);
+// - server-mode requests carry _silent: true (errors are handled by the list's own ErrorState or empty-result notice);
+// - the server fetcher may return an array or { items, total } (total drives the truncated notice).
 import { onUnmounted, ref, watch, type Ref } from 'vue'
 
 export interface UseDebouncedSearchOpts {
@@ -11,7 +11,7 @@ export interface UseDebouncedSearchOpts {
   mode: 'local' | 'server'
   local?: { source: () => any[]; predicate: (row: any, kw: string) => boolean }
   server?: { fetcher: (kw: string) => Promise<any[] | { items: any[]; total?: number }> }
-  // 外部受控 keyword（如 DataTable 的 v-model:keyword / Audit 的「清除筛选」），不传则内部创建
+  // Externally controlled keyword (e.g. DataTable's v-model:keyword / Audit's "clear filters"); created internally when omitted
   keyword?: Ref<string>
 }
 
@@ -60,7 +60,7 @@ export function useDebouncedSearch(opts: UseDebouncedSearchOpts): {
           total.value = res.total ?? (res.items || []).length
         }
       } catch {
-        // 请求 _silent：错误不发 toast，过期/失败一律复位为空结果
+        // Requests are _silent: no toast on error; stale/failed responses always reset to empty results
         if (!disposed && my === seq) reset()
       } finally {
         if (!disposed && my === seq) searching.value = false

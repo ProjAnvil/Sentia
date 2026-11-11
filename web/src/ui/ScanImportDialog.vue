@@ -1,8 +1,8 @@
 <template>
-  <!-- 扫描接入（RepoScan P0）：阶段A 输入目录路径 → 阶段B 预览勾选 → 逐条复用
-       POST /repos 接入（注册后自动感知由后端异步执行）。两阶段轻交互，不做步骤条。 -->
+  <!-- Scan import (RepoScan P0): phase A enter a directory path → phase B preview with checkboxes → each entry reuses
+       POST /repos to register (post-registration auto perception runs asynchronously on the backend). Two light phases, no step indicator. -->
   <AppModal :open="open" title="扫描接入代码库" max-w="max-w-3xl" @close="$emit('close')">
-    <!-- 阶段 A：输入路径 + 归属项目 -->
+    <!-- Phase A: path input + owning project -->
     <div v-if="stage === 'input'" class="space-y-3">
       <p class="text-xs text-base-content/40 -mt-2">
         给定本地目录，探查目录本身或其一级子目录中的 git 仓库，勾选后批量接入。路径以 Sentia 服务端视角为准，支持 ~。
@@ -36,7 +36,7 @@
       </fieldset>
     </div>
 
-    <!-- 阶段 B：结果预览 -->
+    <!-- Phase B: results preview -->
     <div v-else>
       <p class="text-xs text-base-content/50 mb-2">
         {{ root }} · 发现 {{ items.length }} 个仓库，已选 {{ selectedCount }} 个可接入
@@ -109,7 +109,7 @@
       </div>
     </div>
 
-    <!-- 目录浏览（Browse）：服务端视角选目录 -->
+    <!-- Directory browsing (Browse): pick a directory from the server's perspective -->
     <FolderPicker :open="browseDlg" :initial="path" @close="browseDlg = false" @pick="path = $event" />
 
     <div class="modal-action">
@@ -147,7 +147,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: []; imported: [count: number] }>()
 
-// 记住上次扫描路径（高频重复扫描场景）
+// Remember the last scan path (frequent repeat-scan scenario)
 const PATH_KEY = 'sentia.scanPath'
 const stage = ref<'input' | 'preview'>('input')
 const path = ref('')
@@ -195,7 +195,7 @@ function toggleAll() {
   idx.forEach(({ i }) => (picked.value[i] = !all))
 }
 
-// 逐条复用 POST /repos：注册后自动感知由后端异步执行；部分失败留在预览页标错，不回滚
+// Each entry reuses POST /repos: post-registration auto perception runs asynchronously on the backend; partial failures stay on the preview page marked as errors, no rollback
 async function importSelected() {
   if (importing.value || selectedCount.value === 0) return
   importing.value = true

@@ -1,14 +1,14 @@
-// 轻量反馈组件状态：toast / confirm / prompt（替代 Element Plus 的 Message/Box）。
-// confirm/prompt 采用队列化（P0-3）：旧实现是模块级单例，第二个调用会覆盖
-// resolve，导致第一个 Promise 永不 settle、调用方 await 永久挂起。
-// 排队（而非 reject 旧的）：后开的确认代表用户显式意图，不该被静默取消；
-// 逐个显示，保证所有挂起 Promise 都正确 settle。
+// Lightweight feedback component state: toast / confirm / prompt (replacing Element Plus Message/Box).
+// confirm/prompt are queued (P0-3): the old implementation was a module-level singleton, so a second call would overwrite
+// the resolve, leaving the first Promise forever unsettled and the caller's await permanently hung.
+// Queue them (rather than rejecting the old one): a later confirm represents explicit user intent and must not be silently cancelled;
+// show them one by one so every pending Promise settles correctly.
 //
-// toast 增强（P2-3）：按类型分寿命 + 动作插槽 + 3s 内同文本同类型合并计数
-// （×2）+ 同屏上限 5 条（超出丢弃最旧的非 error）。
-// 第三参双形态：裸字符串 = 错误码（错误码规格 §5.3 toast(msg,type,code)，
-// FeedbackHost 渲染 data-code）；对象 = P2-3 的 duration/action 扩展（可带
-// code）。旧调用两种形态均兼容。
+// Toast enhancements (P2-3): per-type lifetimes + action slot + merging of same text/type within 3s with a
+// counter (×2) + on-screen cap of 5 (beyond that drop the oldest non-error).
+// The third argument has two shapes: a bare string = error code (error-code spec §5.3 toast(msg,type,code),
+// FeedbackHost renders data-code); an object = the P2-3 duration/action extension (may carry a
+// code). Legacy calls work with either shape.
 import { reactive } from 'vue'
 
 export interface ToastAction {
@@ -38,7 +38,7 @@ const TOAST_DURATION: Record<Toast['type'], number> = {
 }
 const TOAST_MAX = 5
 const DEDUP_WINDOW = 3000
-const LEAVE_MS = 150 // 退出过渡时长（style.css .toast-item）
+const LEAVE_MS = 150 // leave-transition duration (style.css .toast-item)
 
 const timers = new Map<number, ReturnType<typeof setTimeout>>()
 
@@ -48,7 +48,7 @@ function clearTimer(id: number) {
   timers.delete(id)
 }
 
-// 淡出 → 移除（150ms 过渡，prefers-reduced-motion 下由 CSS 归零）
+// Fade out → remove (150ms transition; zeroed by CSS under prefers-reduced-motion)
 function dismiss(id: number, immediate = false) {
   const t = toasts.find((x) => x.id === id)
   if (!t) return
@@ -79,11 +79,11 @@ export function toast(
   const o = typeof opts === 'object' ? opts : undefined
   const code = typeof opts === 'string' ? opts : o?.code
   const now = Date.now()
-  // 去重：3s 内同文本同类型合并，计数 ×2 并重置寿命。
-  // code 语义（错误码规格 §6.2 断码前提）：双方都带码且不同码 → 视为不同
-  // 错误各自成条（防先到条目吞掉后到的 data-code）；任一方无码 → 仍合并，
-  // 并把码补给裸条目。后者必要：拦截器（带码 toast）与视图 catch（裸
-  // errMsg toast）对同一错误会各发一次，无码也分条会把一条错误显示成两条。
+  // Dedup: same text/type within 3s merges, counter ×2 and lifetime reset.
+  // code semantics (error-code spec §6.2 code-mismatch premise): both sides carrying codes that differ → treated as
+  // distinct errors, each with its own item (prevents an earlier item from swallowing a later data-code); if either side has no code → still merge,
+  // and backfill the code onto the bare item. The latter matters: the interceptor (coded toast) and the view's catch (bare
+  // errMsg toast) each fire once for the same error; splitting uncoded items too would show one error as two.
   const existing = toasts.find(
     (t) => t.msg === msg && t.type === type && !t.leaving && now - t.bornAt < DEDUP_WINDOW
       && (t.code === code || !t.code || !code),
@@ -95,7 +95,7 @@ export function toast(
     armRemoval(existing, o?.duration ?? TOAST_DURATION[type])
     return
   }
-  // 上限：同屏 5 条，超出丢弃最旧的非 error；全是 error 时丢弃新 toast
+  // Cap: 5 on screen; beyond that drop the oldest non-error; if all are errors, drop the new toast
   if (toasts.filter((t) => !t.leaving).length >= TOAST_MAX) {
     const idx = toasts.findIndex((t) => !t.leaving && t.type !== 'error')
     if (idx < 0) return
@@ -112,15 +112,15 @@ export interface ConfirmItem {
   text: string
   confirmText: string
   cancelText: string
-  tone: 'primary' | 'danger' // danger → 确认按钮 btn-error
+  tone: 'primary' | 'danger' // danger → confirm button btn-error
   resolve: (v: boolean) => void
 }
 
 export const confirmQueue = reactive<ConfirmItem[]>([])
 let confirmSeq = 0
 
-// 对外 API 向后兼容：旧调用 confirmDialog(text, title?) 不变；
-// 新增 opts 支持 danger 文案与按钮定制。
+// Public API stays backward compatible: legacy confirmDialog(text, title?) is unchanged;
+// the new opts adds danger copy and button customization.
 export function confirmDialog(
   text: string,
   title = '确认',
@@ -139,7 +139,7 @@ export function confirmDialog(
   })
 }
 
-// settle 队首：resolve 后若有排队项，FeedbackHost 渲染的队首自动切换为下一项
+// Settle the queue head: after resolve, if items remain queued, the head rendered by FeedbackHost automatically advances to the next
 export function settleConfirm(v: boolean) {
   const item = confirmQueue.shift()
   if (item) item.resolve(v)
