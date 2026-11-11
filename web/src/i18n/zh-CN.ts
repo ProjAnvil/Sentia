@@ -25,7 +25,7 @@ export default {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',
     allProjects: '全部项目', manageProjects: '管理项目 →', projectScope: '全局项目范围',
     settingsSections: '设置分区', noSections: '当前角色无可访问的设置分区，如需配置请联系系统管理员。',
-    language: '语言',
+    language: '语言', openNav: '打开导航',
   },
   // 代码浏览 drawer（Task 4A：Shiki 高亮 / 文件树 / 截断提示）
   repoBrowser: {

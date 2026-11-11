@@ -47,4 +47,23 @@ test.describe('侧栏导航', () => {
     await expect(page).toHaveURL(/\/login$/)
     await expect(page.getByPlaceholder('邮箱')).toBeVisible()
   })
+
+  test('移动端（375×812）抽屉导航开合与路由自动收起', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await login(page, PM)
+    // 离开首页：使点击首个菜单链接（仪表盘）成为一次真实路由跳转
+    await page.goto('/features')
+    await expect(page).toHaveURL(/\/features/)
+
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    // <lg 抽屉收起：主导航不可见
+    await expect(nav).toBeHidden()
+    // 点顶栏 ☰ 打开抽屉 → 主导航可见
+    await page.locator('header label[for="nav-drawer"]').click()
+    await expect(nav).toBeVisible()
+    // 点首个菜单链接（仪表盘）→ 抽屉自动收起（导航回不可见）且路由已切换
+    await nav.locator('a').first().click()
+    await expect(nav).toBeHidden()
+    await expect(page).toHaveURL(/\/$/)
+  })
 })

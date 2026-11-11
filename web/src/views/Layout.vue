@@ -1,27 +1,15 @@
 <template>
-  <div class="min-h-screen flex">
-    <!-- 跳到主内容（P2-1 skip link） -->
-    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">跳到主内容</a>
+  <div class="drawer lg:drawer-open">
+    <input id="nav-drawer" type="checkbox" class="drawer-toggle" v-model="drawerOpen" />
+    <div class="drawer-content flex flex-col min-h-screen">
+      <!-- 跳到主内容（P2-1 skip link） -->
+      <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">跳到主内容</a>
 
-    <!-- 侧边导航：项来自 GET /menus（RBAC v2 唯一事实源），静态数组兜底 -->
-    <aside class="w-56 shrink-0 bg-base-100 border-r border-base-300 flex flex-col">
-      <div class="h-14 flex items-center px-5 text-xl font-bold text-primary">Sentia</div>
-      <nav class="menu px-2 gap-1 overflow-y-auto" aria-label="主导航">
-        <li v-for="item in navItems" :key="item.path">
-          <router-link
-            :to="item.path"
-            :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
-            :aria-disabled="item.denied || undefined"
-            :title="item.denied || undefined"
-          >{{ item.name }}</router-link>
-        </li>
-      </nav>
-    </aside>
-
-    <div class="flex-1 flex flex-col min-w-0">
       <!-- 顶栏：左标题，右侧 = 项目切换器（需求①）→ LLM badge → 组切换 → 用户 -->
       <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
-        <div class="flex items-center gap-3 min-w-0">
+        <!-- shrink-0：<lg 右簇控件极多，左簇不加保护会被压到 0 宽，☰ 开关被盖住不可点 -->
+        <div class="flex items-center gap-3 min-w-0 shrink-0">
+          <label for="nav-drawer" class="btn btn-ghost btn-sm lg:hidden" :aria-label="t('common.openNav')">☰</label>
           <span class="font-semibold truncate">{{ title }}</span>
         </div>
         <div class="flex items-center gap-3">
@@ -82,11 +70,29 @@
         <router-view :key="project.projectId" />
       </main>
     </div>
+
+    <!-- 侧边导航：<lg 抽屉（路由变化自动收起），≥lg 常驻；项来自 GET /menus（RBAC v2 唯一事实源），静态数组兜底 -->
+    <div class="drawer-side z-40">
+      <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
+      <aside class="w-56 shrink-0 bg-base-100 border-r border-base-300 flex flex-col">
+        <div class="h-14 flex items-center px-5 text-xl font-bold text-primary">Sentia</div>
+        <nav class="menu px-2 gap-1 overflow-y-auto" aria-label="主导航">
+          <li v-for="item in navItems" :key="item.path">
+            <router-link
+              :to="item.path"
+              :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
+              :aria-disabled="item.denied || undefined"
+              :title="item.denied || undefined"
+            >{{ item.name }}</router-link>
+          </li>
+        </nav>
+      </aside>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { setLocale } from '../i18n'
@@ -99,6 +105,16 @@ const auth = useAuth()
 const project = useProject()
 const route = useRoute()
 const router = useRouter()
+
+// <lg 抽屉导航（daisyUI drawer）：开合由 #nav-drawer checkbox 驱动；路由变化即收起
+// （移动端选完菜单自动关闭；≥lg lg:drawer-open 侧栏常驻，checkbox 不参与）
+const drawerOpen = ref(false)
+watch(
+  () => route.fullPath,
+  () => {
+    drawerOpen.value = false
+  },
+)
 
 // 菜单 key ↔ 路由（RBAC v2：/menus 只发 key/label/group，路径映射在前端维护）
 const MENU_PATHS: Record<string, string> = {
