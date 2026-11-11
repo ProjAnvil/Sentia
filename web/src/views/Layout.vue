@@ -50,7 +50,8 @@
             :title="auth.llmAvailable ? 'LLM 已接入' : 'LLM 未配置（规则降级）'"
             @click="router.push('/settings/integrations')"
           >
-            <span class="w-2 h-2 rounded-full" :class="auth.llmAvailable ? 'bg-success' : 'bg-warning'"></span>
+            <!-- status 组件就地三元：单布尔、仅此一处，不抽进 labels.ts -->
+            <span class="status" :class="auth.llmAvailable ? 'status-success' : 'status-warning'"></span>
             LLM
           </button>
           <select

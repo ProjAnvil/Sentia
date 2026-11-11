@@ -61,12 +61,12 @@
           </td>
           <td><span class="badge badge-ghost badge-sm">Feature #{{ row.feature_id }}</span></td>
           <td>
-            <!-- 阶段进度：4 圆点（完成=success，当前=primary 呼吸，未到=base-300） -->
+            <!-- 阶段进度：4 圆点 status 组件（完成=success，当前=primary 呼吸，未到=默认 base 色） -->
             <div class="flex items-center gap-1.5">
               <span
                 v-for="(s, i) in STAGES"
                 :key="s"
-                class="w-2 h-2 rounded-full"
+                class="status"
                 :class="dotClass(row, i)"
                 :title="STAGE_NAMES[s]"
               ></span>
@@ -132,19 +132,20 @@ const matchPipe = (row: any, kw: string) =>
 // 阶段圆点着色：先判终态（stage 保留不清空，口径同 PipelineDetail.stageClass）——
 // success 全绿；failed/rejected 按最后 stage：完成段绿 + 失败段 error；
 // cancelled 只点亮已过段灰置其余；非终态按当前 stage：完成段绿、当前段呼吸。
+// daisyUI status 组件修饰类：空串 = 默认 base 色（未到/灰置段）
 function dotClass(p: Pipeline, i: number): string {
   const cur = STAGES.indexOf(p.stage as (typeof STAGES)[number])
-  if (p.status === 'success') return 'bg-success'
+  if (p.status === 'success') return 'status-success'
   if (p.status === 'failed' || p.status === 'rejected') {
-    if (cur < 0) return 'bg-base-300'
-    if (i < cur) return 'bg-success'
-    return i === cur ? 'bg-error' : 'bg-base-300'
+    if (cur < 0) return ''
+    if (i < cur) return 'status-success'
+    return i === cur ? 'status-error' : ''
   }
-  if (p.status === 'cancelled') return cur >= 0 && i < cur ? 'bg-success' : 'bg-base-300'
+  if (p.status === 'cancelled') return cur >= 0 && i < cur ? 'status-success' : ''
   if (p.stage && cur >= 0) {
-    if (i < cur) return 'bg-success'
-    if (i === cur) return 'bg-primary animate-pulse'
+    if (i < cur) return 'status-success'
+    if (i === cur) return 'status-primary animate-pulse'
   }
-  return 'bg-base-300'
+  return ''
 }
 </script>
