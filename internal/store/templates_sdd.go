@@ -2,7 +2,6 @@
 // 参考：github.com/spec-kit templates/spec-template.md、plan-template.md、tasks-template.md。
 package store
 
-// {{sdd_marker}} 用于识别 SDD 版模板（老库升级判断）。
 const sddSpecTemplate = `# Feature Specification: {{feature_title}}
 
 **Created**: {{date}}

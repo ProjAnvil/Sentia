@@ -5,7 +5,6 @@ package store
 import (
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	sentiavc "github.com/asg017/sqlite-vec-go-bindings/ncruces"
@@ -235,16 +234,17 @@ func (s *Store) Seed() error {
 			}
 			continue
 		}
-		// 老库升级：默认模板不是 SDD 结构时替换内容（版本 +1，历史版本保留）。
+		// 老库升级 / 内置模板更新：最新默认版内容与内置不同才升版（版本 +1，
+		// 历史版本保留）；一致则跳过，保证 Seed 幂等（反复重启不堆积版本）。
 		var cur model.Template
 		if err := s.db.Where("kind = ? AND is_default = 1", t.kind).Order("version DESC").First(&cur).Error; err == nil {
-			if !strings.Contains(cur.Content, "{{sdd_marker}}") {
+			if cur.Content != t.content {
 				if err := s.db.Create(&model.Template{
 					Name: t.name, Kind: t.kind, Content: t.content, Version: cur.Version + 1, IsDefault: true, Rollout: 100, CreatedAt: Now(),
 				}).Error; err != nil {
 					return err
 				}
-				log.Printf("store: 模板 %s 已升级到 SDD v%d", t.kind, cur.Version+1)
+				log.Printf("store: 模板 %s 已升级到 v%d", t.kind, cur.Version+1)
 			}
 		}
 	}
