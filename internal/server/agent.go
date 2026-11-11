@@ -82,7 +82,8 @@ func (s *Server) sweepStalePipelines() {
 func (s *Server) handlePipelines(c *fiber.Ctx) error {
 	s.sweepStalePipelines()
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	list, err := s.St.ListPipelines(limit)
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	list, err := s.St.ListPipelines(limit, projectID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}

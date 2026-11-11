@@ -73,15 +73,21 @@ func (s *Store) GetPipeline(id int64) (*model.AgentPipeline, error) {
 	return &p, nil
 }
 
-// ListPipelines 按 id 倒序取流水线；limit<=0 默认 100，>500 收敛到 500。
-func (s *Store) ListPipelines(limit int) ([]model.AgentPipeline, error) {
+// ListPipelines 按 id 倒序取流水线；limit<=0 默认 100，>500 收敛到 500；
+// projectID>0 经 feature join 按项目过滤（规格 §4.1：0/缺省 = 全部）。
+func (s *Store) ListPipelines(limit int, projectID int64) ([]model.AgentPipeline, error) {
 	if limit <= 0 {
 		limit = 100
 	} else if limit > 500 {
 		limit = 500
 	}
+	q := s.db.Order("id DESC").Limit(limit)
+	if projectID > 0 {
+		q = q.Where("feature_id IN (?)",
+			s.db.Model(&model.Feature{}).Select("id").Where("project_id = ?", projectID))
+	}
 	out := []model.AgentPipeline{}
-	return out, s.db.Order("id DESC").Limit(limit).Find(&out).Error
+	return out, q.Find(&out).Error
 }
 
 // PipelineSummaries 看板汇总：运行中（dispatching/coding/testing/reporting）、

@@ -74,7 +74,7 @@ func build(st *store.Store) (*vectra.Graph, error) {
 			k := Key("project", p.ID)
 			add(k, "project", p.Name)
 		}
-		repos, _ := st.ListRepos()
+		repos, _ := st.ListRepos(0)
 		for _, r := range repos {
 			add(Key("repo", r.ID), "repo", r.Name)
 			_, _ = g.AddEdge(Key("repo", r.ID), Key("project", r.ProjectID), LBelongs, nil)
@@ -143,14 +143,14 @@ func build(st *store.Store) (*vectra.Graph, error) {
 					_, _ = g.AddEdge(rk, Key("repo", rr.RepoID), LAttach, nil)
 				}
 			}
-			cases, _ := st.ListTestCases(f.ID)
+			cases, _ := st.ListTestCases(f.ID, 0)
 			for _, c := range cases {
 				add(Key("testcase", c.ID), "testcase", c.Title)
 				if c.RequirementID > 0 {
 					_, _ = g.AddEdge(Key("testcase", c.ID), Key("requirement", c.RequirementID), LCovers, nil)
 				}
 			}
-			rels, _ := st.ListReleases(f.ID)
+			rels, _ := st.ListReleases(f.ID, 0)
 			for _, rl := range rels {
 				add(Key("release", rl.ID), "release", rl.Version)
 				_, _ = g.AddEdge(Key("release", rl.ID), Key("feature", f.ID), LReleaseOf, nil)

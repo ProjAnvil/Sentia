@@ -269,6 +269,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/sprints", s.handleSprints)
 	api.Post("/sprints", s.handleCreateSprint)
 	api.Delete("/sprints/:id", s.handleDeleteSprint)
+	// sprint × 微服务推导聚合（规格 §9.1：经 feature 级联推导，不落表）
+	api.Get("/sprints/:id/services", s.handleSprintServices)
 
 	// A9 feature
 	api.Get("/features", s.handleFeatures)
@@ -281,6 +283,16 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/features/:id/spec", s.handleSaveSpec)
 	api.Put("/features/:id/plan", s.handleSavePlan)
 	api.Get("/features/:id/specs", s.handleListSpecs)
+
+	// 物料关联 v2（规格 §9.2）：PRD↔repo 一跳声明（与 B 层条目挂靠并存）
+	api.Get("/features/:id/repos", s.handleFeatureRepos)
+	api.Put("/features/:id/repos", s.handleSetFeatureRepos)
+	// 系统需求实体（规格 §9.3）：feature × repo 的微服务级需求单元
+	api.Get("/features/:id/system-requirements", s.handleSystemRequirements)
+	api.Post("/features/:id/system-requirements", s.handleCreateSystemRequirement)
+	api.Post("/features/:id/system-requirements/generate-defaults", s.handleGenerateDefaultSysReqs)
+	api.Put("/system-requirements/:id", s.handleUpdateSystemRequirement)
+	api.Delete("/system-requirements/:id", s.handleDeleteSystemRequirement)
 
 	// G1 物料图谱
 	api.Get("/graph/impact", s.handleGraphImpact)
@@ -463,7 +475,7 @@ func (s *Server) handleDashboard(c *fiber.Ctx) error {
 		byState[f.State]++
 	}
 	cycle, _ := s.St.FeatureCycleStats()
-	repos, _ := s.St.ListRepos()
+	repos, _ := s.St.ListRepos(0)
 	apiCount, _ := knotapi.CountAPIs(s.St.DB())
 	probes, _ := s.St.ListProbes()
 	process := s.St.ProcessStats()
@@ -734,8 +746,10 @@ func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 
 // ---------- A2 代码库 ----------
 
+// handleRepos 取 repo 列表；?project_id= 按项目过滤（规格 §4.1：0/缺省 = 全部）。
 func (s *Server) handleRepos(c *fiber.Ctx) error {
-	list, err := s.St.ListRepos()
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	list, err := s.St.ListRepos(projectID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1210,9 +1224,11 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 
 // ---------- A5 测试用例 ----------
 
+// handleTestCases 取用例列表；?feature_id= / ?project_id= 过滤（规格 §4.1）。
 func (s *Server) handleTestCases(c *fiber.Ctx) error {
 	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
-	list, err := s.St.ListTestCases(featureID)
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	list, err := s.St.ListTestCases(featureID, projectID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1503,9 +1519,11 @@ func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
 
 // ---------- A10 发布 ----------
 
+// handleReleases 取发布单列表；?feature_id= / ?project_id= 过滤（规格 §4.1）。
 func (s *Server) handleReleases(c *fiber.Ctx) error {
 	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
-	list, err := s.St.ListReleases(featureID)
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	list, err := s.St.ListReleases(featureID, projectID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1703,6 +1721,203 @@ func (s *Server) handleSetReqRepos(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "requirement.repos", "requirement", id, fmt.Sprintf("count=%d", len(repos)))
 	s.touchGraph()
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- 物料关联 v2（规格 §9.2/§9.3：feature_repos / system_requirements） ----------
+
+// handleFeatureRepos 列出 feature 的 PRD 级微服务声明 repo ID（不含条目级推导）。
+func (s *Server) handleFeatureRepos(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetFeature(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+	}
+	return c.JSON(fiber.Map{"repoIds": s.St.ListFeatureRepos(id)})
+}
+
+// handleSetFeatureRepos 全量替换 feature 的 PRD 级声明（body {repoIds:[...]}，
+// 空数组清空；校验 repo 存在；权限 feature:write；变更后防抖重建图谱）。
+// 幂等：重复提交同一集合结果不变。
+func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var body struct {
+		RepoIDs []int64 `json:"repoIds"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetFeature(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+	}
+	// 去重后校验：所有 repo ID 必须真实存在（与 handleSetRepoGroups 校验分组同口径）
+	seen := map[int64]bool{}
+	uniq := make([]int64, 0, len(body.RepoIDs))
+	for _, rid := range body.RepoIDs {
+		if !seen[rid] {
+			seen[rid] = true
+			uniq = append(uniq, rid)
+		}
+	}
+	if n := s.St.CountReposByIDs(uniq); len(uniq) > 0 && n != int64(len(uniq)) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "存在无效的 repo ID"})
+	}
+	if err := s.St.SetFeatureRepos(id, uniq); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "feature.repos", "feature", id, fmt.Sprintf("repo_ids=%v", uniq))
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleSystemRequirements 列出 feature 的系统需求（带 repo 名/条目标题投影）。
+func (s *Server) handleSystemRequirements(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetFeature(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+	}
+	list, err := s.St.ListSystemRequirements(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
+}
+
+// handleCreateSystemRequirement 新建系统需求（feature 取路径参数，repo_id 必填）。
+func (s *Server) handleCreateSystemRequirement(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var sr model.SystemRequirement
+	if err := c.BodyParser(&sr); err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetFeature(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+	}
+	if sr.RepoID == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo_id 必填"})
+	}
+	if _, err := s.St.GetRepo(sr.RepoID); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo 不存在"})
+	}
+	sr.ID = 0
+	sr.FeatureID = id
+	sr.CreatedBy = u.Name
+	if err := s.St.CreateSystemRequirement(&sr); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "sysreq.create", "system_requirement", sr.ID, sr.Title)
+	s.touchGraph()
+	return c.JSON(sr)
+}
+
+// handleUpdateSystemRequirement 更新系统需求（改挂 repo / 溯源条目 / 标题 / 描述 / 排序）。
+func (s *Server) handleUpdateSystemRequirement(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var sr model.SystemRequirement
+	if err := c.BodyParser(&sr); err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetSystemRequirement(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "系统需求不存在"})
+	}
+	if sr.RepoID == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo_id 必填"})
+	}
+	if _, err := s.St.GetRepo(sr.RepoID); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo 不存在"})
+	}
+	sr.ID = id
+	if err := s.St.UpdateSystemRequirement(&sr); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "sysreq.update", "system_requirement", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleDeleteSystemRequirement 删除单条系统需求。
+func (s *Server) handleDeleteSystemRequirement(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.DeleteSystemRequirement(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "sysreq.delete", "system_requirement", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleGenerateDefaultSysReqs 一键默认拆分（规格 §9.3）：feature 的
+// requirement_repos 逐行 1:1 展开成系统需求；幂等，只补缺失组合。
+func (s *Server) handleGenerateDefaultSysReqs(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if _, err := s.St.GetFeature(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+	}
+	created, err := s.St.GenerateDefaultSystemRequirements(id, u.Name)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "sysreq.defaults", "feature", id, fmt.Sprintf("created=%d", created))
+	s.touchGraph()
+	return c.JSON(fiber.Map{"created": created})
+}
+
+// handleSprintServices 推导聚合 sprint 的微服务清单（规格 §9.1：经 feature →
+// (feature_repos ∪ requirement_repos) → repo 去重，不落表）。
+func (s *Server) handleSprintServices(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	var cnt int64
+	s.St.DB().Model(&model.Sprint{}).Where("id = ?", id).Count(&cnt)
+	if cnt == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "sprint 不存在"})
+	}
+	list, err := s.St.SprintServices(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(list)
 }
 
 // gateRoleAllowed 校验确认人属于该 gate 角色组（或 admin）。
@@ -1976,8 +2191,8 @@ func (s *Server) handleArtifacts(c *fiber.Ctx) error {
 	plan, _ := s.St.LatestPlan(fid)
 	report, _ := s.St.LatestExplorationReport(fid)
 	acceptance, _ := s.St.LatestAcceptanceReport(fid)
-	cases, _ := s.St.ListTestCases(fid)
-	releases, _ := s.St.ListReleases(fid)
+	cases, _ := s.St.ListTestCases(fid, 0)
+	releases, _ := s.St.ListReleases(fid, 0)
 	return c.JSON(fiber.Map{
 		"spec": spec, "spec_version": specVer, "spec_frozen": specFrozen,
 		"plan": plan, "exploration": report, "acceptance": acceptance, "test_cases": cases, "releases": releases,

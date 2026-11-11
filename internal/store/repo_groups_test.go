@@ -25,7 +25,7 @@ func openRepoGroupStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&model.Project{}, &model.Repo{}, &model.RepoFile{},
-		&model.Database{}, &model.RepoGroup{}); err != nil {
+		&model.Database{}, &model.RepoGroup{}, &model.FeatureRepo{}, &model.SystemRequirement{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := knotapi.New(db); err != nil {
@@ -314,7 +314,7 @@ func TestListReposComputedColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list, err := s.ListRepos()
+	list, err := s.ListRepos(0)
 	if err != nil {
 		t.Fatal(err)
 	}

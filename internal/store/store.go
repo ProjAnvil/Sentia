@@ -82,7 +82,8 @@ func (s *Store) migrate() error {
 		&model.SchemaSnapshot{}, &model.SchemaDiff{}, &model.RedisKeyDesign{},
 		&model.TestCase{}, &model.Template{}, &model.Feature{}, &model.Sprint{},
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
-		&model.RequirementRepo{}, &model.WorkflowRun{}, &model.WorkflowNode{},
+		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // 物料关联 v2（规格 §9.2/§9.3）
+		&model.WorkflowRun{}, &model.WorkflowNode{},
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
 		&model.PluginRegistry{}, &model.PluginItem{},

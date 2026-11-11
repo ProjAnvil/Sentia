@@ -67,10 +67,17 @@ func (s *Store) UpdateRepo(r *model.Repo, tokenEnc string) error {
 	return s.db.Model(&model.Repo{}).Where("id = ?", r.ID).Updates(updates).Error
 }
 
-// DeleteRepo 删除 repo 并级联解除 repo_groups 关联（ADR 0003：只删关联行，Knot 数据不动）。
+// DeleteRepo 删除 repo 并级联解除 repo_groups / feature_repos 关联与系统需求
+// （ADR 0003：只删关联行，Knot 数据不动；规格 §9.2/§9.3：一跳关联随宿主清理）。
 func (s *Store) DeleteRepo(id int64) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("repo_id = ?", id).Delete(&model.RepoGroup{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("repo_id = ?", id).Delete(&model.FeatureRepo{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("repo_id = ?", id).Delete(&model.SystemRequirement{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&model.Repo{}, id).Error
@@ -85,7 +92,10 @@ func (s *Store) GetRepo(id int64) (*model.Repo, error) {
 	return &r, nil
 }
 
-func (s *Store) ListRepos() ([]model.Repo, error) {
+// ListRepos 取 repo 列表；projectID>0 时按项目过滤（project 切换器，规格 §4.1：
+// 0/缺省 = 全部，选定具体项目时严格过滤）。LEFT JOIN projects：未关联项目
+// （project_id=0）的 repo 在「全部」视图可见（ProjectName 为空，前端补挂 badge 用）。
+func (s *Store) ListRepos(projectID int64) ([]model.Repo, error) {
 	// api_count 经 repo_groups 关联表统计（ADR 0003，前缀 knot_ 见 internal/knotapi）。
 	// knot 表尚未创建（首次启动 graph.New 早于引擎建表）时计 0，不阻断列表。
 	apiCount := `(SELECT COUNT(*) FROM knot_apis ka JOIN repo_groups rg ON rg.group_id = ka.group_id WHERE rg.repo_id = r.id) AS api_count`
@@ -102,13 +112,16 @@ func (s *Store) ListRepos() ([]model.Repo, error) {
 		DBCount     int    `gorm:"column:db_count"`
 	}
 	rows := []repoRow{}
-	err := s.db.Table("repos AS r").
+	q := s.db.Table("repos AS r").
 		Select(`r.*, p.name AS project_name,
 		  (SELECT COUNT(*) FROM repo_files f WHERE f.repo_id = r.id) AS file_count,
 		  ` + apiCount + `,
 		  (SELECT COUNT(*) FROM databases_ d WHERE d.repo_id = r.id) AS db_count`).
-		Joins("JOIN projects p ON p.id = r.project_id").
-		Order("r.id DESC").Scan(&rows).Error
+		Joins("LEFT JOIN projects p ON p.id = r.project_id")
+	if projectID > 0 {
+		q = q.Where("r.project_id = ?", projectID)
+	}
+	err := q.Order("r.id DESC").Scan(&rows).Error
 	out := make([]model.Repo, len(rows))
 	for i := range rows {
 		rows[i].Repo.ProjectName = rows[i].ProjectName
@@ -297,13 +310,18 @@ func (s *Store) DeleteTestCase(id int64) error {
 	return s.db.Delete(&model.TestCase{}, id).Error
 }
 
-func (s *Store) ListTestCases(featureID int64) ([]model.TestCase, error) {
+// ListTestCases 取用例列表；featureID>0 按 feature 过滤，projectID>0 经
+// feature join 按项目过滤（规格 §4.1：0/缺省 = 全部）。
+func (s *Store) ListTestCases(featureID, projectID int64) ([]model.TestCase, error) {
 	out := []model.TestCase{}
 	q := s.db.Table("test_cases AS c").
 		Select("c.*, r.title AS requirement_title").
 		Joins("LEFT JOIN requirements r ON r.id = c.requirement_id")
 	if featureID > 0 {
 		q = q.Where("c.feature_id = ?", featureID)
+	}
+	if projectID > 0 {
+		q = q.Joins("JOIN features f ON f.id = c.feature_id").Where("f.project_id = ?", projectID)
 	}
 	return out, q.Order("c.id").Scan(&out).Error
 }
@@ -423,8 +441,17 @@ func (s *Store) UpdateFeature(f *model.Feature) error {
 	}).Error
 }
 
+// DeleteFeature 删除 feature 并级联清理 PRD 级声明与系统需求（规格 §9.2/§9.3）。
 func (s *Store) DeleteFeature(id int64) error {
-	return s.db.Delete(&model.Feature{}, id).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("feature_id = ?", id).Delete(&model.FeatureRepo{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("feature_id = ?", id).Delete(&model.SystemRequirement{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.Feature{}, id).Error
+	})
 }
 
 func (s *Store) GetFeature(id int64) (*model.Feature, error) {
@@ -561,13 +588,18 @@ func (s *Store) UpdateReleasePayload(id int64, payload string) error {
 	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("payload_json", payload).Error
 }
 
-func (s *Store) ListReleases(featureID int64) ([]model.Release, error) {
+// ListReleases 取发布单列表；featureID>0 按 feature 过滤，projectID>0 经
+// feature join 按项目过滤（规格 §4.1：0/缺省 = 全部）。
+func (s *Store) ListReleases(featureID, projectID int64) ([]model.Release, error) {
 	out := []model.Release{}
 	q := s.db.Table("releases AS r").
 		Select("r.*, f.title AS feature_title").
 		Joins("JOIN features f ON f.id = r.feature_id")
 	if featureID > 0 {
 		q = q.Where("r.feature_id = ?", featureID)
+	}
+	if projectID > 0 {
+		q = q.Where("f.project_id = ?", projectID)
 	}
 	return out, q.Order("r.id DESC").Scan(&out).Error
 }
@@ -670,7 +702,8 @@ func (s *Store) ListRequirements(featureID int64) ([]model.Requirement, error) {
 	return out, nil
 }
 
-// SetRequirementRepos 保存 B2 确认结果。
+// SetRequirementRepos 保存 B2 确认结果。规格 §9.2：requirement_repos 的写入点
+// 同步只增并入 feature_repos（PRD 级声明），挂靠减少/清空不影响已有声明。
 func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("requirement_id = ?", reqID).Delete(&model.RequirementRepo{}).Error; err != nil {
@@ -682,6 +715,15 @@ func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) 
 			if err := tx.Create(&r).Error; err != nil {
 				return err
 			}
+		}
+		// 条目存在才并入声明；查不到（孤儿写入）保持旧行为，不阻断
+		var req model.Requirement
+		if err := tx.Select("feature_id").First(&req, reqID).Error; err == nil && req.FeatureID > 0 {
+			ids := make([]int64, 0, len(repos))
+			for _, r := range repos {
+				ids = append(ids, r.RepoID)
+			}
+			return addFeatureRepos(tx, req.FeatureID, ids)
 		}
 		return nil
 	})

@@ -163,7 +163,7 @@ func serve() {
 					}
 				}
 			case <-time.After(repoSenseInterval(st)):
-				repos, err := st.ListRepos()
+				repos, err := st.ListRepos(0)
 				if err != nil {
 					continue
 				}

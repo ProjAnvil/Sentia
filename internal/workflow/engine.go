@@ -363,7 +363,7 @@ func (e *Engine) b2RecommendRepos(ctx context.Context, featureID int64) (map[str
 	if err != nil {
 		return nil, err
 	}
-	repos, err := e.St.ListRepos()
+	repos, err := e.St.ListRepos(0)
 	if err != nil {
 		return nil, err
 	}
@@ -726,7 +726,7 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 	reqs, _ := e.St.ListRequirements(featureID)
 	tplName, tplContent, tplVer, _ := e.templateFor(runID, "plan")
 	repoIDs, _ := e.St.FeatureRepoIDs(featureID)
-	repos, _ := e.St.ListRepos()
+	repos, _ := e.St.ListRepos(0)
 	repoNames := []string{}
 	for _, rid := range repoIDs {
 		for _, r := range repos {
@@ -902,7 +902,7 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	cases, _ := e.St.ListTestCases(featureID)
+	cases, _ := e.St.ListTestCases(featureID, 0)
 	byReq := map[int64][]model.TestCase{}
 	for _, c := range cases {
 		byReq[c.RequirementID] = append(byReq[c.RequirementID], c)
@@ -948,7 +948,7 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	if err != nil {
 		return nil, err
 	}
-	cases, _ := e.St.ListTestCases(featureID)
+	cases, _ := e.St.ListTestCases(featureID, 0)
 	pass, fail := 0, 0
 	for _, c := range cases {
 		switch c.Result {

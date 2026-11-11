@@ -514,21 +514,21 @@ func TestPipelineSummariesCounts(t *testing.T) {
 			running, waitingReview, failedToday, doneToday)
 	}
 
-	list, err := s.ListPipelines(3)
+	list, err := s.ListPipelines(3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(list) != 3 {
 		t.Fatalf("ListPipelines(3) 应限 3 条, got %d", len(list))
 	}
-	full, err := s.ListPipelines(0)
+	full, err := s.ListPipelines(0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(full) != 6 {
 		t.Fatalf("ListPipelines(0) 默认应回全部 6 条, got %d", len(full))
 	}
-	big, err := s.ListPipelines(9999)
+	big, err := s.ListPipelines(9999, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

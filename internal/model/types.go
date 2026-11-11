@@ -311,6 +311,39 @@ type RequirementRepo struct {
 
 func (RequirementRepo) TableName() string { return "requirement_repos" }
 
+// FeatureRepo 是 PRD(feature) 级声明的微服务范围：本 PRD 涉及哪些 repo
+// （物料关联规格 §9.2）。与条目级 requirement_repos 并存：声明只增不减
+// （B2 挂靠新 repo 时自动并入），移除需手动全量替换。它是显式声明的一跳
+// 关联，不是 requirement_repos 的聚合缓存。
+type FeatureRepo struct {
+	FeatureID int64 `json:"feature_id" gorm:"primaryKey;autoIncrement:false"`
+	RepoID    int64 `json:"repo_id" gorm:"primaryKey;autoIncrement:false"`
+}
+
+func (FeatureRepo) TableName() string { return "feature_repos" }
+
+// SystemRequirement 系统需求：业务需求(feature)落到单个微服务(repo)上的需求
+// 单元（物料关联规格 §9.3）。溯源可空的 PRD 条目（RequirementID=0 表示无条目
+// 对应的技术性需求）；同一 (requirement, repo) 可多条。B4 按它分片生成 spec；
+// B6/B7 以它为用例生成与验收粒度（分片为 P1，P0 先落实体与 CRUD）。
+type SystemRequirement struct {
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID     int64     `json:"feature_id" gorm:"index"`
+	RepoID        int64     `json:"repo_id"`
+	RequirementID int64     `json:"requirement_id"` // 溯源 PRD 条目，0=无
+	Title         string    `json:"title" gorm:"size:255"`
+	Description   string    `json:"description" gorm:"type:text"`
+	SortOrder     int       `json:"sort_order"`
+	CreatedBy     string    `json:"created_by" gorm:"size:255"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+
+	RepoName         string `json:"repo_name" gorm:"-"`
+	RequirementTitle string `json:"requirement_title" gorm:"-"`
+}
+
+func (SystemRequirement) TableName() string { return "system_requirements" }
+
 type WorkflowRun struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	FeatureID   int64     `json:"feature_id"`
