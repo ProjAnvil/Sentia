@@ -33,6 +33,9 @@ const (
 	designSourceManual    = "manual"
 )
 
+// DesignStatusConfirmed 导出确认态字面量（server/graph 层判定 DEFINES 边用）。
+const DesignStatusConfirmed = designStatusConfirmed
+
 // designTable 三类设计对应的表名。
 func (k DesignKind) table() (string, error) {
 	switch k {

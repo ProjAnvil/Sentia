@@ -289,9 +289,13 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/databases/:id/snapshot", s.handleSnapshot)
 	api.Get("/databases/:id/snapshots", s.handleSnapshots)
 	api.Get("/databases/:id/diffs", s.handleDiffs)
-	api.Get("/redis-keys", s.handleRedisKeys)
-	api.Post("/redis-keys", s.handleCreateRedisKey)
-	api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
+		api.Get("/redis-keys", s.handleRedisKeys)
+		api.Post("/redis-keys", s.handleCreateRedisKey)
+		api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
+		// 设计物料 v2（Task 6）：enum / database 设计 CRUD + 确认/驳回。
+		// 一套 handler 经 kind 参数分派两张表；redis_key 设计沿用上方旧端点。
+		s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
+		s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
 
 	// A5 测试用例
 	api.Get("/test-cases", s.handleTestCases)
@@ -1521,6 +1525,264 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "rediskey.delete", "redis_key", id, "")
 	s.touchGraph()
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- 设计物料 v2（Task 6：enum / database 设计 CRUD + confirm/reject） ----------
+
+// mountDesignRoutes 一套 handler 经 kind 参数分派两张表。
+func (s *Server) mountDesignRoutes(api fiber.Router, prefix string, kind store.DesignKind) {
+	api.Get(prefix, s.handleListDesigns(kind))
+	api.Post(prefix, s.handleCreateDesign(kind))
+	api.Get(prefix+"/:id", s.handleGetDesign(kind))
+	api.Put(prefix+"/:id", s.handleUpdateDesign(kind))
+	api.Delete(prefix+"/:id", s.handleDeleteDesign(kind))
+	api.Post(prefix+"/:id/confirm", s.handleConfirmDesign(kind))
+	api.Post(prefix+"/:id/reject", s.handleRejectDesign(kind))
+}
+
+// parseDesignBody 按 kind 解析创建/更新请求体（enum/database 两形状），
+// 返回行指针（store 方法入参）与 repo 归属、自然键名（校验/审计用）。
+func parseDesignBody(kind store.DesignKind, c *fiber.Ctx) (row any, repoID int64, name string, err error) {
+	switch kind {
+	case store.DesignKindEnum:
+		var r model.EnumDesign
+		if err = c.BodyParser(&r); err != nil {
+			return
+		}
+		row, repoID, name = &r, r.RepoID, r.Code
+	case store.DesignKindDatabase:
+		var r model.DatabaseDesign
+		if err = c.BodyParser(&r); err != nil {
+			return
+		}
+		row, repoID, name = &r, r.RepoID, r.Name
+	default:
+		err = fmt.Errorf("未知设计类型 %q", string(kind))
+	}
+	return
+}
+
+// designRowRef 行摘要：审计 detail 名 + 写路径项目反查用 RepoID。
+func designRowRef(row any) (name string, repoID int64) {
+	switch r := row.(type) {
+	case *model.EnumDesign:
+		return r.Code, r.RepoID
+	case *model.DatabaseDesign:
+		return r.Name, r.RepoID
+	}
+	return "", 0
+}
+
+// designEntityType 审计/图谱实体名（与表名一致）。
+func designEntityType(kind store.DesignKind) string {
+	switch kind {
+	case store.DesignKindEnum:
+		return "enum_design"
+	case store.DesignKindDatabase:
+		return "database_design"
+	}
+	return string(kind)
+}
+
+// isUniqueViolation SQLite 唯一约束冲突判定（设计自然键重复 → 409）。
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// getDesignOr404 按 kind+id 取设计行；缺失/库错时写响应并返回 nil。
+func (s *Server) getDesignOr404(c *fiber.Ctx, kind store.DesignKind, id int64) any {
+	row, err := s.St.GetDesign(kind, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			_ = c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "设计不存在"})
+		} else {
+			_ = c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return nil
+	}
+	return row
+}
+
+// handleListDesigns 列表（?repo_id= 过滤）；读侧仅登录 + feature:read。
+func (s *Server) handleListDesigns(kind store.DesignKind) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
+		list, err := s.St.ListDesigns(kind, repoID)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(list)
+	}
+}
+
+// handleGetDesign 单个设计；缺失 404。
+func (s *Server) handleGetDesign(kind store.DesignKind) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		id, err := idParam(c, "id")
+		if err != nil {
+			return bodyErr(c, err)
+		}
+		row := s.getDesignOr404(c, kind, id)
+		if row == nil {
+			return nil
+		}
+		return c.JSON(row)
+	}
+}
+
+// handleCreateDesign 人工新建设计（默认 confirmed/manual）：全局 entity:write，
+// 经项目叠加放行时限定 repo 所属项目；自然键冲突 409。
+func (s *Server) handleCreateDesign(kind store.DesignKind) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		u, err := s.require(c, "entity:write")
+		if err != nil {
+			return err
+		}
+		row, repoID, name, err := parseDesignBody(kind, c)
+		if err != nil {
+			return bodyErr(c, err)
+		}
+		if repoID == 0 {
+			return bodyErr(c, errors.New("必须选择所属代码库"))
+		}
+		if strings.TrimSpace(name) == "" {
+			return bodyErr(c, errors.New("名称不能为空"))
+		}
+		// 数据源创建同款：叠加授权时限定 repo 所属项目
+		if !s.St.Allowed(u, "entity:write") {
+			if _, err := s.requireProject(c, "entity:write", s.projectOfRepo(repoID)); err != nil {
+				return err
+			}
+		}
+		if err := s.St.CreateDesign(kind, row); err != nil {
+			if isUniqueViolation(err) {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "同代码库下已存在同键设计"})
+			}
+			return bodyErr(c, err)
+		}
+		s.St.Audit(u.ID, u.Name, "design.create", designEntityType(kind), designRowID(row), name)
+		s.touchGraph() // 人工录入即 confirmed：DEFINES 边随重建落图
+		return c.JSON(row)
+	}
+}
+
+// handleUpdateDesign 更新内容字段（状态/来源不动，走 confirm/reject）。
+func (s *Server) handleUpdateDesign(kind store.DesignKind) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		id, _ := idParam(c, "id")
+		cur := s.getDesignOr404(c, kind, id)
+		if cur == nil {
+			return nil
+		}
+		u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+		if err != nil {
+			return err
+		}
+		row, _, _, err := parseDesignBody(kind, c)
+		if err != nil {
+			return bodyErr(c, err)
+		}
+		switch r := row.(type) {
+		case *model.EnumDesign:
+			r.ID = id
+		case *model.DatabaseDesign:
+			r.ID = id
+		}
+		if err := s.St.UpdateDesign(kind, row); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "设计不存在"})
+			}
+			if isUniqueViolation(err) {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "同代码库下已存在同键设计"})
+			}
+			return bodyErr(c, err)
+		}
+		s.St.Audit(u.ID, u.Name, "design.update", designEntityType(kind), id, "")
+		s.touchGraph() // 名称变化联动图谱节点名
+		return c.JSON(fiber.Map{"ok": true})
+	}
+}
+
+// handleDeleteDesign 删除设计。Task-5 DeleteDesign 对缺失 id 静默返回 nil，
+// 这里先 GetDesign 预检：缺失 → 404（与其余 CRUD 错误映射一致，且项目
+// 反查本就需要该行）。
+func (s *Server) handleDeleteDesign(kind store.DesignKind) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		id, _ := idParam(c, "id")
+		cur := s.getDesignOr404(c, kind, id)
+		if cur == nil {
+			return nil
+		}
+		u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+		if err != nil {
+			return err
+		}
+		if err := s.St.DeleteDesign(kind, id); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		s.St.Audit(u.ID, u.Name, "design.delete", designEntityType(kind), id, "")
+		s.touchGraph() // 已确认设计的 DEFINES 边随重建移除
+		return c.JSON(fiber.Map{"ok": true})
+	}
+}
+
+// handleConfirmDesign 草稿定稿：DEFINES(repo→design) 边随重建落图（幂等）。
+func (s *Server) handleConfirmDesign(kind store.DesignKind) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		id, _ := idParam(c, "id")
+		cur := s.getDesignOr404(c, kind, id)
+		if cur == nil {
+			return nil
+		}
+		u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+		if err != nil {
+			return err
+		}
+		if err := s.St.ConfirmDesign(kind, id); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "设计不存在"})
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		name, _ := designRowRef(cur)
+		s.St.Audit(u.ID, u.Name, "design.confirm", designEntityType(kind), id, name)
+		s.touchGraph()
+		return c.JSON(fiber.Map{"ok": true})
+	}
+}
+
+// handleRejectDesign 驳回 = 删行（草稿废弃或已确认设计回退），
+// DEFINES 边随重建移除；缺失 → 404。
+func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		id, _ := idParam(c, "id")
+		cur := s.getDesignOr404(c, kind, id)
+		if cur == nil {
+			return nil
+		}
+		u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+		if err != nil {
+			return err
+		}
+		if err := s.St.DeleteDesign(kind, id); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		name, _ := designRowRef(cur)
+		s.St.Audit(u.ID, u.Name, "design.reject", designEntityType(kind), id, name)
+		s.touchGraph()
+		return c.JSON(fiber.Map{"ok": true})
+	}
+}
+
+// designRowID 行主键（审计 entity_id 用）。
+func designRowID(row any) int64 {
+	switch r := row.(type) {
+	case *model.EnumDesign:
+		return r.ID
+	case *model.DatabaseDesign:
+		return r.ID
+	}
+	return 0
 }
 
 // ---------- A5 测试用例 ----------

@@ -410,10 +410,14 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "pipelines", Label: "Pipelines", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 3},
 		{Key: "apis", Label: "APIs", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 4},
 		{Key: "redis-keys", Label: "Cache Design", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 5},
-		{Key: "test-cases", Label: "Test Cases", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 6},
-		{Key: "sprints", Label: "Sprints", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 7},
-		{Key: "releases", Label: "Releases", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 8},
-		{Key: "chat", Label: "Chat", Group: "main", Scope: "project", RequiredAction: "chat:use", Sort: 9},
+		// 设计物料 v2（Task 6）：可见性与 redis-keys 同款（feature:read，全员可读）；
+		// 写侧复用 entity:write 矩阵行，无新增权限源。
+		{Key: "enum-designs", Label: "Enum Designs", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 6},
+		{Key: "database-designs", Label: "Database Designs", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 7},
+		{Key: "test-cases", Label: "Test Cases", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 8},
+		{Key: "sprints", Label: "Sprints", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 9},
+		{Key: "releases", Label: "Releases", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 10},
+		{Key: "chat", Label: "Chat", Group: "main", Scope: "project", RequiredAction: "chat:use", Sort: 11},
 		{Key: "llm", Label: "Model Settings", Group: "settings", Scope: "global", RequiredAction: "llm:write", Sort: 1},
 		{Key: "repos", Label: "Services & Repos", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 2},
 		{Key: "databases", Label: "Databases", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 3},

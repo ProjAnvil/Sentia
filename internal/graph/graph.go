@@ -17,6 +17,7 @@ import (
 	"github.com/projanvil/vectra"
 
 	"sentia/internal/knotapi"
+	"sentia/internal/model"
 	"sentia/internal/store"
 )
 
@@ -31,6 +32,7 @@ const (
 	LReleaseOf  = "RELEASE_OF"  // release -> feature
 	LInSprint   = "IN_SPRINT"   // feature -> sprint
 	LReferences = "REFERENCES"  // api -> redis_key（文档提及 key 模式）
+	LDefines    = "DEFINES"     // repo -> enum_design / database_design（确认态）
 )
 
 // Graph 是 Sentia 物料图谱。
@@ -131,6 +133,32 @@ func build(st *store.Store) (*vectra.Graph, error) {
 				if groupRepos[a.GroupID][k.RepoID] && a.Note != nil && contains(*a.Note, k.KeyPattern) {
 					_, _ = g.AddEdge(Key("api", int64(a.ID)), kk, LReferences, nil)
 				}
+			}
+		}
+		// 设计物料 v2（Task 6）：确认态设计 → repo DEFINES design（attr kind）。
+		// draft 不入图；confirm 落边、reject/delete 删行后随全量重建自然移除。
+		designs, _ := st.ListDesigns(store.DesignKindEnum, 0)
+		if rows, ok := designs.([]model.EnumDesign); ok {
+			for _, e := range rows {
+				if e.Status != store.DesignStatusConfirmed {
+					continue
+				}
+				k := Key("enum_design", e.ID)
+				add(k, "enum_design", e.Code)
+				_, _ = g.AddEdge(Key("repo", e.RepoID), k, LDefines,
+					map[string]any{"kind": string(store.DesignKindEnum)})
+			}
+		}
+		designs, _ = st.ListDesigns(store.DesignKindDatabase, 0)
+		if rows, ok := designs.([]model.DatabaseDesign); ok {
+			for _, d := range rows {
+				if d.Status != store.DesignStatusConfirmed {
+					continue
+				}
+				k := Key("database_design", d.ID)
+				add(k, "database_design", d.Name)
+				_, _ = g.AddEdge(Key("repo", d.RepoID), k, LDefines,
+					map[string]any{"kind": string(store.DesignKindDatabase)})
 			}
 		}
 		for _, f := range features {

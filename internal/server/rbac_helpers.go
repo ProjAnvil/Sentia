@@ -90,3 +90,15 @@ func (s *Server) projectOfDatabase(id int64) int64 {
 	}
 	return s.projectOfRepo(d.RepoID)
 }
+
+// projectOfDesign 设计物料（enum/database）经 repo 归属项目；行来自
+// GetDesign（不存在返回 0，叠加不生效=仅全局判定）。
+func (s *Server) projectOfDesign(row any) int64 {
+	switch r := row.(type) {
+	case *model.EnumDesign:
+		return s.projectOfRepo(r.RepoID)
+	case *model.DatabaseDesign:
+		return s.projectOfRepo(r.RepoID)
+	}
+	return 0
+}
