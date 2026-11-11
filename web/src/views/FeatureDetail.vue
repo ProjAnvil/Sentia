@@ -153,7 +153,7 @@
                     <div class="w-full text-left">
                       <div class="flex items-center gap-2 flex-wrap">
                         <span class="font-medium">{{ n.node_id }} {{ n.title }}</span>
-                        <span class="badge badge-ghost badge-xs">{{ n.gate_role }}</span>
+                        <span class="badge badge-ghost badge-xs">{{ groupName(n.gate_role) }}</span>
                         <span class="badge badge-xs" :class="nodeStatusBadgeClass(n.status)">{{ nodeStatusName(n.status) }}</span>
                       </div>
                       <div v-if="n.gate_comment" class="text-xs text-warning mt-1">意见：{{ n.gate_comment }}</div>
@@ -774,7 +774,7 @@ import { useForm } from '../ui/useForm'
 import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
   testResultName, releaseStatusName, releaseStatusBadgeClass, rbacDeniedText, repoSourceName,
-  requirementLayerName, REJECT_SHARD_NONE, SPEC_LEGACY_GROUP_LABEL,
+  requirementLayerName, REJECT_SHARD_NONE, SPEC_LEGACY_GROUP_LABEL, groupName,
 } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 

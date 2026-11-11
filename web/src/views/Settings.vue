@@ -3,7 +3,7 @@
     <!-- 分区子导航：项来自 GET /menus（RBAC v2 DR8——不可见分区不渲染）；
          /menus 不可用时静态兜底（全部显示，写权限缺失置灰） -->
     <aside class="w-56 shrink-0 bg-base-100 border border-base-300 rounded-lg shadow-sm py-2">
-      <div class="px-4 pt-2 pb-1 text-xs font-semibold text-base-content/50">设置分区</div>
+      <div class="px-4 pt-2 pb-1 text-xs font-semibold text-base-content/50">{{ t('common.settingsSections') }}</div>
       <nav class="menu px-2 gap-1" aria-label="设置分区">
         <li v-for="item in menu" :key="item.path">
           <router-link
@@ -14,9 +14,7 @@
           >{{ item.name }}</router-link>
         </li>
       </nav>
-      <div v-if="!menu.length" class="px-4 py-6 text-sm text-base-content/40">
-        当前角色无可访问的设置分区，如需配置请联系系统管理员。
-      </div>
+      <div v-if="!menu.length" class="px-4 py-6 text-sm text-base-content/40">{{ t('common.noSections') }}</div>
     </aside>
 
     <!-- 分区页面 -->
@@ -30,8 +28,10 @@
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
-import { rbacDeniedText } from '../ui/labels'
+import { useI18n } from 'vue-i18n'
+import { rbacDeniedText, menuLabel } from '../ui/labels'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
@@ -50,28 +50,28 @@ const SECTION_PATHS: Record<string, string> = {
   audit: '/settings/audit',
 }
 const FALLBACK = [
-  { key: 'llm', label: '大模型设置', denied: ['llm:write'] },
-  { key: 'repos', label: '服务与代码库', denied: ['entity:write'] },
-  { key: 'databases', label: '数据源', denied: ['entity:write'] },
-  { key: 'probes', label: '运行环境', denied: ['entity:write'] },
-  { key: 'templates', label: '生成配置', denied: ['entity:write'] },
-  { key: 'plugins', label: '插件中心', denied: ['plugin:write'] },
-  { key: 'org', label: '组织与权限', denied: ['org:write', 'matrix:write'] },
-  { key: 'projects', label: '项目', denied: ['org:write'] },
-  { key: 'audit', label: '审计日志', denied: [] as string[] },
+  { key: 'llm', denied: ['llm:write'] },
+  { key: 'repos', denied: ['entity:write'] },
+  { key: 'databases', denied: ['entity:write'] },
+  { key: 'probes', denied: ['entity:write'] },
+  { key: 'templates', denied: ['entity:write'] },
+  { key: 'plugins', denied: ['plugin:write'] },
+  { key: 'org', denied: ['org:write', 'matrix:write'] },
+  { key: 'projects', denied: ['org:write'] },
+  { key: 'audit', denied: [] as string[] },
 ]
 
 const menu = computed(() => {
   if (auth.settingMenus.length) {
     return auth.settingMenus
       .filter((m) => SECTION_PATHS[m.key])
-      .map((m) => ({ path: SECTION_PATHS[m.key], name: m.label, denied: undefined as string | undefined }))
+      .map((m) => ({ path: SECTION_PATHS[m.key], name: menuLabel(m.key, m.label), denied: undefined as string | undefined }))
   }
   // 兜底：全部显示，写权限缺失置灰 + tooltip（B2，仍可进入只读浏览）
   const d = (...actions: string[]) => (actions.some((a) => auth.can(a)) ? undefined : rbacDeniedText(actions))
   return FALLBACK.map((f) => ({
     path: SECTION_PATHS[f.key],
-    name: f.label,
+    name: menuLabel(f.key, f.key),
     denied: f.denied.length ? d(...f.denied) : undefined,
   }))
 })

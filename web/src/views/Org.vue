@@ -39,7 +39,7 @@
 
     <div v-else class="card bg-base-100 shadow-sm">
       <table class="table table-zebra table-sm">
-        <thead><tr><th>动作</th><th v-for="g in roles" :key="g" class="text-center">{{ g }}</th></tr></thead>
+        <thead><tr><th>动作</th><th v-for="g in roles" :key="g" class="text-center">{{ groupName(g) }}</th></tr></thead>
         <tbody>
           <tr v-for="action in actions" :key="action">
             <td class="font-mono text-xs">{{ action }}<span class="text-xs text-base-content/50 ml-1">{{ actionName(action) }}</span></td>
@@ -120,7 +120,7 @@ import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import { useForm } from '../ui/useForm'
-import { actionName, rbacDeniedText } from '../ui/labels'
+import { actionName, rbacDeniedText, groupName } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()
@@ -144,7 +144,8 @@ const { form, errors, run, reset } = useForm(
   { email: '', name: '', password: '', groups: ['开发'] },
 )
 
-const roles = ['产品', '开发', '测试', '运维', '架构', 'admin']
+// i18n DR3：矩阵列=英文组键（role_matrix.role 存量已迁移英文），表头显示走字典
+const roles = ['product', 'development', 'testing', 'operations', 'architect', 'admin']
 const groupNames = computed(() => groups.value.map((g) => g.name))
 const actions = computed(() => [...new Set(matrix.value.map((m: any) => m.action))].sort())
 

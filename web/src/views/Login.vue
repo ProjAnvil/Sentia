@@ -5,10 +5,10 @@
         <h2 class="card-title text-2xl">Sentia</h2>
         <p class="text-sm text-base-content/60 -mt-1">研发物料感知与交付平台</p>
         <form class="mt-4 space-y-3" @submit.prevent="submit">
-          <input v-model="email" class="input input-bordered w-full" placeholder="邮箱" />
-          <input v-model="password" type="password" class="input input-bordered w-full" placeholder="密码" />
+          <input v-model="email" class="input input-bordered w-full" :placeholder="t('common.email')" />
+          <input v-model="password" type="password" class="input input-bordered w-full" :placeholder="t('common.password')" />
           <button class="btn btn-primary w-full" :disabled="loading" type="submit">
-            <span v-if="loading" class="loading loading-spinner loading-sm"></span>登录
+            <span v-if="loading" class="loading loading-spinner loading-sm"></span>{{ t('common.login') }}
           </button>
         </form>
         <p class="text-xs text-base-content/50 mt-4">默认管理员：admin@sentia.local / sentia-admin</p>
@@ -19,6 +19,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
 import { toast } from '../ui/feedback'
@@ -27,6 +28,7 @@ const email = ref('')
 const password = ref('')
 const loading = ref(false)
 const router = useRouter()
+const { t } = useI18n()
 const auth = useAuth()
 
 async function submit() {
@@ -35,7 +37,7 @@ async function submit() {
     await auth.login(email.value, password.value)
     router.push('/')
   } catch (e: any) {
-    toast(e?.response?.data?.error || '登录失败', 'error')
+    toast(e?.response?.data?.error || t('common.login') + ' ✗', 'error')
   } finally {
     loading.value = false
   }

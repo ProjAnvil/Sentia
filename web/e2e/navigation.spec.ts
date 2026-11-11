@@ -19,13 +19,13 @@ test.describe('侧栏导航', () => {
     await expect(headerTitle).toHaveText('迭代')
     await expect(page.getByText('迭代 1')).toBeVisible()
 
-    // 设置分区（RBAC v2：pm 可见分区仅「项目管理」→ redirect 到首个可见分区）
+    // 设置分区（RBAC v2：pm=owner 叠加 entity:write/org:write → 首个可见分区=服务与代码库）
     await page.getByRole('link', { name: '设置', exact: true }).click()
-    await expect(page).toHaveURL(/\/settings\/projects$/)
+    await expect(page).toHaveURL(/\/settings\/repos$/)
     await expect(headerTitle).toHaveText('设置')
     // 注：每次 serve 启动会把默认模板升级一个版本（sdd_marker 判断的既有行为），
     // 「spec-默认」存在多行版本，用 .first() 定位
-    await expect(page.getByRole('cell', { name: 'spec-默认' }).first()).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'Spec Default' }).first()).toBeVisible()
 
     expect(pageErrors, `未捕获的页面错误: ${pageErrors.join('\n')}`).toEqual([])
   })
@@ -36,7 +36,7 @@ test.describe('侧栏导航', () => {
     // dev：项目实体页可见（模板），系统级页（大模型）深链被重定向
     await page.goto('/settings/templates')
     await expect(page.getByRole('button', { name: '新建模板' })).toBeVisible()
-    await expect(page.getByRole('cell', { name: 'spec-默认' }).first()).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'Spec Default' }).first()).toBeVisible()
     await page.goto('/settings/integrations')
     await page.waitForTimeout(500)
     expect(page.url()).not.toContain('/settings/integrations')

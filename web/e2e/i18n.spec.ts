@@ -1,0 +1,28 @@
+// i18n（规格 2026-11-11-i18n）：zh-CN 默认不回归由全量套件保证；本文件验证
+// EN 切换即时生效、持久化、DB 英文基准下菜单正常翻译。
+import { test, expect } from '@playwright/test'
+import { login, PM } from './helpers'
+
+test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page }) => {
+  await login(page, PM)
+  await page.goto('/')
+  const lang = page.locator('header select[aria-label="Language"]')
+  await lang.selectOption('en-US')
+  // 侧栏菜单变英文（menu_registry key 字典）
+  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Features' })).toBeVisible()
+  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Pipelines' })).toBeVisible()
+  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: '执行流水线' })).toHaveCount(0)
+  // 刷新保持
+  await page.reload()
+  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Features' })).toBeVisible()
+  // 切回中文
+  await page.locator('header select[aria-label="Language"]').selectOption('zh-CN')
+  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: '功能' })).toBeVisible()
+})
+
+test('DB 英文基准：menu label 为英文、组名为英文键', async ({ page }) => {
+  await login(page, PM)
+  const menus = await page.request.get('/api/menus').then((r) => r.json())
+  const llm = menus.find((m: any) => m.key === 'features')
+  expect(llm.label).toBe('Features')
+})

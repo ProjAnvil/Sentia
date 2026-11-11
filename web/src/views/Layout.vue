@@ -27,19 +27,19 @@
         <div class="flex items-center gap-3">
           <!-- project 全局切换器（物料关联规格 §4.1）：全局工作上下文，不是页面级筛选 -->
           <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-xs btn-outline gap-1.5 max-w-56" aria-label="全局项目范围">
+            <div tabindex="0" role="button" class="btn btn-xs btn-outline gap-1.5 max-w-56" :aria-label="t('common.projectScope')">
               <span class="truncate">{{ currentProjectName }}</span>
               <span class="text-xs opacity-60">▾</span>
             </div>
             <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
               <li>
-                <button :class="{ active: project.projectId === 0 }" @click="pickProject(0)">全部项目</button>
+                <button :class="{ active: project.projectId === 0 }" @click="pickProject(0)">{{ t('common.allProjects') }}</button>
               </li>
               <li v-for="p in project.projects" :key="p.id">
                 <button :class="{ active: project.projectId === p.id }" @click="pickProject(p.id)">{{ p.name }}</button>
               </li>
               <li class="border-t border-base-200 mt-1">
-                <button class="text-primary" @click="router.push('/settings/projects')">管理项目 →</button>
+                <button class="text-primary" @click="router.push('/settings/projects')">{{ t('common.manageProjects') }}</button>
               </li>
             </ul>
           </div>
@@ -59,10 +59,20 @@
             :value="auth.user?.active_group"
             @change="(e: Event) => auth.switchGroup((e.target as HTMLSelectElement).value)"
           >
-            <option v-for="g in auth.groups" :key="g" :value="g">{{ g }}</option>
+            <option v-for="g in auth.groups" :key="g" :value="g">{{ groupName(g) }}</option>
+          </select>
+          <!-- 语言切换（i18n 规格）：zh-CN 默认，en-US 切换即时生效并持久化 -->
+          <select
+            class="select select-bordered select-xs w-20"
+            :aria-label="t('common.language')"
+            :value="locale"
+            @change="(e: Event) => setLocale((e.target as HTMLSelectElement).value as 'zh-CN' | 'en-US')"
+          >
+            <option value="zh-CN">中文</option>
+            <option value="en-US">English</option>
           </select>
           <span class="text-sm">{{ auth.user?.name }}</span>
-          <button class="btn btn-ghost btn-xs" @click="logout">退出</button>
+          <button class="btn btn-ghost btn-xs" @click="logout">{{ t('common.logout') }}</button>
         </div>
       </header>
 
@@ -77,10 +87,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { setLocale } from '../i18n'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
-import { rbacDeniedText } from '../ui/labels'
+import { rbacDeniedText, menuLabel, groupName } from '../ui/labels'
 
+const { t, locale } = useI18n()
 const auth = useAuth()
 const project = useProject()
 const route = useRoute()
@@ -103,7 +116,7 @@ const FALLBACK = [
 
 const mainMenu = computed(() => {
   const rows = auth.mainMenus.length
-    ? auth.mainMenus.map((m) => ({ key: m.key, name: m.label }))
+    ? auth.mainMenus.map((m) => ({ key: m.key, name: menuLabel(m.key, m.label) }))
     : FALLBACK
   return rows.filter((m) => MENU_PATHS[m.key]).map((m) => ({ ...m, path: MENU_PATHS[m.key] }))
 })
@@ -112,10 +125,10 @@ const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.l
 const navItems = computed(() => {
   const items = mainMenu.value.map((m) => ({
     path: m.path,
-    name: m.key === 'chat' ? '问答' : m.name,
+    name: m.key === 'chat' ? menuLabel('chat', 'Chat') : m.name,
     denied: m.key === 'chat' && !auth.can('chat:use') ? rbacDeniedText(['chat:use']) : undefined,
   }))
-  if (hasSettings.value) items.push({ path: '/settings', name: '设置', denied: undefined })
+  if (hasSettings.value) items.push({ path: '/settings', name: t('common.settings'), denied: undefined })
   return items
 })
 
@@ -123,7 +136,7 @@ const isActive = (path: string) => (path === '/' ? route.path === '/' : route.pa
 const title = computed(() => navItems.value.find((m) => isActive(m.path))?.name || 'Sentia')
 
 const currentProjectName = computed(
-  () => project.projects.find((p) => p.id === project.projectId)?.name || '全部项目',
+  () => project.projects.find((p) => p.id === project.projectId)?.name || t('common.allProjects'),
 )
 function pickProject(id: number) {
   project.setProject(id)
