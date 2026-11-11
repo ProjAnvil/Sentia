@@ -290,6 +290,70 @@ func TestDesignWriteRequiresPermission(t *testing.T) {
 	}
 }
 
+// TestDesignPutRejectsRepoMove 项目叠加写手（product 组，全局 entity:write=false、
+// 项目 A maintainer）PUT 项目 A 的设计并把 repo_id 改到项目 B 的 repo：授权按
+// 当前 repo 的项目判定，换库即拒（400，repo 归属不可经 PUT 变更），写不落地；
+// 同 repo 整行提交不受影响。
+func TestDesignPutRejectsRepoMove(t *testing.T) {
+	_, st, app, _ := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	pa := &model.Project{Name: "proj-a"}
+	if err := st.CreateProject(pa); err != nil {
+		t.Fatal(err)
+	}
+	pb := &model.Project{Name: "proj-b"}
+	if err := st.CreateProject(pb); err != nil {
+		t.Fatal(err)
+	}
+	repoA := &model.Repo{ProjectID: pa.ID, Name: "svc-a", URL: t.TempDir()}
+	if err := st.CreateRepo(repoA, ""); err != nil {
+		t.Fatal(err)
+	}
+	repoB := &model.Repo{ProjectID: pb.ID, Name: "svc-b", URL: t.TempDir()}
+	if err := st.CreateRepo(repoB, ""); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := st.CreateUser("maintainer-a@test.local", "maintainer-a", "pass123", false, []string{"product"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectMember(pa.ID, writer.ID, "maintainer"); err != nil {
+		t.Fatal(err)
+	}
+	wt, err := st.CreateSession(writer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := &model.EnumDesign{RepoID: repoA.ID, Code: "ShipMode", Name: "配送方式"}
+	if _, err := st.UpsertDesignDraft(store.DesignKindEnum, draft); err != nil {
+		t.Fatal(err)
+	}
+
+	// 前置：叠加写手对本项目设计可整行 PUT（同 repo 200）
+	code, raw := designReq(t, app, wt, "PUT", fmt.Sprintf("/api/enum-designs/%d", draft.ID), map[string]any{
+		"repo_id": repoA.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
+	})
+	if code != fiber.StatusOK {
+		t.Fatalf("叠加写手同 repo PUT code=%d raw=%s（期望 200）", code, raw)
+	}
+	// 搬库到无权项目 B → 400（拒绝变更 repo 归属），行仍留在 repo A
+	code, raw = designReq(t, app, wt, "PUT", fmt.Sprintf("/api/enum-designs/%d", draft.ID), map[string]any{
+		"repo_id": repoB.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
+	})
+	if code != fiber.StatusBadRequest {
+		t.Fatalf("改 repo_id 到项目 B repo code=%d raw=%s（期望 400 拒绝搬库）", code, raw)
+	}
+	got, err := st.GetDesign(store.DesignKindEnum, draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ed, ok := got.(*model.EnumDesign); !ok || ed.RepoID != repoA.ID {
+		t.Fatalf("设计行 repo 应保持 %d，got %+v", repoA.ID, got)
+	}
+}
+
 // TestDesignMenusSeeded 菜单/矩阵 seed：enum-designs / database-designs 在
 // registry（英文 label、main 组、启用），Seed 幂等；写侧矩阵与 redis_keys
 // 完全同款（development/admin 允许、product/testing 拒绝）。

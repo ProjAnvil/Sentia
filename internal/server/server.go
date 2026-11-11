@@ -1678,9 +1678,14 @@ func (s *Server) handleUpdateDesign(kind store.DesignKind) fiber.Handler {
 		if err != nil {
 			return err
 		}
-		row, _, _, err := parseDesignBody(kind, c)
+		row, newRepoID, _, err := parseDesignBody(kind, c)
 		if err != nil {
 			return bodyErr(c, err)
+		}
+		// repo 归属不可经 PUT 变更：授权按当前 repo 的项目判定，放行换库会把
+		// 写落到未授权项目（项目叠加写手搬库到无权项目）。同值整行提交不受影响。
+		if _, curRepoID := designRowRef(cur); newRepoID != curRepoID {
+			return bodyErr(c, errors.New("不允许变更所属代码库"))
 		}
 		switch r := row.(type) {
 		case *model.EnumDesign:
