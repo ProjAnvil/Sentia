@@ -102,14 +102,16 @@ const router = useRouter()
 // 菜单 key ↔ 路由（RBAC v2：/menus 只发 key/label/group，路径映射在前端维护）
 const MENU_PATHS: Record<string, string> = {
   dashboard: '/', features: '/features', pipelines: '/pipelines', apis: '/apis',
-  'redis-keys': '/redis-keys', 'test-cases': '/test-cases', sprints: '/sprints',
+  'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
+  'test-cases': '/test-cases', sprints: '/sprints',
   releases: '/releases', chat: '/chat',
 }
 // 静态兜底（/menus 不可用时）：全员业务区 + 问答置灰（B2 策略）
 const FALLBACK = [
   { key: 'dashboard', label: '仪表盘' }, { key: 'features', label: '功能(Feature)' },
   { key: 'pipelines', label: '执行流水线' }, { key: 'apis', label: 'API 接口' },
-  { key: 'redis-keys', label: '缓存设计' }, { key: 'test-cases', label: '测试用例' },
+  { key: 'redis-keys', label: '缓存设计' }, { key: 'enum-designs', label: '枚举设计' },
+  { key: 'database-designs', label: '数据库设计' }, { key: 'test-cases', label: '测试用例' },
   { key: 'sprints', label: '迭代' }, { key: 'releases', label: '发布记录' },
   { key: 'chat', label: 'Chatbot' },
 ]

@@ -2,7 +2,8 @@
 export default {
   menu: {
     dashboard: 'Dashboard', features: 'Features', pipelines: 'Pipelines', apis: 'APIs',
-    'redis-keys': 'Cache Design', 'test-cases': 'Test Cases', sprints: 'Sprints', releases: 'Releases',
+    'redis-keys': 'Cache Design', 'enum-designs': 'Enum Designs', 'database-designs': 'Database Designs',
+    'test-cases': 'Test Cases', sprints: 'Sprints', releases: 'Releases',
     chat: 'Chat', llm: 'Model Settings', repos: 'Services & Repos', databases: 'Databases',
     probes: 'Probes', templates: 'Templates', plugins: 'Plugins', org: 'Organization & Roles',
     projects: 'Projects', audit: 'Audit Log',
@@ -32,5 +33,25 @@ export default {
     empty: 'No file index yet — run a perception scan first', noFileSelected: 'Select a file on the left to view it',
     truncated: 'File exceeds 1MB — showing the first 1MB only', close: 'Close', lines: '{n} lines',
     loadFailed: 'Failed to load',
+  },
+  // Enum/database design pages (design materials v2 Task 7): CRUD/JSON validation/draft confirm
+  designs: {
+    createEnum: 'New Enum Design', editEnum: 'Edit Enum Design',
+    createDatabase: 'New Database Design', editDatabase: 'Edit Database Design',
+    name: 'Name', code: 'Code', description: 'Description',
+    values: 'Values', valuesJson: 'Values JSON',
+    tables: 'Tables', tablesJson: 'Tables JSON',
+    repo: 'Repo', database: 'Database', noDatabase: 'None', status: 'Status',
+    draft: 'Draft', confirmed: 'Confirmed', aiGenerated: 'AI Generated',
+    edit: 'Edit', del: 'Delete', confirmBtn: 'Confirm', rejectBtn: 'Reject',
+    cancel: 'Cancel', save: 'Save', register: 'Add one', clearSearch: 'Clear search',
+    requiredHint: '* Required',
+    namePh: 'e.g. Account status', codePh: 'e.g. AccountStatus', dbNamePh: 'e.g. core_banking',
+    searchEnum: 'Search name / code / description', searchDatabase: 'Search name / description',
+    emptyEnum: 'No enum designs yet', emptyDatabase: 'No database designs yet',
+    emptyFiltered: 'No matching designs — they may have been deleted',
+    errName: 'Name is required', errCode: 'Code is required', errRepo: 'Select a repo', errJson: 'Invalid JSON',
+    rejectTitle: 'Reject design', rejectText: 'Rejecting deletes this design: {name}',
+    deleteTitle: 'Delete design', deleteTextEnum: 'Delete enum design {name}?', deleteTextDatabase: 'Delete database design {name}?',
   },
 }

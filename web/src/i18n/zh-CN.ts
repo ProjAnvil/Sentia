@@ -2,7 +2,8 @@
 export default {
   menu: {
     dashboard: '仪表盘', features: '功能', pipelines: '执行流水线', apis: 'API 接口',
-    'redis-keys': '缓存设计', 'test-cases': '测试用例', sprints: '迭代', releases: '发布记录',
+    'redis-keys': '缓存设计', 'enum-designs': '枚举设计', 'database-designs': '数据库设计',
+    'test-cases': '测试用例', sprints: '迭代', releases: '发布记录',
     chat: '问答', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织与权限',
     projects: '项目管理', audit: '审计日志',
@@ -32,5 +33,25 @@ export default {
     empty: '暂无文件索引，请先执行「感知索引」', noFileSelected: '在左侧选择文件查看内容',
     truncated: '文件超过 1MB，仅显示前 1MB 内容', close: '关闭', lines: '{n} 行',
     loadFailed: '加载失败',
+  },
+  // 枚举/数据库设计页（设计物料 v2 Task 7）：CRUD/JSON 校验/草稿确认
+  designs: {
+    createEnum: '新建枚举设计', editEnum: '编辑枚举设计',
+    createDatabase: '新建数据库设计', editDatabase: '编辑数据库设计',
+    name: '名称', code: '代码标识', description: '说明',
+    values: '枚举值', valuesJson: '枚举值 JSON',
+    tables: '表结构', tablesJson: '表结构 JSON',
+    repo: '代码库', database: '关联数据库', noDatabase: '不关联', status: '状态',
+    draft: '草稿', confirmed: '已确认', aiGenerated: 'AI 生成',
+    edit: '编辑', del: '删除', confirmBtn: '确认', rejectBtn: '拒绝',
+    cancel: '取消', save: '保存', register: '注册', clearSearch: '清除搜索',
+    requiredHint: '* 为必填',
+    namePh: '如：账户状态', codePh: '如：AccountStatus', dbNamePh: '如：core_banking',
+    searchEnum: '搜索名称 / 标识 / 说明', searchDatabase: '搜索名称 / 说明',
+    emptyEnum: '还没有枚举设计', emptyDatabase: '还没有数据库设计',
+    emptyFiltered: '没有匹配的设计，可能已被删除',
+    errName: '请输入名称', errCode: '请输入代码标识', errRepo: '请选择所属代码库', errJson: 'JSON 格式不正确',
+    rejectTitle: '拒绝设计', rejectText: '拒绝后将删除该设计：{name}',
+    deleteTitle: '删除设计', deleteTextEnum: '删除枚举设计 {name}？', deleteTextDatabase: '删除数据库设计 {name}？',
   },
 }

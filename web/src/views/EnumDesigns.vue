@@ -1,0 +1,259 @@
+<template>
+  <div>
+    <div class="flex justify-end mb-3">
+      <button
+        class="btn btn-primary btn-sm"
+        :class="{ 'btn-disabled': !canWrite }"
+        :title="canWrite ? undefined : deniedText"
+        @click="openCreate"
+      >{{ t('designs.createEnum') }}</button>
+    </div>
+
+    <DataTable
+      v-model:page="page"
+      v-model:keyword="keyword"
+      :rows="list"
+      :loading="loading"
+      :error="error"
+      :columns="7"
+      :searchable="{ placeholder: t('designs.searchEnum'), predicate: matchRow }"
+      @retry="reload"
+    >
+      <template #columns>
+        <th>{{ t('designs.name') }}</th><th>{{ t('designs.code') }}</th><th>{{ t('designs.description') }}</th><th>{{ t('designs.values') }}</th><th>{{ t('designs.repo') }}</th><th>{{ t('designs.status') }}</th><th></th>
+      </template>
+      <template #row="{ row }">
+        <tr>
+          <td>{{ row.name }}</td>
+          <td><code class="text-xs">{{ row.code }}</code></td>
+          <td class="max-w-48 truncate" :title="row.description">{{ row.description || '—' }}</td>
+          <td class="max-w-48 truncate" :title="row.values_json"><code class="text-xs">{{ row.values_json || '—' }}</code></td>
+          <td>{{ repoName(row.repo_id) }}</td>
+          <td>
+            <span v-if="row.status === 'draft'" class="badge badge-warning badge-sm">{{ t('designs.draft') }}</span>
+            <span v-else class="badge badge-success badge-sm">{{ t('designs.confirmed') }}</span>
+            <span v-if="row.source === 'ai'" class="badge badge-outline badge-sm ml-1">{{ t('designs.aiGenerated') }}</span>
+          </td>
+          <td class="text-right whitespace-nowrap">
+            <!-- 草稿行：确认/拒绝（仅可写者可见——只读者无草稿处置动作） -->
+            <template v-if="row.status === 'draft'">
+              <template v-if="canWrite">
+                <button class="btn btn-xs btn-outline btn-primary" @click="confirmRow(row)">{{ t('designs.confirmBtn') }}</button>
+                <button class="btn btn-xs btn-ghost text-error" @click="rejectRow(row)">{{ t('designs.rejectBtn') }}</button>
+              </template>
+            </template>
+            <!-- 已确认行：编辑/删除（RedisKeys 同款置灰） -->
+            <template v-else>
+              <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('designs.edit') }}</button>
+              <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('designs.del') }}</button>
+            </template>
+          </td>
+        </tr>
+      </template>
+      <template #empty="{ sourceTotal }">
+        <template v-if="sourceTotal === 0">
+          {{ t('designs.emptyEnum') }}——<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('designs.register') }}</button>
+        </template>
+        <template v-else>
+          {{ t('designs.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('designs.clearSearch') }}</button>
+        </template>
+      </template>
+    </DataTable>
+
+    <!-- 新建/编辑（AppModal + useForm：名称/代码标识必填，ValuesJSON 存 JSON.parse 校验） -->
+    <AppModal :open="dlg" :title="editing ? t('designs.editEnum') : t('designs.createEnum')" @close="dlg = false">
+      <div class="space-y-3">
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('designs.requiredHint') }}</p>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">{{ t('designs.repo') }}<span class="text-error" aria-hidden="true">*</span></legend>
+          <!-- repo 归属创建后不可变更（PUT 拒绝 repo_id 变更），编辑时锁定 -->
+          <select
+            v-model="form.repo_id"
+            class="select select-bordered w-full"
+            :class="{ 'select-error': errors.repo_id }"
+            :disabled="!!editing"
+          >
+            <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
+          </select>
+          <p v-if="errors.repo_id" class="text-xs text-error mt-1" role="alert">{{ t('designs.errRepo') }}</p>
+        </fieldset>
+        <div class="grid grid-cols-2 gap-3">
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">{{ t('designs.name') }}<span class="text-error" aria-hidden="true">*</span></legend>
+            <input
+              v-model="form.name"
+              class="input input-bordered w-full"
+              :placeholder="t('designs.namePh')"
+              :class="{ 'input-error': errors.name }"
+              :aria-invalid="!!errors.name"
+            />
+            <p v-if="errors.name" class="text-xs text-error mt-1" role="alert">{{ t('designs.errName') }}</p>
+          </fieldset>
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">{{ t('designs.code') }}<span class="text-error" aria-hidden="true">*</span></legend>
+            <!-- code 为自然键（repo, code），创建后不可变更 -->
+            <input
+              v-model="form.code"
+              class="input input-bordered w-full"
+              :placeholder="t('designs.codePh')"
+              :class="{ 'input-error': errors.code }"
+              :aria-invalid="!!errors.code"
+              :disabled="!!editing"
+            />
+            <p v-if="errors.code" class="text-xs text-error mt-1" role="alert">{{ t('designs.errCode') }}</p>
+          </fieldset>
+        </div>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">{{ t('designs.description') }}</legend>
+          <textarea v-model="form.description" class="textarea textarea-bordered w-full"></textarea>
+        </fieldset>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">{{ t('designs.valuesJson') }}</legend>
+          <textarea
+            v-model="form.values_json"
+            class="textarea textarea-bordered w-full font-mono text-xs"
+            :class="{ 'textarea-error': errors.values_json }"
+            :aria-invalid="!!errors.values_json"
+            placeholder='{"ACTIVE": 1, "FROZEN": 2}'
+          ></textarea>
+          <p v-if="errors.values_json" class="text-xs text-error mt-1" role="alert">{{ t('designs.errJson') }}</p>
+        </fieldset>
+      </div>
+      <div class="modal-action">
+        <button class="btn" @click="dlg = false">{{ t('designs.cancel') }}</button>
+        <button class="btn btn-primary" :disabled="saving" @click="save">
+          <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('designs.save') }}
+        </button>
+      </div>
+    </AppModal>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api, errMsg } from '../api/http'
+import { toast, confirmDialog } from '../ui/feedback'
+import { useAsyncPage } from '../ui/useAsyncPage'
+import DataTable from '../ui/DataTable.vue'
+import AppModal from '../ui/AppModal.vue'
+import { useForm } from '../ui/useForm'
+import { rbacDeniedText } from '../ui/labels'
+import { useAuth } from '../stores/auth'
+
+const { t } = useI18n()
+const auth = useAuth()
+const canWrite = computed(() => auth.can('entity:write'))
+const deniedText = rbacDeniedText(['entity:write'])
+
+const page = ref(1)
+const keyword = ref('')
+const dlg = ref(false)
+const saving = ref(false)
+// 编辑中的行（PUT 全量替换须回显 repo_id 等不可变字段，防止 400「不允许变更所属代码库」）
+const editing = ref<any | null>(null)
+
+// 空/合法 JSON 才放行（结构化编辑器超出本期范围，textarea + JSON.parse 校验）
+const isJSON = (v: string) => {
+  if (!v.trim()) return true
+  try { JSON.parse(v); return true } catch { return false }
+}
+
+const { form, errors, run, reset } = useForm(
+  {
+    repo_id: [{ type: 'custom', msg: 'repo', check: (v) => !!v }],
+    name: [{ type: 'required', msg: 'name' }],
+    code: [{ type: 'required', msg: 'code' }],
+    values_json: [{ type: 'custom', msg: 'json', check: (v) => isJSON(String(v ?? '')) }],
+  },
+  { repo_id: null as number | null, name: '', code: '', description: '', values_json: '' },
+)
+
+const { data, loading, error, reload } = useAsyncPage(async () => {
+  const [{ data: l }, { data: r }] = await Promise.all([
+    api.get('/enum-designs', { _silent: true }),
+    api.get('/repos', { _silent: true, _skipProject: true }),
+  ])
+  return { list: l || [], repos: r || [] }
+})
+const list = computed(() => data.value?.list || [])
+const repos = computed(() => data.value?.repos || [])
+
+const repoName = (id: number) => repos.value.find((r) => r.id === id)?.name || '—'
+const matchRow = (row: any, kw: string) =>
+  `${row.name} ${row.code} ${row.description || ''} ${repoName(row.repo_id)}`.toLowerCase().includes(kw.toLowerCase())
+
+function openCreate() {
+  if (!canWrite.value) return
+  editing.value = null
+  reset({ repo_id: repos.value[0]?.id ?? null })
+  dlg.value = true
+}
+function openEdit(row: any) {
+  if (!canWrite.value) return
+  editing.value = row
+  reset({ repo_id: row.repo_id, name: row.name, code: row.code, description: row.description, values_json: row.values_json || '' })
+  dlg.value = true
+}
+async function save() {
+  await run(async () => {
+    saving.value = true
+    try {
+      if (editing.value) {
+        // PUT 全量替换：repo_id/code/status/source 回显当前行（服务端拒绝 repo_id 变更）
+        await api.put(`/enum-designs/${editing.value.id}`, {
+          id: editing.value.id,
+          repo_id: editing.value.repo_id,
+          project_id: editing.value.project_id,
+          code: editing.value.code,
+          name: form.name,
+          description: form.description,
+          values_json: form.values_json,
+          status: editing.value.status,
+          source: editing.value.source,
+        })
+      } else {
+        await api.post('/enum-designs', form)
+      }
+      dlg.value = false
+      reload()
+    } catch (e) { toast(errMsg(e), 'error') }
+    finally { saving.value = false }
+  })
+}
+// 草稿定稿：draft → confirmed（DEFINES 图谱边随重建落图，幂等）
+async function confirmRow(row: any) {
+  if (!canWrite.value) return
+  try {
+    await api.post(`/enum-designs/${row.id}/confirm`)
+    reload()
+  } catch (e) { toast(errMsg(e), 'error') }
+}
+// 拒绝 = 删行（草稿废弃）
+async function rejectRow(row: any) {
+  if (!canWrite.value) return
+  const ok = await confirmDialog(
+    t('designs.rejectText', { name: row.code }),
+    t('designs.rejectTitle'),
+    { tone: 'danger', confirmText: t('designs.rejectBtn'), cancelText: t('designs.cancel') },
+  )
+  if (!ok) return
+  try {
+    await api.post(`/enum-designs/${row.id}/reject`)
+    reload()
+  } catch (e) { toast(errMsg(e), 'error') }
+}
+async function del(row: any) {
+  if (!canWrite.value) return
+  const ok = await confirmDialog(
+    t('designs.deleteTextEnum', { name: row.code }),
+    t('designs.deleteTitle'),
+    { tone: 'danger', confirmText: t('designs.del'), cancelText: t('designs.cancel') },
+  )
+  if (!ok) return
+  try {
+    await api.delete(`/enum-designs/${row.id}`)
+    reload()
+  } catch (e) { toast(errMsg(e), 'error') }
+}
+</script>
