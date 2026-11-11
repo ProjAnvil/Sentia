@@ -30,7 +30,7 @@ export default {
   },
   // Error-code namespace (error-code spec §5.2): keys = backend errcode registry codes verbatim;
   // zh values = the Chinese hardcodes each site used before Task 2, or accurate translations (the
-  // 「邮箱或密码错误」 of AUTH_INVALID_CREDENTIALS is the e2e auth.spec assertion baseline — do not change). en-US covers the same set.
+  // the zh value of AUTH_INVALID_CREDENTIALS is the e2e auth.spec assertion baseline — do not change. en-US covers the same set.
   // Parameterized templates ({err}/{action} etc.) are recorded with their static semantics: a no-arg vue-i18n call drops
   // interpolation placeholders, and a verbatim template would render dangling punctuation.
   // T8 full coverage: all 48 registry codes (internal/errcode/codes.go) recorded one by one; the two files share the same key set.

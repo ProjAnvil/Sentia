@@ -55,7 +55,7 @@ api.interceptors.response.use(
 )
 
 // errText fallback chain (error-code spec §5.1): err.<CODE> entry → backend English original →
-// axios message → generic failure copy common.requestFailed (the former '请求失败' hardcode migrated into
+// axios message → generic failure copy common.requestFailed (the former generic-failure hardcode migrated into
 // the i18n dual dictionaries). vue-i18n returns the key itself for missing entries, which is how absence is detected to fall to the next level.
 export function errText(e: any, code?: string): string {
   const c = code || e?.code || e?.response?.data?.code
