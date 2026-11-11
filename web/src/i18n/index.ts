@@ -1,5 +1,5 @@
-// i18n 入口（规格 2026-11-11-i18n DR1）：zh-CN 默认（存量体验不变），en-US fallback；
-// 语言持久化 localStorage('sentia_lang')，切换即改 <html lang>。
+// i18n entry (spec 2026-11-11-i18n DR1): zh-CN default (existing experience unchanged), en-US fallback;
+// language persists in localStorage('sentia_lang'); switching updates <html lang> immediately.
 import { createI18n } from 'vue-i18n'
 import zhCN from './zh-CN'
 import enUS from './en-US'
@@ -20,8 +20,8 @@ export function setLocale(locale: 'zh-CN' | 'en-US') {
 }
 document.documentElement.lang = i18n.global.locale.value === 'zh-CN' ? 'zh-CN' : 'en'
 
-// tKey(namespace, key, fallback)：DB 英文配置（menu key/group 键/setting 键）的展示查询，
-// 无词条回退英文原文。非组件上下文（labels.ts 等）用它。
+// tKey(namespace, key, fallback): display lookup for English DB configuration (menu keys/group keys/setting keys),
+// falling back to the English original when no entry exists. Non-component contexts (labels.ts etc.) use it.
 export function tKey(ns: 'menu' | 'group' | 'action' | 'setting' | 'common', key: string, fallback = ''): string {
   const v = i18n.global.t(`${ns}.${key}`)
   return v === `${ns}.${key}` ? fallback || key : v
@@ -29,5 +29,5 @@ export function tKey(ns: 'menu' | 'group' | 'action' | 'setting' | 'common', key
 
 export default i18n
 
-// 命名导出（labels.ts 等非组件上下文直接消费实例）
+// Named exports (non-component contexts like labels.ts consume the instance directly)
 export { i18n }

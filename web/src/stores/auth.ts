@@ -1,15 +1,15 @@
 import { defineStore } from 'pinia'
 import { api } from '../api/http'
 
-// 权限矩阵条目（GET /matrix），用于前端 can(action) 提前 affordance（P2-2）。
+// Permission-matrix entries (GET /matrix), used by the frontend can(action) for early affordances (P2-2).
 interface RoleMatrixEntry {
   role: string
   action: string
   allowed: boolean
 }
 
-// 菜单注册表行（GET /menus，RBAC v2 DR1）：key ↔ 路由映射在前端，服务端只发
-// key/label/group/scope——菜单可见性的唯一事实源是后端按矩阵推导的结果。
+// Menu-registry rows (GET /menus, RBAC v2 DR1): the key ↔ route mapping lives in the frontend; the server only sends
+// key/label/group/scope — the single source of truth for menu visibility is the backend's matrix-derived result.
 export interface MenuRow {
   key: string
   label: string
@@ -29,8 +29,8 @@ export const useAuth = defineStore('auth', {
   }),
   getters: {
     loggedIn: () => !!localStorage.getItem('sentia_token'),
-    // can(action)：admin 直通；否则用户所属组 ∩ matrix(role=组, action).allowed。
-    // 置灰/拦截只影响写操作 affordance，读浏览不受限（与后端 403 行为一致）。
+    // can(action): admin passes through; otherwise user groups ∩ matrix(role=group, action).allowed.
+    // Graying out/blocking affects only write affordances; read browsing is unrestricted (consistent with backend 403 behavior).
     can(state) {
       return (action: string): boolean => {
         if (state.user?.is_admin) return true
@@ -62,7 +62,7 @@ export const useAuth = defineStore('auth', {
       this.menus = []
     },
     async fetchMe() {
-      // /auth/me、/matrix、/menus 并行；matrix/menus 失败不阻塞登录态
+      // /auth/me, /matrix, /menus in parallel; matrix/menus failures don't block the logged-in state
       const [me, matrix, menus] = await Promise.all([
         api.get('/auth/me'),
         api.get('/matrix', { _silent: true }).catch(() => ({ data: [] as RoleMatrixEntry[] })),

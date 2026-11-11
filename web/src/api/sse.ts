@@ -1,8 +1,8 @@
-// SSE 订阅预留（本期仅建签名，不迁移 Chat.vue，见 P0-2 规格 §2.3）：
-// 后端将来暴露 GET /api/runs/:id/events（seq 递增模型已在
-// internal/store/agent.go 的 ListEventsAfter 中）后，用 subscribe(url, { onEvent })
-// 替换 usePolling——前提是状态变化 → UI 反应的逻辑已收敛到 onNodeChanged 类回调。
-// 指数退避重连：1s/2s/4s…封顶 30s，复用 usePolling 的 degraded 降级条 UI。
+// SSE subscription placeholder (this phase only builds the signature; Chat.vue is not migrated, see P0-2 spec §2.3):
+// once the backend exposes GET /api/runs/:id/events (the increasing-seq model already lives in
+// ListEventsAfter in internal/store/agent.go), replace usePolling with subscribe(url, { onEvent })
+// — provided state-change → UI-reaction logic has converged into onNodeChanged-style callbacks.
+// Exponential-backoff reconnect: 1s/2s/4s… capped at 30s, reusing usePolling's degraded banner UI.
 export interface SseEvent {
   event: string
   data: any
@@ -40,7 +40,7 @@ export function subscribe(
       try {
         data = JSON.parse(ev.data)
       } catch {
-        /* 非 JSON 载荷按原样透传 */
+        /* non-JSON payloads are passed through as-is */
       }
       opts.onEvent({ event: 'message', data })
     }

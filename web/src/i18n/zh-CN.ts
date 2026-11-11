@@ -1,4 +1,4 @@
-// zh-CN 字典（i18n 规格 2026-11-11-i18n）：DB 英文基准的展示层中文翻译。
+// zh-CN dictionary (i18n spec 2026-11-11-i18n): display-layer Chinese translations keyed off the English DB baseline.
 export default {
   menu: {
     dashboard: '仪表盘', features: '功能', pipelines: '执行流水线', apis: 'API 接口',
@@ -28,12 +28,12 @@ export default {
     language: '语言', openNav: '打开导航',
     requestFailed: '请求失败',
   },
-  // 错误码命名空间（错误码规格 §5.2）：键 = 后端 errcode 注册表码原样；
-  // zh 值 = Task 2 之前各站点硬编码中文或准确翻译（AUTH_INVALID_CREDENTIALS
-  // 的「邮箱或密码错误」为 e2e auth.spec 断言基准，勿改）。en-US 同步收录。
-  // 带参数模板（{err}/{action} 等）取其静态语义：vue-i18n 无参调用会丢弃
-  // 插值占位符，逐字模板会渲染出悬空标点。
-  // T8 全量：注册表 48 码（internal/errcode/codes.go）逐码收录，两文件键集一致。
+  // Error-code namespace (error-code spec §5.2): keys = backend errcode registry codes verbatim;
+  // zh values = the Chinese hardcodes each site used before Task 2, or accurate translations (the
+  // 「邮箱或密码错误」 of AUTH_INVALID_CREDENTIALS is the e2e auth.spec assertion baseline — do not change). en-US covers the same set.
+  // Parameterized templates ({err}/{action} etc.) are recorded with their static semantics: a no-arg vue-i18n call drops
+  // interpolation placeholders, and a verbatim template would render dangling punctuation.
+  // T8 full coverage: all 48 registry codes (internal/errcode/codes.go) recorded one by one; the two files share the same key set.
   err: {
     AUTH_UNAUTHENTICATED: '未登录或会话过期',
     AUTH_INVALID_CREDENTIALS: '邮箱或密码错误',
@@ -84,14 +84,14 @@ export default {
     SETTING_UNKNOWN_KEY: '未知的设置项',
     GRAY_PERCENT_INVALID: '灰度百分比必须在 0-100 之间',
   },
-  // 代码浏览 drawer（Task 4A：Shiki 高亮 / 文件树 / 截断提示）
+  // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {
     browse: '浏览代码', fileTree: '文件树', fileCount: '{n} 个文件',
     empty: '暂无文件索引，请先执行「感知索引」', noFileSelected: '在左侧选择文件查看内容',
     truncated: '文件超过 1MB，仅显示前 1MB 内容', close: '关闭', lines: '{n} 行',
     loadFailed: '加载失败',
   },
-  // 枚举/数据库设计页（设计物料 v2 Task 7）：CRUD/JSON 校验/草稿确认
+  // Enum/database design pages (design materials v2 Task 7): CRUD/JSON validation/draft confirmation
   designs: {
     createEnum: '新建枚举设计', editEnum: '编辑枚举设计',
     createDatabase: '新建数据库设计', editDatabase: '编辑数据库设计',
@@ -111,13 +111,13 @@ export default {
     rejectTitle: '拒绝设计', rejectText: '拒绝后将删除该设计：{name}',
     deleteTitle: '删除设计', deleteTextEnum: '删除枚举设计 {name}？', deleteTextDatabase: '删除数据库设计 {name}？',
   },
-  // AI 感知设计（Task 10）：Repos 行内派遣 + latest 轮询 + 草稿跳转
+  // AI perception design (Task 10): Repos inline dispatch + latest polling + draft jump
   perceive: {
     action: 'AI 感知设计', running: 'AI 感知中…', viewDrafts: '查看草稿',
     doneToast: '感知完成：设计草稿已生成', goConfirm: '去确认',
     failed: '感知失败', timeout: '感知任务长时间未结束，已停止轮询，可稍后重试',
   },
-  // 统计卡（Dashboard/Pipelines stats 化）：指标标题
+  // Stat cards (Dashboard/Pipelines stats-ification): metric titles
   stats: {
     featureTotal: '功能总数', running: '运行中', waitingReview: '等审核',
     failedToday: '今日失败', doneToday: '今日完成',

@@ -36,7 +36,7 @@ const routes = [
           { path: 'audit', component: () => import('./views/Audit.vue') },
         ],
       },
-      // 旧路径 redirect 到 /settings 分区
+      // legacy paths redirect into the /settings sections
       { path: 'repos', redirect: '/settings/repos' },
       { path: 'databases', redirect: '/settings/databases' },
       { path: 'templates', redirect: '/settings/templates' },

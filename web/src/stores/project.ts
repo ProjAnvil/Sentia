@@ -2,21 +2,21 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { api } from '../api/http'
 
-// project 全局切换器状态（物料关联规格 §4.1/§9.5）。
+// Global project switcher state (materials-to-specs §4.1/§9.5).
 export interface ProjectOption {
   id: number
   name: string
 }
 
-// 当前选中项目（0 = 全部项目）。模块级 ref 而非 store 私有状态：http.ts 请求拦截器
-// 在组件/pinia 上下文之外读取（无 active pinia 可调 useProjectStore()），两侧共享
-// 同一模块单例引用；Pinia store 包装它对外提供 actions 与选项列表。
+// Currently selected project (0 = all projects). A module-level ref rather than private store state: the http.ts request interceptor
+// reads it outside component/pinia context (no active pinia to call useProjectStore()); both sides share
+// the same module singleton reference; the Pinia store wraps it to expose actions and the options list.
 export const currentProjectId = ref(0)
 
 const STORAGE_KEY = 'sentia_project'
 
-// 同步初始化（先于 App 挂载，避免 router-view 按 project 重挂两次）：URL ?project=
-// 优先（深链/分享），回退 localStorage。直接读 window.location，不引入 router 依赖环。
+// Synchronous initialization (before App mounts, so router-view doesn't remount twice on project change): URL ?project=
+// takes precedence (deep links/sharing), falling back to localStorage. Reads window.location directly to avoid a router dependency cycle.
 ;(function init() {
   const fromUrl = Number(new URLSearchParams(window.location.search).get('project'))
   if (Number.isFinite(fromUrl) && fromUrl > 0) {
@@ -32,14 +32,14 @@ export const useProject = defineStore('project', () => {
   const projects = ref<ProjectOption[]>([])
   const loaded = ref(false)
 
-  // 切换器下拉数据（GET /projects 读侧全员可读）；失败静默降级为仅「全部项目」。
+  // Switcher dropdown data (GET /projects read side is readable by all); on failure, silently degrade to "all projects" only.
   async function ensureLoaded(force = false) {
     if (loaded.value && !force) return
     try {
       const { data } = await api.get('/projects', { _silent: true })
       projects.value = (data || []).map((p: any) => ({ id: p.id, name: p.name }))
       loaded.value = true
-      // 选中的项目已不存在（或 localStorage 残留旧 ID）→ 回到「全部项目」
+      // Selected project no longer exists (or localStorage holds a stale ID) → fall back to "all projects"
       if (currentProjectId.value > 0 && !projects.value.some((p) => p.id === currentProjectId.value)) {
         setProject(0)
       }
@@ -48,7 +48,7 @@ export const useProject = defineStore('project', () => {
     }
   }
 
-  // 0 = 「全部项目」（移除持久化记忆）；>0 = 选定具体项目（严格过滤，§4.1 表）
+  // 0 = "all projects" (persistent memory removed); >0 = a specific project selected (strict filtering, §4.1 table)
   function setProject(id: number) {
     currentProjectId.value = id > 0 ? Math.floor(id) : 0
     if (currentProjectId.value > 0) localStorage.setItem(STORAGE_KEY, String(currentProjectId.value))

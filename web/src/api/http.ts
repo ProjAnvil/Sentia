@@ -4,9 +4,9 @@ import router from '../router'
 import { currentProjectId } from '../stores/project'
 import { i18n } from '../i18n'
 
-// _silent：高频轮询请求标记——失败时跳过统一 toast（避免轰炸），由调用方
-// 自行呈现「连接中断」类状态条；401 登录跳转不受影响。
-// _skipProject：跳过 project_id 注入（如挂靠/声明弹窗需要全量列表，§4.1 例外口）。
+// _silent: marker for high-frequency polling requests — failures skip the unified toast (avoiding spam); the caller
+// presents its own "connection lost" style status bar; the 401 login redirect is unaffected.
+// _skipProject: skip project_id injection (e.g. attach/declaration modals need the full list, §4.1 exception hatch).
 declare module 'axios' {
   export interface AxiosRequestConfig {
     _silent?: boolean
@@ -16,10 +16,10 @@ declare module 'axios' {
 
 export const api = axios.create({ baseURL: '/api' })
 
-// project 全局切换器（物料关联规格 §4.1/§9.5）：选定具体项目时对六个列表端点统一
-// 注入 project_id query（0/缺省 = 全部），页面不逐个手写。仅精确匹配列表路径——
-// 详情/子资源端点（/features/:id、/features/:id/requirements 等）不受影响；
-// 调用方已显式带 project_id 时不覆盖。
+// Global project switcher (materials-to-specs §4.1/§9.5): when a specific project is selected, uniformly inject the
+// project_id query into six list endpoints (0/omitted = all); pages don't hand-write it per call. Exact list-path matches only —
+// detail/sub-resource endpoints (/features/:id, /features/:id/requirements etc.) are unaffected;
+// an explicitly supplied project_id from the caller is not overridden.
 const PROJECT_SCOPED_LISTS = new Set(['/features', '/sprints', '/repos', '/releases', '/test-cases', '/pipelines'])
 
 api.interceptors.request.use((config) => {
@@ -40,8 +40,8 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (resp) => resp,
   (err) => {
-    // 错误码透传（错误码规格 §5.1）：后端 {"error","code"} 的 code 挂到 err
-    // 对象，供 errText 翻译与 ErrorState 的 data-code 渲染复用。
+    // Error-code passthrough (error-code spec §5.1): the code from the backend {"error","code"} is attached to the err
+    // object, reused by errText translation and ErrorState's data-code rendering.
     const code: string | undefined = err.response?.data?.code
     if (code) (err as any).code = code
     if (err.response?.status === 401) {
@@ -54,9 +54,9 @@ api.interceptors.response.use(
   }
 )
 
-// errText 回退链（错误码规格 §5.1）：err.<CODE> 词条 → 后端英文原文 →
-// axios message → 通用失败文案 common.requestFailed（原 '请求失败' 硬编码迁入
-// i18n 双词典）。vue-i18n 对缺失词条返回键本身，据此判定未收录落到下一级。
+// errText fallback chain (error-code spec §5.1): err.<CODE> entry → backend English original →
+// axios message → generic failure copy common.requestFailed (the former '请求失败' hardcode migrated into
+// the i18n dual dictionaries). vue-i18n returns the key itself for missing entries, which is how absence is detected to fall to the next level.
 export function errText(e: any, code?: string): string {
   const c = code || e?.code || e?.response?.data?.code
   if (c) {
@@ -66,6 +66,6 @@ export function errText(e: any, code?: string): string {
   return e?.response?.data?.error || e?.message || i18n.global.t('common.requestFailed')
 }
 
-// errMsg 保留为 errText 别名（错误码规格 §5.1）：存量调用零改动，
-// 自动获得错误码 i18n 能力。
+// errMsg is kept as an alias of errText (error-code spec §5.1): existing calls need zero changes
+// and automatically gain error-code i18n.
 export const errMsg = errText

@@ -1,4 +1,4 @@
-// 执行流水线域 api（SPEC-AE T11）：响应体保持后端 snake_case 直传，不做映射。
+// Pipeline-domain api (SPEC-AE T11): response bodies pass through backend snake_case as-is, no mapping.
 import { api } from './http'
 
 export interface Pipeline {
@@ -8,8 +8,8 @@ export interface Pipeline {
 }
 
 export const listPipelines = () => api.get('/pipelines')
-// §9.4 g：system_requirement_id 可选（分片引用）；分片引用时 spec_version 可缺省
-// （后端取该分片最新冻结版），legacy 全量路径必填。
+// §9.4 g: system_requirement_id is optional (shard reference); when referencing a shard, spec_version may be omitted
+// (the backend takes the shard's latest frozen version); required on the legacy full-document path.
 export const createPipeline = (b: {
   feature_id: number
   repo_id: number
@@ -18,7 +18,7 @@ export const createPipeline = (b: {
   spec_version?: number
   system_requirement_id?: number
 }) => api.post('/pipelines', b)
-// silent=true 供详情页 5s 轮询复用：失败不 toast（_silent，见 http.ts），由页面自置「连接中断」状态。
+// silent=true is reused by the detail page's 5s polling: failures don't toast (_silent, see http.ts); the page sets its own "connection lost" state.
 export const getPipeline = (id: number | string, silent = false) =>
   api.get(`/pipelines/${id}`, silent ? { _silent: true } : undefined)
 export const pipelineLogs = (id: number | string, after: number, silent = false) =>
