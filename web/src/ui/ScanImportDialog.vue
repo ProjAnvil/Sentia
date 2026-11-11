@@ -22,6 +22,10 @@
           <button class="btn join-item" :disabled="scanRunning" @click="browseDlg = true">浏览</button>
         </div>
         <p v-if="pathErr" id="err-scan-path" class="text-xs text-error mt-1" role="alert">{{ pathErr }}</p>
+        <label class="label cursor-pointer justify-start gap-2 py-1">
+          <input v-model="recursive" type="checkbox" class="checkbox checkbox-sm" :disabled="scanRunning" />
+          <span class="text-sm">包含子目录（递归，最多 3 层；已识别的项目不再下钻，跳过 node_modules 等）</span>
+        </label>
       </fieldset>
       <fieldset class="fieldset">
         <legend class="fieldset-legend">归属项目</legend>
@@ -83,8 +87,14 @@
                 <span v-else-if="it.duplicate" class="badge badge-ghost badge-sm">{{ scanRowStatusNames.duplicate }}</span>
                 <span v-else class="badge badge-success badge-sm">{{ scanRowStatusNames.fresh }}</span>
                 <span v-if="it.is_root" class="badge badge-info badge-sm ml-1">{{ scanRowStatusNames.root }}</span>
+                <span v-if="it.stack" class="badge badge-ghost badge-sm ml-1">{{ it.stack }}</span>
                 <span
-                  v-if="!it.remote_url && !it.registered && !it.duplicate"
+                  v-if="!it.has_git && !it.registered && !it.duplicate"
+                  class="badge badge-warning badge-sm ml-1"
+                  title="凭构建标志识别（非 git 仓库）：可接入做物料感知，agent 流水线（worktree/推送）不可用"
+                >{{ scanRowStatusNames.noGit }}</span>
+                <span
+                  v-else-if="!it.remote_url && !it.registered && !it.duplicate"
                   class="badge badge-warning badge-sm ml-1"
                   title="无远程地址：按本地路径接入，agent 执行不推送远端"
                 >{{ scanRowStatusNames.noRemote }}</span>
@@ -141,6 +151,7 @@ const emit = defineEmits<{ close: []; imported: [count: number] }>()
 const PATH_KEY = 'sentia.scanPath'
 const stage = ref<'input' | 'preview'>('input')
 const path = ref('')
+const recursive = ref(false)
 const pathErr = ref('')
 const projectId = ref<number | null>(null)
 const root = ref('')
@@ -157,7 +168,7 @@ const hasResult = computed(() => items.value.some((it) => it._done || it._err))
 const { run: runScan, running: scanRunning, hint: scanHint } = useLongTask(async () => {
   pathErr.value = ''
   try {
-    const { data } = await api.post('/repos/scan-disk', { path: path.value }, { _silent: true })
+    const { data } = await api.post('/repos/scan-disk', { path: path.value, recursive: recursive.value }, { _silent: true })
     root.value = data.root
     items.value = (data.items || []).map((it: any) => ({ ...it, _done: false, _err: '' }))
     picked.value = items.value.map((it: any) => !it.registered && !it.duplicate)

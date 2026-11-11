@@ -190,6 +190,7 @@ export const scanRowStatusNames = {
   duplicate: '本次重复',
   root: '根目录',
   noRemote: '无远程',
+  noGit: '非 git',
 } as const
 
 // 「全部项目」视图下未关联 project 物料的收敛入口文案（§4.1：选定具体项目时严格

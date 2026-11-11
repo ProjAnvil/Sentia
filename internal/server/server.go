@@ -808,14 +808,17 @@ type scanDiskItem struct {
 	Duplicate    bool  `json:"duplicate"`     // 本次结果内部重复（同 URL/路径）
 }
 
-// handleScanDisk 目录探查：body {path}，只读预览目录本身或一级子目录中的
-// git 仓库（路径以服务端视角为准，支持 ~）。不落库，导入复用 POST /repos。
+// handleScanDisk 目录探查：body {path, recursive}，只读预览目录本身或子目录中
+// 的项目目录（.git 或 go.mod/package.json/pom.xml/build.gradle/uv.lock 等构建
+// 标志；路径以服务端视角为准，支持 ~）。recursive=true 递归最多 3 层（检测到
+// 项目即不再下钻，跳过 node_modules 等）。不落库，导入复用 POST /repos。
 func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 	if _, err := s.require(c, "entity:write"); err != nil {
 		return err
 	}
 	var body struct {
-		Path string `json:"path"`
+		Path      string `json:"path"`
+		Recursive bool   `json:"recursive"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
@@ -834,7 +837,11 @@ func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 	if !info.IsDir() {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "路径不是目录"})
 	}
-	found, err := gitutil.DiscoverRepos(root)
+	maxDepth := 1
+	if body.Recursive {
+		maxDepth = 3
+	}
+	found, err := gitutil.DiscoverRepos(root, maxDepth)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不可读取：" + err.Error()})
 	}
