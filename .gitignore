@@ -7,3 +7,4 @@ e2e/node_modules/
 web/.e2e-data/
 web/playwright-report/
 web/test-results/
+.sentia.pid
