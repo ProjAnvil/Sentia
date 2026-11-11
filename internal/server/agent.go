@@ -82,10 +82,23 @@ func (s *Server) sweepStalePipelines() {
 func (s *Server) handlePipelines(c *fiber.Ctx) error {
 	s.sweepStalePipelines()
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	list, err := s.St.ListPipelines(limit, projectID)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, q)
+	list := []model.AgentPipeline{}
+	if all {
+		l, err := s.St.ListPipelines(limit, q)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		list = l
+	} else {
+		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+			l, _ := s.St.ListPipelines(limit, id)
+			list = append(list, l...)
+		}
+		if limit > 0 && len(list) > limit {
+			list = list[:limit]
+		}
 	}
 	running, waiting, failedToday, doneToday, err := s.St.PipelineSummaries()
 	if err != nil {
@@ -191,6 +204,12 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
+	}
+	// RBAC v2：经叠加授权时限定 feature 所属项目内下发
+	if !s.St.Allowed(u, "entity:write") {
+		if _, err := s.requireProject(c, "entity:write", s.projectOfFeature(body.FeatureID)); err != nil {
+			return err
+		}
 	}
 	if body.FeatureID <= 0 || body.RepoID <= 0 {
 		return bodyErr(c, errors.New("feature_id、repo_id 必填且为正整数"))

@@ -25,7 +25,7 @@ func openSeedStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Group{}, &model.RoleMatrixEntry{}, &model.Template{}); err != nil {
+	if err := db.AutoMigrate(&model.Group{}, &model.RoleMatrixEntry{}, &model.ProjectRoleMatrix{}, &model.MenuRegistry{}, &model.Template{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{db: db}

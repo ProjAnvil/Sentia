@@ -150,6 +150,20 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 			return err
 		}
 	}
+	// 2.1 项目成员（RBAC v2）：产品 owner / 开发·架构 maintainer / 测试·运维 member
+	projectRoles := map[string]string{
+		"pm@jiade.demo": "owner", "dev@jiade.demo": "maintainer", "arch@jiade.demo": "maintainer",
+		"qa@jiade.demo": "member", "ops@jiade.demo": "member",
+	}
+	for email, role := range projectRoles {
+		mu, err := st.GetUserByEmail(email)
+		if err != nil {
+			return err
+		}
+		if err := st.SetProjectMember(project.ID, mu.ID, role); err != nil {
+			return err
+		}
+	}
 	// 3. 7 个微服务仓库（本地演示目录 + 桩代码）
 	repoIDs := map[string]int64{}
 	for _, svc := range services {

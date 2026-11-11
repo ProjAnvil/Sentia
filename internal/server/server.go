@@ -147,6 +147,37 @@ func (s *Server) require(c *fiber.Ctx, action string) (*model.User, error) {
 	return u, nil
 }
 
+// requireProject RBAC v2 项目维度判定（规格 DR2/DR5）：全局矩阵允许 ∨ 项目叠加
+// 允许（projectID 由调用方从 body/query/资源反查解析）。拒绝审计附项目 id。
+func (s *Server) requireProject(c *fiber.Ctx, action string, projectID int64) (*model.User, error) {
+	u := userOf(c)
+	if !s.St.AllowedWithProject(u, action, projectID) {
+		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
+			fmt.Sprintf("%s %s %s project=%d", action, c.Method(), c.Path(), projectID))
+		return nil, fiber.NewError(fiber.StatusForbidden, "无权限执行 "+action)
+	}
+	return u, nil
+}
+
+// scopeProjectList 列表收敛（DR4）：系统管理员 project_id 原样（0=全部，all=true）；
+// 普通用户 0 → 成员项目合集；指定非成员项目 → 空集（返回空列表而非 403，避免探测）。
+func (s *Server) scopeProjectList(c *fiber.Ctx, q int64) (ids []int64, all bool) {
+	u := userOf(c)
+	if u == nil || s.St.IsSysAdmin(u) {
+		return nil, true
+	}
+	members := s.St.MemberProjectIDs(u.ID)
+	if q > 0 {
+		for _, id := range members {
+			if id == q {
+				return []int64{q}, false
+			}
+		}
+		return []int64{}, false
+	}
+	return members, false
+}
+
 func bodyErr(c *fiber.Ctx, err error) error {
 	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 }
@@ -201,6 +232,7 @@ func (s *Server) Handler() *fiber.App {
 		return c.Next()
 	})
 	api.Get("/auth/me", s.handleMe)
+	api.Get("/menus", s.handleMenus)
 	api.Get("/stats/dashboard", s.handleDashboard)
 
 	// C 层：组织与权限
@@ -469,6 +501,16 @@ func (s *Server) handleMe(c *fiber.Ctx) error {
 	})
 }
 
+// handleMenus 当前用户可见菜单（RBAC v2 DR1：global 纯全局矩阵，project 允许
+// 项目叠加）。前端随登录拉取缓存，作侧栏与设置分区的唯一来源。
+func (s *Server) handleMenus(c *fiber.Ctx) error {
+	menus, err := s.St.VisibleMenus(userOf(c))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(menus)
+}
+
 func (s *Server) handleDashboard(c *fiber.Ctx) error {
 	feats, err := s.St.ListFeatures(0)
 	if err != nil {
@@ -653,7 +695,7 @@ func (s *Server) handleProjects(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleCreateProject(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	u, err := s.require(c, "org:write") // DR10：项目管理属组织级配置
 	if err != nil {
 		return err
 	}
@@ -715,11 +757,12 @@ func (s *Server) handleProjectMembers(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleAddProjectMember(c *fiber.Ctx) error {
-	u, err := s.require(c, "org:write")
+	pid, _ := idParam(c, "id")
+	// DR10：本项目 owner/maintainer 经项目叠加 org:write 可管本项目成员
+	u, err := s.requireProject(c, "org:write", pid)
 	if err != nil {
 		return err
 	}
-	pid, _ := idParam(c, "id")
 	var body struct {
 		UserID int64  `json:"user_id"`
 		Role   string `json:"role"`
@@ -735,12 +778,12 @@ func (s *Server) handleAddProjectMember(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
-	u, err := s.require(c, "org:write")
+	pid, _ := idParam(c, "id")
+	uid, _ := idParam(c, "uid")
+	u, err := s.requireProject(c, "org:write", pid) // DR10：项目内成员管理
 	if err != nil {
 		return err
 	}
-	pid, _ := idParam(c, "id")
-	uid, _ := idParam(c, "uid")
 	if err := s.St.RemoveProjectMember(pid, uid); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -752,19 +795,29 @@ func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 
 // handleRepos 取 repo 列表；?project_id= 按项目过滤（规格 §4.1：0/缺省 = 全部）。
 func (s *Server) handleRepos(c *fiber.Ctx) error {
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	list, err := s.St.ListRepos(projectID)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, q)
+	out := []model.Repo{}
+	if all {
+		l, err := s.St.ListRepos(q)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		out = l
+	} else {
+		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+			l, _ := s.St.ListRepos(id)
+			out = append(out, l...)
+		}
 	}
-	return c.JSON(list)
+	return c.JSON(out)
 }
 
 // senseSem 限制注册后异步感知的并发数（扫描接入批量注册时避免克隆/索引 IO 风暴）。
 var senseSem = make(chan struct{}, 3)
 
 func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	u, err := s.requireAnyProject(c, "entity:write")
 	if err != nil {
 		return err
 	}
@@ -774,6 +827,12 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
+	}
+	// 指定项目归属时须为成员项目（叠加路径）；project_id=0 未关联仅全局可建
+	if body.Repo.ProjectID > 0 && !s.St.Allowed(u, "entity:write") {
+		if _, err := s.requireProject(c, "entity:write", body.Repo.ProjectID); err != nil {
+			return err
+		}
 	}
 	tokenEnc, err := s.Vault.Encrypt(body.Token)
 	if err != nil {
@@ -813,7 +872,7 @@ type scanDiskItem struct {
 // 标志；路径以服务端视角为准，支持 ~）。recursive=true 递归最多 3 层（检测到
 // 项目即不再下钻，跳过 node_modules 等）。不落库，导入复用 POST /repos。
 func (s *Server) handleScanDisk(c *fiber.Ctx) error {
-	if _, err := s.require(c, "entity:write"); err != nil {
+	if _, err := s.requireAnyProject(c, "entity:write"); err != nil {
 		return err
 	}
 	var body struct {
@@ -856,7 +915,7 @@ func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 // 不透出文件内容），供前端 FolderPicker 做系统级目录选择。path 空 = 用户 home，
 // 并附快捷根（主目录/Desktop/Documents/Downloads，存在才返回）。
 func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
-	if _, err := s.require(c, "entity:write"); err != nil {
+	if _, err := s.requireAnyProject(c, "entity:write"); err != nil {
 		return err
 	}
 	raw := strings.TrimSpace(c.Query("path"))
@@ -970,11 +1029,11 @@ func (s *Server) markScanItems(found []gitutil.DiscoveredRepo) ([]scanDiskItem, 
 }
 
 func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var body struct {
 		model.Repo
 		Token string `json:"token"`
@@ -998,11 +1057,11 @@ func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteRepo(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	if err := s.St.DeleteRepo(id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1026,11 +1085,14 @@ func (s *Server) handleRepoGroups(c *fiber.Ctx) error {
 // handleSetRepoGroups 全量替换 repo 的分组关联（body {groupIds:[...]}，空数组清空；
 // 校验分组真实存在；权限同 repo 更新 entity:write）。
 func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
 	if err != nil {
 		return err
 	}
-	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
@@ -1199,11 +1261,11 @@ func fnvHash(a int64, b string) int64 {
 
 // handleScanRepo 感知代码库（A2 + M1：注册后产出文件索引与 KB，HEAD 变化增量更新）。
 func (s *Server) handleScanRepo(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var body struct {
 		Force bool `json:"force"`
 	}
@@ -1272,6 +1334,12 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
+	// 数据源挂 repo：经叠加授权时限定 repo 所属项目
+	if !s.St.Allowed(u, "entity:write") {
+		if _, err := s.requireProject(c, "entity:write", s.projectOfRepo(body.RepoID)); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(body.Name) == "" {
 		return bodyErr(c, errors.New("数据库名称不能为空"))
 	}
@@ -1298,11 +1366,11 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteDatabase(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "entity:write", s.projectOfDatabase(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	if err := s.St.DeleteDatabase(id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1312,11 +1380,11 @@ func (s *Server) handleDeleteDatabase(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleSnapshot(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "entity:write", s.projectOfDatabase(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	dbType, err := s.St.DatabaseType(id)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
@@ -1408,12 +1476,22 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 // handleTestCases 取用例列表；?feature_id= / ?project_id= 过滤（规格 §4.1）。
 func (s *Server) handleTestCases(c *fiber.Ctx) error {
 	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	list, err := s.St.ListTestCases(featureID, projectID)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, q)
+	out := []model.TestCase{}
+	if all {
+		l, err := s.St.ListTestCases(featureID, q)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		out = l
+	} else {
+		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+			l, _ := s.St.ListTestCases(featureID, id)
+			out = append(out, l...)
+		}
 	}
-	return c.JSON(list)
+	return c.JSON(out)
 }
 
 func (s *Server) handleCreateTestCase(c *fiber.Ctx) error {
@@ -1424,6 +1502,12 @@ func (s *Server) handleCreateTestCase(c *fiber.Ctx) error {
 	var tc model.TestCase
 	if err := c.BodyParser(&tc); err != nil {
 		return bodyErr(c, err)
+	}
+	// 用例归属项目复核：经叠加授权时只能建在用例所属 feature 的项目内
+	if !s.St.Allowed(u, "testcase:write") {
+		if _, err := s.requireProject(c, "testcase:write", s.projectOfFeature(tc.FeatureID)); err != nil {
+			return err
+		}
 	}
 	if err := s.St.CreateTestCase(&tc); err != nil {
 		return bodyErr(c, err)
@@ -1436,11 +1520,11 @@ func (s *Server) handleCreateTestCase(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleUpdateTestCase(c *fiber.Ctx) error {
-	u, err := s.require(c, "testcase:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "testcase:write", s.projectOfTestCase(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var tc model.TestCase
 	if err := c.BodyParser(&tc); err != nil {
 		return bodyErr(c, err)
@@ -1454,11 +1538,11 @@ func (s *Server) handleUpdateTestCase(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteTestCase(c *fiber.Ctx) error {
-	u, err := s.require(c, "testcase:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "testcase:write", s.projectOfTestCase(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	if err := s.St.DeleteTestCase(id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1559,12 +1643,22 @@ func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
 // ---------- A8 周期 ----------
 
 func (s *Server) handleSprints(c *fiber.Ctx) error {
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	list, err := s.St.ListSprints(projectID)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, q)
+	out := []model.Sprint{}
+	if all {
+		l, err := s.St.ListSprints(q)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		out = l
+	} else {
+		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+			l, _ := s.St.ListSprints(id)
+			out = append(out, l...)
+		}
 	}
-	return c.JSON(list)
+	return c.JSON(out)
 }
 
 func (s *Server) handleCreateSprint(c *fiber.Ctx) error {
@@ -1576,6 +1670,11 @@ func (s *Server) handleCreateSprint(c *fiber.Ctx) error {
 	if err := c.BodyParser(&sp); err != nil {
 		return bodyErr(c, err)
 	}
+	if !s.St.Allowed(u, "feature:write") {
+		if _, err := s.requireProject(c, "feature:write", sp.ProjectID); err != nil {
+			return err
+		}
+	}
 	if err := s.St.CreateSprint(&sp); err != nil {
 		return bodyErr(c, err)
 	}
@@ -1585,11 +1684,11 @@ func (s *Server) handleCreateSprint(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteSprint(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "feature:write", s.projectOfSprint(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	if err := s.St.DeleteSprint(id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1608,12 +1707,22 @@ func (s *Server) handleFeatures(c *fiber.Ctx) error {
 		}
 		return c.JSON(list)
 	}
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	list, err := s.St.ListFeatures(projectID)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, q)
+	out := []model.Feature{}
+	if all {
+		l, err := s.St.ListFeatures(q)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		out = l
+	} else {
+		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+			l, _ := s.St.ListFeatures(id)
+			out = append(out, l...)
+		}
 	}
-	return c.JSON(list)
+	return c.JSON(out)
 }
 
 func (s *Server) handleGetFeature(c *fiber.Ctx) error {
@@ -1634,6 +1743,12 @@ func (s *Server) handleCreateFeature(c *fiber.Ctx) error {
 	if err := c.BodyParser(&f); err != nil {
 		return bodyErr(c, err)
 	}
+	// 项目归属复核：非全局授权（经叠加）时只能建在自己成员项目内
+	if !s.St.Allowed(u, "feature:write") {
+		if _, err := s.requireProject(c, "feature:write", f.ProjectID); err != nil {
+			return err
+		}
+	}
 	f.CreatedBy = u.Name
 	if err := s.St.CreateFeature(&f); err != nil {
 		return bodyErr(c, err)
@@ -1646,11 +1761,11 @@ func (s *Server) handleCreateFeature(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleUpdateFeature(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "feature:write", s.projectOfFeature(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var f model.Feature
 	if err := c.BodyParser(&f); err != nil {
 		return bodyErr(c, err)
@@ -1666,11 +1781,11 @@ func (s *Server) handleUpdateFeature(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteFeature(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "feature:write", s.projectOfFeature(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	if err := s.St.DeleteFeature(id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1681,11 +1796,11 @@ func (s *Server) handleDeleteFeature(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "feature:write", s.projectOfFeature(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var body struct {
 		To string `json:"to"`
 	}
@@ -1703,12 +1818,22 @@ func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
 // handleReleases 取发布单列表；?feature_id= / ?project_id= 过滤（规格 §4.1）。
 func (s *Server) handleReleases(c *fiber.Ctx) error {
 	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	list, err := s.St.ListReleases(featureID, projectID)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, q)
+	out := []model.Release{}
+	if all {
+		l, err := s.St.ListReleases(featureID, q)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		out = l
+	} else {
+		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+			l, _ := s.St.ListReleases(featureID, id)
+			out = append(out, l...)
+		}
 	}
-	return c.JSON(list)
+	return c.JSON(out)
 }
 
 func (s *Server) handleArchiveRelease(c *fiber.Ctx) error {
@@ -1851,11 +1976,12 @@ func (s *Server) handleRequirements(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleUpdateRequirement(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	// DR6：需求条目编辑属 PRD 链（prd:write），项目内叠加判定
+	u, err := s.requireProject(c, "prd:write", s.projectOfRequirement(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var body struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
@@ -1873,11 +1999,11 @@ func (s *Server) handleUpdateRequirement(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteRequirement(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "prd:write", s.projectOfRequirement(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	if err := s.St.DeleteRequirement(id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1887,11 +2013,11 @@ func (s *Server) handleDeleteRequirement(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleSetReqRepos(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "prd:write", s.projectOfRequirement(id)) // 挂靠=PRD 链
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var repos []model.RequirementRepo
 	if err := c.BodyParser(&repos); err != nil {
 		return bodyErr(c, err)
@@ -1922,11 +2048,14 @@ func (s *Server) handleFeatureRepos(c *fiber.Ctx) error {
 // 空数组清空；校验 repo 存在；权限 feature:write；变更后防抖重建图谱）。
 // 幂等：重复提交同一集合结果不变。
 func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // 微服务声明=PRD 链
 	if err != nil {
 		return err
 	}
-	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
@@ -1977,11 +2106,14 @@ func (s *Server) handleSystemRequirements(c *fiber.Ctx) error {
 
 // handleCreateSystemRequirement 新建系统需求（feature 取路径参数，repo_id 必填）。
 func (s *Server) handleCreateSystemRequirement(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6：分片属 spec 链
 	if err != nil {
 		return err
 	}
-	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
@@ -2011,11 +2143,14 @@ func (s *Server) handleCreateSystemRequirement(c *fiber.Ctx) error {
 
 // handleUpdateSystemRequirement 更新系统需求（改挂 repo / 溯源条目 / 标题 / 描述 / 排序）。
 func (s *Server) handleUpdateSystemRequirement(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "prd:write", s.projectOfSystemRequirement(id))
 	if err != nil {
 		return err
 	}
-	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
@@ -2043,11 +2178,14 @@ func (s *Server) handleUpdateSystemRequirement(c *fiber.Ctx) error {
 
 // handleDeleteSystemRequirement 删除单条系统需求。
 func (s *Server) handleDeleteSystemRequirement(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "prd:write", s.projectOfSystemRequirement(id))
 	if err != nil {
 		return err
 	}
-	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
@@ -2062,11 +2200,14 @@ func (s *Server) handleDeleteSystemRequirement(c *fiber.Ctx) error {
 // handleGenerateDefaultSysReqs 一键默认拆分（规格 §9.3）：feature 的
 // requirement_repos 逐行 1:1 展开成系统需求；幂等，只补缺失组合。
 func (s *Server) handleGenerateDefaultSysReqs(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id))
 	if err != nil {
 		return err
 	}
-	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
@@ -2116,11 +2257,11 @@ func (s *Server) gateRoleAllowed(u *model.User, role string) bool {
 }
 
 func (s *Server) handleStartRun(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	fid, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "feature:write", s.projectOfFeature(fid))
 	if err != nil {
 		return err
 	}
-	fid, _ := idParam(c, "id")
 	var body struct {
 		PRDText string `json:"prd_text"`
 		// TemplateVersions 显式指定各 kind 用的模板版本（A6-4 workflow 指定版本，
@@ -2511,11 +2652,11 @@ var _ = time.Now
 
 // handleUploadPRD 上传 PRD 文件（multipart pdf/txt/md）或链接，解析为 feature 描述（上传即开工的输入侧）。
 func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6：PRD 链专属动作
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	feat, err := s.St.GetFeature(id)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
@@ -2560,11 +2701,11 @@ func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 // body.system_requirement_id>0 时写入该分片（version 分片内递增）；缺省写
 // legacy feature 级全量文档（NULL 组，行为与分片前一致）。
 func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var body struct {
 		Content             string `json:"content"`
 		SystemRequirementID int64  `json:"system_requirement_id"`
@@ -2599,11 +2740,11 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 // handleSavePlan 人工修订 plan 保存新版本（B5 验收：开发可编辑任务与依赖）。
 // body.system_requirement_id>0 时写入该分片 plan（对称 B5 分片，规格 §9.4 g）。
 func (s *Server) handleSavePlan(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var body struct {
 		Content             string `json:"content"`
 		SystemRequirementID int64  `json:"system_requirement_id"`

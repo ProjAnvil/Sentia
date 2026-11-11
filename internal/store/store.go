@@ -123,6 +123,7 @@ func (s *Store) migrateBase() error {
 	err := s.db.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.UserGroup{}, &model.Session{},
 		&model.Project{}, &model.ProjectMember{}, &model.RoleMatrixEntry{},
+		&model.ProjectRoleMatrix{}, &model.MenuRegistry{},
 		&model.Repo{}, &model.RepoFile{}, &model.RepoGroup{}, &model.Database{},
 		&model.KBDoc{}, &model.RepoCall{}, &Setting{},
 		&model.SchemaSnapshot{}, &model.SchemaDiff{}, &model.RedisKeyDesign{},
@@ -235,10 +236,8 @@ func (s *Store) ListAudit(f AuditFilter) ([]model.AuditLog, error) {
 
 // Seed 写入内置组、默认角色×动作矩阵与默认模板。
 func (s *Store) Seed() error {
-	for _, g := range model.BuiltinGroups {
-		if err := s.db.Where(model.Group{Name: g}).FirstOrCreate(&model.Group{Name: g}).Error; err != nil {
-			return err
-		}
+	if err := s.SeedGroupsOnly(); err != nil {
+		return err
 	}
 	type ra struct {
 		role   string
@@ -260,6 +259,15 @@ func (s *Store) Seed() error {
 		{"admin", "testcase:write", true},
 		{"产品", "chat:use", true}, {"开发", "chat:use", true}, {"测试", "chat:use", true},
 		{"运维", "chat:use", true}, {"架构", "chat:use", true}, {"admin", "chat:use", true},
+		// RBAC v2（规格 2026-11-11 §2）：PRD/规格链与系统级页专属动作。
+		{"产品", "prd:write", true}, {"开发", "prd:write", false}, {"测试", "prd:write", false},
+		{"运维", "prd:write", false}, {"架构", "prd:write", false}, {"admin", "prd:write", true},
+		{"admin", "llm:write", true}, {"产品", "llm:write", false}, {"开发", "llm:write", false},
+		{"测试", "llm:write", false}, {"运维", "llm:write", false}, {"架构", "llm:write", false},
+		{"admin", "plugin:write", true}, {"产品", "plugin:write", false}, {"开发", "plugin:write", false},
+		{"测试", "plugin:write", false}, {"运维", "plugin:write", false}, {"架构", "plugin:write", false},
+		{"admin", "audit:read", true}, {"架构", "audit:read", true}, {"产品", "audit:read", false},
+		{"开发", "audit:read", false}, {"测试", "audit:read", false}, {"运维", "audit:read", false},
 	}
 	for _, m := range matrix {
 		entry := model.RoleMatrixEntry{Role: m.role, Action: m.action, Allowed: m.allow}
@@ -267,6 +275,28 @@ func (s *Store) Seed() error {
 			FirstOrCreate(&entry).Error; err != nil {
 			return err
 		}
+	}
+	// 一次性回填：存量库的「开发组只读化」（prd:write / testcase:write 置否）。
+	// FirstOrCreate 不覆盖既有行，旧库需显式收敛一次（幂等键防重复执行）。
+	if s.GetSetting("rbac.prdsplit.backfill") == "" {
+		_ = s.db.Exec(`UPDATE role_matrix SET allowed = 0 WHERE role = '开发' AND action IN ('prd:write','testcase:write')`).Error
+		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('rbac.prdsplit.backfill','1',0,?)`, Now()).Error
+	}
+	// 项目叠加矩阵（DR2：只放宽不收紧）：owner/maintainer 可管本项目物料与成员。
+	overlays := []ra{
+		{"owner", "entity:write", true}, {"owner", "org:write", true}, {"owner", "gate:confirm", true},
+		{"maintainer", "entity:write", true}, {"maintainer", "org:write", true}, {"maintainer", "gate:confirm", true},
+	}
+	for _, m := range overlays {
+		entry := model.ProjectRoleMatrix{ProjectRole: m.role, Action: m.action, Allowed: m.allow}
+		if err := s.db.Where(model.ProjectRoleMatrix{ProjectRole: m.role, Action: m.action}).
+			FirstOrCreate(&entry).Error; err != nil {
+			return err
+		}
+	}
+	// 菜单注册表 seed（DR1：纯展示元数据；可见性判定见 Store.VisibleMenus）。
+	if err := s.SeedMenuRegistryOnly(); err != nil {
+		return err
 	}
 	tpls := []struct {
 		name, kind, content string
@@ -302,5 +332,47 @@ func (s *Store) Seed() error {
 		}
 	}
 	log.Println("store: seed done")
+	return nil
+}
+
+// SeedGroupsOnly 仅内置组（测试轻量入口）。
+func (s *Store) SeedGroupsOnly() error {
+	for _, g := range model.BuiltinGroups {
+		if err := s.db.Where(model.Group{Name: g}).FirstOrCreate(&model.Group{Name: g}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SeedMenuRegistryOnly 仅菜单注册表（测试轻量入口）。
+func (s *Store) SeedMenuRegistryOnly() error {
+	menus := []model.MenuRegistry{
+		{Key: "dashboard", Label: "仪表盘", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 1},
+		{Key: "features", Label: "功能", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 2},
+		{Key: "pipelines", Label: "执行流水线", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 3},
+		{Key: "apis", Label: "API 接口", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 4},
+		{Key: "redis-keys", Label: "缓存设计", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 5},
+		{Key: "test-cases", Label: "测试用例", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 6},
+		{Key: "sprints", Label: "迭代", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 7},
+		{Key: "releases", Label: "发布记录", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 8},
+		{Key: "chat", Label: "问答", Group: "main", Scope: "project", RequiredAction: "chat:use", Sort: 9},
+		{Key: "llm", Label: "大模型设置", Group: "settings", Scope: "global", RequiredAction: "llm:write", Sort: 1},
+		{Key: "repos", Label: "服务与代码库", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 2},
+		{Key: "databases", Label: "数据库", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 3},
+		{Key: "probes", Label: "环境探测", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 4},
+		{Key: "templates", Label: "模板", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 5},
+		{Key: "plugins", Label: "插件中心", Group: "settings", Scope: "global", RequiredAction: "plugin:write", Sort: 6},
+		{Key: "org", Label: "组织与权限", Group: "settings", Scope: "global", RequiredAction: "org:write", Sort: 7},
+		{Key: "projects", Label: "项目管理", Group: "settings", Scope: "project", RequiredAction: "org:write", Sort: 8},
+		{Key: "audit", Label: "审计日志", Group: "settings", Scope: "global", RequiredAction: "audit:read", Sort: 9},
+	}
+	for i := range menus {
+		menus[i].Enabled = true
+		if err := s.db.Where(model.MenuRegistry{Key: menus[i].Key}).
+			FirstOrCreate(&menus[i]).Error; err != nil {
+			return err
+		}
+	}
 	return nil
 }

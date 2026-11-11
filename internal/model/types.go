@@ -75,6 +75,31 @@ type RoleMatrixEntry struct {
 
 func (RoleMatrixEntry) TableName() string { return "role_matrix" }
 
+// ProjectRoleMatrix 项目内角色 × 动作叠加（RBAC v2 规格 §1/DR2）：只放宽不收紧——
+// 全局矩阵拒绝、项目叠加允许 → 放行；全局允许恒放行。project_role 取
+// project_members.role（owner|maintainer|member）。
+type ProjectRoleMatrix struct {
+	ProjectRole string `json:"project_role" gorm:"primaryKey;size:64"`
+	Action      string `json:"action" gorm:"primaryKey;size:64"`
+	Allowed     bool   `json:"allowed"`
+}
+
+func (ProjectRoleMatrix) TableName() string { return "project_role_matrix" }
+
+// MenuRegistry 菜单注册表（DR1）：只存展示元数据，**不含 allowed 字段**——
+// 可见性纯由 role_matrix（+项目叠加）推导，杜绝双权限源漂移。
+type MenuRegistry struct {
+	Key            string `json:"key" gorm:"primaryKey;size:64"`
+	Label          string `json:"label" gorm:"size:64"`
+	Group          string `json:"group" gorm:"size:16"`  // main | settings
+	Scope          string `json:"scope" gorm:"size:16"`  // global | project
+	RequiredAction string `json:"required_action" gorm:"size:64"`
+	Sort           int    `json:"sort"`
+	Enabled        bool   `json:"enabled" gorm:"default:true"`
+}
+
+func (MenuRegistry) TableName() string { return "menu_registry" }
+
 // ---------- A. 物料层 ----------
 
 type Repo struct {

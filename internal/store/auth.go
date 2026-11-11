@@ -10,6 +10,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"strings"
+
 	"sentia/internal/model"
 )
 
@@ -213,6 +215,118 @@ func (s *Store) Require(u *model.User, action string) error {
 	return fmt.Errorf("无权限执行 %s", action)
 }
 
+// ---------- RBAC v2：项目级叠加 + 菜单注册表（规格 2026-11-11-rbac-menus-project-scope） ----------
+
+// IsSysAdmin 系统管理员 = is_admin ∨ 全局矩阵含 org:write/matrix:write 的角色。
+// 系统管理员不受项目范围收敛约束。
+func (s *Store) IsSysAdmin(u *model.User) bool {
+	if u == nil {
+		return false
+	}
+	if u.IsAdmin {
+		return true
+	}
+	groups, err := s.GroupsOf(u.ID)
+	if err != nil {
+		return false
+	}
+	var n int64
+	s.db.Model(&model.RoleMatrixEntry{}).
+		Where("role IN ? AND action IN ? AND allowed = 1", groups, []string{"org:write", "matrix:write"}).
+		Count(&n)
+	return n > 0
+}
+
+// AllowedWithProject 判定动作，允许项目叠加放宽：admin / 全局允许 → 放行；
+// 否则 projectID ∈ 用户成员项目 且 (成员角色, action) 叠加允许 → 放行。
+// 只放宽不收紧：全局已允许时项目无法收紧（DR2）。
+func (s *Store) AllowedWithProject(u *model.User, action string, projectID int64) bool {
+	if u == nil {
+		return false
+	}
+	if s.Allowed(u, action) {
+		return true
+	}
+	if projectID <= 0 {
+		return false
+	}
+	role := s.projectRoleOf(u.ID, projectID)
+	if role == "" {
+		return false
+	}
+	var n int64
+	s.db.Model(&model.ProjectRoleMatrix{}).
+		Where("project_role = ? AND action = ? AND allowed = 1", role, action).
+		Count(&n)
+	return n > 0
+}
+
+// AllowedAnyProject 项目无关的叠加探测（如 fs/browse、scan-disk 这类不落项目的
+// 工具端点）：任一成员角色的叠加允许即放行。
+func (s *Store) AllowedAnyProject(u *model.User, action string) bool {
+	if u == nil {
+		return false
+	}
+	if s.Allowed(u, action) {
+		return true
+	}
+	var roles []string
+	if err := s.db.Model(&model.ProjectMember{}).Where("user_id = ?", u.ID).
+		Distinct().Pluck("role", &roles).Error; err != nil || len(roles) == 0 {
+		return false
+	}
+	var n int64
+	s.db.Model(&model.ProjectRoleMatrix{}).
+		Where("project_role IN ? AND action = ? AND allowed = 1", roles, action).
+		Count(&n)
+	return n > 0
+}
+
+// projectRoleOf 返回用户在项目内的角色；非成员返回空串。
+func (s *Store) projectRoleOf(userID, projectID int64) string {
+	var pm model.ProjectMember
+	if err := s.db.Where("project_id = ? AND user_id = ?", projectID, userID).
+		Limit(1).Find(&pm).Error; err != nil || pm.UserID == 0 {
+		return ""
+	}
+	return pm.Role
+}
+
+// MemberProjectIDs 返回用户成员项目 id 集（升序）。
+func (s *Store) MemberProjectIDs(userID int64) []int64 {
+	ids := []int64{}
+	s.db.Model(&model.ProjectMember{}).Where("user_id = ?", userID).
+		Order("project_id").Pluck("project_id", &ids)
+	return ids
+}
+
+// VisibleMenus 返回 enabled 菜单中用户可见的项。判定按 scope 分支（DR1/DR8）：
+// scope=global（系统级页）纯全局矩阵判定，项目叠加不得触达；scope=project
+// （项目实体页）允许项目叠加放宽（maintainer 可见本项目数据源/成员管理）。
+func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
+	all := []model.MenuRegistry{}
+	if err := s.db.Where("enabled = 1").Order("`group`, sort").Find(&all).Error; err != nil {
+		return nil, err
+	}
+	out := make([]model.MenuRegistry, 0, len(all))
+	for _, m := range all {
+		ok := s.Allowed(u, m.RequiredAction)
+		if m.Scope == "project" && !ok {
+			ok = s.AllowedAnyProject(u, m.RequiredAction)
+		}
+		if ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// ListMenuRegistry 全量菜单注册表（管理展示用，含 enabled=false）。
+func (s *Store) ListMenuRegistry() ([]model.MenuRegistry, error) {
+	out := []model.MenuRegistry{}
+	return out, s.db.Order("`group`, sort").Find(&out).Error
+}
+
 func (s *Store) ListMatrix() ([]model.RoleMatrixEntry, error) {
 	out := []model.RoleMatrixEntry{}
 	return out, s.db.Order("action, role").Find(&out).Error
@@ -226,6 +340,16 @@ func (s *Store) SetMatrix(role, action string, allowed bool) error {
 // ---------- 项目成员（C3） ----------
 
 func (s *Store) SetProjectMember(projectID, userID int64, role string) error {
+	// 项目角色枚举收敛（RBAC v2 §2）：owner/maintainer/member；存量自由文本
+	// （如手输 'admin'/'架构'）按常见值归一，未匹配落 member。
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "owner", "admin", "架构", "架构师":
+		role = "owner"
+	case "maintainer", "lead", "开发", "开发组长":
+		role = "maintainer"
+	default:
+		role = "member"
+	}
 	pm := model.ProjectMember{ProjectID: projectID, UserID: userID, Role: role}
 	return s.db.Where(model.ProjectMember{ProjectID: projectID, UserID: userID}).Assign(pm).FirstOrCreate(&pm).Error
 }
