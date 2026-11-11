@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -276,4 +277,55 @@ func countByStatus(t *testing.T, s *store.Store, status string) int64 {
 		t.Fatalf("count %s: %v", status, err)
 	}
 	return n
+}
+
+// TestStartConsumerRecoversPanic run panic 不击穿消费者：任务落 failed
+// （result 含 panic 信息），队列继续消费后续任务。
+func TestStartConsumerRecoversPanic(t *testing.T) {
+	s := openQueueStore(t)
+	for _, repo := range []int64{1, 2} {
+		if _, err := s.EnqueuePerception(repo, []string{"enum"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	processed := make(chan int64, 2)
+	done := StartConsumer(ctx, s, func(_ context.Context, task *model.PerceptionTask) error {
+		processed <- task.ID
+		if task.RepoID == 1 {
+			panic("agent exploded catastrophically")
+		}
+		return nil
+	})
+	for range 2 {
+		select {
+		case <-processed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("消费超时")
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, err := s.LatestPerception(1)
+		if err == nil && got.Status == "failed" {
+			if !strings.Contains(got.Result, "panic") || !strings.Contains(got.Result, "exploded") {
+				t.Fatalf("failed result 应含 panic 信息, got %q", got.Result)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("panic 任务未落 failed: %+v (err=%v)", got, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got, _ := s.LatestPerception(2); got == nil || got.Status != "done" {
+		t.Fatalf("panic 后队列应继续消费 repo 2: %+v", got)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("consumer 未随 ctx 取消退出")
+	}
 }

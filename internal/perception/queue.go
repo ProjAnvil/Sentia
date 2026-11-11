@@ -1,11 +1,12 @@
-// Package perception 实现 AI 感知任务队列的进程内消费者（Task 8）。
-// 表与防重入/认领/收尾在 store 层（perception_tasks），本包只做轮询消费；
-// 真实执行体（agent run 函数）由 Task 9 接线——服务端启动暂不调用
-// StartConsumer（当前无调用方，仅测试注入 fake run）。
+// Package perception 实现 AI 感知任务队列的进程内消费者（Task 8）与感知
+// agent 执行体（Task 9）。表与防重入/认领/收尾在 store 层
+// （perception_tasks），本包做轮询消费 + agent 组装；服务端启动在
+// Server.Run 接线 StartConsumer（run = RunPerception）。
 package perception
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
@@ -46,7 +47,7 @@ func StartConsumer(ctx context.Context, st *store.Store, run func(context.Contex
 				sleepCtx(ctx, emptyPollInterval)
 				continue
 			}
-			runErr := run(ctx, task)
+			runErr := runGuarded(ctx, task, run)
 			result := ""
 			if runErr != nil {
 				result = runErr.Error()
@@ -57,6 +58,17 @@ func StartConsumer(ctx context.Context, st *store.Store, run func(context.Contex
 		}
 	}()
 	return done
+}
+
+// runGuarded 包一层 recover（Task-8 评审意见）：run panic 转错误 → 任务
+// failed，而不是击穿消费 goroutine / 进程。
+func runGuarded(ctx context.Context, task *model.PerceptionTask, run func(context.Context, *model.PerceptionTask) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return run(ctx, task)
 }
 
 // sleepCtx 可被 ctx 取消打断的休眠。

@@ -336,6 +336,9 @@ func (s *Store) Seed() error {
 		{"Plan Default", "plan", sddPlanTemplate},
 		{"Testcase Default", "testcase", sddTestcaseTemplate},
 		{"Release Default", "release", sddReleaseTemplate},
+		// Task 9：感知 agent system prompt 版本化模板（perception.
+		// systemPrompt 运行时取默认版追加任务块）。
+		{"Perception Default", "perception", SDDPerceptionTemplate},
 	}
 	for _, t := range tpls {
 		var n int64

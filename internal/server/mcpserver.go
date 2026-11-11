@@ -2,6 +2,7 @@
 // StreamableHTTP 面（Bearer 鉴权复用 authMiddleware，未授权 401 先于任何
 // MCP 协议处理）；对内 Task 9 感知 agent 进程内复用同一实例（buildMCPServer
 // 幂等）。只读四工具：文件清单 / 文件窗口读取 / KB 查询 / 上下文总览；
+// Task 9 追加写侧两工具：设计草稿 upsert / 草稿清单；
 // 每次 tools/call 落一条 action=mcp.tool 审计。
 package server
 
@@ -20,6 +21,7 @@ import (
 
 	"sentia/internal/model"
 	"sentia/internal/sense"
+	"sentia/internal/store"
 )
 
 // read 工具行窗口约束（brief 规定：缺省 500、上限 2000——sense.ReadRepoFile
@@ -77,8 +79,38 @@ func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
 	), s.mcpContextOverview)
 
+	// Task 9 写侧两工具（外部 AI 经 /mcp 面同样可用）：草稿 upsert 与清单。
+	srv.AddTool(mcp.NewTool("sentia_design_upsert_draft",
+		mcp.WithDescription("写入/替换一类设计草稿（同键已确认的行不动，返回 skipped_confirmed）。按 kind 填对应字段：enum 需 code；database 需 name；redis_key 需 key_pattern"),
+		mcp.WithString("kind", mcp.Required(), mcp.Enum("enum", "database", "redis_key"), mcp.Description("设计类型")),
+		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
+		mcp.WithString("code", mcp.Description("enum 自然键：枚举代码名（如 OrderStatus）")),
+		mcp.WithString("name", mcp.Description("名称（enum 显示名；database 自然键，如 订单库）")),
+		mcp.WithString("description", mcp.Description("设计说明")),
+		mcp.WithString("values_json", mcp.Description(`enum 取值 JSON 数组：[{"value":0,"label":"待支付"}]`)),
+		mcp.WithString("tables_json", mcp.Description(`database 表结构 JSON：{"orders":{"cols":[{"name":"id","type":"bigint"}]}}`)),
+		mcp.WithString("key_pattern", mcp.Description("redis_key 自然键：key 模式（如 order:{id}:status）")),
+		mcp.WithString("ttl", mcp.Description("redis_key 过期时间（如 3600s）")),
+		mcp.WithString("value_struct", mcp.Description("redis_key 值结构 JSON")),
+		mcp.WithString("serialization", mcp.Description("redis_key 序列化格式（json/protobuf 等）")),
+		mcp.WithString("scenario", mcp.Description("redis_key 使用场景说明")),
+	), s.mcpDesignUpsertDraft)
+
+	srv.AddTool(mcp.NewTool("sentia_design_list_drafts",
+		mcp.WithDescription("列出三类设计草稿（status=draft）：enums / databases / redis_keys"),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithNumber("repo_id", mcp.Description("repo ID，缺省全量")),
+	), s.mcpDesignListDrafts)
+
 	s.mcpSrv = srv
 	return srv
+}
+
+// MCPServer 暴露内嵌 MCP server 实例（Task 9 感知 agent 经 partners/mcp
+// InProcess 直连）：HTTP /mcp 面与进程内感知共用同一实例与工具注册（规格：
+// 同一实例双面）。
+func (s *Server) MCPServer() *mcpserver.MCPServer {
+	return s.buildMCPServer()
 }
 
 // mountMCP 挂载 /mcp HTTP 面：链式先 s.authMiddleware（未授权 401，不进入
@@ -262,5 +294,105 @@ func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest
 		"file_count": len(files),
 		"languages":  langs,
 		"kb":         kb,
+	})
+}
+
+// mcpDesignUpsertDraft（Task 9 写侧）：按 kind 组装行后走 store.
+// UpsertDesignDraft（created / replaced / skipped_confirmed），source 固定
+// ai——人工确认走 Web 界面（Task 6 REST），MCP 面只产草稿。
+func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	kind, err := req.RequireString("kind")
+	if err != nil {
+		return mcp.NewToolResultErrorf("kind 参数无效: %v", err), nil
+	}
+	repoID, err := mcpRequireRepoID(req)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+	}
+	s.mcpAudit(ctx, "sentia_design_upsert_draft", repoID, "kind="+kind)
+
+	switch store.DesignKind(kind) {
+	case store.DesignKindEnum:
+		code, err := req.RequireString("code")
+		if err != nil {
+			return mcp.NewToolResultErrorf("enum 需要 code（自然键）: %v", err), nil
+		}
+		action, err := s.St.UpsertDesignDraft(store.DesignKindEnum, &model.EnumDesign{
+			RepoID: repoID, Code: code,
+			Name:        req.GetString("name", ""),
+			Description: req.GetString("description", ""),
+			ValuesJSON:  req.GetString("values_json", ""),
+			Source:      "ai",
+		})
+		return mcpUpsertResult(action, err)
+	case store.DesignKindDatabase:
+		name, err := req.RequireString("name")
+		if err != nil {
+			return mcp.NewToolResultErrorf("database 需要 name（自然键）: %v", err), nil
+		}
+		action, err := s.St.UpsertDesignDraft(store.DesignKindDatabase, &model.DatabaseDesign{
+			RepoID: repoID, Name: name,
+			Description: req.GetString("description", ""),
+			TablesJSON:  req.GetString("tables_json", ""),
+			Source:      "ai",
+		})
+		return mcpUpsertResult(action, err)
+	case store.DesignKindRedisKey:
+		pattern, err := req.RequireString("key_pattern")
+		if err != nil {
+			return mcp.NewToolResultErrorf("redis_key 需要 key_pattern（自然键）: %v", err), nil
+		}
+		action, err := s.St.UpsertDesignDraft(store.DesignKindRedisKey, &model.RedisKeyDesign{
+			RepoID:        repoID,
+			KeyPattern:    pattern,
+			TTL:           req.GetString("ttl", ""),
+			ValueStruct:   req.GetString("value_struct", ""),
+			Serialization: req.GetString("serialization", ""),
+			Scenario:      req.GetString("scenario", ""),
+			Source:        "ai",
+		})
+		return mcpUpsertResult(action, err)
+	default:
+		return mcp.NewToolResultErrorf("kind 须为 enum|database|redis_key, got %q", kind), nil
+	}
+}
+
+// mcpUpsertResult 统一把 store upsert 结果转为工具返回。
+func mcpUpsertResult(action string, err error) (*mcp.CallToolResult, error) {
+	if err != nil {
+		return mcp.NewToolResultErrorf("草稿写入失败: %v", err), nil
+	}
+	return mcp.NewToolResultJSON(map[string]any{"action": action})
+}
+
+// mcpDesignListDrafts：三类设计草稿清单（只列 status=draft）。redis_keys
+// 直查（ListRedisKeys 带 repos INNER JOIN，感知中 repo 行未必就绪）。
+func (s *Server) mcpDesignListDrafts(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	repoID := int64(req.GetInt("repo_id", 0))
+	s.mcpAudit(ctx, "sentia_design_list_drafts", repoID, "")
+	enums := []model.EnumDesign{}
+	databases := []model.DatabaseDesign{}
+	if list, err := s.St.ListDesigns(store.DesignKindEnum, repoID); err == nil {
+		for _, r := range list.([]model.EnumDesign) {
+			if r.Status == "draft" {
+				enums = append(enums, r)
+			}
+		}
+	}
+	if list, err := s.St.ListDesigns(store.DesignKindDatabase, repoID); err == nil {
+		for _, r := range list.([]model.DatabaseDesign) {
+			if r.Status == "draft" {
+				databases = append(databases, r)
+			}
+		}
+	}
+	redisKeys := []model.RedisKeyDesign{}
+	rq := s.St.DB().Model(&model.RedisKeyDesign{}).Where("status = ?", "draft")
+	if repoID > 0 {
+		rq = rq.Where("repo_id = ?", repoID)
+	}
+	_ = rq.Order("id DESC").Find(&redisKeys).Error
+	return mcp.NewToolResultJSON(map[string]any{
+		"enums": enums, "databases": databases, "redis_keys": redisKeys,
 	})
 }

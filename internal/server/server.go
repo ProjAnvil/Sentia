@@ -26,6 +26,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/projanvil/langchain-golang/core/language"
 
 	"sentia/internal/chatbot"
 	"sentia/internal/ddl"
@@ -34,6 +35,7 @@ import (
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
 	"sentia/internal/model"
+	"sentia/internal/perception"
 	"sentia/internal/prddoc"
 	"sentia/internal/probe"
 	"sentia/internal/secrets"
@@ -269,6 +271,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
 	api.Post("/repos/:id/perceive", s.handlePerceiveRepo)
+	// 感知任务读侧（Task 10 UI 轮询）：最近一次任务状态/结果。
+	api.Get("/repos/:id/perception/latest", s.handleLatestPerception)
 	api.Get("/repos/:id/files", s.handleRepoFiles)
 	// 单文件内容读取（UI 文件查看器）：读侧，登录 + 读侧 RBAC 即可
 	api.Get("/repos/:id/file", s.handleRepoFile)
@@ -1345,6 +1349,17 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	}
 	s.St.Audit(u.ID, u.Name, "repo.perceive", "repo", id, fmt.Sprintf("task=%d kinds=%v", taskID, kinds))
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"task_id": taskID})
+}
+
+// handleLatestPerception 读侧（Task 9 路由 / Task 10 UI 轮询）：repo 最近
+// 一次感知任务；无任务 404。
+func (s *Server) handleLatestPerception(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	task, err := s.St.LatestPerception(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "该仓库尚无感知任务"})
+	}
+	return c.JSON(task)
 }
 
 func (s *Server) handleRepoFiles(c *fiber.Ctx) error {
@@ -2998,6 +3013,20 @@ func (s *Server) handleAudit(c *fiber.Ctx) error {
 // ---------- 启动 ----------
 
 func (s *Server) Run() error {
+	// Task 9：接线感知消费者——run = RunPerception（InProcess 连同一 MCP
+	// 实例；LLM 未配置/构造失败 → 任务内立刻 failed，不降级）。ctx 随进程
+	// 生命周期；模型每任务现构造，设置页改完即生效。
+	consumerCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) error {
+		return perception.RunPerception(ctx, task, perception.Deps{
+			St:        s.St,
+			MCPServer: s.MCPServer(),
+			NewModel: func() (language.ChatModel, error) {
+				return perception.NewChatModel(s.St)
+			},
+		})
+	})
 	return s.Handler().Listen(s.Addr)
 }
 

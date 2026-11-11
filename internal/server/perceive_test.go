@@ -68,3 +68,39 @@ func TestHandlePerceiveRepo(t *testing.T) {
 		t.Fatalf("无会话 status = %d, want 401", code)
 	}
 }
+
+// TestHandleLatestPerception GET /api/repos/:id/perception/latest（Task 9
+// 读侧，Task 10 UI 轮询）：入队后返回最近任务（id/status/kinds），无任务
+// 404。
+func TestHandleLatestPerception(t *testing.T) {
+	_, st, app, token := designTestApp(t)
+	repoID := designRepo(t, st)
+	path := fmt.Sprintf("/api/repos/%d/perception/latest", repoID)
+
+	// 无任务 → 404。
+	if code, body := designReq(t, app, token, fiber.MethodGet, path, nil); code != fiber.StatusNotFound {
+		t.Fatalf("无任务 status = %d, want 404; body=%s", code, body)
+	}
+
+	// 入队（Task 8 路由）→ 读到最近任务。
+	if code, body := designReq(t, app, token, fiber.MethodPost,
+		fmt.Sprintf("/api/repos/%d/perceive", repoID),
+		map[string]any{"kinds": []string{"enum"}}); code != fiber.StatusAccepted {
+		t.Fatalf("入队 status = %d, body=%s", code, body)
+	}
+	code, body := designReq(t, app, token, fiber.MethodGet, path, nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("latest status = %d, want 200; body=%s", code, body)
+	}
+	var task struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+		Kinds  string `json:"kinds"`
+	}
+	if err := json.Unmarshal([]byte(body), &task); err != nil {
+		t.Fatalf("解析响应: %v; body=%s", err, body)
+	}
+	if task.ID == 0 || task.Status != "queued" || task.Kinds != "enum" {
+		t.Fatalf("最近任务不符: %+v; body=%s", task, body)
+	}
+}

@@ -5,6 +5,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 
 	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
@@ -137,5 +138,29 @@ func TestSeedGroupsAndMatrixIdempotent(t *testing.T) {
 	s.DB().Model(&model.RoleMatrixEntry{}).Count(&matrix2)
 	if groups2 != groups || matrix2 != matrix {
 		t.Errorf("组/矩阵 Seed 不幂等: groups %d→%d, matrix %d→%d", groups, groups2, matrix, matrix2)
+	}
+}
+
+// TestSeedPerceptionTemplate Task 9：Seed 内置 Kind=perception 感知模板
+// （默认版、幂等），DefaultTemplate 可取到内置内容。
+func TestSeedPerceptionTemplate(t *testing.T) {
+	s := openSeedStore(t)
+	for i := 0; i < 2; i++ { // 首次 + 重启
+		if err := s.Seed(); err != nil {
+			t.Fatalf("第 %d 次 Seed 失败: %v", i+1, err)
+		}
+	}
+	if n := countTemplates(t, s, "perception"); n != 1 {
+		t.Fatalf("perception 模板反复 Seed 后应 1 版, got %d", n)
+	}
+	name, content, ver, err := s.DefaultTemplate("perception")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "Perception Default" || ver != 1 || content != SDDPerceptionTemplate {
+		t.Fatalf("默认 perception 模板不符: name=%q v%d 内容一致=%v", name, ver, content == SDDPerceptionTemplate)
+	}
+	if !strings.Contains(content, "design_upsert_draft") {
+		t.Fatal("perception 模板应指导调用 design_upsert_draft 工具")
 	}
 }
