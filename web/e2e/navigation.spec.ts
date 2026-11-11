@@ -23,9 +23,8 @@ test.describe('侧栏导航', () => {
     await page.getByRole('link', { name: '设置', exact: true }).click()
     await expect(page).toHaveURL(/\/settings\/repos$/)
     await expect(headerTitle).toHaveText('设置')
-    // 注：每次 serve 启动会把默认模板升级一个版本（sdd_marker 判断的既有行为），
-    // 「spec-默认」存在多行版本，用 .first() 定位
-    await expect(page.getByRole('cell', { name: 'Spec Default' }).first()).toBeVisible()
+    // 首个可见分区 = 服务与代码库：断言 repo 表渲染（demo 预置 wealth 等桩库）
+    await expect(page.getByRole('cell', { name: 'wealth' }).first()).toBeVisible()
 
     expect(pageErrors, `未捕获的页面错误: ${pageErrors.join('\n')}`).toEqual([])
   })

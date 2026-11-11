@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, PM, tableRows } from './helpers'
+import { login, PM, ARCH, tableRows } from './helpers'
 
 test.describe('DataTable 分页', () => {
   test('审计列表翻页断言行变化；页大小切换生效', async ({ page, context }) => {
@@ -12,7 +12,9 @@ test.describe('DataTable 分页', () => {
       expect(resp.status()).toBe(401)
     }
 
-    await login(page, PM)
+    // 审计页需 audit:read：product 组为 false（RBAC 矩阵），深链会被重定向到
+    // 首个可见分区；用 architect（audit:read ✓）登录查看审计列表。造数仍打 PM 账号。
+    await login(page, ARCH)
     await page.goto('/settings/audit')
     const rows = tableRows(page)
     await expect(rows.first()).toBeVisible()
