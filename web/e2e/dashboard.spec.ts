@@ -12,8 +12,8 @@ test.describe('仪表盘', () => {
     await expect(page.getByLabel('正在加载，请稍候').first()).toBeVisible()
 
     // 骨架被真实数据替换：统计卡出现，功能总数为非零（demo 预置 1 个 feature）
-    const totalCard = page.locator('.card:has(.text-xs:text-is("功能总数"))')
-    await expect(totalCard.locator('.text-2xl')).toHaveText(/[1-9]\d*/)
+    const totalCard = page.locator('.stat:has(.stat-title:text-is("功能总数"))')
+    await expect(totalCard.locator('.stat-value')).toHaveText(/[1-9]\d*/)
     await expect(page.getByLabel('正在加载，请稍候')).toHaveCount(0)
 
     // 资源统计（demo：7 仓库 / 13 接口）

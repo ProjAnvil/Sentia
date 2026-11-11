@@ -1,30 +1,22 @@
 <template>
   <div>
-    <!-- 汇总统计（Dashboard.vue 风格 4 卡） -->
+    <!-- 汇总统计（Dashboard.vue 同构 stats 卡） -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold text-primary">{{ summary.running }}</div>
-          <div class="text-xs text-base-content/60">运行中</div>
-        </div>
+      <div class="stat bg-base-100 shadow-sm place-items-center">
+        <div class="stat-title text-xs">{{ t('stats.running') }}</div>
+        <div class="stat-value text-2xl text-primary">{{ summary.running }}</div>
       </div>
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold text-warning">{{ summary.waiting_review }}</div>
-          <div class="text-xs text-base-content/60">等审核</div>
-        </div>
+      <div class="stat bg-base-100 shadow-sm place-items-center">
+        <div class="stat-title text-xs">{{ t('stats.waitingReview') }}</div>
+        <div class="stat-value text-2xl text-warning">{{ summary.waiting_review }}</div>
       </div>
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold text-error">{{ summary.failed_today }}</div>
-          <div class="text-xs text-base-content/60">今日失败</div>
-        </div>
+      <div class="stat bg-base-100 shadow-sm place-items-center">
+        <div class="stat-title text-xs">{{ t('stats.failedToday') }}</div>
+        <div class="stat-value text-2xl text-error">{{ summary.failed_today }}</div>
       </div>
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold text-primary">{{ summary.done_today }}</div>
-          <div class="text-xs text-base-content/60">今日完成</div>
-        </div>
+      <div class="stat bg-base-100 shadow-sm place-items-center">
+        <div class="stat-title text-xs">{{ t('stats.doneToday') }}</div>
+        <div class="stat-value text-2xl text-primary">{{ summary.done_today }}</div>
       </div>
     </div>
 
@@ -98,12 +90,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { listPipelines, type Pipeline } from '../api/pipelines'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import { pipelineStatusName, pipelineStatusBadgeClass } from '../ui/labels'
 
 const router = useRouter()
+const { t } = useI18n()
 const page = ref(1)
 const filter = ref('all')
 

@@ -60,4 +60,9 @@ export default {
     doneToast: '感知完成：设计草稿已生成', goConfirm: '去确认',
     failed: '感知失败', timeout: '感知任务长时间未结束，已停止轮询，可稍后重试',
   },
+  // 统计卡（Dashboard/Pipelines stats 化）：指标标题
+  stats: {
+    featureTotal: '功能总数', running: '运行中', waitingReview: '等审核',
+    failedToday: '今日失败', doneToday: '今日完成',
+  },
 }

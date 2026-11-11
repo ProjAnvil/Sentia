@@ -70,17 +70,13 @@
       </div>
 
       <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-        <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="card bg-base-100 shadow-sm">
-          <div class="card-body p-4 text-center">
-            <div class="text-2xl font-bold text-primary">{{ v }}</div>
-            <div class="text-xs text-base-content/60">{{ featureStateName(k) }}</div>
-          </div>
+        <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="stat bg-base-100 shadow-sm place-items-center">
+          <div class="stat-title text-xs">{{ featureStateName(k) }}</div>
+          <div class="stat-value text-2xl text-primary">{{ v }}</div>
         </div>
-        <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-4 text-center">
-            <div class="text-2xl font-bold">{{ stats.feature_total || 0 }}</div>
-            <div class="text-xs text-base-content/60">功能总数</div>
-          </div>
+        <div class="stat bg-base-100 shadow-sm place-items-center">
+          <div class="stat-title text-xs">{{ t('stats.featureTotal') }}</div>
+          <div class="stat-value text-2xl text-primary">{{ stats.feature_total || 0 }}</div>
         </div>
       </div>
 
@@ -135,6 +131,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { usePolling } from '../ui/usePolling'
@@ -142,6 +139,8 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import { featureStateName } from '../ui/labels'
 import { fmtWaitSeconds, waitOverdue } from '../ui/format'
+
+const { t } = useI18n()
 
 // 页面数据加载走四态契约：请求 _silent（失败由 ErrorState 呈现，不再依赖 toast）
 const { data, loading, error, reload } = useAsyncPage(async () => {

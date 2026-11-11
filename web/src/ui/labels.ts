@@ -35,7 +35,7 @@ export const featureStateClass: Record<string, string> = {
 }
 
 export function featureStateBadgeClass(s: string): string {
-  return featureStateClass[s] || 'badge-ghost'
+  return featureStateClass[s] || 'badge-soft'
 }
 
 // ---------- workflow run / 节点状态 ----------
@@ -75,7 +75,7 @@ export const nodeStatusClass: Record<string, string> = {
 }
 
 export function nodeStatusBadgeClass(s: string): string {
-  return nodeStatusClass[s] || 'badge-ghost'
+  return nodeStatusClass[s] || 'badge-soft'
 }
 
 // ---------- 执行流水线状态（吸收 Pipelines.vue / PipelineDetail.vue 两份 STATUS 常量） ----------
@@ -109,7 +109,7 @@ export const pipelineStatusClass: Record<string, string> = {
 }
 
 export function pipelineStatusBadgeClass(s: string): string {
-  return pipelineStatusClass[s] || 'badge-ghost'
+  return pipelineStatusClass[s] || 'badge-soft'
 }
 
 // ---------- 测试结果 ----------
@@ -127,7 +127,7 @@ export const testResultClass: Record<string, string> = {
 }
 
 export function testResultBadgeClass(r: string | null | undefined): string {
-  return testResultClass[r || ''] || 'badge-ghost'
+  return testResultClass[r || ''] || 'badge-soft'
 }
 
 // ---------- 模板类型 ----------
@@ -152,7 +152,7 @@ export const releaseStatusClass: Record<string, string> = {
 }
 
 export function releaseStatusBadgeClass(s: string): string {
-  return releaseStatusClass[s] || 'badge-ghost'
+  return releaseStatusClass[s] || 'badge-soft'
 }
 
 // ---------- 需求分层与关联来源（物料关联规格 v2 §9.2/§9.3） ----------

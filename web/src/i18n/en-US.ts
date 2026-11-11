@@ -60,4 +60,9 @@ export default {
     doneToast: 'Perception done: design drafts ready', goConfirm: 'Confirm',
     failed: 'Perception failed', timeout: 'Perception is taking unusually long; polling stopped, retry later',
   },
+  // Stat cards (Dashboard/Pipelines stats migration): metric titles
+  stats: {
+    featureTotal: 'Total features', running: 'Running', waitingReview: 'Awaiting review',
+    failedToday: 'Failed today', doneToday: 'Done today',
+  },
 }
