@@ -25,13 +25,13 @@ export function featureStateName(s: string): string {
 }
 
 export const featureStateClass: Record<string, string> = {
-  draft: 'badge-ghost',
-  specified: 'badge-info',
-  planned: 'badge-warning',
-  in_test: 'badge-warning',
-  accepted: 'badge-success',
-  released: 'badge-success',
-  archived: 'badge-ghost',
+  draft: 'badge-soft',
+  specified: 'badge-soft badge-info',
+  planned: 'badge-soft badge-warning',
+  in_test: 'badge-soft badge-warning',
+  accepted: 'badge-soft badge-success',
+  released: 'badge-soft badge-success',
+  archived: 'badge-soft',
 }
 
 export function featureStateBadgeClass(s: string): string {
@@ -66,12 +66,12 @@ export function nodeStatusName(s: string): string {
 }
 
 export const nodeStatusClass: Record<string, string> = {
-  pending: 'badge-ghost',
-  running: 'badge-info',
-  waiting_gate: 'badge-warning',
-  done: 'badge-success',
-  failed: 'badge-error',
-  rejected: 'badge-error',
+  pending: 'badge-soft',
+  running: 'badge-soft badge-info',
+  waiting_gate: 'badge-soft badge-warning',
+  done: 'badge-soft badge-success',
+  failed: 'badge-soft badge-error',
+  rejected: 'badge-soft badge-error',
 }
 
 export function nodeStatusBadgeClass(s: string): string {
@@ -95,17 +95,17 @@ export function pipelineStatusName(s: string): string {
 }
 
 export const pipelineStatusClass: Record<string, string> = {
-  queued: 'badge-ghost',
-  dispatching: 'badge-info',
-  coding: 'badge-info',
-  testing: 'badge-info',
-  reporting: 'badge-info',
-  waiting_review: 'badge-warning',
-  paused: 'badge-warning',
-  success: 'badge-success',
-  failed: 'badge-error',
-  cancelled: 'badge-error',
-  rejected: 'badge-error',
+  queued: 'badge-soft',
+  dispatching: 'badge-soft badge-info',
+  coding: 'badge-soft badge-info',
+  testing: 'badge-soft badge-info',
+  reporting: 'badge-soft badge-info',
+  waiting_review: 'badge-soft badge-warning',
+  paused: 'badge-soft badge-warning',
+  success: 'badge-soft badge-success',
+  failed: 'badge-soft badge-error',
+  cancelled: 'badge-soft badge-error',
+  rejected: 'badge-soft badge-error',
 }
 
 export function pipelineStatusBadgeClass(s: string): string {
@@ -121,9 +121,9 @@ export function testResultName(r: string | null | undefined): string {
 }
 
 export const testResultClass: Record<string, string> = {
-  pass: 'badge-success',
-  fail: 'badge-error',
-  '': 'badge-ghost',
+  pass: 'badge-soft badge-success',
+  fail: 'badge-soft badge-error',
+  '': 'badge-soft',
 }
 
 export function testResultBadgeClass(r: string | null | undefined): string {
@@ -147,8 +147,8 @@ export function releaseStatusName(s: string): string {
 }
 
 export const releaseStatusClass: Record<string, string> = {
-  draft: 'badge-ghost',
-  archived: 'badge-success',
+  draft: 'badge-soft',
+  archived: 'badge-soft badge-success',
 }
 
 export function releaseStatusBadgeClass(s: string): string {
