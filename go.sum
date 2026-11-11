@@ -5,6 +5,8 @@ filippo.io/edwards25519 v1.2.0/go.mod h1:xzAOLCNug/yB62zG1bQ8uziwrIqIuxhctzJT18Q
 github.com/Microsoft/go-winio v0.5.2/go.mod h1:WpS1mjBmmwHBEWmogvA2mj8546UReBk4v8QkMxJ6pZY=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
+github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176 h1:9d8BnfVOiuljmsIwWPNlVOjDt48nnBMd1S11QKZTeyU=
+github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176/go.mod h1:D5oNGUcNsDKdTX+9Js0bCANmdqmlPsEOOK+V8sDVOTs=
 github.com/ProjAnvil/knot/backend v0.1.1 h1:VrJQTVK9ex1h3JK3nuQ30Mq7/XiGd9puvlfA2LaqFLo=
 github.com/ProjAnvil/knot/backend v0.1.1/go.mod h1:xRROwRJj1b/VELiIKsEH45t/oux/w1Z6elqxVPZUd4w=
 github.com/ProjAnvil/knot/models v1.1.1 h1:thEdaQvgvvFaz8USI4S5ezIcvwzNiia+JHIbNZP2IVA=

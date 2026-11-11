@@ -3,7 +3,7 @@ module sentia
 go 1.27.3
 
 require (
-	github.com/ProjAnvil/claude-agent-sdk-golang v0.0.0-00010101000000-000000000000
+	github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176
 	github.com/ProjAnvil/knot/backend v0.1.1
 	github.com/ProjAnvil/knot/models v1.1.1
 	github.com/asg017/sqlite-vec-go-bindings v0.1.6
@@ -71,5 +71,3 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )
-
-replace github.com/ProjAnvil/claude-agent-sdk-golang => ../claude_agent_sdk_port/claude-agent-sdk-go
