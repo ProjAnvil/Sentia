@@ -47,7 +47,10 @@
               <span v-else class="text-xs text-base-content/40">—</span>
             </template>
           </td>
-          <td class="max-w-56 truncate" :title="row.url">{{ row.url }}</td>
+          <td class="max-w-56">
+            <!-- 截断列：daisyUI tooltip 悬停显全量（原 :title 收敛为 data-tip） -->
+            <div class="tooltip tooltip-left" :data-tip="row.url"><span class="block truncate">{{ row.url }}</span></div>
+          </td>
           <td>{{ row.file_count }}</td>
           <td class="max-w-64">
             <!-- P1-2：挂靠编辑收敛到 APIs 页，此处只读徽标 + 跳转（P1-7 定位） -->
@@ -76,7 +79,10 @@
               <span v-if="scanningId === row.id" class="loading loading-spinner loading-xs"></span>感知索引
             </button>
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
-              <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
+              <!-- tooltip 包触发器（dropdown 开合走 :focus-within，嵌套不影响） -->
+              <div class="tooltip tooltip-left" data-tip="更多操作">
+                <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
+              </div>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
                 <!-- AI 感知设计（Task 10）：entity:write 门禁；派遣 → 2s 轮询 latest；done 后菜单项转「查看草稿」 -->
                 <li>

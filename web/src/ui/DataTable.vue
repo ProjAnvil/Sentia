@@ -23,26 +23,29 @@
       </div>
 
       <div class="card bg-base-100 shadow-sm">
-        <table class="table table-zebra" :class="size === 'sm' ? 'table-sm' : ''">
-          <thead>
-            <tr><slot name="columns"></slot></tr>
-          </thead>
-          <tbody ref="tbodyEl">
-            <template v-for="(row, i) in pageRows" :key="row.id ?? i">
-              <slot name="row" :row="row" :index="firstIndex + i" :highlighted="row.id === flashId"></slot>
-            </template>
-            <tr v-if="!pageRows.length">
-              <td :colspan="columns" class="text-center text-base-content/40 py-8">
-                <slot
-                  name="empty"
-                  :keyword="kw"
-                  :source-total="rows.length"
-                  :filtered-total="displayRows.length"
-                >{{ emptyText }}</slot>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <!-- 横向滚动内置于卡内（列多/窄屏时表内滚动），页面不再自包 overflow-x-auto -->
+        <div class="overflow-x-auto">
+          <table class="table table-zebra" :class="size === 'sm' ? 'table-sm' : ''">
+            <thead>
+              <tr><slot name="columns"></slot></tr>
+            </thead>
+            <tbody ref="tbodyEl">
+              <template v-for="(row, i) in pageRows" :key="row.id ?? i">
+                <slot name="row" :row="row" :index="firstIndex + i" :highlighted="row.id === flashId"></slot>
+              </template>
+              <tr v-if="!pageRows.length">
+                <td :colspan="columns" class="text-center text-base-content/40 py-8">
+                  <slot
+                    name="empty"
+                    :keyword="kw"
+                    :source-total="rows.length"
+                    :filtered-total="displayRows.length"
+                  >{{ emptyText }}</slot>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <PaginationBar
