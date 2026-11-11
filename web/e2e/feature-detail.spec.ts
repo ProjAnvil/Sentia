@@ -17,4 +17,20 @@ test.describe('功能详情', () => {
     await expect(page.locator('header span.font-semibold')).toHaveText('功能')
     await expect(page.getByText('对公账户余额查询')).toBeVisible()
   })
+
+  test('面包屑：功能链接可见、当前项 aria-current，点击回功能列表', async ({ page }) => {
+    await login(page, PM)
+    // 从功能列表进入 demo 功能详情（不硬编码 id，与 confirm-dialog.spec 同路径）
+    await page.goto('/features')
+    await page.getByRole('row', { name: /查看功能 #\d+ 对公账户余额查询/ }).click()
+    await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
+
+    // daisyUI breadcrumbs：首项「功能」链接 + 当前项 li（#id 标题）aria-current="page"
+    const crumbs = page.locator('.breadcrumbs')
+    await expect(crumbs.getByRole('link', { name: '功能', exact: true })).toBeVisible()
+    await expect(crumbs.locator('li[aria-current="page"]')).toContainText(/对公账户余额查询/)
+
+    await crumbs.getByRole('link', { name: '功能', exact: true }).click()
+    await expect(page).toHaveURL(/\/features$/)
+  })
 })

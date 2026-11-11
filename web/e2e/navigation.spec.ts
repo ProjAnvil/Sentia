@@ -65,5 +65,13 @@ test.describe('侧栏导航', () => {
     await nav.locator('a').first().click()
     await expect(nav).toBeHidden()
     await expect(page).toHaveURL('/')
+
+    // 同路由点击也收起：已在 '/' 再点「仪表盘」，route.fullPath 不变、watch 不触发，
+    // 收起只能来自 router-link 上的 @click="drawerOpen = false"（daisyUI 改造修复波新增）
+    await page.locator('header label[for="nav-drawer"]').click()
+    await expect(nav).toBeVisible()
+    await nav.locator('a').first().click()
+    await expect(nav).toBeHidden()
+    await expect(page).toHaveURL('/')
   })
 })
