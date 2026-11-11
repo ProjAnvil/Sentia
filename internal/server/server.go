@@ -846,20 +846,32 @@ func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 }
 
 // handleFSBrowse 目录浏览器（Browse 按钮）：列出 path 下的一级子目录（只目录
-// 不透出文件内容），供前端 FolderPicker 做系统级目录选择。path 空 = 用户 home。
+// 不透出文件内容），供前端 FolderPicker 做系统级目录选择。path 空 = 用户 home，
+// 并附快捷根（主目录/Desktop/Documents/Downloads，存在才返回）。
 func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
 	if _, err := s.require(c, "entity:write"); err != nil {
 		return err
 	}
-	root := strings.TrimSpace(c.Query("path"))
-	if root == "" {
+	raw := strings.TrimSpace(c.Query("path"))
+	if raw == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		root = home
+		type fsRoot struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		}
+		roots := []fsRoot{{Name: "主目录", Path: home}}
+		for _, n := range []string{"Desktop", "Documents", "Downloads"} {
+			p := filepath.Join(home, n)
+			if st, err := os.Stat(p); err == nil && st.IsDir() {
+				roots = append(roots, fsRoot{Name: n, Path: p})
+			}
+		}
+		return c.JSON(fiber.Map{"path": home, "parent": "", "dirs": listSubDirs(home), "home": home, "roots": roots})
 	}
-	root, err := gitutil.ExpandPath(root)
+	root, err := gitutil.ExpandPath(raw)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "请输入目录路径"})
 	}
@@ -870,15 +882,20 @@ func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
 	if !info.IsDir() {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "路径不是目录"})
 	}
+	parent := filepath.Dir(root)
+	if parent == root { // 根目录无上级
+		parent = ""
+	}
+	return c.JSON(fiber.Map{"path": root, "parent": parent, "dirs": listSubDirs(root), "home": ""})
+}
+
+// listSubDirs 列一级子目录（含 symlink→目录），按文件名序。
+func listSubDirs(root string) []fiber.Map {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不可读取"})
+		return []fiber.Map{}
 	}
-	type fsDir struct {
-		Name string `json:"name"`
-		Path string `json:"path"`
-	}
-	dirs := []fsDir{}
+	dirs := []fiber.Map{}
 	for _, e := range entries {
 		if !e.IsDir() {
 			// symlink 到目录：DirEntry.IsDir 为 false，跟随链接再判定一次
@@ -889,13 +906,9 @@ func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
 				continue
 			}
 		}
-		dirs = append(dirs, fsDir{Name: e.Name(), Path: filepath.Join(root, e.Name())})
+		dirs = append(dirs, fiber.Map{"name": e.Name(), "path": filepath.Join(root, e.Name())})
 	}
-	parent := filepath.Dir(root)
-	if parent == root { // 根目录无上级
-		parent = ""
-	}
-	return c.JSON(fiber.Map{"path": root, "parent": parent, "dirs": dirs})
+	return dirs
 }
 
 // markScanItems 与库内 repo 做去重标记（双轨：有 remote → URL 归一匹配；
