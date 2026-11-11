@@ -1,0 +1,41 @@
+import { test, expect } from '@playwright/test'
+import { login, PM, DEV } from './helpers'
+
+test.describe('仪表盘', () => {
+  test('首载骨架 → 数据渲染过渡，统计卡展示非零数据', async ({ page }) => {
+    // 放慢 /stats/dashboard 响应，让首载骨架可被确定性观测（断言仍用 expect 自动等待）
+    await page.route('**/api/stats/dashboard', async (route) => {
+      await page.waitForTimeout(500)
+      await route.continue()
+    })
+    await login(page, PM) // login 后跳转 '/'，仪表盘进入 loading 态
+    await expect(page.getByLabel('正在加载，请稍候').first()).toBeVisible()
+
+    // 骨架被真实数据替换：统计卡出现，功能总数为非零（demo 预置 1 个 feature）
+    const totalCard = page.locator('.card:has(.text-xs:text-is("功能总数"))')
+    await expect(totalCard.locator('.text-2xl')).toHaveText(/[1-9]\d*/)
+    await expect(page.getByLabel('正在加载，请稍候')).toHaveCount(0)
+
+    // 资源统计（demo：7 仓库 / 13 接口）
+    await expect(page.getByText(/API 接口：1[0-9]/)).toBeVisible()
+    await expect(page.getByText('代码库：7')).toBeVisible()
+  })
+
+  test('待我确认的审批：demo 的 B1 gate（产品组）对 pm 可见', async ({ page }) => {
+    await login(page, PM)
+    // demo feature「对公账户余额查询」的 run 停在 B1 gate，gate_role=产品 → pm 恰好 1 条待办
+    const card = page.locator('.card:has-text("待我确认的审批")')
+    await expect(card).toBeVisible()
+    await expect(card).toContainText('待我确认的审批（1）')
+    await expect(card.getByRole('link', { name: '对公账户余额查询' })).toBeVisible()
+    await expect(card.getByRole('link', { name: '去处理' })).toHaveAttribute(
+      'href',
+      /\/features\/\d+\?run=\d+/,
+    )
+  })
+
+  test('待我确认的审批：非 gate 角色用户（dev/开发组）不渲染', async ({ page }) => {
+    await login(page, DEV)
+    await expect(page.getByText(/待我确认的审批/)).toHaveCount(0)
+  })
+})

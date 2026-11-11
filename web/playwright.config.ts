@@ -1,0 +1,46 @@
+import { defineConfig } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+
+// Sentia 端到端测试：对 Go 单二进制内嵌的真实 UI（vite build → internal/webui/dist → embed）
+// 跑全链路。webServer 命令链：前端构建 → go build → 独立临时数据目录 demo 预置 → serve。
+// 端口选 8399，避开默认 8321（开发常驻）与 5173（vite dev）。
+const PORT = Number(process.env.SENTIA_E2E_PORT || 8399)
+const BASE = `http://127.0.0.1:${PORT}`
+const DATA_DIR = '.e2e-data'
+const BIN = '/tmp/sentia-e2e/sentia'
+
+export default defineConfig({
+  testDir: './e2e',
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  // 共享同一个后端（同一份 demo 数据），串行执行避免用例间状态互踩
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
+  use: {
+    baseURL: BASE,
+    headless: true,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    video: 'off',
+  },
+  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+  webServer: {
+    command: [
+      'npm run build',
+      `mkdir -p /tmp/sentia-e2e`,
+      `go build -o ${BIN} ../cmd/sentia`,
+      `rm -rf ${DATA_DIR}`,
+      `${BIN} demo --data ${DATA_DIR}`,
+      `exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
+    ].join(' && '),
+    url: `${BASE}/`,
+    // 首次运行包含 vite build + go build，放宽启动超时
+    timeout: 300_000,
+    reuseExistingServer: !process.env.CI,
+    cwd: fileURLToPath(new URL('.', import.meta.url)),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  },
+})
