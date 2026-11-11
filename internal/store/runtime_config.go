@@ -1,5 +1,5 @@
-// 启用 wazero threads 特性：sqlite-vec 的 WASM 构建使用原子指令，
-// 需在打开任何连接前配置（sqlite3.RuntimeConfig 是全局变量，只允许设置一次）。
+// Enable the wazero threads feature: the WASM build of sqlite-vec uses atomic
+// instructions and must be configured before any connection opens (sqlite3.RuntimeConfig is a global set-once variable).
 package store
 
 import (

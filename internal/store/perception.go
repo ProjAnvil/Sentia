@@ -1,6 +1,6 @@
-// Package store: AI 感知队列（Task 8）——perception_tasks 表的入队
-// （防重入）、单语句原子认领与终态收尾。独立于 agent_pipelines（规格：
-// 感知队列与执行流水线互不触碰）。消费 goroutine 在 internal/perception。
+// Package store: AI perception queue (Task 8) — enqueueing onto the perception_tasks table
+// (re-entry guard), single-statement atomic claim, and terminal-state finalization. Independent of agent_pipelines
+// (spec: the perception queue and execution pipelines never touch each other). The consumer goroutine lives in internal/perception.
 package store
 
 import (
@@ -13,11 +13,11 @@ import (
 	"sentia/internal/model"
 )
 
-// ErrPerceptionRunning 同 repo 已有 queued/running 感知任务（防重入），
-// server 层映射 409。
+// ErrPerceptionRunning: a queued/running perception task already exists for the repo (re-entry guard);
+// the server layer maps it to 409.
 var ErrPerceptionRunning = errors.New("store: perception already queued or running for this repo")
 
-// 感知任务状态（model.PerceptionTask.Status 取值）。
+// Perception task statuses (values of model.PerceptionTask.Status).
 const (
 	perceptionStatusQueued  = "queued"
 	perceptionStatusRunning = "running"
@@ -25,10 +25,10 @@ const (
 	perceptionStatusFailed  = "failed"
 )
 
-// EnqueuePerception 入队一次感知任务：kinds 逗号连接落库。同 repo 已有
-// queued/running 行 → ErrPerceptionRunning。防重入用单语句
-// INSERT..WHERE NOT EXISTS（SQLite 单写者下原子，无需 check-then-insert
-// 的竞态窗口）；无新行（RETURNING 空）即防重入命中。
+// EnqueuePerception enqueues one perception task; kinds stored comma-joined. A queued/running row
+// for the same repo -> ErrPerceptionRunning. The re-entry guard is a single-statement
+// INSERT..WHERE NOT EXISTS (atomic under SQLite's single writer; no check-then-insert
+// race window); no new row (empty RETURNING) means the guard hit.
 func (s *Store) EnqueuePerception(repoID int64, kinds []string) (int64, error) {
 	if repoID <= 0 {
 		return 0, fmt.Errorf("store: repoID must be positive, got %d", repoID)
@@ -59,10 +59,10 @@ func (s *Store) EnqueuePerception(repoID int64, kinds []string) (int64, error) {
 	return id, nil
 }
 
-// ClaimNextPerception 原子认领一条 queued 感知任务：单语句条件 UPDATE
-// （子查询选队头）置 running + started_at，事务包裹保证 SQLite 下并发安全
-// （与 ClaimPipeline 同构，但表独立、无 runner 维度——单消费者 v1）；
-// 无候选（影响行数 0）返回 (nil, nil)。
+// ClaimNextPerception atomically claims one queued perception task: a single-statement conditional
+// UPDATE (subquery picks the queue head) sets running + started_at, wrapped in a transaction for
+// SQLite concurrency safety (isomorphic to ClaimPipeline but a separate table with no runner
+// dimension — single consumer in v1); no candidate (0 rows affected) returns (nil, nil).
 func (s *Store) ClaimNextPerception() (*model.PerceptionTask, error) {
 	var claimed model.PerceptionTask
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -74,7 +74,7 @@ func (s *Store) ClaimNextPerception() (*model.PerceptionTask, error) {
 			return err
 		}
 		if id == 0 {
-			return nil // 无候选
+			return nil // no candidate
 		}
 		return tx.First(&claimed, id).Error
 	})
@@ -87,8 +87,8 @@ func (s *Store) ClaimNextPerception() (*model.PerceptionTask, error) {
 	return &claimed, nil
 }
 
-// FinishPerception 收尾：failed 置 failed（result 记错误信息），否则 done
-// （result 记摘要）；finished_at 一并落库。
+// FinishPerception finalizes: err != nil -> failed (result carries the error), otherwise done
+// (result carries the summary); finished_at written together.
 func (s *Store) FinishPerception(id int64, result string, failed bool) error {
 	status := perceptionStatusDone
 	if failed {
@@ -100,10 +100,10 @@ func (s *Store) FinishPerception(id int64, result string, failed bool) error {
 		}).Error
 }
 
-// FailStalePerceptions 启动清扫（崩溃恢复）：queued/running 全部置 failed
-// （result 固定「进程重启中断」，finished_at=Now）。进程硬崩溃后 running 行
-// 永不收尾，EnqueuePerception 的防重入 NOT EXISTS 会 409 封死该 repo——
-// server.Run 在 StartConsumer 之前调用。返回影响行数（0 = 无残留，幂等）。
+// FailStalePerceptions startup sweep (crash recovery): all queued/running tasks are set to failed
+// (result fixed to "interrupted by process restart", finished_at=Now). After a hard crash, running rows
+// never finalize and EnqueuePerception's re-entry-guard NOT EXISTS would 409 that repo forever —
+// server.Run calls this before StartConsumer. Returns affected rows (0 = no residue, idempotent).
 func (s *Store) FailStalePerceptions() (int64, error) {
 	res := s.db.Model(&model.PerceptionTask{}).
 		Where("status IN ?", []string{perceptionStatusQueued, perceptionStatusRunning}).
@@ -115,8 +115,8 @@ func (s *Store) FailStalePerceptions() (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// LatestPerception 取 repo 最近一次感知任务（id 倒序第一条）；无任务返回
-// ErrNotFound。Task 10 UI 轮询用（路由归属 Task 9）。
+// LatestPerception returns the repo's most recent perception task (first row id-descending);
+// ErrNotFound when none. For Task 10 UI polling (routes belong to Task 9).
 func (s *Store) LatestPerception(repoID int64) (*model.PerceptionTask, error) {
 	var t model.PerceptionTask
 	if err := s.db.Where("repo_id = ?", repoID).Order("id DESC").First(&t).Error; err != nil {

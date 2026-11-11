@@ -1,4 +1,4 @@
-// Package store: 物料实体 CRUD（A 层）、workflow 产物持久化（B 层）。GORM 实现。
+// Package store: material entity CRUD (layer A) and workflow artifact persistence (layer B). GORM implementation.
 package store
 
 import (
@@ -19,7 +19,7 @@ var ErrNotFound = gorm.ErrRecordNotFound
 // server startup binds it to FEATURE_STATE_INVALID via RegisterSentinel.
 var ErrFeatureStateInvalid = errors.New("illegal state transition")
 
-// ---------- 项目（A1） ----------
+// ---------- Projects (A1) ----------
 
 func (s *Store) CreateProject(p *model.Project) error {
 	p.CreatedAt = Now()
@@ -53,7 +53,7 @@ func (s *Store) ListProjects() ([]ProjectWithCounts, error) {
 	return out, err
 }
 
-// ---------- 代码库（A2） ----------
+// ---------- Repositories (A2) ----------
 
 func (s *Store) CreateRepo(r *model.Repo, tokenEnc string) error {
 	r.TokenEnc = tokenEnc
@@ -72,8 +72,8 @@ func (s *Store) UpdateRepo(r *model.Repo, tokenEnc string) error {
 	return s.db.Model(&model.Repo{}).Where("id = ?", r.ID).Updates(updates).Error
 }
 
-// DeleteRepo 删除 repo 并级联解除 repo_groups / feature_repos 关联与系统需求
-// （ADR 0003：只删关联行，Knot 数据不动；规格 §9.2/§9.3：一跳关联随宿主清理）。
+// DeleteRepo deletes a repo and cascades the removal of repo_groups / feature_repos associations and system requirements
+// (ADR 0003: association rows only, Knot data untouched; spec §9.2/§9.3: one-hop associations are cleaned with their host).
 func (s *Store) DeleteRepo(id int64) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("repo_id = ?", id).Delete(&model.RepoGroup{}).Error; err != nil {
@@ -97,18 +97,18 @@ func (s *Store) GetRepo(id int64) (*model.Repo, error) {
 	return &r, nil
 }
 
-// ListRepos 取 repo 列表；projectID>0 时按项目过滤（project 切换器，规格 §4.1：
-// 0/缺省 = 全部，选定具体项目时严格过滤）。LEFT JOIN projects：未关联项目
-// （project_id=0）的 repo 在「全部」视图可见（ProjectName 为空，前端补挂 badge 用）。
+// ListRepos lists repos; projectID>0 filters by project (project switcher, spec §4.1:
+// 0/absent = all; a concrete project filters strictly). LEFT JOIN projects: repos without a project
+// (project_id=0) stay visible in the "all" view (ProjectName empty; the frontend adds a badge).
 func (s *Store) ListRepos(projectID int64) ([]model.Repo, error) {
-	// api_count 经 repo_groups 关联表统计（ADR 0003，前缀 knot_ 见 internal/knotapi）。
-	// knot 表尚未创建（首次启动 graph.New 早于引擎建表）时计 0，不阻断列表。
+	// api_count is counted via the repo_groups association table (ADR 0003; the knot_ prefix, see internal/knotapi).
+	// Counts 0 while the knot tables are not yet created (graph.New on first startup precedes engine table creation); listing is never blocked.
 	apiCount := `(SELECT COUNT(*) FROM knot_apis ka JOIN repo_groups rg ON rg.group_id = ka.group_id WHERE rg.repo_id = r.id) AS api_count`
 	if !s.db.Migrator().HasTable("knot_apis") || !s.db.Migrator().HasTable("repo_groups") {
 		apiCount = `0 AS api_count`
 	}
-	// 计算列回填：Repo 的项目名/三个计数字段带 gorm:"-"，Scan 不映射（恒零的存量 bug），
-	// 先扫进带列标签的行结构再回填，单条 SQL 不加往返。
+	// Computed-column backfill: Repo's project name and three count fields carry gorm:"-"; Scan does not map them (a legacy always-zero bug),
+	// so scan into a row struct with column tags and backfill — one SQL round trip, no extra queries.
 	type repoRow struct {
 		model.Repo
 		ProjectName string `gorm:"column:project_name"`
@@ -146,7 +146,7 @@ func (s *Store) RepoTokenEnc(id int64) (string, error) {
 	return r.TokenEnc, nil
 }
 
-// ReplaceRepoFiles 重建 repo 文件索引（A2：注册后产出文件索引，HEAD 变化增量更新）。
+// ReplaceRepoFiles rebuilds a repo's file index (A2: produced after registration, incremental on HEAD changes).
 func (s *Store) ReplaceRepoFiles(repoID int64, files []model.RepoFile) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("repo_id = ?", repoID).Delete(&model.RepoFile{}).Error; err != nil {
@@ -164,7 +164,7 @@ func (s *Store) ListRepoFiles(repoID int64) ([]model.RepoFile, error) {
 	return out, s.db.Where("repo_id = ?", repoID).Order("path").Find(&out).Error
 }
 
-// ---------- 数据库 / 快照 / diff（A4） ----------
+// ---------- Databases / snapshots / diffs (A4) ----------
 
 func (s *Store) CreateDatabase(d *model.Database, dsnEnc string) error {
 	d.DSNEnc = dsnEnc
@@ -185,8 +185,8 @@ func (s *Store) ListDatabases() ([]model.Database, error) {
 	if err != nil {
 		return out, err
 	}
-	// latest_snapshot 是计算列：LatestSnapshot 字段带 gorm:"-"，Scan 不映射，
-	// 这里用分组 MAX(version) 统一回填，保证快照后列表即时更新。
+	// latest_snapshot is a computed column: the LatestSnapshot field carries gorm:"-"; Scan does not map it,
+	// so backfill uniformly with a grouped MAX(version), keeping the list fresh right after a snapshot.
 	var vers []struct {
 		DatabaseID int64 `gorm:"column:database_id"`
 		V          int   `gorm:"column:v"`
@@ -221,7 +221,7 @@ func (s *Store) DatabaseType(id int64) (string, error) {
 	return d.DBType, nil
 }
 
-// SaveSnapshot 存快照并生成与上一版的 diff（版本化）。
+// SaveSnapshot stores a snapshot and generates the diff against the previous version (versioned).
 func (s *Store) SaveSnapshot(databaseID int64, schemaJSON string) (version int, diffJSON string, err error) {
 	var prev model.SchemaSnapshot
 	prevErr := s.db.Where("database_id = ?", databaseID).Order("version DESC").First(&prev).Error
@@ -251,11 +251,11 @@ func (s *Store) ListDiffs(databaseID int64) ([]model.SchemaDiff, error) {
 	return out, s.db.Where("database_id = ?", databaseID).Order("id DESC").Find(&out).Error
 }
 
-// ---------- Redis key 设计（A4，手动录入） ----------
+// ---------- Redis key designs (A4, manual entry) ----------
 
 func (s *Store) CreateRedisKey(k *model.RedisKeyDesign) error {
-	// 设计物料 v2（Task 5）：手动录入默认 confirmed/manual（与存量回填一致），
-	// 避免 '' 状态行绕过草稿/确认语义。
+	// Design materials v2 (Task 5): manual entries default to confirmed/manual (consistent with the legacy backfill),
+	// preventing ''-status rows from bypassing the draft/confirm semantics.
 	if k.Status == "" {
 		k.Status = designStatusConfirmed
 	}
@@ -281,7 +281,7 @@ func (s *Store) ListRedisKeys(repoID int64) ([]model.RedisKeyDesign, error) {
 	return out, q.Order("k.id DESC").Scan(&out).Error
 }
 
-// ListRedisKeysByFeature 取挂了某 feature 的 key（A4 验收）。
+// ListRedisKeysByFeature fetches keys attached to a feature (A4 acceptance).
 func (s *Store) ListRedisKeysByFeature(featureID int64) ([]model.RedisKeyDesign, error) {
 	out := []model.RedisKeyDesign{}
 	return out, s.db.Table("redis_keys AS k").
@@ -291,7 +291,7 @@ func (s *Store) ListRedisKeysByFeature(featureID int64) ([]model.RedisKeyDesign,
 		Order("k.id DESC").Scan(&out).Error
 }
 
-// ListRedisKeysByRepos 取一组 repo 的 key（B3 探索按挂靠过滤的兜底）。
+// ListRedisKeysByRepos fetches keys of a set of repos (fallback for B3 exploration filtered by attachment).
 func (s *Store) ListRedisKeysByRepos(repoIDs []int64) ([]model.RedisKeyDesign, error) {
 	out := []model.RedisKeyDesign{}
 	if len(repoIDs) == 0 {
@@ -304,7 +304,7 @@ func (s *Store) ListRedisKeysByRepos(repoIDs []int64) ([]model.RedisKeyDesign, e
 		Order("k.id DESC").Scan(&out).Error
 }
 
-// ---------- 测试用例（A5） ----------
+// ---------- Test cases (A5) ----------
 
 func (s *Store) CreateTestCase(c *model.TestCase) error {
 	c.CreatedAt = Now()
@@ -324,10 +324,10 @@ func (s *Store) DeleteTestCase(id int64) error {
 	return s.db.Delete(&model.TestCase{}, id).Error
 }
 
-// ListTestCases 取用例列表；featureID>0 按 feature 过滤，projectID>0 经
-// feature join 按项目过滤（规格 §4.1：0/缺省 = 全部）。带条目/系统需求分片
-// 标题投影（规格 §9.4 e：分片用例可溯源展示）；投影字段带 gorm:"-"，Scan
-// 不映射，经行结构回填（与 ListRepos 同法）。
+// ListTestCases lists test cases; featureID>0 filters by feature, projectID>0 filters by project via a
+// feature join (spec §4.1: 0/absent = all). Carries item/system-requirement shard
+// title projections (spec §9.4 e: shard cases stay traceable in display); projected fields carry gorm:"-",
+// Scan does not map them, backfilled via a row struct (same approach as ListRepos).
 func (s *Store) ListTestCases(featureID, projectID int64) ([]model.TestCase, error) {
 	type caseRow struct {
 		model.TestCase
@@ -355,7 +355,7 @@ func (s *Store) ListTestCases(featureID, projectID int64) ([]model.TestCase, err
 	return out, err
 }
 
-// ---------- 模板（A6） ----------
+// ---------- Templates (A6) ----------
 
 func (s *Store) ListTemplates(kind string) ([]model.Template, error) {
 	out := []model.Template{}
@@ -377,14 +377,14 @@ func (s *Store) CreateTemplate(name, kind, content string, isDefault bool, rollo
 	}).Error
 }
 
-// DefaultTemplate 取某 kind 当前生效的默认模板；跳过灰度为 0（停用）的版本（A6）。
+// DefaultTemplate returns the currently effective default template of a kind; skips versions with rollout 0 (disabled) (A6).
 func (s *Store) DefaultTemplate(kind string) (name, content string, version int, err error) {
 	var t model.Template
 	err = s.db.Where("kind = ? AND rollout > 0", kind).Order("is_default DESC, version DESC").First(&t).Error
 	return t.Name, t.Content, t.Version, err
 }
 
-// GetTemplate 按 id 取单个模板版本（版本查询端点）。
+// GetTemplate fetches a single template version by id (version-query endpoint).
 func (s *Store) GetTemplate(id int64) (*model.Template, error) {
 	var t model.Template
 	if err := s.db.First(&t, id).Error; err != nil {
@@ -396,7 +396,7 @@ func (s *Store) GetTemplate(id int64) (*model.Template, error) {
 	return &t, nil
 }
 
-// TemplateByNameVersion 按 name+version 取模板（历史版本不可变，run pin 回放用）。
+// TemplateByNameVersion fetches a template by name+version (historical versions are immutable; used for run-pin replay).
 func (s *Store) TemplateByNameVersion(name string, version int) (*model.Template, error) {
 	var t model.Template
 	if err := s.db.Where("name = ? AND version = ?", name, version).First(&t).Error; err != nil {
@@ -408,9 +408,9 @@ func (s *Store) TemplateByNameVersion(name string, version int) (*model.Template
 	return &t, nil
 }
 
-// UpdateTemplate 更新模板（A6-2，PUT 端点）：内容变更产生新版本（历史版本
-// 不可变，同 name 取 max(version)+1）；内容不变仅原位更新元数据（name /
-// is_default / rollout，nil 指针保持现值）。返回生效的模板行（可能是新版本）。
+// UpdateTemplate updates a template (A6-2, PUT endpoint): content changes produce a new version (historical
+// versions immutable; same name takes max(version)+1); unchanged content updates metadata in place (name /
+// is_default / rollout; nil pointers keep current values). Returns the effective template row (possibly a new version).
 func (s *Store) UpdateTemplate(id int64, name, content string, isDefault *bool, rollout *int) (*model.Template, error) {
 	var cur model.Template
 	if err := s.db.First(&cur, id).Error; err != nil {
@@ -433,7 +433,7 @@ func (s *Store) UpdateTemplate(id int64, name, content string, isDefault *bool, 
 		ro = *rollout
 	}
 	if content != "" && content != cur.Content {
-		// 内容变更 → 新版本：旧行原样保留（不可变），版本号沿用 name 维度递增。
+		// content change -> new version: the old row is kept verbatim (immutable); the version number increments along the name dimension.
 		var maxVer int
 		s.db.Model(&model.Template{}).Where("name = ?", name).
 			Select("COALESCE(MAX(version), 0)").Scan(&maxVer)
@@ -454,7 +454,7 @@ func (s *Store) UpdateTemplate(id int64, name, content string, isDefault *bool, 
 	return &cur, nil
 }
 
-// ---------- feature（A9）+ 状态机 ----------
+// ---------- Features (A9) + state machine ----------
 
 func (s *Store) CreateFeature(f *model.Feature) error {
 	f.State = "draft"
@@ -470,7 +470,7 @@ func (s *Store) UpdateFeature(f *model.Feature) error {
 	}).Error
 }
 
-// DeleteFeature 删除 feature 并级联清理 PRD 级声明与系统需求（规格 §9.2/§9.3）。
+// DeleteFeature deletes a feature and cascades cleanup of PRD-level declarations and system requirements (spec §9.2/§9.3).
 func (s *Store) DeleteFeature(id int64) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("feature_id = ?", id).Delete(&model.FeatureRepo{}).Error; err != nil {
@@ -503,7 +503,7 @@ func (s *Store) ListFeatures(projectID int64) ([]model.Feature, error) {
 	return s.listFeatures(projectID, 0)
 }
 
-// ListFeaturesBySprint 取某迭代下的 feature（A8 验收：列表导出）。
+// ListFeaturesBySprint fetches the features of a sprint (A8 acceptance: list export).
 func (s *Store) ListFeaturesBySprint(sprintID int64) ([]model.Feature, error) {
 	return s.listFeatures(0, sprintID)
 }
@@ -523,8 +523,8 @@ func (s *Store) listFeatures(projectID, sprintID int64) ([]model.Feature, error)
 	return out, q.Order("f.id DESC").Scan(&out).Error
 }
 
-// AdvanceFeature 推进状态机；非法跳转返回错误并记审计。
-// 幂等：当前状态==目标状态时直接返回（不写审计）。
+// AdvanceFeature advances the state machine; an illegal transition returns an error and records an audit.
+// Idempotent: current state == target state returns directly (no audit written).
 func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error {
 	f, err := s.GetFeature(id)
 	if err != nil {
@@ -547,7 +547,7 @@ func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error 
 	return nil
 }
 
-// FeatureCycleStats 北极星指标基线：每个 feature 从 draft 到 released 的耗时。
+// FeatureCycleStats is the north-star metric baseline: time from draft to released per feature.
 func (s *Store) FeatureCycleStats() (map[string]any, error) {
 	var row struct {
 		Total       int64    `json:"total"`
@@ -567,7 +567,7 @@ func (s *Store) FeatureCycleStats() (map[string]any, error) {
 	}, nil
 }
 
-// ---------- 周期（A8） ----------
+// ---------- Sprints (A8) ----------
 
 func (s *Store) CreateSprint(sp *model.Sprint) error {
 	return s.db.Create(sp).Error
@@ -587,7 +587,7 @@ func (s *Store) ListSprints(projectID int64) ([]model.Sprint, error) {
 	return out, q.Order("s.id DESC").Scan(&out).Error
 }
 
-// ---------- 发布记录（A10） ----------
+// ---------- Release records (A10) ----------
 
 func (s *Store) CreateRelease(r *model.Release) error {
 	r.CreatedAt = Now()
@@ -598,7 +598,7 @@ func (s *Store) ArchiveRelease(id int64) error {
 	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("status", "archived").Error
 }
 
-// LatestRelease 取 feature 最新发布单。
+// LatestRelease returns the latest release record of a feature.
 func (s *Store) LatestRelease(featureID int64) (*model.Release, error) {
 	var r model.Release
 	if err := s.db.Where("feature_id = ?", featureID).Order("id DESC").First(&r).Error; err != nil {
@@ -607,18 +607,18 @@ func (s *Store) LatestRelease(featureID int64) (*model.Release, error) {
 	return &r, nil
 }
 
-// SetReleaseWebhookStatus 记录 CI webhook 投递状态。
+// SetReleaseWebhookStatus records the CI webhook delivery status.
 func (s *Store) SetReleaseWebhookStatus(id int64, status string) error {
 	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("webhook_status", status).Error
 }
 
-// UpdateReleasePayload 更新发布单 payload（补充代码 diff 等）。
+// UpdateReleasePayload updates a release record's payload (code diff etc.).
 func (s *Store) UpdateReleasePayload(id int64, payload string) error {
 	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("payload_json", payload).Error
 }
 
-// ListReleases 取发布单列表；featureID>0 按 feature 过滤，projectID>0 经
-// feature join 按项目过滤（规格 §4.1：0/缺省 = 全部）。
+// ListReleases lists release records; featureID>0 filters by feature, projectID>0 filters
+// by project via a feature join (spec §4.1: 0/absent = all).
 func (s *Store) ListReleases(featureID, projectID int64) ([]model.Release, error) {
 	out := []model.Release{}
 	q := s.db.Table("releases AS r").
@@ -633,7 +633,7 @@ func (s *Store) ListReleases(featureID, projectID int64) ([]model.Release, error
 	return out, q.Order("r.id DESC").Scan(&out).Error
 }
 
-// ---------- 环境探测（A11） ----------
+// ---------- Environment probing (A11) ----------
 
 func (s *Store) ReplaceProbes(results []model.ProbeResult) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -667,7 +667,7 @@ func (s *Store) ProbeSummary() string {
 	return out
 }
 
-// ---------- 需求条目与关联（B1/B2 产物） ----------
+// ---------- Requirement items and associations (B1/B2 artifacts) ----------
 
 func (s *Store) ReplaceRequirements(featureID int64, items []model.Requirement) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -731,8 +731,8 @@ func (s *Store) ListRequirements(featureID int64) ([]model.Requirement, error) {
 	return out, nil
 }
 
-// SetRequirementRepos 保存 B2 确认结果。规格 §9.2：requirement_repos 的写入点
-// 同步只增并入 feature_repos（PRD 级声明），挂靠减少/清空不影响已有声明。
+// SetRequirementRepos persists the B2 confirmation. Spec §9.2: this write point of requirement_repos
+// also merges additions into feature_repos (PRD-level declarations); attachment removal/clearing never touches existing declarations.
 func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("requirement_id = ?", reqID).Delete(&model.RequirementRepo{}).Error; err != nil {
@@ -745,7 +745,7 @@ func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) 
 				return err
 			}
 		}
-		// 条目存在才并入声明；查不到（孤儿写入）保持旧行为，不阻断
+		// Merge into declarations only when the item exists; a miss (orphan write) keeps the old behavior and does not block
 		var req model.Requirement
 		if err := tx.Select("feature_id").First(&req, reqID).Error; err == nil && req.FeatureID > 0 {
 			ids := make([]int64, 0, len(repos))
@@ -758,7 +758,7 @@ func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) 
 	})
 }
 
-// FeatureRepoIDs 汇总某 feature 下所有需求条目挂靠的 repo。
+// FeatureRepoIDs aggregates the repos attached to all requirement items of a feature.
 func (s *Store) FeatureRepoIDs(featureID int64) ([]int64, error) {
 	var ids []int64
 	err := s.db.Table("requirement_repos").
@@ -769,7 +769,7 @@ func (s *Store) FeatureRepoIDs(featureID int64) ([]int64, error) {
 	return ids, err
 }
 
-// ---------- 探索报告 / spec / plan ----------
+// ---------- Exploration reports / spec / plan ----------
 
 func (s *Store) SaveExplorationReport(featureID int64, content string) error {
 	return s.db.Exec(`INSERT INTO exploration_reports(feature_id, content, created_at) VALUES(?,?,?)`,
@@ -790,13 +790,13 @@ func (s *Store) LatestExplorationReport(featureID int64) (string, error) {
 	return content, nil
 }
 
-// SaveAcceptanceReport 保存 B7 验收报告。
+// SaveAcceptanceReport stores the B7 acceptance report.
 func (s *Store) SaveAcceptanceReport(featureID int64, content string) error {
 	return s.db.Exec(`INSERT INTO acceptance_reports(feature_id, content, created_at) VALUES(?,?,?)`,
 		featureID, content, Now()).Error
 }
 
-// LatestAcceptanceReport 取 feature 最新验收报告内容。
+// LatestAcceptanceReport returns a feature's latest acceptance-report content.
 func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
 	var content string
 	err := s.db.Table("acceptance_reports").
@@ -811,10 +811,10 @@ func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
 	return content, nil
 }
 
-// SaveSpec 保存 spec 新版本（物料关联规格 §9.4 a）：systemRequirementID>0 时
-// 写入该系统需求分片，version 在分片内递增；0 写 legacy feature 级全量文档
-//（system_requirement_id=NULL，version 在 NULL 组内递增——存量库全为 NULL 行，
-// 行为与旧的 feature 内递增一致）。freeze=true 时先冻结该范围内的未冻结版本。
+// SaveSpec stores a new spec version (material-linkage spec §9.4 a): systemRequirementID>0
+// writes that system-requirement shard, version incrementing within the shard; 0 writes the legacy feature-level full document
+// (system_requirement_id=NULL, version incrementing within the NULL group — existing databases hold only NULL rows,
+// behavior identical to the old feature-scoped increment). freeze=true first freezes unfrozen versions in that scope.
 func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, freeze bool) (int, error) {
 	var version int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -853,9 +853,9 @@ func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, f
 	return version, nil
 }
 
-// FreezeSpec 冻结指定范围的当前最新 spec 版本（B4 gate 通过时逐分片调用）。
-// systemRequirementID>0 冻结该分片最新版；0 冻结 legacy NULL 组最新版（存量库
-// 无分片行，行为与旧的 feature 级冻结一致）。
+// FreezeSpec freezes the current latest spec version in the given scope (called per shard when the B4 gate passes).
+// systemRequirementID>0 freezes that shard's latest version; 0 freezes the legacy NULL group's latest (existing databases
+// hold no shard rows, behavior identical to the old feature-level freeze).
 func (s *Store) FreezeSpec(featureID, systemRequirementID int64) error {
 	if systemRequirementID > 0 {
 		return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ?
@@ -867,9 +867,9 @@ func (s *Store) FreezeSpec(featureID, systemRequirementID int64) error {
 		featureID, featureID).Error
 }
 
-// FreezeAllSpecShards 逐分片冻结（规格 §9.4 b）：冻结 feature 下每个分片
-//（含 legacy NULL 组）各自的最新版本；B4 gate 通过时由 engine 调用，
-// 取代旧的 feature 级单次冻结。存量库只有 NULL 组 → 行为不变。
+// FreezeAllSpecShards freezes shard by shard (spec §9.4 b): freezes the latest version of every shard
+// under the feature (including the legacy NULL group); called by the engine when the B4 gate passes,
+// replacing the old single feature-level freeze. Databases holding only the NULL group -> unchanged behavior.
 func (s *Store) FreezeAllSpecShards(featureID int64) error {
 	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ?
 	  AND version = (SELECT MAX(s2.version) FROM specs s2
@@ -878,8 +878,8 @@ func (s *Store) FreezeAllSpecShards(featureID int64) error {
 		featureID).Error
 }
 
-// LatestSpec 取最新 spec：systemRequirementID>0 取该分片最新版；0 取 feature
-// 下最新一行（不分分片——legacy feature 全为 NULL 行，行为与旧版一致）。
+// LatestSpec returns the latest spec: systemRequirementID>0 takes that shard's latest version; 0 takes the latest
+// row under the feature (shard-agnostic — legacy features are all NULL rows, behavior as before).
 func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string, version int, frozen bool, err error) {
 	var row struct {
 		Content string
@@ -897,8 +897,8 @@ func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string
 	return row.Content, row.Version, row.Frozen == 1, nil
 }
 
-// SavePlan 保存 plan 新版本（规格 §9.4 g）：systemRequirementID>0 写分片 plan
-//（version 分片内递增）；0 写 legacy feature 级 plan（NULL 组内递增）。
+// SavePlan stores a new plan version (spec §9.4 g): systemRequirementID>0 writes the shard plan
+// (version incrementing within the shard); 0 writes the legacy feature-level plan (incrementing within the NULL group).
 func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (int, error) {
 	var maxVer int
 	q := s.db.Table("plans").Select("COALESCE(MAX(version), 0)").Where("feature_id = ?", featureID)
@@ -919,9 +919,9 @@ func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (
 	return maxVer + 1, nil
 }
 
-// LatestPlan 取最新 plan：systemRequirementID>0 取该分片最新版，无分片 plan 时
-// 回退 legacy NULL 组（迁移窗口内 B5 可能只产出过 feature 级 plan）；0 取
-// feature 下最新一行（legacy feature 行为不变）。
+// LatestPlan returns the latest plan: systemRequirementID>0 takes that shard's latest version, falling back to the
+// legacy NULL group when no shard plan exists (during the migration window B5 may only ever have produced a feature-level plan); 0 takes
+// the latest row under the feature (legacy feature behavior unchanged).
 func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error) {
 	fetch := func(where string, args ...any) (string, error) {
 		var content string
@@ -954,7 +954,7 @@ func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error)
 	return content, nil
 }
 
-// ExplorationReport 表未建模（直接 SQL），这里补 AutoMigrate 用不到的建表。
+// The ExplorationReport table is not modeled (raw SQL); create the table here since AutoMigrate cannot.
 func (s *Store) ensureReportTable() error {
 	return s.db.Exec(`CREATE TABLE IF NOT EXISTS exploration_reports (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -963,7 +963,7 @@ func (s *Store) ensureReportTable() error {
 	  created_at TEXT NOT NULL)`).Error
 }
 
-// ---------- KB 文档（感知引擎产物） ----------
+// ---------- KB documents (perception-engine artifacts) ----------
 
 func (s *Store) SaveKBDoc(repoID int64, kind, content string) error {
 	var doc model.KBDoc
@@ -982,7 +982,7 @@ func (s *Store) ListKBDocs(repoID int64) ([]model.KBDoc, error) {
 	return out, s.db.Where("repo_id = ?", repoID).Order("kind").Find(&out).Error
 }
 
-// UpdateRepoHead 记录索引时的 HEAD（A2：HEAD 变化后增量更新）。
+// UpdateRepoHead records the HEAD at index time (A2: incremental updates after HEAD changes).
 func (s *Store) UpdateRepoHead(id int64, head string) error {
 	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("last_head", head).Error
 }
@@ -991,10 +991,10 @@ func (s *Store) UpdateRepoLocalPath(id int64, localPath string) error {
 	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("local_path", localPath).Error
 }
 
-// ---------- 打磨增补：spec 版本 / 发布单编辑 / 过程指标 ----------
+// ---------- Polish additions: spec versions / release editing / process metrics ----------
 
-// SpecVersion 是 spec 版本（驳回后快照对比）。分片时代（规格 §9.4 a）每行
-// 带分片维度字段：SystemRequirementID=0 为 legacy feature 级全量文档。
+// SpecVersion is a spec version (post-rejection snapshot comparison). In the shard era (spec §9.4 a) each row
+// carries shard-dimension fields: SystemRequirementID=0 marks the legacy feature-level full document.
 type SpecVersion struct {
 	Version              int       `json:"version"`
 	Content              string    `json:"content"`
@@ -1006,9 +1006,9 @@ type SpecVersion struct {
 	Title                string    `json:"title"`
 }
 
-// ListSpecs 取 feature 的 spec 版本列表（规格 §9.4 b）：systemRequirementID>0
-// 只取该分片；0 取全部分片（legacy feature 全为 NULL 行，顺序与旧版一致）。
-// 行内带分片的 repo / 标题投影，前端按 system_requirement_id 分组展示。
+// ListSpecs lists a feature's spec versions (spec §9.4 b): systemRequirementID>0
+// fetches only that shard; 0 fetches all shards (legacy features are all NULL rows, ordering as before).
+// Rows carry the shard's repo / title projections so the frontend can group by system_requirement_id.
 func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, error) {
 	out := []SpecVersion{}
 	q := s.db.Table("specs AS sp").
@@ -1024,13 +1024,13 @@ func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, 
 	return out, err
 }
 
-// UpdateRelease 发布单确认前可编辑（B8 验收）。
+// UpdateRelease allows editing a release record before confirmation (B8 acceptance).
 func (s *Store) UpdateRelease(id int64, releaseNote, rollbackNote string) error {
 	return s.db.Model(&model.Release{}).Where("id = ?", id).
 		Updates(map[string]any{"release_note": releaseNote, "rollback_note": rollbackNote}).Error
 }
 
-// ProcessStats 过程指标：gate 一次通过率 / 月均完成 workflow / chatbot 周活。
+// ProcessStats: process metrics — gate first-pass rate / monthly completed workflows / chatbot weekly active users.
 func (s *Store) ProcessStats() map[string]any {
 	var approves, rejects int64
 	s.db.Model(&model.AuditLog{}).Where("action = 'gate.approve'").Count(&approves)
@@ -1058,13 +1058,13 @@ func (s *Store) ProcessStats() map[string]any {
 	}
 }
 
-// ListAllRepoCalls 返回全部服务间调用关系（图谱 CALLS 边数据源）。
+// ListAllRepoCalls returns all inter-service call relations (data source of the graph CALLS edges).
 func (s *Store) ListAllRepoCalls() ([]model.RepoCall, error) {
 	out := []model.RepoCall{}
 	return out, s.db.Find(&out).Error
 }
 
-// ReplaceRepoCalls 重建某 repo 的出向调用。
+// ReplaceRepoCalls rebuilds one repo's outbound calls.
 func (s *Store) ReplaceRepoCalls(fromRepoID int64, calls []model.RepoCall) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("from_repo_id = ?", fromRepoID).Delete(&model.RepoCall{}).Error; err != nil {
@@ -1080,9 +1080,9 @@ func (s *Store) ReplaceRepoCalls(fromRepoID int64, calls []model.RepoCall) error
 	})
 }
 
-// ---------- 平台设置（网页配置，密钥加密落库） ----------
+// ---------- Platform settings (web-configured, secrets encrypted at rest) ----------
 
-// Setting 是平台配置项。secret=true 的值 AES-GCM 加密存储，接口永不回传明文。
+// Setting is a platform configuration item. secret=true values are stored AES-GCM encrypted; the API never returns plaintext.
 type Setting struct {
 	Key       string    `json:"key" gorm:"primaryKey;size:128"`
 	Value     string    `json:"-" gorm:"type:text"`
@@ -1093,27 +1093,27 @@ type Setting struct {
 
 func (Setting) TableName() string { return "settings" }
 
-// KnownSettings 定义合法设置项：是否密钥 + 展示名。
+// KnownSettings defines the legal settings: whether a secret + display name.
 var KnownSettings = map[string]struct {
 	Secret bool
 	Name   string
 }{
-	// Name 英文（i18n 规格 DR5：DB 英文基准，前端展示走 t('setting.'+key)）
+	// English names (i18n spec DR5: English baseline in the DB; frontend display goes through t('setting.'+key))
 	"llm.base":       {false, "LLM Base URL"},
 	"llm.key":        {true, "LLM API Key"},
 	"llm.model":      {false, "LLM Model"},
 	"llm.mask":       {false, "LLM Egress Mask (regex per line)"},
 	"ci.webhook":     {true, "CI Webhook URL"},
 	"probe.disabled": {false, "Disabled Probes"},
-	// 执行层设置键（SPEC-AE T10）：常量定义在 internal/agent/claude.go
-	// （agent.SettingAgentCLIPath 等）。agent 包导入本包，反向引用会造成
-	// 导入环，故此处写同值字面量，改键名时两处同步。
+	// Execution-layer settings keys (SPEC-AE T10): the constants live in internal/agent/claude.go
+	// (agent.SettingAgentCLIPath etc.). The agent package imports this one; a reverse reference would create
+	// an import cycle, so the same literals are repeated here — rename in both places together.
 	"agent.cli_path":       {false, "Claude CLI Path"},
 	"agent.model":          {false, "Agent Model"},
 	"agent.max_budget_usd": {false, "Budget per Run (USD)"},
 }
 
-// SetSetting 写入设置；密钥项加密。value 为空 = 删除。
+// SetSetting writes a setting; secret items are encrypted. Empty value = delete.
 func (s *Store) SetSetting(key, value string) error {
 	def, ok := KnownSettings[key]
 	if !ok {
@@ -1136,10 +1136,10 @@ func (s *Store) SetSetting(key, value string) error {
 		FirstOrCreate(&entry).Error
 }
 
-// GetSetting 读设置明文（内部使用）。
+// GetSetting reads a setting's plaintext (internal use).
 func (s *Store) GetSetting(key string) string {
 	var row Setting
-	// 用 Find 而非 First：设置项可能未配置，Find 对空结果不报错、不产生 record not found 日志
+	// Find instead of First: a setting may be unconfigured; Find returns no error on empty results and produces no record-not-found log
 	if err := s.db.Select("value").Where("key = ?", key).Limit(1).Find(&row).Error; err != nil {
 		return ""
 	}
@@ -1152,7 +1152,7 @@ func (s *Store) GetSetting(key string) string {
 	return row.Value
 }
 
-// SettingView 是接口返回形式：密钥项只回传是否已配置。
+// SettingView is the API return form: secret items only report whether they are configured.
 type SettingView struct {
 	Key      string `json:"key"`
 	Name     string `json:"name"`
@@ -1162,7 +1162,7 @@ type SettingView struct {
 	Updated  string `json:"updated_at,omitempty"`
 }
 
-// ListSettings 返回全部已知设置项（密钥脱敏）。
+// ListSettings returns all known settings (secrets masked).
 func (s *Store) ListSettings() []SettingView {
 	out := []SettingView{}
 	var rows []Setting

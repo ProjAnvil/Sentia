@@ -1,7 +1,7 @@
-// Package store: 设计物料 v2（Task 5）——enum / database / redis_key 三类
-// 设计的通用 CRUD、草稿 upsert 与确认。draft 由 AI 感知经 UpsertDesignDraft
-// 写入，人工 ConfirmDesign 定稿（图谱边回填钩子由 server 层触发）。
-// 自然键：enum=(repo_id, code)、database=(repo_id, name)、redis_key=(repo_id, key_pattern)。
+// Package store: design materials v2 (Task 5) — shared CRUD, draft upsert, and confirmation
+// for the three design kinds enum / database / redis_key. Drafts are written by AI perception
+// via UpsertDesignDraft; humans finalize via ConfirmDesign (the graph-edge backfill hook is triggered by the server layer).
+// Natural keys: enum=(repo_id, code), database=(repo_id, name), redis_key=(repo_id, key_pattern).
 package store
 
 import (
@@ -10,7 +10,7 @@ import (
 	"sentia/internal/model"
 )
 
-// DesignKind 设计物料三类。
+// DesignKind: the three design-material kinds.
 type DesignKind string
 
 const (
@@ -19,24 +19,24 @@ const (
 	DesignKindRedisKey DesignKind = "redis_key"
 )
 
-// UpsertDesignDraft 的动作语义（Task 6 REST / Task 9 MCP 写工具的返回契约）。
+// Action semantics of UpsertDesignDraft (the return contract of the Task 6 REST / Task 9 MCP write tools).
 const (
-	UpsertActionCreated          = "created"           // 新建草稿
-	UpsertActionReplaced         = "replaced"          // 原地替换同键草稿（ID 不变）
-	UpsertActionSkippedConfirmed = "skipped_confirmed" // 同键已确认，跳过不动
+	UpsertActionCreated          = "created"           // created a new draft
+	UpsertActionReplaced         = "replaced"          // replaced a same-key draft in place (ID unchanged)
+	UpsertActionSkippedConfirmed = "skipped_confirmed" // skipped_confirmed — same key already confirmed, skipped untouched
 )
 
-// 设计物料行状态与来源（redis_keys 存量行回填 confirmed/manual）。
+// Design-material row statuses and sources (legacy redis_keys rows backfilled to confirmed/manual).
 const (
 	designStatusDraft     = "draft"
 	designStatusConfirmed = "confirmed"
 	designSourceManual    = "manual"
 )
 
-// DesignStatusConfirmed 导出确认态字面量（server/graph 层判定 DEFINES 边用）。
+// DesignStatusConfirmed exports the confirmed-status literal (used by the server/graph layers to decide DEFINES edges).
 const DesignStatusConfirmed = designStatusConfirmed
 
-// designTable 三类设计对应的表名。
+// designTable: the table name of each design kind.
 func (k DesignKind) table() (string, error) {
 	switch k {
 	case DesignKindEnum:
@@ -50,11 +50,11 @@ func (k DesignKind) table() (string, error) {
 	}
 }
 
-// UpsertDesignDraft 按自然键写入设计草稿（查询式 upsert，只动 status='draft'
-// 的行）：同键已有 confirmed 行 → skipped_confirmed（原行不动）；同键已有
-// draft 行 → 原地替换内容（replaced）；否则创建新草稿（created）。
-// row 需为 *model.EnumDesign / *model.DatabaseDesign / *model.RedisKeyDesign
-// 且与 kind 匹配，携带自然键与内容字段。
+// UpsertDesignDraft writes a design draft by natural key (query-style upsert; touches only status='draft'
+// rows): same-key confirmed row exists -> skipped_confirmed (existing row untouched); same-key draft row
+// exists -> replace its content in place (replaced); otherwise create a new draft (created).
+// row must be *model.EnumDesign / *model.DatabaseDesign / *model.RedisKeyDesign
+// matching the kind, carrying the natural key and content fields.
 func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (string, error) {
 	switch kind {
 	case DesignKindEnum:
@@ -128,9 +128,9 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (string, error) {
 	}
 }
 
-// probeDesignDraft 按自然键探测同键行：confirmed 行存在 → (true, 0)；
-// 否则返回首个 draft 行 ID（无草稿 → 0）。redis_keys 存量重复行场景下
-// 查询式判定依旧成立（重复旧行回填为 confirmed，同键草稿不再写入）。
+// probeDesignDraft probes same-key rows by natural key: a confirmed row exists -> (true, 0);
+// otherwise the first draft row ID (no draft -> 0). With legacy duplicate redis_keys rows the
+// query-based decision still holds (duplicates were backfilled to confirmed; no same-key draft is written).
 func (s *Store) probeDesignDraft(table string, key map[string]any) (confirmed bool, draftID int64, err error) {
 	var ids []int64
 	if err = s.db.Table(table).Where(key).Where("status = ?", designStatusConfirmed).
@@ -151,9 +151,9 @@ func (s *Store) probeDesignDraft(table string, key map[string]any) (confirmed bo
 	return false, 0, nil
 }
 
-// ListDesigns 按 repo 列出该类设计（id 倒序；repoID<=0 全量）。返回具体
-// 类型切片：[]model.EnumDesign / []model.DatabaseDesign / []model.RedisKeyDesign
-// （redis 类带 repo_name，与 ListRedisKeys 同构）。
+// ListDesigns lists that design kind per repo (id-descending; repoID<=0 = all). Returns a concrete-typed
+// slice: []model.EnumDesign / []model.DatabaseDesign / []model.RedisKeyDesign
+// (the redis kind carries repo_name, isomorphic to ListRedisKeys).
 func (s *Store) ListDesigns(kind DesignKind, repoID int64) (any, error) {
 	switch kind {
 	case DesignKindEnum:
@@ -177,8 +177,8 @@ func (s *Store) ListDesigns(kind DesignKind, repoID int64) (any, error) {
 	}
 }
 
-// GetDesign 按 id 取单个设计，返回 *model.EnumDesign /
-// *model.DatabaseDesign / *model.RedisKeyDesign；不存在返回 ErrNotFound。
+// GetDesign fetches a single design by id, returning *model.EnumDesign /
+// *model.DatabaseDesign / *model.RedisKeyDesign; ErrNotFound when missing.
 func (s *Store) GetDesign(kind DesignKind, id int64) (any, error) {
 	switch kind {
 	case DesignKindEnum:
@@ -204,8 +204,8 @@ func (s *Store) GetDesign(kind DesignKind, id int64) (any, error) {
 	}
 }
 
-// CreateDesign 人工新建设计：Status/Source 为空时默认 confirmed/manual
-//（与 redis_keys 存量回填语义一致——人工录入即已确认）。
+// CreateDesign creates a design manually: empty Status/Source defaults to confirmed/manual
+// (same semantics as the redis_keys legacy backfill — manual entry is born confirmed).
 func (s *Store) CreateDesign(kind DesignKind, row any) error {
 	switch kind {
 	case DesignKindEnum:
@@ -252,8 +252,8 @@ func (s *Store) CreateDesign(kind DesignKind, row any) error {
 	}
 }
 
-// UpdateDesign 按 row.ID 更新内容字段（不动 status/source——状态流转走
-// ConfirmDesign，source 记录创建来源）。RowsAffected==0 → ErrNotFound。
+// UpdateDesign updates content fields by row.ID (status/source untouched — status transitions go
+// through ConfirmDesign, source records the creation origin). RowsAffected==0 -> ErrNotFound.
 func (s *Store) UpdateDesign(kind DesignKind, row any) error {
 	switch kind {
 	case DesignKindEnum:
@@ -288,7 +288,7 @@ func (s *Store) UpdateDesign(kind DesignKind, row any) error {
 	}
 }
 
-// updateDesignRow 统一按 id 落 Updates；目标行不存在 → ErrNotFound。
+// updateDesignRow uniformly persists Updates by id; target row missing -> ErrNotFound.
 func (s *Store) updateDesignRow(kind DesignKind, id int64, updates map[string]any) error {
 	table, err := kind.table()
 	if err != nil {
@@ -304,7 +304,7 @@ func (s *Store) updateDesignRow(kind DesignKind, id int64, updates map[string]an
 	return nil
 }
 
-// DeleteDesign 按 id 删除该类设计。
+// DeleteDesign deletes that design kind by id.
 func (s *Store) DeleteDesign(kind DesignKind, id int64) error {
 	switch kind {
 	case DesignKindEnum:
@@ -318,8 +318,8 @@ func (s *Store) DeleteDesign(kind DesignKind, id int64) error {
 	}
 }
 
-// ConfirmDesign 草稿 → confirmed（幂等；enum/database 同时落 updated_at，
-// redis_keys 无该列仅落 status）。目标行不存在 → ErrNotFound。
+// ConfirmDesign: draft -> confirmed (idempotent; enum/database also write updated_at,
+// redis_keys has no such column and writes status only). Target row missing -> ErrNotFound.
 func (s *Store) ConfirmDesign(kind DesignKind, id int64) error {
 	table, err := kind.table()
 	if err != nil {

@@ -1,6 +1,6 @@
-// Package store: RAG 向量索引（D1）——物料图谱与 chatbot 共用同一索引层。
-// 检索受 RBAC 约束（D4）：chunk 记录 allowed_roles，空数组表示全员可见。
-// 向量存 sqlite-vec 虚表 vec_chunks_vec，GORM 只管 chunk 主表。
+// Package store: RAG vector index (D1) — the material graph and chatbot share one index layer.
+// Retrieval is RBAC-constrained (D4): chunks record allowed_roles; an empty array means visible to everyone.
+// Vectors live in the sqlite-vec virtual table vec_chunks_vec; GORM manages only the chunk primary table.
 package store
 
 import (
@@ -13,13 +13,13 @@ import (
 	"sentia/internal/model"
 )
 
-// ChunkSource 是待索引物料的文本来源。
+// ChunkSource is the text source of a material to be indexed.
 type ChunkSource struct {
 	EntityType   string   // feature / api / repo / database / spec / testcase / release / requirement / redis_key
 	EntityID     int64
 	Title        string
 	Text         string
-	AllowedRoles []string // 空 = 全员可见
+	AllowedRoles []string // empty = visible to everyone
 }
 
 func splitChunks(text string, size int) []string {
@@ -41,8 +41,8 @@ func splitChunks(text string, size int) []string {
 	return out
 }
 
-// IndexEntity 重建某物料的向量 chunk（先删后插）。
-// Embedder 未注入（OpenPlain 构造的库，如跨包测试）时跳过向量索引。
+// IndexEntity rebuilds a material's vector chunks (delete then insert).
+// Skips vector indexing when no Embedder is injected (a database built via OpenPlain, e.g. cross-package tests).
 func (s *Store) IndexEntity(src ChunkSource) error {
 	if s.Emb == nil {
 		return nil
@@ -88,7 +88,7 @@ func (s *Store) IndexEntity(src ChunkSource) error {
 	})
 }
 
-// RemoveIndex 删除物料索引。
+// RemoveIndex deletes a material's index.
 func (s *Store) RemoveIndex(entityType string, entityID int64) error {
 	var ids []int64
 	s.db.Table("vec_chunks").Where("entity_type = ? AND entity_id = ?", entityType, entityID).
@@ -99,7 +99,7 @@ func (s *Store) RemoveIndex(entityType string, entityID int64) error {
 	return s.db.Where("entity_type = ? AND entity_id = ?", entityType, entityID).Delete(&model.VecChunk{}).Error
 }
 
-// SearchChunk 是带权限过滤的检索结果（D4）。
+// SearchChunk is a permission-filtered search result (D4).
 type SearchChunk struct {
 	EntityType string  `json:"entity_type"`
 	EntityID   int64   `json:"entity_id"`
@@ -108,9 +108,9 @@ type SearchChunk struct {
 	Score      float64 `json:"score"`
 }
 
-// Search 向量检索，过滤 allowed_roles：空列表全员可见；否则需与用户组有交集。
-// boostTypes 命中 D2 按组检索加权：对应物料类型得分提升后重排。
-// entity_type = 'chat' 的消息向量不进入物料检索（仅会话内记忆用）。
+// Search performs vector retrieval, filtering allowed_roles: an empty list is visible to all; otherwise the user's groups must intersect.
+// boostTypes: per D2, group-scoped retrieval is boosted — matching material types get a score lift, then re-rank.
+// Message vectors with entity_type = 'chat' never enter material retrieval (in-session memory only).
 func (s *Store) Search(query string, userGroups []string, boostTypes []string, k int) ([]SearchChunk, error) {
 	if k <= 0 {
 		k = 8
@@ -151,7 +151,7 @@ func (s *Store) Search(query string, userGroups []string, boostTypes []string, k
 		sc.Score = 1 / (1 + dist)
 		for _, bt := range boostTypes {
 			if sc.EntityType == bt {
-				sc.Score *= 1.25 // D2 检索侧重加权
+				sc.Score *= 1.25 // D2 retrieval emphasis boost
 			}
 		}
 		out = append(out, scored{sc})
@@ -170,7 +170,7 @@ func (s *Store) Search(query string, userGroups []string, boostTypes []string, k
 	return chunks, nil
 }
 
-// SearchInSession 在会话消息向量中检索（D5 记忆层：消息原文 / 向量 / 摘要三层存储）。
+// SearchInSession searches within a conversation's message vectors (D5 memory layer: message text / vector / summary three-tier storage).
 func (s *Store) SearchInSession(sessionID int64, query string, k int) ([]SearchChunk, error) {
 	if k <= 0 {
 		k = 3
@@ -211,7 +211,7 @@ func (s *Store) SearchInSession(sessionID int64, query string, k int) ([]SearchC
 	return out, rows.Err()
 }
 
-// IndexChatMessage 把会话消息写入向量层（D5）。
+// IndexChatMessage writes a conversation message into the vector layer (D5).
 func (s *Store) IndexChatMessage(msgID int64, content string) {
 	if strings.TrimSpace(content) == "" {
 		return
@@ -231,7 +231,7 @@ func (s *Store) IndexChatMessage(msgID int64, content string) {
 	_ = s.db.Exec(`INSERT INTO vec_chunks_vec(rowid, embedding) VALUES(?,?)`, chunk.ID, blob).Error
 }
 
-// PruneChatChunks 清理压缩窗口之外的消息向量。
+// PruneChatChunks prunes message vectors outside the compaction window.
 func (s *Store) PruneChatChunks(sessionID int64, beforeID int64) {
 	var ids []int64
 	s.db.Table("vec_chunks").Where("entity_type = 'chat' AND entity_id IN (?)",
@@ -254,7 +254,7 @@ func intersect(a, b []string) bool {
 	return false
 }
 
-// ReindexAll 重建全量索引（collect 遍历所有物料并调用 emit）。
+// ReindexAll rebuilds the full index (collect walks all materials and calls emit).
 func (s *Store) ReindexAll(collect func(emit func(ChunkSource) error) error) error {
 	if err := s.db.Exec(`DELETE FROM vec_chunks_vec`).Error; err != nil {
 		return fmt.Errorf("clear vector table: %w", err)

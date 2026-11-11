@@ -1,6 +1,6 @@
-// sprint_services.go：sprint × 微服务推导聚合（物料关联规格 §9.1/§4.8）。
-// 一跳关联原则：sprint↔repo 是经 feature 的级联推导，不物化 sprint_repos，
-// 本聚合是唯一正式口径，长期保留。
+// sprint_services.go: sprint x microservice derivation aggregate (material-linkage spec §9.1/§4.8).
+// One-hop association principle: sprint<->repo is a cascade derivation through features; sprint_repos is never
+// materialized — this aggregate is the single official definition and is kept long-term.
 package store
 
 import (
@@ -9,20 +9,20 @@ import (
 	"sentia/internal/model"
 )
 
-// SprintService 微服务聚合行：repo 维度统计本迭代（sprint）交付面。
+// SprintService is the microservice aggregate row: repo-dimension delivery stats for the sprint.
 type SprintService struct {
 	RepoID           int64    `json:"repo_id"`
 	RepoName         string   `json:"repo_name"`
-	FeatureCount     int      `json:"feature_count"`      // 经声明∪推导挂到该 repo 的 feature 数
-	FeatureTitles    []string `json:"feature_titles"`     // 对应 feature 标题（按 feature id 稳定排序）
-	RequirementCount int      `json:"requirement_count"`  // 条目级挂靠该 repo 的需求条目数（去重）
-	ReleaseCount     int      `json:"release_count"`      // P0 口径：挂靠该 repo 的 features 的发布计数
+	FeatureCount     int      `json:"feature_count"`      // features attached to this repo via declarations UNION derivation
+	FeatureTitles    []string `json:"feature_titles"`     // the corresponding feature titles (stable order by feature id)
+	RequirementCount int      `json:"requirement_count"`  // requirement items attached to this repo at item level (deduped)
+	ReleaseCount     int      `json:"release_count"`      // P0 definition: release count of the features attached to this repo
 }
 
-// SprintServices 推导 sprint 的微服务清单：sprint 下 features →
-// (feature_repos 声明 ∪ requirement_repos 条目挂靠) → repo 去重。
-// release_count 为 P0 推导口径（挂靠该 repo 的 features 的 releases 计数），
-// P1 releases.repo_id 落地后自动精确（规格 §4.9）。
+// SprintServices derives a sprint's microservice roster: features of the sprint ->
+// (feature_repos declarations UNION requirement_repos item attachments) -> repo dedup.
+// release_count uses the P0 derivation (releases count of the features attached to
+// the repo); it becomes exact automatically once releases.repo_id lands in P1 (spec §4.9).
 func (s *Store) SprintServices(sprintID int64) ([]SprintService, error) {
 	out := []SprintService{}
 	feats, err := s.ListFeaturesBySprint(sprintID)
@@ -39,8 +39,8 @@ func (s *Store) SprintServices(sprintID int64) ([]SprintService, error) {
 		titleOf[f.ID] = f.Title
 	}
 
-	// 边集：feature→repo（PRD 声明 ∪ 条目推导），去重。
-	// 两次查询扫进独立切片再拼接（GORM Scan 会重置目标切片，复用同一切片会丢首批行）。
+	// Edge set: feature->repo (PRD declarations UNION item derivation), deduped.
+	// The two queries scan into separate slices then concatenate (GORM Scan resets the target slice; reusing one loses the first batch).
 	type edge struct {
 		Feature int64 `gorm:"column:feature_id"`
 		Repo    int64 `gorm:"column:repo_id"`
@@ -74,7 +74,7 @@ func (s *Store) SprintServices(sprintID int64) ([]SprintService, error) {
 		return out, nil
 	}
 
-	// 条目级挂靠数：挂到各 repo 的（sprint 内 feature 的）需求条目数（去重）
+	// Item-level attachment count: (deduped) requirement items of the sprint's features attached to each repo
 	reqRows := []struct {
 		RepoID int64 `gorm:"column:repo_id"`
 		N      int64 `gorm:"column:n"`
@@ -91,7 +91,7 @@ func (s *Store) SprintServices(sprintID int64) ([]SprintService, error) {
 		reqCount[r.RepoID] = r.N
 	}
 
-	// P0 发布口径：挂靠该 repo 的 features 的 releases 计数
+	// P0 release definition: releases count of the features attached to this repo
 	relRows := []struct {
 		FeatureID int64 `gorm:"column:feature_id"`
 		N         int64 `gorm:"column:n"`
@@ -120,7 +120,7 @@ func (s *Store) SprintServices(sprintID int64) ([]SprintService, error) {
 		fs := featuresOf[rp.ID]
 		titles := make([]string, 0, len(fs))
 		var releases int64
-		// 按 feature id 升序保证标题顺序稳定
+		// ascending feature id keeps title order stable
 		sorted := make([]int64, 0, len(fs))
 		for fid := range fs {
 			sorted = append(sorted, fid)

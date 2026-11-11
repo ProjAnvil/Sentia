@@ -1,5 +1,5 @@
-// Package store: schema 快照 diff（A4）。
-// 快照 JSON 格式：{"tables":[{"name":"t","columns":[{"name","type","notnull","dflt","pk"}]}]}
+// Package store: schema snapshot diff (A4).
+// Snapshot JSON shape: {"tables":[{"name":"t","columns":[{"name","type","notnull","dflt","pk"}]}]}
 package store
 
 import (
@@ -32,7 +32,7 @@ type schemaDiff struct {
 	ChangedColumns map[string][]string `json:"changed_columns"`
 }
 
-// SchemaDiffJSON 比较两次快照，返回差异 JSON；prev 为空时返回空差异。
+// SchemaDiffJSON compares two snapshots and returns the difference JSON; an empty prev yields an empty diff.
 func SchemaDiffJSON(prev, cur string) string {
 	d := schemaDiff{
 		AddedTables:    []string{},

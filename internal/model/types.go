@@ -1,5 +1,5 @@
 // Package model defines all Sentia domain types (PRD section 4: A/B/C/D).
-// 所有结构体直接作为 GORM 模型使用（AutoMigrate 建表）。
+// All structs double directly as GORM models (AutoMigrate creates the tables).
 package model
 
 import (
@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// ---------- C. 组织层 ----------
+// ---------- C. Organization layer ----------
 
 type User struct {
 	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -16,7 +16,7 @@ type User struct {
 	Name         string    `json:"name" gorm:"size:255"`
 	PasswordHash string    `json:"-" gorm:"size:255"`
 	IsAdmin      bool      `json:"is_admin"`
-	ActiveGroup  string    `json:"active_group" gorm:"size:64;default:产品"` // chatbot 视角按当前激活组切换
+	ActiveGroup  string    `json:"active_group" gorm:"size:64;default:产品"` // the chatbot persona switches on the currently active group
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -24,12 +24,12 @@ func (User) TableName() string { return "users" }
 
 type Group struct {
 	ID   int64  `json:"id" gorm:"primaryKey;autoIncrement"`
-	Name string `json:"name" gorm:"uniqueIndex;size:64"` // 英文键（i18n 规格 DR3）：product/development/testing/operations/architect
-	// Display 中文名（展示层优先；i18n 前存量库为空，前端按 key 字典兜底）
+	Name string `json:"name" gorm:"uniqueIndex;size:64"` // English key (i18n spec DR3): product/development/testing/operations/architect
+	// Display: localized display name (presentation layer prefers it; pre-i18n databases leave it empty and the frontend falls back to a key dictionary)
 	Display string `json:"display" gorm:"size:64"`
 }
 
-// GroupDisplayMap 内置组英文键 → 中文名（i18n 规格 DR3：DB 英文基准，展示层翻译）。
+// GroupDisplayMap: built-in group English key -> localized name (i18n spec DR3: English baseline in the DB, translation at the presentation layer).
 var GroupDisplayMap = map[string]string{
 	"product": "产品", "development": "开发", "testing": "测试", "operations": "运维", "architect": "架构",
 }
@@ -56,7 +56,7 @@ type Project struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name        string    `json:"name" gorm:"size:255"`
 	Description string    `json:"description" gorm:"type:text"`
-	GroupName   string    `json:"group_name" gorm:"size:64"` // 归属组
+	GroupName   string    `json:"group_name" gorm:"size:64"` // owning group
 	StartDate   string    `json:"start_date" gorm:"size:32"`
 	EndDate     string    `json:"end_date" gorm:"size:32"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -67,23 +67,23 @@ func (Project) TableName() string { return "projects" }
 type ProjectMember struct {
 	ProjectID int64  `json:"project_id" gorm:"primaryKey"`
 	UserID    int64  `json:"user_id" gorm:"primaryKey"`
-	Role      string `json:"role" gorm:"size:64;default:member"` // 项目内角色
+	Role      string `json:"role" gorm:"size:64;default:member"` // role within the project
 	User      User   `json:"user" gorm:"foreignKey:UserID;references:ID"`
 }
 
 func (ProjectMember) TableName() string { return "project_members" }
 
-// RoleMatrix 角色 × 动作 授权（A7/C2）。
+// RoleMatrix: role x action authorization (A7/C2).
 type RoleMatrixEntry struct {
-	Role    string `json:"role" gorm:"primaryKey;size:64"`   // 组名或 admin
-	Action  string `json:"action" gorm:"primaryKey;size:64"` // 例如 feature:write
+	Role    string `json:"role" gorm:"primaryKey;size:64"`   // group name or admin
+	Action  string `json:"action" gorm:"primaryKey;size:64"` // e.g. feature:write
 	Allowed bool   `json:"allowed"`
 }
 
 func (RoleMatrixEntry) TableName() string { return "role_matrix" }
 
-// ProjectRoleMatrix 项目内角色 × 动作叠加（RBAC v2 规格 §1/DR2）：只放宽不收紧——
-// 全局矩阵拒绝、项目叠加允许 → 放行；全局允许恒放行。project_role 取
+// ProjectRoleMatrix: in-project role x action overlay (RBAC v2 spec §1/DR2): widen-only —
+// global matrix denies, project overlay allows -> pass; global allow always passes. project_role takes
 // project_members.role（owner|maintainer|member）。
 type ProjectRoleMatrix struct {
 	ProjectRole string `json:"project_role" gorm:"primaryKey;size:64"`
@@ -93,8 +93,8 @@ type ProjectRoleMatrix struct {
 
 func (ProjectRoleMatrix) TableName() string { return "project_role_matrix" }
 
-// MenuRegistry 菜单注册表（DR1）：只存展示元数据，**不含 allowed 字段**——
-// 可见性纯由 role_matrix（+项目叠加）推导，杜绝双权限源漂移。
+// MenuRegistry: menu registry (DR1) — presentation metadata only, **no allowed field**:
+// visibility derives purely from role_matrix (+ project overlay), eliminating dual permission sources that could drift.
 type MenuRegistry struct {
 	Key            string `json:"key" gorm:"primaryKey;size:64"`
 	Label          string `json:"label" gorm:"size:64"`
@@ -107,7 +107,7 @@ type MenuRegistry struct {
 
 func (MenuRegistry) TableName() string { return "menu_registry" }
 
-// ---------- A. 物料层 ----------
+// ---------- A. Material layer ----------
 
 type Repo struct {
 	ID             int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -115,9 +115,9 @@ type Repo struct {
 	ProjectName    string    `json:"project_name" gorm:"-"`
 	Name           string    `json:"name" gorm:"size:255"`
 	URL            string    `json:"url" gorm:"size:512"`
-	LocalPath      string    `json:"local_path" gorm:"size:512"` // 远程克隆后的本地路径；空 = URL 即本地路径
-	LastHead       string    `json:"last_head" gorm:"size:64"`   // 上次索引时的 HEAD
-	TokenEnc       string    `json:"-" gorm:"size:1024"` // 加密存储
+	LocalPath      string    `json:"local_path" gorm:"size:512"` // local path after cloning a remote; empty = the URL itself is a local path
+	LastHead       string    `json:"last_head" gorm:"size:64"`   // HEAD at the last index time
+	TokenEnc       string    `json:"-" gorm:"size:1024"` // stored encrypted
 	BranchStrategy string    `json:"branch_strategy" gorm:"size:255"`
 	DefaultBranch  string    `json:"default_branch" gorm:"size:128;default:main"`
 	Description    string    `json:"description" gorm:"type:text"`
@@ -129,8 +129,8 @@ type Repo struct {
 
 func (Repo) TableName() string { return "repos" }
 
-// RepoGroup 是 repo 与 Knot API 分组的关联（ADR 0003：Sentia 自维护关联表，
-// 取代「分组名 = repo 名」弱关联——repo 改名不断链，Knot 侧不加宿主字段）。
+// RepoGroup associates a repo with a Knot API group (ADR 0003: a Sentia-maintained association table
+// replacing the "group name = repo name" weak link — repo renames never break the link; no host fields added on the Knot side).
 type RepoGroup struct {
 	RepoID  int64 `json:"repo_id" gorm:"primaryKey;autoIncrement:false"`
 	GroupID uint  `json:"group_id" gorm:"primaryKey;autoIncrement:false"`
@@ -138,7 +138,7 @@ type RepoGroup struct {
 
 func (RepoGroup) TableName() string { return "repo_groups" }
 
-// KBDoc 是感知引擎产出的知识库文档（格式参考 SCV 四件套）。
+// KBDoc is a knowledge-base document produced by the perception engine (format follows the SCV four-piece set).
 type KBDoc struct {
 	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	RepoID    int64     `json:"repo_id"`
@@ -158,10 +158,10 @@ type RepoFile struct {
 
 func (RepoFile) TableName() string { return "repo_files" }
 
-// A3 接口实体已下线：数据面由嵌入的 Knot 引擎承载（internal/knotapi，knot_ 前缀表）。
-// 旧表 apis 保留为惰性遗留数据，启动时由 knotapi.MigrateLegacyAPIs 迁移到 Knot 表。
+// A3 API entities are retired: the data plane is carried by the embedded Knot engine (internal/knotapi, knot_-prefixed tables).
+// The old apis table remains as dormant legacy data, migrated into Knot tables at startup by knotapi.MigrateLegacyAPIs.
 
-// Database 注册（A4）。
+// Database registration (A4).
 type Database struct {
 	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	RepoID    int64     `json:"repo_id"`
@@ -176,7 +176,7 @@ type Database struct {
 
 func (Database) TableName() string { return "databases_" }
 
-// SchemaSnapshot 是某次 DDL 感知的完整 schema 快照。
+// SchemaSnapshot is the complete schema snapshot of one DDL perception.
 type SchemaSnapshot struct {
 	ID         int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	DatabaseID int64     `json:"database_id"`
@@ -187,7 +187,7 @@ type SchemaSnapshot struct {
 
 func (SchemaSnapshot) TableName() string { return "schema_snapshots" }
 
-// SchemaDiff 两次快照之间的差异（A4 diff，版本化）。
+// SchemaDiff is the difference between two snapshots (A4 diff, versioned).
 type SchemaDiff struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	DatabaseID  int64     `json:"database_id"`
@@ -199,7 +199,7 @@ type SchemaDiff struct {
 
 func (SchemaDiff) TableName() string { return "schema_diffs" }
 
-// RepoCall 是服务间调用关系（来源：gRPC 同步读 / 消息异步），图谱 CALLS 边的数据源。
+// RepoCall is an inter-service call relation (sources: gRPC sync reads / messaging async) — data source of the graph CALLS edges.
 type RepoCall struct {
 	FromRepoID int64  `json:"from_repo_id" gorm:"primaryKey"`
 	ToRepoID   int64  `json:"to_repo_id" gorm:"primaryKey"`
@@ -209,13 +209,13 @@ type RepoCall struct {
 
 func (RepoCall) TableName() string { return "repo_calls" }
 
-// RedisKeyDesign 缓存 key 设计（A4，手动录入；设计物料 v2 加 Status/Source，
-// 存量行由迁移回填 confirmed/manual）。
+// RedisKeyDesign: cache key design (A4, manual entry; design materials v2 add Status/Source,
+// legacy rows backfilled to confirmed/manual by migration).
 type RedisKeyDesign struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	RepoID        int64     `json:"repo_id"`
 	RepoName      string    `json:"repo_name" gorm:"-"`
-	FeatureID     int64     `json:"feature_id"` // 挂到 feature（A4 验收）
+	FeatureID     int64     `json:"feature_id"` // attached to a feature (A4 acceptance)
 	KeyPattern    string    `json:"key_pattern" gorm:"size:255"`
 	TTL           string    `json:"ttl" gorm:"size:64"`
 	ValueStruct   string    `json:"value_struct" gorm:"type:text"`
@@ -228,8 +228,8 @@ type RedisKeyDesign struct {
 
 func (RedisKeyDesign) TableName() string { return "redis_keys" }
 
-// EnumDesign 枚举设计物料（设计物料 v2）：AI 感知产出 draft、人工确认
-// confirmed；自然键 (repo_id, code)。
+// EnumDesign: enum design material (design materials v2) — AI perception produces drafts, humans confirm
+// them to confirmed; natural key (repo_id, code).
 type EnumDesign struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	RepoID      int64     `json:"repo_id" gorm:"uniqueIndex:idx_enum_designs_repo_code"`
@@ -246,8 +246,8 @@ type EnumDesign struct {
 
 func (EnumDesign) TableName() string { return "enum_designs" }
 
-// DatabaseDesign 库表设计物料（设计物料 v2），TablesJSON 为表结构快照；
-// 自然键 (repo_id, name)。
+// DatabaseDesign: table-design material (design materials v2), TablesJSON holds the schema snapshot;
+// natural key (repo_id, name).
 type DatabaseDesign struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	RepoID      int64     `json:"repo_id" gorm:"uniqueIndex:idx_database_designs_repo_name"`
@@ -267,14 +267,14 @@ type TestCase struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	FeatureID     int64     `json:"feature_id"`
 	RequirementID int64     `json:"requirement_id"`
-	// SystemRequirementID 溯源系统需求分片（物料关联规格 §9.4 e）：B6 有系统
-	// 需求的 feature 按分片出用例时与 RequirementID 双填；0 = legacy 条目级用例。
+	// SystemRequirementID traces the system-requirement shard (material-linkage spec §9.4 e): filled together with
+	// RequirementID when a B6 feature with system requirements emits cases per shard; 0 = legacy item-level case.
 	SystemRequirementID int64     `json:"system_requirement_id"`
 	Title               string    `json:"title" gorm:"size:255"`
 	Preconditions       string    `json:"preconditions" gorm:"type:text"`
 	Steps               string    `json:"steps" gorm:"type:text"`
 	Expected            string    `json:"expected" gorm:"type:text"`
-	EnvRuntime          string    `json:"env_runtime" gorm:"type:text"` // A11 探测到的可用运行时
+	EnvRuntime          string    `json:"env_runtime" gorm:"type:text"` // available runtimes detected by A11 probing
 	Result              string    `json:"result" gorm:"size:16"`        // pass | fail | ""
 	CreatedAt           time.Time `json:"created_at"`
 
@@ -284,7 +284,7 @@ type TestCase struct {
 
 func (TestCase) TableName() string { return "test_cases" }
 
-// Template 生成模板（A6），版本化。
+// Template: generation template (A6), versioned.
 type Template struct {
 	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name      string    `json:"name" gorm:"size:255"`
@@ -292,19 +292,19 @@ type Template struct {
 	Content   string    `json:"content" gorm:"type:text"`
 	Version   int       `json:"version"`
 	IsDefault bool      `json:"is_default"`
-	Rollout   int       `json:"rollout" gorm:"default:100"` // 灰度启用比例 0-100；0=停用（A6）
+	Rollout   int       `json:"rollout" gorm:"default:100"` // rollout percentage 0-100; 0 = disabled (A6)
 	CreatedAt time.Time `json:"created_at"`
 }
 
 func (Template) TableName() string { return "templates" }
 
-// TplPin 模板版本 pin（A6-4：workflow run 指定/回溯"当时用的哪个版本"）。
+// TplPin: template-version pin (A6-4: workflow runs pin/replay "which version was in effect").
 type TplPin struct {
 	Name    string `json:"name"`
 	Version int    `json:"version"`
 }
 
-// Feature 状态机（A9）：draft → specified → planned → in_test → accepted → released → archived
+// Feature state machine (A9): draft -> specified -> planned -> in_test -> accepted -> released -> archived
 type Feature struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	ProjectID   int64     `json:"project_id"`
@@ -322,7 +322,7 @@ type Feature struct {
 
 func (Feature) TableName() string { return "features" }
 
-// Sprint 周期（A8）。
+// Sprint cycle (A8).
 type Sprint struct {
 	ID           int64  `json:"id" gorm:"primaryKey;autoIncrement"`
 	ProjectID    int64  `json:"project_id"`
@@ -342,14 +342,14 @@ type Release struct {
 	ReleaseNote    string    `json:"release_note" gorm:"type:text"`
 	RollbackNote   string    `json:"rollback_note" gorm:"type:text"`
 	Status         string    `json:"status" gorm:"size:32;default:draft"` // draft | archived
-	WebhookStatus  string    `json:"webhook_status" gorm:"size:255"`        // CI webhook 投递状态
+	WebhookStatus  string    `json:"webhook_status" gorm:"size:255"`        // CI webhook delivery status
 	PayloadJSON    string    `json:"payload_json" gorm:"type:text"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
 func (Release) TableName() string { return "releases" }
 
-// ProbeResult 环境探测结果（A11），存为环境物料。
+// ProbeResult: environment probe result (A11), stored as environment material.
 type ProbeResult struct {
 	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	Kind         string    `json:"kind" gorm:"size:32"` // runtime | toolchain
@@ -362,15 +362,15 @@ type ProbeResult struct {
 
 func (ProbeResult) TableName() string { return "probes" }
 
-// ---------- B. Workflow 层 ----------
+// ---------- B. Workflow layer ----------
 
-// Requirement 需求条目（B1 产出）。
+// Requirement: requirement item (B1 artifact).
 type Requirement struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	FeatureID   int64     `json:"feature_id"`
 	Title       string    `json:"title" gorm:"size:255"`
 	Description string    `json:"description" gorm:"type:text"`
-	Ambiguity   string    `json:"ambiguity" gorm:"type:text"` // 歧义标注，空为无
+	Ambiguity   string    `json:"ambiguity" gorm:"type:text"` // ambiguity notes; empty = none
 	CreatedAt   time.Time `json:"created_at"`
 
 	CaseCount int                `json:"case_count" gorm:"-"`
@@ -379,7 +379,7 @@ type Requirement struct {
 
 func (Requirement) TableName() string { return "requirements" }
 
-// RequirementRepo 是 B2 的产出：需求条目 ↔ repo 关联 + 推荐理由。
+// RequirementRepo is the B2 artifact: requirement item <-> repo association + recommendation rationale.
 type RequirementRepo struct {
 	RequirementID int64  `json:"requirement_id" gorm:"primaryKey"`
 	RepoID        int64  `json:"repo_id" gorm:"primaryKey"`
@@ -389,10 +389,10 @@ type RequirementRepo struct {
 
 func (RequirementRepo) TableName() string { return "requirement_repos" }
 
-// FeatureRepo 是 PRD(feature) 级声明的微服务范围：本 PRD 涉及哪些 repo
-// （物料关联规格 §9.2）。与条目级 requirement_repos 并存：声明只增不减
-// （B2 挂靠新 repo 时自动并入），移除需手动全量替换。它是显式声明的一跳
-// 关联，不是 requirement_repos 的聚合缓存。
+// FeatureRepo is the PRD (feature) level declared microservice scope: which repos this PRD involves
+// (material-linkage spec §9.2). Coexists with item-level requirement_repos: declarations are grow-only
+// (newly attached repos are merged automatically at B2), removal requires a manual full replacement. It is an explicitly
+// declared one-hop association, not an aggregate cache of requirement_repos.
 type FeatureRepo struct {
 	FeatureID int64 `json:"feature_id" gorm:"primaryKey;autoIncrement:false"`
 	RepoID    int64 `json:"repo_id" gorm:"primaryKey;autoIncrement:false"`
@@ -400,15 +400,15 @@ type FeatureRepo struct {
 
 func (FeatureRepo) TableName() string { return "feature_repos" }
 
-// SystemRequirement 系统需求：业务需求(feature)落到单个微服务(repo)上的需求
-// 单元（物料关联规格 §9.3）。溯源可空的 PRD 条目（RequirementID=0 表示无条目
-// 对应的技术性需求）；同一 (requirement, repo) 可多条。B4 按它分片生成 spec；
-// B6/B7 以它为用例生成与验收粒度（分片为 P1，P0 先落实体与 CRUD）。
+// SystemRequirement: a business requirement (feature) landed onto a single microservice (repo) — a requirement
+// unit (material-linkage spec §9.3). The source PRD item is nullable (RequirementID=0 marks a technical
+// requirement with no corresponding item); one (requirement, repo) may have several rows. B4 shards spec
+// generation by it; B6/B7 use it as the test-case and acceptance granularity (sharding is P1; P0 lands the entity and CRUD first).
 type SystemRequirement struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	FeatureID     int64     `json:"feature_id" gorm:"index"`
 	RepoID        int64     `json:"repo_id"`
-	RequirementID int64     `json:"requirement_id"` // 溯源 PRD 条目，0=无
+	RequirementID int64     `json:"requirement_id"` // source PRD item, 0 = none
 	Title         string    `json:"title" gorm:"size:255"`
 	Description   string    `json:"description" gorm:"type:text"`
 	SortOrder     int       `json:"sort_order"`
@@ -428,14 +428,14 @@ type WorkflowRun struct {
 	FeatureName string    `json:"feature_name" gorm:"-"`
 	Status      string    `json:"status" gorm:"size:32;default:running"` // running | waiting_gate | paused | failed | done | rejected
 	CurrentNode string    `json:"current_node" gorm:"size:8;default:B1"`
-	BranchOf    int64     `json:"branch_of"` // 从某 gate 分叉：父 run id，0 为主干
+	BranchOf    int64     `json:"branch_of"` // forked from a gate: parent run id, 0 = trunk
 	CreatedBy   string    `json:"created_by" gorm:"size:255"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 
-	// TemplateVersions 是 run 创建时冻结的各 kind 模板版本 pin（A6-4，JSON
-	// {kind:{name,version}}，如 {"spec":{"name":"spec-默认","version":2}}）。
-	// 空 = 未记录（老数据，生成时回退当前默认模板）。分支 run 继承父 run 的 pin。
+	// TemplateVersions holds the per-kind template-version pins frozen at run creation (A6-4, JSON
+	// {kind:{name,version}}, e.g. {"spec":{"name":"spec-default","version":2}}).
+	// Empty = not recorded (legacy data; generation falls back to the then-current default templates). Branch runs inherit the parent run's pins.
 	TemplateVersions string `json:"template_versions" gorm:"type:text;column:template_versions"`
 }
 
@@ -452,8 +452,8 @@ type WorkflowNode struct {
 	SnapshotVer  int       `json:"snapshot_version" gorm:"column:snapshot_version"`
 	GateRole     string    `json:"gate_role" gorm:"size:64"`
 	GateComment  string    `json:"gate_comment" gorm:"type:text"`
-	// RejectTarget 驳回目标步（如 B6），空=重跑本节点；B4 分片驳回用扩展编码
-	//（"B4:SR123"，§9.4 c），旧编码（纯节点）保持兼容。
+	// RejectTarget: rejection target step (e.g. B6); empty = re-run this node. B4 shard rejection uses the extended
+	// encoding ("B4:SR123", §9.4 c); the legacy encoding (bare node) stays compatible.
 	RejectTarget string    `json:"reject_target" gorm:"size:32"`
 	Error        string    `json:"error" gorm:"type:text"`
 	UpdatedAt    time.Time `json:"updated_at"`
@@ -461,12 +461,12 @@ type WorkflowNode struct {
 
 func (WorkflowNode) TableName() string { return "workflow_nodes" }
 
-// GateDecision 确认 / 驳回。
+// GateDecision: approve / reject.
 type GateDecision struct {
 	RunID   int64  `json:"run_id"`
 	NodeID  string `json:"node_id"`
 	Approve bool   `json:"approve"`
-	Comment string `json:"comment"` // 驳回必填
+	Comment string `json:"comment"` // required on rejection
 }
 
 // ---------- D. Chatbot ----------
@@ -492,20 +492,20 @@ type ChatMessage struct {
 
 func (ChatMessage) TableName() string { return "chat_messages" }
 
-// VecChunk 是 RAG 索引块（D1）。向量存于 vec0 虚表 vec_chunks_vec。
+// VecChunk is a RAG index chunk (D1). Vectors live in the vec0 virtual table vec_chunks_vec.
 type VecChunk struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	EntityType  string    `json:"entity_type" gorm:"size:32;index:idx_vec_entity,priority:1"`
 	EntityID    int64     `json:"entity_id" gorm:"index:idx_vec_entity,priority:2"`
 	Title       string    `json:"title" gorm:"size:255"`
 	ChunkText   string    `json:"chunk_text" gorm:"type:text"`
-	AllowedRoles string   `json:"allowed_roles" gorm:"type:text"` // JSON 数组，空 = 全员可见
+	AllowedRoles string   `json:"allowed_roles" gorm:"type:text"` // JSON array; empty = visible to everyone
 	CreatedAt   time.Time `json:"created_at"`
 }
 
 func (VecChunk) TableName() string { return "vec_chunks" }
 
-// Citation 物料引用（D3）。
+// Citation: material citation (D3).
 type Citation struct {
 	EntityType string `json:"entity_type"`
 	EntityID   int64  `json:"entity_id"`
@@ -513,7 +513,7 @@ type Citation struct {
 	Excerpt    string `json:"excerpt"`
 }
 
-// AuditLog 全量操作日志，append-only。
+// AuditLog: full operation log, append-only.
 type AuditLog struct {
 	ID         int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	Ts         time.Time `json:"ts"`
@@ -527,20 +527,20 @@ type AuditLog struct {
 
 func (AuditLog) TableName() string { return "audit_logs" }
 
-// ---------- 常量 ----------
+// ---------- Constants ----------
 
-// FeatureStates 合法状态序列。implementing 为 agent 执行层新增（SPEC-AE），
-// 可被跳过：人工流程 planned 可直达 in_test。
+// FeatureStates: the legal status sequence. implementing is added by the agent execution layer (SPEC-AE)
+// and is skippable: a manual flow may go planned straight to in_test.
 var FeatureStates = []string{"draft", "specified", "planned", "implementing", "in_test", "accepted", "released", "archived"}
 
-// CanTransition 校验状态机前进（A9：只能沿状态机前进）。
-// 基于 FeatureStates 下标比较：idx(from) < idx(to) 即合法，未知状态非法。
+// CanTransition validates forward movement in the state machine (A9: forward only).
+// Compares FeatureStates indexes: idx(from) < idx(to) is legal; unknown statuses are illegal.
 func CanTransition(from, to string) bool {
 	fi, tj := stateIndex(from), stateIndex(to)
 	return fi >= 0 && tj > fi
 }
 
-// stateIndex 返回状态在 FeatureStates 中的下标，未知返回 -1。
+// stateIndex returns the index of a status in FeatureStates, -1 when unknown.
 func stateIndex(s string) int {
 	for i, v := range FeatureStates {
 		if v == s {
@@ -550,7 +550,7 @@ func stateIndex(s string) int {
 	return -1
 }
 
-// NextState 返回 from 的下一状态。
+// NextState returns the status after from.
 func NextState(from string) string {
 	for i, s := range FeatureStates {
 		if s == from && i+1 < len(FeatureStates) {
@@ -560,10 +560,10 @@ func NextState(from string) string {
 	return from
 }
 
-// BuiltinGroups 五个内置组（C4）。
+// BuiltinGroups: the five built-in groups (C4).
 var BuiltinGroups = []string{"product", "development", "testing", "operations", "architect"}
 
-// WorkflowStepDef 主 workflow 八步定义（B1–B8）。
+// WorkflowStepDef: the eight step definitions of the main workflow (B1-B8).
 type WorkflowStepDef struct {
 	NodeID   string
 	Step     int
@@ -582,7 +582,7 @@ var WorkflowSteps = []WorkflowStepDef{
 	{"B8", 8, "发布文档填写", "operations"},
 }
 
-// NodeAdvancesState 记录每个 gate 通过后 feature 推进到的状态。
+// NodeAdvancesState records which feature status is reached after each gate passes.
 var NodeAdvancesState = map[string]string{
 	"B4": "specified",
 	"B5": "planned",
@@ -591,9 +591,9 @@ var NodeAdvancesState = map[string]string{
 	"B8": "released",
 }
 
-// ParseRejectTarget 解析驳回目标编码（物料关联规格 §9.4 c）：纯节点（"B6"，
-// 旧编码）或节点 + 分片焦点（"B4:SR123"，B4 驳回指定系统需求重跑）。
-// 返回节点 ID 与系统需求 ID（0 = 无分片焦点）；无法解析分片后缀时按纯节点处理。
+// ParseRejectTarget parses the rejection-target encoding (material-linkage spec §9.4 c): a bare node ("B6",
+// legacy encoding) or node + shard focus ("B4:SR123", a B4 rejection re-running a specific system requirement).
+// Returns the node ID and system-requirement ID (0 = no shard focus); an unparseable shard suffix falls back to a bare node.
 func ParseRejectTarget(target string) (nodeID string, systemRequirementID int64) {
 	node, rest, ok := strings.Cut(strings.TrimSpace(strings.ToUpper(target)), ":")
 	if !ok {
@@ -606,28 +606,28 @@ func ParseRejectTarget(target string) (nodeID string, systemRequirementID int64)
 	return node, 0
 }
 
-// ---------- E. Agent 执行层（SPEC-AE） ----------
+// ---------- E. Agent execution layer (SPEC-AE) ----------
 
-// AgentPipeline 一次 agent 执行流水线：spec/plan/plugin 快照冻结 + 执行状态。
+// AgentPipeline: one agent execution pipeline — frozen spec/plan/plugin snapshots + execution state.
 type AgentPipeline struct {
 	ID                               int64     `json:"id" gorm:"primaryKey"`
 	FeatureID                        int64     `json:"feature_id"`
 	RepoID                           int64     `json:"repo_id"`
-	// SystemRequirementID 引用的系统需求分片（物料关联规格 §9.4 g）：SpecVersion/
-	// SpecSnapshot 指向该分片的冻结 spec（派发时校验 RepoID == 分片 RepoID）；
-	// 0 = legacy feature 级全量 spec（无系统需求的老 feature）。
+	// SystemRequirementID references the system-requirement shard (material-linkage spec §9.4 g): SpecVersion/
+	// SpecSnapshot point at that shard's frozen spec (dispatch validates RepoID == shard RepoID);
+	// 0 = legacy feature-level full spec (old features without system requirements).
 	SystemRequirementID              int64     `json:"system_requirement_id"`
 	SpecVersion                      int       `json:"spec_version"`
-	SpecSnapshot                     string    `json:"spec_snapshot" gorm:"type:text"`   // 冻结 spec 全文
-	PlanSnapshot                     string    `json:"plan_snapshot" gorm:"type:text"`   // 冻结 plan 全文
+	SpecSnapshot                     string    `json:"spec_snapshot" gorm:"type:text"`   // frozen full spec text
+	PlanSnapshot                     string    `json:"plan_snapshot" gorm:"type:text"`   // frozen full plan text
 	PluginSnapshot                   string    `json:"plugin_snapshot" gorm:"type:text"` // JSON:[{name,rev,path}]
 	BaseBranch                       string    `json:"base_branch"`
 	BranchName                       string    `json:"branch_name"` // sentia/feature-{fid}-{ts}
 	Executor                         string    `json:"executor"`    // "claude"
-	RepoHead                         string    `json:"repo_head"`   // 下发时 HEAD
-	SessionID                        string    `json:"session_id"`  // CLI 会话,pause/resume 用
+	RepoHead                         string    `json:"repo_head"`   // HEAD at dispatch time
+	SessionID                        string    `json:"session_id"`  // CLI session, for pause/resume
 	Status                           string    `json:"status"`      // queued|dispatching|coding|testing|reporting|waiting_review|success|failed|paused|cancelled|rejected
-	Stage                            string    `json:"stage"`       // dispatching|coding|testing|reporting|""(终态)
+	Stage                            string    `json:"stage"`       // dispatching|coding|testing|reporting|"" (terminal)
 	Error                            string    `json:"error" gorm:"type:text"`
 	ReviewComment                    string    `json:"review_comment" gorm:"type:text"`
 	ReviewBy                         string    `json:"review_by"`
@@ -640,15 +640,15 @@ type AgentPipeline struct {
 	CreatedAt                        time.Time `json:"created_at"`
 	StartedAt                        time.Time `json:"started_at"`
 	FinishedAt                       time.Time `json:"finished_at"`
-	// RepoName 是列表/详情展示用的计算列（活 JOIN repos.name，rename 后即时更新），
-	// 不落库。
+	// RepoName is a computed column for list/detail display (live JOIN on repos.name, updates immediately
+	// after a rename); not persisted.
 	RepoName string `json:"repo_name" gorm:"-"`
 }
 
 func (AgentPipeline) TableName() string { return "agent_pipelines" }
 
-// AgentPipelineTask 多 repo 预留,P0 一管道一任务;P1（§9.4 g）起 SystemRequirementID
-// 与系统需求一一对应，预留字段直接启用（沿用流水线分片引用）。
+// AgentPipelineTask: reserved for multi-repo; P0 is one task per pipeline. From P1 (§9.4 g) SystemRequirementID
+// maps one-to-one to a system requirement, and the reserved field activates directly (reusing the pipeline shard reference).
 type AgentPipelineTask struct {
 	ID                  int64  `json:"id" gorm:"primaryKey"`
 	PipelineID          int64  `json:"pipeline_id"`
@@ -660,7 +660,7 @@ type AgentPipelineTask struct {
 
 func (AgentPipelineTask) TableName() string { return "agent_pipeline_tasks" }
 
-// AgentPipelineEvent 流水线事件流（dispatch|agent|plugin|test|system 频道），seq 管道内唯一。
+// AgentPipelineEvent: pipeline event stream (dispatch|agent|plugin|test|system channels); seq unique within the pipeline.
 type AgentPipelineEvent struct {
 	ID         int64     `json:"-" gorm:"primaryKey"`
 	PipelineID int64     `json:"pipeline_id" gorm:"uniqueIndex:idx_pipeline_seq,priority:1"`
@@ -672,7 +672,7 @@ type AgentPipelineEvent struct {
 
 func (AgentPipelineEvent) TableName() string { return "agent_pipeline_events" }
 
-// PluginRegistry 插件市场/git 注册表条目。
+// PluginRegistry: plugin marketplace/git registry entry.
 type PluginRegistry struct {
 	ID        int64     `json:"id" gorm:"primaryKey"`
 	Name      string    `json:"name"`
@@ -683,20 +683,20 @@ type PluginRegistry struct {
 
 func (PluginRegistry) TableName() string { return "plugin_registries" }
 
-// PluginItem 已安装插件：来源 market|git|local，rev 为 pin 的 commit。
+// PluginItem: installed plugin — source market|git|local; rev is the pinned commit.
 type PluginItem struct {
 	ID                   int64  `json:"id" gorm:"primaryKey"`
 	Name                 string `json:"name"`
-	RegistryID           int64  `json:"registry_id"` // 0=本地
+	RegistryID           int64  `json:"registry_id"` // 0 = local
 	SourceType           string `json:"source_type"` // market|git|local
 	Version              string `json:"version"`
-	Rev                  string `json:"rev"` // pin 的 commit
+	Rev                  string `json:"rev"` // pinned commit
 	Enabled              bool   `json:"enabled"`
 	InstalledBy          string `json:"installed_by"`
-	OriginRunID          int64  `json:"origin_run_id"` // 0=管理员安装
-	// GitURL 运行时字段(不落库、不序列化):market/git 项为调用方解析出的
-	// 仓库 URL;local 项为本地插件目录路径。由 T7 runner/T9 handler 在调用
-	// 物化函数前填充,物化函数自身不查库。
+	OriginRunID          int64  `json:"origin_run_id"` // 0 = installed by an admin
+	// GitURL: runtime-only field (not persisted, not serialized) — for market/git items the repository URL
+	// resolved by the caller; for local items the local plugin directory path. Filled by the T7 runner / T9 handler
+	// before invoking the materialization function; the materializer itself does not query the DB.
 	GitURL               string `json:"-" gorm:"-"`
 	CreatedAt            time.Time `json:"created_at"`
 	UpdatedAt            time.Time `json:"updated_at"`
@@ -704,18 +704,18 @@ type PluginItem struct {
 
 func (PluginItem) TableName() string { return "plugin_items" }
 
-// ---------- F. AI 感知层（2026-11-11 规格 Task 8+） ----------
+// ---------- F. AI perception layer (2026-11-11 spec Task 8+) ----------
 
-// PerceptionTask 一次 AI 感知任务：独立于 agent_pipelines 的轻量队列
-// （互不触碰——感知是物料生产侧，流水线是代码执行侧）。Kinds 为逗号连接的
-// 感知类型（enum,database,redis_key）；Result 成功时记摘要 JSON、失败时记
-// 错误信息。防重入：同 repo 存在 queued/running 行时拒绝再入队（409）。
+// PerceptionTask: one AI perception task — a lightweight queue independent of agent_pipelines
+// (they never touch each other — perception is the material-production side, pipelines the code-execution side).
+// Kinds is a comma-joined list of perception kinds (enum,database,redis_key); Result records the summary JSON
+// on success or the error message on failure. Re-entry guard: enqueueing is rejected (409) while the repo has a queued/running row.
 type PerceptionTask struct {
 	ID         int64     `json:"id" gorm:"primaryKey"`
 	RepoID     int64     `json:"repo_id"`
-	Kinds      string    `json:"kinds"`                   // 逗号连接：enum,database,redis_key
+	Kinds      string    `json:"kinds"`                   // comma-joined: enum,database,redis_key
 	Status     string    `json:"status"`                  // queued|running|done|failed
-	Result     string    `json:"result" gorm:"type:text"` // 成功摘要 JSON / 失败错误信息
+	Result     string    `json:"result" gorm:"type:text"` // success summary JSON / failure error message
 	CreatedAt  time.Time `json:"created_at"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at"`

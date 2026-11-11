@@ -1,4 +1,4 @@
-// Package store: 用户、会话、组、角色×动作矩阵（C 层 + A7）。GORM 实现。
+// Package store: users, sessions, groups, role x action matrix (layer C + A7). GORM implementation.
 package store
 
 import (
@@ -16,7 +16,7 @@ import (
 	"sentia/internal/model"
 )
 
-// ---------- 用户 ----------
+// ---------- Users ----------
 
 func (s *Store) CreateUser(email, name, password string, isAdmin bool, groups []string) (*model.User, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -49,7 +49,7 @@ func (s *Store) GetUser(id int64) (*model.User, error) {
 
 func (s *Store) GetUserByEmail(email string) (*model.User, error) {
 	var u model.User
-	// 用 Find 而非 First：邮箱可能不存在（首次种子、登录输错），Find 不产生 record not found 日志
+	// Find instead of First: the email may not exist (first seed, login typo); Find produces no record-not-found log
 	if err := s.db.Where("email = ?", email).Limit(1).Find(&u).Error; err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func (s *Store) GetUserByEmail(email string) (*model.User, error) {
 	return &u, nil
 }
 
-// UserWithGroups 列表展示用：附带组名。
+// UserWithGroups: for list display — carries group names.
 type UserWithGroups struct {
 	model.User
 	Groups string `json:"groups"`
@@ -86,7 +86,7 @@ func (s *Store) SetPassword(id int64, password string) error {
 	return s.db.Model(&model.User{}).Where("id = ?", id).Update("password_hash", string(hash)).Error
 }
 
-// DeleteUser 删除用户及其从属关系。
+// DeleteUser deletes a user and their memberships.
 func (s *Store) DeleteUser(id int64) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("user_id = ?", id).Delete(&model.UserGroup{}).Error; err != nil {
@@ -102,7 +102,7 @@ func (s *Store) DeleteUser(id int64) error {
 	})
 }
 
-// ---------- 组 ----------
+// ---------- Groups ----------
 
 func (s *Store) ListGroups() ([]model.Group, error) {
 	out := []model.Group{}
@@ -117,7 +117,7 @@ func (s *Store) groupID(name string) (int64, error) {
 	return g.ID, nil
 }
 
-// SetUserGroup 把用户加入/移出组。
+// SetUserGroup adds a user to / removes a user from a group.
 func (s *Store) SetUserGroup(userID int64, groupName string, member bool) error {
 	gid, err := s.groupID(groupName)
 	if err != nil {
@@ -130,7 +130,7 @@ func (s *Store) SetUserGroup(userID int64, groupName string, member bool) error 
 	return s.db.Where(ug).Delete(&model.UserGroup{}).Error
 }
 
-// GroupsOf 返回用户所属组名列表。
+// GroupsOf returns the group names a user belongs to.
 func (s *Store) GroupsOf(userID int64) ([]string, error) {
 	var names []string
 	err := s.db.Table("user_groups ug").
@@ -140,7 +140,7 @@ func (s *Store) GroupsOf(userID int64) ([]string, error) {
 	return names, err
 }
 
-// GroupMembers 返回组内成员。
+// GroupMembers returns the members of a group.
 func (s *Store) GroupMembers(groupName string) ([]model.User, error) {
 	out := []model.User{}
 	err := s.db.Table("users u").
@@ -151,7 +151,7 @@ func (s *Store) GroupMembers(groupName string) ([]model.User, error) {
 	return out, err
 }
 
-// ---------- 会话 ----------
+// ---------- Sessions ----------
 
 func (s *Store) CreateSession(userID int64) (string, error) {
 	buf := make([]byte, 24)
@@ -182,14 +182,14 @@ func (s *Store) UserBySession(token string) (*model.User, error) {
 	return s.GetUser(sess.UserID)
 }
 
-// CheckPassword 校验密码。
+// CheckPassword validates a password.
 func (s *Store) CheckPassword(u *model.User, password string) error {
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password))
 }
 
 // ---------- RBAC（A7/C2） ----------
 
-// Allowed 判断用户在某动作上是否被授权。admin 全通；否则查角色×动作矩阵。
+// Allowed reports whether the user is authorized for an action. admin passes everything; otherwise the role x action matrix decides.
 func (s *Store) Allowed(u *model.User, action string) bool {
 	if u == nil {
 		return false
@@ -208,7 +208,7 @@ func (s *Store) Allowed(u *model.User, action string) bool {
 	return n > 0
 }
 
-// Require 返回 nil 或权限错误。
+// Require returns nil or a permission error.
 func (s *Store) Require(u *model.User, action string) error {
 	if s.Allowed(u, action) {
 		return nil
@@ -216,10 +216,10 @@ func (s *Store) Require(u *model.User, action string) error {
 	return fmt.Errorf("permission denied: %s", action)
 }
 
-// ---------- RBAC v2：项目级叠加 + 菜单注册表（规格 2026-11-11-rbac-menus-project-scope） ----------
+// ---------- RBAC v2: project overlays + menu registry (spec 2026-11-11-rbac-menus-project-scope) ----------
 
-// IsSysAdmin 系统管理员 = is_admin ∨ 全局矩阵含 org:write/matrix:write 的角色。
-// 系统管理员不受项目范围收敛约束。
+// IsSysAdmin: sysadmin = is_admin OR a role whose global matrix includes org:write/matrix:write.
+// Sysadmins are exempt from project-scope narrowing.
 func (s *Store) IsSysAdmin(u *model.User) bool {
 	if u == nil {
 		return false
@@ -238,9 +238,9 @@ func (s *Store) IsSysAdmin(u *model.User) bool {
 	return n > 0
 }
 
-// AllowedWithProject 判定动作，允许项目叠加放宽：admin / 全局允许 → 放行；
-// 否则 projectID ∈ 用户成员项目 且 (成员角色, action) 叠加允许 → 放行。
-// 只放宽不收紧：全局已允许时项目无法收紧（DR2）。
+// AllowedWithProject decides an action, allowing project-overlay widening: admin / global allow -> pass;
+// otherwise projectID must be among the user's member projects AND (member role, action) overlay-allowed -> pass.
+// Widen-only: once globally allowed, a project cannot narrow it (DR2).
 func (s *Store) AllowedWithProject(u *model.User, action string, projectID int64) bool {
 	if u == nil {
 		return false
@@ -262,8 +262,8 @@ func (s *Store) AllowedWithProject(u *model.User, action string, projectID int64
 	return n > 0
 }
 
-// AllowedAnyProject 项目无关的叠加探测（如 fs/browse、scan-disk 这类不落项目的
-// 工具端点）：任一成员角色的叠加允许即放行。
+// AllowedAnyProject: overlay probing for project-agnostic endpoints (tools like fs/browse, scan-disk that
+// belong to no project): any member-role overlay allows -> pass.
 func (s *Store) AllowedAnyProject(u *model.User, action string) bool {
 	if u == nil {
 		return false
@@ -283,7 +283,7 @@ func (s *Store) AllowedAnyProject(u *model.User, action string) bool {
 	return n > 0
 }
 
-// projectRoleOf 返回用户在项目内的角色；非成员返回空串。
+// projectRoleOf returns the user's role within a project; empty string for non-members.
 func (s *Store) projectRoleOf(userID, projectID int64) string {
 	var pm model.ProjectMember
 	if err := s.db.Where("project_id = ? AND user_id = ?", projectID, userID).
@@ -293,7 +293,7 @@ func (s *Store) projectRoleOf(userID, projectID int64) string {
 	return pm.Role
 }
 
-// MemberProjectIDs 返回用户成员项目 id 集（升序）。
+// MemberProjectIDs returns the ids of the user's member projects (ascending).
 func (s *Store) MemberProjectIDs(userID int64) []int64 {
 	ids := []int64{}
 	s.db.Model(&model.ProjectMember{}).Where("user_id = ?", userID).
@@ -301,36 +301,36 @@ func (s *Store) MemberProjectIDs(userID int64) []int64 {
 	return ids
 }
 
-// ---------- MCP tool ctx 主体传递（Task 9 双面） ----------
+// ---------- MCP tool ctx principal passing (Task 9, two surfaces) ----------
 
-// mcpPrincipalKey MCP tool handler ctx 的当前主体键。HTTP /mcp 面由
-// server.mcpUserFromRequest 注入会话用户；进程内感知 agent 由 RunPerception
-// 注入 Deps.Principal。key 落在 store 层是因为 perception 不能 import
-// server（server→perception 消费接线环），而双面必须共用同一 key。
+// mcpPrincipalKey is the current-principal key in the MCP tool handler ctx. On the HTTP /mcp surface,
+// server.mcpUserFromRequest injects the session user; the in-process perception agent has RunPerception
+// inject Deps.Principal. The key lives in the store layer because perception cannot import
+// server (a server->perception consumer-wiring cycle), yet both surfaces must share one key.
 type mcpPrincipalKey struct{}
 
-// WithMCPPrincipal 把主体注入 ctx（HTTP 面会话用户 / 进程内系统主体）。
+// WithMCPPrincipal injects the principal into the ctx (HTTP-surface session user / in-process system principal).
 func WithMCPPrincipal(ctx context.Context, u *model.User) context.Context {
 	return context.WithValue(ctx, mcpPrincipalKey{}, u)
 }
 
-// MCPPrincipal 取 ctx 主体；未注入返回 nil（写侧工具须显式拒绝，不得
-// 在「无主体」时放行）。
+// MCPPrincipal extracts the ctx principal; nil when not injected (write-side tools must explicitly deny,
+// never allow in the "no principal" case).
 func MCPPrincipal(ctx context.Context) *model.User {
 	u, _ := ctx.Value(mcpPrincipalKey{}).(*model.User)
 	return u
 }
 
-// SystemPrincipal 进程内系统主体：is_admin（Allowed 全通，含 entity:write）。
-// 感知 agent 写设计草稿（sentia_design_upsert_draft 写工具）经 server.Run
-// 接线注入；审计 uname=system 与之对应。不落库——无会话、无登录面。
+// SystemPrincipal: the in-process system principal — is_admin (Allowed passes everything, including entity:write).
+// The perception agent writing design drafts (the sentia_design_upsert_draft write tool) gets it injected via
+// the server.Run wiring; audit uname=system corresponds to it. Not persisted — no session, no login surface.
 func SystemPrincipal() *model.User {
 	return &model.User{Name: "system", IsAdmin: true}
 }
 
-// VisibleMenus 返回 enabled 菜单中用户可见的项。判定按 scope 分支（DR1/DR8）：
-// scope=global（系统级页）纯全局矩阵判定，项目叠加不得触达；scope=project
-// （项目实体页）允许项目叠加放宽（maintainer 可见本项目数据源/成员管理）。
+// VisibleMenus returns the enabled-menu entries visible to a user. Decision branches on scope (DR1/DR8):
+// scope=global (system-level pages) is judged by the global matrix only, untouched by project overlays; scope=project
+// (project-entity pages) allows project-overlay widening (a maintainer sees this project's datasources/member management).
 func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
 	all := []model.MenuRegistry{}
 	if err := s.db.Where("enabled = 1").Order("`group`, sort").Find(&all).Error; err != nil {
@@ -349,7 +349,7 @@ func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
 	return out, nil
 }
 
-// ListMenuRegistry 全量菜单注册表（管理展示用，含 enabled=false）。
+// ListMenuRegistry: the full menu registry (for admin display, including enabled=false).
 func (s *Store) ListMenuRegistry() ([]model.MenuRegistry, error) {
 	out := []model.MenuRegistry{}
 	return out, s.db.Order("`group`, sort").Find(&out).Error
@@ -365,11 +365,11 @@ func (s *Store) SetMatrix(role, action string, allowed bool) error {
 	return s.db.Where(model.RoleMatrixEntry{Role: role, Action: action}).Assign(entry).FirstOrCreate(&entry).Error
 }
 
-// ---------- 项目成员（C3） ----------
+// ---------- Project members (C3) ----------
 
 func (s *Store) SetProjectMember(projectID, userID int64, role string) error {
-	// 项目角色枚举收敛（RBAC v2 §2）：owner/maintainer/member；存量自由文本
-	// （如手输 'admin'/'架构'）按常见值归一，未匹配落 member。
+	// Project-role enum convergence (RBAC v2 §2): owner/maintainer/member; legacy free text
+	// (e.g. hand-typed 'admin' or localized role words) is normalized by common values, unmatched falls to member.
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "owner", "admin", "架构", "架构师":
 		role = "owner"

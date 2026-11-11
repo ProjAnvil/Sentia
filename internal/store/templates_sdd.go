@@ -1,5 +1,5 @@
-// SDD（Spec-Driven Development）模板，对齐 GitHub Spec Kit 官方模板结构。
-// 参考：github.com/spec-kit templates/spec-template.md、plan-template.md、tasks-template.md。
+// SDD (Spec-Driven Development) templates, aligned with the official GitHub Spec Kit template structure.
+// Reference: github.com/spec-kit templates/spec-template.md, plan-template.md, tasks-template.md.
 package store
 
 const sddSpecTemplate = `# Feature Specification: {{feature_title}}
@@ -145,9 +145,9 @@ const sddReleaseTemplate = `# Release {{version}}
 {{rollback_note}}
 `
 
-// SDDPerceptionTemplate 感知 agent system prompt 内置版（Task 9，导出供
-// internal/perception 在未 seed 库上兜底）。运行时块（repo/kinds/工具清单）
-// 由 perception.systemPrompt 追加，此处只写通用作业指导。
+// SDDPerceptionTemplate: the built-in version of the perception agent system prompt (Task 9; exported so
+// internal/perception can fall back on unseeded databases). Runtime blocks (repo/kinds/tool inventory)
+// are appended by perception.systemPrompt; only the generic work instructions live here.
 const SDDPerceptionTemplate = `# 感知任务：设计物料提取
 
 你是代码库感知 agent。目标：阅读指定仓库的代码，感知并产出三类设计物料草稿（enum 枚举 / database 库表 / redis_key 缓存 key），每类发现经写工具落草稿，供人工在 Web 界面确认。

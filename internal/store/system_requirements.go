@@ -1,6 +1,6 @@
-// system_requirements.go：系统需求实体（物料关联规格 §9.3）——业务需求(feature)
-// 落到单个微服务(repo)上的需求单元。溯源可空的 PRD 条目；同一 (requirement, repo)
-// 可多条。P0 只做实体 CRUD 与默认拆分；B4 按它分片生成 spec 是 P1（§9.4）。
+// system_requirements.go: system requirement entities (material-linkage spec §9.3) — a business
+// requirement (feature) landed onto a single microservice (repo). The source PRD item is nullable;
+// one (requirement, repo) may have several rows. P0 covers entity CRUD and the default split; B4 sharding specs by it is P1 (§9.4).
 package store
 
 import (
@@ -17,7 +17,7 @@ func (s *Store) CreateSystemRequirement(sr *model.SystemRequirement) error {
 	return s.db.Create(sr).Error
 }
 
-// UpdateSystemRequirement 更新系统需求（改挂 repo / 溯源条目 / 标题 / 描述 / 排序）。
+// UpdateSystemRequirement updates a system requirement (attached repo / source item / title / description / ordering).
 func (s *Store) UpdateSystemRequirement(sr *model.SystemRequirement) error {
 	return s.db.Model(&model.SystemRequirement{}).Where("id = ?", sr.ID).
 		Updates(map[string]any{
@@ -31,7 +31,7 @@ func (s *Store) DeleteSystemRequirement(id int64) error {
 	return s.db.Delete(&model.SystemRequirement{}, id).Error
 }
 
-// GetSystemRequirement 按 ID 取单条（不存在返回 ErrNotFound）。
+// GetSystemRequirement fetches one by ID (ErrNotFound when missing).
 func (s *Store) GetSystemRequirement(id int64) (*model.SystemRequirement, error) {
 	var sr model.SystemRequirement
 	if err := s.db.First(&sr, id).Error; err != nil {
@@ -40,9 +40,9 @@ func (s *Store) GetSystemRequirement(id int64) (*model.SystemRequirement, error)
 	return &sr, nil
 }
 
-// ListSystemRequirements 按 feature 取系统需求，带 repo 名与条目标题投影
-// （RequirementID=0 时条目标题为空）；按 sort_order, id 排序，结果稳定。
-// 投影字段带 gorm:"-"，Scan 不映射（与 ListRepos 同坑），经行结构回填。
+// ListSystemRequirements fetches a feature's system requirements with repo-name and item-title projections
+// (item title empty when RequirementID=0); sorted by sort_order, id — stable results.
+// Projected fields carry gorm:"-"; Scan does not map them (same pitfall as ListRepos); backfilled via a row struct.
 func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequirement, error) {
 	type srRow struct {
 		model.SystemRequirement
@@ -65,11 +65,11 @@ func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequireme
 	return out, err
 }
 
-// GenerateDefaultSystemRequirements 一键默认拆分（规格 §9.3）：feature 的
-// requirement_repos 逐行 1:1 展开成系统需求（标题 = 条目标题 @ repo 名，描述
-// 继承条目）。幂等：已存在同 (requirement, repo) 展开不重复建；返回本次新建数。
+// GenerateDefaultSystemRequirements: one-click default split (spec §9.3) — the feature's
+// requirement_repos rows expand 1:1 into system requirements (title = item title @ repo name, description
+// inherited from the item). Idempotent: an existing (requirement, repo) expansion is not recreated; returns the newly created count.
 func (s *Store) GenerateDefaultSystemRequirements(featureID int64, createdBy string) (int, error) {
-	// feature 的 requirement × repo 组合（条目级挂靠为默认拆分输入）
+	// requirement x repo combinations of the feature (item-level attachments are the default-split input)
 	type comboRow struct {
 		RequirementID    int64  `gorm:"column:requirement_id"`
 		RepoID           int64  `gorm:"column:repo_id"`
@@ -88,9 +88,9 @@ func (s *Store) GenerateDefaultSystemRequirements(featureID int64, createdBy str
 		return 0, err
 	}
 	if len(combos) == 0 {
-		return 0, nil // 空挂靠 = 无可生成（规格 §9.8：引导回 B2，不静默补启发式）
+		return 0, nil // empty attachment = nothing to generate (spec §9.8: guide back to B2, no silent heuristics)
 	}
-	// 已存在的 (requirement, repo) 展开组合（含人工拆分的行：同组合任一条即视为已展开）
+	// existing (requirement, repo) expansions (including manually split rows: any row of the same combination counts as expanded)
 	type existRow struct {
 		RequirementID int64 `gorm:"column:requirement_id"`
 		RepoID        int64 `gorm:"column:repo_id"`

@@ -1,4 +1,4 @@
-// Package store: workflow 运行与节点持久化、gate 决策（B 层）。GORM 实现。
+// Package store: workflow run and node persistence, gate decisions (layer B). GORM implementation.
 package store
 
 import (
@@ -11,7 +11,7 @@ import (
 	"sentia/internal/model"
 )
 
-// templateKinds run 记录模板版本 pin 的四个 kind（A6-4）。
+// templateKinds: the four kinds whose template-version pins a run records (A6-4).
 var templateKinds = []string{"spec", "plan", "testcase", "release"}
 
 // State-machine guard sentinels (spec 8-P1.2): plain errors so this package
@@ -28,7 +28,7 @@ var (
 	ErrGateReasonRequired = errors.New("rejection reason required")
 )
 
-// defaultTemplatePins 各 kind 当前生效的默认模板 pin（无可用模板的 kind 省略）。
+// defaultTemplatePins: the currently effective default template pin per kind (kinds with no usable template omitted).
 func (s *Store) defaultTemplatePins() map[string]model.TplPin {
 	pins := map[string]model.TplPin{}
 	for _, kind := range templateKinds {
@@ -41,8 +41,8 @@ func (s *Store) defaultTemplatePins() map[string]model.TplPin {
 	return pins
 }
 
-// RunTemplatePins 解析 run 冻结的模板版本 pin（A6-4）；无记录/解析失败返回空
-// map（调用方回退 DefaultTemplate，与老数据行为一致）。
+// RunTemplatePins parses the template-version pins frozen on a run (A6-4); missing record / parse failure returns an empty
+// map (callers fall back to DefaultTemplate, matching legacy-data behavior).
 func (s *Store) RunTemplatePins(runID int64) map[string]model.TplPin {
 	run, err := s.GetRun(runID)
 	if err != nil || run.TemplateVersions == "" {
@@ -55,7 +55,7 @@ func (s *Store) RunTemplatePins(runID int64) map[string]model.TplPin {
 	return pins
 }
 
-// SetRunTemplatePins 覆盖 run 的模板版本 pin（start run 时显式指定版本用）。
+// SetRunTemplatePins overwrites a run's template-version pins (for explicitly pinned versions at run start).
 func (s *Store) SetRunTemplatePins(runID int64, pins map[string]model.TplPin) error {
 	if pins == nil {
 		pins = map[string]model.TplPin{}
@@ -68,7 +68,7 @@ func (s *Store) SetRunTemplatePins(runID int64, pins map[string]model.TplPin) er
 		Updates(map[string]any{"template_versions": string(b), "updated_at": Now()}).Error
 }
 
-// CreateRun 创建 workflow 主干或从 gate 分叉的分支。
+// CreateRun creates a workflow trunk or a branch forked from a gate.
 func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*model.WorkflowRun, error) {
 	run := &model.WorkflowRun{
 		FeatureID: featureID, Status: "running", CurrentNode: "B1",
@@ -79,7 +79,7 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 			return err
 		}
 		if branchOf > 0 {
-			// 分支继承父 run 已完成节点的快照。
+			// the branch inherits snapshots of the parent run's completed nodes.
 			if err := tx.Exec(`INSERT INTO workflow_nodes(run_id,node_id,step,title,status,input_json,output_json,snapshot_version,gate_role,gate_comment,error,updated_at)
 			  SELECT ?,node_id,step,title,status,input_json,output_json,snapshot_version,gate_role,gate_comment,error,updated_at FROM workflow_nodes WHERE run_id=?`,
 				run.ID, branchOf).Error; err != nil {
@@ -92,8 +92,8 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 				return err
 			}
 		}
-		// A6-4：run 创建即冻结所用模板版本（可回溯"当时用了哪个版本"）；
-		// 分支 run 继承父 run 的 pin（分叉沿用同一套模板基线）。
+		// A6-4: a run freezes the template versions it uses at creation (traceable to "which version was in effect");
+		// a branch run inherits the parent run's pins (the fork keeps the same template baseline).
 		tv := ""
 		if branchOf > 0 {
 			tx.Raw(`SELECT template_versions FROM workflow_runs WHERE id = ?`, branchOf).Scan(&tv)
@@ -162,7 +162,7 @@ func (s *Store) GetNode(runID int64, nodeID string) (*model.WorkflowNode, error)
 	return &n, nil
 }
 
-// SetNodeStatus 更新节点状态并 bump 快照版本，返回新版本号。
+// SetNodeStatus updates node status and bumps the snapshot version, returning the new version number.
 func (s *Store) SetNodeStatus(runID int64, nodeID, status, outputJSON, errMsg string) (int, error) {
 	var ver int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -190,9 +190,9 @@ func (s *Store) SetRunStatus(runID int64, status, currentNode string) error {
 		Updates(map[string]any{"status": status, "current_node": currentNode, "updated_at": Now()}).Error
 }
 
-// PauseRun 主动暂停（B-12，与 POST /runs/:id/resume 对称）：仅
-// running/waiting_gate 可暂停，前置校验并入 UPDATE 的 WHERE（条件更新原子化）。
-// 节点状态不动——恢复后从原 gate/断点继续。终态/已暂停 → 明确报错。
+// PauseRun actively pauses (B-12, symmetric with POST /runs/:id/resume): only
+// running/waiting_gate may pause; the pre-check is folded into the UPDATE's WHERE (atomic conditional update).
+// Node states are untouched — after resume, execution continues from the original gate/checkpoint. Terminal/already paused -> explicit error.
 func (s *Store) PauseRun(runID int64) error {
 	res := s.db.Model(&model.WorkflowRun{}).
 		Where("id = ? AND status IN ?", runID, []string{"running", "waiting_gate"}).
@@ -210,7 +210,7 @@ func (s *Store) PauseRun(runID int64) error {
 	return nil
 }
 
-// PendingGateRow 是 GET /gates/pending 的聚合行（Dashboard 待办）。
+// PendingGateRow is the aggregate row of GET /gates/pending (Dashboard todo list).
 type PendingGateRow struct {
 	RunID        int64     `gorm:"column:run_id"`
 	NodeID       string    `gorm:"column:node_id"`
@@ -222,9 +222,9 @@ type PendingGateRow struct {
 	UpdatedAt    time.Time `gorm:"column:updated_at"`
 }
 
-// ListPendingGateNodes 聚合全部等待中的 gate：节点 status=waiting_gate 且 run
-// 处于 waiting_gate（用户主动暂停的 run 不进待办）；按等待时长降序（最久
-// 等待在前）。repo 挂靠与等待时长由调用方（handler）补充。
+// ListPendingGateNodes aggregates all waiting gates: node status=waiting_gate and the run
+// is waiting_gate (runs actively paused by the user stay out of the todo); ordered by wait duration descending (longest
+// wait first). Repo attachments and wait duration are filled in by the caller (handler).
 func (s *Store) ListPendingGateNodes() ([]PendingGateRow, error) {
 	out := []PendingGateRow{}
 	err := s.db.Table("workflow_nodes AS n").
@@ -236,9 +236,9 @@ func (s *Store) ListPendingGateNodes() ([]PendingGateRow, error) {
 	return out, err
 }
 
-// DecideGate 处理 gate 确认/驳回。
-// 驳回不是失败：节点标记 rejected，run 标记 rejected，历史快照保留。
-// rejectTarget 非空时记录驳回目标步（如 B6），恢复时从目标步重跑。
+// DecideGate handles gate approval/rejection.
+// Rejection is not failure: the node is marked rejected, the run marked rejected, historical snapshots kept.
+// A non-empty rejectTarget records the target step of the rejection (e.g. B6); resume re-runs from that step.
 func (s *Store) DecideGate(runID int64, nodeID string, approve bool, comment, userName string, userID int64, rejectTarget string) error {
 	node, err := s.GetNode(runID, nodeID)
 	if err != nil {
@@ -272,10 +272,10 @@ func (s *Store) DecideGate(runID int64, nodeID string, approve bool, comment, us
 	return nil
 }
 
-// ResetRejectedToTarget 若 run 中存在「带驳回目标步」的 rejected 节点，
-// 把目标步到被驳回节点之间（含两端）的所有节点重置为 pending 并清除标记。
-// 目标编码支持分片扩展（规格 §9.4 c："B4:SR123"），分片后缀由调用方在清除
-// 标记前经 PendingRejectTarget 取走，这里只按节点部分回跳。返回是否发生了重置。
+// ResetRejectedToTarget: if the run holds a rejected node carrying a rejection target step,
+// reset all nodes between the target and the rejected node (inclusive) to pending and clear the marker.
+// The target encoding supports the shard extension (spec §9.4 c: "B4:SR123"); the caller takes the shard suffix
+// via PendingRejectTarget before the marker is cleared — the back-jump here uses the node part only. Returns whether a reset happened.
 func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 	var rej struct {
 		NodeID  string `gorm:"column:node_id"`
@@ -294,7 +294,7 @@ func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 	if err := s.db.Table("workflow_nodes").
 		Select("step").Where("run_id = ? AND node_id = ?", runID, tgtNode).
 		Scan(&tgtStep).Error; err != nil || tgtStep == 0 {
-		// 目标步不存在：清除标记，退化为重跑本节点。
+		// target step missing: clear the marker and degrade to re-running this node.
 		_ = s.db.Exec(`UPDATE workflow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
 		return false, nil
 	}
@@ -306,10 +306,10 @@ func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 	return true, nil
 }
 
-// PendingRejectTarget 取 run 中最早一条带驳回目标步的 rejected 节点
-//（nodeID = 被驳回节点，target = 原始编码，可能含分片后缀）；无则 ok=false。
-// Engine.Resume 在 ResetRejectedToTarget 清除标记前读取，用于 B4 分片驳回
-// 焦点透传（规格 §9.4 c）。
+// PendingRejectTarget fetches the earliest rejected node in the run that carries a rejection target
+// (nodeID = rejected node, target = raw encoding, possibly with a shard suffix); ok=false when none.
+// Engine.Resume reads it before ResetRejectedToTarget clears the marker, for B4 shard-rejection
+// focus pass-through (spec §9.4 c).
 func (s *Store) PendingRejectTarget(runID int64) (nodeID, target string, ok bool) {
 	var rej struct {
 		NodeID string `gorm:"column:node_id"`
@@ -322,7 +322,7 @@ func (s *Store) PendingRejectTarget(runID int64) (nodeID, target string, ok bool
 	return rej.NodeID, rej.Target, err == nil && rej.Target != ""
 }
 
-// BranchFromGate 从指定 gate 分叉出新分支（并行方案对比）。
+// BranchFromGate forks a new branch from the given gate (parallel option comparison).
 func (s *Store) BranchFromGate(runID int64, nodeID, createdBy string) (int64, error) {
 	node, err := s.GetNode(runID, nodeID)
 	if err != nil {
@@ -342,7 +342,7 @@ func (s *Store) BranchFromGate(runID int64, nodeID, createdBy string) (int64, er
 	return newRun.ID, nil
 }
 
-// NextPendingNode 找到 run 中第一个 pending/rejected 节点。
+// NextPendingNode finds the first pending/rejected node in a run.
 func (s *Store) NextPendingNode(runID int64) (string, bool) {
 	var nodeID string
 	err := s.db.Raw(`SELECT node_id FROM workflow_nodes WHERE run_id=? AND status IN ('pending','rejected') ORDER BY step LIMIT 1`, runID).

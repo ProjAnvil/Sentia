@@ -1,6 +1,6 @@
-// feature_repos.go：PRD(feature) ↔ repo 一跳关联（物料关联规格 §9.2，ADR 0003 风格）。
-// 与条目级 requirement_repos 并存：feature_repos 是 PRD 级显式声明，只增不减——
-// B2 挂靠新 repo 时自动并入（见 SetRequirementRepos），移除需手动全量替换。
+// feature_repos.go: PRD (feature) <-> repo one-hop association (material-linkage spec §9.2, ADR 0003 style).
+// Coexists with item-level requirement_repos: feature_repos is the PRD-level explicit declaration, grow-only —
+// newly attached repos are merged automatically (see SetRequirementRepos); removal requires a manual full replacement.
 package store
 
 import (
@@ -10,10 +10,10 @@ import (
 	"sentia/internal/model"
 )
 
-// SetFeatureRepos 全量替换 feature 的 PRD 级微服务声明（去重后事务内先删后插；
-// 空列表 = 清空声明）。幂等：重复提交同一集合结果不变。
+// SetFeatureRepos fully replaces a feature's PRD-level microservice declarations (dedup, then delete+insert in a
+// transaction; empty list = clear). Idempotent: resubmitting the same set changes nothing.
 func (s *Store) SetFeatureRepos(featureID int64, repoIDs []int64) error {
-	// 去重（复合主键下重复行会撞唯一约束）
+	// dedup (duplicate rows would hit the unique constraint under the composite primary key)
 	seen := make(map[int64]bool, len(repoIDs))
 	uniq := make([]int64, 0, len(repoIDs))
 	for _, id := range repoIDs {
@@ -37,8 +37,8 @@ func (s *Store) SetFeatureRepos(featureID int64, repoIDs []int64) error {
 	})
 }
 
-// ListFeatureRepos 取 feature 的 PRD 级声明 repo ID（按 repo_id 排序，结果稳定）。
-// 查询失败（表缺失等首启窗口）安全返回空。
+// ListFeatureRepos fetches a feature's PRD-level declared repo IDs (sorted by repo_id, stable results).
+// Query failure (table missing, first-startup window) safely returns empty.
 func (s *Store) ListFeatureRepos(featureID int64) []int64 {
 	out := []int64{}
 	_ = s.db.Model(&model.FeatureRepo{}).Where("feature_id = ?", featureID).
@@ -46,8 +46,8 @@ func (s *Store) ListFeatureRepos(featureID int64) []int64 {
 	return out
 }
 
-// addFeatureRepos 在事务内只增并入 PRD 级声明（冲突忽略，幂等）：
-// B2 挂靠 requirement_repos 的写入点同步调用（规格 §9.2），绝不删除已有声明。
+// addFeatureRepos merges additions into the PRD-level declarations inside a transaction (conflicts ignored,
+// idempotent): called at the requirement_repos write point of the B2 attachment (spec §9.2); never deletes existing declarations.
 func addFeatureRepos(tx *gorm.DB, featureID int64, repoIDs []int64) error {
 	rows := make([]model.FeatureRepo, 0, len(repoIDs))
 	seen := make(map[int64]bool, len(repoIDs))
@@ -64,7 +64,7 @@ func addFeatureRepos(tx *gorm.DB, featureID int64, repoIDs []int64) error {
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 }
 
-// CountReposByIDs 统计 repo ID 集真实存在的行数（挂靠/声明写入前的存在性校验）。
+// CountReposByIDs counts how many of the given repo IDs really exist (existence check before attachment/declaration writes).
 func (s *Store) CountReposByIDs(ids []int64) int64 {
 	if len(ids) == 0 {
 		return 0
