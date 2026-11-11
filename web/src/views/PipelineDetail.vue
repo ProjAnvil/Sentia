@@ -11,6 +11,12 @@
     />
 
     <template v-else>
+      <div class="breadcrumbs breadcrumbs-text-sm mb-3">
+        <ul>
+          <li><router-link to="/pipelines">{{ t('menu.pipelines') }}</router-link></li>
+          <li class="opacity-60">#{{ pipeline.id }}</li>
+        </ul>
+      </div>
       <!-- 头部卡：#id + Feature 链接 + spec 版本 + 执行器 + 状态 + 操作 -->
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-5">
@@ -235,6 +241,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import {
   backfillPipeline,
   getPipeline,
@@ -304,6 +311,7 @@ const caseName = (r: string) => ({ pass: '通过', fail: '失败', skip: '跳过
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const pid = Number(route.params.id)
 
 const pipeline = ref<PipelineDetail | null>(null)

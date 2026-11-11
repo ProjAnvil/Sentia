@@ -14,6 +14,12 @@
     />
 
     <template v-else>
+      <div class="breadcrumbs breadcrumbs-text-sm mb-3">
+        <ul>
+          <li><router-link to="/features">{{ t('menu.features') }}</router-link></li>
+          <li class="opacity-60">#{{ feature.id }} {{ feature.title }}</li>
+        </ul>
+      </div>
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-5">
           <div class="flex items-center gap-2 flex-wrap">
@@ -756,6 +762,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -789,6 +796,7 @@ const caseDeniedText = rbacDeniedText(['testcase:write'])
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const fid = computed(() => route.params.id as string)
 const feature = ref<any>(null)
 const runs = ref<any[]>([])
