@@ -1,10 +1,10 @@
-// probe_test.go：A11 探测项扩展——claude/codex CLI 探测项注册与缺席行为。
+// probe_test.go: A11 probe-item expansion — claude/codex CLI probe-item registration and absence behavior.
 package probe
 
 import "testing"
 
-// TestDetectCLIToolAbsent CLI 不在位时返回空切片且不报错（与其他探测项同口径：
-// 缺席不算错误，注册表行为可预期）。
+// TestDetectCLIToolAbsent: when the CLI is absent it returns an empty slice without error (same rule as the other probe
+// items: absence is not an error; registry behavior stays predictable).
 func TestDetectCLIToolAbsent(t *testing.T) {
 	got := detectCLITool("sentia-no-such-cli-xyz")()
 	if len(got) != 0 {
@@ -12,8 +12,8 @@ func TestDetectCLIToolAbsent(t *testing.T) {
 	}
 }
 
-// TestCLIDetectorsRegistered claude/codex 已注册；RunAll 的 disabled 跳过机制
-// 对新探测项同样生效（全部禁用 → 空结果）。
+// TestCLIDetectorsRegistered: claude/codex are registered; RunAll's disabled-skip mechanism
+// works for the new probe items as well (all disabled → empty result).
 func TestCLIDetectorsRegistered(t *testing.T) {
 	for _, name := range []string{"claude", "codex", "uv", "python3", "java"} {
 		if _, ok := registry[name]; !ok {

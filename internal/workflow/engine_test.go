@@ -1,7 +1,7 @@
-// engine_test.go：B 链分片（物料关联规格 §9.4 c–g）的 engine 层测试——
-// B4 分片生成与惰性迁移、B5 plan 分片、B6 用例双填、B7 bySysReq 聚合、
-// 驳回分片重跑、RejectTarget 编码解析。store 用 OpenPlain（测试二进制无
-// vec0 模块，向量索引跳过）；LLM 用不可用桩走规则降级路径。
+// engine_test.go: engine-layer tests for the B-chain sharding (material association spec §9.4 c–g)
+// — B4 shard generation with lazy migration, B5 plan shards, B6 test-case dual-fill, B7 bySysReq aggregation,
+// shard re-run on rejection, and RejectTarget encoding parsing. The store uses OpenPlain (the test binary has no
+// vec0 module, so the vector index is skipped); the LLM uses an unavailable stub to exercise the rule-based degradation path.
 package workflow
 
 import (
@@ -16,7 +16,7 @@ import (
 	"sentia/internal/store"
 )
 
-// noopLLM 不可用 provider：Available()=false，B 链各步走规则降级。
+// noopLLM: an unavailable provider: Available()=false, so every B-chain step takes rule-based degradation.
 type noopLLM struct{}
 
 func (noopLLM) Available() bool { return false }
@@ -33,7 +33,7 @@ func (noopLLM) WithTools(context.Context, string, string, []llm.Tool) (string, e
 	return "", llm.ErrUnavailable
 }
 
-// newEngine 建带完整迁移（除 vec0）与种子模板的 engine。
+// newEngine builds an engine with the full migration set (except vec0) and seeded templates.
 func newEngine(t *testing.T) (*Engine, *store.Store) {
 	t.Helper()
 	st, err := store.OpenPlain(t.TempDir()+"/wf.db", nil)
@@ -47,8 +47,8 @@ func newEngine(t *testing.T) (*Engine, *store.Store) {
 	return New(st, noopLLM{}), st
 }
 
-// wfFixture 建项目 + 两个 repo + 一个 feature（一个条目挂两个 repo），
-// 返回 feature 与两个 repo。attach=true 时建条目挂靠（默认拆分的输入）。
+// wfFixture creates a project + two repos + one feature (one entry attached to two repos),
+// returning the feature and both repos. attach=true creates the entry attachment (the input of default splitting).
 func wfFixture(t *testing.T, st *store.Store, title string, attach bool) (*model.Feature, *model.Repo, *model.Repo) {
 	t.Helper()
 	p := &model.Project{Name: "proj"}
@@ -84,7 +84,7 @@ func wfFixture(t *testing.T, st *store.Store, title string, attach bool) (*model
 	return f, r1, r2
 }
 
-// mustRun 建主干 run（templateFor 的 pin 来源）。
+// mustRun creates the trunk run (the pin source for templateFor).
 func mustRun(t *testing.T, st *store.Store, featureID int64) *model.WorkflowRun {
 	t.Helper()
 	run, err := st.CreateRun(featureID, 0, "tester")
@@ -94,9 +94,9 @@ func mustRun(t *testing.T, st *store.Store, featureID int64) *model.WorkflowRun 
 	return run
 }
 
-// TestB4ShardedSpecGenerationLazyMigration 规格 §9.4 c/h：feature 进入 B4 无
-// 系统需求时触发默认拆分（幂等复用 P0 生成器），逐分片生成 spec（每系统需求
-// 一份文档，version 分片内递增）；产出快照为分片清单。
+// TestB4ShardedSpecGenerationLazyMigration spec §9.4 c/h: a feature entering B4 with no
+// system requirements triggers default splitting (idempotent, reusing the P0 generator) and generates specs shard by shard (one document per
+// system requirement, version incrementing within the shard); the produced snapshot is a shard list.
 func TestB4ShardedSpecGenerationLazyMigration(t *testing.T) {
 	e, st := newEngine(t)
 	f, _, _ := wfFixture(t, st, "下单优化", true)
@@ -122,7 +122,7 @@ func TestB4ShardedSpecGenerationLazyMigration(t *testing.T) {
 		}
 	}
 
-	// 落库核对：2 行分片 spec，各挂系统需求；内容含分片标题（模板渲染）。
+	// DB check: 2 shard spec rows, each attached to a system requirement; the content contains the shard title (template rendering).
 	list, err := st.ListSpecs(f.ID, 0)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("specs 表应有 2 行分片, got %d %v", len(list), err)
@@ -133,7 +133,7 @@ func TestB4ShardedSpecGenerationLazyMigration(t *testing.T) {
 		}
 	}
 
-	// 重跑 B4（全量）：每分片 version 递增为 2。
+	// Re-run B4 (full): each shard's version increments to 2.
 	out, err = e.b4Spec(context.Background(), f.ID, run.ID, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -143,15 +143,15 @@ func TestB4ShardedSpecGenerationLazyMigration(t *testing.T) {
 			t.Fatalf("重跑后分片应在系统需求内递增为 v2: %+v", sp)
 		}
 	}
-	// 系统需求不重复建（幂等）。
+	// System requirements are not re-created (idempotent).
 	srs, _ := st.ListSystemRequirements(f.ID)
 	if len(srs) != 2 {
 		t.Fatalf("惰性迁移应幂等，系统需求仍 2 条, got %d", len(srs))
 	}
 }
 
-// TestB4FocusShardRerun 规格 §9.4 c：驳回指定分片（B4:SRn）重跑只重生该分片，
-// 其余分片版本不动。
+// TestB4FocusShardRerun spec §9.4 c: rejecting a given shard (B4:SRn) and re-running regenerates only that shard,
+// the other shards' versions untouched.
 func TestB4FocusShardRerun(t *testing.T) {
 	e, st := newEngine(t)
 	f, _, _ := wfFixture(t, st, "下单优化", true)
@@ -179,20 +179,20 @@ func TestB4FocusShardRerun(t *testing.T) {
 		t.Fatalf("sr2 应保持 v1 不动: %+v", l2)
 	}
 
-	// 焦点不属于该 feature → 报错。
+	// Focus not belonging to the feature → error.
 	if _, err := e.b4Spec(context.Background(), f.ID, run.ID, 9999); err == nil {
 		t.Fatal("非本 feature 的分片焦点应报错")
 	}
 }
 
-// TestB4LegacyPaths 规格 §9.4 c/h：已过 B8（released）的 feature 永不迁移；
-// 空挂靠 feature 无从拆分 → 回退 legacy feature 级全量文档（system_requirement_id
-// 为 NULL 组，行为与分片前一致）。
+// TestB4LegacyPaths spec §9.4 c/h: a feature already past B8 (released) is never migrated;
+// an empty-attachment feature has nothing to split → falls back to the legacy feature-level full document (the
+// system_requirement_id NULL group, behavior identical to pre-sharding).
 func TestB4LegacyPaths(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
 
-	// 已过 B8：推进到 released 后不触发默认拆分。
+	// Already past B8: after advancing to released, default splitting is not triggered.
 	fDone, _, _ := wfFixture(t, st, "历史 feature", true)
 	for _, to := range []string{"specified", "planned", "in_test", "accepted", "released"} {
 		if err := st.AdvanceFeature(fDone.ID, to, "tester", 1); err != nil {
@@ -215,9 +215,9 @@ func TestB4LegacyPaths(t *testing.T) {
 		t.Fatalf("released feature 的 spec 应为 legacy NULL 行: %+v", list)
 	}
 
-	// 空挂靠：默认拆分无可生成 → legacy 路径。
+	// Empty attachment: default splitting has nothing to generate → legacy path.
 	fEmpty, _, _ := wfFixture(t, st, "空挂靠", true)
-	// 清空挂靠（保留条目）
+	// Clear the attachments (keep the entries)
 	reqs, _ := st.ListRequirements(fEmpty.ID)
 	if err := st.SetRequirementRepos(reqs[0].ID, nil); err != nil {
 		t.Fatal(err)
@@ -235,14 +235,14 @@ func TestB4LegacyPaths(t *testing.T) {
 	}
 }
 
-// TestB6ShardedDualFill 规格 §9.4 e：有系统需求的 feature 按分片出用例，
-// system_requirement_id 与 requirement_id 双填溯源（无条目溯源的分片 req=0）；
-// 老feature 无系统需求回退条目级（system_requirement_id=0）。
+// TestB6ShardedDualFill spec §9.4 e: a feature with system requirements produces test cases per shard,
+// dual-filling system_requirement_id and requirement_id for traceability (a shard without entry origin has req=0);
+// an older feature without system requirements falls back to entry-level (system_requirement_id=0).
 func TestB6ShardedDualFill(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
 
-	// 分片 feature：默认拆分 2 分片（同一条目溯源）+ 手工补 1 条无溯源分片。
+	// Sharded feature: default splitting yields 2 shards (same entry origin) + 1 manually added shard without origin.
 	f, _, _ := wfFixture(t, st, "下单优化", true)
 	if _, err := st.GenerateDefaultSystemRequirements(f.ID, "tester"); err != nil {
 		t.Fatal(err)
@@ -272,7 +272,7 @@ func TestB6ShardedDualFill(t *testing.T) {
 	if len(bySR) != 3 {
 		t.Fatalf("应覆盖 3 个分片, got %d", len(bySR))
 	}
-	// 双填溯源：默认拆分的分片 req=条目；无溯源分片 req=0。
+	// Dual-fill traceability: default-split shards have req=entry; the no-origin shard has req=0.
 	srsAll, _ := st.ListSystemRequirements(f.ID)
 	var manualSR int64
 	for _, sr := range srsAll {
@@ -296,7 +296,7 @@ func TestB6ShardedDualFill(t *testing.T) {
 		}
 	}
 
-	// legacy feature：无系统需求 → 条目级，SystemRequirementID=0。
+	// legacy feature: no system requirements → entry-level, SystemRequirementID=0.
 	f2, _, _ := wfFixture(t, st, "老 feature", true)
 	run2 := mustRun(t, st, f2.ID)
 	if _, err := e.b6TestCases(ctx, f2.ID, run2.ID); err != nil {
@@ -313,9 +313,9 @@ func TestB6ShardedDualFill(t *testing.T) {
 	}
 }
 
-// TestB7BySysReqAggregation 规格 §9.4 f：聚合键 byReq→bySysReq，矩阵一级行
-// = 系统需求（按 repo 分组），向上汇总条目一级；无分片用例的 SR 计未覆盖；
-// 无系统需求的老 feature 回退 byReq 兼容。
+// TestB7BySysReqAggregation spec §9.4 f: the aggregation key moves byReq→bySysReq; the matrix's first level
+// = system requirements (grouped by repo), rolling up to the entry level; SRs with no shard cases count as uncovered;
+// older features without system requirements fall back to byReq for compatibility.
 func TestB7BySysReqAggregation(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
@@ -324,7 +324,7 @@ func TestB7BySysReqAggregation(t *testing.T) {
 	if _, err := st.GenerateDefaultSystemRequirements(f.ID, "tester"); err != nil {
 		t.Fatal(err)
 	}
-	// 手工补一条分片，其用例在 B6 后删除 → uncovered。
+	// Manually add one shard whose cases are deleted after B6 → uncovered.
 	if err := st.CreateSystemRequirement(&model.SystemRequirement{
 		FeatureID: f.ID, RepoID: r1.ID, Title: "对账任务", Description: "日终对账",
 	}); err != nil {
@@ -369,7 +369,7 @@ func TestB7BySysReqAggregation(t *testing.T) {
 		}
 	}
 
-	// legacy 回退：无系统需求 → byReq 矩阵。
+	// legacy fallback: no system requirements → byReq matrix.
 	f2, _, _ := wfFixture(t, st, "老 feature", true)
 	run2 := mustRun(t, st, f2.ID)
 	if _, err := e.b6TestCases(ctx, f2.ID, run2.ID); err != nil {
@@ -387,8 +387,8 @@ func TestB7BySysReqAggregation(t *testing.T) {
 	}
 }
 
-// TestB5ShardedPlans 规格 §9.4 g：B5 与 B4 对称分片——每系统需求一份 plan
-//（引用该分片 spec），version 分片内递增；legacy feature 单文档路径不变。
+// TestB5ShardedPlans spec §9.4 g: B5 shards symmetrically with B4 — one plan per system requirement
+// (referencing that shard's spec), version incrementing within the shard; the legacy feature single-document path is unchanged.
 func TestB5ShardedPlans(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
@@ -417,10 +417,10 @@ func TestB5ShardedPlans(t *testing.T) {
 		}
 	}
 
-	// legacy：无系统需求 → feature 级单 plan（NULL 组）。
+	// legacy: no system requirements → feature-level single plan (NULL group).
 	f2, _, _ := wfFixture(t, st, "老 feature", false)
 	run2 := mustRun(t, st, f2.ID)
-	e.b4Spec(ctx, f2.ID, run2.ID, 0) // 先产 spec（legacy 路径）
+	e.b4Spec(ctx, f2.ID, run2.ID, 0) // produce the spec first (legacy path)
 	out2, err := e.b5Plan(ctx, f2.ID, run2.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +433,7 @@ func TestB5ShardedPlans(t *testing.T) {
 	}
 }
 
-// TestParseRejectTarget 规格 §9.4 c：驳回目标编码解析（旧编码兼容）。
+// TestParseRejectTarget spec §9.4 c: rejection-target encoding parsing (legacy encoding compatible).
 func TestParseRejectTarget(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -444,9 +444,9 @@ func TestParseRejectTarget(t *testing.T) {
 		{" b4 ", "B4", 0},
 		{"B4:SR123", "B4", 123},
 		{"b4:sr9", "B4", 9},
-		{"B4:SRabc", "B4", 0}, // 非法分片后缀按纯节点
-		{"B4:SR0", "B4", 0},   // 0 视为无焦点
-		{"B3:SR5", "B3", 5},   // 编码通用，焦点仅 B4 消费
+		{"B4:SRabc", "B4", 0}, // an illegal shard suffix is treated as a pure node
+		{"B4:SR0", "B4", 0},   // 0 is treated as no focus
+		{"B3:SR5", "B3", 5},   // the encoding is generic; only B4 consumes the focus
 		{"", "", 0},
 	}
 	for _, c := range cases {
@@ -457,16 +457,16 @@ func TestParseRejectTarget(t *testing.T) {
 	}
 }
 
-// TestGateFlowFreezesShards 规格 §9.4 b/c：整链冒烟——run 经 Resume 逐 gate
-// 推进到 B4（分片生成），ConfirmGate(B4) 逐分片冻结；驳回带分片目标（B4:SRn）
-// 后 Resume 只重生该分片。覆盖 Interrupt 挂起与回跳机制在新粒度下的兼容。
+// TestGateFlowFreezesShards spec §9.4 b/c: full-chain smoke — the run advances gate by gate via Resume
+// to B4 (shard generation); ConfirmGate(B4) freezes shard by shard; after rejecting with a shard target (B4:SRn),
+// Resume regenerates only that shard. Covers Interrupt suspension and jump-back compatibility at the new granularity.
 func TestGateFlowFreezesShards(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
 	f, _, _ := wfFixture(t, st, "下单优化", true)
 	run := mustRun(t, st, f.ID)
 
-	// B1→B4：逐 gate 确认推进，挂起在 B4 gate（分片 spec 已产出）。
+	// B1→B4: advance by confirming gate by gate, suspended at the B4 gate (shard specs already produced).
 	if err := e.Resume(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func TestGateFlowFreezesShards(t *testing.T) {
 		}
 	}
 
-	// B4 gate 通过 → 逐分片冻结最新版。
+	// B4 gate passed → freezes the latest version shard by shard.
 	if err := e.ConfirmGate(ctx, run.ID, "B4", "通过", "架构师", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ func TestGateFlowFreezesShards(t *testing.T) {
 			t.Fatalf("gate 通过后分片最新版应冻结: %+v", row)
 		}
 	}
-	// ConfirmGate 内部继续 Resume → B5 分片 plan 产出并挂起在 B5 gate。
+	// Resume continues inside ConfirmGate → B5 shard plans produced, suspended at the B5 gate.
 	if node, _ := st.GetNode(run.ID, "B5"); node.Status != "waiting_gate" {
 		t.Fatalf("B4 通过后应继续到 B5 gate: %+v", node)
 	}
@@ -513,10 +513,10 @@ func TestGateFlowFreezesShards(t *testing.T) {
 		}
 	}
 
-	// B5 gate 驳回至分片目标 B4:SRn（分片焦点编码经 store→engine 透传）。
+	// B5 gate rejects to the shard target B4:SRn (the shard-focus encoding passes through store→engine).
 	var focusSR int64
 	for _, sr := range srs {
-		focusSR = sr.ID // 取任一分片做焦点
+		focusSR = sr.ID // pick any shard as the focus
 		break
 	}
 	if err := e.RejectGate(run.ID, "B5", "驳回重审", "B4:SR"+strconv.FormatInt(focusSR, 10), "架构师", 1); err != nil {
@@ -525,8 +525,8 @@ func TestGateFlowFreezesShards(t *testing.T) {
 	if err := e.Resume(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	// 回跳后 B4 重跑（只重生焦点分片 → 该分片 v2，另一分片保持 v1）并再次
-	// 挂起 B4 gate；确认后 B5 重跑，再次挂起 B5 gate。
+	// After the jump-back, B4 re-runs (regenerating only the focused shard → that shard v2, the other stays v1) and
+	// suspends at the B4 gate again; after confirmation B5 re-runs and suspends at the B5 gate again.
 	if node, _ := st.GetNode(run.ID, "B4"); node.Status != "waiting_gate" {
 		t.Fatalf("回跳后应先挂起 B4 gate: %+v", node)
 	}

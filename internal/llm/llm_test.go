@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// TestWithTools 验证 function calling 循环：首轮模型请求工具，次轮拿到结果后给出最终回答。
+// TestWithTools verifies the function-calling loop: in the first round the model requests a tool; in the second round it gives the final answer after receiving the result.
 func TestWithTools(t *testing.T) {
 	var gotTools []toolSpec
 	var toolResult string
@@ -37,7 +37,7 @@ func TestWithTools(t *testing.T) {
 			})
 			return
 		}
-		// 第二轮：应带 assistant(tool_calls) + tool 消息
+		// round 2: must carry assistant(tool_calls) + tool messages
 		if len(req.Messages) != 4 || req.Messages[3].Role != "tool" || req.Messages[3].ToolCallID != "call_1" {
 			t.Errorf("第二轮消息不对: %+v", req.Messages)
 		}
@@ -74,7 +74,7 @@ func TestWithTools(t *testing.T) {
 	}
 }
 
-// TestWithToolsNoCall 模型直接回答时不走工具循环。
+// TestWithToolsNoCall: no tool loop when the model answers directly.
 func TestWithToolsNoCall(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
@@ -89,7 +89,7 @@ func TestWithToolsNoCall(t *testing.T) {
 	}
 }
 
-// TestMaskOutbound 验证 llm.mask 脱敏规则在出站前生效。
+// TestMaskOutbound verifies the llm.mask scrubbing rules take effect before the request goes outbound.
 func TestMaskOutbound(t *testing.T) {
 	get := mapGetter(func(key string) string {
 		if key == "llm.mask" {

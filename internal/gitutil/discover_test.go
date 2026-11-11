@@ -1,6 +1,6 @@
-// discover_test.go：目录探查（扫描接入 P0）单元测试——子目录枚举、根目录
-// 仓库、空结果、空仓库（无提交）容忍、remote 无 origin 回退、路径展开与
-// URL/路径归一化。仓库 fixture 用 go-git 纯内存 API 构造，不依赖 git 二进制。
+// discover_test.go: unit tests for directory discovery (scan ingestion P0) — subdirectory enumeration, root-level
+// repos, empty results, empty-repo (no commits) tolerance, remote-without-origin fallback, path expansion, and
+// URL/path normalization. Repo fixtures are built with go-git's pure in-memory API, no git binary dependency.
 package gitutil
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
-// initRepo 在 dir 内 git init；withCommit 时写一个提交；remote 非空时建 origin。
+// initRepo git-inits inside dir; writes one commit when withCommit; creates origin when remote is non-empty.
 func initRepo(t *testing.T, dir string, withCommit bool, remote string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -51,11 +51,11 @@ func initRepo(t *testing.T, dir string, withCommit bool, remote string) {
 func TestDiscoverSubRepos(t *testing.T) {
 	root := t.TempDir()
 	initRepo(t, filepath.Join(root, "alpha"), true, "https://github.com/acme/alpha")
-	initRepo(t, filepath.Join(root, "gamma"), false, "") // 空仓库：无提交无 remote
-	if err := os.MkdirAll(filepath.Join(root, "plain"), 0o755); err != nil { // 非 git 目录
+	initRepo(t, filepath.Join(root, "gamma"), false, "") // empty repo: no commits, no remote
+	if err := os.MkdirAll(filepath.Join(root, "plain"), 0o755); err != nil { // non-git directory
 		t.Fatal(err)
 	}
-	initRepo(t, filepath.Join(root, ".hidden"), true, "") // 隐藏目录：跳过
+	initRepo(t, filepath.Join(root, ".hidden"), true, "") // hidden directory: skipped
 
 	got, err := DiscoverRepos(root, 1)
 	if err != nil {
@@ -201,7 +201,7 @@ func TestDiscoverMarkers(t *testing.T) {
 }
 
 func TestDiscoverMarkerRoot(t *testing.T) {
-	// 根目录仅有构建标志（无 .git）也应整体识别
+	// a root directory with only build markers (no .git) should also be recognized wholesale
 	root := t.TempDir()
 	touch(t, filepath.Join(root, "pom.xml"))
 	got, err := DiscoverRepos(root, 1)
@@ -230,7 +230,7 @@ func TestDiscoverStackPriority(t *testing.T) {
 func TestDiscoverRecursive(t *testing.T) {
 	root := t.TempDir()
 	deep := filepath.Join(root, "x", "y")
-	initRepo(t, deep, true, "") // 二级深度
+	initRepo(t, deep, true, "") // second-level depth
 	got, err := DiscoverRepos(root, 1)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("depth=1 不应发现二级仓库: %+v %v", got, err)
@@ -242,7 +242,7 @@ func TestDiscoverRecursive(t *testing.T) {
 }
 
 func TestDiscoverNoDescendIntoProject(t *testing.T) {
-	// git 仓库内部的 monorepo 包（内层 go.mod）不重复登记
+	// a monorepo package inside a git repo (inner go.mod) is not registered twice
 	root := t.TempDir()
 	repo := filepath.Join(root, "mono")
 	initRepo(t, repo, true, "")
@@ -255,7 +255,7 @@ func TestDiscoverNoDescendIntoProject(t *testing.T) {
 }
 
 func TestDiscoverSkipsVendored(t *testing.T) {
-	// node_modules 内的 package.json 不是项目
+	// a package.json inside node_modules is not a project
 	root := t.TempDir()
 	pkg := filepath.Join(root, "app")
 	if err := os.MkdirAll(filepath.Join(pkg, "node_modules", "lib"), 0o755); err != nil {
@@ -269,14 +269,14 @@ func TestDiscoverSkipsVendored(t *testing.T) {
 	}
 }
 
-// TestProjectIdentityCoexistence 钉死「同一目录 = 同一 repo」不变量：.git 与
-// 多个构建标志共存时只产生一条记录，stack 取优先级首个命中，且递归模式下
-// 项目内部（无论 .git 还是标志识别）的嵌套标志不产生第二行。
+// TestProjectIdentityCoexistence pins the "one directory = one repo" invariant: when .git coexists
+// with multiple build markers only one record is produced, stack takes the first hit by priority, and in recursive mode
+// nested markers inside a project (whether identified via .git or markers) produce no second row.
 func TestProjectIdentityCoexistence(t *testing.T) {
 	root := t.TempDir()
 	a := filepath.Join(root, "fullstack") // .git + go.mod + package.json + build.gradle
-	b := filepath.Join(root, "jvm")       // pom.xml + build.gradle.kts（无 .git）
-	c := filepath.Join(root, "nest")      // go.mod 标志项目，内层 sub/package.json
+	b := filepath.Join(root, "jvm")       // pom.xml + build.gradle.kts (no .git)
+	c := filepath.Join(root, "nest")      // go.mod marker project, inner sub/package.json
 	for _, d := range []string{a, b, c, filepath.Join(c, "sub")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -330,8 +330,8 @@ func TestProjectIdentityCoexistence(t *testing.T) {
 	}
 }
 
-// TestStackPriorityMatrix 标志优先级两两组合抽查（全序：uv > go.mod > pom.xml
-// > build.gradle(.kts) > package.json）。
+// TestStackPriorityMatrix spot-checks pairwise combinations of marker priority (total order: uv > go.mod > pom.xml
+// > build.gradle(.kts) > package.json).
 func TestStackPriorityMatrix(t *testing.T) {
 	root := t.TempDir()
 	cases := []struct{ dir string; files []string; want string }{
