@@ -1,5 +1,5 @@
-// discover.go 目录探查（扫描接入 P0/P1）：给定一个本地目录，识别目录自身或
-// 子目录中的项目目录（.git 或构建标志文件），供预览勾选后批量注册。只读不落库。
+// discover.go: directory probing (scan onboarding P0/P1): given a local directory, identify project directories
+// among itself or its children (.git or build-marker files) for preview-and-select batch registration. Read-only, nothing persisted.
 package gitutil
 
 import (
@@ -11,24 +11,24 @@ import (
 	git "github.com/go-git/go-git/v5"
 )
 
-// DiscoveredRepo 是探查结果中的单个项目目录（目录名 + git/技术栈元数据）。
+// DiscoveredRepo is one project directory in the probe result (directory name + git/stack metadata).
 type DiscoveredRepo struct {
-	Name       string `json:"name"`        // 目录名（预填代码库名）
-	Path       string `json:"path"`        // 绝对路径
-	RemoteURL  string `json:"remote_url"`  // origin URL；空 = 纯本地库
-	Branch     string `json:"branch"`      // 当前检出分支（空仓库/非 git 为空）
-	Head       string `json:"head"`        // HEAD hash（空仓库/非 git 为空）
-	LastCommit string `json:"last_commit"` // 最近提交时间 RFC3339（可空）
-	IsRoot     bool   `json:"is_root"`     // true = 给定目录本身是项目目录
-	Stack      string `json:"stack"`       // 技术栈标签（Go/Node/Gradle/Maven/uv；可空）
-	HasGit     bool   `json:"has_git"`     // false = 仅凭构建标志识别（非 git 仓库）
+	Name       string `json:"name"`        // directory name (prefills the repo name)
+	Path       string `json:"path"`        // absolute path
+	RemoteURL  string `json:"remote_url"`  // origin URL; empty = purely local repository
+	Branch     string `json:"branch"`      // currently checked-out branch (empty for an empty repo / non-git)
+	Head       string `json:"head"`        // HEAD hash (empty for an empty repo / non-git)
+	LastCommit string `json:"last_commit"` // last commit time RFC3339 (nullable)
+	IsRoot     bool   `json:"is_root"`     // true = the given directory itself is a project directory
+	Stack      string `json:"stack"`       // stack tag (Go/Node/Gradle/Maven/uv; nullable)
+	HasGit     bool   `json:"has_git"`     // false = identified by build markers only (not a git repository)
 }
 
-// MaxDiscover 单次探查上限，防误指超大目录（如 /）拖垮响应。
+// MaxDiscover caps one probe, so mistaking a huge directory (e.g. /) for a root cannot drag the response down.
 const MaxDiscover = 200
 
-// buildMarkers 构建标志文件 → 技术栈标签，按检测优先级排序（package.json
-// 在文档站/脚手架里到处都是，放最后）。非 git 目录凭这些也认定为独立项目。
+// buildMarkers: build-marker file -> stack tag, ordered by detection priority (package.json sits last —
+// it is everywhere in doc sites/scaffolds). Non-git directories count as independent projects by these markers alone.
 var buildMarkers = []struct{ File, Stack string }{
 	{"uv.lock", "uv"},
 	{"go.mod", "Go"},
@@ -38,13 +38,13 @@ var buildMarkers = []struct{ File, Stack string }{
 	{"package.json", "Node"},
 }
 
-// skipDescend 递归探查时不下钻的目录名（依赖/构建产物：规模爆炸且无项目意义）。
+// skipDescend: directory names not descended into during recursive probing (deps/build outputs: explosive in number and project-less).
 var skipDescend = map[string]bool{
 	"node_modules": true, "vendor": true, "venv": true, ".venv": true,
 	"dist": true, "target": true, "build": true, "out": true,
 }
 
-// detectStack 读目录一级文件名，返回命中的技术栈标签（无标志返回空）。
+// detectStack reads the first-level file names of a directory and returns the matched stack tag (empty when no marker).
 func detectStack(dir string) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -71,7 +71,7 @@ func isProjectDir(dir string) bool {
 	return hasDotGit(dir) || detectStack(dir) != ""
 }
 
-// ExpandPath 展开 ~ / ~/ 前缀并转绝对路径（路径以服务端视角为准）。
+// ExpandPath expands a ~ / ~/ prefix into an absolute path (paths are server-side).
 func ExpandPath(p string) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
@@ -87,10 +87,10 @@ func ExpandPath(p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-// DiscoverRepos 探查 root：root 本身是项目目录 → 仅返回它（IsRoot=true）；
-// 否则按 maxDepth 递归枚举子目录中的项目目录（1 = 只看一级子目录）。
-// 已识别为项目的目录不再下钻（monorepo 内层包不重复登记）；无权限/损坏的
-// 子树静默跳过。
+// DiscoverRepos probes root: if root itself is a project directory, return just it (IsRoot=true);
+// otherwise enumerate project directories among the children recursively up to maxDepth (1 = first-level children only).
+// Directories already identified as projects are not descended into (inner monorepo packages are not double-registered);
+// unreadable/corrupt subtrees are skipped silently.
 func DiscoverRepos(root string, maxDepth int) ([]DiscoveredRepo, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -111,7 +111,7 @@ func DiscoverRepos(root string, maxDepth int) ([]DiscoveredRepo, error) {
 	walk = func(dir string, depth int) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return // 子目录不可读：静默跳过（root 已在入口校验）
+			return // unreadable child: skip silently (root was validated at the entry)
 		}
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || skipDescend[e.Name()] {
@@ -122,7 +122,7 @@ func DiscoverRepos(root string, maxDepth int) ([]DiscoveredRepo, error) {
 				if item, err := inspectRepo(sub, false); err == nil {
 					out = append(out, item)
 				}
-				continue // 项目目录不再下钻
+				continue // project directory: do not descend further
 			}
 			if depth < maxDepth {
 				walk(sub, depth+1)
@@ -136,13 +136,13 @@ func DiscoverRepos(root string, maxDepth int) ([]DiscoveredRepo, error) {
 	return out, nil
 }
 
-// inspectRepo 读单个项目目录的元数据：git 部分（remote/HEAD/最近提交）在
-// 非 git 目录上整体跳过、字段留空；技术栈标签始终尝试。
+// inspectRepo reads one project directory's metadata: the git part (remote/HEAD/last commit) is skipped
+// wholesale on non-git directories with fields left empty; the stack tag is always attempted.
 func inspectRepo(path string, isRoot bool) (DiscoveredRepo, error) {
 	item := DiscoveredRepo{Name: filepath.Base(path), Path: path, IsRoot: isRoot, Stack: detectStack(path)}
 	repo, err := git.PlainOpen(path)
 	if err != nil {
-		return item, nil // 非 git 项目目录（仅构建标志）
+		return item, nil // non-git project directory (build markers only)
 	}
 	item.HasGit = true
 	firstURL := ""
@@ -174,14 +174,14 @@ func inspectRepo(path string, isRoot bool) (DiscoveredRepo, error) {
 	return item, nil
 }
 
-// NormalizeRemote 归一化远程 URL 用于去重（去尾 / 与 .git 后缀）。
+// NormalizeRemote normalizes a remote URL for dedup (strips trailing / and the .git suffix).
 func NormalizeRemote(u string) string {
 	u = strings.TrimSpace(u)
 	u = strings.TrimSuffix(u, "/")
 	return strings.TrimSuffix(u, ".git")
 }
 
-// NormalizeLocalPath 归一化本地路径（绝对化 + 尽力解析 symlink），用于去重。
+// NormalizeLocalPath normalizes a local path (absolutized + best-effort symlink resolution) for dedup.
 func NormalizeLocalPath(p string) string {
 	p = strings.TrimSpace(p)
 	abs, err := filepath.Abs(p)

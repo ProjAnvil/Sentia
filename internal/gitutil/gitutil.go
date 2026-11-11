@@ -1,4 +1,4 @@
-// Package gitutil 提供纯 Go 的 git 操作：克隆、HEAD 检测、commit diff 摘要。
+// Package gitutil provides pure-Go git operations: clone, HEAD detection, commit diff summaries.
 package gitutil
 
 import (
@@ -14,13 +14,13 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
 
-// IsRemoteURL 判断是否为远程 git 地址。
+// IsRemoteURL reports whether the address is a remote git URL.
 func IsRemoteURL(url string) bool {
 	return strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") ||
 		strings.HasPrefix(url, "git@") || strings.HasPrefix(url, "ssh://") || strings.HasSuffix(url, ".git")
 }
 
-// CloneOrPull 克隆远程仓库到本地路径（已存在则拉取最新）。
+// CloneOrPull clones a remote repository to a local path (pulls latest when it already exists).
 func CloneOrPull(path, url, token string) error {
 	if _, err := os.Stat(path); err == nil {
 		repo, err := git.PlainOpen(path)
@@ -49,7 +49,7 @@ func CloneOrPull(path, url, token string) error {
 	return err
 }
 
-// HeadHash 返回当前 HEAD commit hash。
+// HeadHash returns the current HEAD commit hash.
 func HeadHash(path string) (string, error) {
 	repo, err := git.PlainOpen(path)
 	if err != nil {
@@ -62,14 +62,14 @@ func HeadHash(path string) (string, error) {
 	return head.Hash().String(), nil
 }
 
-// FileSummary 是单个文件的变化统计。
+// FileSummary is the change stat of a single file.
 type FileSummary struct {
 	Path    string `json:"path"`
 	Add     int    `json:"add"`
 	Del     int    `json:"del"`
 }
 
-// DiffCommits 计算两个 commit 之间的文件级 diff 摘要（+/- 行数）。
+// DiffCommits computes the file-level diff summary between two commits (+/- lines).
 func DiffCommits(path, fromHash, toHash string) ([]FileSummary, error) {
 	repo, err := git.PlainOpen(path)
 	if err != nil {
@@ -124,7 +124,7 @@ func DiffCommits(path, fromHash, toHash string) ([]FileSummary, error) {
 	return out, nil
 }
 
-// LastCommitDiff 返回 HEAD 相对其父提交的 diff 摘要（无父提交则与空树比较）。
+// LastCommitDiff returns the diff summary of HEAD versus its parent (compared against the empty tree when parentless).
 func LastCommitDiff(path string) (head string, files []FileSummary, err error) {
 	repo, err := git.PlainOpen(path)
 	if err != nil {
@@ -189,7 +189,7 @@ func LastCommitDiff(path string) (head string, files []FileSummary, err error) {
 	return head, files, nil
 }
 
-// IgnorePatterns 返回仓库 .gitignore 排除模式（供文件索引导入）。
+// IgnorePatterns returns the repository's .gitignore exclusion patterns (for file-index import).
 func IgnorePatterns(path string) []gitignore.Pattern {
 	repo, err := git.PlainOpen(path)
 	if err != nil {

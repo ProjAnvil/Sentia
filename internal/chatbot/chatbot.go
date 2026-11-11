@@ -1,6 +1,6 @@
-// Package chatbot 实现 D 层全员 RAG 助手。
-// 流程：intent → 检索（RBAC 过滤）→ 组定制 system prompt → 预算裁剪 → 流式作答 + 引用。
-// 降级（D6）：LLM 不可用时返回检索片段列表；intent 走规则。
+// Package chatbot implements the layer-D RAG assistant for everyone.
+// Flow: intent -> retrieval (RBAC-filtered) -> group-tailored system prompt -> budget trimming -> streaming answer + citations.
+// Degradation (D6): without an LLM it returns the retrieved chunk list; intent uses rules.
 package chatbot
 
 import (
@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	ContextBudgetChars  = 6000 // 拼 prompt 总字符预算（Porto _trim_to_budget 范式）
-	CompactionThreshold = 20   // 会话消息数超阈值触发 compaction（D5）
+	ContextBudgetChars  = 6000 // total character budget for prompt assembly (Porto _trim_to_budget pattern)
+	CompactionThreshold = 20   // message count threshold that triggers compaction (D5)
 	RetrievalTopK       = 6
 )
 
@@ -29,16 +29,16 @@ type Bot struct {
 
 func New(st *store.Store, p llm.Provider, g *graph.Graph) *Bot { return &Bot{St: st, LLM: p, G: g} }
 
-// Answer 是一次问答的非流式结果（LLM 不可用时的降级路径也走这里）。
+// Answer is the non-streaming result of one Q&A (the degraded no-LLM path lands here too).
 type Answer struct {
 	Text      string              `json:"text"`
 	Citations []model.Citation    `json:"citations"`
-	Impacts   []graph.ImpactItem  `json:"impacts"` // 影响面（图遍历，G1）
-	Degraded  bool                `json:"degraded"` // true = 返回检索片段列表
+	Impacts   []graph.ImpactItem  `json:"impacts"` // impact surface (graph traversal, G1)
+	Degraded  bool                `json:"degraded"` // true = a retrieved chunk list is returned
 	Intent    string              `json:"intent"`
 }
 
-// GroupPrompts 按组定制回答视角（D2 双层定制之一：system prompt 角色定义）。
+// GroupPrompts tailors the answering persona per group (D2 two-layer tailoring, part 1: system-prompt role definition).
 var GroupPrompts = map[string]string{
 	"产品": "你是研发平台的问答助手。用户来自产品组。回答侧重需求覆盖、验收标准、feature 进度。",
 	"开发": "你是研发平台的问答助手。用户来自开发组。回答侧重 spec、接口定义、DB schema、DDL diff、影响面。",
@@ -47,7 +47,7 @@ var GroupPrompts = map[string]string{
 	"architect": "你是研发平台的问答助手。用户来自架构组。回答侧重跨服务影响、依赖关系、技术债、变更串联审计。",
 }
 
-// GroupBoostTypes 按组检索侧重加权（D2 双层定制之二）。
+// GroupBoostTypes: per-group retrieval emphasis boosts (D2 two-layer tailoring, part 2).
 var GroupBoostTypes = map[string][]string{
 	"产品": {"feature", "requirement", "acceptance"},
 	"开发": {"spec", "api", "redis_key", "kb"},
@@ -63,13 +63,13 @@ func groupPrompt(group string) string {
 	return "你是研发平台的问答助手。回答基于平台内物料，附引用来源。"
 }
 
-// Intent 判断：规则（D6）。LLM 可用时也只用它做质量放大，规则兜底保证可用。
+// Intent detection: rules (D6). Even with an LLM available it only amplifies quality; the rules guarantee availability.
 func (b *Bot) intent(q string) string {
 	rules := []struct {
 		name string
 		kws  []string
 	}{
-		{"impact_lookup", []string{"影响", "关联", "依赖", "改了", "改动", "涉及"}}, // 最优先：含"接口"的影响问句
+		{"impact_lookup", []string{"影响", "关联", "依赖", "改了", "改动", "涉及"}}, // top priority: impact questions mentioning the API keyword
 		{"feature_progress", []string{"进展", "进度", "状态", "做到", "什么程度"}},
 		{"api_lookup", []string{"接口", "api", "API", "调用"}},
 		{"schema_lookup", []string{"表", "schema", "数据库", "字段", "ddl"}},
@@ -87,12 +87,12 @@ func (b *Bot) intent(q string) string {
 	return "general"
 }
 
-// impactOf 对首个引用做图遍历（影响面问题）。
+// impactOf runs a graph traversal on the first citation (impact-surface questions).
 func (b *Bot) impactOf(citations []model.Citation, intent string) []graph.ImpactItem {
 	if intent != "impact_lookup" || b.G == nil || len(citations) == 0 {
 		return nil
 	}
-	// 只对有图节点的物料类型做遍历。
+	// Traverse only material types that have graph nodes.
 	switch citations[0].EntityType {
 	case "api", "repo", "feature", "redis_key", "database":
 	default:
@@ -111,14 +111,14 @@ func (b *Bot) prepare(u *model.User, question string, sessionID int64) ([]model.
 		return nil, nil, err
 	}
 	if u.ActiveGroup != "" && contains(groups, u.ActiveGroup) {
-		// 激活组排前（组加权由其物料类型得分提升体现，见 GroupBoostTypes）。
+		// active group first (group emphasis shows up as a score lift of its material types, see GroupBoostTypes).
 		groups = append([]string{u.ActiveGroup}, groups...)
 	}
 	chunks, err := b.St.Search(question, groups, GroupBoostTypes[u.ActiveGroup], RetrievalTopK)
 	if err != nil {
 		return nil, nil, err
 	}
-	// D5 记忆层：会话内向量检索，相关历史进上下文。
+	// D5 memory layer: in-session vector retrieval; relevant history enters the context.
 	if sessionID > 0 {
 		if history, err := b.St.SearchInSession(sessionID, question, 3); err == nil && len(history) > 0 {
 			for _, h := range history {
@@ -138,7 +138,7 @@ func degradedFragmentAnswer(citations []model.Citation, intent, prefix string) *
 	return &Answer{Text: sb.String(), Citations: citations, Degraded: true, Intent: intent}
 }
 
-// Ask 非流式问答。
+// Ask: non-streaming Q&A.
 func (b *Bot) Ask(ctx context.Context, u *model.User, sessionID int64, question string) (*Answer, error) {
 	citations, _, err := b.prepare(u, question, sessionID)
 	if err != nil {
@@ -156,7 +156,7 @@ func (b *Bot) Ask(ctx context.Context, u *model.User, sessionID int64, question 
 	system := groupPrompt(u.ActiveGroup)
 	memory, _ := b.memorySummary(sessionID)
 	contextBlock := b.buildContext(citations, memory)
-	// Porto 范式：agentic 作答走 WithTools，模型可主动检索物料/查影响面。
+	// Porto pattern: agentic answering goes through WithTools — the model can actively retrieve materials / query impact surfaces.
 	resp, err := b.LLM.WithTools(ctx, system,
 		fmt.Sprintf("会话摘要：%s\n\n相关物料：\n%s\n\n用户问题：%s\n\n要求：回答末尾用 [n] 标注引用编号。", memory, contextBlock, question),
 		b.agentTools(u))
@@ -171,8 +171,8 @@ func (b *Bot) Ask(ctx context.Context, u *model.User, sessionID int64, question 
 	return ans, nil
 }
 
-// StreamAsk 流式作答（SSE）。prep 阶段非流式，答案生成流式（PRD 第 5 节）。
-// onDelta 收到增量文本；降级时 onDelta 收到完整片段列表后返回。
+// StreamAsk: streaming answer (SSE). The prep stage is non-streaming; answer generation streams (PRD section 5).
+// onDelta receives incremental text; when degraded, onDelta receives the full chunk list and then returns.
 func (b *Bot) StreamAsk(ctx context.Context, u *model.User, sessionID int64, question string,
 	onDelta func(string) error) (*Answer, error) {
 	citations, _, err := b.prepare(u, question, sessionID)
@@ -214,9 +214,9 @@ func (b *Bot) StreamAsk(ctx context.Context, u *model.User, sessionID int64, que
 	return ans, nil
 }
 
-// agentTools 注册 chatbot 可触发的平台工具（with_tools 接入点）。
-// material_lookup 补检索（初始检索未覆盖时模型可再查），
-// impact_analysis 查图谱影响面（G1）。
+// agentTools registers the platform tools the chatbot can invoke (the with_tools integration point).
+// material_lookup for supplementary retrieval (the model can query again when initial retrieval missed),
+// impact_analysis queries the graph impact surface (G1).
 func (b *Bot) agentTools(u *model.User) []llm.Tool {
 	groups, _ := b.St.GroupsOf(u.ID)
 	jsonSchema := func(props map[string]any, required []string) map[string]any {
@@ -285,14 +285,14 @@ func (b *Bot) agentTools(u *model.User) []llm.Tool {
 	}
 }
 
-// buildContext 拼物料上下文并按总预算截断（从检索片段侧截断）。
+// buildContext assembles the material context and trims to the total budget (trimmed from the retrieved-chunk side).
 func (b *Bot) buildContext(citations []model.Citation, memory string) string {
 	budget := ContextBudgetChars - len(memory)
 	if budget < 1000 {
 		budget = 1000
 	}
 	var sb strings.Builder
-	// 片段正文从 store.SearchChunk 带不回来，这里用引用摘录重建。
+	// chunk bodies do not come back from store.SearchChunk; rebuild from citation excerpts here.
 	for i, c := range citations {
 		entry := fmt.Sprintf("[%d] %s（%s#%d）\n%s\n\n", i+1, c.Title, c.EntityType, c.EntityID, c.Excerpt)
 		if sb.Len()+len(entry) > budget {
@@ -304,7 +304,7 @@ func (b *Bot) buildContext(citations []model.Citation, memory string) string {
 	return sb.String()
 }
 
-// ---------- 会话记忆（D5）：消息原文 + 摘要缓存，last_message_id 复用 ----------
+// ---------- Conversation memory (D5): raw messages + summary cache, last_message_id reuse ----------
 
 func (b *Bot) NewSession(userID int64, title string) (int64, error) {
 	sess := model.ChatSession{UserID: userID, Title: title, CreatedAt: store.Now()}
@@ -319,7 +319,7 @@ func (b *Bot) appendMessage(sessionID int64, role, content string) error {
 	if err := b.St.DB().Create(&msg).Error; err != nil {
 		return err
 	}
-	b.St.IndexChatMessage(msg.ID, role+": "+content) // D5：消息向量层
+	b.St.IndexChatMessage(msg.ID, role+": "+content) // D5: the message vector layer
 	if err := b.St.DB().Model(&model.ChatSession{}).Where("id = ?", sessionID).
 		Update("last_message_id", msg.ID).Error; err != nil {
 		return err
@@ -327,7 +327,7 @@ func (b *Bot) appendMessage(sessionID int64, role, content string) error {
 	return b.maybeCompact(context.Background(), sessionID)
 }
 
-// memorySummary 取会话摘要；缓存键 last_message_id，同一历史不重复调 LLM（D5）。
+// memorySummary fetches the session summary; the cache key is last_message_id, so the same history never re-calls the LLM (D5).
 func (b *Bot) memorySummary(sessionID int64) (string, error) {
 	var sess model.ChatSession
 	if err := b.St.DB().Select("summary, last_message_id").First(&sess, sessionID).Error; err != nil {
@@ -336,7 +336,7 @@ func (b *Bot) memorySummary(sessionID int64) (string, error) {
 	return sess.Summary, nil
 }
 
-// maybeCompact 超阈值 compaction：旧消息压成摘要参与后续作答。
+// maybeCompact: over-threshold compaction — older messages are compressed into a summary for later answers.
 func (b *Bot) maybeCompact(ctx context.Context, sessionID int64) error {
 	var count int64
 	if err := b.St.DB().Model(&model.ChatMessage{}).Where("session_id = ?", sessionID).Count(&count).Error; err != nil || count <= CompactionThreshold {
@@ -346,7 +346,7 @@ func (b *Bot) maybeCompact(ctx context.Context, sessionID int64) error {
 	if err := b.St.DB().Select("summary, last_message_id").First(&sess, sessionID).Error; err != nil {
 		return nil
 	}
-	// 只压缩上次 compaction 之后的消息（last_message_id 作为缓存键）。
+	// Compact only the messages after the last compaction (last_message_id as the cache key).
 	var messages []model.ChatMessage
 	if err := b.St.DB().Where("session_id = ? AND id > ?", sessionID, sess.LastMessageID-CompactionThreshold*2).
 		Order("id").Limit(CompactionThreshold).Find(&messages).Error; err != nil {
@@ -382,7 +382,7 @@ func (b *Bot) ListMessages(sessionID int64) ([]model.ChatMessage, error) {
 	return out, b.St.DB().Where("session_id = ?", sessionID).Order("id").Find(&out).Error
 }
 
-// ---------- 工具 ----------
+// ---------- Utilities ----------
 
 func toCitations(chunks []store.SearchChunk) []model.Citation {
 	out := []model.Citation{}

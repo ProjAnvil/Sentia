@@ -1,6 +1,6 @@
-// Package workflow 实现 PRD B 层：八步主流程 + 四道人工 gate。
-// 节点执行顺序：run → 节点完成 → 等 gate → 确认（推进 feature 状态机）→ 下一节点。
-// LLM 不可用时每步走规则降级（D6：模型是质量放大器，不是功能开关）。
+// Package workflow implements the PRD layer B: an eight-step main flow with four human gates.
+// Node execution order: run -> node completes -> wait at gate -> approval (advancing the feature state machine) -> next node.
+// When the LLM is unavailable, every step degrades to rules (D6: the model is a quality amplifier, not a feature switch).
 package workflow
 
 import (
@@ -23,7 +23,7 @@ import (
 type Engine struct {
 	St  *store.Store
 	LLM llm.Provider
-	// OnGateWait 节点进入 gate 等待时的通知回调（可选，由 server 注入 webhook/审计）。
+	// OnGateWait: notification callback when a node enters gate waiting (optional; the server injects webhook/audit).
 	OnGateWait func(featureID int64, nodeID, title string)
 }
 
@@ -31,26 +31,26 @@ func New(st *store.Store, p llm.Provider) *Engine {
 	return &Engine{St: st, LLM: p}
 }
 
-// Resume 从 run 当前位置继续执行，直到等待 gate 或全部完成。
-// 编排底座为 langgraphgo（LangGraph 的 Go 移植）：workflow 图即 LangGraph 图，
-// 节点状态以 workflow_nodes 表为准（幂等跳过已完成节点），gate 用 Interrupt 挂起等人。
+// Resume continues execution from the run's current position until a gate wait or full completion.
+// The orchestration substrate is langgraphgo (a Go port of LangGraph): the workflow graph is a LangGraph graph,
+// node state is owned by the workflow_nodes table (idempotent skip of completed nodes), gates suspend with Interrupt awaiting humans.
 func (e *Engine) Resume(ctx context.Context, runID int64) error {
-	// 分片驳回（规格 §9.4 c）：ResetRejectedToTarget 会清除驳回标记，先取出
-	// 带分片后缀的目标编码（如 B4:SR123），经 RunState 传给 B4——重跑只重生
-	// 被驳回的分片，其余分片版本不动。
+	// Shard rejection (spec §9.4 c): ResetRejectedToTarget clears the rejection marker, so first extract the
+	// target encoding with the shard suffix (e.g. B4:SR123) and pass it to B4 via RunState — the re-run regenerates
+	// only the rejected shard; other shards' versions stay untouched.
 	focusSR := int64(0)
 	if _, target, ok := e.St.PendingRejectTarget(runID); ok {
 		if node, sr := model.ParseRejectTarget(target); node == "B4" && sr > 0 {
 			focusSR = sr
 		}
 	}
-	// 驳回回跳：存在带目标步的 rejected 节点时，先把目标步范围重置为 pending。
+	// Rejection back-jump: when a rejected node with a target step exists, first reset the target-step range to pending.
 	if _, err := e.St.ResetRejectedToTarget(runID); err != nil {
 		return err
 	}
-	// B-12：主动暂停的 run 恢复时，把状态还原到暂停前的等效位置（当前节点
-	// 在 gate 等待 → waiting_gate，否则 running），再继续图执行——否则 run
-	// 停留在 paused，看板会误判仍在暂停。
+	// B-12: when an actively paused run resumes, restore the state to the equivalent pre-pause position (current node
+	// waiting at a gate -> waiting_gate, otherwise running) before continuing the graph — otherwise the run stays
+	// paused and the kanban misreads it as still paused.
 	if run, err := e.St.GetRun(runID); err == nil && run.Status == "paused" {
 		restore := "running"
 		if node, nerr := e.St.GetNode(runID, run.CurrentNode); nerr == nil && node.Status == "waiting_gate" {
@@ -61,8 +61,8 @@ func (e *Engine) Resume(ctx context.Context, runID int64) error {
 	return e.invoke(ctx, runID, focusSR)
 }
 
-// templateFor 取 kind 的执行模板（A6-4）：优先 run 创建时冻结的版本 pin
-//（回溯"当时用了哪个版本"；pin 已被删时回退当前默认），无 pin 走 DefaultTemplate。
+// templateFor returns the execution template of a kind (A6-4): prefer the version pin frozen at run creation
+// (traceable to "which version was in effect"; fall back to the current default if the pin was deleted); no pin goes to DefaultTemplate.
 func (e *Engine) templateFor(runID int64, kind string) (name, content string, version int, err error) {
 	if pin, ok := e.St.RunTemplatePins(runID)[kind]; ok {
 		if t, terr := e.St.TemplateByNameVersion(pin.Name, pin.Version); terr == nil {
@@ -72,8 +72,8 @@ func (e *Engine) templateFor(runID int64, kind string) (name, content string, ve
 	return e.St.DefaultTemplate(kind)
 }
 
-// invoke 构建 LangGraph 图并执行；节点进入 gate 等待时返回 nil（人工介入点）。
-// focusSR 是分片驳回透传的 B4 重跑焦点系统需求（0 = 全量重跑，规格 §9.4 c）。
+// invoke builds the LangGraph graph and executes; when a node enters a gate wait it returns nil (human intervention point).
+// focusSR is the B4 re-run focus system requirement passed through by shard rejection (0 = full re-run, spec §9.4 c).
 func (e *Engine) invoke(ctx context.Context, runID int64, focusSR int64) error {
 	run, err := e.St.GetRun(runID)
 	if err != nil {
@@ -88,27 +88,27 @@ func (e *Engine) invoke(ctx context.Context, runID int64, focusSR int64) error {
 	if err != nil {
 		var interrupt *lgraph.GraphInterrupt
 		if errors.As(err, &interrupt) {
-			return nil // 节点在 gate 处 Interrupt 挂起，等待人工决策
+			return nil // the node suspends via Interrupt at the gate, awaiting a human decision
 		}
 		return err
 	}
 	return nil
 }
 
-// RunState 是 LangGraph 图状态：run 上下文 + 驳回回跳路由。
+// RunState is the LangGraph graph state: run context + rejection back-jump routing.
 type RunState struct {
 	RunID     int64  `json:"run_id"`
 	FeatureID int64  `json:"feature_id"`
-	RouteTo   string `json:"route_to,omitempty"` // 驳回目标步（如 B6）
-	Halt      bool   `json:"halt,omitempty"`     // 驳回到头：终止流程
-	// B4FocusSR 分片驳回的 B4 重跑焦点（B4:SRn 编码的系统需求，规格 §9.4 c）；
-	// 0 = 无焦点（全量重跑 B4）。
+	RouteTo   string `json:"route_to,omitempty"` // rejection target step (e.g. B6)
+	Halt      bool   `json:"halt,omitempty"`     // rejected to the top: terminate the flow
+	// B4FocusSR: the B4 re-run focus of a shard rejection (the system requirement in the B4:SRn encoding, spec §9.4 c);
+	// 0 = no focus (full B4 re-run).
 	B4FocusSR int64 `json:"b4_focus_sr,omitempty"`
 }
 
-// buildGraph 构建 B1→gate→B2→…→B8→END 的 LangGraph 状态图。
-// 每道 gate 是 human-in-the-loop 挂起点（节点内 Interrupt），
-// 驳回带目标步时经条件边回跳（如 B7 驳回至 B6）。
+// buildGraph builds the LangGraph state graph B1->gate->B2->…->B8->END.
+// Every gate is a human-in-the-loop suspension point (Interrupt inside the node);
+// a rejection with a target step back-jumps via a conditional edge (e.g. B7 rejected to B6).
 func (e *Engine) buildGraph() *lgraph.StateGraph[RunState] {
 	g := lgraph.NewStateGraph[RunState]()
 	steps := []string{"B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"}
@@ -135,8 +135,8 @@ func (e *Engine) buildGraph() *lgraph.StateGraph[RunState] {
 	return g
 }
 
-// nodeFn 返回 LangGraph 节点函数：执行业务逻辑 → 落库快照 → 置 waiting_gate →
-// graph.Interrupt 挂起等待人工（human-in-the-loop）。已完成节点幂等跳过。
+// nodeFn returns a LangGraph node function: run business logic -> persist snapshot -> set waiting_gate ->
+// graph.Interrupt suspends awaiting a human (human-in-the-loop). Completed nodes are skipped idempotently.
 func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState, error) {
 	return func(ctx context.Context, state RunState) (RunState, error) {
 		runID := state.RunID
@@ -146,11 +146,11 @@ func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState
 		}
 		switch node.Status {
 		case "done":
-			return state, nil // 已完成：幂等跳过（驳回回跳时目标步已被重置为 pending，会重跑）
+			return state, nil // already done: idempotent skip (the target step of a back-jump was reset to pending and will re-run)
 		case "waiting_gate":
-			// 已产出快照，直接挂起等人工。
+			// snapshot already produced: suspend directly and wait for the human.
 		default:
-			// pending / running / failed / rejected：执行业务逻辑。
+			// pending / running / failed / rejected: run the business logic.
 			if _, err := e.St.SetNodeStatus(runID, nodeID, "running", "", ""); err != nil {
 				return state, err
 			}
@@ -158,7 +158,7 @@ func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState
 				return state, err
 			}
 			if err := e.execNode(ctx, nodeID, state.FeatureID, runID, node.InputJSON, state.B4FocusSR); err != nil {
-				// 节点失败：run 进入 paused，可重试（B1/B5 验收标准要求）。
+				// node failure: the run goes paused and can be retried (B1/B5 acceptance criteria).
 				_, _ = e.St.SetNodeStatus(runID, nodeID, "failed", "", err.Error())
 				_ = e.St.SetRunStatus(runID, "paused", nodeID)
 				return state, err
@@ -175,7 +175,7 @@ func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState
 				return state, err
 			}
 		}
-		// gate 挂起点：Interrupt 暂停图，人工经 DecideGate 落库决策后重入即继续。
+		// gate suspension point: Interrupt pauses the graph; after a human decision lands via DecideGate, re-entry continues.
 		if _, ierr := lgraph.Interrupt(ctx, map[string]any{
 			"node": nodeID, "title": node.Title, "gate_role": node.GateRole,
 		}); ierr != nil {
@@ -185,8 +185,8 @@ func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState
 	}
 }
 
-// execNode 执行单个节点的业务逻辑并把产出写入快照（节点定义见 model.WorkflowSteps）。
-// focusSR 仅 B4 消费（分片驳回的重跑焦点）。
+// execNode runs a single node's business logic and writes its output into the snapshot (node definitions in model.WorkflowSteps).
+// focusSR is consumed by B4 only (the re-run focus of a shard rejection).
 func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID int64, inputJSON string, focusSR int64) error {
 	var input map[string]any
 	_ = json.Unmarshal([]byte(inputJSON), &input)
@@ -220,7 +220,7 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 	return e.St.SetNodeInput(runID, nodeID, string(b))
 }
 
-// ConfirmGate 确认 gate：推进 feature 状态机，继续执行下一节点。
+// ConfirmGate approves a gate: advance the feature state machine and continue to the next node.
 func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, userName string, userID int64) error {
 	if err := e.St.DecideGate(runID, nodeID, true, comment, userName, userID, ""); err != nil {
 		return err
@@ -229,9 +229,9 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 	if err != nil {
 		return err
 	}
-	// B4 架构审核通过：逐分片冻结 spec 当前版本（PRD 验收「通过后 spec 冻结
-	// 版本」；规格 §9.4 b——分片时代冻结每个系统需求分片的最新版，legacy
-	// feature 退化为冻结唯一 NULL 组最新版，行为不变）。
+	// B4 architecture review passed: freeze the current spec version shard by shard (PRD acceptance "freeze the spec
+	// version after approval"; spec §9.4 b — in the shard era freeze every system-requirement shard's latest version; legacy
+	// features degrade to freezing the sole NULL group's latest version, behavior unchanged).
 	if nodeID == "B4" {
 		if err := e.St.FreezeAllSpecShards(run.FeatureID); err != nil {
 			return err
@@ -248,12 +248,12 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 	return e.Resume(ctx, runID)
 }
 
-// RejectGate 驳回 gate：填意见，可指定驳回目标步（空=重跑本节点）。
+// RejectGate rejects a gate: record the comment and optionally name the rejection target step (empty = re-run this node).
 func (e *Engine) RejectGate(runID int64, nodeID, comment, rejectTarget, userName string, userID int64) error {
 	return e.St.DecideGate(runID, nodeID, false, comment, userName, userID, rejectTarget)
 }
 
-// ---------- B1 解析 PRD：需求条目化 + 歧义标注 ----------
+// ---------- B1 Parse PRD: requirement itemization + ambiguity annotation ----------
 
 func (e *Engine) b1ParsePRD(ctx context.Context, featureID int64, input map[string]any) (map[string]any, error) {
 	prd := str(input["prd_text"])
@@ -318,7 +318,7 @@ func (e *Engine) llmParsePRD(ctx context.Context, prd string) ([]model.Requireme
 	return out.Items, nil
 }
 
-// ruleParsePRD 规则降级：按 markdown 标题与编号行拆条目；命中歧义词标注。
+// ruleParsePRD: rule fallback — split items by markdown headings and numbered lines; flag ambiguity keywords.
 func ruleParsePRD(prd string) []model.Requirement {
 	items := []model.Requirement{}
 	var cur *model.Requirement
@@ -372,7 +372,7 @@ func ambiguityOf(line string) string {
 	return strings.Join(marks, "; ")
 }
 
-// ---------- B2 挂靠微服务：候选推荐 ----------
+// ---------- B2 Attach microservices: candidate recommendation ----------
 
 func (e *Engine) b2RecommendRepos(ctx context.Context, featureID int64) (map[string]any, error) {
 	reqs, err := e.St.ListRequirements(featureID)
@@ -440,7 +440,7 @@ func (e *Engine) llmPickRepos(ctx context.Context, reqText string, repos []model
 	return out, nil
 }
 
-// rulePickRepos 规则降级：需求关键词与 repo 名称/描述的重合度评分。
+// rulePickRepos: rule fallback — score overlap of requirement keywords with repo names/descriptions.
 func rulePickRepos(text string, repos []model.Repo) []model.RequirementRepo {
 	kws := keywords(text)
 	type scored struct {
@@ -492,7 +492,7 @@ func keywords(text string) []string {
 	return out
 }
 
-// ---------- B3 探索：代码 + API + DB/缓存 + 环境 → 上下文报告 ----------
+// ---------- B3 Exploration: code + API + DB/cache + environment -> context report ----------
 
 func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any, error) {
 	repoIDs, err := e.St.FeatureRepoIDs(featureID)
@@ -516,7 +516,7 @@ func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any
 			}
 			sb.WriteString(fmt.Sprintf("- `%s` (%d bytes)\n", f.Path, f.Size))
 		}
-		// A3 数据面在 Knot：经 repo_groups 关联表按分组 ID 取该 repo 的接口（ADR 0003，改名不断链）。
+		// The A3 data plane lives in Knot: fetch this repo's APIs by group IDs via the repo_groups association table (ADR 0003; renames never break the link).
 		apis, _ := knotapi.ListAPIsByGroupIDs(e.St.DB(), e.St.ListRepoGroups(rid))
 		if len(apis) > 0 {
 			sb.WriteString("\n### 相关接口\n\n")
@@ -539,7 +539,7 @@ func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any
 			fmt.Fprintf(&sb, "- %s [%s] 快照 v%d\n", d.Name, d.DBType, d.LatestSnapshot)
 		}
 	}
-	// 优先取挂了本 feature 的 key；没有则退化为挂靠 repo 的 key。
+	// Prefer keys attached to this feature; otherwise fall back to keys of the attached repos.
 	keys, _ := e.St.ListRedisKeysByFeature(featureID)
 	if len(keys) == 0 {
 		keys, _ = e.St.ListRedisKeysByRepos(repoIDs)
@@ -567,15 +567,15 @@ func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any
 	return map[string]any{"report_chars": len(report)}, nil
 }
 
-// ---------- B4 生成 spec（SDD：User Stories + FR 编号 + SC，对齐 Spec Kit spec-template） ----------
+// ---------- B4 Generate spec (SDD: User Stories + FR numbering + SC, aligned with Spec Kit spec-template) ----------
 
-// b4Spec 生成 spec（物料关联规格 §9.4 c/d）：feature 有系统需求 → 按系统需求
-// 逐分片生成（每分片一份 spec 文档，version 分片内递增）；focusSR>0 时只重生
-// 该分片（B4:SRn 驳回指定分片重跑，其余分片版本不动）。feature 无系统需求时
-// 先触发默认拆分（惰性迁移 §9.4 h，幂等复用 GenerateDefaultSystemRequirements；
-// 已过 B8 的 feature 永不迁移），拆分后仍无系统需求（空挂靠，§9.8）回退
-// legacy feature 级全量文档路径（行为与分片前一致）。B4 gate 保持 feature 级
-// 一次审（架构角色审全部分片）。
+// b4Spec generates specs (material-linkage spec §9.4 c/d): feature has system requirements -> generate shard by
+// shard (one spec document per shard, version incrementing within the shard); focusSR>0 regenerates only that
+// shard (B4:SRn rejection re-runs the named shard; other shards' versions untouched). A feature without system
+// requirements first triggers the default split (lazy migration §9.4 h, idempotent reuse of
+// GenerateDefaultSystemRequirements; features past B8 never migrate); if still no system requirements after the
+// split (empty attachment, §9.8), fall back to the legacy feature-level full-document path (pre-shard behavior).
+// The B4 gate stays a single feature-level review (the architecture role reviews all shards).
 func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
@@ -596,7 +596,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 	}
 	tplName, tplContent, tplVer, _ := e.templateFor(runID, "spec")
 
-	// 分片路径：每条系统需求一个 spec 文档。
+	// shard path: one spec document per system requirement.
 	if len(srs) > 0 {
 		targets := srs
 		if focusSR > 0 {
@@ -628,12 +628,12 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 				"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "spec_version": ver,
 			})
 		}
-		// 分片清单即 B4 节点产出快照（规格 §9.4 d）。
+		// the shard list is the B4 node's output snapshot (spec §9.4 d).
 		return map[string]any{"sharded": true, "specs": shards,
 			"template": tplName, "template_version": tplVer}, nil
 	}
 
-	// legacy 路径：feature 级全量文档（system_requirement_id=NULL，存量只读）。
+	// legacy path: feature-level full document (system_requirement_id=NULL, existing rows read-only).
 	spec := e.renderSpec(ctx, feat.Title, truncate(feat.Description, 200), nil, reqs, report, tplContent)
 	ver, err := e.St.SaveSpec(featureID, 0, spec, false)
 	if err != nil {
@@ -646,10 +646,10 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 		"template": tplName, "template_version": tplVer}, nil
 }
 
-// lazySplitSystemRequirements 惰性迁移（规格 §9.4 h）：feature 首次进入分片
-// 时代的 B4 且尚无系统需求时，触发默认拆分（幂等复用 P0 的
-// GenerateDefaultSystemRequirements）。已过 B8（released/archived）的 feature
-// 永不迁移——历史只读；拆分失败（如空挂靠）也返回空，调用方回退 legacy 路径。
+// lazySplitSystemRequirements: lazy migration (spec §9.4 h) — when a feature first enters the shard-era B4 with
+// no system requirements yet, trigger the default split (idempotent reuse of the P0
+// GenerateDefaultSystemRequirements). Features past B8 (released/archived) never migrate —
+// history is read-only; a failed split (e.g. empty attachment) also returns empty, and the caller falls back to the legacy path.
 func (e *Engine) lazySplitSystemRequirements(feat *model.Feature) []model.SystemRequirement {
 	if feat.State == "released" || feat.State == "archived" {
 		return nil
@@ -661,10 +661,10 @@ func (e *Engine) lazySplitSystemRequirements(feat *model.Feature) []model.System
 	return srs
 }
 
-// renderSpec 渲染一份 spec 文档（分片与 legacy 共用）：模板变量由需求单元集合
-//（分片=单条系统需求，legacy=全量条目）+ 探索报告构成，LLM 可用时走
-// polish + evaluator-optimizer 循环（PRD：只用于 B4 spec 生成）。input 为
-// 该文档的需求输入摘要（分片=系统需求描述，legacy=feature 描述）。
+// renderSpec renders one spec document (shared by shard and legacy): template variables are built from the requirement-unit set
+// (shard = a single system requirement, legacy = all items) + the exploration report; with an LLM available it runs the
+// polish + evaluator-optimizer loop (PRD: used for B4 spec generation only). input is the requirement
+// input digest of this document (shard = system-requirement description, legacy = feature description).
 func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, extra map[string]string,
 	reqs []model.Requirement, report, tplContent string) string {
 	vars := map[string]string{
@@ -692,8 +692,8 @@ func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, ext
 			spec); err == nil && polished != "" {
 			spec = polished
 		}
-		// evaluator-optimizer 循环：生成 → 自评 → 按意见修订，最多 2 轮；
-		// 评审通过（PASS）或 LLM 不可用时退出。
+		// evaluator-optimizer loop: generate -> self-review -> revise per comments, at most 2 rounds;
+		// exits on review PASS or when the LLM is unavailable.
 		for i := 0; i < 2; i++ {
 			critique, err := e.LLM.Complete(ctx,
 				"你是严格的架构评审。检查 spec 的完整性、与需求条目的一致性、可执行性。只输出问题列表；没有问题输出 PASS。",
@@ -716,7 +716,7 @@ func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, ext
 	return spec
 }
 
-// buildUserStories：每条需求条目 → 一个独立可测的用户故事（P1..Pn）。
+// buildUserStories: every requirement item -> an independently testable user story (P1..Pn).
 func buildUserStories(reqs []model.Requirement) string {
 	if len(reqs) == 0 {
 		return "（B1 未产出需求条目，spec 待补）"
@@ -747,7 +747,7 @@ func whyPriority(i int, r model.Requirement) string {
 	return fmt.Sprintf("在 P%d 之上的增量价值，可独立开发、独立测试、独立演示", i)
 }
 
-// buildFRList：FR-001 编号 + MUST 句式（NEEDS CLARIFICATION 标注歧义）。
+// buildFRList: FR-001 numbering + MUST phrasing (NEEDS CLARIFICATION flags ambiguities).
 func buildFRList(reqs []model.Requirement) string {
 	var sb strings.Builder
 	for i, r := range reqs {
@@ -817,11 +817,11 @@ func firstLine(s, def string) string {
 	return def
 }
 
-// ---------- B5 生成 plan（SDD tasks-template：Phase 组织 + T 编号 + US 追溯） ----------
+// ---------- B5 Generate plan (SDD tasks-template: Phase organization + T numbering + US traceability) ----------
 
-// b5Plan 生成 plan（规格 §9.4 g）：feature 有系统需求 → 与 B4 对称分片（每分片
-// 一份 plan，引用该分片的最新 spec，version 分片内递增）；无系统需求回退
-// legacy feature 级单文档路径（行为不变）。
+// b5Plan generates plans (spec §9.4 g): feature has system requirements -> shard symmetrically with B4 (one plan
+// per shard referencing that shard's latest spec, version incrementing within the shard); without system requirements
+// fall back to the legacy feature-level single-document path (behavior unchanged).
 func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
@@ -835,7 +835,7 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 		reqByID[r.ID] = r
 	}
 
-	// 分片路径：每条系统需求一份 plan（对应分片 spec）。
+	// shard path: one plan per system requirement (matching the shard spec).
 	if len(srs) > 0 {
 		plans := make([]map[string]any, 0, len(srs))
 		for _, sr := range srs {
@@ -856,7 +856,7 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 			"template": tplName, "template_version": tplVer}, nil
 	}
 
-	// legacy 路径：feature 级单文档。
+	// legacy path: feature-level single document.
 	spec, specVer, _, _ := e.St.LatestSpec(featureID, 0)
 	repoIDs, _ := e.St.FeatureRepoIDs(featureID)
 	repos, _ := e.St.ListRepos(0)
@@ -879,11 +879,11 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 		"template_version":   tplVer}, nil
 }
 
-// renderPlan 渲染一份 plan 文档（分片与 legacy 共用）：Phase 1/2 共享基建 +
-// 按需求单元（分片=单条系统需求，legacy=全量条目）组织 Phase 3+ 任务。
+// renderPlan renders one plan document (shared by shard and legacy): Phase 1/2 shared infrastructure +
+// Phase 3+ tasks organized by requirement unit (shard = single system requirement, legacy = all items).
 func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle string,
 	reqs []model.Requirement, repoNames []string, spec string, specVer int, tplContent string) string {
-	// Phase 1/2：Setup + Foundational（共享基建）
+	// Phase 1/2: Setup + Foundational (shared infrastructure)
 	var tasks strings.Builder
 	tasks.WriteString("### Phase 1: Setup (Shared Infrastructure)\n\n")
 	tasks.WriteString("**Purpose**: 项目初始化与基本结构\n\n")
@@ -894,7 +894,7 @@ func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle s
 	fmt.Fprintf(&tasks, "- [ ] T003 契约先行：定义 %s 的接口契约与错误码\n", strings.Join(repoNames, " / "))
 	tasks.WriteString("- [ ] T004 [P] 配置日志、监控与降级开关\n")
 	tasks.WriteString("\n**Checkpoint**: 基建就绪，用户故事可并行开工\n\n")
-	// Phase 3+：按用户故事组织
+	// Phase 3+: organized by user story
 	tid := 5
 	for i, r := range reqs {
 		fmt.Fprintf(&tasks, "### Phase %d: User Story %d - %s (Priority: P%d) 🎯 %s\n\n", i+3, i+1, r.Title, i+1, map[bool]string{true: "MVP", false: ""}[i == 0])
@@ -906,7 +906,7 @@ func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle s
 		fmt.Fprintf(&tasks, "- [ ] T%03d [P] [US%d] 契约测试与用例联调（对齐 SC-%03d）\n\n", tid, i+1, i+1)
 		tid++
 	}
-	// 估点：按 T 编号
+	// estimation: by T number
 	var estimates strings.Builder
 	for t := 1; t < tid; t++ {
 		points := 1
@@ -948,12 +948,12 @@ func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle s
 	return plan
 }
 
-// ---------- B6 生成测试用例（入 A5） ----------
+// ---------- B6 Generate test cases (into A5) ----------
 
-// b6TestCases 生成测试用例（规格 §9.4 e）：feature 有系统需求 → 按系统需求
-// 分片出用例，TestCase 挂 system_requirement_id 且 RequirementID 双填溯源
-//（分片无条目对应时 RequirementID=0）；老 feature 无系统需求回退条目级
-// 路径（行为不变，SystemRequirementID=0）。
+// b6TestCases generates test cases (spec §9.4 e): feature has system requirements -> emit cases per system-
+// requirement shard; the TestCase carries system_requirement_id with RequirementID double-filled for tracing
+// (RequirementID=0 when the shard has no corresponding item); old features without system requirements fall back
+// to the item-level path (behavior unchanged, SystemRequirementID=0).
 func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	reqs, err := e.St.ListRequirements(featureID)
 	if err != nil {
@@ -961,7 +961,7 @@ func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[s
 	}
 	env := e.St.ProbeSummary()
 	created := []int64{}
-	// B6 规则降级时优先用 testcase 模板渲染（A6：模板接线，版本取 run pin）。
+	// For the B6 rule fallback, prefer rendering via the testcase template (A6: template wiring, version from the run pin).
 	tplName, testcaseTpl, tplVer, tplErr := e.templateFor(runID, "testcase")
 
 	persist := func(cases []model.TestCase) error {
@@ -1005,16 +1005,16 @@ func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[s
 		"template": tplName, "template_version": tplVer}, nil
 }
 
-// b6Kinds 规则降级用例三类型（Happy Path / Boundary / Error Path）。
+// b6Kinds: the three rule-fallback case types (Happy Path / Boundary / Error Path).
 var b6Kinds = []struct{ title, given, when, expected, priority string }{
 	{"Happy Path", "前置条件已满足，环境与依赖可用", "执行主流程的标准输入", "返回成功，数据落库正确", "P1"},
 	{"Boundary", "构造临界值输入（空/最大/最小/并发）", "触发边界条件", "系统行为符合边界预期，无异常", "P2"},
 	{"Error Path", "构造非法输入或依赖故障", "触发校验失败/依赖超时/DB 不可用", "返回明确错误码，不产生脏数据", "P2"},
 }
 
-// genCasesForSource 为一个需求单元（条目或系统需求分片）生成用例：LLM 优先，
-// 规则降级走 testcase 模板渲染；usID 为 User Story 序号；reqID/srID 为溯源
-// 双填（规格 §9.4 e：分片路径 reqID=溯源条目（0=无），legacy 路径只填 reqID）。
+// genCasesForSource generates cases for one requirement unit (item or system-requirement shard): LLM first,
+// rule fallback renders via the testcase template; usID is the User Story ordinal; reqID/srID are the double-filled
+// trace fields (spec §9.4 e: shard path reqID = source item (0 = none); legacy path fills reqID only).
 func (e *Engine) genCasesForSource(ctx context.Context, usID int, title, desc, env string,
 	reqID, srID int64, testcaseTpl string, tplErr error) []model.TestCase {
 	var cases []model.TestCase
@@ -1078,11 +1078,11 @@ func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]mo
 	return out.Cases, nil
 }
 
-// ---------- B7 验收：需求 × 用例覆盖矩阵 ----------
+// ---------- B7 Acceptance: requirement x case coverage matrix ----------
 
-// b7Acceptance 验收矩阵（规格 §9.4 f）：feature 有系统需求 → 聚合键改
-// bySysReq[SystemRequirementID]，矩阵一级行 = 系统需求（按 repo 分组），
-// 向上汇总 requirement 一级；无系统需求的老 feature 回退 byReq 兼容（行为不变）。
+// b7Acceptance: acceptance matrix (spec §9.4 f): feature has system requirements -> the aggregation key becomes
+// bySysReq[SystemRequirementID], the matrix's primary rows = system requirements (grouped by repo),
+// summarized up to the requirement level; old features without system requirements fall back to byReq (behavior unchanged).
 func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]any, error) {
 	reqs, err := e.St.ListRequirements(featureID)
 	if err != nil {
@@ -1095,7 +1095,7 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 	uncovered := 0
 	if len(srs) > 0 {
 		bySysReq := map[int64][]model.TestCase{}
-		legacyCases := []model.TestCase{} // 未挂分片的存量用例（条目级，迁移窗口残留）
+		legacyCases := []model.TestCase{} // legacy cases not attached to shards (item-level, migration-window residue)
 		for _, c := range cases {
 			if c.SystemRequirementID > 0 {
 				bySysReq[c.SystemRequirementID] = append(bySysReq[c.SystemRequirementID], c)
@@ -1104,7 +1104,7 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 			}
 		}
 		sb.WriteString("# 验收报告：系统需求 × 用例矩阵\n\n")
-		// 一级行 = 系统需求，按 repo 分组（规格 §9.8：分片报告按 repo 分组）
+		// primary rows = system requirements, grouped by repo (spec §9.8: shard reports are grouped by repo)
 		repoOrder := []string{}
 		byRepo := map[string][]model.SystemRequirement{}
 		for _, sr := range srs {
@@ -1134,7 +1134,7 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 				writeCaseLines(&sb, cs)
 			}
 		}
-		// 向上汇总 requirement 一级
+		// summarize up to the requirement level
 		sb.WriteString("## 需求条目汇总\n\n")
 		srsByReq := map[int64][]model.SystemRequirement{}
 		for _, sr := range srs {
@@ -1193,7 +1193,7 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 		"system_requirement_count": len(srs)}, nil
 }
 
-// writeCaseLines 输出一组用例的执行结果行（矩阵行体，两种聚合共用）。
+// writeCaseLines emits the execution-result lines of a case group (matrix body rows, shared by both aggregations).
 func writeCaseLines(sb *strings.Builder, cs []model.TestCase) {
 	for _, c := range cs {
 		res := c.Result
@@ -1205,7 +1205,7 @@ func writeCaseLines(sb *strings.Builder, cs []model.TestCase) {
 	sb.WriteString("\n")
 }
 
-// ---------- B8 发布单（入 A10） ----------
+// ---------- B8 Release record (into A10) ----------
 
 func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
@@ -1222,7 +1222,7 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 			fail++
 		}
 	}
-	// Changes 按需求条目 + FR/US 追溯（SDD release 结构）
+	// Changes follow requirement items + FR/US traceability (SDD release structure)
 	var changes strings.Builder
 	reqs, _ := e.St.ListRequirements(featureID)
 	for i, r := range reqs {
@@ -1271,11 +1271,11 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 		"template": tplName, "template_version": tplVer}, nil
 }
 
-// ---------- 工具 ----------
+// ---------- Utilities ----------
 
 var scenarioRe = regexp.MustCompile(`(?m)- \*\*(Given|When|Then)\*\*\s*(.+)$`)
 
-// extractScenario 从 testcase 模板渲染结果中提取 Given/When/Then 三要素。
+// extractScenario extracts the Given/When/Then triple from testcase-template output.
 func extractScenario(doc string) (pre, steps, exp string, ok bool) {
 	m := map[string]string{}
 	for _, mm := range scenarioRe.FindAllStringSubmatch(doc, -1) {

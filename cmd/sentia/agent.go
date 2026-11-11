@@ -1,7 +1,7 @@
-// agent.go 实现 sentia agent 子命令（SPEC-AE T10）：独立进程运行执行层
-// Runner，轮询认领 queued 流水线并驱动 dispatching→coding→testing→
-// reporting 全程。serve 进程不内嵌 runner——agent 与 Web 服务进程隔离，
-// 一方重启不影响另一方。
+// agent.go implements the sentia agent subcommand (SPEC-AE T10): runs the execution-layer
+// Runner as a standalone process, polling and claiming queued pipelines and driving
+// dispatching->coding->testing->reporting end to end. The serve process embeds no runner — the agent
+// and Web service processes are isolated, so restarting one never affects the other.
 package main
 
 import (
@@ -35,7 +35,7 @@ func agentCmd() {
 		log.Fatalf("非法 --interval %q: 必须为正时长", *interval)
 	}
 
-	// 装配顺序对照 serve()：MkdirAll → secrets → store.Open → SetVault → Seed。
+	// Wiring order mirrors serve(): MkdirAll -> secrets -> store.Open -> SetVault -> Seed.
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		log.Fatal(err)
 	}
@@ -53,10 +53,10 @@ func agentCmd() {
 		log.Fatal("种子数据失败: ", err)
 	}
 
-	// 执行器：注册读 store 设置的 claude 实例（设置页可配 agent.cli_path /
-	// agent.model / agent.max_budget_usd），FindExecutor 取回。可用性是运行期
-	// 状态：启动只打一行探测日志，不因 CLI 缺席退出——常驻模式下认领到的
-	// 流水线会走 T7 的不可用转 failed 路径，CLI 就位后无需重启即可恢复。
+	// Executor: register a claude instance reading store settings (agent.cli_path /
+	// agent.model / agent.max_budget_usd configurable in the settings page); FindExecutor retrieves
+	// it. Availability is a runtime state: startup logs one probe line and never exits on a missing
+	// CLI — in resident mode a claimed pipeline takes T7's unavailable->failed path, and recovery needs no restart once the CLI appears.
 	agent.RegisterExecutor(agent.NewClaudeExecutor(st.GetSetting))
 	ex, err := agent.FindExecutor("claude")
 	if err != nil {
@@ -84,8 +84,8 @@ func agentCmd() {
 		return
 	}
 
-	// SIGINT/SIGTERM 优雅退出：取消 ctx 后 Loop 在当前间隔点返回；在途
-	// 流水线按 T7 中断语义收尾（库内 paused/cancelled 不覆盖，其余落 failed）。
+	// SIGINT/SIGTERM graceful exit: cancel ctx and Loop returns at the current interval point; the
+	// in-flight pipeline finalizes per T7 interruption semantics (stored paused/cancelled not overwritten; the rest land failed).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Printf("sentia agent 启动（data=%s, interval=%s），Ctrl+C 退出", *dataDir, pollInterval)

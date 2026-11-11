@@ -1,5 +1,5 @@
-// Package ddl 实现数据库 schema 只读感知（A4）。
-// SQLite 读 sqlite_master；MySQL/PG 走 information_schema。探测全程只读。
+// Package ddl implements read-only database schema perception (A4).
+// SQLite reads sqlite_master; MySQL/PG go through information_schema. Probing is read-only throughout.
 package ddl
 
 import (
@@ -29,7 +29,7 @@ type Snapshot struct {
 	Tables []Table `json:"tables"`
 }
 
-// SnapshotDB 按类型对 DSN 做只读 introspection，产出快照 JSON。
+// SnapshotDB performs read-only introspection of the DSN by type, producing the snapshot JSON.
 func SnapshotDB(dbType, dsn string) (string, error) {
 	var snap Snapshot
 	var err error

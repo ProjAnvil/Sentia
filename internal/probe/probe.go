@@ -1,6 +1,6 @@
-// Package probe 实现机器环境感知（A11）。
-// 只读探测：uv、python3（含 conda/venv）、JAVA_HOME/JDK、agent CLI（claude/codex）。
-// 探测注册表可扩展：Register 追加新的探测项。
+// Package probe implements machine-environment perception (A11).
+// Read-only probing: uv, python3 (incl. conda/venv), JAVA_HOME/JDK, agent CLIs (claude/codex).
+// The probe registry is extensible: Register appends new probes.
 package probe
 
 import (
@@ -14,7 +14,7 @@ import (
 	"sentia/internal/model"
 )
 
-// Detector 探测一项环境物料。
+// Detector probes one environment material.
 type Detector func() []model.ProbeResult
 
 var registry = map[string]Detector{}
@@ -25,12 +25,12 @@ func init() {
 	Register("uv", detectUV)
 	Register("python3", detectPython)
 	Register("java", detectJava)
-	// A11 探测项扩展（SPEC-AE Phase 0）：agent 执行器依赖的 CLI 在位与版本。
+	// A11 probe extensions (SPEC-AE Phase 0): presence and version of the CLIs the agent executors depend on.
 	Register("claude", detectCLITool("claude"))
 	Register("codex", detectCLITool("codex"))
 }
 
-// RunAll 执行全部注册探测。disabled 中的名字被跳过。
+// RunAll runs all registered probes. Names in disabled are skipped.
 func RunAll(disabled []string) []model.ProbeResult {
 	skip := map[string]bool{}
 	for _, d := range disabled {
@@ -62,7 +62,7 @@ func run(cmd string, args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), err
 }
 
-// detectUV：uv 安装与 venv 目录。
+// detectUV: uv installation and venv directories.
 func detectUV() []model.ProbeResult {
 	out := []model.ProbeResult{}
 	p, err := exec.LookPath("uv")
@@ -71,7 +71,7 @@ func detectUV() []model.ProbeResult {
 	}
 	ver, _ := run(p, "--version")
 	detail := map[string]any{"venv_dirs": []string{}}
-	// 常见 venv 位置探测（只读目录检查）。
+	// common venv locations (read-only directory checks).
 	for _, dir := range []string{".venv", "venv", filepath.Join(os.Getenv("HOME"), ".venv")} {
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			detail["venv_dirs"] = append(detail["venv_dirs"].([]string), dir)
@@ -84,7 +84,7 @@ func detectUV() []model.ProbeResult {
 	return out
 }
 
-// detectPython：python3 解释器路径与版本（含 conda / venv）。
+// detectPython: python3 interpreter path and version (incl. conda / venv).
 func detectPython() []model.ProbeResult {
 	out := []model.ProbeResult{}
 	p, err := exec.LookPath("python3")
@@ -106,7 +106,7 @@ func detectPython() []model.ProbeResult {
 	return out
 }
 
-// detectJava：JAVA_HOME 与 JDK 版本。
+// detectJava: JAVA_HOME and JDK version.
 func detectJava() []model.ProbeResult {
 	out := []model.ProbeResult{}
 	javaHome := os.Getenv("JAVA_HOME")
@@ -137,9 +137,9 @@ func firstLine(s string) string {
 	return s
 }
 
-// detectCLITool 通用 CLI 在位探测（A11 扩展）：LookPath 在位检测 + `--version`
-// 版本解析（如 `claude --version` / `codex --version`）。不在位返回空切片
-// （与其他探测项同口径：缺席不算错误）；版本输出可能带多行，取首行。
+// detectCLITool: generic CLI presence probe (A11 extension): LookPath presence check + `--version`
+// version parsing (e.g. `claude --version` / `codex --version`). Missing returns an empty slice
+// (same rule as the other probes: absence is not an error); version output may be multi-line — take the first line.
 func detectCLITool(name string) Detector {
 	return func() []model.ProbeResult {
 		out := []model.ProbeResult{}

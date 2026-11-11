@@ -1,5 +1,5 @@
-// Package prddoc 解析 PRD 输入：PDF 文本抽取（ledongthuc/pdf，纯 Go）、
-// 纯文本/Markdown 读取、URL 抓取（出站脱敏与大小限制）。
+// Package prddoc parses PRD inputs: PDF text extraction (ledongthuc/pdf, pure Go),
+// plain-text/Markdown reading, URL fetching (outbound redaction and size limits).
 package prddoc
 
 import (
@@ -20,7 +20,7 @@ const (
 	MaxFetchBytes  = 5 << 20  // 5MB
 )
 
-// ExtractFile 按扩展名解析上传文件为文本。
+// ExtractFile parses an uploaded file into text by extension.
 func ExtractFile(filename string, data []byte) (string, error) {
 	if len(data) > MaxUploadBytes {
 		return "", fmt.Errorf("file exceeds %dMB limit", MaxUploadBytes>>20)
@@ -81,7 +81,7 @@ func extractPDF(data []byte) (string, error) {
 	return text, nil
 }
 
-// FetchURL 抓取 PRD 链接文本（只接受 http/https，限制大小）。
+// FetchURL fetches the text of a PRD link (http/https only, size-limited).
 func FetchURL(url string) (string, error) {
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 		return "", fmt.Errorf("only http/https URLs are supported")

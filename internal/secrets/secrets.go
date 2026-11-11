@@ -1,5 +1,5 @@
-// Package secrets 提供落库凭证的 AES-GCM 加解密。
-// 密钥优先取环境变量 SENTIA_SECRET；否则生成并持久化到数据目录（仅本机演示用途）。
+// Package secrets provides AES-GCM encryption for credentials at rest.
+// The key prefers the SENTIA_SECRET environment variable; otherwise it is generated and persisted to the data directory (local-demo use only).
 package secrets
 
 import (

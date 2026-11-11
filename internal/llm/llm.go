@@ -1,6 +1,6 @@
-// Package llm 定义 LLM 客户端抽象（Porto 范式）：
-// Complete / Stream / Structured 三种调用 + 规则降级。
-// 模型是质量放大器，不是功能开关（D6）：LLM 不可用时所有功能有降级路径。
+// Package llm defines the LLM client abstraction (Porto pattern):
+// Complete / Stream / Structured call styles + rule-based degradation.
+// The model is a quality amplifier, not a feature switch (D6): every feature has a degraded path when the LLM is unavailable.
 package llm
 
 import (
@@ -20,8 +20,8 @@ import (
 
 var ErrUnavailable = errors.New("LLM unavailable")
 
-// Provider 是可插拔 LLM 端点。
-// 四种调用对齐 Porto 范式：Complete / Stream / Structured / WithTools（D 层）。
+// Provider is a pluggable LLM endpoint.
+// Four call styles aligned with the Porto pattern: Complete / Stream / Structured / WithTools (layer D).
 type Provider interface {
 	Available() bool
 	Complete(ctx context.Context, system, user string) (string, error)
@@ -30,7 +30,7 @@ type Provider interface {
 	WithTools(ctx context.Context, system, user string, tools []Tool) (string, error)
 }
 
-// Tool 是模型可调用工具（OpenAI function calling 范式）。
+// Tool is a model-invokable tool (OpenAI function-calling pattern).
 type Tool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
@@ -38,7 +38,7 @@ type Tool struct {
 	Run         func(ctx context.Context, argsJSON string) (string, error)
 }
 
-// FromEnv 按环境变量构造 provider；未配置时返回不可用的 provider（全链路降级）。
+// FromEnv builds a provider from environment variables; unconfigured, it returns an unusable provider (whole-chain degradation).
 // SENTIA_LLM_BASE / SENTIA_LLM_KEY / SENTIA_LLM_MODEL
 func FromEnv() Provider {
 	base := os.Getenv("SENTIA_LLM_BASE")
@@ -185,7 +185,7 @@ func (o *openAI) Stream(ctx context.Context, system, user string) (<-chan string
 }
 
 func (o *openAI) Structured(ctx context.Context, system, user string, schema map[string]any) (json.RawMessage, error) {
-	// OpenAI 兼容端点的 JSON mode：要求模型只输出 JSON。
+	// JSON mode of the OpenAI-compatible endpoint: asks the model to output JSON only.
 	prompt := user + "\n\n只输出符合以下 JSON Schema 的 JSON，不要输出其他内容：\n" + mustMarshal(schema)
 	s, err := o.Complete(ctx, system, prompt)
 	if err != nil {
@@ -202,10 +202,10 @@ func (o *openAI) Structured(ctx context.Context, system, user string, schema map
 	return raw, nil
 }
 
-// maxToolRounds 限制 WithTools 的工具调用轮数，防止死循环。
+// maxToolRounds caps the tool-call rounds of WithTools, preventing infinite loops.
 const maxToolRounds = 5
 
-// WithTools function calling：模型决定调用工具，执行结果回灌后再生成最终回答。
+// WithTools function calling: the model decides to call tools; execution results are fed back before the final answer is generated.
 func (o *openAI) WithTools(ctx context.Context, system, user string, tools []Tool) (string, error) {
 	specs := make([]toolSpec, len(tools))
 	for i, t := range tools {
@@ -264,7 +264,7 @@ func mustMarshal(v any) string {
 	return string(b)
 }
 
-// noop：LLM 未配置时的降级 provider，所有调用返回 ErrUnavailable。
+// noop: the degraded provider when the LLM is unconfigured — every call returns ErrUnavailable.
 type noop struct{}
 
 func (n *noop) Available() bool { return false }
@@ -286,14 +286,14 @@ func (n *noop) WithTools(ctx context.Context, system, user string, tools []Tool)
 	return "", ErrUnavailable
 }
 
-// ---------- 动态 provider：网页设置即时生效 ----------
+// ---------- Dynamic provider: web settings take effect immediately ----------
 
-// SettingGetter 由 store 实现。
+// SettingGetter is implemented by store.
 type SettingGetter interface {
 	GetSetting(key string) string
 }
 
-// maskOutbound 按 llm.mask 设置（每行一条正则）脱敏出站内容；无效行跳过。
+// maskOutbound redacts outbound content per the llm.mask setting (one regex per line); invalid lines skipped.
 func (d *Dynamic) maskOutbound(s string) string {
 	rules := d.Src.GetSetting("llm.mask")
 	if strings.TrimSpace(rules) == "" || s == "" {
@@ -313,14 +313,14 @@ func (d *Dynamic) maskOutbound(s string) string {
 	return s
 }
 
-// Dynamic 每次调用都从设置读取配置构建 provider：网页保存后立即生效，无需重启。
+// Dynamic builds a provider from settings on every call: saving in the web UI takes effect immediately, no restart needed.
 type Dynamic struct {
 	Src SettingGetter
 }
 
 func NewDynamic(src SettingGetter) *Dynamic { return &Dynamic{Src: src} }
 
-// NewDynamicFromStore 兼容旧签名的便捷构造（*store.Store 实现 SettingGetter）。
+// NewDynamicFromStore: convenience constructor for the legacy signature (*store.Store implements SettingGetter).
 func (d *Dynamic) current() Provider {
 	base := d.Src.GetSetting("llm.base")
 	if base == "" {
@@ -352,7 +352,7 @@ func (d *Dynamic) WithTools(ctx context.Context, system, user string, tools []To
 	return d.current().WithTools(ctx, d.maskOutbound(system), d.maskOutbound(user), tools)
 }
 
-// TestConnection 用当前设置做一次短超时连通性测试。
+// TestConnection runs a short-timeout connectivity test with the current settings.
 func (d *Dynamic) TestConnection(ctx context.Context) (string, error) {
 	if !d.Available() {
 		return "", ErrUnavailable

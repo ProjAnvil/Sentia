@@ -1,4 +1,4 @@
-// Command sentia 是单二进制入口：内嵌 Web + SQLite + 向量插件，一条命令启动。
+// Command sentia is the single-binary entry point: embedded Web + SQLite + vector plugin, started by one command.
 package main
 
 import (
@@ -67,7 +67,7 @@ func demoCmd() {
 	if err := st.Seed(); err != nil {
 		log.Fatal("种子数据失败: ", err)
 	}
-	// 环境变量 → 设置一次性迁移（老部署兼容；之后以网页设置为准）。
+	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
 	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
 	migrateEnvSetting(st, "SENTIA_LLM_KEY", "llm.key")
 	migrateEnvSetting(st, "SENTIA_LLM_MODEL", "llm.model")
@@ -77,7 +77,7 @@ func demoCmd() {
 			log.Fatal("创建管理员失败: ", err)
 		}
 	}
-	// Knot 引擎（A3 数据面）：设表前缀并建 knot_ 表，demo seed 直接写 Knot 模型。
+	// Knot engine (A3 data plane): set the table prefix and create knot_ tables; the demo seed writes Knot models directly.
 	if _, err := knotapi.New(st.DB()); err != nil {
 		log.Fatal("knot 引擎初始化失败: ", err)
 	}
@@ -110,12 +110,12 @@ func serve() {
 	if err := st.Seed(); err != nil {
 		log.Fatal("种子数据失败: ", err)
 	}
-	// 环境变量 → 设置一次性迁移（老部署兼容；之后以网页设置为准）。
+	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
 	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
 	migrateEnvSetting(st, "SENTIA_LLM_KEY", "llm.key")
 	migrateEnvSetting(st, "SENTIA_LLM_MODEL", "llm.model")
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
-	// 默认管理员（首次启动创建，密码可用 SENTIA_ADMIN_PASSWORD 覆盖）。
+	// Default admin (created on first startup; password overridable via SENTIA_ADMIN_PASSWORD).
 	adminPass := envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", adminPass, true, []string{}); err != nil {
@@ -123,7 +123,7 @@ func serve() {
 		}
 		log.Printf("已创建默认管理员 admin@sentia.local（密码见 SENTIA_ADMIN_PASSWORD，默认 sentia-admin）")
 	}
-	// 启动时执行一次环境探测（A11）。
+	// Run the environment probe once at startup (A11).
 	if results := probe.RunAll(nil); len(results) > 0 {
 		if err := st.ReplaceProbes(results); err != nil {
 			log.Println("环境探测入库失败: ", err)
@@ -146,11 +146,11 @@ func serve() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Knot 建表与旧接口迁移完成后重建图谱（首启时 graph.New 早于引擎建表/迁移）。
+	// Rebuild the graph after Knot table creation and legacy API migration (at first startup graph.New precedes engine table creation/migration).
 	g.Refresh()
-	// 调度器：每日探测环境（A11）；周期检查 repo HEAD 变化并增量感知（A2-2，
-	// 间隔可配 repo.sense_interval / SENTIA_REPO_SENSE_INTERVAL，默认 10m；
-	// SenseRepo 对 HEAD 未变的 repo 自动跳过，无变化不重建索引）。
+	// Scheduler: daily environment probing (A11); periodic repo HEAD change checks with incremental
+	// perception (A2-2; interval configurable via repo.sense_interval / SENTIA_REPO_SENSE_INTERVAL,
+	// default 10m; SenseRepo auto-skips repos with unchanged HEAD — no rebuild without changes).
 	go func() {
 		probeTicker := time.NewTicker(24 * time.Hour)
 		defer probeTicker.Stop()
@@ -190,7 +190,7 @@ func envOr(key, def string) string {
 	return def
 }
 
-// migrateEnvSetting 老部署兼容：设置项为空时从环境变量迁移一次。
+// migrateEnvSetting: legacy-deploy compatibility — migrate a setting from the environment variable once when empty.
 func migrateEnvSetting(st *store.Store, env, key string) {
 	if st.GetSetting(key) != "" {
 		return
@@ -201,7 +201,7 @@ func migrateEnvSetting(st *store.Store, env, key string) {
 	}
 }
 
-// srvProbeDisabled 调度器用：设置项优先，环境变量兜底。
+// srvProbeDisabled for the scheduler: the setting wins, the env var is the fallback.
 func srvProbeDisabled(st *store.Store) []string {
 	v := st.GetSetting("probe.disabled")
 	if v == "" {
@@ -213,9 +213,9 @@ func srvProbeDisabled(st *store.Store) []string {
 	return strings.Split(v, ",")
 }
 
-// repoSenseInterval A2-2 后台增量感知间隔：设置 repo.sense_interval 优先
-// （设置页可配，duration 形如 5m/30s），环境变量 SENTIA_REPO_SENSE_INTERVAL
-// 兜底，默认 10m；空/非法/非正值一律回退默认。
+// repoSenseInterval: A2-2 background incremental perception interval — the repo.sense_interval setting wins
+// (configurable in the settings page, duration like 5m/30s), the SENTIA_REPO_SENSE_INTERVAL environment
+// variable is the fallback, default 10m; empty/invalid/non-positive all fall back to the default.
 func repoSenseInterval(st *store.Store) time.Duration {
 	const def = 10 * time.Minute
 	v := st.GetSetting("repo.sense_interval")

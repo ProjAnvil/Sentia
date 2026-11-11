@@ -1,6 +1,6 @@
-// Package embed 提供可插拔文本向量化。
-// LocalEmbedder 是零依赖默认实现：字符 n-gram 哈希 + 词频加权 + L2 归一化。
-// 不依赖外部模型即可工作（D6：模型是质量放大器，不是功能开关）。
+// Package embed provides pluggable text vectorization.
+// LocalEmbedder is the zero-dependency default: character n-gram hashing + term-frequency weighting + L2 normalization.
+// Works without any external model (D6: the model is a quality amplifier, not a feature switch).
 package embed
 
 import (
@@ -22,11 +22,11 @@ func NewLocal(dim int) *LocalEmbedder {
 
 func (e *LocalEmbedder) Dim() int { return e.dim }
 
-// Embed 把文本编码为定长向量。
+// Embed encodes text into a fixed-length vector.
 func (e *LocalEmbedder) Embed(text string) ([]float32, error) {
 	v := make([]float32, e.dim)
 	text = strings.ToLower(text)
-	// 词级 uni-gram + 字符 3-gram 混合，兼顾语义与字面匹配。
+	// word-level uni-gram + character 3-gram blend, balancing semantics and literal matching.
 	words := strings.FieldsFunc(text, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r < 128
 	})
@@ -37,7 +37,7 @@ func (e *LocalEmbedder) Embed(text string) ([]float32, error) {
 	for i := 0; i+3 <= len(runes); i++ {
 		e.add(v, "c:"+string(runes[i:i+3]), 0.4)
 	}
-	// L2 归一化。
+	// L2 normalization.
 	var norm float64
 	for _, x := range v {
 		norm += float64(x) * float64(x)

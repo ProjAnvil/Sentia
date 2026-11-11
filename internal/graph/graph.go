@@ -1,7 +1,7 @@
-// Package graph 物料图谱（PRD G1：物料互相连接成图）。
-// 基于 projanvil/vectra 嵌入式图引擎：节点是物料（type:id），边是关系。
-// 图在内存中维护，物料变更后从 SQLite 重建（数据量小，重建廉价），
-// 并快照到数据目录加速冷启动。
+// Package graph: the material graph (PRD G1: materials interconnected as a graph).
+// Built on the projanvil/vectra embedded graph engine: nodes are materials (type:id), edges are relations.
+// The graph is maintained in memory and rebuilt from SQLite after material changes (small data, cheap rebuild),
+// with a snapshot to the data directory to speed up cold starts.
 package graph
 
 import (
@@ -25,17 +25,17 @@ import (
 const (
 	LBelongs    = "BELONGS"     // feature -> project / repo -> project
 	LHasReq     = "HAS_REQ"     // feature -> requirement
-	LAttach     = "ATTACH"      // requirement -> repo（B2 挂靠）
+	LAttach     = "ATTACH"      // requirement -> repo (B2 attachment)
 	LProvides   = "PROVIDES"    // repo -> api
 	LUses       = "USES"        // repo -> database / redis_key
 	LCovers     = "COVERS"      // testcase -> requirement
 	LReleaseOf  = "RELEASE_OF"  // release -> feature
 	LInSprint   = "IN_SPRINT"   // feature -> sprint
-	LReferences = "REFERENCES"  // api -> redis_key（文档提及 key 模式）
-	LDefines    = "DEFINES"     // repo -> enum_design / database_design / redis_key（确认态）
+	LReferences = "REFERENCES"  // api -> redis_key (doc mentions the key pattern)
+	LDefines    = "DEFINES"     // repo -> enum_design / database_design / redis_key (confirmed state)
 )
 
-// Graph 是 Sentia 物料图谱。
+// Graph is the Sentia material graph.
 type Graph struct {
 	mu     sync.Mutex
 	g      *vectra.Graph
@@ -44,7 +44,7 @@ type Graph struct {
 	debounce *time.Timer
 }
 
-// New 创建图谱。snap 为快照文件路径（可空）；st 用于首次构建。
+// New creates the graph. snap is the snapshot file path (may be empty); st is used for the initial build.
 func New(st *store.Store, snap string) *Graph {
 	gr := &Graph{snap: snap, g: vectra.New()}
 	gr.rebuild = func() (*vectra.Graph, error) { return build(st) }
@@ -64,7 +64,7 @@ func New(st *store.Store, snap string) *Graph {
 	return gr
 }
 
-// build 从 SQLite 全量构建图。
+// build builds the graph wholesale from SQLite.
 func build(st *store.Store) (*vectra.Graph, error) {
 	g := vectra.New()
 	err := g.Batch(func(g *vectra.Graph) {
@@ -81,8 +81,8 @@ func build(st *store.Store) (*vectra.Graph, error) {
 			add(Key("repo", r.ID), "repo", r.Name)
 			_, _ = g.AddEdge(Key("repo", r.ID), Key("project", r.ProjectID), LBelongs, nil)
 		}
-		// repo ↔ Knot 分组关联（ADR 0003 关联表）：groupID → 关联 repo 集合，
-		// PROVIDES / REFERENCES 边据此连接（repo 改名不断链）。
+		// repo <-> Knot group associations (ADR 0003 association table): groupID -> set of associated repos;
+		// PROVIDES / REFERENCES edges connect through it (repo renames never break the link).
 		groupRepos := map[uint]map[int64]bool{}
 		for _, r := range repos {
 			for _, gid := range st.ListRepoGroups(r.ID) {
@@ -109,7 +109,7 @@ func build(st *store.Store) (*vectra.Graph, error) {
 		for _, sp := range sprints {
 			add(Key("sprint", sp.ID), "sprint", sp.Name)
 		}
-		// A3 数据面在 Knot：接口经关联表挂到 repo（一个分组可关联多个 repo → 多条 PROVIDES 边）。
+		// The A3 data plane lives in Knot: APIs attach to repos via the association table (one group may associate several repos -> multiple PROVIDES edges).
 		apis, _ := knotapi.ListAPIs(st.DB(), "")
 		for _, a := range apis {
 			ak := Key("api", int64(a.ID))
@@ -125,28 +125,28 @@ func build(st *store.Store) (*vectra.Graph, error) {
 		}
 		keys, _ := st.ListRedisKeys(0)
 		for _, k := range keys {
-			// 设计物料 v2（规格 §5.3）：redis_key 与 enum/database 同款确认态
-			// 门——draft 不入图（无 USES/REFERENCES/DEFINES 边，节点也不建）；
-			// confirm 后随全量重建落边。
+			// Design materials v2 (spec §5.3): redis_key gets the same confirmed-state gate as
+			// enum/database — drafts do not enter the graph (no USES/REFERENCES/DEFINES edges, no node
+			// either); after confirm the edges land via the full rebuild.
 			if k.Status != store.DesignStatusConfirmed {
 				continue
 			}
 			kk := Key("redis_key", k.ID)
 			add(kk, "redis_key", k.KeyPattern)
 			_, _ = g.AddEdge(Key("repo", k.RepoID), kk, LUses, nil)
-			// 确认态 → DEFINES(repo -> redis_key)（规格 §5.3；legacy USES 保留）。
+			// confirmed state -> DEFINES(repo -> redis_key) (spec §5.3; legacy USES kept).
 			_, _ = g.AddEdge(Key("repo", k.RepoID), kk, LDefines,
 				map[string]any{"kind": string(store.DesignKindRedisKey)})
-			// api Note（旧 DocMarkdown）提及 key 模式 → REFERENCES（api 与 key 挂同一 repo，经关联表判定）
+			// api Note (legacy DocMarkdown) mentions the key pattern -> REFERENCES (api and key attach to the same repo, decided via the association table)
 			for _, a := range apis {
 				if groupRepos[a.GroupID][k.RepoID] && a.Note != nil && contains(*a.Note, k.KeyPattern) {
 					_, _ = g.AddEdge(Key("api", int64(a.ID)), kk, LReferences, nil)
 				}
 			}
 		}
-		// 设计物料 v2（Task 6）：确认态设计 → repo DEFINES design（attr kind）。
-		// draft 不入图；confirm 落边、reject/delete 删行后随全量重建自然移除
-		// （redis_key 的确认态门在上方 keys 循环，同款语义）。
+		// Design materials v2 (Task 6): confirmed designs -> repo DEFINES design (attr kind).
+		// Drafts do not enter the graph; confirm lands the edge, and reject/delete removes the row so the
+		// full rebuild naturally drops the edge (the redis_key confirmed-state gate is in the keys loop above, same semantics).
 		designs, _ := st.ListDesigns(store.DesignKindEnum, 0)
 		if rows, ok := designs.([]model.EnumDesign); ok {
 			for _, e := range rows {
@@ -202,10 +202,10 @@ func build(st *store.Store) (*vectra.Graph, error) {
 	return g, nil
 }
 
-// Key 物料节点 key。
+// Key is a material node key.
 func Key(entityType string, id int64) string { return fmt.Sprintf("%s:%d", entityType, id) }
 
-// SplitKey 解析节点 key。
+// SplitKey parses a node key.
 func SplitKey(key string) (string, int64) {
 	t, rest, ok := strings.Cut(key, ":")
 	if !ok {
@@ -216,7 +216,7 @@ func SplitKey(key string) (string, int64) {
 	return t, id
 }
 
-// Refresh 立即重建图（物料变更后调用）。
+// Refresh rebuilds the graph immediately (called after material changes).
 func (gr *Graph) Refresh() {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
@@ -234,7 +234,7 @@ func (gr *Graph) Refresh() {
 	gr.saveLocked()
 }
 
-// RefreshDebounced 防抖重建（高频变更场景）。
+// RefreshDebounced: debounced rebuild (high-frequency change scenarios).
 func (gr *Graph) RefreshDebounced() {
 	gr.mu.Lock()
 	if gr.debounce != nil {
@@ -254,16 +254,16 @@ func (gr *Graph) saveLocked() {
 	_ = gr.g.SaveFile(gr.snap)
 }
 
-// ImpactItem 是影响面结果条目。
+// ImpactItem is one impact-surface result entry.
 type ImpactItem struct {
 	Type   string `json:"type"`
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Depth  int    `json:"depth"`
-	Via    string `json:"via"` // 经由的关系路径（首条边 label）
+	Via    string `json:"via"` // the relation path taken (first edge label)
 }
 
-// Impact 双向遍历某物料的关联物料（默认 2 跳）。
+// Impact traverses a material's related materials bidirectionally (default 2 hops).
 func (gr *Graph) Impact(entityType string, id int64, depth int) ([]ImpactItem, error) {
 	if depth <= 0 {
 		depth = 2
@@ -315,7 +315,7 @@ func (gr *Graph) Impact(entityType string, id int64, depth int) ([]ImpactItem, e
 	if err := collect("in"); err != nil {
 		return nil, err
 	}
-	// 按深度排序
+	// sort by depth
 	for i := 1; i < len(items); i++ {
 		for j := i; j > 0 && items[j].Depth < items[j-1].Depth; j-- {
 			items[j], items[j-1] = items[j-1], items[j]
@@ -324,8 +324,8 @@ func (gr *Graph) Impact(entityType string, id int64, depth int) ([]ImpactItem, e
 	return items, nil
 }
 
-// HasEdge 报告 from --label--> to 是否存在（1 跳、按 label 过滤的精确
-// 匹配；测试断言 DEFINES/USES 等具体边用）。
+// HasEdge reports whether from --label--> to exists (1-hop, exact match filtered by
+// label; for test assertions on specific edges like DEFINES/USES).
 func (gr *Graph) HasEdge(fromKey, toKey, label string) bool {
 	gr.mu.Lock()
 	g := gr.g
@@ -344,14 +344,14 @@ func (gr *Graph) HasEdge(fromKey, toKey, label string) bool {
 	return false
 }
 
-// Stats 返回图规模。
+// Stats returns the graph size.
 func (gr *Graph) Stats() (int, int) {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
 	return gr.g.NodeCount(), gr.g.EdgeCount()
 }
 
-// Close 关闭图（退出时）。
+// Close shuts the graph down (at exit).
 func (gr *Graph) Close() error {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()

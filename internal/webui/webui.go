@@ -1,4 +1,4 @@
-// Package webui 内嵌 Vue SPA 静态资源（单二进制交付，PRD 第 5 节）。
+// Package webui embeds the Vue SPA static assets (single-binary delivery, PRD section 5).
 package webui
 
 import "embed"
