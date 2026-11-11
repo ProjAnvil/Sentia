@@ -3,12 +3,11 @@
     <!-- 跳到主内容（P2-1 skip link） -->
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">跳到主内容</a>
 
-    <!-- 侧边导航 -->
+    <!-- 侧边导航：项来自 GET /menus（RBAC v2 唯一事实源），静态数组兜底 -->
     <aside class="w-56 shrink-0 bg-base-100 border-r border-base-300 flex flex-col">
       <div class="h-14 flex items-center px-5 text-xl font-bold text-primary">Sentia</div>
       <nav class="menu px-2 gap-1 overflow-y-auto" aria-label="主导航">
-        <li v-for="item in menu" :key="item.path">
-          <!-- 置灰项仍可路由进入（只读浏览允许，B2），仅写操作被后端拦 -->
+        <li v-for="item in navItems" :key="item.path">
           <router-link
             :to="item.path"
             :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
@@ -20,26 +19,31 @@
     </aside>
 
     <div class="flex-1 flex flex-col min-w-0">
-      <!-- 顶栏 -->
+      <!-- 顶栏：左标题，右侧 = 项目切换器（需求①）→ LLM badge → 组切换 → 用户 -->
       <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
         <div class="flex items-center gap-3 min-w-0">
           <span class="font-semibold truncate">{{ title }}</span>
-          <!-- project 全局切换器（物料关联规格 §4.1）：全局工作上下文，不是页面级筛选 -->
-          <label class="flex items-center gap-1.5 shrink-0">
-            <span class="text-xs text-base-content/50">项目</span>
-            <select
-              class="select select-bordered select-xs w-36"
-              :value="project.projectId"
-              aria-label="全局项目范围"
-              @change="(e: Event) => project.setProject(Number((e.target as HTMLSelectElement).value) || 0)"
-            >
-              <option :value="0">全部项目</option>
-              <option v-for="p in project.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
-            </select>
-          </label>
         </div>
         <div class="flex items-center gap-3">
-          <!-- LLM badge 降噪（P2-4）：仅可配置者可见可点；普通用户不渲染 -->
+          <!-- project 全局切换器（物料关联规格 §4.1）：全局工作上下文，不是页面级筛选 -->
+          <div class="dropdown dropdown-end">
+            <div tabindex="0" role="button" class="btn btn-xs btn-outline gap-1.5 max-w-56" aria-label="全局项目范围">
+              <span class="truncate">{{ currentProjectName }}</span>
+              <span class="text-xs opacity-60">▾</span>
+            </div>
+            <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
+              <li>
+                <button :class="{ active: project.projectId === 0 }" @click="pickProject(0)">全部项目</button>
+              </li>
+              <li v-for="p in project.projects" :key="p.id">
+                <button :class="{ active: project.projectId === p.id }" @click="pickProject(p.id)">{{ p.name }}</button>
+              </li>
+              <li class="border-t border-base-200 mt-1">
+                <button class="text-primary" @click="router.push('/settings/projects')">管理项目 →</button>
+              </li>
+            </ul>
+          </div>
+          <!-- LLM badge 降噪（P2-4）：仅可配置者（llm:write / admin）可见可点 -->
           <button
             v-if="canConfigureLlm"
             class="btn btn-xs btn-ghost gap-1.5"
@@ -82,28 +86,53 @@ const project = useProject()
 const route = useRoute()
 const router = useRouter()
 
-// P1-5：「周期」→「迭代」；B2：无权限项置灰 + tooltip（仍可进入只读浏览）
-const menu = computed(() => {
-  const chatDenied = auth.can('chat:use') ? undefined : rbacDeniedText(['chat:use'])
-  return [
-    { path: '/', name: '仪表盘' },
-    { path: '/features', name: '功能(Feature)' },
-    { path: '/pipelines', name: '执行流水线' },
-    { path: '/apis', name: 'API 接口' },
-    { path: '/redis-keys', name: '缓存设计' },
-    { path: '/test-cases', name: '测试用例' },
-    { path: '/sprints', name: '迭代' },
-    { path: '/releases', name: '发布记录' },
-    { path: '/chat', name: 'Chatbot', denied: chatDenied },
-    { path: '/settings', name: '设置' },
-  ]
+// 菜单 key ↔ 路由（RBAC v2：/menus 只发 key/label/group，路径映射在前端维护）
+const MENU_PATHS: Record<string, string> = {
+  dashboard: '/', features: '/features', pipelines: '/pipelines', apis: '/apis',
+  'redis-keys': '/redis-keys', 'test-cases': '/test-cases', sprints: '/sprints',
+  releases: '/releases', chat: '/chat',
+}
+// 静态兜底（/menus 不可用时）：全员业务区 + 问答置灰（B2 策略）
+const FALLBACK = [
+  { key: 'dashboard', label: '仪表盘' }, { key: 'features', label: '功能(Feature)' },
+  { key: 'pipelines', label: '执行流水线' }, { key: 'apis', label: 'API 接口' },
+  { key: 'redis-keys', label: '缓存设计' }, { key: 'test-cases', label: '测试用例' },
+  { key: 'sprints', label: '迭代' }, { key: 'releases', label: '发布记录' },
+  { key: 'chat', label: 'Chatbot' },
+]
+
+const mainMenu = computed(() => {
+  const rows = auth.mainMenus.length
+    ? auth.mainMenus.map((m) => ({ key: m.key, name: m.label }))
+    : FALLBACK
+  return rows.filter((m) => MENU_PATHS[m.key]).map((m) => ({ ...m, path: MENU_PATHS[m.key] }))
+})
+// 设置入口：任一设置分区可见（main 菜单里不含设置项，由 Settings 页内分区渲染）
+const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.length)
+const navItems = computed(() => {
+  const items = mainMenu.value.map((m) => ({
+    path: m.path,
+    name: m.key === 'chat' ? '问答' : m.name,
+    denied: m.key === 'chat' && !auth.can('chat:use') ? rbacDeniedText(['chat:use']) : undefined,
+  }))
+  if (hasSettings.value) items.push({ path: '/settings', name: '设置', denied: undefined })
+  return items
 })
 
 const isActive = (path: string) => (path === '/' ? route.path === '/' : route.path.startsWith(path))
-const title = computed(() => menu.value.find((m) => isActive(m.path))?.name || 'Sentia')
+const title = computed(() => navItems.value.find((m) => isActive(m.path))?.name || 'Sentia')
 
-// P2-4：LLM 配置状态是管理员信息——仅可配置者（entity:write 或 admin）可见
-const canConfigureLlm = computed(() => auth.can('entity:write'))
+const currentProjectName = computed(
+  () => project.projects.find((p) => p.id === project.projectId)?.name || '全部项目',
+)
+function pickProject(id: number) {
+  project.setProject(id)
+  // 收起 dropdown（焦点元素失焦即关闭）
+  ;(document.activeElement as HTMLElement | null)?.blur()
+}
+
+// P2-4 / RBAC v2：LLM 配置是系统管理员信息——llm:write（admin 直通）
+const canConfigureLlm = computed(() => auth.can('llm:write'))
 
 onMounted(() => {
   if (!auth.user) auth.fetchMe().catch(() => {})

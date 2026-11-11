@@ -779,7 +779,8 @@ import {
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()
-const canWrite = computed(() => auth.can('feature:write'))
+// RBAC v2 DR6：PRD 链（条目/挂靠/spec/plan/分片）归 prd:write；双判覆盖状态推进类 feature:write 入口
+const canWrite = computed(() => auth.can('feature:write') && auth.can('prd:write'))
 const canConfirm = computed(() => auth.can('gate:confirm'))
 const canTestCase = computed(() => auth.can('testcase:write'))
 const deniedText = rbacDeniedText(['feature:write'])

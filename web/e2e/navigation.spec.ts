@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, PM, collectPageErrors } from './helpers'
+import { login, PM, DEV, collectPageErrors } from './helpers'
 
 test.describe('侧栏导航', () => {
   test('主页面跳转 URL/标题正确且无未捕获页面错误', async ({ page }) => {
@@ -19,24 +19,27 @@ test.describe('侧栏导航', () => {
     await expect(headerTitle).toHaveText('迭代')
     await expect(page.getByText('迭代 1')).toBeVisible()
 
-    // 设置分区（redirect → 平台集成）
+    // 设置分区（RBAC v2：pm 可见分区仅「项目管理」→ redirect 到首个可见分区）
     await page.getByRole('link', { name: '设置', exact: true }).click()
-    await expect(page).toHaveURL(/\/settings\/integrations$/)
+    await expect(page).toHaveURL(/\/settings\/projects$/)
     await expect(headerTitle).toHaveText('设置')
-
-    // 设置子导航：审计日志
-    await page.getByRole('link', { name: '审计日志' }).click()
-    await expect(page).toHaveURL(/\/settings\/audit$/)
-    await expect(page.getByRole('button', { name: '加载更早的记录' })).toBeVisible()
-
-    // 设置子导航：生成配置（模板）——demo 默认模板可见
-    await page.getByRole('link', { name: '生成配置' }).click()
-    await expect(page).toHaveURL(/\/settings\/templates$/)
-    await expect(page.getByRole('button', { name: '新建模板' })).toBeVisible()
     // 注：每次 serve 启动会把默认模板升级一个版本（sdd_marker 判断的既有行为），
     // 「spec-默认」存在多行版本，用 .first() 定位
     await expect(page.getByRole('cell', { name: 'spec-默认' }).first()).toBeVisible()
 
+    expect(pageErrors, `未捕获的页面错误: ${pageErrors.join('\n')}`).toEqual([])
+  })
+
+  test('设置子导航按角色显隐（RBAC v2）', async ({ page }) => {
+    const pageErrors = collectPageErrors(page)
+    await login(page, DEV)
+    // dev：项目实体页可见（模板），系统级页（大模型）深链被重定向
+    await page.goto('/settings/templates')
+    await expect(page.getByRole('button', { name: '新建模板' })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'spec-默认' }).first()).toBeVisible()
+    await page.goto('/settings/integrations')
+    await page.waitForTimeout(500)
+    expect(page.url()).not.toContain('/settings/integrations')
     expect(pageErrors, `未捕获的页面错误: ${pageErrors.join('\n')}`).toEqual([])
   })
 

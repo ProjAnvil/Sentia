@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test'
-import { login, PM, tableRows } from './helpers'
+import { login, ARCH, PM, tableRows } from './helpers'
 
 test.describe('审计日志', () => {
   test.beforeEach(async ({ page }) => {
-    await login(page, PM)
+    await login(page, ARCH)
     await page.goto('/settings/audit')
     // 本测试自身登录即产生 ≥1 条 auth.login 记录
     await expect(tableRows(page).first()).toBeVisible()
@@ -12,18 +12,18 @@ test.describe('审计日志', () => {
   test('操作人 / 动作类型 / 时间范围三筛选联动', async ({ page }) => {
     const rows = tableRows(page)
 
-    // 1) 操作人筛选：本测试以 pm 登录 → 必有「产品经理」的 auth.login 记录
+    // 1) 操作人筛选：以本用例登录者（arch）过滤 → 必有自己的 auth.login 记录
     const userSelect = page.getByLabel('操作人')
-    await userSelect.selectOption(PM.name)
-    await expect(rows.first()).toContainText(PM.name)
+    await userSelect.selectOption(ARCH.name)
+    await expect(rows.first()).toContainText(ARCH.name)
     const visible = await rows.count()
     expect(visible).toBeGreaterThan(0)
     // 联动：当前页所有行都属于所选操作人
     for (let i = 0; i < visible; i++) {
-      await expect(rows.nth(i).locator('td:nth-child(3)')).toHaveText(PM.name)
+      await expect(rows.nth(i).locator('td:nth-child(3)')).toHaveText(ARCH.name)
     }
 
-    // 2) 动作类型筛选：与操作人叠加，只留下 pm 的 auth.login
+    // 2) 动作类型筛选：与操作人叠加，只留下 arch 的 auth.login
     await page.getByLabel('动作类型').selectOption('auth.login')
     await expect(rows.first()).toContainText('auth.login')
     for (let i = 0; i < (await rows.count()); i++) {

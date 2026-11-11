@@ -210,12 +210,16 @@ export const REJECT_SHARD_NONE = '整节点（不分片）'
 export const actionNames: Record<string, string> = {
   'feature:read': '查看功能',
   'feature:write': '编辑功能与流程',
+  'prd:write': '编辑 PRD 与规格',
   'entity:write': '管理物料配置',
   'gate:confirm': '审批 gate',
   'testcase:write': '管理用例',
   'org:write': '管理人员',
   'matrix:write': '调整权限矩阵',
   'chat:use': '使用问答',
+  'llm:write': '配置大模型',
+  'plugin:write': '管理插件中心',
+  'audit:read': '查看审计日志',
 }
 
 export function actionName(a: string): string {

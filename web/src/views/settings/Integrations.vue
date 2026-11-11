@@ -2,7 +2,13 @@
   <div class="max-w-3xl space-y-4">
     <div class="card bg-base-100 shadow-sm">
       <div class="card-body p-5">
-        <h3 class="font-bold text-lg">LLM 配置</h3>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h3 class="font-bold text-lg">大模型设置</h3>
+          <span
+            class="badge badge-sm"
+            :class="auth.llmAvailable ? 'badge-success' : 'badge-warning'"
+          >{{ auth.llmAvailable ? '已接入' : '未配置 · 规则降级中' }}</span>
+        </div>
         <p class="text-xs text-base-content/50 mb-3">
           OpenAI 兼容端点。不配置时 workflow 与 chatbot 自动走规则降级，随时可补配。
         </p>

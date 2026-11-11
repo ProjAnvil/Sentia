@@ -14,7 +14,7 @@ test.describe('功能详情', () => {
     // 返回列表：跳转 /features，列表页展示 demo 功能
     await notFound.getByRole('link', { name: '返回功能列表' }).click()
     await expect(page).toHaveURL(/\/features$/)
-    await expect(page.locator('header span.font-semibold')).toHaveText('功能(Feature)')
+    await expect(page.locator('header span.font-semibold')).toHaveText('功能')
     await expect(page.getByText('对公账户余额查询')).toBeVisible()
   })
 })

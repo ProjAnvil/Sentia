@@ -8,12 +8,24 @@ interface RoleMatrixEntry {
   allowed: boolean
 }
 
+// 菜单注册表行（GET /menus，RBAC v2 DR1）：key ↔ 路由映射在前端，服务端只发
+// key/label/group/scope——菜单可见性的唯一事实源是后端按矩阵推导的结果。
+export interface MenuRow {
+  key: string
+  label: string
+  group: 'main' | 'settings'
+  scope: 'global' | 'project'
+  required_action: string
+  sort: number
+}
+
 export const useAuth = defineStore('auth', {
   state: () => ({
     user: null as any,
     groups: [] as string[],
     llmAvailable: false,
     matrix: [] as RoleMatrixEntry[],
+    menus: [] as MenuRow[],
   }),
   getters: {
     loggedIn: () => !!localStorage.getItem('sentia_token'),
@@ -28,6 +40,12 @@ export const useAuth = defineStore('auth', {
         )
       }
     },
+    mainMenus(state): MenuRow[] {
+      return state.menus.filter((m) => m.group === 'main')
+    },
+    settingMenus(state): MenuRow[] {
+      return state.menus.filter((m) => m.group === 'settings')
+    },
   },
   actions: {
     async login(email: string, password: string) {
@@ -41,17 +59,20 @@ export const useAuth = defineStore('auth', {
       this.user = null
       this.groups = []
       this.matrix = []
+      this.menus = []
     },
     async fetchMe() {
-      // /auth/me 与 /matrix 并行（读侧全员可读）；matrix 失败不阻塞登录态
-      const [me, matrix] = await Promise.all([
+      // /auth/me、/matrix、/menus 并行；matrix/menus 失败不阻塞登录态
+      const [me, matrix, menus] = await Promise.all([
         api.get('/auth/me'),
         api.get('/matrix', { _silent: true }).catch(() => ({ data: [] as RoleMatrixEntry[] })),
+        api.get('/menus', { _silent: true }).catch(() => ({ data: [] as MenuRow[] })),
       ])
       this.user = me.data.user
       this.groups = me.data.groups
       this.llmAvailable = me.data.llm_available
       this.matrix = matrix.data || []
+      this.menus = menus.data || []
     },
     async switchGroup(group: string) {
       await api.put(`/users/${this.user.id}`, {

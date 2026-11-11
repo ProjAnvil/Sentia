@@ -32,3 +32,12 @@ export function expectToast(page: Page, text: string | RegExp) {
 export function tableRows(page: Page) {
   return page.locator('table tbody tr:has(td:nth-child(2))')
 }
+
+// RBAC v2：架构师（全局 架构 组 + Jiade 项目 owner，demo seed）
+export const ARCH = { email: 'arch@jiade.demo', password: 'demo123', name: '架构师' }
+
+// RBAC v2：page.request 不共享 localStorage（Bearer token），鉴权头手工附加
+export async function authHeaders(page: Page): Promise<Record<string, string>> {
+  const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
+  return { Authorization: `Bearer ${token}` }
+}
