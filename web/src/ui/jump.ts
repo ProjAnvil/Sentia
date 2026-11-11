@@ -1,0 +1,37 @@
+// 实体 → 路由目标统一映射（P1-7 §A6）。吸收 FeatureDetail.jumpItem 与
+// Chat.jump/jumpItem 两份重复实现。目标页消费 focus/keyword query 定位
+// （keyword 预填搜索 + DataTable highlightId 行高亮），group 仅 APIs 消费。
+import type { Router } from 'vue-router'
+
+export function jumpEntity(router: Router, type: string, id: number | string, name?: string) {
+  const kw = name ?? String(id)
+  switch (type) {
+    case 'feature':
+    case 'requirement':
+    case 'spec':
+    case 'exploration':
+    case 'acceptance':
+      router.push(`/features/${id}`)
+      break
+    case 'repo':
+      router.push({ path: '/settings/repos', query: { focus: String(id), keyword: kw } })
+      break
+    case 'api':
+      router.push({ path: '/apis', query: { keyword: kw } })
+      break
+    case 'database':
+      router.push({ path: '/settings/databases', query: { focus: String(id), keyword: kw } })
+      break
+    case 'redis_key':
+      router.push({ path: '/redis-keys', query: { focus: String(id), keyword: kw } })
+      break
+    case 'testcase':
+      router.push({ path: '/test-cases', query: { focus: String(id), keyword: kw } })
+      break
+    case 'release':
+      router.push({ path: '/releases', query: { focus: String(id), keyword: kw } })
+      break
+    default:
+      break
+  }
+}

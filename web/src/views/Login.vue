@@ -7,7 +7,9 @@
         <form class="mt-4 space-y-3" @submit.prevent="submit">
           <input v-model="email" class="input input-bordered w-full" placeholder="邮箱" />
           <input v-model="password" type="password" class="input input-bordered w-full" placeholder="密码" />
-          <button class="btn btn-primary w-full" :class="{ loading }" type="submit">登录</button>
+          <button class="btn btn-primary w-full" :disabled="loading" type="submit">
+            <span v-if="loading" class="loading loading-spinner loading-sm"></span>登录
+          </button>
         </form>
         <p class="text-xs text-base-content/50 mt-4">默认管理员：admin@sentia.local / sentia-admin</p>
       </div>

@@ -29,7 +29,9 @@
           </fieldset>
           <div class="flex gap-2">
             <button class="btn btn-primary btn-sm" @click="saveLLM">保存</button>
-            <button class="btn btn-sm" :class="{ loading: testing }" :disabled="!llm.base" @click="testLLM">测试连接</button>
+            <button class="btn btn-sm" :disabled="testing || !llm.base" @click="testLLM">
+              <span v-if="testing" class="loading loading-spinner loading-sm"></span>测试连接
+            </button>
             <span v-if="testResult" class="text-sm self-center" :class="testOk ? 'text-success' : 'text-error'">{{ testResult }}</span>
           </div>
         </div>

@@ -1,73 +1,131 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button class="btn btn-primary btn-sm" @click="openCreate">新建用例</button>
-    </div>
-    <div class="card bg-base-100 shadow-sm">
-      <table class="table table-zebra">
-        <thead><tr><th>标题</th><th>关联需求</th><th>结果</th><th>执行环境</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="row in list" :key="row.id">
-            <td>{{ row.title }}</td>
-            <td class="max-w-44 truncate">{{ row.requirement_title }}</td>
-            <td><span class="badge badge-sm" :class="row.result === 'pass' ? 'badge-success' : row.result === 'fail' ? 'badge-error' : 'badge-ghost'">{{ row.result || '未执行' }}</span></td>
-            <td class="max-w-56 truncate text-xs" :title="row.env_runtime">{{ row.env_runtime }}</td>
-            <td class="text-right whitespace-nowrap">
-              <button class="btn btn-xs btn-ghost text-success" @click="setResult(row, 'pass')">通过</button>
-              <button class="btn btn-xs btn-ghost text-error" @click="setResult(row, 'fail')">失败</button>
-              <button class="btn btn-xs btn-ghost text-error" @click="del(row)">删除</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <button
+        class="btn btn-primary btn-sm"
+        :class="{ 'btn-disabled': !canWrite }"
+        :title="canWrite ? undefined : deniedText"
+        @click="openCreate"
+      >新建用例</button>
     </div>
 
-    <dialog class="modal" :open="dlg">
-      <div class="modal-box">
-        <h3 class="font-bold text-lg mb-3">新建用例</h3>
-        <div class="space-y-3">
-          <fieldset class="fieldset"><legend class="fieldset-legend">Feature ID</legend><input v-model.number="form.feature_id" type="number" min="1" class="input input-bordered w-full" /></fieldset>
-          <fieldset class="fieldset"><legend class="fieldset-legend">标题</legend><input v-model="form.title" class="input input-bordered w-full" /></fieldset>
-          <fieldset class="fieldset"><legend class="fieldset-legend">前置条件</legend><textarea v-model="form.preconditions" class="textarea textarea-bordered w-full"></textarea></fieldset>
-          <fieldset class="fieldset"><legend class="fieldset-legend">步骤</legend><textarea v-model="form.steps" class="textarea textarea-bordered w-full" rows="3"></textarea></fieldset>
-          <fieldset class="fieldset"><legend class="fieldset-legend">预期结果</legend><textarea v-model="form.expected" class="textarea textarea-bordered w-full"></textarea></fieldset>
-        </div>
-        <div class="modal-action">
-          <button class="btn" @click="dlg = false">取消</button>
-          <button class="btn btn-primary" @click="save">保存</button>
-        </div>
-      </div>
-      <form method="dialog" class="modal-backdrop" @click="dlg = false"><button>close</button></form>
-    </dialog>
+    <DataTable
+      v-model:page="page"
+      v-model:keyword="keyword"
+      :rows="list"
+      :loading="loading"
+      :error="error"
+      :columns="5"
+      :highlight-id="highlightId"
+      :searchable="{ placeholder: '搜索标题 / 关联功能', predicate: matchCase }"
+      @retry="reload"
+    >
+      <template #columns>
+        <th>标题</th><th>关联需求</th><th>结果</th><th>执行环境</th><th></th>
+      </template>
+      <template #row="{ row, highlighted }">
+        <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
+          <td>{{ row.title }}</td>
+          <td class="max-w-44 truncate">{{ row.requirement_title }}</td>
+          <td><span class="badge badge-sm" :class="testResultBadgeClass(row.result)">{{ testResultName(row.result) }}</span></td>
+          <td class="max-w-56 truncate text-xs" :title="row.env_runtime">{{ row.env_runtime }}</td>
+          <td class="text-right whitespace-nowrap">
+            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">编辑</button>
+            <button class="btn btn-xs btn-ghost text-success" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'pass')">通过</button>
+            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'fail')">失败</button>
+            <!-- 行内操作「常驻 2+更多▾」（P2-8）：删除入下拉 -->
+            <div v-if="canWrite" class="dropdown dropdown-end inline-block">
+              <button class="btn btn-xs btn-ghost" tabindex="0" aria-label="更多操作">更多 ▾</button>
+              <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
+                <li class="menu-title text-xs">操作</li>
+                <li><button class="text-error" style="min-height: 36px" @click="del(row)">删除</button></li>
+              </ul>
+            </div>
+          </td>
+        </tr>
+      </template>
+      <template #empty="{ sourceTotal }">
+        <template v-if="sourceTotal === 0">
+          还没有测试用例——workflow B6 会自动生成，也可 <button class="btn btn-xs btn-ghost text-primary" @click="openCreate">新建用例</button>
+        </template>
+        <template v-else>
+          没有匹配的用例，可能已被删除 <button class="btn btn-xs" @click="keyword = ''">清除搜索</button>
+        </template>
+      </template>
+    </DataTable>
+
+    <!-- C2：新建/编辑共用 TestCaseDialog（feature 必选下拉，消灭 feature_id:1 硬编码） -->
+    <TestCaseDialog :open="dlg" :case-id="editId" @close="dlg = false" @saved="onSaved" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { api } from '../api/http'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
+import { useAsyncPage } from '../ui/useAsyncPage'
+import DataTable from '../ui/DataTable.vue'
+import TestCaseDialog from '../ui/TestCaseDialog.vue'
+import { testResultName, testResultBadgeClass, rbacDeniedText } from '../ui/labels'
+import { useAuth } from '../stores/auth'
 
-const list = ref<any[]>([])
+const auth = useAuth()
+const canWrite = computed(() => auth.can('testcase:write'))
+const deniedText = rbacDeniedText(['testcase:write'])
+
+const route = useRoute()
+const router = useRouter()
+const page = ref(1)
+const keyword = ref('')
 const dlg = ref(false)
-const form = ref<any>({ feature_id: 1, title: '', preconditions: '', steps: '', expected: '' })
+const editId = ref<number | null>(null)
 
-async function load() {
-  const { data } = await api.get('/test-cases')
-  list.value = data
+// P1-7 跳转上下文：?focus={id}&keyword={title} 定位行（消费后 replace 去掉 query）
+const highlightId = ref<number | null>(null)
+onMounted(() => {
+  const focus = Number(route.query.focus)
+  const kw = route.query.keyword
+  if (kw) keyword.value = String(kw)
+  if (focus > 0) highlightId.value = focus
+  if (focus > 0 || kw) router.replace({ query: {} })
+})
+
+const { data, loading, error, reload } = useAsyncPage(async () => {
+  const { data } = await api.get('/test-cases', { _silent: true })
+  return data || []
+})
+const list = computed(() => data.value || [])
+
+const matchCase = (row: any, kw: string) =>
+  `${row.title} ${row.requirement_title || ''}`.toLowerCase().includes(kw.toLowerCase())
+
+function openCreate() {
+  if (!canWrite.value) return
+  editId.value = null
+  dlg.value = true
 }
-function openCreate() { form.value = { feature_id: 1, title: '', preconditions: '', steps: '', expected: '' }; dlg.value = true }
-async function save() {
-  try { await api.post('/test-cases', form.value); dlg.value = false; load() }
-  catch (e: any) { toast(e?.response?.data?.error || '保存失败', 'error') }
+function openEdit(row: any) {
+  if (!canWrite.value) return
+  editId.value = row.id
+  dlg.value = true
+}
+function onSaved() {
+  dlg.value = false
+  reload()
 }
 async function setResult(row: any, result: string) {
-  await api.put(`/test-cases/${row.id}`, { ...row, result })
-  load()
+  if (!canWrite.value) return
+  try {
+    await api.put(`/test-cases/${row.id}`, { ...row, result })
+    reload()
+  } catch (e) { toast(errMsg(e), 'error') }
 }
 async function del(row: any) {
   if (!(await confirmDialog(`删除用例 ${row.title}？`))) return
-  await api.delete(`/test-cases/${row.id}`)
-  load()
+  try {
+    await api.delete(`/test-cases/${row.id}`)
+    reload()
+  } catch (e) { toast(errMsg(e), 'error') }
 }
-onMounted(load)
 </script>

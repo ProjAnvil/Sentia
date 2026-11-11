@@ -17,13 +17,18 @@
     <!-- ① Feature + spec 版本 -->
     <div v-if="step === 1" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-4">
-        <fieldset class="fieldset">
+        <!-- E2：features 拉取失败 → 步骤 1 内联 ErrorState（retry 只重拉 features） -->
+        <div v-if="featuresError" role="alert" class="alert alert-error text-sm py-2">
+          <span>Feature 列表加载失败：{{ featuresError }}</span>
+          <button class="btn btn-xs btn-outline" @click="loadFeatures">重试</button>
+        </div>
+        <fieldset v-else class="fieldset">
           <legend class="fieldset-legend">Feature</legend>
-          <select v-model="featureId" class="select select-bordered w-full">
-            <option :value="null" disabled>选择 Feature…</option>
-            <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}（{{ f.state }}）</option>
+          <select v-model="featureId" class="select select-bordered w-full" :disabled="loadingFeatures">
+            <option :value="null" disabled>{{ loadingFeatures ? '加载 Feature 中…' : '选择 Feature…' }}</option>
+            <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}（{{ featureStateName(f.state) }}）</option>
           </select>
-          <p v-if="!features.length && !loadingSpecs" class="text-xs text-base-content/40">暂无 Feature，可先到需求页创建</p>
+          <p v-if="!features.length && !loadingSpecs && !loadingFeatures" class="text-xs text-base-content/40">暂无 Feature，可先到需求页创建</p>
         </fieldset>
 
         <fieldset class="fieldset">
@@ -71,8 +76,16 @@
           </div>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">执行基线分支</legend>
-          <input v-model.trim="baseBranch" class="input input-bordered w-full" :placeholder="selectedRepo?.default_branch || 'main'" />
+          <legend class="fieldset-legend">执行基线分支<span class="text-error" aria-hidden="true">*</span></legend>
+          <input
+            v-model.trim="baseBranch"
+            class="input input-bordered w-full"
+            :class="{ 'input-error': branchErrors.baseBranch }"
+            :placeholder="selectedRepo?.default_branch || 'main'"
+            :aria-invalid="!!branchErrors.baseBranch"
+            :aria-describedby="branchErrors.baseBranch ? 'err-baseBranch' : undefined"
+          />
+          <p v-if="branchErrors.baseBranch" id="err-baseBranch" class="text-xs text-error mt-1" role="alert">{{ branchErrors.baseBranch }}</p>
           <p class="text-xs text-base-content/40">默认取代码库默认分支，可按需修改；agent 将基于该分支创建执行分支。</p>
         </fieldset>
       </div>
@@ -136,30 +149,34 @@
       </div>
     </div>
 
-    <!-- 确认下发 modal（模式同 APIs.vue 分组 modal） -->
-    <dialog class="modal" :open="confirmDlg">
-      <div class="modal-box">
-        <h3 class="font-bold text-lg mb-3">确认下发执行</h3>
-        <table class="table table-zebra table-sm">
-          <tbody>
-            <tr><td class="w-28 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
-            <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">v{{ specVer }}<span v-if="selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
-            <tr><td class="text-base-content/60">代码库 × 分支</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
-            <tr><td class="text-base-content/60">运行器</td><td class="text-sm">{{ executor }}</td></tr>
-          </tbody>
-        </table>
-        <p class="text-xs text-base-content/50 mt-3">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
-        <!-- 409（如同 repo 已有运行中流水线）内联展示，modal 保持打开 -->
-        <div v-if="submitErr" role="alert" class="alert alert-error text-sm mt-3 py-2">
-          <span>{{ submitErr }}</span>
-        </div>
-        <div class="modal-action">
-          <button class="btn" :disabled="creating" @click="confirmDlg = false">取消</button>
-          <button class="btn btn-primary" :class="{ loading: creating }" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="submit">确认下发</button>
-        </div>
+    <!-- 确认下发 modal（AppModal，E2/P2-1） -->
+    <AppModal :open="confirmDlg" title="确认下发执行" @close="confirmDlg = false">
+      <table class="table table-zebra table-sm">
+        <tbody>
+          <tr><td class="w-28 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
+          <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">v{{ specVer }}<span v-if="selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
+          <tr><td class="text-base-content/60">代码库 × 分支</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
+          <tr><td class="text-base-content/60">运行器</td><td class="text-sm">{{ executor }}</td></tr>
+        </tbody>
+      </table>
+      <p class="text-xs text-base-content/50 mt-3">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
+      <!-- 409（如同 repo 已有运行中流水线）内联展示，modal 保持打开 -->
+      <div v-if="submitErr" role="alert" class="alert alert-error text-sm mt-3 py-2">
+        <span>{{ submitErr }}</span>
       </div>
-      <form method="dialog" class="modal-backdrop" @click="confirmDlg = false"><button>close</button></form>
-    </dialog>
+      <div class="modal-action">
+        <button class="btn" :disabled="creating" @click="confirmDlg = false">取消</button>
+        <button
+          class="btn btn-primary"
+          :class="{ 'btn-disabled': !canCreate }"
+          :disabled="creating || !!dispatchBlock"
+          :title="!canCreate ? deniedText : dispatchBlock"
+          @click="submit"
+        >
+          <span v-if="creating" class="loading loading-spinner loading-sm"></span>确认下发
+        </button>
+      </div>
+    </AppModal>
   </div>
 </template>
 
@@ -169,11 +186,20 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, errMsg } from '../api/http'
 import { createPipeline, executors as fetchExecutors } from '../api/pipelines'
 import { toast, confirmDialog } from '../ui/feedback'
+import AppModal from '../ui/AppModal.vue'
+import { useForm } from '../ui/useForm'
+import { featureStateName, rbacDeniedText } from '../ui/labels'
+import { useAuth } from '../stores/auth'
 
 interface FeatureRow { id: number; title: string; state: string }
 interface SpecVerRow { version: number; content: string; frozen: boolean }
 interface RepoRow { id: number; name: string; default_branch: string; description?: string }
 interface ExecutorRow { name: string; available: boolean; reason: string }
+
+const auth = useAuth()
+// 后端创建流水线要求 entity:write
+const canCreate = computed(() => auth.can('entity:write'))
+const deniedText = rbacDeniedText(['entity:write'])
 
 const route = useRoute()
 const router = useRouter()
@@ -185,7 +211,6 @@ const step = ref(1)
 const featureId = ref<number | null>(null)
 const specVer = ref<number | null>(null)
 const repoId = ref<number | null>(null)
-const baseBranch = ref('')
 const executor = ref('')
 
 // 数据
@@ -195,6 +220,20 @@ const specVersions = ref<SpecVerRow[]>([])
 const artifacts = ref<any>({})
 const repos = ref<RepoRow[]>([])
 const executors = ref<ExecutorRow[]>([])
+
+// E2：features 拉取失败 → 步骤 1 内联 ErrorState（retry 只重拉 features）
+const loadingFeatures = ref(false)
+const featuresError = ref('')
+
+// E2/A3：基线分支字段级校验（nextHint 保留为流程闸）
+const { form: branchForm, errors: branchErrors, run: runBranch } = useForm(
+  { baseBranch: [{ type: 'required', msg: '请填写执行基线分支' }] },
+  { baseBranch: '' },
+)
+const baseBranch = computed({
+  get: () => branchForm.baseBranch,
+  set: (v: string) => (branchForm.baseBranch = v),
+})
 
 // 加载/流程态
 const loadingSpecs = ref(false)
@@ -252,12 +291,17 @@ async function next() {
       if (!go) return
     }
   }
+  // step2：分支字段级校验（nextHint 仍是流程闸，此处补可见错误）
+  if (step.value === 2) {
+    const ok = await runBranch(async () => {})
+    if (!ok) return
+  }
   step.value++
   if (step.value === 3) loadExecutors()
 }
 
 function onRepoPick(r: RepoRow) {
-  // 分支默认跟随所选代码库的默认分支。
+  // 分支默认跟随所选代码库的默认分支（输入触发已出错字段的重校验，错消即清）。
   baseBranch.value = r.default_branch || 'main'
 }
 
@@ -279,7 +323,7 @@ function openConfirm() {
 }
 
 async function submit() {
-  if (creating.value || dispatchBlock.value) return
+  if (creating.value || dispatchBlock.value || !canCreate.value) return
   creating.value = true
   try {
     const { data } = await createPipeline({
@@ -338,11 +382,22 @@ watch(featureId, async (id) => {
 onMounted(async () => {
   const q = route.query.feature
   const qid = Number(Array.isArray(q) ? q[0] : q)
-  try {
-    const { data } = await api.get('/features')
-    features.value = data || []
-  } catch { /* 拦截器已 toast */ }
+  await loadFeatures()
   // 入口 query：/pipelines/new?feature=<id>，预选后仍可在 step1 改选。
   if (qid > 0) featureId.value = qid
 })
+
+// E2：features 独立拉取（失败呈现步骤 1 内联 ErrorState，可单独重试）
+async function loadFeatures() {
+  loadingFeatures.value = true
+  featuresError.value = ''
+  try {
+    const { data } = await api.get('/features', { _silent: true })
+    features.value = data || []
+  } catch (e) {
+    featuresError.value = errMsg(e)
+  } finally {
+    loadingFeatures.value = false
+  }
+}
 </script>

@@ -1,109 +1,180 @@
 <template>
   <div>
-    <!-- 首次使用引导 -->
-    <div v-if="onboarding && !onboarding.done" class="card bg-gradient-to-br from-primary/10 to-base-100 shadow-sm mb-4">
-      <div class="card-body p-5">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <h3 class="font-bold">欢迎使用 Sentia — 按这几步让团队跑起来</h3>
-          <span class="text-xs text-base-content/50">完成后此卡片自动消失</span>
-        </div>
-        <ul class="mt-3 space-y-2">
-          <li v-for="(s, i) in onboarding.steps" :key="s.key" class="flex items-center gap-3">
-            <span
-              class="w-6 h-6 rounded-full flex items-center justify-center text-xs shrink-0"
-              :class="s.done ? 'bg-success text-success-content' : 'bg-base-300 text-base-content/60'"
-            >{{ s.done ? '✓' : i + 1 }}</span>
-            <span class="text-sm" :class="s.done ? 'line-through text-base-content/40' : ''">{{ s.label }}</span>
-            <span v-if="s.optional" class="badge badge-xs badge-ghost">可选</span>
-            <router-link v-if="!s.done" :to="s.route" class="btn btn-xs btn-outline ml-auto">去设置</router-link>
-          </li>
-        </ul>
+    <!-- 首载骨架：统计卡区 + 下方资源卡/过程指标卡占位 -->
+    <template v-if="loading">
+      <PageSkeleton variant="cards" :count="8" />
+      <div class="grid md:grid-cols-2 gap-3 mt-4">
+        <PageSkeleton variant="cards" :count="3" />
+        <PageSkeleton variant="cards" :count="3" />
       </div>
-    </div>
+    </template>
 
-    <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-      <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold text-primary">{{ v }}</div>
-          <div class="text-xs text-base-content/60">{{ stateName(k) }}</div>
-        </div>
-      </div>
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold">{{ stats.feature_total || 0 }}</div>
-          <div class="text-xs text-base-content/60">功能总数</div>
-        </div>
-      </div>
-    </div>
+    <ErrorState v-else-if="error" :error="error" title="仪表盘加载失败" @retry="reload" />
 
-    <div class="grid md:grid-cols-2 gap-3 mt-4">
-      <div class="card bg-base-100 shadow-sm">
+    <template v-else>
+      <!-- 首次使用引导 -->
+      <div v-if="onboarding && !onboarding.done" class="card bg-gradient-to-br from-primary/10 to-base-100 shadow-sm mb-4">
+        <div class="card-body p-5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h3 class="font-bold">欢迎使用 Sentia — 按这几步让团队跑起来</h3>
+            <span class="text-xs text-base-content/50">完成后此卡片自动消失</span>
+          </div>
+          <ul class="mt-3 space-y-2">
+            <li v-for="(s, i) in onboarding.steps" :key="s.key" class="flex items-center gap-3">
+              <span
+                class="w-6 h-6 rounded-full flex items-center justify-center text-xs shrink-0"
+                :class="s.done ? 'bg-success text-success-content' : 'bg-base-300 text-base-content/60'"
+              >{{ s.done ? '✓' : i + 1 }}</span>
+              <span class="text-sm" :class="s.done ? 'line-through text-base-content/40' : ''">{{ s.label }}</span>
+              <span v-if="s.optional" class="badge badge-xs badge-ghost">可选</span>
+              <router-link v-if="!s.done" :to="s.route" class="btn btn-xs btn-outline ml-auto">去设置</router-link>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- C3：待我确认的审批（零待办不渲染；30s 可见性感知轮询） -->
+      <div v-if="pending.length" class="card bg-base-100 shadow-sm mb-4">
+        <div class="card-body p-5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h3 class="font-bold">待我确认的审批（{{ pending.length }}）</h3>
+            <span class="text-xs text-base-content/50">每 30 秒自动刷新</span>
+          </div>
+          <!-- 降级条（复用基座语义，compact） -->
+          <div v-if="pendingPolling.degraded.value" class="text-xs text-warning bg-warning/10 rounded px-2 py-1 inline-block">
+            待办刷新暂不可用，显示上次结果
+          </div>
+          <!-- n>5 时按 gate_role 分组小标题 -->
+          <template v-for="grp in pendingGroups" :key="grp.role">
+            <p v-if="pendingGroups.length > 1" class="text-xs font-semibold text-base-content/50 mt-2 mb-1">{{ grp.role }}（{{ grp.items.length }}）</p>
+            <div
+              v-for="p in grp.items"
+              :key="`${p.run_id}:${p.node_id}`"
+              class="flex items-center gap-2 py-2 border-b border-base-200 last:border-0 flex-wrap text-sm"
+            >
+              <span class="badge badge-sm badge-outline">{{ p.gate_role }}</span>
+              <router-link
+                class="link link-primary"
+                :to="`/features/${p.feature_id}?run=${p.run_id}`"
+              >{{ p.feature_title }}</router-link>
+              <span class="text-base-content/60">{{ p.node_id }} {{ p.title }}</span>
+              <span v-for="r in (p.repos || []).slice(0, 2)" :key="r" class="badge badge-ghost badge-xs">{{ r }}</span>
+              <span v-if="(p.repos || []).length > 2" class="badge badge-ghost badge-xs">+{{ p.repos.length - 2 }}</span>
+              <span class="text-xs" :class="waitOverdue(p.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
+                已等待 {{ fmtWaitSeconds(p.waiting_seconds) }}{{ waitOverdue(p.waiting_seconds) ? '（超时）' : '' }}
+              </span>
+              <router-link class="btn btn-xs btn-primary ml-auto" :to="`/features/${p.feature_id}?run=${p.run_id}`">去处理</router-link>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
+        <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="card bg-base-100 shadow-sm">
+          <div class="card-body p-4 text-center">
+            <div class="text-2xl font-bold text-primary">{{ v }}</div>
+            <div class="text-xs text-base-content/60">{{ featureStateName(k) }}</div>
+          </div>
+        </div>
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body p-4 text-center">
+            <div class="text-2xl font-bold">{{ stats.feature_total || 0 }}</div>
+            <div class="text-xs text-base-content/60">功能总数</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-3 mt-4">
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body p-4">
+            <p>代码库：{{ stats.repo_count || 0 }}</p>
+            <p>API 接口：{{ stats.api_count || 0 }}</p>
+            <p>探测到的运行时：{{ stats.probe_count || 0 }}</p>
+          </div>
+        </div>
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body p-4">
+            <p>已发布 feature：{{ stats.cycle?.released || 0 }}</p>
+            <p>平均交付周期（天）：{{ fmtDays(stats.cycle?.avg_cycle_days) }}</p>
+            <p class="text-xs text-base-content/50">北极星：发布后 N 个 feature 平均周期 vs 前 N 个，缩短 ≥40%</p>
+          </div>
+        </div>
+      </div>
+
+      <h4 class="font-semibold mt-6 mb-2">过程指标</h4>
+      <div class="grid md:grid-cols-3 gap-3">
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body p-4 text-center">
+            <div class="text-2xl font-bold text-primary">{{ (stats.process?.gate_pass_rate ?? 0).toFixed(0) }}%</div>
+            <div class="text-xs text-base-content/60">gate 一次通过率（{{ stats.process?.gate_approves || 0 }}/{{ (stats.process?.gate_approves || 0) + (stats.process?.gate_rejects || 0) }}）</div>
+          </div>
+        </div>
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body p-4 text-center">
+            <div class="text-2xl font-bold">{{ latestMonthCount }}</div>
+            <div class="text-xs text-base-content/60">月均完成 workflow（本月）</div>
+          </div>
+        </div>
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body p-4 text-center">
+            <div class="text-2xl font-bold">{{ stats.process?.chatbot_weekly_active || 0 }}</div>
+            <div class="text-xs text-base-content/60">chatbot 周活跃会话</div>
+          </div>
+        </div>
+      </div>
+      <div v-if="(stats.process?.workflows_done_months || []).length" class="card bg-base-100 shadow-sm mt-3">
         <div class="card-body p-4">
-          <p>代码库：{{ stats.repo_count || 0 }}</p>
-          <p>API 接口：{{ stats.api_count || 0 }}</p>
-          <p>探测到的运行时：{{ stats.probe_count || 0 }}</p>
+          <p v-for="m in stats.process.workflows_done_months" :key="m.month" class="text-sm">
+            {{ m.month }}：完成 {{ m.count }} 个 workflow
+          </p>
         </div>
       </div>
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4">
-          <p>已发布 feature：{{ stats.cycle?.released || 0 }}</p>
-          <p>平均交付周期（天）：{{ fmtDays(stats.cycle?.avg_cycle_days) }}</p>
-          <p class="text-xs text-base-content/50">北极星：发布后 N 个 feature 平均周期 vs 前 N 个，缩短 ≥40%</p>
-        </div>
-      </div>
-    </div>
-
-    <h4 class="font-semibold mt-6 mb-2">过程指标</h4>
-    <div class="grid md:grid-cols-3 gap-3">
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold text-primary">{{ (stats.process?.gate_pass_rate ?? 0).toFixed(0) }}%</div>
-          <div class="text-xs text-base-content/60">gate 一次通过率（{{ stats.process?.gate_approves || 0 }}/{{ (stats.process?.gate_approves || 0) + (stats.process?.gate_rejects || 0) }}）</div>
-        </div>
-      </div>
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold">{{ latestMonthCount }}</div>
-          <div class="text-xs text-base-content/60">月均完成 workflow（本月）</div>
-        </div>
-      </div>
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-4 text-center">
-          <div class="text-2xl font-bold">{{ stats.process?.chatbot_weekly_active || 0 }}</div>
-          <div class="text-xs text-base-content/60">chatbot 周活跃会话</div>
-        </div>
-      </div>
-    </div>
-    <div v-if="(stats.process?.workflows_done_months || []).length" class="card bg-base-100 shadow-sm mt-3">
-      <div class="card-body p-4">
-        <p v-for="m in stats.process.workflows_done_months" :key="m.month" class="text-sm">
-          {{ m.month }}：完成 {{ m.count }} 个 workflow
-        </p>
-      </div>
-    </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { api } from '../api/http'
+import { useAsyncPage } from '../ui/useAsyncPage'
+import { usePolling } from '../ui/usePolling'
+import PageSkeleton from '../ui/PageSkeleton.vue'
+import ErrorState from '../ui/ErrorState.vue'
+import { featureStateName } from '../ui/labels'
+import { fmtWaitSeconds, waitOverdue } from '../ui/format'
 
-const stats = ref<any>({})
-const onboarding = ref<any>(null)
-const names: Record<string, string> = {
-  draft: '草稿', specified: '已出 spec', planned: '已排期', in_test: '测试中',
-  accepted: '已验收', released: '已发布', archived: '已归档',
-}
-const stateName = (k: string) => names[k] || k
+// 页面数据加载走四态契约：请求 _silent（失败由 ErrorState 呈现，不再依赖 toast）
+const { data, loading, error, reload } = useAsyncPage(async () => {
+  const [st, ob] = await Promise.all([
+    api.get('/stats/dashboard', { _silent: true }),
+    api.get('/onboarding', { _silent: true }),
+  ])
+  return { stats: st.data, onboarding: ob.data }
+})
+
+// ---------- C3：待我确认的审批 ----------
+// 独立 useAsyncPage（error 静默——主区已有 ErrorState，待办卡失败只隐藏）+
+// usePolling 30s 低频轮询（_silent，可见性感知与退避由基座承担）。
+const { data: pendingData, reload: reloadPending } = useAsyncPage(async () => {
+  const { data } = await api.get('/gates/pending', { _silent: true })
+  return data || []
+}, { immediate: false })
+const pendingPolling = usePolling(() => reloadPending(), { interval: 30000 })
+pendingPolling.start()
+reloadPending()
+
+const pending = computed<any[]>(() => pendingData.value || [])
+// 排序沿用服务端（等待最久在前）；n>5 时按 gate_role 分组
+const pendingGroups = computed(() => {
+  const items = pending.value
+  if (items.length <= 5) return [{ role: '', items }]
+  const m = new Map<string, any[]>()
+  for (const p of items) m.set(p.gate_role, [...(m.get(p.gate_role) || []), p])
+  return [...m.entries()].map(([role, list]) => ({ role, items: list }))
+})
+
+const stats = computed<any>(() => data.value?.stats || {})
+const onboarding = computed<any>(() => data.value?.onboarding || null)
 const fmtDays = (v: any) => (v ? Number(v).toFixed(1) : '-')
 const latestMonthCount = computed(() => stats.value.process?.workflows_done_months?.[0]?.count ?? 0)
-
-onMounted(async () => {
-  const [{ data }, { data: ob }] = await Promise.all([
-    api.get('/stats/dashboard'),
-    api.get('/onboarding'),
-  ])
-  stats.value = data
-  onboarding.value = ob
-})
 </script>

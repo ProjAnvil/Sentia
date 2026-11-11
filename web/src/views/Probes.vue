@@ -10,72 +10,124 @@
             <span class="label-text">{{ p.name }}</span>
           </label>
         </div>
-        <button class="btn btn-primary btn-sm mt-3" @click="saveProbes">保存</button>
+        <button
+          class="btn btn-primary btn-sm mt-3"
+          :class="{ 'btn-disabled': !canWrite }"
+          :title="canWrite ? undefined : deniedText"
+          @click="saveProbes"
+        >保存</button>
       </div>
     </div>
 
-    <div class="flex items-center justify-between mb-3">
-      <p class="text-sm text-base-content/60">只读探测宿主机工具链（uv / python3 / JAVA_HOME），结果进 feature 上下文</p>
-      <button class="btn btn-primary btn-sm" :class="{ loading: refreshing }" @click="refresh">重新探测</button>
+    <div class="flex items-center justify-between mb-3 gap-3 flex-wrap">
+      <p class="text-sm text-base-content/60">只读探测宿主机工具链（uv / python3 / JAVA_HOME / agent CLI：claude、codex），结果进 feature 上下文</p>
+      <button
+        class="btn btn-primary btn-sm"
+        :disabled="probing"
+        :class="{ 'btn-disabled': !canWrite }"
+        :title="!canWrite ? deniedText : probing ? '探测进行中' : undefined"
+        @click="runProbe()"
+      >
+        <span v-if="probing" class="loading loading-spinner loading-sm"></span>重新探测
+      </button>
     </div>
-    <div class="card bg-base-100 shadow-sm">
-      <table class="table table-zebra">
-        <thead><tr><th>名称</th><th>类别</th><th>版本</th><th>路径</th><th>探测时间</th></tr></thead>
-        <tbody>
-          <tr v-for="row in list" :key="row.id">
-            <td class="font-medium">{{ row.name }}</td>
-            <td><span class="badge badge-xs badge-ghost">{{ row.kind }}</span></td>
-            <td>{{ row.version }}</td>
-            <td class="max-w-md truncate text-xs" :title="row.path">{{ row.path }}</td>
-            <td class="text-xs">{{ row.discovered_at }}</td>
-          </tr>
-        </tbody>
-      </table>
+
+    <!-- 长任务反馈（P1-6）：耗时计数 + >10s 次行提示 + 细进度条 -->
+    <div v-if="probing" class="mb-3">
+      <p class="text-xs text-base-content/60">{{ probeHint || '探测运行环境中…' }}</p>
+      <p v-if="probeSlow" class="text-xs text-base-content/40">任务较大，可能需要 1–2 分钟，可先处理其他页面</p>
+      <progress class="progress progress-info w-full h-1 mt-1" :aria-hidden="true"></progress>
     </div>
+
+    <DataTable
+      v-model:page="page"
+      v-model:keyword="keyword"
+      :rows="list"
+      :loading="loading"
+      :error="error"
+      :columns="5"
+      :searchable="{ placeholder: '搜索名称 / 类别', predicate: matchProbe }"
+      @retry="reload"
+    >
+      <template #columns>
+        <th>名称</th><th>类别</th><th>版本</th><th>路径</th><th>探测时间</th>
+      </template>
+      <template #row="{ row }">
+        <tr>
+          <td class="font-medium">{{ row.name }}</td>
+          <td><span class="badge badge-xs badge-ghost">{{ row.kind }}</span></td>
+          <td>{{ row.version }}</td>
+          <td class="max-w-md truncate text-xs" :title="row.path">{{ row.path }}</td>
+          <td class="text-xs">{{ row.discovered_at }}</td>
+        </tr>
+      </template>
+      <template #empty="{ sourceTotal }">
+        <template v-if="sourceTotal === 0">
+          还没有探测记录——<button class="btn btn-xs btn-ghost text-primary" :disabled="probing" @click="runProbe()">重新探测</button>
+        </template>
+        <template v-else>没有匹配的探测记录 <button class="btn btn-xs" @click="keyword = ''">清除搜索</button></template>
+      </template>
+    </DataTable>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
+import { useAsyncPage } from '../ui/useAsyncPage'
+import { useLongTask } from '../ui/useLongTask'
+import DataTable from '../ui/DataTable.vue'
+import { useAuth } from '../stores/auth'
+import { rbacDeniedText } from '../ui/labels'
 
-const list = ref<any[]>([])
-const refreshing = ref(false)
+const auth = useAuth()
+const canWrite = computed(() => auth.can('entity:write'))
+const deniedText = rbacDeniedText(['entity:write'])
+
+const page = ref(1)
+const keyword = ref('')
 const probeOff = ref<string[]>([])
+// E3：后端 probe.go 已注册 claude/codex（--version 在位探测，缺席不算错误）
 const probeOptions = [
   { key: 'uv', name: 'uv' },
   { key: 'python3', name: 'python3' },
   { key: 'java', name: 'JAVA_HOME / JDK' },
+  { key: 'claude', name: 'Claude CLI（agent 执行器）' },
+  { key: 'codex', name: 'Codex CLI（agent 执行器）' },
 ]
 
-async function load() {
-  const { data } = await api.get('/probes')
-  list.value = data
-}
-async function loadSettings() {
-  const { data } = await api.get('/settings')
-  for (const s of data) {
-    if (s.key === 'probe.disabled' && s.value) probeOff.value = s.value.split(',').filter(Boolean)
-  }
-}
+// 四态（/probes + /settings 并拉，_silent）
+const { data, loading, error, reload } = useAsyncPage(async () => {
+  const [p, s] = await Promise.all([
+    api.get('/probes', { _silent: true }),
+    api.get('/settings', { _silent: true }),
+  ])
+  const off = (s.data || []).find((x: any) => x.key === 'probe.disabled')?.value
+  return { list: p.data || [], off: off ? off.split(',').filter(Boolean) : [] }
+})
+const list = computed(() => data.value?.list || [])
+
+// 页数据到达后回填探测开关勾选
+watch(data, (d) => {
+  if (d) probeOff.value = d.off
+})
+
+const matchProbe = (row: any, kw: string) =>
+  `${row.name} ${row.kind}`.toLowerCase().includes(kw.toLowerCase())
+
 async function saveProbes() {
+  if (!canWrite.value) return
   try {
     await api.put('/settings', { key: 'probe.disabled', value: probeOff.value.join(',') })
     toast('探测开关已保存', 'success')
   } catch (e) { toast(errMsg(e), 'error') }
 }
-async function refresh() {
-  refreshing.value = true
-  try {
-    const { data } = await api.post('/probes/refresh')
-    toast(`探测完成：${data.count} 项`, 'success')
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-  finally { refreshing.value = false }
-}
-onMounted(() => {
-  load()
-  loadSettings()
-})
+
+// 重新探测（useLongTask，label「探测运行环境」）；错误 toast 由拦截器弹出
+const { run: runProbe, running: probing, hint: probeHint, slow: probeSlow } = useLongTask(async () => {
+  const { data } = await api.post('/probes/refresh')
+  toast(`探测完成：${data.count} 项`, 'success')
+  reload()
+}, { label: '探测运行环境' })
 </script>

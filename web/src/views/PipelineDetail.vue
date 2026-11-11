@@ -1,15 +1,14 @@
 <template>
   <div>
-    <!-- 初始加载失败 -->
-    <div v-if="loadError" class="card bg-base-100 shadow-sm py-16 text-center">
-      <p class="text-sm text-error mb-3">加载失败：{{ loadError }}</p>
-      <button class="btn btn-sm" @click="initialLoad">重试</button>
-    </div>
-    <!-- 初始加载中 -->
-    <div v-else-if="!pipeline" class="card bg-base-100 shadow-sm py-16 text-center">
-      <span class="loading loading-spinner loading-md"></span>
-      <p class="text-sm text-base-content/50 mt-2">加载流水线中…</p>
-    </div>
+    <!-- E2：首载接四态基座（detail 骨架 / ErrorState / 404 NotFoundState） -->
+    <PageSkeleton v-if="loading" variant="detail" />
+    <ErrorState v-else-if="error" :error="error" title="流水线加载失败" @retry="reload" />
+    <NotFoundState
+      v-else-if="notFound"
+      title="找不到该流水线"
+      desc="该流水线可能已被删除，或链接不正确。"
+      :back-to="{ text: '返回流水线列表', to: '/pipelines' }"
+    />
 
     <template v-else>
       <!-- 头部卡：#id + Feature 链接 + spec 版本 + 执行器 + 状态 + 操作 -->
@@ -17,7 +16,7 @@
         <div class="card-body p-5">
           <div class="flex items-center gap-3 flex-wrap">
             <h3 class="text-lg font-bold">流水线 #{{ pipeline.id }}</h3>
-            <span class="badge" :class="statusClass(pipeline.status)">{{ statusName(pipeline.status) }}</span>
+            <span class="badge" :class="pipelineStatusBadgeClass(pipeline.status)">{{ pipelineStatusName(pipeline.status) }}</span>
             <a
               class="link link-primary text-sm cursor-pointer"
               :title="`查看 Feature #${pipeline.feature_id}`"
@@ -27,10 +26,11 @@
             <span class="badge badge-outline badge-sm">{{ pipeline.executor }}</span>
             <span class="text-xs text-base-content/50 font-mono truncate max-w-56" :title="pipeline.branch_name">{{ pipeline.branch_name }}</span>
             <div class="ml-auto flex items-center gap-2">
+              <!-- E2：「实时」指示 = polling.active -->
               <span
-                v-if="pollActive"
+                v-if="polling.active.value"
                 class="text-xs text-base-content/40 flex items-center gap-1"
-                title="每 5 秒自动刷新；页面切后台降为 30 秒"
+                title="每 5 秒自动刷新；页面切后台暂停、回到前台立即补齐"
               >
                 <span class="loading loading-spinner loading-xs"></span>实时
               </span>
@@ -79,9 +79,17 @@
         <!-- 右栏：页签（日志 / 测试结果 / 变更与回传） -->
         <div class="xl:col-span-3 card bg-base-100 shadow-sm">
           <div class="card-body p-5">
-            <div role="tablist" class="tabs tabs-bordered">
-              <button class="tab" :class="{ 'tab-active': tab === 'logs' }" @click="tab = 'logs'">日志</button>
+            <!-- B1：tabs 方向键切换（role=tablist/tab + ArrowLeft/Right） -->
+            <div
+              ref="tablistEl"
+              role="tablist"
+              class="tabs tabs-bordered"
+              @keydown="onTablistKeydown"
+            >
+              <button role="tab" :aria-selected="tab === 'logs'" class="tab" :class="{ 'tab-active': tab === 'logs' }" @click="tab = 'logs'">日志</button>
               <button
+                role="tab"
+                :aria-selected="tab === 'tests'"
                 class="tab"
                 :class="{ 'tab-active': tab === 'tests' }"
                 :disabled="!testReport"
@@ -89,6 +97,8 @@
                 @click="tab = 'tests'"
               >测试结果</button>
               <button
+                role="tab"
+                :aria-selected="tab === 'diff'"
                 class="tab"
                 :class="{ 'tab-active': tab === 'diff' }"
                 :disabled="!diffReady"
@@ -102,10 +112,11 @@
               <div v-if="pipeline.stale_heartbeat" role="alert" class="alert alert-warning py-2 text-sm mb-2">
                 <span>与 agent 失去连接，正在重试…</span>
               </div>
+              <!-- E2：连接中断细条 = 基座 polling.degraded（连续失败降级语义） -->
               <div
-                v-if="interrupted"
+                v-if="polling.degraded.value"
                 role="status"
-                class="text-xs text-warning bg-warning/10 rounded px-3 py-1.5 mb-2"
+                class="text-xs text-warning bg-warning/10 rounded px-3 py-1.5 mb-2 transition-all duration-200 ease-out"
               >连接中断，等待下次轮询重试…</div>
 
               <div class="relative">
@@ -222,7 +233,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   backfillPipeline,
@@ -233,8 +244,13 @@ import {
   reviewPipeline,
   type Pipeline,
 } from '../api/pipelines'
-import { errMsg } from '../api/http'
 import { confirmDialog, promptDialog, toast } from '../ui/feedback'
+import { useAsyncPage } from '../ui/useAsyncPage'
+import { usePolling } from '../ui/usePolling'
+import PageSkeleton from '../ui/PageSkeleton.vue'
+import ErrorState from '../ui/ErrorState.vue'
+import NotFoundState from '../ui/NotFoundState.vue'
+import { pipelineStatusName, pipelineStatusBadgeClass } from '../ui/labels'
 
 // ---------- 类型（后端 snake_case 直传，不做映射） ----------
 
@@ -264,22 +280,8 @@ interface TestReport {
 const STAGES = ['dispatching', 'coding', 'testing', 'reporting'] as const
 const STAGE_NAMES: Record<string, string> = { dispatching: '下发', coding: '编码', testing: '测试', reporting: '回传' }
 
-// 状态 → 徽标（与 Pipelines.vue 同口径；两处需同步维护）
-const STATUS: Record<string, { cls: string; name: string }> = {
-  dispatching: { cls: 'badge-info', name: '运行中' },
-  coding: { cls: 'badge-info', name: '运行中' },
-  testing: { cls: 'badge-info', name: '运行中' },
-  reporting: { cls: 'badge-info', name: '运行中' },
-  queued: { cls: 'badge-ghost', name: '排队中' },
-  waiting_review: { cls: 'badge-warning', name: '等审核' },
-  paused: { cls: 'badge-warning', name: '已暂停' },
-  success: { cls: 'badge-success', name: '成功' },
-  failed: { cls: 'badge-error', name: '失败' },
-  cancelled: { cls: 'badge-error', name: '已取消' },
-  rejected: { cls: 'badge-error', name: '已驳回' },
-}
-const statusClass = (s: string) => STATUS[s]?.cls || 'badge-ghost'
-const statusName = (s: string) => STATUS[s]?.name || s
+// 状态徽标统一走 labels.ts（P1-5：删除本文件与 Pipelines.vue 各自的 STATUS 常量）
+// pipelineStatusName / pipelineStatusBadgeClass 见 imports。
 
 // 轮询停止的终态集合（waiting_review 停轮询，审核/回填动作后手动重启）
 const TERMINAL = ['success', 'failed', 'cancelled', 'rejected', 'waiting_review']
@@ -305,21 +307,31 @@ const router = useRouter()
 const pid = Number(route.params.id)
 
 const pipeline = ref<PipelineDetail | null>(null)
-const loadError = ref('')
 
 const tab = ref<'logs' | 'tests' | 'diff'>('logs')
 const logs = ref<LogRow[]>([])
 const cursor = ref(0) // 已拉取到的最后一条 seq（增量游标）
-const interrupted = ref(false) // 轮询请求失败 → 「连接中断」细条
 const following = ref(true) // 日志自动跟随（距底 <40px）
 const logBox = ref<HTMLDivElement>()
+const tablistEl = ref<HTMLDivElement>()
 
 const diff = ref<DiffInfo | null>(null)
 
 const acting = ref(false) // pause/resume/cancel/retry 提交中
 const reviewing = ref(false)
 const backfilling = ref(false)
-const pollActive = ref(false) // 轮询进行中（头部「实时」指示）
+
+// ---------- B1：页签方向键切换 ----------
+function onTablistKeydown(e: KeyboardEvent) {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+  e.preventDefault()
+  const btns = Array.from(tablistEl.value?.querySelectorAll<HTMLButtonElement>('button[role="tab"]:not([disabled])') || [])
+  if (!btns.length) return
+  const idx = btns.indexOf(document.activeElement as HTMLButtonElement)
+  const next = e.key === 'ArrowRight' ? (idx + 1 + btns.length) % btns.length : (idx - 1 + btns.length) % btns.length
+  btns[next]?.focus()
+  btns[next]?.click()
+}
 
 // ---------- 派生 ----------
 
@@ -423,66 +435,28 @@ watch(tab, (t) => {
   if (t === 'logs' && following.value) nextTick(scrollToBottom)
 })
 
-// ---------- 轮询（契约：5s 全量状态 + 增量日志；hidden 降 30s；终态停） ----------
+// ---------- E2：首载四态（useAsyncPage）+ 轮询（usePolling 替换自写实现） ----------
+// 轮询 fn 保留 fetchPipe + fetchLogs 双任务与 seq 游标；任一失败 → throw，
+// 由基座退避/降级（interrupted 细条 = polling.degraded，语义复用）。
+// 与旧实现的差异：hidden 由「降 30s」改为基座的「暂停 + 回前台补拉一次」。
 
-const POLL_MS = 5000
-const POLL_HIDDEN_MS = 30000
 const LOG_BATCH = 500 // 后端 ListEventsAfter 单次上限；整批拉满 → 继续追拉
-let timer: ReturnType<typeof setTimeout> | null = null
-let inFlight = false // 防 tick 重入
-let rerunAfter = false // 在飞期间收到刷新请求（如动作后）→ 完成后补一轮
-let disposed = false
 
-const pollInterval = () => (document.hidden ? POLL_HIDDEN_MS : POLL_MS)
+const { data, loading, error, notFound, reload } = useAsyncPage(async () => {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    // 无效 id → 404 语义（NotFoundState）
+    throw Object.assign(new Error('无效的流水线 id'), { response: { status: 404 } })
+  }
+  const { data } = await getPipeline(pid, true)
+  return data
+})
 
-function stopTimer() {
-  if (timer) {
-    clearTimeout(timer)
-    timer = null
-  }
-}
-
-function schedule() {
-  stopTimer()
-  if (disposed || isTerminal(pipeline.value?.status)) {
-    pollActive.value = false
-    return
-  }
-  pollActive.value = true
-  timer = setTimeout(() => {
-    timer = null
-    void tick()
-  }, pollInterval())
-}
-
-// 全量状态 + 增量日志（两者均 _silent：失败只置「连接中断」细条，不 toast）
-async function tick(withPipe = true): Promise<void> {
-  if (disposed) return
-  if (inFlight) {
-    rerunAfter = true
-    return
-  }
-  inFlight = true
-  try {
-    const jobs: Promise<boolean>[] = [fetchLogs()]
-    if (withPipe) jobs.unshift(fetchPipe())
-    const results = await Promise.all(jobs)
-    if (disposed) return
-    interrupted.value = results.some((ok) => !ok)
-    if (isTerminal(pipeline.value?.status)) {
-      stopTimer()
-      pollActive.value = false
-      return
-    }
-    schedule()
-  } finally {
-    inFlight = false
-    if (rerunAfter && !disposed) {
-      rerunAfter = false
-      void tick()
-    }
-  }
-}
+watch(data, (p) => {
+  if (!p) return
+  applyPipeline(p as PipelineDetail, true)
+  void fetchLogs() // 首拉全量日志（after=0）
+  syncPolling()
+})
 
 async function fetchPipe(): Promise<boolean> {
   try {
@@ -510,6 +484,18 @@ async function fetchLogs(): Promise<boolean> {
   }
 }
 
+const polling = usePolling(async () => {
+  const results = await Promise.all([fetchPipe(), fetchLogs()])
+  if (results.some((ok) => !ok)) throw new Error('轮询失败')
+  if (isTerminal(pipeline.value?.status)) polling.stop()
+}, { interval: 5000 })
+
+// 终态停轮询；非终态且未在轮询 → start（retry/resume 后由 applyPipeline 触发）
+function syncPolling() {
+  if (!pipeline.value) return
+  if (!isTerminal(pipeline.value.status) && !polling.active.value) polling.start()
+}
+
 function applyPipeline(p: PipelineDetail, initial = false) {
   const prev = pipeline.value?.status
   pipeline.value = p
@@ -518,24 +504,14 @@ function applyPipeline(p: PipelineDetail, initial = false) {
     if (p.status !== 'cancelled') void loadDiff()
     if (p.status === 'waiting_review' && !initial) tab.value = 'diff'
   }
+  syncPolling()
 }
 
-// 动作（retry/resume 后 status 应回 queued）或审核后手动立即拉一次并重启轮询：
-// 终态本地值不影响 tick（tick 只依据拉回的最新服务端状态决定停/续）。
+// 动作（retry/resume 后 status 应回 queued）或审核后手动立即拉一次：
+// 先按最新状态校正轮询开关，再 tick（不并发堆叠由基座防重入承担）。
 async function refreshNow() {
-  stopTimer()
-  pollActive.value = false
-  await tick()
-}
-
-function onVisibility() {
-  if (disposed) return
-  if (document.hidden) {
-    if (timer) schedule() // 切后台：把已排定的 5s 定时改排 30s
-  } else if (!isTerminal(pipeline.value?.status)) {
-    stopTimer()
-    void tick() // 回前台立即拉一次，随后恢复正常间隔
-  }
+  syncPolling()
+  await polling.tick()
 }
 
 // ---------- diff / 审核与回填 ----------
@@ -608,33 +584,4 @@ async function backfill() {
     backfilling.value = false
   }
 }
-
-// ---------- 生命周期 ----------
-
-async function initialLoad() {
-  loadError.value = ''
-  if (!Number.isInteger(pid) || pid <= 0) {
-    loadError.value = '无效的流水线 id'
-    return
-  }
-  try {
-    const { data } = await getPipeline(pid)
-    applyPipeline(data, true)
-  } catch (e) {
-    loadError.value = errMsg(e) // 拦截器已 toast
-    return
-  }
-  await tick(false) // 首拉全量日志（after=0）；非终态则启动轮询
-}
-
-onMounted(() => {
-  document.addEventListener('visibilitychange', onVisibility)
-  void initialLoad()
-})
-
-onUnmounted(() => {
-  disposed = true
-  stopTimer()
-  document.removeEventListener('visibilitychange', onVisibility)
-})
 </script>

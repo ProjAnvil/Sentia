@@ -1,0 +1,55 @@
+<template>
+  <div role="status" aria-live="polite" aria-label="正在加载，请稍候">
+    <!-- cards：复刻 Dashboard 统计卡栅格 -->
+    <div v-if="variant === 'cards'" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
+      <div v-for="i in count" :key="i" class="card bg-base-100 shadow-sm">
+        <div class="card-body p-4 items-center gap-2">
+          <div class="skeleton h-8 w-12"></div>
+          <div class="skeleton h-3 w-16"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- detail：标题行 + 正文块 -->
+    <div v-else-if="variant === 'detail'" class="space-y-4">
+      <div class="card bg-base-100 shadow-sm">
+        <div class="card-body p-5 gap-3">
+          <div class="skeleton h-6 w-64"></div>
+          <div class="flex gap-2">
+            <div class="skeleton h-4 w-16"></div>
+            <div class="skeleton h-4 w-16"></div>
+            <div class="skeleton h-4 w-12"></div>
+          </div>
+          <div class="skeleton h-32 w-full"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- table：表格结构占位（每行 5 列） -->
+    <div v-else class="card bg-base-100 shadow-sm">
+      <table class="table table-zebra">
+        <thead>
+          <tr>
+            <th v-for="i in 5" :key="i"><div class="skeleton h-3 w-12"></div></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="i in count" :key="i">
+            <td v-for="j in 5" :key="j"><div class="skeleton h-4 w-full"></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+
+const props = defineProps<{
+  variant: 'cards' | 'table' | 'detail'
+  count?: number
+}>()
+
+const count = computed(() => props.count ?? (props.variant === 'table' ? 6 : 8))
+</script>

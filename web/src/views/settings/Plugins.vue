@@ -5,20 +5,20 @@
         <h3 class="font-bold text-lg">插件中心</h3>
         <p class="text-xs text-base-content/50">插件在流水线运行时注入 agent 环境（skills / hooks / MCP），由 runner 物化。</p>
       </div>
-      <button class="btn btn-primary btn-sm" @click="openAdd">+ 添加来源</button>
+      <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openAdd">+ 添加来源</button>
     </div>
 
-    <div role="tablist" class="tabs tabs-bordered">
-      <button role="tab" class="tab" :class="{ 'tab-active': tab === 'installed' }" @click="tab = 'installed'">已安装</button>
-      <button role="tab" class="tab" :class="{ 'tab-active': tab === 'market' }" @click="enterMarket">市场</button>
+    <!-- B1：页签方向键切换 -->
+    <div ref="tablistEl" role="tablist" class="tabs tabs-bordered" @keydown="onTablistKeydown">
+      <button role="tab" :aria-selected="tab === 'installed'" class="tab" :class="{ 'tab-active': tab === 'installed' }" @click="tab = 'installed'">已安装</button>
+      <button role="tab" :aria-selected="tab === 'market'" class="tab" :class="{ 'tab-active': tab === 'market' }" @click="enterMarket">市场</button>
     </div>
 
-    <!-- Tab: 已安装 -->
+    <!-- Tab: 已安装（E2：四态接入，table 骨架 / ErrorState / 空态文案式） -->
     <div v-if="tab === 'installed'" class="card bg-base-100 shadow-sm">
       <div class="card-body p-0">
-        <div v-if="loadingPlugins" class="flex items-center justify-center gap-2 py-12 text-base-content/50">
-          <span class="loading loading-spinner loading-md"></span>加载中…
-        </div>
+        <PageSkeleton v-if="loadingPlugins" variant="table" :count="4" />
+        <ErrorState v-else-if="loadError" :error="loadError" title="插件列表加载失败" @retry="loadAll" />
         <table v-else class="table table-zebra">
           <thead>
             <tr>
@@ -31,7 +31,10 @@
           </thead>
           <tbody>
             <tr v-if="!plugins.length">
-              <td colspan="5" class="text-center text-base-content/50 py-10">暂无已安装插件</td>
+              <td colspan="5" class="text-center text-base-content/50 py-10">
+                暂无已安装插件——可到「市场」浏览并安装
+                <button class="btn btn-xs btn-ghost text-primary" @click="enterMarket">去市场</button>
+              </td>
             </tr>
             <tr v-for="p in plugins" :key="p.id">
               <td>
@@ -63,7 +66,7 @@
                 </label>
               </td>
               <td class="text-right">
-                <button class="btn btn-ghost btn-xs text-error" @click="onUninstall(p)">卸载</button>
+                <button class="btn btn-ghost btn-xs text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="onUninstall(p)">卸载</button>
               </td>
             </tr>
           </tbody>
@@ -77,10 +80,11 @@
         <select v-model="registryId" class="select select-bordered select-sm min-w-48" aria-label="插件来源">
           <option v-for="r in registries" :key="r.id" :value="r.id">{{ r.name }}</option>
         </select>
-        <button class="btn btn-sm" :class="{ loading: refreshing }" :disabled="!registryId || refreshing" @click="refreshCatalog">
+        <button class="btn btn-sm" :disabled="!registryId || refreshing" @click="refreshCatalog">
+          <span v-if="refreshing" class="loading loading-spinner loading-sm"></span>
           {{ refreshing ? '拉取中…' : '刷新目录' }}
         </button>
-        <button class="btn btn-ghost btn-xs" :disabled="!registryId || refreshing" @click="onRemoveRegistry">删除来源</button>
+        <button class="btn btn-ghost btn-xs" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" :disabled="!registryId || refreshing" @click="onRemoveRegistry">删除来源</button>
         <span v-if="refreshing" class="text-xs text-base-content/50 inline-flex items-center gap-1">
           <span class="loading loading-spinner loading-xs"></span>同步克隆源仓库，可能需要十几秒
         </span>
@@ -122,7 +126,7 @@
                     </div>
                     <p class="text-xs text-base-content/60 mt-1">{{ item.description || '暂无描述' }}</p>
                   </div>
-                  <button class="btn btn-primary btn-xs shrink-0" @click="openInstall(item)">安装</button>
+                  <button class="btn btn-primary btn-xs shrink-0" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openInstall(item)">安装</button>
                 </div>
               </div>
             </div>
@@ -131,61 +135,61 @@
       </template>
     </div>
 
-    <!-- 添加来源 modal -->
-    <dialog class="modal" :open="addDlg">
-      <div class="modal-box">
-        <h3 class="font-bold text-lg mb-3">添加插件来源</h3>
-        <div class="space-y-3">
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Git 仓库地址</legend>
-            <input
-              v-model="addForm.git_url"
-              class="input input-bordered w-full"
-              :class="{ 'input-error': urlErr }"
-              placeholder="https://github.com/example/marketplace.git"
-              @blur="validateUrl"
-            />
-            <p v-if="urlErr" class="text-error text-xs mt-1">{{ urlErr }}</p>
-          </fieldset>
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">名称</legend>
-            <input
-              v-model="addForm.name"
-              class="input input-bordered w-full"
-              :class="{ 'input-error': nameErr }"
-              placeholder="mindforge"
-            />
-            <p v-if="nameErr" class="text-error text-xs mt-1">{{ nameErr }}</p>
-          </fieldset>
-          <p class="text-xs text-base-content/40">来源须为含 .claude-plugin/marketplace.json 的 git 仓库；添加后立即拉取目录校验。</p>
-        </div>
-        <div class="modal-action">
-          <button class="btn" :disabled="adding" @click="addDlg = false">取消</button>
-          <button class="btn btn-primary" :class="{ loading: adding }" @click="submitAdd">添加</button>
-        </div>
+    <!-- 添加来源 modal（AppModal + useForm 字段级校验） -->
+    <AppModal :open="addDlg" title="添加插件来源" @close="addDlg = false">
+      <div class="space-y-3">
+        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">Git 仓库地址<span class="text-error" aria-hidden="true">*</span></legend>
+          <input
+            v-model="addForm.git_url"
+            class="input input-bordered w-full"
+            :class="{ 'input-error': addErrors.git_url }"
+            placeholder="https://github.com/example/marketplace.git"
+            :aria-invalid="!!addErrors.git_url"
+            :aria-describedby="addErrors.git_url ? 'err-git_url' : undefined"
+          />
+          <p v-if="addErrors.git_url" id="err-git_url" class="text-error text-xs mt-1" role="alert">{{ addErrors.git_url }}</p>
+        </fieldset>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">名称<span class="text-error" aria-hidden="true">*</span></legend>
+          <input
+            v-model="addForm.name"
+            class="input input-bordered w-full"
+            :class="{ 'input-error': addErrors.name }"
+            placeholder="mindforge"
+            :aria-invalid="!!addErrors.name"
+            :aria-describedby="addErrors.name ? 'err-name' : undefined"
+          />
+          <p v-if="addErrors.name" id="err-name" class="text-error text-xs mt-1" role="alert">{{ addErrors.name }}</p>
+        </fieldset>
+        <p class="text-xs text-base-content/40">来源须为含 .claude-plugin/marketplace.json 的 git 仓库；添加后立即拉取目录校验。</p>
       </div>
-      <form method="dialog" class="modal-backdrop" @click="addDlg = false"><button>close</button></form>
-    </dialog>
+      <div class="modal-action">
+        <button class="btn" :disabled="adding" @click="addDlg = false">取消</button>
+        <button class="btn btn-primary" :disabled="adding" @click="submitAdd">
+          <span v-if="adding" class="loading loading-spinner loading-sm"></span>添加
+        </button>
+      </div>
+    </AppModal>
 
-    <!-- 安装确认 modal -->
-    <dialog class="modal" :open="installDlg">
-      <div class="modal-box">
-        <h3 class="font-bold text-lg mb-3">安装插件：{{ installTarget?.name }}</h3>
-        <div v-if="installTarget" class="space-y-2 text-sm">
-          <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">版本</span><span class="font-mono">{{ installTarget.version || '—' }}</span></div>
-          <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">来源</span><span>market：{{ registryName(registryId) }}</span></div>
-          <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">描述</span><span>{{ installTarget.description || '暂无描述' }}</span></div>
-          <div class="rounded-lg bg-warning/10 border border-warning/30 p-3 text-xs leading-relaxed">
-            安装后此插件将注入 agent 运行环境（skills/hooks/MCP），由 runner 在执行时物化。
-          </div>
-        </div>
-        <div class="modal-action">
-          <button class="btn" :disabled="installing" @click="installDlg = false">取消</button>
-          <button class="btn btn-primary" :class="{ loading: installing }" :disabled="installing" @click="confirmInstall">确认安装</button>
+    <!-- 安装确认 modal（AppModal） -->
+    <AppModal :open="installDlg" :title="`安装插件：${installTarget?.name || ''}`" @close="installDlg = false">
+      <div v-if="installTarget" class="space-y-2 text-sm">
+        <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">版本</span><span class="font-mono">{{ installTarget.version || '—' }}</span></div>
+        <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">来源</span><span>market：{{ registryName(registryId) }}</span></div>
+        <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">描述</span><span>{{ installTarget.description || '暂无描述' }}</span></div>
+        <div class="rounded-lg bg-warning/10 border border-warning/30 p-3 text-xs leading-relaxed">
+          安装后此插件将注入 agent 运行环境（skills/hooks/MCP），由 runner 在执行时物化。
         </div>
       </div>
-      <form method="dialog" class="modal-backdrop" @click="installDlg = false"><button>close</button></form>
-    </dialog>
+      <div class="modal-action">
+        <button class="btn" :disabled="installing" @click="installDlg = false">取消</button>
+        <button class="btn btn-primary" :disabled="installing" @click="confirmInstall">
+          <span v-if="installing" class="loading loading-spinner loading-sm"></span>确认安装
+        </button>
+      </div>
+    </AppModal>
   </div>
 </template>
 
@@ -197,12 +201,24 @@ import {
 } from '../../api/plugins'
 import type { PluginCatalogItem, PluginItem, PluginRegistry } from '../../api/plugins'
 import { confirmDialog, toast } from '../../ui/feedback'
+import AppModal from '../../ui/AppModal.vue'
+import PageSkeleton from '../../ui/PageSkeleton.vue'
+import ErrorState from '../../ui/ErrorState.vue'
+import { useForm } from '../../ui/useForm'
+import { rbacDeniedText } from '../../ui/labels'
+import { useAuth } from '../../stores/auth'
+
+const auth = useAuth()
+const canWrite = computed(() => auth.can('entity:write'))
+const deniedText = rbacDeniedText(['entity:write'])
 
 const tab = ref<'installed' | 'market'>('installed')
 
 // 已安装清单
 const plugins = ref<PluginItem[]>([])
 const loadingPlugins = ref(false)
+// E2：四态——首载错误可重试（重试重拉全部）
+const loadError = ref<any>(null)
 
 // 来源与市场目录
 const registries = ref<PluginRegistry[]>([])
@@ -212,17 +228,34 @@ const refreshing = ref(false)
 const catalogLoaded = ref(false)
 const marketVisited = ref(false) // 首次进入市场 tab 自动拉一次目录
 
-// 添加来源 modal
+// 添加来源 modal（useForm：地址/名称必填，字段级错误）
 const addDlg = ref(false)
-const addForm = ref({ name: '', git_url: '' })
-const urlErr = ref('')
-const nameErr = ref('')
 const adding = ref(false)
+const { form: addForm, errors: addErrors, run: runAdd, reset: resetAdd } = useForm(
+  {
+    git_url: [{ type: 'required', msg: '请输入 Git 仓库地址' }],
+    name: [{ type: 'required', msg: '请输入名称' }],
+  },
+  { name: '', git_url: '' },
+)
 
 // 安装确认 modal
 const installDlg = ref(false)
 const installTarget = ref<PluginCatalogItem | null>(null)
 const installing = ref(false)
+
+// B1：页签方向键
+const tablistEl = ref<HTMLDivElement>()
+function onTablistKeydown(e: KeyboardEvent) {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+  e.preventDefault()
+  const btns = Array.from(tablistEl.value?.querySelectorAll<HTMLButtonElement>('button[role="tab"]:not([disabled])') || [])
+  if (!btns.length) return
+  const idx = btns.indexOf(document.activeElement as HTMLButtonElement)
+  const next = e.key === 'ArrowRight' ? (idx + 1 + btns.length) % btns.length : (idx - 1 + btns.length) % btns.length
+  btns[next]?.focus()
+  btns[next]?.click()
+}
 
 const installedMap = computed(() => new Map(plugins.value.map((p) => [p.name, p])))
 
@@ -253,12 +286,20 @@ function sourceTitle(p: PluginItem): string {
 
 async function loadPlugins() {
   loadingPlugins.value = true
+  loadError.value = null
   try {
     const { data } = await listPlugins()
     plugins.value = data
-  } catch { /* 拦截器已 toast */ } finally {
+  } catch (e) {
+    loadError.value = e
+  } finally {
     loadingPlugins.value = false
   }
+}
+
+// E2：重试 = 重拉全部（插件 + 来源）
+async function loadAll() {
+  await Promise.all([loadPlugins(), loadRegistries()])
 }
 
 async function loadRegistries() {
@@ -280,6 +321,10 @@ function enterMarket() {
 
 // 启停：乐观更新，失败回滚（错误由拦截器 toast）
 async function onToggle(p: PluginItem, e: Event) {
+  if (!canWrite.value) {
+    ;(e.target as HTMLInputElement).checked = p.enabled
+    return
+  }
   const el = e.target as HTMLInputElement
   const prev = p.enabled
   const next = el.checked
@@ -294,6 +339,7 @@ async function onToggle(p: PluginItem, e: Event) {
 }
 
 async function onUninstall(p: PluginItem) {
+  if (!canWrite.value) return
   if (!(await confirmDialog('卸载将同时移除其 hooks 与 MCP 注册，确认？', `卸载 ${p.name}`))) return
   try {
     await uninstallPlugin(p.id)
@@ -331,34 +377,29 @@ async function onRemoveRegistry() {
 }
 
 function openAdd() {
-  addForm.value = { name: '', git_url: '' }
-  urlErr.value = ''
-  nameErr.value = ''
+  if (!canWrite.value) return
+  resetAdd({ name: '', git_url: '' })
   addDlg.value = true
 }
 
-function validateUrl() {
-  urlErr.value = addForm.value.git_url.trim() ? '' : '请输入 Git 仓库地址'
-}
-
 async function submitAdd() {
-  const name = addForm.value.name.trim()
-  const gitUrl = addForm.value.git_url.trim()
-  nameErr.value = name ? '' : '请输入名称'
-  urlErr.value = gitUrl ? '' : '请输入 Git 仓库地址'
-  if (!name || !gitUrl) return
-  adding.value = true
-  try {
-    const { data } = await addRegistry(name, gitUrl)
-    toast('来源已添加，正在拉取目录', 'success')
-    addDlg.value = false
-    await loadRegistries()
-    registryId.value = data.id
-    // 地址/凭证有误时此处 502 由拦截器 toast（如「读取 marketplace.json 失败」）
-    await refreshCatalog()
-  } catch { /* 拦截器已 toast */ } finally {
-    adding.value = false
-  }
+  if (!canWrite.value) return
+  await runAdd(async () => {
+    const name = addForm.name.trim()
+    const gitUrl = addForm.git_url.trim()
+    adding.value = true
+    try {
+      const { data } = await addRegistry(name, gitUrl)
+      toast('来源已添加，正在拉取目录', 'success')
+      addDlg.value = false
+      await loadRegistries()
+      registryId.value = data.id
+      // 地址/凭证有误时此处 502 由拦截器 toast（如「读取 marketplace.json 失败」）
+      await refreshCatalog()
+    } catch { /* 拦截器已 toast */ } finally {
+      adding.value = false
+    }
+  })
 }
 
 function openInstall(item: PluginCatalogItem) {
@@ -367,9 +408,9 @@ function openInstall(item: PluginCatalogItem) {
 }
 
 async function confirmInstall() {
-  const item = installTarget.value
+  const item = installTarget
   const reg = registries.value.find((r) => r.id === registryId.value)
-  if (!item || !reg) return
+  if (!item || !reg || !canWrite.value) return
   installing.value = true
   try {
     const existed = installedMap.value.has(item.name)

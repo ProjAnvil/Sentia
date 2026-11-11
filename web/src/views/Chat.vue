@@ -6,6 +6,14 @@
         <button class="btn btn-primary btn-sm w-full" @click="newSession">新会话</button>
       </div>
       <div class="flex-1 overflow-y-auto p-2 space-y-1">
+        <!-- B7：本地乐观占位（未发送不入库，刷新即弃） -->
+        <div
+          v-if="placeholderActive"
+          class="px-3 py-2 rounded-lg text-sm italic text-base-content/50 bg-primary/10 font-medium cursor-default"
+          title="首条消息发送后落库"
+        >
+          新会话（未发送）
+        </div>
         <div
           v-for="s in sessions"
           :key="s.id"
@@ -20,9 +28,26 @@
 
     <!-- 聊天主区 -->
     <div class="col-span-9 card bg-base-100 shadow-sm flex flex-col min-h-0">
-      <div ref="msgBox" class="flex-1 overflow-y-auto p-4 space-y-4">
+      <!-- B7：打开会话 loading 骨架（3 条气泡形灰块）/ 失败 ErrorState（compact） -->
+      <div v-if="opening" class="flex-1 overflow-y-auto p-4 space-y-4" role="status" aria-label="加载会话消息中">
+        <div class="chat chat-start"><div class="chat-bubble bg-base-200 skeleton h-10 w-3/5"></div></div>
+        <div class="chat chat-end"><div class="chat-bubble bg-base-200 skeleton h-8 w-2/5"></div></div>
+        <div class="chat chat-start"><div class="chat-bubble bg-base-200 skeleton h-12 w-2/3"></div></div>
+      </div>
+      <div v-else-if="openError" class="flex-1 flex items-center justify-center p-4">
+        <div role="alert" class="alert alert-error text-sm max-w-md py-3">
+          <span>会话消息加载失败：{{ openError }}</span>
+          <div><button class="btn btn-xs btn-outline" @click="openSession(currentSession || sessions[0]?.id)">重试</button></div>
+        </div>
+      </div>
+
+      <div v-else ref="msgBox" class="flex-1 overflow-y-auto p-4 space-y-4" role="log" aria-live="polite">
         <div v-for="(m, i) in messages" :key="i" class="chat" :class="m.role === 'user' ? 'chat-end' : 'chat-start'">
-          <div class="chat-bubble max-w-[80%] whitespace-pre-wrap text-sm" :class="m.role === 'user' ? 'chat-bubble-primary' : ''">{{ m.content }}</div>
+          <div
+            v-if="m.content"
+            class="chat-bubble max-w-[80%] whitespace-pre-wrap text-sm"
+            :class="[m.role === 'user' ? 'chat-bubble-primary' : '', m.failed ? 'opacity-70' : '']"
+          >{{ m.content }}</div>
           <div v-if="m.citations?.length" class="mt-1 space-y-0.5">
             <div
               v-for="(c, j) in m.citations"
@@ -39,10 +64,15 @@
                 :key="k"
                 class="badge badge-xs badge-outline cursor-pointer"
                 :title="`${it.type}#${it.id} · ${it.depth} 跳`"
-                @click="jumpItem(it)"
+                @click="jumpEntity(router, it.type, it.id, it.name)"
               >{{ it.name }}</span>
               <span v-if="m.impacts.length > 12" class="badge badge-xs">+{{ m.impacts.length - 12 }}</span>
             </div>
+          </div>
+          <!-- B7：发送失败/流中断 → 助手气泡位置行内恢复提示 -->
+          <div v-if="m.failed" class="mt-1 flex items-center gap-2">
+            <span class="text-xs text-error">回答中断</span>
+            <button class="btn btn-xs" @click="resend(m.content || lastUserQuestion)">重发</button>
           </div>
         </div>
       </div>
@@ -52,10 +82,19 @@
             v-model="question"
             class="textarea textarea-bordered flex-1"
             rows="2"
-            placeholder="问点什么，例如：余额查询功能的 spec 是什么？"
-            @keydown.enter.exact.prevent="send"
+            placeholder="问点什么，例如：余额查询功能的 spec 是什么？（Enter 发送，Shift+Enter 换行）"
+            :disabled="!canChat"
+            @keydown.enter.exact.prevent="send()"
           ></textarea>
-          <button class="btn btn-primary" :class="{ loading: streaming }" @click="send">发送</button>
+          <button
+            class="btn btn-primary"
+            :class="{ 'btn-disabled': !canChat }"
+            :title="canChat ? undefined : deniedText"
+            :disabled="streaming"
+            @click="send()"
+          >
+            <span v-if="streaming" class="loading loading-spinner loading-sm"></span>发送
+          </button>
         </div>
         <p class="text-xs text-base-content/50 mt-2">回答视角跟随当前激活组（右上角切换）。LLM 未配置时返回检索片段列表。</p>
       </div>
@@ -64,10 +103,17 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api/http'
+import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
+import { jumpEntity } from '../ui/jump'
+import { rbacDeniedText } from '../ui/labels'
+import { useAuth } from '../stores/auth'
+
+const auth = useAuth()
+const canChat = computed(() => auth.can('chat:use'))
+const deniedText = rbacDeniedText(['chat:use'])
 
 const sessions = ref<any[]>([])
 const messages = ref<any[]>([])
@@ -77,6 +123,14 @@ const streaming = ref(false)
 const msgBox = ref<HTMLElement>()
 const router = useRouter()
 
+// B7：openSession 加载/错误态 + 占位会话
+const opening = ref(false)
+const openError = ref('')
+// 占位会话生效期（currentSession=0 且尚未有消息落库）
+const placeholderActive = computed(() => currentSession.value === 0)
+// 重发用：最近一条用户消息
+const lastUserQuestion = ref('')
+
 async function loadSessions() {
   const { data } = await api.get('/chat/sessions')
   sessions.value = data
@@ -84,16 +138,30 @@ async function loadSessions() {
 function newSession() {
   messages.value = []
   currentSession.value = 0
+  openError.value = ''
 }
 async function openSession(id: number) {
+  if (!id) return
   currentSession.value = id
-  const { data } = await api.get(`/chat/sessions/${id}/messages`)
-  messages.value = data.map((m: any) => ({ role: m.role, content: m.content }))
+  opening.value = true
+  openError.value = ''
+  try {
+    const { data } = await api.get(`/chat/sessions/${id}/messages`, { _silent: true })
+    // citations 透传：后端历史若带引用则同样展示 chips
+    messages.value = data.map((m: any) => ({ role: m.role, content: m.content, citations: m.citations }))
+  } catch (e) {
+    openError.value = errMsg(e)
+  } finally {
+    opening.value = false
+  }
 }
-async function send() {
-  if (!question.value.trim() || streaming.value) return
-  const q = question.value
-  question.value = ''
+
+async function send(q0?: string) {
+  if (!canChat.value) return
+  const q = (q0 ?? question.value).trim()
+  if (!q || streaming.value) return
+  lastUserQuestion.value = q
+  if (!q0) question.value = ''
   messages.value.push({ role: 'user', content: q })
   streaming.value = true
   scroll()
@@ -124,8 +192,10 @@ async function send() {
         const dataLine = lines.find((l) => l.startsWith('data: '))
         if (!dataLine) continue
         const payload = JSON.parse(dataLine.slice(6))
-        if (evName === 'session') currentSession.value = payload.session_id
-        else if (evName === 'delta') {
+        if (evName === 'session') {
+          currentSession.value = payload.session_id
+          loadSessions()
+        } else if (evName === 'delta') {
           if (!assistant) {
             assistant = { role: 'assistant', content: '' }
             messages.value.push(assistant)
@@ -145,34 +215,24 @@ async function send() {
     }
     loadSessions()
   } catch (e: any) {
-    toast(e.message, 'error')
+    // B7：助手气泡位置渲染行内「回答中断 [重发]」，不再只弹 toast
+    messages.value.push({ role: 'assistant', content: '', failed: true })
+    toast(e.message || '请求失败', 'error')
   } finally {
     streaming.value = false
     scroll()
   }
 }
-function jumpItem(it: any) {
-  if (['feature', 'requirement', 'spec', 'exploration', 'acceptance'].includes(it.type)) {
-    router.push(`/features/${it.id}`)
-  } else if (it.type === 'repo') router.push('/repos')
-  else if (it.type === 'api') router.push('/apis')
-  else if (it.type === 'release') router.push('/releases')
-  else if (it.type === 'testcase') router.push('/test-cases')
-  else if (it.type === 'redis_key') router.push('/redis-keys')
-  else if (it.type === 'database') router.push('/databases')
+
+// 重发：以原问题再调 send（消息区追加新一轮 user+assistant）
+function resend(q: string) {
+  if (!q) return
+  messages.value = messages.value.filter((m) => !m.failed)
+  send(q)
 }
+
 function jump(c: any) {
-  if (['feature', 'spec', 'exploration', 'acceptance', 'requirement'].includes(c.entity_type)) {
-    router.push(`/features/${c.entity_id}`)
-  } else if (c.entity_type === 'testcase') {
-    router.push('/test-cases')
-  } else if (c.entity_type === 'api') {
-    router.push('/apis')
-  } else if (c.entity_type === 'release') {
-    router.push('/releases')
-  } else if (c.entity_type === 'redis_key') {
-    router.push('/redis-keys')
-  }
+  jumpEntity(router, c.entity_type, c.entity_id, c.title)
 }
 function scroll() {
   nextTick(() => {
