@@ -24,7 +24,14 @@ func (User) TableName() string { return "users" }
 
 type Group struct {
 	ID   int64  `json:"id" gorm:"primaryKey;autoIncrement"`
-	Name string `json:"name" gorm:"uniqueIndex;size:64"` // 产品 / 开发 / 测试 / 运维 / 架构
+	Name string `json:"name" gorm:"uniqueIndex;size:64"` // 英文键（i18n 规格 DR3）：product/development/testing/operations/architect
+	// Display 中文名（展示层优先；i18n 前存量库为空，前端按 key 字典兜底）
+	Display string `json:"display" gorm:"size:64"`
+}
+
+// GroupDisplayMap 内置组英文键 → 中文名（i18n 规格 DR3：DB 英文基准，展示层翻译）。
+var GroupDisplayMap = map[string]string{
+	"product": "产品", "development": "开发", "testing": "测试", "operations": "运维", "architect": "架构",
 }
 
 func (Group) TableName() string { return "groups_" }
@@ -516,7 +523,7 @@ func NextState(from string) string {
 }
 
 // BuiltinGroups 五个内置组（C4）。
-var BuiltinGroups = []string{"产品", "开发", "测试", "运维", "架构"}
+var BuiltinGroups = []string{"product", "development", "testing", "operations", "architect"}
 
 // WorkflowStepDef 主 workflow 八步定义（B1–B8）。
 type WorkflowStepDef struct {
@@ -527,14 +534,14 @@ type WorkflowStepDef struct {
 }
 
 var WorkflowSteps = []WorkflowStepDef{
-	{"B1", 1, "上传产品文档", "产品"},
-	{"B2", 2, "挂靠微服务", "开发"},
-	{"B3", 3, "探索", "开发"},
-	{"B4", 4, "生成 spec", "架构"},
-	{"B5", 5, "生成 plan", "开发"},
-	{"B6", 6, "生成测试用例", "测试"},
-	{"B7", 7, "验收", "产品"},
-	{"B8", 8, "发布文档填写", "运维"},
+	{"B1", 1, "上传产品文档", "product"},
+	{"B2", 2, "挂靠微服务", "development"},
+	{"B3", 3, "探索", "development"},
+	{"B4", 4, "生成 spec", "architect"},
+	{"B5", 5, "生成 plan", "development"},
+	{"B6", 6, "生成测试用例", "testing"},
+	{"B7", 7, "验收", "product"},
+	{"B8", 8, "发布文档填写", "operations"},
 }
 
 // NodeAdvancesState 记录每个 gate 通过后 feature 推进到的状态。

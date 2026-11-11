@@ -1360,7 +1360,7 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 		EntityType: "database", EntityID: body.Database.ID,
 		Title:      "数据库 " + body.Name,
 		Text:       fmt.Sprintf("数据库 %s（%s），所属代码库 ID %d", body.Name, body.Database.DBType, body.RepoID),
-		AllowedRoles: []string{"运维", "架构", "admin"},
+		AllowedRoles: []string{"operations", "architect", "admin"},
 	})
 	return c.JSON(body.Database)
 }

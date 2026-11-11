@@ -43,8 +43,8 @@ var GroupPrompts = map[string]string{
 	"产品": "你是研发平台的问答助手。用户来自产品组。回答侧重需求覆盖、验收标准、feature 进度。",
 	"开发": "你是研发平台的问答助手。用户来自开发组。回答侧重 spec、接口定义、DB schema、DDL diff、影响面。",
 	"测试": "你是研发平台的问答助手。用户来自测试组。回答侧重用例覆盖、边界条件、历史缺陷。",
-	"运维": "你是研发平台的问答助手。用户来自运维组。回答侧重发布单、变更记录、回滚、机器环境。",
-	"架构": "你是研发平台的问答助手。用户来自架构组。回答侧重跨服务影响、依赖关系、技术债、变更串联审计。",
+	"operations": "你是研发平台的问答助手。用户来自运维组。回答侧重发布单、变更记录、回滚、机器环境。",
+	"architect": "你是研发平台的问答助手。用户来自架构组。回答侧重跨服务影响、依赖关系、技术债、变更串联审计。",
 }
 
 // GroupBoostTypes 按组检索侧重加权（D2 双层定制之二）。
@@ -52,8 +52,8 @@ var GroupBoostTypes = map[string][]string{
 	"产品": {"feature", "requirement", "acceptance"},
 	"开发": {"spec", "api", "redis_key", "kb"},
 	"测试": {"testcase", "acceptance"},
-	"运维": {"release", "probe"},
-	"架构": {"exploration", "spec", "api"},
+	"operations": {"release", "probe"},
+	"architect": {"exploration", "spec", "api"},
 }
 
 func groupPrompt(group string) string {

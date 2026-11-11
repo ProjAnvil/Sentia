@@ -97,11 +97,11 @@ var redisKeys = []struct {
 var users = []struct {
 	Email, Name, Pass, Group string
 }{
-	{"pm@jiade.demo", "产品经理", "demo123", "产品"},
-	{"dev@jiade.demo", "开发组长", "demo123", "开发"},
-	{"qa@jiade.demo", "测试工程师", "demo123", "测试"},
-	{"ops@jiade.demo", "运维工程师", "demo123", "运维"},
-	{"arch@jiade.demo", "架构师", "demo123", "架构"},
+	{"pm@jiade.demo", "产品经理", "demo123", "product"},
+	{"dev@jiade.demo", "开发组长", "demo123", "development"},
+	{"qa@jiade.demo", "测试工程师", "demo123", "testing"},
+	{"ops@jiade.demo", "运维工程师", "demo123", "operations"},
+	{"arch@jiade.demo", "架构师", "demo123", "architect"},
 }
 
 const prd = `# 对公账户余额查询（PRD 示例）
@@ -136,7 +136,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		return err
 	}
 	// 1. 项目与迭代
-	project := &model.Project{Name: "Jiade 银行微缩系统", Description: "预置 7 微服务银行系统，演示 Sentia 感知一家公司", GroupName: "开发"}
+	project := &model.Project{Name: "Jiade 银行微缩系统", Description: "预置 7 微服务银行系统，演示 Sentia 感知一家公司", GroupName: "development"}
 	if err := st.CreateProject(project); err != nil {
 		return err
 	}

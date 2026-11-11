@@ -22,7 +22,7 @@ func (s *Store) CreateUser(email, name, password string, isAdmin bool, groups []
 	if err != nil {
 		return nil, err
 	}
-	ag := "产品"
+	ag := "product"
 	if len(groups) > 0 {
 		ag = groups[0]
 	}

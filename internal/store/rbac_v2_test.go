@@ -40,9 +40,9 @@ func rbacFixture(t *testing.T, s *Store) (admin, dev, arch, outsider *model.User
 	}
 	must(s.Seed()) // 完整矩阵/叠加/菜单种子（模板种子在测试库无副作用）
 	admin, _ = s.CreateUser("admin@x", "admin", "p", true, nil)
-	dev, _ = s.CreateUser("dev@x", "dev", "p", false, []string{"开发"})
-	arch, _ = s.CreateUser("arch@x", "arch", "p", false, []string{"架构"})
-	outsider, _ = s.CreateUser("out@x", "out", "p", false, []string{"测试"})
+	dev, _ = s.CreateUser("dev@x", "dev", "p", false, []string{"development"})
+	arch, _ = s.CreateUser("arch@x", "arch", "p", false, []string{"architect"})
+	outsider, _ = s.CreateUser("out@x", "out", "p", false, []string{"testing"})
 	p := &model.Project{Name: "P1"}
 	must(s.CreateProject(p))
 	other := &model.Project{Name: "P2"}

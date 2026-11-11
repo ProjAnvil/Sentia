@@ -1085,18 +1085,19 @@ var KnownSettings = map[string]struct {
 	Secret bool
 	Name   string
 }{
-	"llm.base":       {false, "LLM 端点地址"},
+	// Name 英文（i18n 规格 DR5：DB 英文基准，前端展示走 t('setting.'+key)）
+	"llm.base":       {false, "LLM Base URL"},
 	"llm.key":        {true, "LLM API Key"},
-	"llm.model":      {false, "LLM 模型"},
-	"llm.mask":       {false, "LLM 出站脱敏（每行一条正则）"},
-	"ci.webhook":     {true, "CI Webhook 地址"},
-	"probe.disabled": {false, "关闭的探测项"},
+	"llm.model":      {false, "LLM Model"},
+	"llm.mask":       {false, "LLM Egress Mask (regex per line)"},
+	"ci.webhook":     {true, "CI Webhook URL"},
+	"probe.disabled": {false, "Disabled Probes"},
 	// 执行层设置键（SPEC-AE T10）：常量定义在 internal/agent/claude.go
 	// （agent.SettingAgentCLIPath 等）。agent 包导入本包，反向引用会造成
 	// 导入环，故此处写同值字面量，改键名时两处同步。
-	"agent.cli_path":       {false, "Claude CLI 路径"},
-	"agent.model":          {false, "执行模型"},
-	"agent.max_budget_usd": {false, "单次执行预算 USD"},
+	"agent.cli_path":       {false, "Claude CLI Path"},
+	"agent.model":          {false, "Agent Model"},
+	"agent.max_budget_usd": {false, "Budget per Run (USD)"},
 }
 
 // SetSetting 写入设置；密钥项加密。value 为空 = 删除。
