@@ -187,6 +187,15 @@ export function repoSourceName(s: string): string {
 // 过滤不出现，未关联物料只在全部视图以 badge 呈现并可补挂）。
 export const unlinkedProjectLabel = '未关联项目'
 
+// ---------- spec/plan 分片术语（物料关联规格 v2 §9.4 P1） ----------
+// legacy = 分片前的 feature 级全量文档行（specs.system_requirement_id = 0/NULL），
+// 只读保留不强行归属（§9.4 a/h）；分组头文案全站统一经本节取值。
+export const SPEC_LEGACY_GROUP_LABEL = '未分片（legacy）'
+// 分片引用且未显式选版本时 spec_version 可缺省，后端取该分片最新冻结版（§9.4 g）。
+export const SPEC_AUTO_LATEST_FROZEN = '自动取最新冻结版'
+// B4 gate 驳回分片下拉的「不分片」选项（整节点驳回，reject_target 不带 SR 编码）。
+export const REJECT_SHARD_NONE = '整节点（不分片）'
+
 // ---------- RBAC 动作名（置灰 tooltip 用，B2） ----------
 export const actionNames: Record<string, string> = {
   'feature:read': '查看功能',

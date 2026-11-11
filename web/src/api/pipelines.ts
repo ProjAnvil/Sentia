@@ -8,7 +8,16 @@ export interface Pipeline {
 }
 
 export const listPipelines = () => api.get('/pipelines')
-export const createPipeline = (b: { feature_id: number; spec_version: number; repo_id: number; base_branch: string; executor: string }) => api.post('/pipelines', b)
+// §9.4 g：system_requirement_id 可选（分片引用）；分片引用时 spec_version 可缺省
+// （后端取该分片最新冻结版），legacy 全量路径必填。
+export const createPipeline = (b: {
+  feature_id: number
+  repo_id: number
+  base_branch: string
+  executor: string
+  spec_version?: number
+  system_requirement_id?: number
+}) => api.post('/pipelines', b)
 // silent=true 供详情页 5s 轮询复用：失败不 toast（_silent，见 http.ts），由页面自置「连接中断」状态。
 export const getPipeline = (id: number | string, silent = false) =>
   api.get(`/pipelines/${id}`, silent ? { _silent: true } : undefined)

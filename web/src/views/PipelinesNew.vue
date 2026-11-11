@@ -36,16 +36,28 @@
           <div v-if="loadingSpecs" class="text-sm text-base-content/50 py-2 flex items-center gap-2">
             <span class="loading loading-spinner loading-xs"></span>加载 spec 版本中…
           </div>
-          <p v-else-if="featureId && !specVersions.length" class="text-sm text-base-content/50 py-2">
-            该 Feature 暂无 spec 版本，请先在 Feature 详情生成并冻结 spec。
+          <p v-else-if="featureId && !wizardSpecGroups.length" class="text-sm text-base-content/50 py-2">
+            {{ featureSharded ? '该 Feature 的系统需求分片尚未生成 spec（请先运行 B4 生成分片 spec 并冻结）。' : '该 Feature 暂无 spec 版本，请先在 Feature 详情生成并冻结 spec。' }}
           </p>
-          <div v-else-if="specVersions.length" class="flex flex-col rounded border border-base-200 divide-y divide-base-200">
-            <label v-for="v in specVersions" :key="v.version" class="label cursor-pointer justify-start gap-2 px-3 py-1.5">
-              <input v-model="specVer" type="radio" class="radio radio-xs radio-primary" :value="v.version" />
-              <span class="label-text text-sm font-mono">v{{ v.version }}</span>
-              <span class="badge badge-xs" :class="v.frozen ? 'badge-success' : 'badge-warning'">{{ v.frozen ? '已冻结' : '未冻结' }}</span>
-              <span class="text-xs text-base-content/40 truncate">{{ snippet(v.content) }}</span>
-            </label>
+          <!-- §9.4：spec 按系统需求分片分组；分片引用可留空 spec_version（下发时
+               后端取该分片最新冻结版）；feature 有分片时 legacy 全量组不作为下发基线 -->
+          <div v-else-if="wizardSpecGroups.length" class="space-y-2">
+            <div v-for="g in wizardSpecGroups" :key="g.srId" class="rounded border border-base-200">
+              <div class="text-xs font-semibold px-3 py-1.5 bg-base-200/50 rounded-t" :title="g.srId > 0 ? `SR${g.srId}` : undefined">{{ specGroupLabel(g) }}</div>
+              <div class="flex flex-col divide-y divide-base-200">
+                <label v-if="g.srId > 0" class="label cursor-pointer justify-start gap-2 px-3 py-1.5" title="分片引用可留空 spec_version，下发时后端取该分片最新冻结版">
+                  <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:`" />
+                  <span class="label-text text-sm">{{ SPEC_AUTO_LATEST_FROZEN }}</span>
+                  <span class="text-xs text-base-content/40">下发起效时取该分片最新冻结版</span>
+                </label>
+                <label v-for="v in g.versions" :key="v.version" class="label cursor-pointer justify-start gap-2 px-3 py-1.5">
+                  <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:${v.version}`" />
+                  <span class="label-text text-sm font-mono">v{{ v.version }}</span>
+                  <span class="badge badge-xs" :class="v.frozen ? 'badge-success' : 'badge-warning'">{{ v.frozen ? '已冻结' : '未冻结' }}</span>
+                  <span class="text-xs text-base-content/40 truncate">{{ snippet(v.content) }}</span>
+                </label>
+              </div>
+            </div>
           </div>
           <p v-else class="text-xs text-base-content/40">请先选择 Feature</p>
         </fieldset>
@@ -128,7 +140,8 @@
         <table class="table table-zebra table-sm">
           <tbody>
             <tr><td class="w-32 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
-            <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">v{{ specVer }}<span v-if="selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
+            <tr v-if="selectedShard"><td class="text-base-content/60">系统需求分片</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
+            <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : SPEC_AUTO_LATEST_FROZEN }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
             <tr><td class="text-base-content/60">代码库 × 分支</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
             <tr><td class="text-base-content/60">运行器</td><td class="text-sm">{{ executor }}</td></tr>
           </tbody>
@@ -154,7 +167,8 @@
       <table class="table table-zebra table-sm">
         <tbody>
           <tr><td class="w-28 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
-          <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">v{{ specVer }}<span v-if="selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
+          <tr v-if="selectedShard"><td class="text-base-content/60">系统需求分片</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
+          <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : SPEC_AUTO_LATEST_FROZEN }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
           <tr><td class="text-base-content/60">代码库 × 分支</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
           <tr><td class="text-base-content/60">运行器</td><td class="text-sm">{{ executor }}</td></tr>
         </tbody>
@@ -188,11 +202,12 @@ import { createPipeline, executors as fetchExecutors } from '../api/pipelines'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import { useForm } from '../ui/useForm'
-import { featureStateName, rbacDeniedText } from '../ui/labels'
+import { featureStateName, rbacDeniedText, SPEC_AUTO_LATEST_FROZEN } from '../ui/labels'
+import { groupSpecVersions, specGroupLabel, type SpecGroup, type SpecVerRow } from '../ui/specGroups'
 import { useAuth } from '../stores/auth'
 
 interface FeatureRow { id: number; title: string; state: string }
-interface SpecVerRow { version: number; content: string; frozen: boolean }
+interface SysReqRow { id: number; repo_id: number; repo_name: string; title: string; requirement_id?: number }
 interface RepoRow { id: number; name: string; default_branch: string; description?: string }
 interface ExecutorRow { name: string; available: boolean; reason: string }
 
@@ -209,7 +224,9 @@ const step = ref(1)
 
 // 选中态
 const featureId = ref<number | null>(null)
-const specVer = ref<number | null>(null)
+// §9.4 g：spec 选择编码为 `${srId}:${version|''}`——srId>0 = 分片引用，version
+// 空 = 自动取最新冻结版（spec_version 可缺省）；srId=0 = legacy 全量（版本必选）。
+const specPick = ref('')
 const repoId = ref<number | null>(null)
 const executor = ref('')
 
@@ -217,6 +234,7 @@ const executor = ref('')
 const features = ref<FeatureRow[]>([])
 const feature = ref<FeatureRow | null>(null)
 const specVersions = ref<SpecVerRow[]>([])
+const sysreqs = ref<SysReqRow[]>([])
 const artifacts = ref<any>({})
 const repos = ref<RepoRow[]>([])
 const executors = ref<ExecutorRow[]>([])
@@ -247,15 +265,41 @@ const submitErr = ref('')
 
 // feature 状态门禁：仅 planned（首次）/ implementing（重跑）可下发。
 const canDispatch = computed(() => !!feature.value && ['planned', 'implementing'].includes(feature.value.state))
-const selectedSpec = computed(() => specVersions.value.find((v) => v.version === specVer.value) || null)
+// §9.4：spec 平铺版本按系统需求分片分组；feature 有分片时 legacy 全量组不作为
+// 下发基线（srID=0 会被后端按 repo 自动解析成分片，legacy 版本选择无意义）。
+const specGroups = computed<SpecGroup[]>(() => groupSpecVersions(specVersions.value))
+const featureSharded = computed(() => sysreqs.value.length > 0)
+const wizardSpecGroups = computed(() =>
+  featureSharded.value ? specGroups.value.filter((g) => g.srId > 0) : specGroups.value,
+)
+const selSpecSR = computed(() => Number(specPick.value.split(':')[0]) || 0)
+const selSpecVer = computed(() => {
+  const p = specPick.value.split(':')
+  return p.length > 1 && p[1] !== '' ? Number(p[1]) : null
+})
+const selectedGroup = computed(() => wizardSpecGroups.value.find((g) => g.srId === selSpecSR.value) || null)
+const selectedSpec = computed(() =>
+  selSpecVer.value == null
+    ? null
+    : (selectedGroup.value?.versions || []).find((v) => v.version === selSpecVer.value) || null,
+)
+const selectedShard = computed(() => sysreqs.value.find((s) => s.id === selSpecSR.value) || null)
 const selectedRepo = computed(() => repos.value.find((r) => r.id === repoId.value) || null)
 // plan 预检：后端 LatestPlan 缺失会直接 400，前端提前闸掉（字段同 FeatureDetail plan tab）。
 const hasPlan = computed(() => !!artifacts.value?.plan)
+// 所选 repo 下的系统需求分片（§9.4 g：repo 一致性校验与唯一分片自动解析）
+const repoShards = computed(() => (repoId.value ? sysreqs.value.filter((s) => s.repo_id === repoId.value) : []))
 // 终提闸门：feature 状态 / spec 冻结 / plan 存在（三项均为后端强校验），
 // 任一不满足则 step4 与确认 modal 的「确认下发」禁用 + title 说明原因。
+// 分片自动版本（spec_version 缺省）→ 后端取最新冻结版：该分片须至少存在一个冻结版。
 const dispatchBlock = computed(() => {
   if (!canDispatch.value) return `feature 状态为 ${feature.value?.state}，不可下发`
-  if (!selectedSpec.value?.frozen) return 'spec 未冻结，请先在 Feature 详情冻结后再下发'
+  if (!selSpecSR.value && !selSpecVer.value) return '请选择 spec 版本'
+  if (selSpecSR.value > 0 && selSpecVer.value == null) {
+    if (!selectedGroup.value?.versions.some((v) => v.frozen)) return '该分片暂无冻结 spec（需先通过 B4 gate 冻结）'
+  } else if (!selectedSpec.value?.frozen) {
+    return 'spec 未冻结，请先在 Feature 详情冻结后再下发'
+  }
   if (!hasPlan.value) return '尚未生成 plan，请先完成 B5 生成 plan'
   return undefined
 })
@@ -265,15 +309,35 @@ const canNext = computed(() => !nextHint.value)
 const nextHint = computed(() => {
   if (step.value === 1) {
     if (!featureId.value) return '请选择 Feature'
-    if (!specVer.value) return '请选择 spec 版本'
+    if (!specPick.value) return '请选择 spec 版本'
     if (!canDispatch.value) return `feature 状态为 ${feature.value?.state}，不可下发`
   } else if (step.value === 2) {
     if (!repoId.value) return '请选择代码库'
     if (!baseBranch.value) return '请填写执行基线分支'
+    // §9.4 g：repo × 分片一致性（后端 resolvePipelineSystemRequirement 同口径）
+    if (featureSharded.value) {
+      const shards = repoShards.value
+      if (!shards.length) return '该代码库在本 feature 下无系统需求分片（请先补系统需求或重跑 B4）'
+      if (!shards.some((s) => s.id === selSpecSR.value)) {
+        return shards.length > 1
+          ? '该代码库下有多条系统需求分片，请返回第一步选择对应分片'
+          : '所选分片与该代码库不符（repo 一致性校验）'
+      }
+    }
   } else if (step.value === 3 && !executor.value) {
     return '请选择运行器'
   }
   return undefined
+})
+
+// 选 repo 自动解析唯一分片：spec 选择切到该分片（版本留空 = 自动取最新冻结版；
+// 用户已显式选了该分片的具体版本则不覆盖）。多条分片需用户回第一步手选。
+watch(repoShards, (list) => {
+  if (!featureSharded.value || !repoId.value || list.length !== 1) return
+  const only = list[0]
+  if (selSpecSR.value === only.id) return
+  const frozen = specGroups.value.find((g) => g.srId === only.id)?.versions.find((v) => v.frozen)
+  specPick.value = `${only.id}:${frozen ? frozen.version : ''}`
 })
 
 const snippet = (s: string) => (s || '').slice(0, 100).replace(/\s+/g, ' ')
@@ -326,13 +390,21 @@ async function submit() {
   if (creating.value || dispatchBlock.value || !canCreate.value) return
   creating.value = true
   try {
-    const { data } = await createPipeline({
+    // §9.4 g：分片引用带 system_requirement_id，spec_version 可缺省（后端取该
+    // 分片最新冻结版）；legacy 全量路径 spec_version 必填。
+    const body: { feature_id: number; repo_id: number; base_branch: string; executor: string; spec_version?: number; system_requirement_id?: number } = {
       feature_id: featureId.value!,
-      spec_version: specVer.value!,
       repo_id: repoId.value!,
       base_branch: baseBranch.value,
       executor: executor.value,
-    })
+    }
+    if (selSpecSR.value > 0) {
+      body.system_requirement_id = selSpecSR.value
+      if (selSpecVer.value) body.spec_version = selSpecVer.value
+    } else {
+      body.spec_version = selSpecVer.value!
+    }
+    const { data } = await createPipeline(body)
     toast(`流水线 #${data.id} 已创建并进入队列`, 'success')
     submitErr.value = ''
     confirmDlg.value = false
@@ -346,11 +418,13 @@ async function submit() {
   }
 }
 
-// 切换 feature：重拉详情 + spec 版本 + artifacts（plan 预检；并预取 repo 列表），清空下游选择。
+// 切换 feature：重拉详情 + spec 版本 + 系统需求 + artifacts（plan 预检；并预取
+// repo 列表），清空下游选择。系统需求拉取失败按空处理（降级为 legacy 全量选择）。
 watch(featureId, async (id) => {
   feature.value = null
   specVersions.value = []
-  specVer.value = null
+  sysreqs.value = []
+  specPick.value = ''
   repoId.value = null
   baseBranch.value = ''
   artifacts.value = {}
@@ -359,25 +433,37 @@ watch(featureId, async (id) => {
   const needRepos = !repos.value.length
   if (needRepos) loadingRepos.value = true
   try {
-    const [f, sp, rs, art] = await Promise.all([
+    const [f, sp, rs, art, srq] = await Promise.all([
       api.get(`/features/${id}`),
       api.get(`/features/${id}/specs`),
       needRepos ? api.get('/repos', { _skipProject: true }) : Promise.resolve({ data: repos.value }),
       api.get(`/features/${id}/artifacts`),
+      api.get(`/features/${id}/system-requirements`, { _silent: true }).catch(() => ({ data: [] as SysReqRow[] })),
     ])
     feature.value = f.data
     specVersions.value = sp.data || []
+    sysreqs.value = srq.data || []
     if (needRepos) repos.value = rs.data || []
     artifacts.value = art.data || {}
-    // 默认最新冻结版本；若无任何冻结版本则落在最新版本（行内 badge 警告 + 二次确认）。
-    const latestFrozen = specVersions.value.find((v) => v.frozen)
-    specVer.value = latestFrozen?.version ?? specVersions.value[0]?.version ?? null
+    // 默认选择：分片 feature → 首个分片组（有冻结版选冻结版，否则留空=自动）；
+    // legacy feature → 最新冻结版本，无冻结版落最新版本（badge 警告 + 二次确认）。
+    specPick.value = defaultSpecPick()
   } catch { /* 拦截器已 toast */ }
   finally {
     loadingSpecs.value = false
     loadingRepos.value = false
   }
 })
+
+// 默认 spec 选择（编码 `${srId}:${version|''}`，见 specPick 注释）
+function defaultSpecPick(): string {
+  const groups = wizardSpecGroups.value
+  if (!groups.length) return ''
+  const target = groups.find((g) => g.srId > 0) || groups[0]
+  const frozen = target.versions.find((v) => v.frozen)
+  if (target.srId > 0) return `${target.srId}:${frozen ? frozen.version : ''}`
+  return `${target.srId}:${frozen?.version ?? target.versions[0]?.version ?? ''}`
+}
 
 onMounted(async () => {
   const q = route.query.feature

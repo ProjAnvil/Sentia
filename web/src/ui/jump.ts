@@ -3,15 +3,19 @@
 // （keyword 预填搜索 + DataTable highlightId 行高亮），group 仅 APIs 消费。
 import type { Router } from 'vue-router'
 
-export function jumpEntity(router: Router, type: string, id: number | string, name?: string) {
+// extra 供目标页定位附加 query（如 spec 分片直达：extra.sr = 系统需求 id，
+// FeatureDetail 消费 ?tab=spec&sr= 切到对应分组，物料关联规格 §9.4）。
+export function jumpEntity(router: Router, type: string, id: number | string, name?: string, extra?: Record<string, string>) {
   const kw = name ?? String(id)
   switch (type) {
     case 'feature':
     case 'requirement':
-    case 'spec':
     case 'exploration':
     case 'acceptance':
       router.push(`/features/${id}`)
+      break
+    case 'spec':
+      router.push({ path: `/features/${id}`, query: { tab: 'spec', ...extra } })
       break
     case 'repo':
       router.push({ path: '/settings/repos', query: { focus: String(id), keyword: kw } })

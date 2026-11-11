@@ -164,6 +164,17 @@
                           <option value="">重跑本节点</option>
                           <option v-for="t in nodesBefore(n)" :key="t.node_id" :value="t.node_id">驳回至 {{ t.node_id }}</option>
                         </select>
+                        <!-- §9.4 c：B4 驳回可指定分片重跑（reject_target 扩展编码 B4:SR{id}） -->
+                        <select
+                          v-if="rejectTargets[n.node_id] === 'B4' && sysreqs.length"
+                          v-model.number="rejectSRs[n.node_id]"
+                          class="select select-bordered select-xs w-48"
+                          title="分片驳回：只重跑所选系统需求的 spec 分片；选「整节点」则全部分片重跑"
+                          aria-label="B4 驳回分片"
+                        >
+                          <option :value="0">{{ REJECT_SHARD_NONE }}</option>
+                          <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">B4:SR{{ sr.id }} · {{ sr.repo_name }} {{ sr.title }}</option>
+                        </select>
                         <button class="btn btn-error btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, false)">驳回</button>
                         <button class="btn btn-xs" @click="branch(activeRun!, n.node_id)">分叉</button>
                       </div>
@@ -222,13 +233,25 @@
                 </div>
                 <div class="ml-auto flex items-center gap-1 flex-wrap">
                   <template v-if="tab === 'spec'">
-                    <select v-if="specVersions.length > 1" v-model="specViewVer" class="select select-bordered select-xs w-28" @change="viewSpecVersion">
-                      <option v-for="v in specVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
+                    <!-- §9.4/§9.8：后端 specs 平铺返回，前端按系统需求分片分组展示 -->
+                    <select
+                      v-if="specGroups.length > 1"
+                      v-model.number="specGroupSR"
+                      class="select select-bordered select-xs w-52"
+                      title="系统需求分片分组；legacy = 分片前的 feature 级全量文档（只读保留）"
+                      aria-label="spec 分组（系统需求分片）"
+                      @change="onSpecGroupChange"
+                    >
+                      <option v-for="g in specGroups" :key="g.srId" :value="g.srId" :title="g.srId > 0 ? `SR${g.srId}` : undefined">{{ specGroupLabel(g) }}</option>
                     </select>
-                    <!-- A2：版本对比 toggle（≥2 版本才显示） -->
-                    <button v-if="specVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? '退出对比' : '对比' }}</button>
-                    <button v-if="!compareMode" class="btn btn-xs" @click="editSpec">{{ editingSpec ? '取消' : '编辑' }}</button>
-                    <button v-if="!compareMode && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">保存新版本</button>
+                    <select v-if="groupVersions.length > 1" v-model.number="specViewVer" class="select select-bordered select-xs w-28" @change="viewSpecVersion">
+                      <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
+                    </select>
+                    <!-- A2：版本对比 toggle（组内 ≥2 版本才显示） -->
+                    <button v-if="groupVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? '退出对比' : '对比' }}</button>
+                    <span v-if="legacyReadonly" class="text-xs text-base-content/40" title="分片前 feature 级全量文档，只读保留（规格 §9.4 a）；分片 spec 请在对应系统需求分组编辑">legacy 只读</span>
+                    <button v-if="!compareMode && !legacyReadonly" class="btn btn-xs" @click="editSpec">{{ editingSpec ? '取消' : '编辑' }}</button>
+                    <button v-if="!compareMode && !legacyReadonly && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">保存新版本</button>
                   </template>
                   <!-- 系统需求 tab 工具组（§9.3）：默认拆分 + 新建 -->
                   <template v-if="tab === 'sysreq'">
@@ -247,6 +270,17 @@
                     >新建系统需求</button>
                   </template>
                   <template v-if="tab === 'plan'">
+                    <!-- §9.4 g：plans 对称分片——保存新版本时选择写入的分片（0 = legacy 全量） -->
+                    <select
+                      v-if="sysreqs.length"
+                      v-model.number="planShardSR"
+                      class="select select-bordered select-xs w-52"
+                      title="保存的 plan 写入该系统需求分片（version 分片内递增）；未分片(legacy) = feature 级全量"
+                      aria-label="plan 保存分片"
+                    >
+                      <option :value="0">{{ SPEC_LEGACY_GROUP_LABEL }}（feature 全量）</option>
+                      <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">{{ sr.repo_name }} · {{ sr.title }}</option>
+                    </select>
                     <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? '取消' : '编辑' }}</button>
                     <button v-if="editingPlan" class="btn btn-xs btn-primary" @click="savePlan">保存新版本</button>
                   </template>
@@ -261,15 +295,26 @@
                 </div>
               </div>
 
-              <!-- A2：spec 对比模式（base→target + ⇄ 交换 + DiffView） -->
+              <!-- §9.4 g：B5 分片 plan 版本清单（读最新 B5 节点 OutputJSON.plans，
+                   后端无独立 plan 版本列表端点，此为分片版本号的只读呈现） -->
+              <div v-if="tab === 'plan' && planShards.length" class="flex flex-wrap gap-1.5 mb-2">
+                <span
+                  v-for="p in planShards"
+                  :key="p.system_requirement_id"
+                  class="badge badge-xs badge-ghost font-mono"
+                  :title="planShardLabel(p)"
+                >{{ planShardLabel(p) }}</span>
+              </div>
+
+              <!-- A2：spec 对比模式（base→target + ⇄ 交换 + DiffView），组内版本对比 -->
               <template v-if="tab === 'spec' && compareMode">
                 <div class="flex items-center gap-2 flex-wrap text-xs">
                   <select v-model.number="diffBase" class="select select-bordered select-xs w-28" aria-label="对比基准版本">
-                    <option v-for="v in specVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
+                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
                   </select>
                   <span>→</span>
                   <select v-model.number="diffTarget" class="select select-bordered select-xs w-28" aria-label="对比目标版本">
-                    <option v-for="v in specVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
+                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
                   </select>
                   <button class="btn btn-xs btn-ghost" title="交换 base 与 target" @click="swapDiff">⇄ 交换</button>
                 </div>
@@ -285,19 +330,66 @@
               <pre v-else-if="tab === 'plan'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || '（暂无）' }}</pre>
               <pre v-else-if="tab === 'exploration'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.exploration || '（暂无）' }}</pre>
 
-              <!-- C1：B7 验收报告 = 结构化矩阵（默认）+ AI 结论（可折叠） -->
+              <!-- C1/§9.4 f：B7 验收报告 = 结构化矩阵（默认）+ AI 结论（可折叠）。
+                   有系统需求 → 一级行 = 系统需求（按 repo 分组）+ 需求条目汇总 +
+                   条目级存量用例区；无系统需求回退需求条目矩阵（B7 引擎同口径）。 -->
               <div v-else-if="tab === 'acceptance'" class="transition-all duration-200 ease-out">
                 <!-- 统计条 -->
                 <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
-                  <span class="badge badge-sm badge-ghost">需求 {{ requirements.length }}</span>
+                  <span class="badge badge-sm badge-ghost">{{ matrixSharded ? '系统需求' : '需求' }} {{ matrixSharded ? sysreqs.length : requirements.length }}</span>
                   <span class="badge badge-sm badge-success">已覆盖 {{ coveredCount }}</span>
                   <span class="badge badge-sm" :class="uncoveredCount ? 'badge-warning' : 'badge-ghost'">未覆盖 {{ uncoveredCount }}</span>
                   <span class="badge badge-sm badge-success">通过 {{ resultCount.pass }}</span>
                   <span class="badge badge-sm" :class="resultCount.fail ? 'badge-error' : 'badge-ghost'">失败 {{ resultCount.fail }}</span>
                   <span class="badge badge-sm badge-ghost">未执行 {{ resultCount.none }}</span>
                 </div>
-                <!-- 矩阵：requirements × test_cases 前端计算（B7 引擎同口径） -->
-                <p v-if="!requirements.length" class="text-sm text-base-content/40 py-6 text-center">B1 尚未产出需求条目</p>
+                <p v-if="!requirements.length && !sysreqs.length" class="text-sm text-base-content/40 py-6 text-center">B1 尚未产出需求条目</p>
+                <!-- 分片矩阵：一级行 = 系统需求，按 repo 分组 -->
+                <div v-else-if="matrixSharded" class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
+                  <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
+                    <div class="flex items-center gap-2 mb-1">
+                      <button
+                        class="link link-hover text-xs font-semibold"
+                        :title="`查看微服务 ${g.repoName}`"
+                        @click="jumpEntity(router, 'repo', g.repoId, g.repoName)"
+                      >{{ g.repoName }}</button>
+                      <span class="badge badge-xs badge-ghost">{{ g.items.length }} 条</span>
+                    </div>
+                    <table class="table table-sm">
+                      <thead><tr><th>系统需求</th><th>用例与结果</th><th class="w-20">覆盖状态</th></tr></thead>
+                      <tbody>
+                        <tr
+                          v-for="m in shardRows(g)"
+                          :key="m.sr.id"
+                          :class="m.cases.length ? (m.hasFail ? 'bg-error/5' : '') : 'bg-warning/10'"
+                        >
+                          <td class="text-xs align-top">
+                            {{ m.sr.title }}
+                            <span v-if="m.sr.requirement_id" class="text-base-content/40" :title="`溯源条目：${m.sr.requirement_title || '#' + m.sr.requirement_id}`">（{{ m.sr.requirement_title || `#${m.sr.requirement_id}` }}）</span>
+                            <span v-if="reqAmbiguity(m.sr.requirement_id)" class="text-warning" :title="`歧义：${reqAmbiguity(m.sr.requirement_id)}`">⚠</span>
+                          </td>
+                          <td class="align-top">
+                            <span v-if="!m.cases.length" class="text-xs text-base-content/40">（无关联用例）</span>
+                            <div v-else class="flex flex-wrap gap-1">
+                              <span
+                                v-for="c in m.cases"
+                                :key="c.id"
+                                class="badge badge-sm"
+                                :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
+                                :title="c.env_runtime || '执行环境未标注'"
+                              >{{ c.title }} · {{ testResultName(c.result) }}</span>
+                            </div>
+                          </td>
+                          <td class="align-top">
+                            <span v-if="m.cases.length" class="badge badge-sm badge-success">覆盖</span>
+                            <span v-else class="badge badge-sm badge-warning">未覆盖 ⚠</span>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <!-- 矩阵（legacy 回退）：requirements × test_cases 前端计算 -->
                 <div v-else class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
                   <table class="table table-sm">
                     <thead><tr><th>需求条目</th><th>用例与结果</th><th class="w-20">覆盖状态</th></tr></thead>
@@ -331,6 +423,41 @@
                     </tbody>
                   </table>
                 </div>
+                <!-- 需求条目汇总（分片向上汇总一级）+ 条目级存量用例区 -->
+                <template v-if="matrixSharded">
+                  <div class="mt-3">
+                    <h5 class="text-xs font-semibold mb-1">需求条目汇总</h5>
+                    <ul class="text-xs space-y-1">
+                      <li v-for="s in reqSummary" :key="s.req.id" class="flex items-center gap-1 flex-wrap">
+                        <span>{{ s.req.title }}</span>
+                        <span v-if="s.req.ambiguity" class="text-warning" :title="s.req.ambiguity">⚠</span>
+                        <span class="text-base-content/50">：{{ s.total ? `系统需求 ${s.total} 条，已覆盖 ${s.covered} 条` : '无系统需求分片' }}</span>
+                      </li>
+                      <li v-if="!reqSummary.length" class="text-base-content/40">（B1 尚未产出需求条目）</li>
+                    </ul>
+                  </div>
+                  <div v-if="legacyMatrix.length" class="mt-3">
+                    <h5 class="text-xs font-semibold mb-1">条目级存量用例（未挂分片）</h5>
+                    <table class="table table-sm">
+                      <tbody>
+                        <tr v-for="m in legacyMatrix" :key="m.req.id" :class="m.hasFail ? 'bg-error/5' : ''">
+                          <td class="text-xs w-40 align-top">{{ m.req.title }}</td>
+                          <td class="align-top">
+                            <div class="flex flex-wrap gap-1">
+                              <span
+                                v-for="c in m.cases"
+                                :key="c.id"
+                                class="badge badge-sm"
+                                :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
+                                :title="c.env_runtime || '执行环境未标注'"
+                              >{{ c.title }} · {{ testResultName(c.result) }}</span>
+                            </div>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </template>
                 <!-- 行内审批：通过验收 / 驳回至 B6 -->
                 <div class="flex items-center justify-between mt-3 flex-wrap gap-2">
                   <button
@@ -377,7 +504,17 @@
                       <thead><tr><th>标题</th><th class="w-44">溯源条目</th><th>描述</th><th class="w-24"></th></tr></thead>
                       <tbody>
                         <tr v-for="sr in g.items" :key="sr.id">
-                          <td class="text-xs">{{ sr.title }}</td>
+                          <td class="text-xs">
+                            {{ sr.title }}
+                            <!-- §9.4：该分片最新 spec 版本 chip，点击跳 Spec tab 对应分组 -->
+                            <button
+                              v-if="shardSpecMap.get(sr.id)"
+                              class="badge badge-xs font-mono ml-1 hover:badge-primary"
+                              :class="shardSpecMap.get(sr.id)!.frozen ? 'badge-outline' : 'badge-warning'"
+                              :title="`该分片最新 spec v${shardSpecMap.get(sr.id)!.version}${shardSpecMap.get(sr.id)!.frozen ? '（已冻结）' : '（未冻结）'}，点击查看`"
+                              @click="jumpEntity(router, 'spec', Number(fid), sr.title, { sr: String(sr.id) })"
+                            >spec v{{ shardSpecMap.get(sr.id)!.version }}</button>
+                          </td>
                           <td class="text-xs">
                             <template v-if="sr.requirement_id">
                               {{ sr.requirement_title || `#${sr.requirement_id}` }}
@@ -632,11 +769,12 @@ import DiffView from '../ui/DiffView.vue'
 import TestCaseDialog from '../ui/TestCaseDialog.vue'
 import { lineDiff, diffCollapsed } from '../ui/diff'
 import { jumpEntity } from '../ui/jump'
+import { groupSpecVersions, specGroupLabel, type SpecGroup } from '../ui/specGroups'
 import { useForm } from '../ui/useForm'
 import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
   testResultName, releaseStatusName, releaseStatusBadgeClass, rbacDeniedText, repoSourceName,
-  requirementLayerName,
+  requirementLayerName, REJECT_SHARD_NONE, SPEC_LEGACY_GROUP_LABEL,
 } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
@@ -660,6 +798,8 @@ const advanceTo = ref('')
 const advancing = ref(false)
 const activeRun = ref<number | null>(null)
 const rejectTargets = ref<Record<string, string>>({})
+// §9.4 c：B4 驳回分片（0 = 整节点，reject_target 组装为 B4:SR{id}）
+const rejectSRs = ref<Record<string, number>>({})
 const tab = ref('spec')
 const tabs = [
   { key: 'spec', name: 'Spec' }, { key: 'sysreq', name: '系统需求' },
@@ -678,6 +818,51 @@ const planDraft = ref('')
 const specVersions = ref<any[]>([])
 const specViewVer = ref<number | null>(null)
 const specView = ref('')
+
+// ---------- spec 分片分组（§9.4 b/§9.8：后端平铺返回，前端按系统需求分组展示） ----------
+// 当前分组：0 = legacy 全量组；>0 = 系统需求分片 id。version 分片内递增，
+// 版本定位一律在组内进行（跨组版本号可能重复）。
+const specGroupSR = ref(0)
+const specGroups = computed<SpecGroup[]>(() => groupSpecVersions(specVersions.value))
+const specGroup = computed(() => specGroups.value.find((g) => g.srId === specGroupSR.value) || null)
+const groupVersions = computed(() => specGroup.value?.versions || [])
+// legacy 全量组只读（§9.4 a：存量 NULL 行只读保留）；纯 legacy feature（无任何
+// 分片）保留原编辑通道，避免回归。
+const legacyReadonly = computed(() => specGroupSR.value === 0 && specGroups.value.some((g) => g.srId > 0))
+
+// 系统需求 → 该分片最新 spec 版本行（sysreq tab chip / 矩阵展示用）
+const shardSpecMap = computed(() => {
+  const m = new Map<number, any>()
+  for (const v of specVersions.value) {
+    const srId = Number(v.system_requirement_id) || 0
+    if (srId <= 0) continue
+    const cur = m.get(srId)
+    if (!cur || v.version > cur.version) m.set(srId, v)
+  }
+  return m
+})
+
+// plan 分片：保存目标分片（0 = legacy 全量）+ B5 分片版本清单（只读呈现）
+const planShardSR = ref(0)
+const planShards = computed<any[]>(() => {
+  for (const r of runs.value) {
+    for (const n of nodes.value[r.id] || []) {
+      if (n.node_id !== 'B5' || !n.output_json) continue
+      try {
+        const out = JSON.parse(n.output_json)
+        if (Array.isArray(out.plans) && out.plans.length) return out.plans
+      } catch { /* 非法 JSON 静默忽略 */ }
+    }
+  }
+  return []
+})
+function planShardLabel(p: any): string {
+  const srId = Number(p?.system_requirement_id) || 0
+  if (!srId) return `feature 全量 plan v${p?.plan_version ?? '?'}`
+  const sr = sysreqs.value.find((s: any) => s.id === srId)
+  const name = sr ? `${sr.repo_name} · ${sr.title}` : `SR${srId}`
+  return `${name} plan v${p?.plan_version ?? '?'}`
+}
 
 // A2：spec 对比模式（base=次新、target=最新）
 const compareMode = ref(false)
@@ -786,15 +971,17 @@ function applyPage(d: typeof pageData.value) {
   allRepos.value = d.ars || []
   sprintPick.value = d.f?.iteration_id || 0
   ensureSprints() // 改挂下拉选项（静默、全量迭代）
-  if (d.sv && d.sv.length) {
-    specViewVer.value = d.sv[0].version
-    specView.value = d.sv[0].content
-    if (!compareMode.value) resetDiffDefaults()
+  // 分组有效性：当前组 → 首个分片组 → legacy 组（分片时代默认聚焦分片），
+  // 视图落该组最新版；version 分片内递增，定位一律在组内进行。
+  if (!specGroups.value.some((g) => g.srId === specGroupSR.value)) {
+    specGroupSR.value = specGroups.value.find((g) => g.srId > 0)?.srId ?? specGroups.value[0]?.srId ?? 0
   }
+  syncSpecView()
   if (!runs.value.some((r) => r.id === activeRun.value)) activeRun.value = runs.value[0]?.id ?? null
   resetBaselines()
   syncPolling()
   consumePendingRun() // ?run= 直达（P1-7 / C3）
+  consumePendingSpec() // ?tab=spec&sr= 分组直达（§9.4）
 }
 
 // ---------- B1：tabs 方向键切换 ----------
@@ -809,14 +996,25 @@ function onTablistKeydown(e: KeyboardEvent) {
   btns[next]?.click()
 }
 
-// ---------- A2：spec 版本对比 ----------
+// ---------- A2：spec 版本对比（组内口径） ----------
 function specContentOf(v: number | null): string {
-  return specVersions.value.find((x) => x.version === v)?.content ?? ''
+  return groupVersions.value.find((x) => x.version === v)?.content ?? ''
+}
+// 视图落当前组最新版并重置对比基准（切组 / 页面重载共用）
+function syncSpecView() {
+  const vs = groupVersions.value
+  specViewVer.value = vs[0]?.version ?? null
+  specView.value = vs[0]?.content ?? ''
+  resetDiffDefaults()
+}
+function onSpecGroupChange() {
+  editingSpec.value = false // 草稿属原分组，切组即取消编辑态
+  syncSpecView()
 }
 function resetDiffDefaults() {
-  // 默认 base=次新、target=最新
-  diffTarget.value = specVersions.value[0]?.version ?? null
-  diffBase.value = specVersions.value[1]?.version ?? diffTarget.value
+  // 默认 base=次新、target=最新（组内）
+  diffTarget.value = groupVersions.value[0]?.version ?? null
+  diffBase.value = groupVersions.value[1]?.version ?? diffTarget.value
 }
 function toggleCompare() {
   compareMode.value = !compareMode.value
@@ -839,15 +1037,54 @@ const diffCollapsedHint = computed(() => {
   return diffCollapsed(specContentOf(diffBase.value), specContentOf(diffTarget.value))
 })
 
-// ---------- C1：B7 验收矩阵（requirements × test_cases 前端计算，B7 引擎同口径） ----------
+// ---------- C1/§9.4 f：B7 验收矩阵（前端计算，B7 引擎同口径） ----------
+// 有系统需求 → 聚合键改 bySysReq：一级行 = 系统需求（按 repo 分组，渲染走
+// sysreqGroups + shardRows），另附需求条目汇总与条目级存量用例区；无系统需求
+// 回退 byReq 兼容（matrix，行为不变）。
+const allCases = computed<any[]>(() => artifacts.value.test_cases || [])
+const matrixSharded = computed(() => sysreqs.value.length > 0)
+function shardCases(srId: number): any[] {
+  return allCases.value.filter((c: any) => Number(c.system_requirement_id) === srId)
+}
+// 某 repo 组内的系统需求行（系统需求 × 用例）
+function shardRows(g: { items: any[] }) {
+  return g.items.map((sr: any) => {
+    const cases = shardCases(sr.id)
+    return { sr, cases, hasFail: cases.some((c: any) => c.result === 'fail') }
+  })
+}
+// 需求条目汇总：条目 → 分片数 / 已覆盖分片数
+const reqSummary = computed(() =>
+  requirements.value.map((r) => {
+    const srs = sysreqs.value.filter((sr: any) => sr.requirement_id === r.id)
+    const covered = srs.filter((sr: any) => shardCases(sr.id).length > 0).length
+    return { req: r, total: srs.length, covered }
+  }),
+)
+// 条目级存量用例（未挂分片的迁移窗口残留），沿用需求条目 × 用例口径
+const legacyMatrix = computed(() =>
+  requirements.value
+    .map((r) => {
+      const cases = allCases.value.filter((c: any) => !Number(c.system_requirement_id) && c.requirement_id === r.id)
+      return { req: r, cases, hasFail: cases.some((c: any) => c.result === 'fail') }
+    })
+    .filter((m) => m.cases.length),
+)
+// legacy 回退矩阵（feature 无系统需求时）
 const matrix = computed(() =>
   requirements.value.map((r) => {
-    const cases = (artifacts.value.test_cases || []).filter((c: any) => c.requirement_id === r.id)
+    const cases = allCases.value.filter((c: any) => c.requirement_id === r.id)
     return { req: r, cases, hasFail: cases.some((c: any) => c.result === 'fail') }
   }),
 )
-const coveredCount = computed(() => matrix.value.filter((m) => m.cases.length).length)
-const uncoveredCount = computed(() => matrix.value.length - coveredCount.value)
+const coveredCount = computed(() =>
+  matrixSharded.value
+    ? sysreqs.value.filter((sr: any) => shardCases(sr.id).length > 0).length
+    : matrix.value.filter((m) => m.cases.length).length,
+)
+const uncoveredCount = computed(() =>
+  matrixSharded.value ? sysreqs.value.length - coveredCount.value : matrix.value.length - coveredCount.value,
+)
 const resultCount = computed(() => {
   const all: any[] = artifacts.value.test_cases || []
   return {
@@ -1099,7 +1336,10 @@ async function decide(runId: number, node: string, approve: boolean) {
     } else {
       const value = await promptDialog('驳回意见（必填）', `驳回 ${node}`, '', true)
       if (value === null) return
-      const reject_target = rejectTargets.value[node] || ''
+      // §9.4 c：B4 驳回可指定分片（B4:SR{id} 扩展编码）；其余目标维持纯节点编码
+      const target = rejectTargets.value[node] || ''
+      const srPick = rejectSRs.value[node] || 0
+      const reject_target = target === 'B4' && srPick > 0 ? `B4:SR${srPick}` : target
       await api.post(`/runs/${runId}/nodes/${node}/reject`, { comment: value, reject_target })
     }
     refreshAfterOp()
@@ -1400,22 +1640,25 @@ async function generateDefaults() {
   finally { generating.value = false }
 }
 
-// ---------- spec / plan 编辑 ----------
+// ---------- spec / plan 编辑（§9.4：分片时代保存带 system_requirement_id） ----------
 function editSpec() {
   if (!canWrite.value) return
-  if (!editingSpec.value) specDraft.value = artifacts.value.spec || ''
+  // 草稿以当前查看版本（组内最新/所选版本）为底
+  if (!editingSpec.value) specDraft.value = specView.value || artifacts.value.spec || ''
   editingSpec.value = !editingSpec.value
 }
 async function saveSpec() {
   try {
-    const { data } = await api.put(`/features/${fid.value}/spec`, { content: specDraft.value })
+    const body: { content: string; system_requirement_id?: number } = { content: specDraft.value }
+    if (specGroupSR.value > 0) body.system_requirement_id = specGroupSR.value // 0/缺省 = legacy 全量组
+    const { data } = await api.put(`/features/${fid.value}/spec`, body)
     toast(`Spec v${data.version} 已保存`, 'success')
     editingSpec.value = false
     load()
   } catch (e) { toast(errMsg(e), 'error') }
 }
 function viewSpecVersion() {
-  const v = specVersions.value.find((x) => x.version === specViewVer.value)
+  const v = groupVersions.value.find((x) => x.version === specViewVer.value)
   if (v) specView.value = v.content
 }
 function editPlan() {
@@ -1425,7 +1668,9 @@ function editPlan() {
 }
 async function savePlan() {
   try {
-    const { data } = await api.put(`/features/${fid.value}/plan`, { content: planDraft.value })
+    const body: { content: string; system_requirement_id?: number } = { content: planDraft.value }
+    if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // 对称 B5 分片（§9.4 g）
+    const { data } = await api.put(`/features/${fid.value}/plan`, body)
     toast(`Plan v${data.version} 已保存`, 'success')
     editingPlan.value = false
     load()
@@ -1477,5 +1722,38 @@ function consumePendingRun() {
   pendingRunQuery = 0
   workflowCard.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   router.replace({ query: {} })
+}
+
+// ---------- 系统需求 → Spec 分组直达（§9.4：?tab=spec&sr=<系统需求id>） ----------
+// jumpEntity(router, 'spec', featureId, title, { sr }) 入口；与 ?run= 同模式：
+// query 可能早于数据到达，先记 pending，applyPage 后消费（保留 query 其余键）。
+let pendingSpecSR = 0
+let pendingTab = ''
+watch(
+  () => [route.query.tab, route.query.sr],
+  ([t, s]) => {
+    const tq = Array.isArray(t) ? t[0] : t
+    const sr = Number(Array.isArray(s) ? s[0] : s)
+    pendingTab = typeof tq === 'string' ? tq : ''
+    pendingSpecSR = sr > 0 ? sr : 0
+    if (pageData.value) consumePendingSpec()
+  },
+  { immediate: true },
+)
+function consumePendingSpec() {
+  if (!pageData.value) return
+  if (pendingTab && tabs.some((x) => x.key === pendingTab)) tab.value = pendingTab
+  if (pendingSpecSR > 0) {
+    // 分组存在才切（spec 尚未生成分片时落默认组，不卡死导航）
+    if (specGroups.value.some((g) => g.srId === pendingSpecSR)) specGroupSR.value = pendingSpecSR
+    syncSpecView()
+  }
+  if (!pendingTab && !pendingSpecSR) return
+  pendingTab = ''
+  pendingSpecSR = 0
+  const q = { ...route.query } as Record<string, any>
+  delete q.tab
+  delete q.sr
+  router.replace({ query: q })
 }
 </script>
