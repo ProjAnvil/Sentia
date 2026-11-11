@@ -1,6 +1,6 @@
-// scan_disk_test.go：扫描接入（RepoScan P0）去重标记纯逻辑直测（HTTP 全链路
-// 在测试二进制不可构造，见 agent_test.go 头注）——URL 归一命中 / .git 后缀
-// 变体 / 本地路径命中（URL 与 LocalPath 双查）/ 同名警示 / 结果内部重复。
+// scan_disk_test.go: direct tests of the pure dedup-marking logic of scan ingestion (RepoScan P0; the full HTTP stack
+// cannot be constructed in the test binary, see the agent_test.go header note) — URL-normalization hit / .git suffix
+// variants / local-path hit (double lookup of URL and LocalPath) / same-name warning / internal duplicates in the result.
 package server
 
 import (
@@ -40,12 +40,12 @@ func TestMarkScanItems(t *testing.T) {
 	}
 
 	items, err := s.markScanItems([]gitutil.DiscoveredRepo{
-		{Name: "order", Path: "/w/order", RemoteURL: "https://github.com/acme/order"},            // URL 归一命中（无 .git 变体）
-		{Name: "pay", Path: "/data/repos/9", RemoteURL: ""},                                     // 命中已注册 repo 的 LocalPath
-		{Name: "local-svc", Path: local, RemoteURL: ""},                                         // 同名 + 同路径 → Registered 优先
-		{Name: "notify", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},     // 全新
-		{Name: "notify2", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},    // 与上一条内部重复
-		{Name: "order-svc", Path: "/w/order-svc", RemoteURL: "https://github.com/acme/order-svc"}, // 同名警示
+		{Name: "order", Path: "/w/order", RemoteURL: "https://github.com/acme/order"},            // URL-normalization hit (no .git variant)
+		{Name: "pay", Path: "/data/repos/9", RemoteURL: ""},                                     // Hits a registered repo's LocalPath
+		{Name: "local-svc", Path: local, RemoteURL: ""},                                         // Same name + same path → Registered wins
+		{Name: "notify", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},     // Brand new
+		{Name: "notify2", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},    // Internally duplicate of the previous entry
+		{Name: "order-svc", Path: "/w/order-svc", RemoteURL: "https://github.com/acme/order-svc"}, // Same-name warning
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestMarkScanItems(t *testing.T) {
 }
 
 func TestMarkScanItemsLocalPathVariant(t *testing.T) {
-	// 本地路径 repo 的 URL 带尾斜杠 / symlink 时，归一后应命中
+	// When a local-path repo's URL has a trailing slash / is a symlink, the normalized form should still hit
 	s, st := scanServer(t)
 	p := &model.Project{Name: "proj"}
 	if err := st.CreateProject(p); err != nil {

@@ -1,8 +1,8 @@
-// agent_test.go：插件安装 rev 解析（T14 review 修复）的单元测试。
-// store.Open 在测试二进制因 vec0 迁移不可用、Store 字段不可导出，无法在
-// 本包构造带数据库的 Server 走 HTTP 全链路，故直接测 resolvePluginRev /
-// cloneRegistryTemp 本体（rev 归一、HEAD 解析、临时目录并发唯一性）；
-// handler 侧 400/502 映射与响应回显由本地 serve 冒烟覆盖（见任务报告）。
+// agent_test.go: unit tests for plugin install rev resolution (T14 review fix).
+// store.Open is unusable in the test binary because of the vec0 migration and Store fields are
+// unexported, so a database-backed Server cannot be built in this package to exercise the
+// full HTTP stack; therefore resolvePluginRev / cloneRegistryTemp are tested directly (rev
+// normalization, HEAD resolution, temp-dir concurrency uniqueness); the handler-side 400/502 mapping and response echo are covered by a local serve smoke test (see the task report).
 package server
 
 import (
@@ -18,8 +18,8 @@ import (
 	"sentia/internal/model"
 )
 
-// mustMarketplaceRepo 在 dir 初始化一个含 .claude-plugin/marketplace.json
-// 提交的本地 git 仓（充当 registry 源），返回其 HEAD hash。
+// mustMarketplaceRepo initializes under dir a local git repo with a commit containing
+// .claude-plugin/marketplace.json (acting as the registry source) and returns its HEAD hash.
 func mustMarketplaceRepo(t *testing.T, dir string) string {
 	t.Helper()
 	repo, err := git.PlainInit(dir, false)
@@ -53,9 +53,9 @@ func mustMarketplaceRepo(t *testing.T, dir string) string {
 	return head.Hash().String()
 }
 
-// TestResolvePluginRevPinsHead rev 为空/"HEAD"（含空白包裹）时解析为 registry
-// 当前 HEAD 的 40 位真实 hash 落库——不再存随上游推送漂移的 "HEAD"；显式
-// hash/tag 原样透传（视为 pin）。
+// TestResolvePluginRevPinsHead: when rev is empty/"HEAD" (including whitespace-wrapped) it resolves to the registry's
+// current HEAD as the real 40-char hash before storage — no longer storing "HEAD", which drifts with upstream pushes; an explicit
+// hash/tag passes through unchanged (treated as a pin).
 func TestResolvePluginRevPinsHead(t *testing.T) {
 	src := t.TempDir()
 	head := mustMarketplaceRepo(t, src)
@@ -86,8 +86,8 @@ func TestResolvePluginRevPinsHead(t *testing.T) {
 	}
 }
 
-// TestResolvePluginRevCloneFailure registry 源不可达时返回错误（handler 侧
-// 映射 502，与 refresh 同口径）。
+// TestResolvePluginRevCloneFailure: returns an error when the registry source is unreachable (the handler side
+// maps it to 502, same rule as refresh).
 func TestResolvePluginRevCloneFailure(t *testing.T) {
 	s := &Server{DataDir: t.TempDir()}
 	reg := &model.PluginRegistry{
@@ -103,8 +103,8 @@ func TestResolvePluginRevCloneFailure(t *testing.T) {
 	}
 }
 
-// TestCloneRegistryTempUniqueDirs 临时目录按调用唯一（os.MkdirTemp）：
-// 并发触发 refresh/install 不再互踩旧的固定名目录 registry-<id>。
+// TestCloneRegistryTempUniqueDirs: the temp dir is unique per call (os.MkdirTemp):
+// concurrent refresh/install triggers no longer clobber each other through the old fixed-name directory registry-<id>.
 func TestCloneRegistryTempUniqueDirs(t *testing.T) {
 	src := t.TempDir()
 	mustMarketplaceRepo(t, src)

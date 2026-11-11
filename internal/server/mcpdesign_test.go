@@ -1,7 +1,7 @@
-// mcpdesign_test.go：Task 9 MCP 写工具（sentia_design_upsert_draft /
-// sentia_design_list_drafts）HTTP 面行为测试——created → replaced →
-// （人工 confirm）skipped_confirmed 的 upsert 语义 + 草稿清单过滤 +
-// mcp.tool 审计。建库/会话与 mcpserver_test.go 同款。
+// mcpdesign_test.go: HTTP-surface behavior tests for the Task 9 MCP write tools (sentia_design_upsert_draft /
+// sentia_design_list_drafts) — the upsert semantics of created → replaced →
+// (manual confirm) skipped_confirmed, plus draft-list filtering and
+// mcp.tool audit. DB/session setup is the same as mcpserver_test.go.
 package server
 
 import (
@@ -16,7 +16,7 @@ import (
 	"sentia/internal/store"
 )
 
-// upsertDraft 经 HTTP /mcp 调 sentia_design_upsert_draft，返回 action。
+// upsertDraft calls sentia_design_upsert_draft over HTTP /mcp, returning the action.
 func upsertDraft(t *testing.T, app *fiber.App, token, args string) string {
 	t.Helper()
 	_, out, raw := mcpPost(t, app, token, "tools/call",
@@ -39,7 +39,7 @@ func upsertDraft(t *testing.T, app *fiber.App, token, args string) string {
 	return r.Action
 }
 
-// listDrafts 经 HTTP /mcp 调 sentia_design_list_drafts，返回解出的 JSON map。
+// listDrafts calls sentia_design_list_drafts over HTTP /mcp, returning the decoded JSON map.
 func listDrafts(t *testing.T, app *fiber.App, token, args string) map[string]any {
 	t.Helper()
 	_, out, raw := mcpPost(t, app, token, "tools/call",
@@ -54,9 +54,9 @@ func listDrafts(t *testing.T, app *fiber.App, token, args string) map[string]any
 	return r
 }
 
-// TestMCPDesignUpsertDraftLifecycle enum 全周期：created → replaced →
-// confirm 后 skipped_confirmed（原行不动），全程单行。repo 行真实存在
-// （写侧校验 repo 存在 + entity:write；mcpTestApp 的用户是 admin）。
+// TestMCPDesignUpsertDraftLifecycle: full enum lifecycle: created → replaced →
+// skipped_confirmed after confirm (the original row untouched), a single row throughout. The repo row really exists
+// (the write side validates repo existence + entity:write; mcpTestApp's user is admin).
 func TestMCPDesignUpsertDraftLifecycle(t *testing.T) {
 	_, st, app, token := mcpTestApp(t)
 	repoID := designRepo(t, st)
@@ -83,7 +83,7 @@ func TestMCPDesignUpsertDraftLifecycle(t *testing.T) {
 		t.Fatalf("应单行 v2 草稿（ai 来源）: %+v", rows)
 	}
 
-	// 草稿清单：确认前可见，确认后为空。
+	// Draft list: visible before confirm, empty after.
 	if r := listDrafts(t, app, token, fmt.Sprintf(`{"repo_id":%d}`, repoID)); len(mustSlice(t, r, "enums")) != 1 {
 		t.Fatalf("确认前 list_drafts 应含 1 条 enum: %v", r)
 	}
@@ -101,7 +101,7 @@ func TestMCPDesignUpsertDraftLifecycle(t *testing.T) {
 		t.Fatalf("确认后 list_drafts 不应再列该 enum: %v", r)
 	}
 
-	// 审计：upsert 每次调用一条 mcp.tool。
+	// Audit: one mcp.tool entry per upsert call.
 	logs, err := st.ListAudit(store.AuditFilter{EntityType: "repo", EntityID: repoID})
 	if err != nil {
 		t.Fatal(err)
@@ -117,12 +117,12 @@ func TestMCPDesignUpsertDraftLifecycle(t *testing.T) {
 	}
 }
 
-// TestMCPDesignUpsertDraftRBAC 写工具 RBAC（规格 §5.1：写工具要求
-// entity:write，含项目叠加限定）：product 组只读用户（矩阵显式 false、非项目
-// 成员）经 HTTP /mcp 调写工具 → 工具级 403 拒绝（MCP StreamableHTTP 传输不
-// 把工具错误映射为 HTTP 状态码，denial 走 JSON-RPC envelope 内 isError，
-// 消息含 403 语义）+ rbac.denied 审计 + 草稿不落库；repo 不存在 → 工具级
-// 错误；admin 同参正常 created（授权路径回归）。
+// TestMCPDesignUpsertDraftRBAC: write-tool RBAC (spec §5.1: write tools require
+// entity:write, including the project-overlay qualifier): a read-only product-group user (matrix explicitly false, not a project
+// member) calls the write tool over HTTP /mcp → tool-level 403 denial (the MCP StreamableHTTP transport does not
+// map tool errors to HTTP status codes; the denial goes through isError inside the JSON-RPC envelope,
+// the message carries 403 semantics) + rbac.denied audit + no draft persisted; nonexistent repo → tool-level
+// error; admin with the same parameters gets a normal created (authorization-path regression).
 func TestMCPDesignUpsertDraftRBAC(t *testing.T) {
 	_, st, app, token := mcpTestApp(t)
 	if err := st.Seed(); err != nil {
@@ -139,13 +139,13 @@ func TestMCPDesignUpsertDraftRBAC(t *testing.T) {
 	repoID := designRepo(t, st)
 	args := fmt.Sprintf(`{"kind":"enum","repo_id":%d,"code":"NoPerm","name":"越权枚举"}`, repoID)
 
-	// 只读用户 → 403 拒绝（isError + entity:write）。
+	// Read-only user → 403 denial (isError + entity:write).
 	_, out, raw := mcpPost(t, app, vt, "tools/call",
 		fmt.Sprintf(`{"name":"sentia_design_upsert_draft","arguments":%s}`, args))
 	if !out.Result.IsError || len(out.Result.Content) == 0 || !strings.Contains(out.Result.Content[0].Text, "entity:write") {
 		t.Fatalf("只读用户写工具应 403 拒绝: raw=%s", raw)
 	}
-	// 拒绝留 rbac.denied 审计（与 Web 面 requireProject 同款）。
+	// The denial leaves an rbac.denied audit (same as requireProject on the Web surface).
 	denied := false
 	logs, err := st.ListAudit(store.AuditFilter{EntityType: "action"})
 	if err != nil {
@@ -159,26 +159,26 @@ func TestMCPDesignUpsertDraftRBAC(t *testing.T) {
 	if !denied {
 		t.Error("403 拒绝应留 rbac.denied 审计（entity:write + sentia_design_upsert_draft）")
 	}
-	// 拒绝不落库。
+	// The denial is not persisted.
 	if list, err := st.ListDesigns(store.DesignKindEnum, repoID); err == nil && len(list.([]model.EnumDesign)) != 0 {
 		t.Fatalf("403 拒绝不应落草稿: %+v", list)
 	}
 
-	// repo 不存在（admin 亦拒）。断码不断文案（错误码规格 §6.1）。
+	// Nonexistent repo (admin is also denied). Assert the code, not the message (error-code spec §6.1).
 	_, out, raw = mcpPost(t, app, token, "tools/call",
 		`{"name":"sentia_design_upsert_draft","arguments":{"kind":"enum","repo_id":999999,"code":"Ghost"}}`)
 	if !out.Result.IsError || len(out.Result.Content) == 0 || !strings.HasPrefix(out.Result.Content[0].Text, "[REPO_NOT_FOUND]") {
 		t.Fatalf("不存在的 repo 应拒绝: raw=%s", raw)
 	}
 
-	// admin 同参 → created（授权路径回归）。
+	// Admin with the same parameters → created (authorization-path regression).
 	if a := upsertDraft(t, app, token, args); a != "created" {
 		t.Fatalf("admin 写同参应 created, got %q", a)
 	}
 }
 
-// TestMCPDesignUpsertOtherKinds database / redis_key 两类自然键 upsert +
-// 清单按类归位。
+// TestMCPDesignUpsertOtherKinds: natural-key upsert for the database / redis_key kinds +
+// list placement per kind.
 func TestMCPDesignUpsertOtherKinds(t *testing.T) {
 	_, st, app, token := mcpTestApp(t)
 	repoID := designRepo(t, st)
@@ -198,7 +198,7 @@ func TestMCPDesignUpsertOtherKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 非法 kind：工具级错误（isError），HTTP 200。
+	// Invalid kind: tool-level error (isError), HTTP 200.
 	_, out, _ := mcpPost(t, app, token, "tools/call",
 		fmt.Sprintf(`{"name":"sentia_design_upsert_draft","arguments":{"kind":"bogus","repo_id":%d}}`, repoID))
 	if !out.Result.IsError {
@@ -206,7 +206,7 @@ func TestMCPDesignUpsertOtherKinds(t *testing.T) {
 	}
 }
 
-// mustSlice 取 r[key] 的 []any（缺失返回 nil）。
+// mustSlice takes r[key] as []any (nil when missing).
 func mustSlice(t *testing.T, r map[string]any, key string) []any {
 	t.Helper()
 	v, ok := r[key].([]any)

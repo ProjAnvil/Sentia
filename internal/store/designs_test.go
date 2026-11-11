@@ -1,7 +1,7 @@
-// designs_test.go：设计物料 v2（Task 5）store 层测试——三类设计
-// （enum/database/redis_key）的草稿 upsert 三态（created/replaced/
-// skipped_confirmed）、ConfirmDesign 流转、redis_keys 存量列回填
-// 与唯一索引择机建立、迁移+Seed 幂等性。
+// designs_test.go: store-layer tests for design artifacts v2 (Task 5) — the draft upsert three states
+// (created/replaced/skipped_confirmed) for the three design kinds
+// (enum/database/redis_key), the ConfirmDesign transition, backfilling the legacy
+// redis_keys columns with opportunistic unique-index creation, plus migration+Seed idempotency.
 package store
 
 import (
@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -20,8 +20,8 @@ import (
 	"sentia/internal/model"
 )
 
-// openDesignsStore 建临时库并走完整 OpenPlain 迁移（含 enum_designs/
-// database_designs 新表与 redis_keys 回填逻辑）。
+// openDesignsStore builds a temp DB and runs the full OpenPlain migration (including the enum_designs/
+// database_designs new tables and the redis_keys backfill logic).
 func openDesignsStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := OpenPlain(t.TempDir()+"/designs.db", nil)
@@ -32,7 +32,7 @@ func openDesignsStore(t *testing.T) *Store {
 	return s
 }
 
-// designsRepo 建 project + repo 供自然键（repo_id）使用。
+// designsRepo creates a project + repo for the natural key (repo_id).
 func designsRepo(t *testing.T, s *Store, name string) *model.Repo {
 	t.Helper()
 	p := &model.Project{Name: "proj-" + name}
@@ -46,7 +46,7 @@ func designsRepo(t *testing.T, s *Store, name string) *model.Repo {
 	return r
 }
 
-// openRawDesignsDB 直接 gorm.Open 建裸库（不走迁移，模拟存量旧库）。
+// openRawDesignsDB opens a bare DB directly via gorm.Open (no migrations, simulating a legacy DB).
 func openRawDesignsDB(t *testing.T, path string) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(path), &gorm.Config{
@@ -58,7 +58,7 @@ func openRawDesignsDB(t *testing.T, path string) *gorm.DB {
 	return db
 }
 
-// countDesignRows 统计表行数。
+// countDesignRows counts the table's rows.
 func countDesignRows(t *testing.T, s *Store, table string) int64 {
 	t.Helper()
 	var n int64
@@ -68,8 +68,8 @@ func countDesignRows(t *testing.T, s *Store, table string) int64 {
 	return n
 }
 
-// TestUpsertDraftCreatedThenReplaced 同自然键两次 upsert：首次 created、
-// 二次 replaced（原地替换，ID 不变），行数仍为 1。
+// TestUpsertDraftCreatedThenReplaced: two upserts on the same natural key: first created,
+// second replaced (in-place replacement, ID unchanged), the row count stays 1.
 func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 	s := openDesignsStore(t)
 	repo := designsRepo(t, s, "order-svc")
@@ -163,8 +163,8 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 	})
 }
 
-// TestUpsertSkipsConfirmed 同键已有 confirmed 行时 upsert 返回
-// skipped_confirmed 且原行内容不动、不新增行。
+// TestUpsertSkipsConfirmed: when a confirmed row already exists for the key, upsert returns
+// skipped_confirmed and the original row is untouched, with no new row added.
 func TestUpsertSkipsConfirmed(t *testing.T) {
 	s := openDesignsStore(t)
 	repo := designsRepo(t, s, "pay-svc")
@@ -236,8 +236,8 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 	})
 }
 
-// TestConfirmDesign 草稿确认流转：draft → confirmed（enum/database 落
-// updated_at，redis_keys 仅 status）；不存在 → ErrNotFound；CRUD 基本面。
+// TestConfirmDesign draft confirmation transition: draft → confirmed (enum/database set
+// updated_at, redis_keys only status); nonexistent → ErrNotFound; basic CRUD sanity.
 func TestConfirmDesign(t *testing.T) {
 	s := openDesignsStore(t)
 	repo := designsRepo(t, s, "svc")
@@ -295,7 +295,7 @@ func TestConfirmDesign(t *testing.T) {
 	})
 
 	t.Run("crud basics", func(t *testing.T) {
-		// Create 默认 confirmed/manual；Update 只改内容；Delete 删行。
+		// Create defaults to confirmed/manual; Update only changes content; Delete removes the row.
 		e := &model.EnumDesign{RepoID: repo.ID, Code: "C2", Name: "手工"}
 		if err := s.CreateDesign(DesignKindEnum, e); err != nil {
 			t.Fatal(err)
@@ -314,15 +314,15 @@ func TestConfirmDesign(t *testing.T) {
 		if err := s.DeleteDesign(DesignKindEnum, e.ID); err != nil {
 			t.Fatal(err)
 		}
-		if n := countDesignRows(t, s, "enum_designs"); n != 1 { // 仅剩 C1（首个子测试的确认行）
+		if n := countDesignRows(t, s, "enum_designs"); n != 1 { // Only C1 remains (the confirmed row of the first subtest)
 			t.Fatalf("删除后行数不符, got %d", n)
 		}
 	})
 }
 
-// legacyRedisKeyRow 模拟旧模型（无 status/source 列）。建表必须走 gormlite
-// AutoMigrate（DDL 文本与其产物一致）：手写 DDL 的类型差异会触发 gormlite
-// AlterColumn 的重建路径（拷贝列不全、丢数据）——真实存量库均为 gormlite 所建。
+// legacyRedisKeyRow simulates the old model (no status/source columns). Table creation must go through gormlite
+// AutoMigrate (the DDL text matches its product): type differences from a hand-written DDL trigger gormlite
+// AlterColumn's rebuild path (incomplete column copying, data loss) — real legacy DBs were all built by gormlite.
 type legacyRedisKeyRow struct {
 	ID            int64
 	RepoID        int64
@@ -337,7 +337,7 @@ type legacyRedisKeyRow struct {
 
 func (legacyRedisKeyRow) TableName() string { return "redis_keys" }
 
-// legacyRedisKeysDB 用旧模型建库并插入行（模拟设计物料 v2 升级前的存量库）。
+// legacyRedisKeysDB builds the DB with the old model and inserts rows (simulating a legacy DB from before design artifacts v2).
 func legacyRedisKeysDB(t *testing.T, path string, patterns []string) {
 	t.Helper()
 	db := openRawDesignsDB(t, path)
@@ -359,7 +359,7 @@ func legacyRedisKeysDB(t *testing.T, path string, patterns []string) {
 	}
 }
 
-// allRedisKeyRows 直查 redis_keys（不经 ListRedisKeys 的 repos 内连接）。
+// allRedisKeyRows queries redis_keys directly (bypassing ListRedisKeys's repos inner join).
 func allRedisKeyRows(t *testing.T, s *Store) []model.RedisKeyDesign {
 	t.Helper()
 	rows := []model.RedisKeyDesign{}
@@ -369,9 +369,9 @@ func allRedisKeyRows(t *testing.T, s *Store) []model.RedisKeyDesign {
 	return rows
 }
 
-// TestRedisKeyBackfill 存量 redis_keys（无 status/source 列）升级：补列后
-// 旧行回填 confirmed/manual；存量无重复才建自然键唯一索引，有重复则不建、
-// upsert 保持查询式可用。
+// TestRedisKeyBackfill: upgrading legacy redis_keys (no status/source columns): after adding the columns,
+// old rows are backfilled to confirmed/manual; the natural-key unique index is created only when legacy rows have no duplicates — with duplicates it is not created and
+// upsert remains usable via the query-based path.
 func TestRedisKeyBackfill(t *testing.T) {
 	t.Run("clean legacy backfilled and indexed", func(t *testing.T) {
 		path := t.TempDir() + "/legacy-clean.db"
@@ -394,7 +394,7 @@ func TestRedisKeyBackfill(t *testing.T) {
 		if !s.DB().Migrator().HasIndex("redis_keys", "idx_redis_keys_repo_pattern") {
 			t.Fatal("存量无重复应建唯一索引")
 		}
-		// 二次打开：回填幂等，值稳定。
+		// Second open: backfill is idempotent, values stable.
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -421,14 +421,14 @@ func TestRedisKeyBackfill(t *testing.T) {
 		if s.DB().Migrator().HasIndex("redis_keys", "idx_redis_keys_repo_pattern") {
 			t.Fatal("存量有重复时不应建唯一索引")
 		}
-		// 重复键旧行已回填 confirmed：同键 upsert → skipped_confirmed（查询式判定）。
+		// Duplicate-key old rows are already backfilled confirmed: same-key upsert → skipped_confirmed (query-based decision).
 		a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "user:{id}:profile", Scenario: "AI", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
 			t.Fatalf("重复存量行回填 confirmed 后同键应 skipped_confirmed, got %q err=%v", a, err)
 		}
-		// 无索引库上草稿 upsert 全流程仍可用（查询式，created→replaced）。
+		// The full draft upsert flow still works on a DB without the index (query-based, created→replaced).
 		a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "biz:{id}:hot", Scenario: "v1", Source: "ai",
 		})
@@ -444,8 +444,8 @@ func TestRedisKeyBackfill(t *testing.T) {
 	})
 }
 
-// TestMigrationIdempotent 迁移 + Seed 跑两遍，全部表行数不变
-//（含回填守卫、唯一索引 IF NOT EXISTS、Seed 各 FirstOrCreate 族）。
+// TestMigrationIdempotent: run migration + Seed twice; all table row counts unchanged
+// (including the backfill guard, the unique index IF NOT EXISTS, and each FirstOrCreate family in Seed).
 func TestMigrationIdempotent(t *testing.T) {
 	path := t.TempDir() + "/idem.db"
 	s, err := OpenPlain(path, nil)
@@ -455,7 +455,7 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err := s.Seed(); err != nil {
 		t.Fatal(err)
 	}
-	// 放一行草稿业务数据，验证二遍迁移不动它。
+	// Put one row of draft business data to verify the second migration pass does not touch it.
 	if _, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 		RepoID: 1, Code: "Stable", Description: "草稿", Source: "ai",
 	}); err != nil {
@@ -478,7 +478,7 @@ func TestMigrationIdempotent(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("二遍 Migrate+Seed 后行数变化:\nbefore=%v\nafter=%v", before, after)
 	}
-	// 草稿行内容与状态原样。
+	// The draft row's content and status stay as-is.
 	got, err := s2.GetDesign(DesignKindEnum, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ func TestMigrationIdempotent(t *testing.T) {
 	}
 }
 
-// designTableCounts 库内全部表名 → 行数快照。
+// designTableCounts: snapshot of all table names → row counts in the DB.
 func designTableCounts(t *testing.T, s *Store) map[string]int64 {
 	t.Helper()
 	tables, err := s.DB().Migrator().GetTables()

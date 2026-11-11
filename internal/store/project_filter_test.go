@@ -1,5 +1,5 @@
-// project_filter_test.go：project 切换器的后端过滤（规格 §4.1）——
-// Repos/Releases/TestCases/Pipelines 四个列表 projectID>0 严格过滤，0/缺省 = 全部。
+// project_filter_test.go: backend filtering for the project switcher (spec §4.1) —
+// the four lists Repos/Releases/TestCases/Pipelines strictly filter on projectID>0; 0/default = all.
 package store
 
 import (
@@ -8,15 +8,15 @@ import (
 	"sentia/internal/model"
 )
 
-// TestListReposProjectFilter ListRepos 补 project_id 过滤参数；未关联项目
-// （project_id=0）的 repo 在「全部」视图可见（LEFT JOIN，badge 补挂入口依赖），
-// 选定具体项目时严格过滤不可见。
+// TestListReposProjectFilter: ListRepos gains a project_id filter parameter; repos not attached to a project
+// (project_id=0) are visible in the "all" view (LEFT JOIN, the badge attach entry depends on this),
+// while selecting a specific project strictly filters them out.
 func TestListReposProjectFilter(t *testing.T) {
 	s := openMaterialStore(t)
 	p1, p2 := matProject(t, s, "p1"), matProject(t, s, "p2")
 	matRepo(t, s, p1, "order-svc")
 	matRepo(t, s, p2, "stock-svc")
-	orphan := &model.Repo{Name: "orphan-svc"} // 未关联项目
+	orphan := &model.Repo{Name: "orphan-svc"} // Not attached to any project
 	if err := s.CreateRepo(orphan, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestListReposProjectFilter(t *testing.T) {
 	}
 }
 
-// TestListReleasesProjectFilter 发布单经 feature join 按项目过滤。
+// TestListReleasesProjectFilter: releases filter by project via the feature join.
 func TestListReleasesProjectFilter(t *testing.T) {
 	s := openMaterialStore(t)
 	p1, p2 := matProject(t, s, "p1"), matProject(t, s, "p2")
@@ -71,13 +71,13 @@ func TestListReleasesProjectFilter(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].FeatureID != f2.ID {
 		t.Fatalf("按 p2 过滤不符: %+v %v", got, err)
 	}
-	// feature_id 与 project_id 组合：交集语义
+	// feature_id combined with project_id: intersection semantics
 	if got, err = s.ListReleases(f1.ID, p2.ID); err != nil || len(got) != 0 {
 		t.Fatalf("组合过滤应为空: %+v %v", got, err)
 	}
 }
 
-// TestListTestCasesProjectFilter 用例经 feature join 按项目过滤。
+// TestListTestCasesProjectFilter: test cases filter by project via the feature join.
 func TestListTestCasesProjectFilter(t *testing.T) {
 	s := openMaterialStore(t)
 	p1, p2 := matProject(t, s, "p1"), matProject(t, s, "p2")
@@ -102,7 +102,7 @@ func TestListTestCasesProjectFilter(t *testing.T) {
 	}
 }
 
-// TestListPipelinesProjectFilter 流水线经 feature join 按项目过滤，与 limit 共存。
+// TestListPipelinesProjectFilter: pipelines filter by project via the feature join, coexisting with limit.
 func TestListPipelinesProjectFilter(t *testing.T) {
 	s := openMaterialStore(t)
 	p1, p2 := matProject(t, s, "p1"), matProject(t, s, "p2")

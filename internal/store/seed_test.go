@@ -1,15 +1,15 @@
-// seed_test.go：Seed 幂等性回归测试（e2e 发现：每次 serve 启动 4 个默认模板
-// 各升一版，反复重启堆积无意义版本——曾用不存在的 {{sdd_marker}} 判断内容
-// 是否为内置版，恒判"有变"）。建库方式与 agent_state_test.go 同理（不走
-// store.Open，测试二进制里 vec0 虚表建不出来）。
+// seed_test.go: regression test for Seed idempotency (found by e2e: every serve start bumped each of the 4 default
+// templates by one version, piling up meaningless versions across restarts — it used the nonexistent {{sdd_marker}} to decide
+// whether the content was the built-in version, always judging "changed"). The DB-building method is the same as agent_state_test.go (not via
+// store.Open; the vec0 virtual table cannot be created in the test binary).
 package store
 
 import (
 	"strings"
 	"testing"
 
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -17,7 +17,7 @@ import (
 	"sentia/internal/model"
 )
 
-// openSeedStore 建临时库并 AutoMigrate Seed 涉及的表（组 / 角色矩阵 / 模板）。
+// openSeedStore builds a temp DB and AutoMigrates the tables Seed touches (groups / role matrix / templates).
 func openSeedStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/seed.db"), &gorm.Config{
@@ -32,7 +32,7 @@ func openSeedStore(t *testing.T) *Store {
 	return &Store{db: db}
 }
 
-// countTemplates 统计某 kind 的模板版本数。
+// countTemplates counts the template versions of a kind.
 func countTemplates(t *testing.T, s *Store, kind string) int64 {
 	t.Helper()
 	var n int64
@@ -42,7 +42,7 @@ func countTemplates(t *testing.T, s *Store, kind string) int64 {
 	return n
 }
 
-// latestDefaultTemplate 取某 kind 版本号最大的默认模板。
+// latestDefaultTemplate takes the highest-versioned default template of a kind.
 func latestDefaultTemplate(t *testing.T, s *Store, kind string) model.Template {
 	t.Helper()
 	var cur model.Template
@@ -55,10 +55,10 @@ func latestDefaultTemplate(t *testing.T, s *Store, kind string) model.Template {
 
 var seedKinds = []string{"spec", "plan", "testcase", "release"}
 
-// 回归：空库 Seed 后再 Seed（模拟反复重启），4 个 kind 版本数都保持 1、内容与内置一致。
+// Regression: Seed on an empty DB then Seed again (simulating repeated restarts): all 4 kinds keep version count 1 with content identical to the built-in version.
 func TestSeedTemplatesIdempotent(t *testing.T) {
 	s := openSeedStore(t)
-	for i := 0; i < 3; i++ { // 首次 + 两次重启
+	for i := 0; i < 3; i++ { // First start + two restarts
 		if err := s.Seed(); err != nil {
 			t.Fatalf("第 %d 次 Seed 失败: %v", i+1, err)
 		}
@@ -79,11 +79,11 @@ func TestSeedTemplatesIdempotent(t *testing.T) {
 	}
 }
 
-// 老库升级 / 内置更新语义保留：最新默认版内容与内置不同 → 升一版到内置内容，
-// 历史版本保留；之后再 Seed 不再升版（用户改过也不重复堆积——升一次即收敛）。
+// Old-DB upgrade / built-in-update semantics preserved: when the latest default version's content differs from the built-in → bump one version to the built-in content,
+// history versions preserved; subsequent Seeds bump no further (even if the user edited it, no repeated piling — one bump converges).
 func TestSeedTemplateUpgradesOnContentDiff(t *testing.T) {
 	s := openSeedStore(t)
-	// 预置老库默认模板（非内置内容，模拟老库或用户改过的最新版）
+	// Pre-seed an old default template (non-built-in content, simulating an old DB or a user-edited latest version)
 	if err := s.DB().Create(&model.Template{
 		Name: "spec-默认", Kind: "spec", Content: "旧结构 spec", Version: 1, IsDefault: true, Rollout: 100, CreatedAt: Now(),
 	}).Error; err != nil {
@@ -101,7 +101,7 @@ func TestSeedTemplateUpgradesOnContentDiff(t *testing.T) {
 		t.Fatalf("应升到 v2 且内容为内置, got v%d 内容一致=%v", cur.Version, cur.Content == sddSpecTemplate)
 	}
 
-	// 升级后再反复 Seed：收敛，不再产生新版本
+	// After the upgrade, repeated Seeds: converged, no new versions produced
 	for i := 0; i < 2; i++ {
 		if err := s.Seed(); err != nil {
 			t.Fatalf("第 %d 次重复 Seed 失败: %v", i+1, err)
@@ -112,7 +112,7 @@ func TestSeedTemplateUpgradesOnContentDiff(t *testing.T) {
 	}
 }
 
-// 组与角色矩阵走 FirstOrCreate（自然键幂等），反复 Seed 行数不变。
+// Groups and the role matrix go through FirstOrCreate (natural-key idempotency); repeated Seeds keep row counts unchanged.
 func TestSeedGroupsAndMatrixIdempotent(t *testing.T) {
 	s := openSeedStore(t)
 	for i := 0; i < 2; i++ {
@@ -129,7 +129,7 @@ func TestSeedGroupsAndMatrixIdempotent(t *testing.T) {
 	if matrix == 0 {
 		t.Error("角色矩阵应为非空")
 	}
-	// 第三次 Seed 后行数仍不变
+	// Row counts still unchanged after the third Seed
 	if err := s.Seed(); err != nil {
 		t.Fatal(err)
 	}
@@ -141,11 +141,11 @@ func TestSeedGroupsAndMatrixIdempotent(t *testing.T) {
 	}
 }
 
-// TestSeedPerceptionTemplate Task 9：Seed 内置 Kind=perception 感知模板
-// （默认版、幂等），DefaultTemplate 可取到内置内容。
+// TestSeedPerceptionTemplate Task 9: Seed builds in the Kind=perception perception template
+// (default version, idempotent); DefaultTemplate can fetch the built-in content.
 func TestSeedPerceptionTemplate(t *testing.T) {
 	s := openSeedStore(t)
-	for i := 0; i < 2; i++ { // 首次 + 重启
+	for i := 0; i < 2; i++ { // First start + restart
 		if err := s.Seed(); err != nil {
 			t.Fatalf("第 %d 次 Seed 失败: %v", i+1, err)
 		}

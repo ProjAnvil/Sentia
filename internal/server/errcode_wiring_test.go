@@ -1,6 +1,6 @@
-// errcode_wiring_test.go：错误码体系 Task 2 集成证明——高频挂码站点经完整
-// HTTP 栈（app.Test → ErrorHandler → errcode.Respond）输出 {"error","code"}，
-// status 与迁移前逐一冻结。复用 designs_test.go 的 designTestApp 助手。
+// errcode_wiring_test.go: Task 2 integration proof of the error-code system — high-frequency coded sites go through the full
+// HTTP stack (app.Test → ErrorHandler → errcode.Respond) and emit {"error","code"},
+// with statuses frozen one-by-one against pre-migration values. Reuses the designTestApp helper from designs_test.go.
 package server
 
 import (
@@ -18,14 +18,14 @@ import (
 	"sentia/internal/workflow"
 )
 
-// errcodeBody 解析统一错误出口的 {"error","code"} 响应体。
+// errcodeBody parses the unified error exit's {"error","code"} response body.
 type errcodeBody struct {
 	Status int    `json:"-"`
 	Error  string `json:"error"`
 	Code   string `json:"code"`
 }
 
-// postErrcode 发一次 POST 并解析 status + {"error","code"} 响应。
+// postErrcode sends a POST and parses the status + {"error","code"} response.
 func postErrcode(t *testing.T, app *fiber.App, path, payload string) errcodeBody {
 	t.Helper()
 	req := httptest.NewRequest(fiber.MethodPost, path, strings.NewReader(payload))
@@ -47,9 +47,9 @@ func doErrcode(t *testing.T, app *fiber.App, req *http.Request) errcodeBody {
 	return body
 }
 
-// TestErrcodeLoginInvalidCredentials 是 Task 2 的验收断言（spec §8 P0.6）：
-// 错误密码登录返回 401 + {"error":"invalid email or password",
-// "code":"AUTH_INVALID_CREDENTIALS"}。
+// TestErrcodeLoginInvalidCredentials is Task 2's acceptance assertion (spec §8 P0.6):
+// logging in with a wrong password returns 401 + {"error":"invalid email or password",
+// "code":"AUTH_INVALID_CREDENTIALS"}.
 func TestErrcodeLoginInvalidCredentials(t *testing.T) {
 	_, st, app, _ := designTestApp(t)
 	if _, err := st.CreateUser("errcode@test.local", "errcode", "pass123", true, nil); err != nil {
@@ -67,8 +67,8 @@ func TestErrcodeLoginInvalidCredentials(t *testing.T) {
 	}
 }
 
-// TestErrcodeAuthUnauthenticated 覆盖 authMiddleware 挂码站点（server.go 475）：
-// 无会话访问 /api/* → 401 + AUTH_UNAUTHENTICATED（status 冻结）。
+// TestErrcodeAuthUnauthenticated covers the authMiddleware coded site (server.go 475):
+// accessing /api/* without a session → 401 + AUTH_UNAUTHENTICATED (status frozen).
 func TestErrcodeAuthUnauthenticated(t *testing.T) {
 	_, _, app, _ := designTestApp(t)
 
@@ -81,8 +81,8 @@ func TestErrcodeAuthUnauthenticated(t *testing.T) {
 	}
 }
 
-// TestErrcodeInvalidBody 覆盖 bodyErr 挂码（server.go 186，全部调用点随函数
-// 一次性生效）：login 畸形 JSON → 400 + VALIDATION_INVALID_BODY。
+// TestErrcodeInvalidBody covers the bodyErr coding (server.go 186; all call sites take effect at once via the function):
+// login with malformed JSON → 400 + VALIDATION_INVALID_BODY.
 func TestErrcodeInvalidBody(t *testing.T) {
 	_, _, app, _ := designTestApp(t)
 
@@ -98,10 +98,10 @@ func TestErrcodeInvalidBody(t *testing.T) {
 	}
 }
 
-// TestErrcodeGateRejectReasonRequired T8 rider（T7 评审）：驳回不带原因 →
-// 400 + GATE_REASON_REQUIRED。handler 级空 comment 预检曾使 RejectGate 的
-// ErrGateReasonRequired 分支不可达（提前落 VALIDATION_INVALID_BODY）；
-// 预检移除后由 sentinel 路径产出带码 400。
+// TestErrcodeGateRejectReasonRequired T8 rider (T7 review): rejecting without a reason →
+// 400 + GATE_REASON_REQUIRED. The handler-level empty-comment precheck used to make RejectGate's
+// ErrGateReasonRequired branch unreachable (falling into VALIDATION_INVALID_BODY first);
+// after the precheck was removed, the sentinel path produces the coded 400.
 func TestErrcodeGateRejectReasonRequired(t *testing.T) {
 	srv, st, app, token := mcpTestApp(t)
 	srv.Engine = workflow.New(st, nil)

@@ -1,4 +1,4 @@
-// agent_store_test.go：流水线/事件/插件 store 方法与 spec 快照源（SPEC-AE T3）的测试。
+// agent_store_test.go: tests for the pipeline/event/plugin store methods and the spec snapshot source (SPEC-AE T3).
 package store
 
 import (
@@ -10,7 +10,7 @@ import (
 	"sentia/internal/model"
 )
 
-// mustPipeline 建一条流水线（含 task 行），状态由调用方指定。
+// mustPipeline creates one pipeline (with its task row); the status is caller-specified.
 func mustPipeline(t *testing.T, s *Store, status string) *model.AgentPipeline {
 	t.Helper()
 	p := &model.AgentPipeline{
@@ -25,8 +25,8 @@ func mustPipeline(t *testing.T, s *Store, status string) *model.AgentPipeline {
 	return p
 }
 
-// TestAppendEventSeqMonotonic seq 管道内单调：同管道 1,2,3；跨管道各自从 1 起；
-// ListEventsAfter(2) 只回第 3 条。
+// TestAppendEventSeqMonotonic: seq is monotonic within a pipeline: 1,2,3 in the same pipeline; each pipeline starts from 1;
+// ListEventsAfter(2) returns only the 3rd event.
 func TestAppendEventSeqMonotonic(t *testing.T) {
 	s := openAgentStore(t)
 	p1 := mustPipeline(t, s, "queued")
@@ -66,12 +66,12 @@ func TestAppendEventSeqMonotonic(t *testing.T) {
 	}
 }
 
-// TestClaimPipelineOnce 两次认领各得一条（id 升序），第三次无候选返回 (nil, nil)。
+// TestClaimPipelineOnce: two claims each get one row (id ascending); the third claim finds no candidate and returns (nil, nil).
 func TestClaimPipelineOnce(t *testing.T) {
 	s := openAgentStore(t)
 	p1 := mustPipeline(t, s, "queued")
 	p2 := mustPipeline(t, s, "queued")
-	mustPipeline(t, s, "success") // 非 queued 不参与认领
+	mustPipeline(t, s, "success") // Non-queued rows do not participate in claiming
 
 	first, err := s.ClaimPipeline("runner-1")
 	if err != nil {
@@ -101,9 +101,9 @@ func TestClaimPipelineOnce(t *testing.T) {
 	}
 }
 
-// TestPipelineLifecycleStatus happy path：queued→dispatching→coding→testing→reporting
-// →waiting_review→ReviewPipeline(true)→success 且 finished_at 非零；
-// 空串字段不覆盖（stage 保留、Error 不误写）。
+// TestPipelineLifecycleStatus happy path: queued→dispatching→coding→testing→reporting
+// →waiting_review→ReviewPipeline(true)→success with a non-zero finished_at;
+// empty-string fields are not overwritten (stage preserved, Error not mistakenly written).
 func TestPipelineLifecycleStatus(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
@@ -140,7 +140,7 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 空串不覆盖：stage 保持 reporting，error 保持空
+	// Empty string does not overwrite: stage stays reporting, error stays empty
 	if err := s.UpdatePipelineStatus(p.ID, "waiting_review", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 		t.Fatalf("SavePipelineResult 未落库: %+v", got)
 	}
 
-	// 审核通过：success + review 字段 + finished_at
+	// Review approved: success + review fields + finished_at
 	if err := s.ReviewPipeline(p.ID, true, "LGTM", "alice"); err != nil {
 		t.Fatalf("ReviewPipeline(approve): %v", err)
 	}
@@ -172,12 +172,12 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 	if got.ReviewComment != "LGTM" || got.ReviewBy != "alice" {
 		t.Fatalf("review 字段未落库: %+v", got)
 	}
-	// 已离开 waiting_review 再审核应报错
+	// Reviewing again after leaving waiting_review should error
 	if err := s.ReviewPipeline(p.ID, false, "重审", "bob"); err == nil {
 		t.Fatal("非 waiting_review 再审核应报错")
 	}
 
-	// 驳回路径：waiting_review → rejected
+	// Rejection path: waiting_review → rejected
 	p2 := mustPipeline(t, s, "queued")
 	if err := s.UpdatePipelineStatus(p2.ID, "waiting_review", "", ""); err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 	}
 }
 
-// TestPipelinePauseResumeCancel 暂停仅运行态可、resume 回 queued、取消进终态且不可重复。
+// TestPipelinePauseResumeCancel: pause is allowed only while running, resume returns to queued, cancel enters a terminal state and cannot repeat.
 func TestPipelinePauseResumeCancel(t *testing.T) {
 	s := openAgentStore(t)
 
@@ -251,13 +251,13 @@ func TestPipelinePauseResumeCancel(t *testing.T) {
 	}
 }
 
-// TestPipelineRetrySessionSemantics T13 裁决：retry/resume 守卫放宽到 failed——
-// paused→queued 保留 session_id（CLI 会话续跑），failed→queued 清空 session_id
-// （全新执行），success 等其余状态仍被拒。
+// TestPipelineRetrySessionSemantics (T13 ruling): the retry/resume guard is relaxed to failed —
+// paused→queued keeps session_id (CLI session resumes), failed→queued clears session_id
+// (fresh execution), while success and other statuses are still rejected.
 func TestPipelineRetrySessionSemantics(t *testing.T) {
 	s := openAgentStore(t)
 
-	// paused：resume/retry 保留 session_id
+	// paused: resume/retry keeps session_id
 	pp := mustPipeline(t, s, "queued")
 	if _, err := s.ClaimPipeline("runner-1"); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestPipelineRetrySessionSemantics(t *testing.T) {
 		t.Fatalf("paused resume 应保留 session_id, got %q", got.SessionID)
 	}
 
-	// failed：retry 清空 session_id
+	// failed: retry clears session_id
 	pf := mustPipeline(t, s, "queued")
 	if err := s.UpdatePipelineStatus(pf.ID, "failed", "coding", "boom"); err != nil {
 		t.Fatal(err)
@@ -304,16 +304,16 @@ func TestPipelineRetrySessionSemantics(t *testing.T) {
 		t.Fatalf("failed retry 应清空 session_id, got %q", got.SessionID)
 	}
 
-	// success：仍被拒
+	// success: still rejected
 	ps := mustPipeline(t, s, "success")
 	if err := s.ResumePipelineToQueued(ps.ID); err == nil {
 		t.Fatal("success 态不可 resume/retry")
 	}
 }
 
-// TestPipelineRetryClearsResidual（C1 终审 store 侧）：failed→retry 在清空
-// session_id 的同时清掉上次失败的 error 与 finished_at 残留——否则看板
-// failed_today 仍按旧 finished_at 计入当日失败、列表误报错误文案。
+// TestPipelineRetryClearsResidual (C1 final review, store side): failed→retry clears the last
+// failure's error and finished_at residuals along with session_id — otherwise the dashboard's
+// failed_today would still count the old finished_at as today's failure and the list would misreport the error text.
 func TestPipelineRetryClearsResidual(t *testing.T) {
 	s := openAgentStore(t)
 	p := mustPipeline(t, s, "queued")
@@ -351,9 +351,9 @@ func TestPipelineRetryClearsResidual(t *testing.T) {
 	}
 }
 
-// TestStalePausePipelines（I2 终审）心跳超时 sweep：运行态四值且 heartbeat_at
-// 早于阈值的行批量转 paused 并返回受影响行数；心跳新鲜的运行态、零值心跳
-// （旧数据/从未起跳）、queued/paused/终态均不动。
+// TestStalePausePipelines (I2 final review) heartbeat-timeout sweep: running-state rows among the four values whose heartbeat_at
+// is earlier than the threshold are batch-converted to paused and the affected row count returned; fresh-heartbeat running rows,
+// zero-value heartbeats (old data / never started), and queued/paused/terminal are all left untouched.
 func TestStalePausePipelines(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
@@ -366,13 +366,13 @@ func TestStalePausePipelines(t *testing.T) {
 		return p
 	}
 	old := time.Now().UTC().Add(-10 * time.Minute)
-	stale1 := mk("coding", old)                          // 命中
-	stale2 := mk("dispatching", old)                     // 命中
-	freshRun := mk("testing", time.Now().UTC())          // 心跳新鲜,不动
-	zeroHB := mk("reporting", time.Time{})               // 零值心跳(旧数据),不动
-	pausedP := mk("paused", old)                         // 已暂停,不动
-	failedP := mk("failed", old)                         // 终态,不动
-	queuedP := mustPipeline(t, s, "queued")              // queued,不动
+	stale1 := mk("coding", old)                          // Hit
+	stale2 := mk("dispatching", old)                     // Hit
+	freshRun := mk("testing", time.Now().UTC())          // Fresh heartbeat, untouched
+	zeroHB := mk("reporting", time.Time{})               // Zero-value heartbeat (old data), untouched
+	pausedP := mk("paused", old)                         // Already paused, untouched
+	failedP := mk("failed", old)                         // Terminal state, untouched
+	queuedP := mustPipeline(t, s, "queued")              // queued, untouched
 
 	n := s.StalePausePipelines(time.Now().UTC().Add(-90 * time.Second))
 	if n != 2 {
@@ -396,16 +396,16 @@ func TestStalePausePipelines(t *testing.T) {
 			t.Errorf("流水线 %d 不应被 sweep, got %q", id, got.Status)
 		}
 	}
-	// 幂等：再跑一遍无新命中。
+	// Idempotent: running it again yields no new hits.
 	if n := s.StalePausePipelines(time.Now().UTC().Add(-90 * time.Second)); n != 0 {
 		t.Errorf("重复 sweep 应无新命中, got %d", n)
 	}
 }
 
-// TestHasActivePipelineForRepo（I3 终审）同 repo 运行中互斥判定：queued 与
-// 运行态四值算活跃（多活跃时返回最新一条），waiting_review/paused/终态不算
-// （paused 的现场由 resume 原流水线接续，不阻塞新建）；excludeID 排除自身；
-// 其他 repo 不受影响。
+// TestHasActivePipelineForRepo (I3 final review): mutual-exclusion decision for pipelines running on the same repo: queued and the four
+// running values count as active (with multiple active rows the newest is returned); waiting_review/paused/terminal do not
+// (a paused pipeline's context is resumed by the original pipeline via resume and does not block new creation); excludeID excludes itself;
+// other repos are unaffected.
 func TestHasActivePipelineForRepo(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
@@ -417,13 +417,13 @@ func TestHasActivePipelineForRepo(t *testing.T) {
 		}
 		return p
 	}
-	// repo 7：非活跃（waiting_review/paused/failed）+ 两条活跃（coding 早、queued 新）。
+	// repo 7: non-active rows (waiting_review/paused/failed) + two active rows (coding early, queued newest).
 	mk(7, "waiting_review")
 	mk(7, "paused")
 	mk(7, "failed")
 	activeOld := mk(7, "coding")
 	activeNew := mk(7, "queued")
-	// repo 8：仅终态。
+	// repo 8: terminal states only.
 	mk(8, "success")
 
 	got, err := s.HasActivePipelineForRepo(7, 0)
@@ -452,13 +452,13 @@ func TestHasActivePipelineForRepo(t *testing.T) {
 	}
 }
 
-// TestPipelineSummariesCounts 汇总口径：running=dispatching/coding/testing/reporting、
-// waiting_review 等审、failed_today/done_today 按当日（UTC）finished_at。
+// TestPipelineSummariesCounts aggregation definition: running = dispatching/coding/testing/reporting,
+// waiting_review awaits review, failed_today/done_today are counted by the day's (UTC) finished_at.
 func TestPipelineSummariesCounts(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
 
-	// running ×2（dispatching + coding）
+	// running ×2 (dispatching + coding)
 	dispatching := mustPipeline(t, s, "queued")
 	claimed, err := s.ClaimPipeline("runner-1")
 	if err != nil {
@@ -471,12 +471,12 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	if err := s.UpdatePipelineStatus(coding.ID, "coding", "coding", ""); err != nil {
 		t.Fatal(err)
 	}
-	// 等审 ×1
+	// Awaiting review ×1
 	waiting := mustPipeline(t, s, "queued")
 	if err := s.UpdatePipelineStatus(waiting.ID, "waiting_review", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	// 今日 failed ×1（error 非空写入 + finished_at）
+	// Today's failed ×1 (non-empty error written + finished_at)
 	failed := mustPipeline(t, s, "queued")
 	if err := s.UpdatePipelineStatus(failed.ID, "failed", "", "boom"); err != nil {
 		t.Fatal(err)
@@ -485,7 +485,7 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	if got.Error != "boom" || got.FinishedAt.IsZero() {
 		t.Fatalf("failed 应写 error + finished_at: %+v", got)
 	}
-	// 今日 success ×1（走审核）
+	// Today's success ×1 (via review)
 	done := mustPipeline(t, s, "queued")
 	if err := s.UpdatePipelineStatus(done.ID, "waiting_review", "", ""); err != nil {
 		t.Fatal(err)
@@ -493,7 +493,7 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	if err := s.ReviewPipeline(done.ID, true, "ok", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	// 往日 success（不应计入 done_today）
+	// A past-day success (must not count into done_today)
 	old := mustPipeline(t, s, "queued")
 	if err := s.UpdatePipelineStatus(old.ID, "waiting_review", "", ""); err != nil {
 		t.Fatal(err)
@@ -545,10 +545,10 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	}
 }
 
-// TestPipelineGuardStaleStatus 条件更新守卫：状态不符时拒绝（错误含当前状态）且零写入。
+// TestPipelineGuardStaleStatus conditional-update guard: a status mismatch is rejected (the error carries the current status) with zero writes.
 func TestPipelineGuardStaleStatus(t *testing.T) {
 	s := openAgentStore(t)
-	p := mustPipeline(t, s, "queued") // 非 waiting_review、非运行中、非 paused
+	p := mustPipeline(t, s, "queued") // Not waiting_review, not running, not paused
 
 	if err := s.ReviewPipeline(p.ID, true, "x", "y"); err == nil || !errors.Is(err, ErrPipelineStateInvalid) {
 		t.Fatalf("Review 守卫应拒绝并说明状态不符, got %v", err)
@@ -571,7 +571,7 @@ func TestPipelineGuardStaleStatus(t *testing.T) {
 	}
 }
 
-// TestPluginStoreCRUD 注册表与插件清单：upsert 幂等、toggle、enabled 过滤、删除。
+// TestPluginStoreCRUD: registry and plugin list: idempotent upsert, toggle, enabled filter, delete.
 func TestPluginStoreCRUD(t *testing.T) {
 	s := openAgentStore(t)
 
@@ -649,12 +649,12 @@ func TestPluginStoreCRUD(t *testing.T) {
 	}
 }
 
-// TestGetSpecVersion spec 快照源：按版本取原文与冻结位（legacy NULL 组）；分片
-// 维度定位（同 feature 各分片版本号重合）见 spec_shards_test.go；最新 plan 复用既有 LatestPlan。
+// TestGetSpecVersion spec snapshot source: fetch the original text and frozen bit per version (legacy NULL group); shard-dimension
+// positioning (version numbers overlapping across shards of the same feature) is covered in spec_shards_test.go; the latest plan reuses the existing LatestPlan.
 func TestGetSpecVersion(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
-	// specs/plans 是 raw 表（store.go rawTables），测试库手工建（含 P1 分片列）。
+	// specs/plans are raw tables (store.go rawTables); the test DB is built by hand (including the P1 shard columns).
 	if err := db.Exec(`CREATE TABLE IF NOT EXISTS specs (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
@@ -715,7 +715,7 @@ func TestGetSpecVersion(t *testing.T) {
 		t.Fatal("不存在的版本应报错")
 	}
 
-	// 计划快照源：LatestPlan 已存在（entities.go），此处断言语义满足快照需要。
+	// Plan snapshot source: LatestPlan already exists (entities.go); the assertions here confirm the semantics satisfy snapshot needs.
 	plan, err := s.LatestPlan(1, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,6 @@
-// perceive_test.go：POST /api/repos/:id/perceive（Task 8）——202 入队
-// {task_id}、同 repo queued 防重入 409、kinds 空/非法子集 400、终态后
-// 重新入队 202、无会话 401。复用 designs_test.go 的 app/repo/req 助手。
+// perceive_test.go: POST /api/repos/:id/perceive (Task 8) — 202 enqueues
+// {task_id}, same-repo queued re-entry guard 409, kinds empty/invalid subset 400, re-enqueue
+// after a terminal state 202, no session 401. Reuses the app/repo/req helpers from designs_test.go.
 package server
 
 import (
@@ -16,7 +16,7 @@ func TestHandlePerceiveRepo(t *testing.T) {
 	repoID := designRepo(t, st)
 	path := fmt.Sprintf("/api/repos/%d/perceive", repoID)
 
-	// 正常入队 → 202 + 非零 task_id。
+	// Normal enqueue → 202 + non-zero task_id.
 	code, body := designReq(t, app, token, fiber.MethodPost, path,
 		map[string]any{"kinds": []string{"enum", "database"}})
 	if code != fiber.StatusAccepted {
@@ -32,13 +32,13 @@ func TestHandlePerceiveRepo(t *testing.T) {
 		t.Fatalf("task_id 应非零; body=%s", body)
 	}
 
-	// 同 repo queued 态二次入队 → 409。
+	// Second enqueue while the same repo is queued → 409.
 	if code, body = designReq(t, app, token, fiber.MethodPost, path,
 		map[string]any{"kinds": []string{"enum"}}); code != fiber.StatusConflict {
 		t.Fatalf("防重入 status = %d, want 409; body=%s", code, body)
 	}
 
-	// kinds 校验 → 400。
+	// kinds validation → 400.
 	for name, payload := range map[string]any{
 		"空 kinds": map[string]any{"kinds": []string{}},
 		"缺 kinds": map[string]any{},
@@ -49,7 +49,7 @@ func TestHandlePerceiveRepo(t *testing.T) {
 		}
 	}
 
-	// 任务终态后同 repo 可重新入队 → 202。
+	// After the task reaches a terminal state the same repo can enqueue again → 202.
 	task, err := st.ClaimNextPerception()
 	if err != nil || task == nil {
 		t.Fatalf("认领: task=%v err=%v", task, err)
@@ -62,27 +62,27 @@ func TestHandlePerceiveRepo(t *testing.T) {
 		t.Fatalf("终态后重新入队 status = %d, want 202", code)
 	}
 
-	// 无会话 → 401。
+	// No session → 401.
 	if code, _ = designReq(t, app, "", fiber.MethodPost, path,
 		map[string]any{"kinds": []string{"enum"}}); code != fiber.StatusUnauthorized {
 		t.Fatalf("无会话 status = %d, want 401", code)
 	}
 }
 
-// TestHandleLatestPerception GET /api/repos/:id/perception/latest（Task 9
-// 读侧，Task 10 UI 轮询）：入队后返回最近任务（id/status/kinds），无任务
-// 404。
+// TestHandleLatestPerception GET /api/repos/:id/perception/latest (Task 9
+// read side, Task 10 UI polling): after enqueueing it returns the latest task (id/status/kinds); no task
+// yields 404.
 func TestHandleLatestPerception(t *testing.T) {
 	_, st, app, token := designTestApp(t)
 	repoID := designRepo(t, st)
 	path := fmt.Sprintf("/api/repos/%d/perception/latest", repoID)
 
-	// 无任务 → 404。
+	// No task → 404.
 	if code, body := designReq(t, app, token, fiber.MethodGet, path, nil); code != fiber.StatusNotFound {
 		t.Fatalf("无任务 status = %d, want 404; body=%s", code, body)
 	}
 
-	// 入队（Task 8 路由）→ 读到最近任务。
+	// Enqueue (Task 8 route) → the latest task is readable.
 	if code, body := designReq(t, app, token, fiber.MethodPost,
 		fmt.Sprintf("/api/repos/%d/perceive", repoID),
 		map[string]any{"kinds": []string{"enum"}}); code != fiber.StatusAccepted {

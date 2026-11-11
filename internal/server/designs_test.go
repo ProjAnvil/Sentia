@@ -1,7 +1,7 @@
-// designs_test.go：设计物料 v2 REST（Task 6）全链路测试——app.Test 走
-// authMiddleware → 写侧 entity:write（+项目叠加）→ 路由 → store → 图谱。
-// 四个用例：CRUD+confirm（DEFINES 边落图）、reject 删行（边随重建移除）、
-// 无 entity:write 写侧 403、菜单/矩阵 seed 断言。
+// designs_test.go: full-stack tests for the design artifact v2 REST API (Task 6) — app.Test goes through
+// authMiddleware → write-side entity:write (+ project overlay) → routes → store → graph.
+// Four cases: CRUD+confirm (the DEFINES edge lands in the graph), reject deletes the row (the edge is removed via rebuild),
+// write-side 403 without entity:write, and menu/matrix seed assertions.
 package server
 
 import (
@@ -21,8 +21,8 @@ import (
 	"sentia/internal/store"
 )
 
-// designTestApp 构造带 OpenPlain 库、图谱与管理员会话的 Server（mcpTestApp
-// 同款，另挂 graph.New 使 DEFINES 边可断言；store.Open 因 vec0 测试不可用）。
+// designTestApp builds a Server with an OpenPlain store, a graph, and an admin session (same as
+// mcpTestApp, plus graph.New attached so DEFINES edges can be asserted; store.Open is unusable in tests because of vec0).
 func designTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -48,7 +48,7 @@ func designTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
 	return s, st, s.Handler(), token
 }
 
-// designRepo 造项目 + repo，返回 repo ID。
+// designRepo creates a project + repo and returns the repo ID.
 func designRepo(t *testing.T, st *store.Store) int64 {
 	t.Helper()
 	p := &model.Project{Name: "design-proj"}
@@ -62,7 +62,7 @@ func designRepo(t *testing.T, st *store.Store) int64 {
 	return r.ID
 }
 
-// designReq 发一次带会话的 JSON 请求，返回状态码与原始 body。
+// designReq sends a session-carrying JSON request, returning the status code and raw body.
 func designReq(t *testing.T, app *fiber.App, token, method, path string, body any) (int, string) {
 	t.Helper()
 	var rd io.Reader
@@ -86,8 +86,8 @@ func designReq(t *testing.T, app *fiber.App, token, method, path string, body an
 	return resp.StatusCode, string(raw)
 }
 
-// graphHasDesign 图谱 repo 出邻是否含该设计节点（仅确认态设计入图，
-// 存在即等价于 DEFINES(repo→design) 边存在）。
+// graphHasDesign reports whether the repo's outgoing graph adjacency contains the design node (only confirmed designs enter the graph;
+// its presence is equivalent to the presence of the DEFINES(repo→design) edge).
 func graphHasDesign(s *Server, repoID, designID int64, nodeType string) bool {
 	items, err := s.G.Impact("repo", repoID, 1)
 	if err != nil {
@@ -101,7 +101,7 @@ func graphHasDesign(s *Server, repoID, designID int64, nodeType string) bool {
 	return false
 }
 
-// designAuditActions 收集该实体类型的审计动作集合。
+// designAuditActions collects the set of audit actions for the entity type.
 func designAuditActions(t *testing.T, st *store.Store, entityType string) map[string]bool {
 	t.Helper()
 	logs, err := st.ListAudit(store.AuditFilter{EntityType: entityType})
@@ -115,9 +115,9 @@ func designAuditActions(t *testing.T, st *store.Store, entityType string) map[st
 	return out
 }
 
-// TestDesignCRUDAndConfirm 建草稿（AI 入口）→ 列表可见 → PUT 更新 →
-// confirm 定稿 → 图谱出现 DEFINES(repo→enum_design)；自然键冲突 409；
-// database-designs 同构（一套 handler 分派第二张表，人工创建默认 confirmed）。
+// TestDesignCRUDAndConfirm: create draft (AI entry) → visible in list → PUT update →
+// confirm finalizes → DEFINES(repo→enum_design) appears in the graph; natural-key conflict 409;
+// database-designs is isomorphic (one handler set dispatching to a second table; manual creation defaults to confirmed).
 func TestDesignCRUDAndConfirm(t *testing.T) {
 	s, st, app, token := designTestApp(t)
 	repoID := designRepo(t, st)
@@ -131,7 +131,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	if code != fiber.StatusOK || !strings.Contains(raw, "OrderStatus") || !strings.Contains(raw, "draft") {
 		t.Fatalf("GET 列表 code=%d raw=%s", code, raw)
 	}
-	// 草稿不入图：DEFINES 边仅确认态
+	// Drafts do not enter the graph: DEFINES edges only for the confirmed state
 	s.G.Refresh()
 	if graphHasDesign(s, repoID, draft.ID, "enum_design") {
 		t.Fatal("draft 阶段不应有 DEFINES 边")
@@ -162,7 +162,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 		t.Fatal("confirm 后应存在 DEFINES(repo→enum_design) 边")
 	}
 
-	// 自然键 (repo_id, code) 冲突 → 409
+	// Natural key (repo_id, code) conflict → 409
 	code, raw = designReq(t, app, token, "POST", "/api/enum-designs", map[string]any{
 		"repo_id": repoID, "code": "OrderStatus", "name": "重复枚举",
 	})
@@ -170,7 +170,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 		t.Fatalf("重复自然键 code=%d raw=%s（期望 409）", code, raw)
 	}
 
-	// database-designs 同构：人工创建默认 confirmed → 直接入图
+	// database-designs isomorphic: manual creation defaults to confirmed → enters the graph directly
 	code, raw = designReq(t, app, token, "POST", "/api/database-designs", map[string]any{
 		"repo_id": repoID, "name": "orders_db", "tables_json": `{"tables":[{"name":"orders"}]}`,
 	})
@@ -196,7 +196,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 		t.Errorf("审计缺 design.create（got %v）", actions)
 	}
 
-	// DELETE 已确认设计：行删（GET 404）+ DEFINES 边随重建移除 + design.delete 审计
+	// DELETE a confirmed design: row deleted (GET 404) + DEFINES edge removed via rebuild + design.delete audit
 	if code, raw = designReq(t, app, token, "DELETE", fmt.Sprintf("/api/database-designs/%d", dbDesign.ID), nil); code != fiber.StatusOK {
 		t.Fatalf("DELETE code=%d raw=%s", code, raw)
 	}
@@ -212,8 +212,8 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	}
 }
 
-// TestDesignRejectDeletes reject = 删行：确认态设计 reject 后行消失（GET 404、
-// store 层 ErrNotFound）、DEFINES 边随重建移除、重复 reject 404、审计 design.reject。
+// TestDesignRejectDeletes: reject = row deletion: once a confirmed design is rejected the row disappears (GET 404,
+// store-layer ErrNotFound), the DEFINES edge is removed via rebuild, repeat reject 404, audit design.reject.
 func TestDesignRejectDeletes(t *testing.T) {
 	s, st, app, token := designTestApp(t)
 	repoID := designRepo(t, st)
@@ -252,8 +252,8 @@ func TestDesignRejectDeletes(t *testing.T) {
 	}
 }
 
-// TestDesignWriteRequiresPermission 无 entity:write 的用户（product 组，
-// 矩阵显式 false 且非项目成员）POST → 403，且拒绝留 rbac.denied 审计。
+// TestDesignWriteRequiresPermission: a user without entity:write (product group,
+// matrix explicitly false and not a project member) POSTs → 403, and the denial leaves an rbac.denied audit.
 func TestDesignWriteRequiresPermission(t *testing.T) {
 	_, st, app, _ := designTestApp(t)
 	if err := st.Seed(); err != nil {
@@ -290,10 +290,10 @@ func TestDesignWriteRequiresPermission(t *testing.T) {
 	}
 }
 
-// TestDesignPutRejectsRepoMove 项目叠加写手（product 组，全局 entity:write=false、
-// 项目 A maintainer）PUT 项目 A 的设计并把 repo_id 改到项目 B 的 repo：授权按
-// 当前 repo 的项目判定，换库即拒（400，repo 归属不可经 PUT 变更），写不落地；
-// 同 repo 整行提交不受影响。
+// TestDesignPutRejectsRepoMove: a project-overlay writer (product group, global entity:write=false,
+// maintainer of project A) PUTs a design of project A and moves repo_id to a repo of project B: authorization is judged
+// by the current repo's project, so switching repos is rejected (400; repo ownership cannot be changed via PUT) and the write does not land;
+// same-repo whole-row commits are unaffected.
 func TestDesignPutRejectsRepoMove(t *testing.T) {
 	_, st, app, _ := designTestApp(t)
 	if err := st.Seed(); err != nil {
@@ -331,14 +331,14 @@ func TestDesignPutRejectsRepoMove(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 前置：叠加写手对本项目设计可整行 PUT（同 repo 200）
+	// Precondition: the overlay writer can PUT whole rows of this project's designs (same repo 200)
 	code, raw := designReq(t, app, wt, "PUT", fmt.Sprintf("/api/enum-designs/%d", draft.ID), map[string]any{
 		"repo_id": repoA.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
 	})
 	if code != fiber.StatusOK {
 		t.Fatalf("叠加写手同 repo PUT code=%d raw=%s（期望 200）", code, raw)
 	}
-	// 搬库到无权项目 B → 400（拒绝变更 repo 归属），行仍留在 repo A
+	// Moving the repo to unprivileged project B → 400 (repo ownership change rejected), the row stays in repo A
 	code, raw = designReq(t, app, wt, "PUT", fmt.Sprintf("/api/enum-designs/%d", draft.ID), map[string]any{
 		"repo_id": repoB.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
 	})
@@ -354,9 +354,9 @@ func TestDesignPutRejectsRepoMove(t *testing.T) {
 	}
 }
 
-// TestGraphRedisKeyConfirmedEdges redis_key 入图确认态门（规格 §5.3，与
-// enum/database 同款）：draft 行不入图（无 USES/REFERENCES/DEFINES 边）；
-// confirm 后 DEFINES(repo→redis_key) 落边且 legacy USES(repo→redis_key) 保留。
+// TestGraphRedisKeyConfirmedEdges: the confirmed-state gate for redis_key entering the graph (spec §5.3, same as
+// enum/database): draft rows do not enter the graph (no USES/REFERENCES/DEFINES edges);
+// after confirm the DEFINES(repo→redis_key) edge lands and the legacy USES(repo→redis_key) edge is preserved.
 func TestGraphRedisKeyConfirmedEdges(t *testing.T) {
 	s, st, _, _ := designTestApp(t)
 	repoID := designRepo(t, st)
@@ -386,9 +386,9 @@ func TestGraphRedisKeyConfirmedEdges(t *testing.T) {
 	}
 }
 
-// TestDesignMenusSeeded 菜单/矩阵 seed：enum-designs / database-designs 在
-// registry（英文 label、main 组、启用），Seed 幂等；写侧矩阵与 redis_keys
-// 完全同款（development/admin 允许、product/testing 拒绝）。
+// TestDesignMenusSeeded menu/matrix seed: enum-designs / database-designs are present in the
+// registry (English label, main group, enabled), Seed is idempotent; the write-side matrix is
+// exactly the same as redis_keys (development/admin allowed, product/testing denied).
 func TestDesignMenusSeeded(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.OpenPlain(dir+"/menus.db", nil)

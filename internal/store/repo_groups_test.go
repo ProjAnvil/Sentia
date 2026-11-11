@@ -1,12 +1,12 @@
-// repo_groups_test.go：repo ↔ Knot 分组关联（ADR 0003）的 store 层测试。
+// repo_groups_test.go: store-layer tests for the repo ↔ Knot group association (ADR 0003).
 package store
 
 import (
 	"testing"
 
 	knotmodels "github.com/ProjAnvil/knot/models"
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -15,7 +15,7 @@ import (
 	"sentia/internal/model"
 )
 
-// openRepoGroupStore 建临时库：Sentia 表 AutoMigrate + knot_ 表由 knotapi.New 创建。
+// openRepoGroupStore builds a temp DB: Sentia tables via AutoMigrate + knot_ tables created by knotapi.New.
 func openRepoGroupStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/rg.db"), &gorm.Config{
@@ -60,7 +60,7 @@ func TestRepoGroupSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.SetRepoGroups(r1.ID, []uint{g3, g1, g1}); err != nil { // 含重复 ID，应去重
+	if err := s.SetRepoGroups(r1.ID, []uint{g3, g1, g1}); err != nil { // Contains duplicate IDs; should dedup
 		t.Fatal(err)
 	}
 	if got := s.ListRepoGroups(r1.ID); len(got) != 2 || got[0] != g1 || got[1] != g3 {
@@ -70,7 +70,7 @@ func TestRepoGroupSetListReplace(t *testing.T) {
 		t.Fatalf("GroupRepos(g1) 不符: %v", got)
 	}
 
-	// 全量替换：g1/g3 出，g2 进
+	// Full replace: g1/g3 out, g2 in
 	if err := s.SetRepoGroups(r1.ID, []uint{g2}); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestRepoGroupSetListReplace(t *testing.T) {
 		t.Fatalf("旧关联应被删除: %v", got)
 	}
 
-	// 空列表 = 清空
+	// Empty list = clearing
 	if err := s.SetRepoGroups(r1.ID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestCountAPIsByRepo(t *testing.T) {
 	}
 }
 
-// knot 表未建（首启窗口）时 CountAPIsByRepo 安全返回 0，不 panic 不报错。
+// When the knot tables are not built yet (first-startup window), CountAPIsByRepo safely returns 0 — no panic, no error.
 func TestCountAPIsByRepoWithoutKnotTables(t *testing.T) {
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/noknot.db"), &gorm.Config{
 		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
@@ -145,7 +145,7 @@ func TestCountAPIsByRepoWithoutKnotTables(t *testing.T) {
 	}
 }
 
-// 删除 repo 级联解除关联；Knot 侧分组/接口不动。
+// Deleting a repo cascades to unlink the association; the Knot side's groups/APIs are untouched.
 func TestDeleteRepoCascadesRepoGroups(t *testing.T) {
 	s := openRepoGroupStore(t)
 	db := s.db
@@ -176,11 +176,11 @@ func TestDeleteRepoCascadesRepoGroups(t *testing.T) {
 	}
 }
 
-// ListRepoGroupLinks 全量挂靠映射：设置页反查 groupId→repos 依赖此接口。
+// ListRepoGroupLinks: the full attachment mapping; the settings page's reverse lookup groupId→repos depends on this API.
 func TestListRepoGroupLinks(t *testing.T) {
 	s := openRepoGroupStore(t)
 
-	// 空库返回长度 0 的非 nil 切片（JSON 序列化为 [] 而非 null）
+	// An empty DB returns a non-nil slice of length 0 (JSON serializes as [] rather than null)
 	if got := s.ListRepoGroupLinks(); got == nil || len(got) != 0 {
 		t.Fatalf("空库应返回非 nil 空切片: %v", got)
 	}
@@ -195,7 +195,7 @@ func TestListRepoGroupLinks(t *testing.T) {
 	if err := s.CreateRepo(r2, ""); err != nil {
 		t.Fatal(err)
 	}
-	// 2 repo × 2 分组，共 3 条关联
+	// 2 repos × 2 groups, 3 associations in total
 	if err := s.SetRepoGroups(r1.ID, []uint{g2, g1}); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestListRepoGroupLinks(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("应返回 3 条关联, got %d: %+v", len(got), got)
 	}
-	// 按 repo_id, group_id 排序，结果稳定
+	// Sorted by repo_id, group_id; the result is stable
 	want := []model.RepoGroup{
 		{RepoID: r1.ID, GroupID: g1},
 		{RepoID: r1.ID, GroupID: g2},
@@ -220,8 +220,8 @@ func TestListRepoGroupLinks(t *testing.T) {
 	}
 }
 
-// 终审 I-1：Knot 删分组后 repo_groups 残留死链；读侧（ListRepoGroups /
-// ListRepoGroupLinks）过滤死行，前端全量 PUT 不再携带死 group_id 触发 400。
+// Final review I-1: after Knot deletes a group, repo_groups retains dead links; the read side (ListRepoGroups /
+// ListRepoGroupLinks) filters dead rows so the frontend's full PUT no longer carries a dead group_id triggering 400.
 func TestRepoGroupsFilterDeadLinks(t *testing.T) {
 	s := openRepoGroupStore(t)
 	db := s.db
@@ -234,7 +234,7 @@ func TestRepoGroupsFilterDeadLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Knot 侧删除 g1 分组（repo_groups 残留死行）
+	// Delete group g1 on the Knot side (repo_groups retains the dead row)
 	if err := db.Exec("DELETE FROM knot_groups WHERE id = ?", g1).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestRepoGroupsFilterDeadLinks(t *testing.T) {
 		}
 	}
 
-	// 全量替换自愈：死链 repo 做一次 PUT（读侧已过滤的 ID 集合回写）后死行消失
+	// Full-replace self-healing: after a PUT on the repo with dead links (writing back the already-filtered ID set from the read side), the dead rows disappear
 	if err := s.SetRepoGroups(r1.ID, s.ListRepoGroups(r1.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestRepoGroupsFilterDeadLinks(t *testing.T) {
 	}
 }
 
-// knot_groups 表未建（首启窗口）时读侧不加死链过滤，避免首启查询报错。
+// When the knot_groups table is not built yet (first-startup window), the read side skips the dead-link filter to avoid an error on the first-startup query.
 func TestRepoGroupsWithoutKnotGroupsTable(t *testing.T) {
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/noknot-groups.db"), &gorm.Config{
 		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
@@ -282,8 +282,8 @@ func TestRepoGroupsWithoutKnotGroupsTable(t *testing.T) {
 	}
 }
 
-// ListRepos 的计算列回填（存量 bug 修复）：project_name / file_count / api_count / db_count
-// 均带 gorm:"-"，直接 Scan 恒空/恒 0；现经行结构回填真实值，api_count 走关联表。
+// ListRepos computed-column backfill (legacy bug fix): project_name / file_count / api_count / db_count
+// all carry gorm:"-", so a direct Scan is always empty/0; real values are now backfilled via the row structure, with api_count going through the association table.
 func TestListReposComputedColumns(t *testing.T) {
 	s := openRepoGroupStore(t)
 	db := s.db
@@ -308,7 +308,7 @@ func TestListReposComputedColumns(t *testing.T) {
 	if err := s.CreateDatabase(&model.Database{RepoID: r1.ID, Name: "db1", DBType: "sqlite"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	// 未关联分组的 repo：api_count 应为 0 而非误计
+	// A repo not attached to any group: api_count should be 0, not miscounted
 	r2 := &model.Repo{ProjectID: p.ID, Name: "repo-2"}
 	if err := s.CreateRepo(r2, ""); err != nil {
 		t.Fatal(err)

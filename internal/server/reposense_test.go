@@ -1,11 +1,11 @@
-// reposense_test.go：A2-2 HEAD 增量感知的跳过判定单测（agent_test.go 同款
-// 风格——SenseRepo 依赖 store/向量索引，测试二进制不可开库，测其纯函数核心）。
+// reposense_test.go: unit tests for the A2-2 HEAD incremental perception skip decision (same style as agent_test.go —
+// SenseRepo depends on the store/vector index and cannot open a store in the test binary, so its pure-function core is tested).
 package server
 
 import "testing"
 
-// TestRepoSenseSkip HEAD 未变且已有索引才跳过；force 恒不跳过；HEAD 变化 /
-// 无 HEAD / 无索引都须重建。
+// TestRepoSenseSkip: skip only when HEAD is unchanged and an index already exists; force never skips; changed HEAD /
+// no HEAD / no index all require a rebuild.
 func TestRepoSenseSkip(t *testing.T) {
 	tests := []struct {
 		name         string

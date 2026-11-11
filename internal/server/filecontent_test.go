@@ -1,7 +1,7 @@
-// filecontent_test.go：GET /api/repos/:id/file 单文件内容 API（Task 3A）全链路
-// 测试——mcpserver_test.go 同款 app.Test 构造（authMiddleware → 读侧 RBAC →
-// 路由）。读取器纯逻辑（穿越/二进制/1MB 截断）已在 internal/sense 覆盖，这里
-// 断言 HTTP 错误映射（404/415/400）与全文件模式 JSON 形状。
+// filecontent_test.go: full-stack tests for the GET /api/repos/:id/file single-file content API (Task 3A)
+// — same app.Test construction as mcpserver_test.go (authMiddleware → read-side RBAC →
+// routes). The reader's pure logic (traversal/binary/1MB truncation) is already covered in internal/sense; here we
+// assert the HTTP error mapping (404/415/400) and the full-file-mode JSON shape.
 package server
 
 import (
@@ -21,7 +21,7 @@ import (
 	"sentia/internal/model"
 )
 
-// fileBody 是文件 API 响应子集：200 形状（FileContent 摘要）与错误形状共用。
+// fileBody is a subset of the file API response: shared by the 200 shape (FileContent summary) and the error shape.
 type fileBody struct {
 	Path      string `json:"path"`
 	Language  string `json:"language"`
@@ -32,8 +32,8 @@ type fileBody struct {
 	Code      string `json:"code"`
 }
 
-// fileRepo 构造带 OpenPlain 库的 Server（复用 mcpTestApp）+ 一个本地路径 repo，
-// files 预写到仓库根。返回 app、会话 token 与该 repo 的 API 路径前缀。
+// fileRepo builds a Server with an OpenPlain store (reusing mcpTestApp) + a local-path repo,
+// with files pre-written at the repo root. Returns the app, the session token, and the API path prefix for that repo.
 func fileRepo(t *testing.T, files map[string]string) (*fiber.App, string, string) {
 	t.Helper()
 	_, st, app, token := mcpTestApp(t)
@@ -58,7 +58,7 @@ func fileRepo(t *testing.T, files map[string]string) (*fiber.App, string, string
 	return app, token, fmt.Sprintf("/api/repos/%d/file", r.ID)
 }
 
-// fileGet 发一次带会话的 GET，返回 HTTP 状态码与解码后的 body 子集。
+// fileGet sends a session-carrying GET, returning the HTTP status code and a decoded body subset.
 func fileGet(t *testing.T, app *fiber.App, token, pathAndQuery string) (int, fileBody) {
 	t.Helper()
 	req := httptest.NewRequest("GET", pathAndQuery, nil)
@@ -73,8 +73,8 @@ func fileGet(t *testing.T, app *fiber.App, token, pathAndQuery string) (int, fil
 	return resp.StatusCode, body
 }
 
-// TestHandleRepoFileOK txt + go 文件读取：go 命中语言白名单、txt 不命中（空）；
-// 内容/大小/未截断断言。
+// TestHandleRepoFileOK txt + go file reads: go hits the language allowlist, txt does not (empty);
+// content/size/not-truncated assertions.
 func TestHandleRepoFileOK(t *testing.T) {
 	app, token, base := fileRepo(t, map[string]string{
 		"main.go":  "package main\n",
@@ -97,8 +97,8 @@ func TestHandleRepoFileOK(t *testing.T) {
 	}
 }
 
-// TestHandleRepoFileTraversal404 ../ 穿越与绝对路径均 404（错误码
-// REPO_FILE_PATH_TRAVERSAL，与路由未命中的裸 404 区分）。
+// TestHandleRepoFileTraversal404: ../ traversal and absolute paths both yield 404 (error code
+// REPO_FILE_PATH_TRAVERSAL, distinguished from the bare 404 of an unmatched route).
 func TestHandleRepoFileTraversal404(t *testing.T) {
 	app, token, base := fileRepo(t, map[string]string{"main.go": "x\n"})
 	for _, p := range []string{"../../../etc/passwd", "/etc/passwd"} {
@@ -112,7 +112,7 @@ func TestHandleRepoFileTraversal404(t *testing.T) {
 	}
 }
 
-// TestHandleRepoFileBinary415 含 NUL 字节的二进制文件 415。
+// TestHandleRepoFileBinary415: a binary file containing NUL bytes yields 415.
 func TestHandleRepoFileBinary415(t *testing.T) {
 	app, token, base := fileRepo(t, map[string]string{"blob.bin": "BIN\x00DATA"})
 	code, body := fileGet(t, app, token, base+"?path=blob.bin")
@@ -121,10 +121,10 @@ func TestHandleRepoFileBinary415(t *testing.T) {
 	}
 }
 
-// TestHandleRepoFileTruncated 1.5MB 文本全文件模式截断：truncated=true、
-// content 恰为前 1MB、size 记真实文件大小。
+// TestHandleRepoFileTruncated: 1.5MB text truncated in full-file mode: truncated=true,
+// content is exactly the first 1MB, size records the real file size.
 func TestHandleRepoFileTruncated(t *testing.T) {
-	big := strings.Repeat("x", 1536*1024) // 1.5MB：介于 1MB 截断线与 10MB 硬上限之间
+	big := strings.Repeat("x", 1536*1024) // 1.5MB: between the 1MB truncation line and the 10MB hard cap
 	app, token, base := fileRepo(t, map[string]string{"big.txt": big})
 	code, body := fileGet(t, app, token, base+"?path=big.txt")
 	if code != fiber.StatusOK {
@@ -136,7 +136,7 @@ func TestHandleRepoFileTruncated(t *testing.T) {
 	}
 }
 
-// TestHandleRepoFileMissingPath400 缺 path 查询参数 → 400。
+// TestHandleRepoFileMissingPath400: missing path query parameter → 400.
 func TestHandleRepoFileMissingPath400(t *testing.T) {
 	app, token, base := fileRepo(t, nil)
 	if code, body := fileGet(t, app, token, base); code != fiber.StatusBadRequest {

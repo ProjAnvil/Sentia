@@ -1,16 +1,16 @@
-// workflow_state_test.go：SPEC-AE Phase 0 硬依赖配套的 store 层测试——
-// B-12 主动暂停状态机（PauseRun）、A6-2/A6-4 模板版本化与 run 记录/指定版本
-// pin、GET /gates/pending 聚合（ListPendingGateNodes）、audit keyset 分页
-// （ListAudit BeforeID）。建库方式与 agent_state_test.go 同理（不走 store.Open，
-// 测试二进制里 vec0 迁移不可用）。
+// workflow_state_test.go: store-layer tests backing the SPEC-AE Phase 0 hard dependencies
+// — the B-12 active-pause state machine (PauseRun), A6-2/A6-4 template versioning with run recording/pinned
+// versions, the GET /gates/pending aggregate (ListPendingGateNodes), and audit keyset pagination
+// (ListAudit BeforeID). The DB-building method is the same as agent_state_test.go (not via store.Open;
+// the vec0 migration is unusable in the test binary).
 package store
 
 import (
 	"errors"
 	"testing"
 
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -18,7 +18,7 @@ import (
 	"sentia/internal/model"
 )
 
-// openWorkflowStore 建临时库并 AutoMigrate 本文件测试前置表。
+// openWorkflowStore builds a temp DB and AutoMigrates this file's prerequisite tables.
 func openWorkflowStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/workflow.db"), &gorm.Config{
@@ -34,7 +34,7 @@ func openWorkflowStore(t *testing.T) *Store {
 	return &Store{db: db}
 }
 
-// seedTemplates 建一套 spec/plan 模板（spec 出两个版本，plan 一个），返回无 error。
+// seedTemplates creates a set of spec/plan templates (spec with two versions, plan with one), returning no error.
 func seedTemplates(t *testing.T, s *Store) {
 	t.Helper()
 	if err := s.CreateTemplate("spec-默认", "spec", "spec-v1-内容", true, 100); err != nil {
@@ -48,8 +48,8 @@ func seedTemplates(t *testing.T, s *Store) {
 	}
 }
 
-// TestPauseRunStateMachine B-12 主动暂停状态机：running/waiting_gate → paused
-// 可达；已暂停/终态拒绝（条件更新守卫）；不存在的 run 报 ErrNotFound。
+// TestPauseRunStateMachine B-12 active-pause state machine: running/waiting_gate → paused
+// is reachable; already-paused/terminal rejected (conditional-update guard); a nonexistent run returns ErrNotFound.
 func TestPauseRunStateMachine(t *testing.T) {
 	s := openWorkflowStore(t)
 	f := mustFeature(t, s, "pause-feature", "planned")
@@ -58,7 +58,7 @@ func TestPauseRunStateMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// running → paused。
+	// running → paused.
 	if err := s.PauseRun(run.ID); err != nil {
 		t.Fatalf("running 应可暂停: %v", err)
 	}
@@ -67,12 +67,12 @@ func TestPauseRunStateMachine(t *testing.T) {
 		t.Fatalf("暂停后 status = %q, want paused", got.Status)
 	}
 
-	// 已 paused：再次暂停拒绝。
+	// Already paused: pausing again is rejected.
 	if err := s.PauseRun(run.ID); err == nil || !errors.Is(err, ErrRunStateInvalid) {
 		t.Fatalf("已暂停的 run 再暂停应报错, got %v", err)
 	}
 
-	// waiting_gate → paused 同样可达。
+	// waiting_gate → paused is also reachable.
 	if err := s.SetRunStatus(run.ID, "waiting_gate", "B4"); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestPauseRunStateMachine(t *testing.T) {
 		t.Fatalf("waiting_gate 应可暂停: %v", err)
 	}
 
-	// 终态 done：拒绝。
+	// Terminal state done: rejected.
 	if err := s.SetRunStatus(run.ID, "done", "B8"); err != nil {
 		t.Fatal(err)
 	}
@@ -88,14 +88,14 @@ func TestPauseRunStateMachine(t *testing.T) {
 		t.Fatalf("终态 run 暂停应报错, got %v", err)
 	}
 
-	// 不存在：ErrNotFound。
+	// Nonexistent: ErrNotFound.
 	if err := s.PauseRun(9999); err == nil {
 		t.Fatal("暂停不存在的 run 应报错")
 	}
 }
 
-// TestCreateRunRecordsTemplatePins A6-4：run 创建即冻结所用模板版本 pin（回溯
-// "当时用了哪个版本"）；分支 run 继承父 pin；SetRunTemplatePins 显式覆盖。
+// TestCreateRunRecordsTemplatePins A6-4: creating a run freezes the used template version pins (for retroactive
+// "which version was used"); branch runs inherit the parent pins; SetRunTemplatePins overrides explicitly.
 func TestCreateRunRecordsTemplatePins(t *testing.T) {
 	s := openWorkflowStore(t)
 	seedTemplates(t, s)
@@ -116,7 +116,7 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 		t.Fatalf("未建 testcase 模板时不应有该 pin, got %v", pins)
 	}
 
-	// 冻结语义：此后再发新版模板，既有 run 的 pin 不漂移。
+	// Freeze semantics: publishing new template versions afterwards does not drift existing runs' pins.
 	if err := s.CreateTemplate("spec-默认", "spec", "spec-v3-内容", true, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 		t.Fatalf("run pin 应冻结在创建时版本, got v%d", got.Version)
 	}
 
-	// 分支 run 继承父 pin。
+	// A branch run inherits the parent pins.
 	branch, err := s.CreateRun(f.ID, run.ID, "tester")
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 		t.Fatalf("分支 run 应继承父 run pin, got %+v", got)
 	}
 
-	// 显式指定版本（start run 的 template_versions 覆盖路径）。
+	// Explicitly specified versions (the template_versions override path of start run).
 	if err := s.SetRunTemplatePins(run.ID, map[string]model.TplPin{
 		"spec": {Name: "spec-默认", Version: 1},
 	}); err != nil {
@@ -142,15 +142,15 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 	if got := s.RunTemplatePins(run.ID)["spec"]; got.Version != 1 {
 		t.Fatalf("显式指定后 spec pin = %+v, want v1", got)
 	}
-	// 指定的历史版本可按 name+version 取回原文（不可变回放）。
+	// A specified historical version's original text can be fetched by name+version (immutable replay).
 	tpl, err := s.TemplateByNameVersion("spec-默认", 1)
 	if err != nil || tpl.Content != "spec-v1-内容" {
 		t.Fatalf("TemplateByNameVersion 历史版本回放失败: %+v %v", tpl, err)
 	}
 }
 
-// TestUpdateTemplateVersioning A6-2 PUT 语义：内容变更产生新版本且旧版本不可变；
-// 内容不变仅原位更新元数据（不新增版本）；非法灰度值拒绝。
+// TestUpdateTemplateVersioning A6-2 PUT semantics: a content change produces a new version and old versions are immutable;
+// unchanged content only updates metadata in place (no new version); invalid rollout values are rejected.
 func TestUpdateTemplateVersioning(t *testing.T) {
 	s := openWorkflowStore(t)
 	if err := s.CreateTemplate("spec-默认", "spec", "spec-v1-内容", true, 100); err != nil {
@@ -162,7 +162,7 @@ func TestUpdateTemplateVersioning(t *testing.T) {
 	}
 	v1 := list[0]
 
-	// 内容变更 → v2；v1 原样保留（不可变）。
+	// Content change → v2; v1 preserved as-is (immutable).
 	next, err := s.UpdateTemplate(v1.ID, "", "spec-v2-内容", nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestUpdateTemplateVersioning(t *testing.T) {
 		t.Fatalf("内容变更后应有 2 个版本, got %d", n)
 	}
 
-	// 元数据原位更新（nil 保持现值）：不新增版本。
+	// In-place metadata update (nil keeps current values): no new version.
 	ro := 50
 	meta, err := s.UpdateTemplate(next.ID, "spec-改名", "", nil, &ro)
 	if err != nil {
@@ -194,18 +194,18 @@ func TestUpdateTemplateVersioning(t *testing.T) {
 		t.Fatalf("元数据更新不应新增版本, got %d", n)
 	}
 
-	// 非法灰度值拒绝。
+	// Invalid rollout value rejected.
 	bad := 101
 	if _, err := s.UpdateTemplate(next.ID, "", "", nil, &bad); err == nil {
 		t.Fatal("灰度 101 应拒绝")
 	}
-	// 不存在的模板。
+	// Nonexistent template.
 	if _, err := s.UpdateTemplate(9999, "", "x", nil, nil); err != ErrNotFound {
 		t.Fatalf("更新不存在的模板应报 ErrNotFound, got %v", err)
 	}
 }
 
-// mustCountTemplates 计数辅助（错误即 fail）。
+// mustCountTemplates: count helper (fails on error).
 func (s *Store) mustCountTemplates() []model.Template {
 	list, err := s.ListTemplates("")
 	if err != nil {
@@ -214,8 +214,8 @@ func (s *Store) mustCountTemplates() []model.Template {
 	return list
 }
 
-// TestListPendingGateNodes GET /gates/pending 聚合：仅节点 waiting_gate 且 run
-// 处于 waiting_gate 的 gate 入列（主动暂停的 run 不进待办），带 feature 标题。
+// TestListPendingGateNodes GET /gates/pending aggregate: only gates whose node is waiting_gate and whose run
+// is waiting_gate are listed (actively paused runs do not enter the todo list), with the feature title attached.
 func TestListPendingGateNodes(t *testing.T) {
 	s := openWorkflowStore(t)
 	f := mustFeature(t, s, "gate-feature", "specified")
@@ -224,12 +224,12 @@ func TestListPendingGateNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 前置：无 waiting_gate 节点 → 空。
+	// Precondition: no waiting_gate nodes → empty.
 	if rows, _ := s.ListPendingGateNodes(); len(rows) != 0 {
 		t.Fatalf("无等待 gate 时应返回空, got %d 行", len(rows))
 	}
 
-	// 节点 B4 进入 waiting_gate、run 同步 → 1 行，字段齐。
+	// Node B4 enters waiting_gate, run synced → 1 row, fields complete.
 	if _, err := s.SetNodeStatus(run.ID, "B4", "waiting_gate", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestListPendingGateNodes(t *testing.T) {
 		t.Fatalf("聚合行字段不符: %+v", g)
 	}
 
-	// run 被主动暂停（B-12）→ 不再进待办。
+	// The run is actively paused (B-12) → no longer in the todo list.
 	if err := s.PauseRun(run.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestListPendingGateNodes(t *testing.T) {
 	}
 }
 
-// TestListAuditBeforeID keyset 分页：BeforeID>0 只取更早批次；不传（0）行为不变。
+// TestListAuditBeforeID keyset pagination: BeforeID>0 fetches only earlier batches; omitting it (0) keeps the old behavior.
 func TestListAuditBeforeID(t *testing.T) {
 	s := openWorkflowStore(t)
 	for i := 0; i < 5; i++ {
@@ -268,17 +268,17 @@ func TestListAuditBeforeID(t *testing.T) {
 	if err != nil || len(full) != 5 {
 		t.Fatalf("前置: 全量 5 条, got %d %v", len(full), err)
 	}
-	// 无 BeforeID：最新 3 条，id 倒序。
+	// No BeforeID: latest 3, id descending.
 	b1, _ := s.ListAudit(AuditFilter{Limit: 3})
 	if len(b1) != 3 || b1[0].ID != full[0].ID || b1[2].ID != full[2].ID {
 		t.Fatalf("首屏批次不符: %v", b1)
 	}
-	// BeforeID=首屏最旧 id → 取更早的 2 条，无重叠。
+	// BeforeID = the oldest id of the first page → the earlier 2, no overlap.
 	b2, _ := s.ListAudit(AuditFilter{Limit: 3, BeforeID: b1[2].ID})
 	if len(b2) != 2 || b2[0].ID != full[3].ID || b2[1].ID != full[4].ID {
 		t.Fatalf("翻页批次不符: %v", b2)
 	}
-	// 翻到头：再往前为空。
+	// Paged to the end: nothing further.
 	b3, _ := s.ListAudit(AuditFilter{Limit: 3, BeforeID: full[4].ID})
 	if len(b3) != 0 {
 		t.Fatalf("更早批次应为空, got %d", len(b3))

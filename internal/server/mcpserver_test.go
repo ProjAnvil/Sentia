@@ -1,7 +1,7 @@
-// mcpserver_test.go：内嵌 MCP server（Task 2）HTTP 面全链路测试——fiber
-// app.Test 走 authMiddleware → adaptor → mark3labs StreamableHTTP（stateless）。
-// store.Open 在测试二进制因 vec0 不可用（见 agent_test.go 头注），与
-// scan_disk_test.go 一致改用 store.OpenPlain 构造带库 Server。
+// mcpserver_test.go: full-stack HTTP-surface tests for the embedded MCP server (Task 2) — fiber
+// app.Test goes through authMiddleware → adaptor → mark3labs StreamableHTTP (stateless).
+// store.Open is unusable in the test binary because of vec0 (see the agent_test.go header note); like
+// scan_disk_test.go, we switch to store.OpenPlain to build a Server with a store.
 package server
 
 import (
@@ -20,7 +20,7 @@ import (
 	"sentia/internal/store"
 )
 
-// mcpTestApp 构造带 OpenPlain 库与假会话的 Server + Handler()。
+// mcpTestApp builds a Server with an OpenPlain store and a stub session + Handler().
 func mcpTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -41,7 +41,7 @@ func mcpTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
 	return s, st, s.Handler(), token
 }
 
-// mcpResp 是测试关心的 JSON-RPC 响应子集（tools/list 与 tools/call 两种形状）。
+// mcpResp is the subset of the JSON-RPC response the tests care about (the tools/list and tools/call shapes).
 type mcpResp struct {
 	Result struct {
 		Tools []struct {
@@ -58,7 +58,7 @@ type mcpResp struct {
 	} `json:"error"`
 }
 
-// mcpPost 发一次 JSON-RPC POST /mcp，返回 HTTP 状态码与解码后的响应。
+// mcpPost sends a JSON-RPC POST /mcp, returning the HTTP status code and the decoded response.
 func mcpPost(t *testing.T, app *fiber.App, token, method, params string) (int, mcpResp, string) {
 	t.Helper()
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params)
@@ -78,7 +78,7 @@ func mcpPost(t *testing.T, app *fiber.App, token, method, params string) (int, m
 	return resp.StatusCode, out, string(raw)
 }
 
-// mcpRepo 在临时目录造一个本地 repo 并注册，返回 repo ID 与目录路径。
+// mcpRepo creates a local repo in a temp dir and registers it, returning the repo ID and the directory path.
 func mcpRepo(t *testing.T, st *store.Store, name string) (int64, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -96,7 +96,7 @@ func mcpRepo(t *testing.T, st *store.Store, name string) (int64, string) {
 	return r.ID, dir
 }
 
-// mcpAuditRows 取该 repo 的审计行数。
+// mcpAuditRows returns the audit row count for the repo.
 func mcpAuditRows(t *testing.T, st *store.Store, repoID int64) []model.AuditLog {
 	t.Helper()
 	logs, err := st.ListAudit(store.AuditFilter{EntityType: "repo", EntityID: repoID})
@@ -112,7 +112,7 @@ func TestMCPToolsListUnauthorized(t *testing.T) {
 	if code != 401 {
 		t.Fatalf("无 token POST /mcp 状态码 = %d，期望 401；body=%s", code, raw)
 	}
-	// authMiddleware 已挂码（错误码规格 §8 P0.3）：断码不断文案（§6.1）。
+	// authMiddleware is already coded (error-code spec §8 P0.3): assert the code, not the message (§6.1).
 	if !strings.Contains(raw, `"code":"AUTH_UNAUTHENTICATED"`) {
 		t.Errorf("401 响应应含 code=AUTH_UNAUTHENTICATED，got %s", raw)
 	}
@@ -217,7 +217,7 @@ func TestMCPReadFileWindow(t *testing.T) {
 		return fc
 	}
 
-	// offset/limit 生效：取第 2 行起 3 行。
+	// offset/limit in effect: take 3 rows starting from row 2.
 	before := len(mcpAuditRows(t, st, repoID))
 	resp, _ := readWin(`"path":"win.txt","offset":2,"limit":3`)
 	fc := parseFC(resp)
@@ -228,13 +228,13 @@ func TestMCPReadFileWindow(t *testing.T) {
 		t.Errorf("窗口元数据不符：%v", fc)
 	}
 
-	// limit 超上限收敛到 2000。
+	// limit above the cap converges to 2000.
 	resp, _ = readWin(`"path":"win.txt","limit":99999`)
 	if got := parseFC(resp)["limit"]; got != float64(2000) {
 		t.Errorf("limit=99999 应收敛到 2000，got %v", got)
 	}
 
-	// 缺省 limit=500 且能读全文。
+	// Default limit=500 and the full text is readable.
 	resp, _ = readWin(`"path":"win.txt"`)
 	fc = parseFC(resp)
 	if fc["limit"] != float64(500) {
@@ -244,7 +244,7 @@ func TestMCPReadFileWindow(t *testing.T) {
 		t.Errorf("缺省窗口 content 应含全部 10 行，got %v", fc["content"])
 	}
 
-	// 每次 tools/call 各留一条 mcp.tool 审计。
+	// Each tools/call leaves one mcp.tool audit.
 	if n := len(mcpAuditRows(t, st, repoID)) - before; n != 3 {
 		t.Errorf("3 次 tools/call 应新增 3 条审计，got %d", n)
 	}

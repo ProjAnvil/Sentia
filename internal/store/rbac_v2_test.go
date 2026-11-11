@@ -1,6 +1,6 @@
-// rbac_v2_test.go：RBAC v2（规格 2026-11-11-rbac-menus-project-scope）store 层
-// 直测——AllowedWithProject 只放宽语义、IsSysAdmin、MemberProjectIDs、
-// VisibleMenus 的 scope 分支（global 纯全局 / project 允许叠加）、角色归一。
+// rbac_v2_test.go: direct store-layer tests for RBAC v2 (spec 2026-11-11-rbac-menus-project-scope)
+// — AllowedWithProject's relaxation-only semantics, IsSysAdmin, MemberProjectIDs,
+// VisibleMenus' scope branches (global = purely global / project allows overlay), role normalization.
 package store
 
 import (
@@ -38,7 +38,7 @@ func rbacFixture(t *testing.T, s *Store) (admin, dev, arch, outsider *model.User
 			t.Fatal(err)
 		}
 	}
-	must(s.Seed()) // 完整矩阵/叠加/菜单种子（模板种子在测试库无副作用）
+	must(s.Seed()) // Full matrix/overlay/menu seeds (the template seed has no side effects on the test DB)
 	admin, _ = s.CreateUser("admin@x", "admin", "p", true, nil)
 	dev, _ = s.CreateUser("dev@x", "dev", "p", false, []string{"development"})
 	arch, _ = s.CreateUser("arch@x", "arch", "p", false, []string{"architect"})
@@ -48,7 +48,7 @@ func rbacFixture(t *testing.T, s *Store) (admin, dev, arch, outsider *model.User
 	other := &model.Project{Name: "P2"}
 	must(s.CreateProject(other))
 	must(s.SetProjectMember(p.ID, dev.ID, "maintainer"))
-	must(s.SetProjectMember(p.ID, arch.ID, "架构")) // 存量自由文本 → 归一
+	must(s.SetProjectMember(p.ID, arch.ID, "架构")) // Legacy free text → normalized
 	return admin, dev, arch, outsider, p.ID, other.ID
 }
 
@@ -56,30 +56,30 @@ func TestAllowedWithProjectWidenOnly(t *testing.T) {
 	s := openRbacStore(t)
 	admin, dev, arch, outsider, projID, otherID := rbacFixture(t, s)
 
-	// admin 全通
+	// admin passes everything
 	if !s.AllowedWithProject(admin, "anything:write", 0) {
 		t.Fatal("admin 应全通")
 	}
-	// dev 全局 entity:write=true（seed）→ 与项目无关
+	// dev's global entity:write=true (seed) → project-independent
 	if !s.AllowedWithProject(dev, "entity:write", otherID) {
 		t.Fatal("全局允许恒放行（DR2 只放宽）")
 	}
-	// dev 全局 org:write=false；maintainer 叠加 → 本项目放行，他项目拒绝
+	// dev's global org:write=false; maintainer overlay → allowed on own project, denied on others
 	if !s.AllowedWithProject(dev, "org:write", projID) {
 		t.Fatal("maintainer 叠加应放宽 org:write 到本项目")
 	}
 	if s.AllowedWithProject(dev, "org:write", otherID) {
 		t.Fatal("非成员项目不得放行")
 	}
-	// 全局与叠加全无的 action：任何人（除 admin）拒绝
+	// Actions with neither global nor overlay permission: denied for anyone (except admin)
 	if s.AllowedWithProject(dev, "llm:write", projID) {
 		t.Fatal("叠加表无 llm:write，系统级动作不得经项目放宽")
 	}
-	// 非成员 outsider：叠加不生效
+	// Non-member outsider: the overlay does not apply
 	if s.AllowedWithProject(outsider, "org:write", projID) {
 		t.Fatal("非成员不得借叠加")
 	}
-	// projectID=0：叠加不生效（无项目上下文）
+	// projectID=0: the overlay does not apply (no project context)
 	if s.AllowedWithProject(arch, "org:write", 0) {
 		t.Fatal("无项目上下文时叠加不生效")
 	}
@@ -101,7 +101,7 @@ func TestMemberProjectsAndSysAdmin(t *testing.T) {
 	if got := s.MemberProjectIDs(outsider.ID); len(got) != 0 {
 		t.Fatalf("outsider 无成员项目: %v", got)
 	}
-	// 自由文本角色归一（'架构' → owner）
+	// Free-text role normalization (the legacy Chinese architect role key → owner)
 	if role := s.projectRoleOf(arch.ID, projID); role != "owner" {
 		t.Fatalf("自由文本角色应归一为 owner: %q", role)
 	}
@@ -126,8 +126,8 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 		}
 		return false
 	}
-	// dev：全局 entity:write → 项目实体页可见；系统级页（大模型/插件/组织/审计）隐藏；
-	// projects(org:write) 经 maintainer 叠加可见
+	// dev: global entity:write → project entity pages visible; system-level pages (LLM/plugins/organization/audit) hidden;
+	// projects(org:write) visible via the maintainer overlay
 	if has(devMenus, "llm") || has(devMenus, "plugins") || has(devMenus, "org") || has(devMenus, "audit") {
 		t.Fatalf("dev 不应见系统级设置页: %+v", devMenus)
 	}
@@ -136,15 +136,15 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
 		}
 	}
-	// arch：audit:read 全局 ✓；llm/plugins 隐藏；repos 经 owner 叠加 ✓
+	// arch: audit:read global ✓; llm/plugins hidden; repos via owner overlay ✓
 	archMenus, _ := s.VisibleMenus(arch)
 	if !has(archMenus, "audit") || has(archMenus, "llm") || has(archMenus, "plugins") {
 		t.Fatalf("arch 菜单不符（应见审计/不见大模型插件）: %+v", archMenus)
 	}
 }
 
-// TestSeedDevReadonlyByDefault 新库 seed 后开发组对 PRD/用例只读（含 i18n 英文键
-// 路径：backfill 需同时收敛中文旧键与 development 新键）。
+// TestSeedDevReadonlyByDefault: after Seed on a fresh DB, the development group is read-only on PRDs/test cases (including the
+// i18n English-key path: backfill must converge both the legacy Chinese keys and the new development keys).
 func TestSeedDevReadonlyByDefault(t *testing.T) {
 	s := openRbacStore(t)
 	if err := s.Seed(); err != nil {

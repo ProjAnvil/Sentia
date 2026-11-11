@@ -1,13 +1,13 @@
-// feature_repos_test.go：PRD↔repo 一跳关联（规格 §9.2）与 sprint 微服务推导聚合
-// （规格 §9.1/§4.8）的 store 层测试。手工建库理由同 repo_groups_test.go：
-// 测试二进制里 vec0 虚表迁移不可用，不走 store.Open。
+// feature_repos_test.go: store-layer tests for the PRD↔repo one-hop association (spec §9.2) and the sprint
+// microservice derivation aggregate (spec §9.1/§4.8). The hand-built DB rationale is the same as repo_groups_test.go:
+// the vec0 virtual-table migration is unusable in the test binary, so store.Open is not used.
 package store
 
 import (
 	"testing"
 
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -15,8 +15,8 @@ import (
 	"sentia/internal/model"
 )
 
-// openMaterialStore 建临时库：覆盖物料关联 v2 测试涉及的表
-// （ListRepos 的计算列子查询依赖 repo_files / databases_，一并建齐）。
+// openMaterialStore builds a temp DB: it covers the tables involved in the material-association v2 tests
+// (ListRepos's computed-column subqueries depend on repo_files / databases_, so they are built as well).
 func openMaterialStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/material.db"), &gorm.Config{
@@ -64,7 +64,7 @@ func matFeature(t *testing.T, s *Store, p *model.Project, title string, sprintID
 
 func matRequirement(t *testing.T, s *Store, f *model.Feature, title string) *model.Requirement {
 	t.Helper()
-	// 直接建单条（不走 ReplaceRequirements：它会整 feature 清重建，令先前返回的条目 ID 失效）
+	// Insert a single row directly (not via ReplaceRequirements: it clears and rebuilds the whole feature, invalidating previously returned entry IDs)
 	q := &model.Requirement{FeatureID: f.ID, Title: title, Description: title + " 描述", CreatedAt: Now()}
 	if err := s.DB().Create(q).Error; err != nil {
 		t.Fatal(err)
@@ -95,14 +95,14 @@ func idsEqual(got, want []int64) bool {
 	return true
 }
 
-// TestFeatureReposSetListReplace 全量替换 + 去重 + 清空 + 挂靠幂等（规格 §9.2）。
+// TestFeatureReposSetListReplace: full replace + dedup + clear + attachment idempotency (spec §9.2).
 func TestFeatureReposSetListReplace(t *testing.T) {
 	s := openMaterialStore(t)
 	p := matProject(t, s, "proj")
 	r1, r2, r3 := matRepo(t, s, p, "order-svc"), matRepo(t, s, p, "stock-svc"), matRepo(t, s, p, "pay-svc")
 	f1 := matFeature(t, s, p, "下单优化", 0)
 
-	// 含重复 ID，应去重 + 按 repo_id 排序
+	// Contains duplicate IDs; should dedup + sort by repo_id
 	if err := s.SetFeatureRepos(f1.ID, []int64{r3.ID, r1.ID, r1.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 		t.Fatalf("去重+排序不符: %v", got)
 	}
 
-	// 全量替换：r1/r3 出，r2 进
+	// Full replace: r1/r3 out, r2 in
 	if err := s.SetFeatureRepos(f1.ID, []int64{r2.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 		t.Fatalf("替换后关联不符: %v", got)
 	}
 
-	// 挂靠幂等：重复提交同一集合结果不变
+	// Attachment idempotency: resubmitting the same set changes nothing
 	if err := s.SetFeatureRepos(f1.ID, []int64{r1.ID, r2.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 		t.Fatalf("幂等提交后关联不符: %v", got)
 	}
 
-	// 空列表 = 清空声明
+	// Empty list = clearing the declaration
 	if err := s.SetFeatureRepos(f1.ID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -138,8 +138,8 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 	}
 }
 
-// TestSetRequirementReposMergesFeatureRepos 规格 §9.2：B2 挂靠写入点同步自动
-// 并入 feature_repos，只增不减（挂靠缩减/清空不回删声明），重复挂靠幂等。
+// TestSetRequirementReposMergesFeatureRepos spec §9.2: the B2 attachment write point automatically
+// merges into feature_repos, only adding, never removing (attachment shrink/clear does not delete declarations back); repeated attachments are idempotent.
 func TestSetRequirementReposMergesFeatureRepos(t *testing.T) {
 	s := openMaterialStore(t)
 	p := matProject(t, s, "proj")
@@ -147,25 +147,25 @@ func TestSetRequirementReposMergesFeatureRepos(t *testing.T) {
 	f1 := matFeature(t, s, p, "下单优化", 0)
 	q1, q2 := matRequirement(t, s, f1, "下单"), matRequirement(t, s, f1, "支付")
 
-	// B2 挂靠 q1 → r1/r2：声明自动并入
+	// B2 attaches q1 → r1/r2: the declaration is merged automatically
 	matAttach(t, s, q1, r1.ID, r2.ID)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID}) {
 		t.Fatalf("B2 挂靠应并入 feature_repos: %v", got)
 	}
 
-	// B2 重挂缩减（r2 被拒）：声明只增不减
+	// B2 re-attach shrunk (r2 rejected): the declaration only grows, never shrinks
 	matAttach(t, s, q1, r1.ID)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID}) {
 		t.Fatalf("声明只增不减，缩减挂靠不应回删: %v", got)
 	}
 
-	// 另一条目挂新 repo r3：继续并入
+	// Another entry attaches the new repo r3: merging continues
 	matAttach(t, s, q2, r3.ID)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID, r3.ID}) {
 		t.Fatalf("新挂靠应继续并入: %v", got)
 	}
 
-	// 挂靠清空：声明不变；再次挂回同集合无重复行（幂等）
+	// Attachment cleared: the declaration is unchanged; re-attaching the same set creates no duplicate rows (idempotent)
 	matAttach(t, s, q1)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID, r3.ID}) {
 		t.Fatalf("挂靠清空不应动声明: %v", got)
@@ -176,8 +176,8 @@ func TestSetRequirementReposMergesFeatureRepos(t *testing.T) {
 	}
 }
 
-// TestDeleteFeatureAndRepoCascade 删除级联：feature 删 → 声明/系统需求清；
-// repo 删 → 该 repo 的声明行与系统需求清，其他 repo 的行不动。
+// TestDeleteFeatureAndRepoCascade deletion cascades: feature deleted → declarations/system requirements cleared;
+// repo deleted → that repo's declaration rows and system requirements cleared, other repos' rows untouched.
 func TestDeleteFeatureAndRepoCascade(t *testing.T) {
 	s := openMaterialStore(t)
 	p := matProject(t, s, "proj")
@@ -200,7 +200,7 @@ func TestDeleteFeatureAndRepoCascade(t *testing.T) {
 		t.Fatalf("删 feature 后系统需求应清空: %v %v", list, err)
 	}
 
-	// repo 级联：r1 的关联与系统需求删，r2 侧保留
+	// Repo cascade: r1's associations and system requirements deleted, the r2 side preserved
 	if err := s.SetFeatureRepos(f2.ID, []int64{r1.ID, r2.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,8 +222,8 @@ func TestDeleteFeatureAndRepoCascade(t *testing.T) {
 	}
 }
 
-// TestSprintServices 推导聚合（规格 §9.1/§4.8）：经 feature →
-// (feature_repos 声明 ∪ requirement_repos 条目挂靠) → repo 去重，不落表。
+// TestSprintServices derivation aggregate (spec §9.1/§4.8): via feature →
+// (feature_repos declarations ∪ requirement_repos entry attachments) → deduped repos, without persisting a table.
 func TestSprintServices(t *testing.T) {
 	s := openMaterialStore(t)
 	p := matProject(t, s, "proj")
@@ -234,18 +234,18 @@ func TestSprintServices(t *testing.T) {
 	r1, r2, r3 := matRepo(t, s, p, "order-svc"), matRepo(t, s, p, "stock-svc"), matRepo(t, s, p, "pay-svc")
 	f1 := matFeature(t, s, p, "下单", sp.ID)
 	f2 := matFeature(t, s, p, "支付", sp.ID)
-	f3 := matFeature(t, s, p, "圈外", 0) // 不在本 sprint
+	f3 := matFeature(t, s, p, "圈外", 0) // Not in this sprint
 
-	// f1：PRD 级声明 r1；条目挂靠 r2
+	// f1: PRD-level declaration r1; entry attachment r2
 	if err := s.SetFeatureRepos(f1.ID, []int64{r1.ID}); err != nil {
 		t.Fatal(err)
 	}
 	q1, q2, q3 := matRequirement(t, s, f1, "创建订单"), matRequirement(t, s, f2, "扣减库存"), matRequirement(t, s, f3, "圈外条目")
 	matAttach(t, s, q1, r2.ID)
 	matAttach(t, s, q2, r2.ID)
-	matAttach(t, s, q3, r3.ID) // r3 只经圈外 feature，不应出现
+	matAttach(t, s, q3, r3.ID) // r3 is only reachable via an out-of-scope feature; it must not appear
 
-	// 发布：f1 两单、f2 一单、f3 五单（不计入）
+	// Releases: f1 two orders, f2 one order, f3 five (not counted)
 	for _, x := range []struct {
 		f *model.Feature
 		n int
@@ -264,7 +264,7 @@ func TestSprintServices(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("应聚合出 2 个微服务（r3 圈外不计）, got %d: %+v", len(got), got)
 	}
-	// 按 repo id 升序：r1（仅声明）、r2（仅条目推导）
+	// Ascending by repo id: r1 (declaration only), r2 (entry-derived only)
 	if got[0].RepoID != r1.ID || got[0].RepoName != "order-svc" ||
 		got[0].FeatureCount != 1 || got[0].RequirementCount != 0 || got[0].ReleaseCount != 2 {
 		t.Fatalf("r1 聚合不符: %+v", got[0])
@@ -279,7 +279,7 @@ func TestSprintServices(t *testing.T) {
 		t.Fatalf("r2 feature 标题不符: %v", got[1].FeatureTitles)
 	}
 
-	// 空 sprint（无 feature）安全返回空切片
+	// An empty sprint (no features) safely returns an empty slice
 	empty, err := s.SprintServices(9999)
 	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("空 sprint 应返回非 nil 空切片: %v %v", empty, err)

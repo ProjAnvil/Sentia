@@ -1,11 +1,11 @@
-// agent_state_test.go：agent 执行流水线实体迁移与 feature 状态机（SPEC-AE T2）的 store 层测试。
+// agent_state_test.go: store-layer tests for the agent pipeline entity migrations and the feature state machine (SPEC-AE T2).
 package store
 
 import (
 	"testing"
 
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -13,10 +13,10 @@ import (
 	"sentia/internal/model"
 )
 
-// openAgentStore 建临时库并 AutoMigrate agent 层新表及测试前置表。
-// 注：不走 store.Open —— 测试二进制里 go-sqlite3/embed 的 init 会用无 vec0 的
-// 标准 WASM 覆盖 sqlite-vec 绑定注入的二进制，migrate 的 vec0 虚表会失败
-// （与 repo_groups_test.go 手工建库同理）。
+// openAgentStore builds a temp DB and AutoMigrates the agent-layer new tables plus test prerequisite tables.
+// Note: it does not go through store.Open — in the test binary, go-sqlite3/embed's init overwrites the sqlite-vec
+// binding's injected binary with the standard WASM that lacks vec0, so the migration's vec0 virtual table
+// would fail (same rationale as the hand-built DB in repo_groups_test.go).
 func openAgentStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/agent.db"), &gorm.Config{
@@ -33,7 +33,7 @@ func openAgentStore(t *testing.T) *Store {
 	return &Store{db: db}
 }
 
-// mustFeature 建前置 project + feature，并把状态置为 want。
+// mustFeature creates the prerequisite project + feature and sets the status to want.
 func mustFeature(t *testing.T, s *Store, title, state string) *model.Feature {
 	t.Helper()
 	p := &model.Project{Name: "proj-" + title}
@@ -53,8 +53,8 @@ func mustFeature(t *testing.T, s *Store, title, state string) *model.Feature {
 	return f
 }
 
-// TestCanTransitionSkip 状态机改为下标比较：支持跳过 implementing（planned→in_test），
-// 回退与未知状态仍非法。
+// TestCanTransitionSkip: the state machine now compares via indices: skipping implementing (planned→in_test) is allowed,
+// while rollback and unknown statuses remain illegal.
 func TestCanTransitionSkip(t *testing.T) {
 	tests := []struct {
 		name string
@@ -80,7 +80,7 @@ func TestCanTransitionSkip(t *testing.T) {
 	}
 }
 
-// TestAdvanceNoop AdvanceFeature 对当前状态==目标状态的调用幂等：返回 nil 且不写审计。
+// TestAdvanceNoop: AdvanceFeature is idempotent when the current status == the target status: returns nil and writes no audit.
 func TestAdvanceNoop(t *testing.T) {
 	s := openAgentStore(t)
 	f := mustFeature(t, s, "noop-feature", "planned")
@@ -108,7 +108,7 @@ func TestAdvanceNoop(t *testing.T) {
 	}
 }
 
-// TestMigrateAgentTables migrate 后 5 张 agent 层新表各插一行并读回。
+// TestMigrateAgentTables: after migrate, insert one row into each of the 5 agent-layer new tables and read them back.
 func TestMigrateAgentTables(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
@@ -183,8 +183,8 @@ func TestMigrateAgentTables(t *testing.T) {
 	}
 }
 
-// TestAgentPipelineEventSeqPerPipeline seq 唯一性是管道内的（spec §6：管道内单调）：
-// 两个管道各自插 seq=1 均成功，同一管道重复 seq=1 违反唯一约束。
+// TestAgentPipelineEventSeqPerPipeline: seq uniqueness is per-pipeline (spec §6: monotonic within a pipeline):
+// two pipelines can each insert seq=1, while repeating seq=1 within the same pipeline violates the unique constraint.
 func TestAgentPipelineEventSeqPerPipeline(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
@@ -213,8 +213,8 @@ func TestAgentPipelineEventSeqPerPipeline(t *testing.T) {
 	}
 }
 
-// TestPipelineRepoNameLiveRename RepoName 计算列活查 repos.name：Get/List 回填、
-// repo 改名后列表即时跟随（全站挂靠默认以 repo.name 呈现）。
+// TestPipelineRepoNameLiveRename: the RepoName computed column queries repos.name live: Get/List backfill it, and
+// the list follows immediately after a repo rename (site-wide attachment defaults to presenting repo.name).
 func TestPipelineRepoNameLiveRename(t *testing.T) {
 	s := openAgentStore(t)
 	if err := dbMigrateReposForAgent(t, s); err != nil {
@@ -238,7 +238,7 @@ func TestPipelineRepoNameLiveRename(t *testing.T) {
 		t.Fatalf("GetPipeline 应回填 repo_name: %+v", got.RepoName)
 	}
 
-	// rename 后（PUT /repos/:id 全量更新走 UpdateRepo）列表即时跟随
+	// After the rename (PUT /repos/:id full update goes through UpdateRepo) the list follows immediately
 	repo.Name = "订单服务"
 	if err := s.UpdateRepo(repo, ""); err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestPipelineRepoNameLiveRename(t *testing.T) {
 	}
 }
 
-// dbMigrateReposForAgent 补建 repos 表（openAgentStore 的迁移清单默认不含）。
+// dbMigrateReposForAgent additionally creates the repos table (openAgentStore's migration list does not include it by default).
 func dbMigrateReposForAgent(t *testing.T, s *Store) error {
 	t.Helper()
 	return s.DB().AutoMigrate(&model.Repo{})
