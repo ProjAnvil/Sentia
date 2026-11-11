@@ -48,7 +48,7 @@
       </template>
     </DataTable>
 
-    <!-- 新建 / 编辑（AppModal + useForm；编辑态类型锁定 + 版本化警示） -->
+    <!-- Create / edit (AppModal + useForm; type locked in edit mode + versioning warning) -->
     <AppModal :open="dlg" :title="form.id ? `编辑模板 · ${form.name}` : '新建模板'" max-w="max-w-2xl" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
@@ -66,7 +66,7 @@
           </fieldset>
           <fieldset class="fieldset">
             <legend class="fieldset-legend">类型</legend>
-            <!-- 编辑态锁定（历史版本的 kind 不可变） -->
+            <!-- Locked in edit mode (a historical version's kind is immutable) -->
             <select v-if="!form.id" v-model="form.kind" class="select select-bordered w-full">
               <option value="spec">spec</option><option value="plan">plan</option>
               <option value="testcase">testcase</option><option value="release">release</option>
@@ -90,7 +90,7 @@
           />
           <p v-if="errors.rollout" id="err-rollout" class="text-xs text-error mt-1" role="alert">{{ errors.rollout }}</p>
         </fieldset>
-        <!-- E4 版本化警示区（内容 textarea 上方） -->
+        <!-- E4 versioning warning area (above the content textarea) -->
         <div v-if="form.id" class="rounded-lg bg-warning/10 border border-warning/30 p-2 text-xs text-warning leading-relaxed">
           修改内容保存后将生成新版本 v{{ (form.version || 1) + 1 }}，历史版本不可修改；仅调整默认 / 灰度不会升版本。
         </div>

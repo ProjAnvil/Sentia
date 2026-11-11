@@ -259,7 +259,7 @@
                     <button v-if="!compareMode && !legacyReadonly" class="btn btn-xs" @click="editSpec">{{ editingSpec ? '取消' : '编辑' }}</button>
                     <button v-if="!compareMode && !legacyReadonly && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">保存新版本</button>
                   </template>
-                  <!-- 系统需求 tab 工具组（§9.3）：默认拆分 + 新建 -->
+                  <!-- System requirements tab toolbar (§9.3): default split + create -->
                   <template v-if="tab === 'sysreq'">
                     <button
                       class="btn btn-xs"
@@ -290,7 +290,7 @@
                     <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? '取消' : '编辑' }}</button>
                     <button v-if="editingPlan" class="btn btn-xs btn-primary" @click="savePlan">保存新版本</button>
                   </template>
-                  <!-- C2：cases tab 头加「新建用例」 -->
+                  <!-- C2: "new test case" on the cases tab header -->
                   <button
                     v-if="tab === 'cases'"
                     class="btn btn-xs btn-primary"
@@ -301,8 +301,8 @@
                 </div>
               </div>
 
-              <!-- §9.4 g：B5 分片 plan 版本清单（读最新 B5 节点 OutputJSON.plans，
-                   后端无独立 plan 版本列表端点，此为分片版本号的只读呈现） -->
+              <!-- §9.4 g: B5 shard plan version list (reads the latest B5 node's OutputJSON.plans;
+                   the backend has no standalone plan-version endpoint, this is a read-only view of shard version numbers) -->
               <div v-if="tab === 'plan' && planShards.length" class="flex flex-wrap gap-1.5 mb-2">
                 <span
                   v-for="p in planShards"
@@ -312,7 +312,7 @@
                 >{{ planShardLabel(p) }}</span>
               </div>
 
-              <!-- A2：spec 对比模式（base→target + ⇄ 交换 + DiffView），组内版本对比 -->
+              <!-- A2: spec compare mode (base→target + ⇄ swap + DiffView), in-group version compare -->
               <template v-if="tab === 'spec' && compareMode">
                 <div class="flex items-center gap-2 flex-wrap text-xs">
                   <select v-model.number="diffBase" class="select select-bordered select-xs w-28" aria-label="对比基准版本">
@@ -336,11 +336,11 @@
               <pre v-else-if="tab === 'plan'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || '（暂无）' }}</pre>
               <pre v-else-if="tab === 'exploration'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.exploration || '（暂无）' }}</pre>
 
-              <!-- C1/§9.4 f：B7 验收报告 = 结构化矩阵（默认）+ AI 结论（可折叠）。
-                   有系统需求 → 一级行 = 系统需求（按 repo 分组）+ 需求条目汇总 +
-                   条目级存量用例区；无系统需求回退需求条目矩阵（B7 引擎同口径）。 -->
+              <!-- C1/§9.4 f: B7 acceptance report = structured matrix (default) + AI conclusion (collapsible).
+                   With system requirements → top-level rows = system requirements (grouped by repo) + requirement-entry summary +
+                   the entry-level legacy test-case section; without, falls back to the requirement-entry matrix (same basis as the B7 engine). -->
               <div v-else-if="tab === 'acceptance'" class="transition-all duration-200 ease-out">
-                <!-- 统计条 -->
+                <!-- Stats bar -->
                 <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
                   <span class="badge badge-sm badge-ghost">{{ matrixSharded ? '系统需求' : '需求' }} {{ matrixSharded ? sysreqs.length : requirements.length }}</span>
                   <span class="badge badge-sm badge-success">已覆盖 {{ coveredCount }}</span>
@@ -350,7 +350,7 @@
                   <span class="badge badge-sm badge-ghost">未执行 {{ resultCount.none }}</span>
                 </div>
                 <p v-if="!requirements.length && !sysreqs.length" class="text-sm text-base-content/40 py-6 text-center">B1 尚未产出需求条目</p>
-                <!-- 分片矩阵：一级行 = 系统需求，按 repo 分组 -->
+                <!-- Shard matrix: top-level rows = system requirements, grouped by repo -->
                 <div v-else-if="matrixSharded" class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
                   <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
                     <div class="flex items-center gap-2 mb-1">
@@ -395,7 +395,7 @@
                     </table>
                   </div>
                 </div>
-                <!-- 矩阵（legacy 回退）：requirements × test_cases 前端计算 -->
+                <!-- Matrix (legacy fallback): requirements × test_cases computed frontend-side -->
                 <div v-else class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
                   <table class="table table-sm">
                     <thead><tr><th>需求条目</th><th>用例与结果</th><th class="w-20">覆盖状态</th></tr></thead>
@@ -429,7 +429,7 @@
                     </tbody>
                   </table>
                 </div>
-                <!-- 需求条目汇总（分片向上汇总一级）+ 条目级存量用例区 -->
+                <!-- Requirement-entry summary (one level up from shards) + entry-level legacy test-case section -->
                 <template v-if="matrixSharded">
                   <div class="mt-3">
                     <h5 class="text-xs font-semibold mb-1">需求条目汇总</h5>
@@ -464,7 +464,7 @@
                     </table>
                   </div>
                 </template>
-                <!-- 行内审批：通过验收 / 驳回至 B6 -->
+                <!-- Inline gate approval: accept / reject back to B6 -->
                 <div class="flex items-center justify-between mt-3 flex-wrap gap-2">
                   <button
                     class="btn btn-error btn-outline btn-sm"
@@ -481,7 +481,7 @@
                     @click="approveB7"
                   >通过验收（B7 审批）→</button>
                 </div>
-                <!-- AI 结论与风险（可折叠，无则隐藏；不渲染 markdown，零依赖） -->
+                <!-- AI conclusions and risks (collapsible, hidden when absent; no markdown rendering, zero deps) -->
                 <details v-if="artifacts.acceptance" class="collapse collapse-arrow bg-base-200 rounded mt-3">
                   <summary class="collapse-title text-sm font-medium py-2">AI 结论与风险（LLM 摘要）</summary>
                   <div class="collapse-content">
@@ -490,7 +490,7 @@
                 </details>
               </div>
 
-              <!-- 系统需求 tab（§9.3）：按 repo 分组的微服务级需求单元；B4 分片生成的输入 -->
+              <!-- System requirements tab (§9.3): microservice-level requirement units grouped by repo; input to B4 shard generation -->
               <div v-if="tab === 'sysreq'">
                 <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
                   <span class="badge badge-sm badge-ghost">{{ requirementLayerName('system') }} {{ sysreqs.length }}</span>
@@ -512,7 +512,7 @@
                         <tr v-for="sr in g.items" :key="sr.id">
                           <td class="text-xs">
                             {{ sr.title }}
-                            <!-- §9.4：该分片最新 spec 版本 chip，点击跳 Spec tab 对应分组 -->
+                            <!-- §9.4: chip of this shard's latest spec version; click jumps to the Spec tab's matching group -->
                             <button
                               v-if="shardSpecMap.get(sr.id)"
                               class="badge badge-xs font-mono ml-1 hover:badge-primary"
@@ -538,7 +538,7 @@
                     </table>
                   </div>
                 </div>
-                <!-- 空态策略（§8.5/§9.8）：空挂靠 = 无可生成，引导回 B2，不静默补启发式 -->
+                <!-- Empty-state policy (§8.5/§9.8): empty attach = nothing to generate; guide back to B2, no silent heuristic filling -->
                 <p v-if="!sysreqGroups.length" class="text-sm text-base-content/40 py-6 text-center">
                   暂无系统需求——
                   <button
@@ -551,7 +551,7 @@
                 </p>
               </div>
 
-              <!-- cases tab：行加「编辑」，弹窗走 TestCaseDialog -->
+                <!-- cases tab: "edit" on rows; the dialog is TestCaseDialog -->
               <div v-if="tab === 'cases'">
                 <table class="table table-zebra table-sm">
                   <thead><tr><th>用例</th><th class="w-28">结果</th><th class="w-16"></th></tr></thead>
@@ -596,13 +596,13 @@
       </div>
     </template>
 
-    <!-- 上传 PRD（AppModal；A5 elapsed 计数，取消不中断请求） -->
+    <!-- Upload PRD (AppModal; A5 elapsed counter, cancelling doesn't abort the request) -->
     <AppModal :open="prdDlg" title="上传 PRD" @close="prdDlg = false">
       <div class="space-y-3">
         <input ref="prdFile" type="file" accept=".pdf,.txt,.md" class="file-input file-input-bordered w-full" />
         <div class="divider text-xs">或</div>
         <input v-model="prdUrl" class="input input-bordered w-full" placeholder="PRD 链接（http/https）" />
-        <!-- A5：耗时计数（>10s 追加次行提示）；同步端点不可中断，文案不承诺取消 -->
+        <!-- A5: elapsed counter (>10s appends a second-line hint); the sync endpoint can't be aborted, so the copy promises no cancel -->
         <p v-if="prdTask.running.value" class="text-xs text-base-content/60">{{ prdTask.hint.value || '解析 PRD 中…' }}</p>
         <p v-if="prdTask.slow.value" class="text-xs text-base-content/40">任务较大，可能需要 1–2 分钟，可先处理其他页面</p>
       </div>
@@ -614,7 +614,7 @@
       </div>
     </AppModal>
 
-    <!-- 需求编辑（AppModal） -->
+    <!-- Requirement editing (AppModal) -->
     <AppModal :open="reqDlg" title="编辑需求条目" @close="reqDlg = false">
       <div class="space-y-3">
         <fieldset class="fieldset"><legend class="fieldset-legend">标题</legend><input v-model="reqForm.title" class="input input-bordered w-full" /></fieldset>
@@ -627,7 +627,7 @@
       </div>
     </AppModal>
 
-    <!-- B2 挂靠调整（AppModal） -->
+    <!-- B2 attach adjustment (AppModal) -->
     <AppModal :open="repoDlg" title="调整服务挂靠" @close="repoDlg = false">
       <p class="text-xs text-base-content/50 mb-3">B2 确认：推荐可修改或拒绝（全部取消 = 拒绝挂靠）</p>
       <div class="space-y-2 max-h-64 overflow-y-auto">
@@ -644,7 +644,7 @@
       </div>
     </AppModal>
 
-    <!-- 发布单编辑（AppModal） -->
+    <!-- Release editing (AppModal) -->
     <AppModal :open="relDlg" :title="`编辑发布单 ${relForm.version || ''}`" @close="relDlg = false">
       <div class="space-y-3">
         <fieldset class="fieldset"><legend class="fieldset-legend">Release Note</legend><textarea v-model="relForm.release_note" class="textarea textarea-bordered w-full" rows="6"></textarea></fieldset>
@@ -656,7 +656,7 @@
       </div>
     </AppModal>
 
-    <!-- 影响面（AppModal；跳转统一走 jumpEntity） -->
+    <!-- Impact surface (AppModal; jumps all go through jumpEntity) -->
     <AppModal :open="impactDlg" :title="`影响面 · ${impactTitle}`" max-w="max-w-2xl" @close="impactDlg = false">
       <div class="max-h-[60vh] overflow-y-auto">
         <table class="table table-zebra table-sm">
@@ -683,7 +683,7 @@
       <div class="modal-action"><button class="btn" @click="impactDlg = false">关闭</button></div>
     </AppModal>
 
-    <!-- 微服务声明（§9.2）：feature_repos 全量替换（ADR 0003 风格，PUT /features/:id/repos） -->
+    <!-- Microservice declarations (§9.2): feature_repos full replacement (ADR 0003 style, PUT /features/:id/repos) -->
     <AppModal :open="declareDlg" title="声明 PRD 微服务范围" @close="declareDlg = false">
       <p class="text-xs text-base-content/50 mb-3">
         PRD 级声明只增不减：B2 挂靠新微服务时自动并入；取消勾选并保存即手动移除声明。与条目级挂靠（B2）并存展示。
@@ -704,8 +704,8 @@
       </div>
     </AppModal>
 
-    <!-- 系统需求新建/编辑（§9.3）：feature 必填隐藏（即当前 PRD），repo 必选，
-         requirement 可选下拉（歧义条目带 ⚠ 标注） -->
+    <!-- System requirement create/edit (§9.3): feature required field hidden (it's the current PRD), repo required,
+         requirement optional dropdown (ambiguous entries marked with ⚠) -->
     <AppModal :open="sysreqDlg" :title="sysreqForm.id ? '编辑系统需求' : '新建系统需求'" @close="sysreqDlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填；归属功能：{{ feature?.title }}</p>
@@ -754,7 +754,7 @@
       </div>
     </AppModal>
 
-    <!-- C2：用例编辑弹窗（presetFeatureId=当前 feature） -->
+    <!-- C2: test-case edit dialog (presetFeatureId=current feature) -->
     <TestCaseDialog :open="caseDlg" :case-id="editingCaseId" :preset-feature-id="Number(fid)" @close="caseDlg = false" @saved="onCaseSaved" />
   </div>
 </template>

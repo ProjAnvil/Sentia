@@ -5,7 +5,7 @@
       <!-- Skip to main content (P2-1 skip link) -->
       <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">跳到主内容</a>
 
-      <!-- Top bar: title on the left; right side = project switcher (requirement ①) → LLM badge → group switch → user -->
+      <!-- Top bar: title on the left; right side = project switcher (requirement 1) → LLM badge → group switch → user -->
       <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
         <!-- shrink-0: below lg the right cluster has many controls; without protection the left cluster collapses to 0 width and the ☰ toggle gets covered and unclickable -->
         <div class="flex items-center gap-3 min-w-0 shrink-0">

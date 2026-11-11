@@ -105,7 +105,7 @@
           />
           <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ errors.name }}</p>
         </fieldset>
-        <!-- P2-5：原生 date 输入（键盘与本地化免费获得）；end ≥ start 字段级校验 -->
+        <!-- P2-5: native date inputs (keyboard and localization for free); end ≥ start field-level validation -->
         <div class="grid grid-cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">开始</legend>

@@ -54,7 +54,7 @@
       </template>
     </DataTable>
 
-    <!-- C2：新建/编辑共用 TestCaseDialog（feature 必选下拉，消灭 feature_id:1 硬编码） -->
+    <!-- C2: create/edit share TestCaseDialog (required feature dropdown, kills the feature_id:1 hardcode) -->
     <TestCaseDialog :open="dlg" :case-id="editId" @close="dlg = false" @saved="onSaved" />
   </div>
 </template>

@@ -188,9 +188,9 @@
               <p v-else class="text-sm text-base-content/40 py-8 text-center">测试阶段尚未产出报告</p>
             </div>
 
-            <!-- ③ 变更与回传 -->
+            <!-- (3) Changes & write-back -->
             <div v-else-if="tab === 'diff'">
-              <!-- waiting_review：人工审核卡 -->
+              <!-- waiting_review: manual review card -->
               <div v-if="pipeline.status === 'waiting_review'" role="alert" class="alert alert-warning mb-4 flex-wrap">
                 <div class="flex-1 min-w-56">
                   <div class="font-semibold text-sm">等待人工审核</div>

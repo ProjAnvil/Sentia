@@ -135,7 +135,7 @@
       </template>
     </div>
 
-    <!-- 添加来源 modal（AppModal + useForm 字段级校验） -->
+    <!-- Add-source modal (AppModal + useForm field-level validation) -->
     <AppModal :open="addDlg" title="添加插件来源" @close="addDlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
@@ -173,7 +173,7 @@
       </div>
     </AppModal>
 
-    <!-- 安装确认 modal（AppModal） -->
+    <!-- Install confirmation modal (AppModal) -->
     <AppModal :open="installDlg" :title="`安装插件：${installTarget?.name || ''}`" @close="installDlg = false">
       <div v-if="installTarget" class="space-y-2 text-sm">
         <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">版本</span><span class="font-mono">{{ installTarget.version || '—' }}</span></div>

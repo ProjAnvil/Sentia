@@ -47,7 +47,7 @@
       </template>
     </DataTable>
 
-    <!-- 注册（AppModal + useForm：名称/DSN 必填） -->
+    <!-- Register (AppModal + useForm: name/DSN required) -->
     <AppModal :open="dlg" title="注册数据库" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
@@ -95,7 +95,7 @@
       </div>
     </AppModal>
 
-    <!-- Diff 历史（A2：结构化 added/removed/changed 三节；结构不符回退 DiffView 行级） -->
+    <!-- Diff history (A2: structured added/removed/changed sections; DiffView line-level fallback when the shape doesn't fit) -->
     <AppModal :open="diffDlg" title="Diff 历史" max-w="max-w-2xl" @close="diffDlg = false">
       <div class="max-h-[60vh] overflow-y-auto space-y-3">
         <div v-for="d in diffViews" :key="d.id" class="bg-base-200 rounded p-3">
@@ -118,7 +118,7 @@
             </div>
             <p v-if="!d.added.length && !d.removed.length && !d.changed.length" class="text-xs text-base-content/40">无差异</p>
           </template>
-          <!-- 回退：from/to 快照 pretty 后行级 diff -->
+          <!-- Fallback: line-level diff of the pretty-printed from/to snapshots -->
           <DiffView v-else :lines="d.lines" empty-text="两个快照结构相同" />
         </div>
         <p v-if="!diffViews.length" class="text-sm text-base-content/40 text-center py-6">无 diff 记录</p>

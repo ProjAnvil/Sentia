@@ -52,11 +52,11 @@
       </template>
     </DataTable>
 
-    <!-- 上传 PRD 开工（AppModal） -->
+    <!-- Upload PRD to start (AppModal) -->
     <AppModal :open="kickoffDlg" title="上传 PRD 开工" @close="closeKickoff">
       <p class="text-xs text-base-content/50 mb-3">解析 PRD → 创建 feature → 自动执行 B1 解析需求条目</p>
 
-      <!-- 三步步骤条：失败停在失败步，重试从失败步骤续传（会话内复用已建 feature） -->
+      <!-- Three-step stepper: failures stop at the failed step; retries resume from it (reusing the feature created this session) -->
       <ul class="steps steps-horizontal w-full mb-4">
         <li
           v-for="(name, i) in kickSteps"
@@ -80,7 +80,7 @@
         <input v-model="kickoff.url" class="input input-bordered w-full" placeholder="PRD 链接（http/https）" :disabled="kickBusy || !!createdId" />
       </div>
 
-      <!-- 失败就地提示：与步骤条同视野，重试不重复已成功步骤 -->
+      <!-- In-place failure notice: same view as the stepper; retry doesn't repeat succeeded steps -->
       <div v-if="kickFailed" class="alert alert-error text-sm mt-3">
         <span>{{ kickErrorText }}</span>
       </div>
@@ -95,7 +95,7 @@
       </div>
     </AppModal>
 
-    <!-- 新建功能（AppModal + useForm：项目、标题必填） -->
+    <!-- Create feature (AppModal + useForm: project, title required) -->
     <AppModal :open="dlg" title="新建功能" max-w="max-w-xl" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>

@@ -48,12 +48,12 @@
             </template>
           </td>
           <td class="max-w-56">
-            <!-- 截断列：daisyUI tooltip 悬停显全量（原 :title 收敛为 data-tip） -->
+            <!-- Truncated column: daisyUI tooltip shows the full value on hover (the former :title converged into data-tip) -->
             <div class="tooltip tooltip-left" :data-tip="row.url"><span class="block truncate">{{ row.url }}</span></div>
           </td>
           <td>{{ row.file_count }}</td>
           <td class="max-w-64">
-            <!-- P1-2：挂靠编辑收敛到 APIs 页，此处只读徽标 + 跳转（P1-7 定位） -->
+            <!-- P1-2: attach editing converges on the APIs page; read-only badges + jump here (P1-7 targeting) -->
             <div class="flex flex-wrap gap-1">
               <button
                 v-for="g in groupsOf(row.id)"
@@ -68,7 +68,7 @@
           <td>{{ row.api_count }}</td>
           <td>{{ row.db_count }}</td>
           <td class="text-right whitespace-nowrap">
-            <!-- P2-8：常驻最高频主操作 + 更多▾；A5：行级长任务禁用防重入 -->
+            <!-- P2-8: always-on top actions + more▾; A5: row-level long-task disable guards re-entry -->
             <button
               class="btn btn-xs btn-ghost text-primary"
               :class="{ 'btn-disabled': !canWrite }"
@@ -81,7 +81,7 @@
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
               <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
-                <!-- AI 感知设计（Task 10）：entity:write 门禁；派遣 → 2s 轮询 latest；done 后菜单项转「查看草稿」 -->
+                <!-- AI perception design (Task 10): entity:write gate; dispatch → 2s latest polling; done turns the menu item into "view draft" -->
                 <li>
                   <button
                     style="min-height: 36px"
@@ -93,7 +93,7 @@
                     {{ perceivePhase(row.id) === 'done' ? t('perceive.viewDrafts') : t('perceive.action') }}
                   </button>
                 </li>
-                <!-- 浏览代码 drawer（Task 4A）：只读操作，不设 canWrite 门槛（同「文件/KB」） -->
+                <!-- Browse-code drawer (Task 4A): read-only action, no canWrite gate (same as "file/KB") -->
                 <li><button style="min-height: 36px" @click="openCodeBrowser(row)">{{ t('repoBrowser.browse') }}</button></li>
                 <li><button style="min-height: 36px" @click="showFiles(row)">文件</button></li>
                 <li><button style="min-height: 36px" @click="showKB(row)">KB</button></li>
@@ -101,13 +101,13 @@
                 <li class="border-t border-base-200"><button class="text-error" style="min-height: 36px" :disabled="!canWrite" @click="del(row)">删除</button></li>
               </ul>
             </div>
-            <!-- A5：感知索引进度条（4px，indeterminate） -->
+            <!-- A5: perception-index progress bar (4px, indeterminate) -->
             <div v-if="scanningId === row.id" class="w-full">
               <p class="text-xs text-base-content/50 mt-0.5">{{ scanHint || '感知索引中…' }}</p>
               <p v-if="scanSlow" class="text-xs text-base-content/40">任务较大，可能需要 1–2 分钟，可先处理其他页面</p>
               <progress class="progress progress-info w-full h-1" :aria-hidden="true"></progress>
             </div>
-            <!-- AI 感知状态（Task 10）：running=轮询中 indeterminate；failed=后端 Result 文案行内可见 -->
+            <!-- AI perception status (Task 10): running=indeterminate while polling; failed=backend Result copy visible inline -->
             <div v-if="perceiveState(row.id)" class="w-full">
               <p v-if="perceiveState(row.id).phase === 'running'" class="text-xs text-base-content/50 mt-0.5">{{ t('perceive.running') }}</p>
               <p v-else-if="perceiveState(row.id).phase === 'failed'" class="text-xs text-error mt-0.5" role="alert">{{ t('perceive.failed') }}：{{ perceiveState(row.id).message }}</p>
@@ -127,7 +127,7 @@
       </template>
     </DataTable>
 
-    <!-- 接入 / 编辑（AppModal + useForm，A3） -->
+    <!-- Register / edit (AppModal + useForm, A3) -->
     <AppModal :open="dlg" :title="form.id ? '编辑代码库' : '接入代码库'" max-w="max-w-xl" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
@@ -159,7 +159,7 @@
               :aria-invalid="!!errors.url"
               :aria-describedby="errors.url ? 'err-url' : undefined"
             />
-            <!-- Browse：本地目录场景唤起服务端目录浏览器（git 远程地址无需浏览） -->
+            <!-- Browse: raises the server-side directory browser for local-path cases (git remote URLs need no browsing) -->
             <button class="btn join-item" type="button" title="浏览本地目录" @click="browseDlg = true">浏览</button>
           </div>
           <p v-if="errors.url" id="err-url" class="text-xs text-error mt-1" role="alert">{{ errors.url }}</p>
@@ -180,7 +180,7 @@
       <FolderPicker :open="browseDlg" :initial="form.url" @close="browseDlg = false" @pick="form.url = $event" />
     </AppModal>
 
-    <!-- 补挂项目（§4.2 行内快捷入口：未关联 repo 的收敛处） -->
+    <!-- Attach project (§4.2 inline quick entry: the convergence point for unlinked repos) -->
     <AppModal :open="attachDlg" title="补挂项目" @close="attachDlg = false">
       <p class="text-xs text-base-content/50 mb-3">「{{ attachRepo?.name }}」尚未关联项目，选择归属后保存。</p>
       <fieldset class="fieldset">
@@ -228,7 +228,7 @@
       <div class="modal-action"><button class="btn" @click="kbDlg = false">关闭</button></div>
     </AppModal>
 
-    <!-- 扫描接入（RepoScan P0）：目录探查 → 预览勾选 → 批量注册 -->
+    <!-- Scan import (RepoScan P0): directory probe → preview checkboxes → batch registration -->
     <ScanImportDialog
       :open="scanDlg"
       :projects="projects"
@@ -237,7 +237,7 @@
       @imported="load"
     />
 
-    <!-- 代码浏览 drawer（Task 4A）：异步组件 + v-if——shiki 及语言 chunk 首次打开才加载 -->
+    <!-- Code-browsing drawer (Task 4A): async component + v-if — shiki and language chunks load only on first open -->
     <RepoBrowser
       v-if="codeDlg"
       :open="codeDlg"

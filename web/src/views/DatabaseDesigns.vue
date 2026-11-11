@@ -42,7 +42,7 @@
                 <button class="btn btn-xs btn-ghost text-error" @click="rejectRow(row)">{{ t('designs.rejectBtn') }}</button>
               </template>
             </template>
-            <!-- 已确认行：编辑/删除（RedisKeys 同款置灰） -->
+            <!-- Confirmed row: edit/delete (same graying as RedisKeys) -->
             <template v-else>
               <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('designs.edit') }}</button>
               <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('designs.del') }}</button>
@@ -60,13 +60,13 @@
       </template>
     </DataTable>
 
-    <!-- 新建/编辑（AppModal + useForm：名称必填，TablesJSON 存 JSON.parse 校验） -->
+    <!-- Create/edit (AppModal + useForm: name required, TablesJSON validated via JSON.parse) -->
     <AppModal :open="dlg" :title="editing ? t('designs.editDatabase') : t('designs.createDatabase')" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('designs.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('designs.repo') }}<span class="text-error" aria-hidden="true">*</span></legend>
-          <!-- repo 归属创建后不可变更（PUT 拒绝 repo_id 变更），编辑时锁定 -->
+          <!-- repo ownership is immutable after create (PUT rejects repo_id changes), locked when editing -->
           <select
             v-model="form.repo_id"
             class="select select-bordered w-full"
@@ -80,7 +80,7 @@
         <div class="grid grid-cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('designs.name') }}<span class="text-error" aria-hidden="true">*</span></legend>
-            <!-- name 为自然键（repo, name），创建后不可变更 -->
+            <!-- name is the natural key (repo, name), immutable after create -->
             <input
               v-model="form.name"
               class="input input-bordered w-full"

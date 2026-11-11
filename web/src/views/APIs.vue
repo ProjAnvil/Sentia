@@ -115,14 +115,14 @@
     </div>
     </template>
 
-    <!-- 新建 / 编辑接口（AppModal + useForm，A3：分组/名称/路径必填、Schema JSON 字段级校验） -->
+    <!-- Create / edit API (AppModal + useForm, A3: group/name/path required, Schema JSON field-level validation) -->
     <AppModal :open="dlg" :title="form.id ? '编辑接口' : '新建接口'" max-w="max-w-2xl" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
         <div class="grid grid-cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">分组<span class="text-error" aria-hidden="true">*</span></legend>
-            <!-- Knot backend v0.1.1 起 PATCH /knot/apis/:id 接受 groupId，编辑时改分组即移动接口（顺序保留） -->
+            <!-- Since Knot backend v0.1.1 PATCH /knot/apis/:id accepts groupId; changing the group on edit moves the API (order preserved) -->
             <select
               v-model="form.groupId"
               class="select select-bordered w-full"
@@ -209,7 +209,7 @@
       </div>
     </AppModal>
 
-    <!-- 导入（文件上传，支持 dryRun 预览） -->
+    <!-- Import (file upload, supports dryRun preview) -->
     <AppModal :open="importDlg" title="导入 API 文档" @close="importDlg = false">
       <div class="space-y-3">
         <p class="text-sm text-base-content/60">支持 OpenAPI 3.x / Postman Collection v2.x / Knot JSON 备份，格式自动识别。</p>
@@ -239,7 +239,7 @@
       </div>
     </AppModal>
 
-    <!-- 导出 -->
+    <!-- Export -->
     <AppModal :open="exportDlg" title="导出 API" @close="exportDlg = false">
       <div class="space-y-3">
         <fieldset class="fieldset">
@@ -271,7 +271,7 @@
       </div>
     </AppModal>
 
-    <!-- 新建 / 重命名分组（ADR 0003 轻入口：名称 + repo 挂靠多选，useForm 字段级校验） -->
+    <!-- Create / rename group (ADR 0003 light entry: name + repo attach multiselect, useForm field-level validation) -->
     <AppModal :open="groupDlg" :title="groupEdit ? '重命名分组' : '新建分组'" @close="groupDlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
@@ -307,7 +307,7 @@
       </div>
     </AppModal>
 
-    <!-- 挂靠编辑（P1-2 唯一主入口）：勾选 repos，对称差回写 -->
+    <!-- Attach editing (P1-2 single main entry): check repos, symmetric-difference write-back -->
     <AppModal :open="attachDlg" :title="`挂靠代码库 · ${attachGroup?.name || ''}`" max-w="max-w-xl" @close="attachDlg = false">
       <div class="max-h-[45vh] overflow-y-auto flex flex-col gap-1">
         <label v-for="r in repos" :key="r.id" class="label cursor-pointer justify-start gap-2 py-1">
@@ -316,7 +316,7 @@
         </label>
         <div v-if="!repos.length" class="text-sm text-base-content/40 py-4 text-center">还没有代码库，可先在 设置→服务与代码库 添加</div>
       </div>
-      <!-- 保存进度（对称差逐 repo PUT）：正在挂靠 n/total… -->
+      <!-- Save progress (symmetric-difference PUT per repo): attaching n/total… -->
       <p v-if="attachProgress" class="mt-3 text-xs text-info">正在挂靠 {{ attachProgress.done }}/{{ attachProgress.total }}…</p>
       <p class="mt-3 text-xs text-base-content/50">保存后将重建图谱边，并影响 B3 探索的接口范围与接口计数</p>
       <div class="modal-action">

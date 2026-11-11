@@ -47,7 +47,7 @@
       </template>
     </DataTable>
 
-    <!-- 录入（AppModal + useForm：Key、用途必填） -->
+    <!-- Entry (AppModal + useForm: key, purpose required) -->
     <AppModal :open="dlg" title="录入 Redis Key 设计" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>

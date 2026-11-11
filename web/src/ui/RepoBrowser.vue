@@ -42,7 +42,7 @@
           <div v-else class="text-sm text-base-content/50 p-2">{{ t('repoBrowser.empty') }}</div>
         </aside>
 
-        <!-- 右：代码内容 -->
+         <!-- Right: code content -->
         <section class="flex-1 min-w-0 flex flex-col">
           <div v-if="fileLoading" class="flex-1 grid place-items-center">
             <span class="loading loading-spinner"></span>
