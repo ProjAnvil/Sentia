@@ -54,4 +54,10 @@ export default {
     rejectTitle: 'Reject design', rejectText: 'Rejecting deletes this design: {name}',
     deleteTitle: 'Delete design', deleteTextEnum: 'Delete enum design {name}?', deleteTextDatabase: 'Delete database design {name}?',
   },
+  // AI perception entry (Task 10): Repos row dispatch + latest polling + draft jump
+  perceive: {
+    action: 'AI Perception', running: 'Perceiving…', viewDrafts: 'View Drafts',
+    doneToast: 'Perception done: design drafts ready', goConfirm: 'Confirm',
+    failed: 'Perception failed', timeout: 'Perception is taking unusually long; polling stopped, retry later',
+  },
 }

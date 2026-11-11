@@ -54,4 +54,10 @@ export default {
     rejectTitle: '拒绝设计', rejectText: '拒绝后将删除该设计：{name}',
     deleteTitle: '删除设计', deleteTextEnum: '删除枚举设计 {name}？', deleteTextDatabase: '删除数据库设计 {name}？',
   },
+  // AI 感知设计（Task 10）：Repos 行内派遣 + latest 轮询 + 草稿跳转
+  perceive: {
+    action: 'AI 感知设计', running: 'AI 感知中…', viewDrafts: '查看草稿',
+    doneToast: '感知完成：设计草稿已生成', goConfirm: '去确认',
+    failed: '感知失败', timeout: '感知任务长时间未结束，已停止轮询，可稍后重试',
+  },
 }

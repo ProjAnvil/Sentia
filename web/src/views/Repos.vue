@@ -78,6 +78,18 @@
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
               <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
+                <!-- AI 感知设计（Task 10）：entity:write 门禁；派遣 → 2s 轮询 latest；done 后菜单项转「查看草稿」 -->
+                <li>
+                  <button
+                    style="min-height: 36px"
+                    :class="{ 'text-primary': canWrite }"
+                    :disabled="!canWrite || perceivePhase(row.id) === 'running'"
+                    @click="perceive(row)"
+                  >
+                    <span v-if="perceivePhase(row.id) === 'running'" class="loading loading-spinner loading-xs"></span>
+                    {{ perceivePhase(row.id) === 'done' ? t('perceive.viewDrafts') : t('perceive.action') }}
+                  </button>
+                </li>
                 <!-- 浏览代码 drawer（Task 4A）：只读操作，不设 canWrite 门槛（同「文件/KB」） -->
                 <li><button style="min-height: 36px" @click="openCodeBrowser(row)">{{ t('repoBrowser.browse') }}</button></li>
                 <li><button style="min-height: 36px" @click="showFiles(row)">文件</button></li>
@@ -91,6 +103,12 @@
               <p class="text-xs text-base-content/50 mt-0.5">{{ scanHint || '感知索引中…' }}</p>
               <p v-if="scanSlow" class="text-xs text-base-content/40">任务较大，可能需要 1–2 分钟，可先处理其他页面</p>
               <progress class="progress progress-info w-full h-1" :aria-hidden="true"></progress>
+            </div>
+            <!-- AI 感知状态（Task 10）：running=轮询中 indeterminate；failed=后端 Result 文案行内可见 -->
+            <div v-if="perceiveState(row.id)" class="w-full">
+              <p v-if="perceiveState(row.id).phase === 'running'" class="text-xs text-base-content/50 mt-0.5">{{ t('perceive.running') }}</p>
+              <p v-else-if="perceiveState(row.id).phase === 'failed'" class="text-xs text-error mt-0.5" role="alert">{{ t('perceive.failed') }}：{{ perceiveState(row.id).message }}</p>
+              <progress v-if="perceiveState(row.id).phase === 'running'" class="progress progress-info w-full h-1" :aria-hidden="true"></progress>
             </div>
           </td>
         </tr>
@@ -228,7 +246,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
@@ -355,6 +373,118 @@ async function scan(row: any) {
     scanningId.value = null
   }
 }
+
+// ---------- AI 感知设计（Task 10）：行内派遣 → 2s 轮询 latest → done 跳设计页 ----------
+// 状态机（per repo）：running（dispatch/queued/running 合并展示）→ done|failed。
+// done → success toast（「去确认」动作跳设计页）+ 菜单项转「查看草稿」常驻入口；
+// failed → 行内展示后端 Result 文案 + error toast；409 → 拦截器弹「已在运行」
+// 后仍挂轮询跟进既有任务。卸载清全部轮询定时器；轮询设 ~5 分钟上限防挂死。
+const PERCEIVE_KINDS = ['enum', 'database', 'redis_key']
+const PERCEIVE_POLL_MS = 2000
+const PERCEIVE_MAX_POLLS = 150
+const perceiveStates = ref<Record<number, { phase: 'running' | 'done' | 'failed'; message?: string; path?: string }>>({})
+const perceiveTimers = new Map<number, ReturnType<typeof setTimeout>>()
+
+function perceiveState(repoId: number) {
+  return perceiveStates.value[repoId] || null
+}
+function perceivePhase(repoId: number) {
+  return perceiveStates.value[repoId]?.phase || ''
+}
+
+// kinds（逗号串）→ 草稿确认目标页：enum 优先，其次 database，最后 redis_keys
+function designPathOf(kinds: string): string {
+  const set = new Set((kinds || '').split(',').map((k) => k.trim()))
+  if (set.has('enum')) return '/enum-designs'
+  if (set.has('database')) return '/database-designs'
+  return '/redis-keys'
+}
+
+function stopPerceivePoll(repoId: number) {
+  const timer = perceiveTimers.get(repoId)
+  if (timer) clearTimeout(timer)
+  perceiveTimers.delete(repoId)
+}
+
+function schedulePerceivePoll(row: any, attempt: number) {
+  stopPerceivePoll(row.id)
+  perceiveTimers.set(row.id, setTimeout(() => pollPerceive(row, attempt), PERCEIVE_POLL_MS))
+}
+
+async function pollPerceive(row: any, attempt: number) {
+  if (perceivePhase(row.id) !== 'running') return // 已终态或被重置
+  try {
+    const { data } = await api.get(`/repos/${row.id}/perception/latest`, { _silent: true })
+    if (data.status === 'done') {
+      const path = designPathOf(data.kinds)
+      perceiveStates.value[row.id] = { phase: 'done', path }
+      toast(t('perceive.doneToast'), 'success', {
+        action: { label: t('perceive.goConfirm'), onClick: () => router.push(path) },
+      })
+      return
+    }
+    if (data.status === 'failed') {
+      const message = data.result || t('perceive.failed')
+      perceiveStates.value[row.id] = { phase: 'failed', message }
+      toast(`${t('perceive.failed')}：${message}`, 'error')
+      return
+    }
+    // queued/running：继续轮询；超上限放弃（不挂死）
+    if (attempt >= PERCEIVE_MAX_POLLS) {
+      perceiveStates.value[row.id] = { phase: 'failed', message: t('perceive.timeout') }
+      return
+    }
+    schedulePerceivePoll(row, attempt + 1)
+  } catch {
+    // 网络抖动静默重试（_silent 不弹 toast）；超上限放弃
+    if (attempt >= PERCEIVE_MAX_POLLS) {
+      perceiveStates.value[row.id] = { phase: 'failed', message: t('perceive.timeout') }
+      return
+    }
+    schedulePerceivePoll(row, attempt + 1)
+  }
+}
+
+async function perceive(row: any) {
+  if (!canWrite.value) return
+  const state = perceiveStates.value[row.id]
+  if (state?.phase === 'running') return // 防重入
+  if (state?.phase === 'done' && state.path) return router.push(state.path) // 「查看草稿」跳设计页
+  perceiveStates.value[row.id] = { phase: 'running' }
+  try {
+    await api.post(`/repos/${row.id}/perceive`, { kinds: PERCEIVE_KINDS })
+  } catch (e: any) {
+    if (e?.response?.status !== 409) {
+      // 400/403/5xx：拦截器已 toast；回 idle
+      delete perceiveStates.value[row.id]
+      return
+    }
+    // 409：同 repo 已排队/执行中（拦截器弹「已在运行」）→ 挂轮询跟进既有任务
+  }
+  pollPerceive(row, 0)
+}
+
+// 列表首次就绪后接管在途任务（重载/切页回来恢复轮询；已有本地状态的行不动）
+let perceptionsResumed = false
+watch(list, (rows) => {
+  if (perceptionsResumed || !rows.length) return
+  perceptionsResumed = true
+  rows.forEach(async (row: any) => {
+    if (perceiveStates.value[row.id]) return
+    try {
+      const { data } = await api.get(`/repos/${row.id}/perception/latest`, { _silent: true })
+      if (data.status === 'queued' || data.status === 'running') {
+        perceiveStates.value[row.id] = { phase: 'running' }
+        schedulePerceivePoll(row, 1)
+      }
+    } catch { /* 404 无任务，忽略 */ }
+  })
+})
+
+onUnmounted(() => {
+  perceiveTimers.forEach((timer) => clearTimeout(timer))
+  perceiveTimers.clear()
+})
 
 // ---------- 未关联项目补挂（§4.2：下拉改 project_id，PUT /repos/:id） ----------
 const attachDlg = ref(false)
