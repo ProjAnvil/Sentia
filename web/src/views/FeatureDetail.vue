@@ -1,6 +1,6 @@
 <template>
   <div>
-    <!-- 四态契约：骨架 / 错误（可重试+返回）/ 不存在（可返回）/ 内容 -->
+    <!-- Four-state contract: skeleton / error (retry + go back) / not found (go back) / content -->
     <PageSkeleton v-if="loading" variant="detail" />
     <ErrorState v-else-if="error" :error="error" title="功能详情加载失败">
       <button class="btn btn-sm btn-outline" @click="load">重试</button>
@@ -25,7 +25,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <h3 class="text-lg font-bold">#{{ feature.id }} {{ feature.title }}</h3>
             <span class="badge" :class="featureStateBadgeClass(feature.state)">{{ featureStateName(feature.state) }}</span>
-            <!-- 关联链 chips（§4.5/§9.6-4）：project / sprint 可经 jump.ts 跳转 -->
+            <!-- Link-chain chips (§4.5/§9.6-4): project / sprint can jump via jump.ts -->
             <button
               class="badge badge-ghost badge-sm hover:badge-primary"
               title="查看项目"
@@ -38,7 +38,7 @@
               @click="jumpEntity(router, 'sprint', feature.iteration_id, feature.sprint_name)"
             >{{ feature.sprint_name }}</button>
             <span v-else class="badge badge-ghost badge-sm text-base-content/40">未挂迭代</span>
-            <!-- sprint 改挂（§4.5 缺口补齐）：PUT /features/:id 更新 iteration_id -->
+            <!-- Sprint re-attach (§4.5 gap closed): PUT /features/:id updates iteration_id -->
             <select
               v-model="sprintPick"
               class="select select-bordered select-xs w-36"
@@ -54,7 +54,7 @@
           </div>
           <pre class="whitespace-pre-wrap text-sm bg-base-200 rounded p-3 mt-2 max-h-64 overflow-auto">{{ feature.description }}</pre>
 
-          <!-- 微服务声明区（§9.2）：PRD 级 feature_repos 声明 ∪ 条目级 requirement_repos 推导 -->
+          <!-- Microservice declaration area (§9.2): PRD-level feature_repos declarations ∪ entry-level requirement_repos inference -->
           <div class="flex items-start gap-2 mt-3 flex-wrap">
             <span class="text-xs text-base-content/50 mt-1.5 shrink-0" title="本 PRD 涉及的微服务（repo）">微服务</span>
             <div class="flex flex-wrap gap-1.5 items-center">
@@ -86,7 +86,7 @@
             >启动 Workflow</button>
             <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? 'spec 未冻结' : undefined" @click="router.push('/pipelines/new?feature=' + fid)">下发执行</button>
             <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="prdDlg = true">上传 PRD</button>
-            <!-- 状态推进（两步式）：先在 select 中选中目标，按钮文案联动，点击后再经 danger 确认 -->
+            <!-- Status advancement (two-step): pick the target in the select first, button copy follows, then click and confirm via danger -->
             <select v-model="advanceTo" class="select select-bordered select-sm w-44">
               <option value="">手动推进状态…</option>
               <option v-for="s in nextStates" :key="s" :value="s">{{ featureStateName(s) }}</option>
@@ -106,7 +106,7 @@
             <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
               <h4 class="font-semibold flex items-center gap-2">
                 Workflow 运行
-                <!-- E4：当前 run 的 spec pin（全量 pin 在 run 菜单项 title） -->
+                <!-- E4: spec pin of the current run (the full pin sits in the run menu item's title) -->
                 <span v-if="activeSpecPin" class="badge badge-ghost badge-xs font-mono" :title="activePinsTitle">spec@v{{ activeSpecPin }}</span>
               </h4>
               <div class="flex items-center gap-2 ml-auto flex-wrap">
@@ -114,7 +114,7 @@
                   <span class="label-text text-xs">{{ autoRefresh ? '自动刷新' : '已暂停' }}</span>
                   <input v-model="autoRefresh" type="checkbox" class="toggle toggle-xs" />
                 </label>
-                <!-- D：暂停/恢复操作组（可逆操作不加确认） -->
+                <!-- D: pause/resume action group (reversible actions skip confirmation) -->
                 <button
                   v-if="activeRunRow && ['running', 'waiting_gate'].includes(activeRunRow.status)"
                   class="btn btn-warning btn-sm"
@@ -135,7 +135,7 @@
                 </button>
               </div>
             </div>
-            <!-- 轮询降级条：连续失败 ≥3 次出现，恢复成功即消失 -->
+            <!-- Polling degraded banner: appears after ≥3 consecutive failures, disappears on recovery -->
             <div v-if="degraded" class="alert alert-warning text-sm mb-2 transition-all duration-200 ease-out">
               实时刷新暂时不可用（网络异常），正在自动重试…
             </div>
@@ -150,7 +150,7 @@
                 </li>
               </ul>
               <div class="flex-1 max-h-[560px] overflow-y-auto pr-2">
-                <!-- D：paused 三重呈现之二——节点面板顶部警示条 -->
+                <!-- D: the second of three paused presentations — warning bar atop the node panel -->
                 <div v-if="activeRunRow?.status === 'paused'" role="status" class="alert alert-warning text-xs mb-2 py-2">
                   Run #{{ activeRunRow.id }} 已手动暂停：节点进度保留，恢复后从断点继续。暂停期间不进入任何人的待审批列表。
                 </div>
@@ -170,7 +170,7 @@
                           <option value="">重跑本节点</option>
                           <option v-for="t in nodesBefore(n)" :key="t.node_id" :value="t.node_id">驳回至 {{ t.node_id }}</option>
                         </select>
-                        <!-- §9.4 c：B4 驳回可指定分片重跑（reject_target 扩展编码 B4:SR{id}） -->
+                        <!-- §9.4 c: B4 rejection can target a shard rerun (reject_target extended encoding B4:SR{id}) -->
                         <select
                           v-if="rejectTargets[n.node_id] === 'B4' && sysreqs.length"
                           v-model.number="rejectSRs[n.node_id]"
@@ -196,7 +196,7 @@
           </div>
         </div>
 
-        <!-- 需求 + 产物 -->
+        <!-- Requirements + artifacts -->
         <div class="xl:col-span-2 space-y-4">
           <div class="card bg-base-100 shadow-sm">
             <div class="card-body p-5">
@@ -225,7 +225,7 @@
           <div class="card bg-base-100 shadow-sm">
             <div class="card-body p-5">
               <div class="flex items-center gap-2 mb-2 flex-wrap">
-                <!-- B1：tabs role=tablist + 方向键切换 -->
+                <!-- B1: tabs role=tablist + arrow-key switching -->
                 <div ref="tablistEl" role="tablist" class="tabs tabs-bordered" @keydown="onTablistKeydown">
                   <button
                     v-for="t in tabs"
@@ -239,7 +239,7 @@
                 </div>
                 <div class="ml-auto flex items-center gap-1 flex-wrap">
                   <template v-if="tab === 'spec'">
-                    <!-- §9.4/§9.8：后端 specs 平铺返回，前端按系统需求分片分组展示 -->
+                    <!-- §9.4/§9.8: the backend returns specs flat; the frontend groups them by system-requirement shard -->
                     <select
                       v-if="specGroups.length > 1"
                       v-model.number="specGroupSR"
@@ -253,7 +253,7 @@
                     <select v-if="groupVersions.length > 1" v-model.number="specViewVer" class="select select-bordered select-xs w-28" @change="viewSpecVersion">
                       <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
                     </select>
-                    <!-- A2：版本对比 toggle（组内 ≥2 版本才显示） -->
+                    <!-- A2: version-compare toggle (shown only with ≥2 versions in a group) -->
                     <button v-if="groupVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? '退出对比' : '对比' }}</button>
                     <span v-if="legacyReadonly" class="text-xs text-base-content/40" title="分片前 feature 级全量文档，只读保留（规格 §9.4 a）；分片 spec 请在对应系统需求分组编辑">legacy 只读</span>
                     <button v-if="!compareMode && !legacyReadonly" class="btn btn-xs" @click="editSpec">{{ editingSpec ? '取消' : '编辑' }}</button>
@@ -276,7 +276,7 @@
                     >新建系统需求</button>
                   </template>
                   <template v-if="tab === 'plan'">
-                    <!-- §9.4 g：plans 对称分片——保存新版本时选择写入的分片（0 = legacy 全量） -->
+                    <!-- §9.4 g: plans shard symmetrically — pick the shard to write when saving a new version (0 = legacy full) -->
                     <select
                       v-if="sysreqs.length"
                       v-model.number="planShardSR"
@@ -786,7 +786,7 @@ import {
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()
-// RBAC v2 DR6：PRD 链（条目/挂靠/spec/plan/分片）归 prd:write；双判覆盖状态推进类 feature:write 入口
+// RBAC v2 DR6: the PRD chain (entries/attach/spec/plan/shard) belongs to prd:write; the dual check covers status-advancement feature:write entries
 const canWrite = computed(() => auth.can('feature:write') && auth.can('prd:write'))
 const canConfirm = computed(() => auth.can('gate:confirm'))
 const canTestCase = computed(() => auth.can('testcase:write'))
@@ -807,7 +807,7 @@ const advanceTo = ref('')
 const advancing = ref(false)
 const activeRun = ref<number | null>(null)
 const rejectTargets = ref<Record<string, string>>({})
-// §9.4 c：B4 驳回分片（0 = 整节点，reject_target 组装为 B4:SR{id}）
+// §9.4 c: B4 rejection shard (0 = whole node; reject_target assembled as B4:SR{id})
 const rejectSRs = ref<Record<string, number>>({})
 const tab = ref('spec')
 const tabs = [
@@ -819,7 +819,7 @@ const tabs = [
 const allStates = ['draft', 'specified', 'planned', 'in_test', 'accepted', 'released', 'archived']
 const allRepos = ref<any[]>([])
 
-// 编辑状态
+// Edit state
 const editingSpec = ref(false)
 const editingPlan = ref(false)
 const specDraft = ref('')
@@ -828,18 +828,18 @@ const specVersions = ref<any[]>([])
 const specViewVer = ref<number | null>(null)
 const specView = ref('')
 
-// ---------- spec 分片分组（§9.4 b/§9.8：后端平铺返回，前端按系统需求分组展示） ----------
-// 当前分组：0 = legacy 全量组；>0 = 系统需求分片 id。version 分片内递增，
-// 版本定位一律在组内进行（跨组版本号可能重复）。
+// ---------- Spec shard grouping (§9.4 b/§9.8: backend returns flat, frontend groups by system requirement) ----------
+// Current group: 0 = legacy full group; >0 = system-requirement shard id. version increments within a shard;
+// version lookups always happen within the group (version numbers may repeat across groups).
 const specGroupSR = ref(0)
 const specGroups = computed<SpecGroup[]>(() => groupSpecVersions(specVersions.value))
 const specGroup = computed(() => specGroups.value.find((g) => g.srId === specGroupSR.value) || null)
 const groupVersions = computed(() => specGroup.value?.versions || [])
-// legacy 全量组只读（§9.4 a：存量 NULL 行只读保留）；纯 legacy feature（无任何
-// 分片）保留原编辑通道，避免回归。
+// The legacy full group is read-only (§9.4 a: existing NULL rows kept read-only); purely legacy features (no
+// shards) keep the original editing channel to avoid regression.
 const legacyReadonly = computed(() => specGroupSR.value === 0 && specGroups.value.some((g) => g.srId > 0))
 
-// 系统需求 → 该分片最新 spec 版本行（sysreq tab chip / 矩阵展示用）
+// System requirement → that shard's latest spec version row (for sysreq tab chips / matrix display)
 const shardSpecMap = computed(() => {
   const m = new Map<number, any>()
   for (const v of specVersions.value) {
@@ -851,7 +851,7 @@ const shardSpecMap = computed(() => {
   return m
 })
 
-// plan 分片：保存目标分片（0 = legacy 全量）+ B5 分片版本清单（只读呈现）
+// plan shard: target shard for saves (0 = legacy full) + the B5 shard version list (read-only display)
 const planShardSR = ref(0)
 const planShards = computed<any[]>(() => {
   for (const r of runs.value) {
@@ -860,7 +860,7 @@ const planShards = computed<any[]>(() => {
       try {
         const out = JSON.parse(n.output_json)
         if (Array.isArray(out.plans) && out.plans.length) return out.plans
-      } catch { /* 非法 JSON 静默忽略 */ }
+      } catch { /* silently ignore invalid JSON */ }
     }
   }
   return []
@@ -873,7 +873,7 @@ function planShardLabel(p: any): string {
   return `${name} plan v${p?.plan_version ?? '?'}`
 }
 
-// A2：spec 对比模式（base=次新、target=最新）
+// A2: spec compare mode (base=second-newest, target=newest)
 const compareMode = ref(false)
 const diffBase = ref<number | null>(null)
 const diffTarget = ref<number | null>(null)
@@ -894,20 +894,20 @@ const impacts = ref<any[]>([])
 const impactTitle = ref('')
 const archiving = ref<number | null>(null)
 
-// C2：用例弹窗
+// C2: test-case dialog
 const caseDlg = ref(false)
 const editingCaseId = ref<number | null>(null)
 
-// ---------- 关联链（§4.5/§9.2/§9.3） ----------
-// sprint 改挂下拉（PUT /features/:id 全量 body 更新 iteration_id）
+// ---------- Link chain (§4.5/§9.2/§9.3) ----------
+// Sprint re-attach dropdown (PUT /features/:id with the full body updates iteration_id)
 const sprints = ref<any[]>([])
 const sprintPick = ref(0)
-// PRD 级微服务声明（feature_repos）：GET/PUT /features/:id/repos
+// PRD-level microservice declarations (feature_repos): GET/PUT /features/:id/repos
 const featureRepoIds = ref<number[]>([])
 const declareDlg = ref(false)
 const declarePick = ref<number[]>([])
 const declaring = ref(false)
-// 系统需求实体（§9.3）
+// System-requirement entities (§9.3)
 const sysreqs = ref<any[]>([])
 const sysreqDlg = ref(false)
 const sysreqSaving = ref(false)
@@ -920,7 +920,7 @@ const { form: sysreqForm, errors: sysreqErrors, run: runSysreqForm, reset: reset
   { id: null as number | null, repo_id: 0, requirement_id: 0, title: '', description: '' },
 )
 
-// D：暂停/恢复防重入
+// D: pause/resume re-entrancy guard
 const acting = ref(false)
 const workflowCard = ref<HTMLElement>()
 const tablistEl = ref<HTMLElement>()
@@ -928,7 +928,7 @@ const tablistEl = ref<HTMLElement>()
 const stepClass = (n: any) => {
   if (n.status === 'done') return 'step-success'
   if (n.status === 'rejected' || n.status === 'failed') return 'step-error'
-  // D：paused 三重呈现之三——步骤条当前节点 step-warning
+  // D: the third of three paused presentations — step-warning on the stepper's current node
   if (n.status === 'waiting_gate' && activeRunRow.value?.status === 'paused') return 'step-warning'
   if (n.status === 'waiting_gate') return 'step-warning'
   return ''
@@ -939,15 +939,15 @@ const nextStates = computed(() => {
 })
 const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2) } catch { return s } }
 
-// ---------- 页面四态（P0-1） ----------
-// 主请求 + 从属请求（runs/requirements/artifacts/specs）Promise.all 语义不变：
-// 任一失败整页 ErrorState，一次重试全部重拉。路由参数变化自动回骨架态重载。
+// ---------- Page four states (P0-1) ----------
+// Main request + dependent requests (runs/requirements/artifacts/specs) keep Promise.all semantics:
+// any failure puts the whole page into ErrorState, and one retry refetches everything. Route param changes auto-reload via skeleton.
 const { data: pageData, loading, error, notFound, reload: load } = useAsyncPage(async () => {
   const id = route.params.id as string
-  // 关联链三件套一并拉取：feature_repos（声明）、系统需求、全量 repo（名称解析与声明下拉；
-  // _skipProject：不受全局项目切换器过滤，避免跨项目 PRD 看不到可声明微服务）。
-  // 两个新端点非致命（catch 归空）：feature 本体 404 仍走 NotFound 态，关联区降级为空态，
-  // 不因新端点异常放大为整页错误。
+  // The link-chain trio is fetched together: feature_repos (declarations), system requirements, and all repos (name resolution and the declaration dropdown;
+  // _skipProject: exempt from the global project switcher's filter, so cross-project PRDs can still see declarable microservices).
+  // The two new endpoints are non-fatal (catch resolves to empty): a 404 on the feature itself still goes to NotFound, the link area degrades to empty,
+  // never escalating new-endpoint errors into a whole-page failure.
   const [{ data: f }, { data: rs }, { data: reqs }, { data: art }, { data: sv }, fr, srs, { data: ars }] = await Promise.all([
     api.get(`/features/${id}`, { _silent: true }),
     api.get(`/features/${id}/runs`, { _silent: true }),
@@ -979,9 +979,9 @@ function applyPage(d: typeof pageData.value) {
   sysreqs.value = d.srs || []
   allRepos.value = d.ars || []
   sprintPick.value = d.f?.iteration_id || 0
-  ensureSprints() // 改挂下拉选项（静默、全量迭代）
-  // 分组有效性：当前组 → 首个分片组 → legacy 组（分片时代默认聚焦分片），
-  // 视图落该组最新版；version 分片内递增，定位一律在组内进行。
+  ensureSprints() // re-attach dropdown options (silent, all iterations)
+  // Group validity: current group → first shard group → legacy group (the shard era focuses shards by default),
+  // the view lands on that group's newest version; version increments within a shard, lookups always stay in-group.
   if (!specGroups.value.some((g) => g.srId === specGroupSR.value)) {
     specGroupSR.value = specGroups.value.find((g) => g.srId > 0)?.srId ?? specGroups.value[0]?.srId ?? 0
   }
@@ -989,11 +989,11 @@ function applyPage(d: typeof pageData.value) {
   if (!runs.value.some((r) => r.id === activeRun.value)) activeRun.value = runs.value[0]?.id ?? null
   resetBaselines()
   syncPolling()
-  consumePendingRun() // ?run= 直达（P1-7 / C3）
-  consumePendingSpec() // ?tab=spec&sr= 分组直达（§9.4）
+  consumePendingRun() // ?run= deep link (P1-7 / C3)
+  consumePendingSpec() // ?tab=spec&sr= group deep link (§9.4)
 }
 
-// ---------- B1：tabs 方向键切换 ----------
+// ---------- B1: tabs arrow-key switching ----------
 function onTablistKeydown(e: KeyboardEvent) {
   if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
   e.preventDefault()
@@ -1005,11 +1005,11 @@ function onTablistKeydown(e: KeyboardEvent) {
   btns[next]?.click()
 }
 
-// ---------- A2：spec 版本对比（组内口径） ----------
+// ---------- A2: spec version compare (in-group basis) ----------
 function specContentOf(v: number | null): string {
   return groupVersions.value.find((x) => x.version === v)?.content ?? ''
 }
-// 视图落当前组最新版并重置对比基准（切组 / 页面重载共用）
+// Land the view on the current group's newest version and reset the compare base (shared by group switch / page reload)
 function syncSpecView() {
   const vs = groupVersions.value
   specViewVer.value = vs[0]?.version ?? null
@@ -1017,11 +1017,11 @@ function syncSpecView() {
   resetDiffDefaults()
 }
 function onSpecGroupChange() {
-  editingSpec.value = false // 草稿属原分组，切组即取消编辑态
+  editingSpec.value = false // the draft belongs to the original group; switching groups cancels editing
   syncSpecView()
 }
 function resetDiffDefaults() {
-  // 默认 base=次新、target=最新（组内）
+  // defaults: base=second-newest, target=newest (in-group)
   diffTarget.value = groupVersions.value[0]?.version ?? null
   diffBase.value = groupVersions.value[1]?.version ?? diffTarget.value
 }
@@ -1046,23 +1046,23 @@ const diffCollapsedHint = computed(() => {
   return diffCollapsed(specContentOf(diffBase.value), specContentOf(diffTarget.value))
 })
 
-// ---------- C1/§9.4 f：B7 验收矩阵（前端计算，B7 引擎同口径） ----------
-// 有系统需求 → 聚合键改 bySysReq：一级行 = 系统需求（按 repo 分组，渲染走
-// sysreqGroups + shardRows），另附需求条目汇总与条目级存量用例区；无系统需求
-// 回退 byReq 兼容（matrix，行为不变）。
+// ---------- C1/§9.4 f: B7 acceptance matrix (computed frontend-side, same basis as the B7 engine) ----------
+// With system requirements → the aggregation key becomes bySysReq: top-level rows = system requirements (grouped by repo, rendered via
+// sysreqGroups + shardRows), plus a requirement-entry summary and the entry-level legacy test-case section; without system requirements
+// it falls back to byReq for compatibility (matrix, unchanged behavior).
 const allCases = computed<any[]>(() => artifacts.value.test_cases || [])
 const matrixSharded = computed(() => sysreqs.value.length > 0)
 function shardCases(srId: number): any[] {
   return allCases.value.filter((c: any) => Number(c.system_requirement_id) === srId)
 }
-// 某 repo 组内的系统需求行（系统需求 × 用例）
+// System-requirement rows within a repo group (system requirement × test case)
 function shardRows(g: { items: any[] }) {
   return g.items.map((sr: any) => {
     const cases = shardCases(sr.id)
     return { sr, cases, hasFail: cases.some((c: any) => c.result === 'fail') }
   })
 }
-// 需求条目汇总：条目 → 分片数 / 已覆盖分片数
+// Requirement-entry summary: entry → shard count / covered shard count
 const reqSummary = computed(() =>
   requirements.value.map((r) => {
     const srs = sysreqs.value.filter((sr: any) => sr.requirement_id === r.id)
@@ -1070,7 +1070,7 @@ const reqSummary = computed(() =>
     return { req: r, total: srs.length, covered }
   }),
 )
-// 条目级存量用例（未挂分片的迁移窗口残留），沿用需求条目 × 用例口径
+// Entry-level legacy test cases (migration-window leftovers not yet attached to shards), keeping the entry × test-case basis
 const legacyMatrix = computed(() =>
   requirements.value
     .map((r) => {
@@ -1079,7 +1079,7 @@ const legacyMatrix = computed(() =>
     })
     .filter((m) => m.cases.length),
 )
-// legacy 回退矩阵（feature 无系统需求时）
+// Legacy fallback matrix (when the feature has no system requirements)
 const matrix = computed(() =>
   requirements.value.map((r) => {
     const cases = allCases.value.filter((c: any) => c.requirement_id === r.id)
@@ -1102,7 +1102,7 @@ const resultCount = computed(() => {
     none: all.filter((c) => !c.result).length,
   }
 })
-// 存在 B7 节点 waiting_gate 的 run（通过/驳回按钮可用条件）
+// Runs with a B7 node in waiting_gate (the enable condition for approve/reject buttons)
 const b7GateRun = computed(() =>
   runs.value.find((r) => (nodes.value[r.id] || []).some((n: any) => n.node_id === 'B7' && n.status === 'waiting_gate')) || null,
 )
@@ -1111,7 +1111,7 @@ async function approveB7() {
   const run = b7GateRun.value
   if (!run || !canConfirm.value) return
   try {
-    // gate「通过」不加确认：按钮本身即显式审批动作（与 decide() 现有约定一致）
+    // Gate "approve" skips confirmation: the button itself is the explicit approval action (same as the existing decide() convention)
     await api.post(`/runs/${run.id}/nodes/B7/approve`, { comment: '确认' })
     toast('B7 验收已通过，进入 B8 发布文档', 'success')
     refreshAfterOp()
@@ -1129,7 +1129,7 @@ async function rejectB7() {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- C2：用例新建/编辑 ----------
+// ---------- C2: test-case create/edit ----------
 function openCaseCreate() {
   if (!canTestCase.value) return
   editingCaseId.value = null
@@ -1140,8 +1140,8 @@ function onCaseSaved() {
   load()
 }
 
-// ---------- Workflow 轮询（P0-2） ----------
-// diff 基准：nodePrevStatus 按 `${runId}:${node_id}` 记录（跨 run 的同名节点不串扰）
+// ---------- Workflow polling (P0-2) ----------
+// diff baseline: nodePrevStatus keyed by `${runId}:${node_id}` (same-named nodes across runs don't cross-talk)
 const nodePrevStatus = ref<Record<string, string>>({})
 const runPrevStatus = ref<Record<string, string>>({})
 const autoRefresh = ref(true)
@@ -1157,7 +1157,7 @@ function resetBaselines() {
   runPrevStatus.value = rb
 }
 
-// 轮询条件：存在活跃 run（running/waiting_gate）→ start，否则 stop
+// The polling function only does "fetch + diff"; all state-change → UI reactions converge into onNodeChanged /
 function syncPolling() {
   if (!autoRefresh.value) return
   const hasActive = runs.value.some((r) => ['running', 'waiting_gate'].includes(r.status))
@@ -1165,15 +1165,15 @@ function syncPolling() {
   else if (!hasActive && polling.active.value) polling.stop()
 }
 
-// 轮询函数只做「拉取 + diff」，所有状态变化 → UI 反应收敛到 onNodeChanged /
-// onRunChanged 回调（SSE 就绪后 subscribe 的 onEvent 直接分发到同一组回调）。
+// The polling function only does "fetch + diff"; all state-change → UI reactions converge into onNodeChanged /
+// onRunChanged callbacks (once SSE is ready, subscribe's onEvent dispatches to the same set).
 async function pollOnce() {
   const id = route.params.id as string
   const { data: rs } = await api.get(`/features/${id}/runs`, { _silent: true })
   const newRuns: any[] = rs || []
   for (const r of newRuns) {
     const prev = runPrevStatus.value[r.id]
-    if (prev === undefined) runPrevStatus.value[r.id] = r.status // 新 run（他人分叉/重跑）：记基准不播报
+    if (prev === undefined) runPrevStatus.value[r.id] = r.status // new run (someone else forked/reran): record baseline without announcing
     else if (prev !== r.status) onRunChanged(prev, r)
   }
   runs.value = newRuns
@@ -1192,7 +1192,7 @@ async function pollOnce() {
   syncPolling()
 }
 
-// run 级变化：终态 → 终态 toast + 停轮询 + 一次完整 reload（刷新 artifacts/releases）
+// Run-level changes: terminal state → terminal toast + stop polling + one full reload (refreshing artifacts/releases)
 function onRunChanged(prev: string, run: any) {
   runPrevStatus.value[run.id] = run.status
   if (['done', 'failed', 'rejected'].includes(run.status)) {
@@ -1202,7 +1202,7 @@ function onRunChanged(prev: string, run: any) {
   }
 }
 
-// 节点级变化：toast 播报 / waiting_gate 的 title 前缀 + 系统通知
+// Node-level changes: toast announcement / waiting_gate title prefix + system notification
 function onNodeChanged(prev: { node_id: string; status: string }, next: any) {
   const rid = activeRun.value
   if (rid != null) nodePrevStatus.value[`${rid}:${next.node_id}`] = next.status
@@ -1224,20 +1224,20 @@ const degraded = polling.degraded
 
 watch(autoRefresh, (v) => {
   if (v) syncPolling()
-  else polling.stop() // 用户显式关闭是控制感底线
+  else polling.stop() // explicit user opt-out is the bottom line for a sense of control
 })
 
-// 用户切到历史 run：轮询目标跟随，先静默拉一次该 run 节点并重置其基准，避免陈旧 diff 误报
+// User switches to a historical run: polling follows, first silently fetching that run's nodes and resetting its baseline to avoid stale false diffs
 watch(activeRun, async (rid) => {
   if (rid == null || !pageData.value) return
   try {
     const { data: ns } = await api.get(`/runs/${rid}/nodes`, { _silent: true })
     nodes.value[rid] = ns || []
     for (const n of ns || []) nodePrevStatus.value[`${rid}:${n.node_id}`] = n.status
-  } catch { /* 静默：下个轮询周期兜底 */ }
+  } catch { /* silent: the next polling cycle covers it */ }
 })
 
-// gate 就绪的跨页面可见性：document.title 前缀（最小方案）
+// Cross-page visibility of gate readiness: document.title prefix (minimal solution)
 const waitingGate = computed(() => runs.value.some((r) => r.status === 'waiting_gate'))
 const baseTitle = document.title
 watch(waitingGate, () => {
@@ -1247,8 +1247,8 @@ onUnmounted(() => {
   document.title = baseTitle
 })
 
-// 系统通知（原生 Notification）：仅 document.hidden 且已授权时发送；
-// 授权入口在第一次出现 waiting_gate 时一次性询问（拒绝不再问）
+// System notification (native Notification): sent only when document.hidden and permission granted;
+// the permission prompt is asked once at the first waiting_gate (denied means never asked again)
 let notifAsked = false
 function notifyGate(rid: number, node: any) {
   if (!('Notification' in window)) return
@@ -1267,7 +1267,7 @@ function notifyGate(rid: number, node: any) {
   }
 }
 
-// 操作后立即刷新：轮询激活时 tick 一次（不等下个周期），否则整页 reload
+// Refresh right after actions: one tick if polling is active (not waiting for the next cycle), otherwise a full page reload
 function refreshAfterOp() {
   if (polling.active.value) polling.tick()
   else load()
@@ -1275,7 +1275,7 @@ function refreshAfterOp() {
 
 const activeRunRow = computed(() => runs.value.find((r) => r.id === activeRun.value) || null)
 
-// ---------- D：暂停 / 恢复 ----------
+// ---------- D: pause / resume ----------
 async function pauseRun() {
   const run = activeRunRow.value
   if (!run || acting.value || !canWrite.value) return
@@ -1285,7 +1285,7 @@ async function pauseRun() {
     toast(`Run #${run.id} 已暂停，可随时恢复`, 'success')
     refreshAfterOp()
   } catch {
-    // 400（状态不符，如他端已暂停）→ 拦截器 toast errMsg，此处刷新纠正本地状态
+    // 400 (state mismatch, e.g. already paused elsewhere) → interceptor toasts errMsg; refresh here corrects local state
     refreshAfterOp()
   } finally {
     acting.value = false
@@ -1298,7 +1298,7 @@ async function resumeRun() {
   try {
     await api.post(`/runs/${run.id}/resume`)
     toast(`Run #${run.id} 已恢复，从断点继续`, 'success')
-    polling.start() // resume 后 run 回到活跃态：立即恢复轮询
+    polling.start() // after resume the run is active again: restore polling immediately
     refreshAfterOp()
   } catch {
     refreshAfterOp()
@@ -1307,13 +1307,13 @@ async function resumeRun() {
   }
 }
 
-// ---------- E4：run 模板 pin 展示 ----------
+// ---------- E4: run template pin display ----------
 function pinsOf(run: any): Record<string, { name: string; version: number }> {
   try {
     const v = JSON.parse(run?.template_versions || '{}')
     return v && typeof v === 'object' ? v : {}
   } catch {
-    return {} // 解析失败静默省略
+    return {} // parse failure, omit silently
   }
 }
 function tplPinsTitle(run: any): string {
@@ -1330,7 +1330,7 @@ async function startRun() {
   try {
     await api.post(`/features/${fid.value}/runs`, {})
     toast('workflow 已启动', 'success')
-    polling.start() // 启动后进入轮询，而非一次性裸 load
+    polling.start() // enter polling after launch, not a one-off bare load
     polling.tick()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -1340,12 +1340,12 @@ async function decide(runId: number, node: string, approve: boolean) {
   if (approve && !canConfirm.value) return
   try {
     if (approve) {
-      // gate「通过」不加确认：按钮本身即显式审批动作（规格 §5.2 明确决定）
+      // Gate "approve" skips confirmation: the button itself is the explicit approval action (explicitly decided in spec §5.2)
       await api.post(`/runs/${runId}/nodes/${node}/approve`, { comment: '确认' })
     } else {
       const value = await promptDialog('驳回意见（必填）', `驳回 ${node}`, '', true)
       if (value === null) return
-      // §9.4 c：B4 驳回可指定分片（B4:SR{id} 扩展编码）；其余目标维持纯节点编码
+      // §9.4 c: B4 rejection can target a shard (B4:SR{id} extended encoding); other targets keep plain node encoding
       const target = rejectTargets.value[node] || ''
       const srPick = rejectSRs.value[node] || 0
       const reject_target = target === 'B4' && srPick > 0 ? `B4:SR${srPick}` : target
@@ -1355,7 +1355,7 @@ async function decide(runId: number, node: string, approve: boolean) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// 可驳回的目标步：步序早于当前节点的节点。
+// Rejectable target steps: nodes whose step order precedes the current node.
 function nodesBefore(node: any) {
   return (nodes.value[activeRun.value!] || []).filter((x: any) => x.step < node.step && x.node_id !== node.node_id)
 }
@@ -1375,7 +1375,7 @@ async function branch(runId: number, node: string) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// 状态推进（两步式）：select 选中目标 → 按钮文案联动 → danger 二次确认（说明不可回退后果）
+// Status advancement (two-step): select the target → button copy follows → danger confirmation (spelling out the irreversible consequences)
 async function advance() {
   if (!canWrite.value) return
   const to = advanceTo.value
@@ -1405,7 +1405,7 @@ async function saveCaseResult(row: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// 归档发布单（danger 确认：锁定只读、不可撤销）
+// Archive the release (danger confirm: locked read-only, irreversible)
 async function archiveRelease(rel: any) {
   const ok = await confirmDialog(
     '归档后发布单将锁定为只读，不能再编辑或重发 Webhook。此操作不可撤销。',
@@ -1422,7 +1422,7 @@ async function archiveRelease(rel: any) {
   finally { archiving.value = null }
 }
 
-// ---------- PRD 上传（A5：useLongTask 补耗时计数） ----------
+// ---------- PRD upload (A5: useLongTask adds the elapsed counter) ----------
 const prdTask = useLongTask(async () => {
   const form = new FormData()
   const file = prdFile.value?.files?.[0]
@@ -1436,7 +1436,7 @@ const prdTask = useLongTask(async () => {
   load()
 }, { label: '解析 PRD' })
 
-// ---------- 需求条目 ----------
+// ---------- Requirement entries ----------
 function editReq(r: any) {
   if (!canWrite.value) return
   reqForm.value = { id: r.id, title: r.title, description: r.description, ambiguity: r.ambiguity }
@@ -1483,18 +1483,18 @@ async function saveRepos() {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- 关联链：project/sprint chip + 迭代改挂（§4.5） ----------
-// 改挂下拉选项：全量迭代（_skipProject，不受全局切换器过滤；feature 可能不在当前选中项目）
+// ---------- Link chain: project/sprint chips + iteration re-attach (§4.5) ----------
+// Re-attach dropdown options: all iterations (_skipProject, exempt from the global switcher's filter; the feature may not be in the currently selected project)
 async function ensureSprints() {
   if (sprints.value.length) return
   try {
     const { data } = await api.get('/sprints', { _skipProject: true, _silent: true })
     sprints.value = data || []
-  } catch { /* 静默：下拉选项下次加载再取，不打断详情页 */ }
+  } catch { /* silent: dropdown options retry on next load, don't break the detail page */ }
 }
 
-// 迭代改挂：PUT /features/:id 是全量更新（project_id/title/description/iteration_id），
-// 必须带完整 feature body 防止其余字段被零值覆盖。复用确认模式（可逆操作 + 后果说明）。
+// Iteration re-attach: PUT /features/:id is a full update (project_id/title/description/iteration_id),
+// so the complete feature body must be sent to keep other fields from being zeroed. Reuses the confirm pattern (reversible action + consequence note).
 async function changeSprint() {
   if (!canWrite.value) return
   const to = sprintPick.value
@@ -1514,8 +1514,8 @@ async function changeSprint() {
   }
 }
 
-// ---------- 微服务声明区（§9.2）：声明 ∪ 推导并集展示 ----------
-// 条目级推导来源：requirements[].repos（B2 requirement_repos）
+// ---------- Microservice declaration area (§9.2): declarations ∪ inference union display ----------
+// Entry-level inference source: requirements[].repos (B2 requirement_repos)
 const derivedRepos = computed(() => {
   const m = new Map<number, string>()
   for (const r of requirements.value) {
@@ -1526,11 +1526,11 @@ const derivedRepos = computed(() => {
 const derivedRepoIds = computed(() => new Set(derivedRepos.value.keys()))
 
 function repoNameOf(id: number): string {
-  // 优先当前 repo.name（rename 即时生效）；B2 快照名只作 repo 已删除时的兜底
+  // Prefer the current repo.name (renames take effect immediately); the B2 snapshot name is only a fallback for deleted repos
   return allRepos.value.find((r) => r.id === id)?.name || derivedRepos.value.get(id) || `#${id}`
 }
 
-// 并集：PRD 级声明（feature_repos）在前，条目推导仅剩的补后；按名称排序稳定展示
+// Union: PRD-level declarations (feature_repos) first, then the remainder from entry inference; sorted by name for stable display
 const microRepos = computed(() => {
   const declared = new Set(featureRepoIds.value)
   const out: { repo_id: number; repo_name: string; declared: boolean; derived: boolean }[] = []
@@ -1563,11 +1563,11 @@ async function saveDeclare() {
   }
 }
 
-// ---------- 系统需求 tab（§9.3） ----------
-// 按需求条目（B2 requirement_repos）是否已有挂靠判断默认拆分可用性
+// ---------- System requirements tab (§9.3) ----------
+// Default-split availability judged by whether the requirement entry (B2 requirement_repos) already has attachments
 const hasRequirementRepos = computed(() => requirements.value.some((r) => (r.repos || []).length))
 
-// 按 repo 分组（保持后端返回顺序，组内不再排序）
+// Grouped by repo (backend return order preserved; no in-group sorting)
 const sysreqGroups = computed(() => {
   const groups: { repoId: number; repoName: string; items: any[] }[] = []
   const idx = new Map<number, number>()
@@ -1610,7 +1610,7 @@ async function saveSysreq() {
         title: sysreqForm.title,
         description: sysreqForm.description,
         repo_id: sysreqForm.repo_id,
-        requirement_id: sysreqForm.requirement_id || 0, // 0 = 无条目对应的技术性需求
+        requirement_id: sysreqForm.requirement_id || 0, // 0 = technical requirement with no matching entry
       }
       if (sysreqForm.id) await api.put(`/system-requirements/${sysreqForm.id}`, body)
       else await api.post(`/features/${fid.value}/system-requirements`, body)
@@ -1632,7 +1632,7 @@ async function delSysreq(sr: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// 一键默认拆分（§9.3）：requirement × repo 1:1 展开补缺，幂等；有确认（生成实体属写操作）
+// One-click default split (§9.3): requirement × repo expanded 1:1 to fill gaps, idempotent; has confirmation (generating entities is a write)
 async function generateDefaults() {
   if (!canWrite.value || generating.value) return
   const ok = await confirmDialog(
@@ -1642,7 +1642,7 @@ async function generateDefaults() {
   if (!ok) return
   generating.value = true
   try {
-    // 端点拼写以后端实际路由为准（/generate-defaults 子路径，非规格原文的冒号形式）
+    // Endpoint spelling follows the backend's actual route (the /generate-defaults subpath, not the spec's colon form)
     const { data } = await api.post(`/features/${fid.value}/system-requirements/generate-defaults`)
     toast(data?.created != null ? `已补齐 ${data.created} 条系统需求` : '已按默认规则拆分', 'success')
     load()
@@ -1650,17 +1650,17 @@ async function generateDefaults() {
   finally { generating.value = false }
 }
 
-// ---------- spec / plan 编辑（§9.4：分片时代保存带 system_requirement_id） ----------
+// ---------- spec / plan editing (§9.4: shard-era saves carry system_requirement_id) ----------
 function editSpec() {
   if (!canWrite.value) return
-  // 草稿以当前查看版本（组内最新/所选版本）为底
+  // The draft starts from the currently viewed version (group's newest / selected version)
   if (!editingSpec.value) specDraft.value = specView.value || artifacts.value.spec || ''
   editingSpec.value = !editingSpec.value
 }
 async function saveSpec() {
   try {
     const body: { content: string; system_requirement_id?: number } = { content: specDraft.value }
-    if (specGroupSR.value > 0) body.system_requirement_id = specGroupSR.value // 0/缺省 = legacy 全量组
+    if (specGroupSR.value > 0) body.system_requirement_id = specGroupSR.value // 0/omitted = legacy full group
     const { data } = await api.put(`/features/${fid.value}/spec`, body)
     toast(`Spec v${data.version} 已保存`, 'success')
     editingSpec.value = false
@@ -1679,7 +1679,7 @@ function editPlan() {
 async function savePlan() {
   try {
     const body: { content: string; system_requirement_id?: number } = { content: planDraft.value }
-    if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // 对称 B5 分片（§9.4 g）
+    if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // symmetric B5 shard (§9.4 g)
     const { data } = await api.put(`/features/${fid.value}/plan`, body)
     toast(`Plan v${data.version} 已保存`, 'success')
     editingPlan.value = false
@@ -1687,7 +1687,7 @@ async function savePlan() {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- 发布单 ----------
+// ---------- Releases ----------
 function editRelease(rel: any) {
   if (!canWrite.value) return
   relForm.value = { ...rel }
@@ -1702,7 +1702,7 @@ async function saveRelease() {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- 影响面 ----------
+// ---------- Impact surface ----------
 async function showImpact(type: string, id: number) {
   try {
     const { data } = await api.get('/graph/impact', { params: { entity_type: type, entity_id: id, depth: 2 } })
@@ -1712,8 +1712,8 @@ async function showImpact(type: string, id: number) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- P1-7 / C3：?run= 直达 activeRun 并滚动到 Workflow 卡 ----------
-// 页面加载完成前记录 pending；applyPage 数据就绪后消费（query 可能早于数据到达）
+// ---------- P1-7 / C3: ?run= deep-links to activeRun and scrolls to the Workflow card ----------
+// Record pending before the page finishes loading; consume it once applyPage has data (the query may arrive before the data)
 let pendingRunQuery = 0
 watch(
   () => route.query.run,
@@ -1727,16 +1727,16 @@ watch(
 
 function consumePendingRun() {
   if (!pendingRunQuery) return
-  if (!runs.value.some((r) => r.id === pendingRunQuery)) return // 数据未就绪，applyPage 后再试
+  if (!runs.value.some((r) => r.id === pendingRunQuery)) return // data not ready; retry after applyPage
   activeRun.value = pendingRunQuery
   pendingRunQuery = 0
   workflowCard.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   router.replace({ query: {} })
 }
 
-// ---------- 系统需求 → Spec 分组直达（§9.4：?tab=spec&sr=<系统需求id>） ----------
-// jumpEntity(router, 'spec', featureId, title, { sr }) 入口；与 ?run= 同模式：
-// query 可能早于数据到达，先记 pending，applyPage 后消费（保留 query 其余键）。
+// ---------- System requirement → spec group deep link (§9.4: ?tab=spec&sr=<system-requirement id>) ----------
+// Entry via jumpEntity(router, 'spec', featureId, title, { sr }); same pattern as ?run=:
+// the query may arrive before the data; record pending first, consume after applyPage (other query keys preserved).
 let pendingSpecSR = 0
 let pendingTab = ''
 watch(
@@ -1754,7 +1754,7 @@ function consumePendingSpec() {
   if (!pageData.value) return
   if (pendingTab && tabs.some((x) => x.key === pendingTab)) tab.value = pendingTab
   if (pendingSpecSR > 0) {
-    // 分组存在才切（spec 尚未生成分片时落默认组，不卡死导航）
+    // Switch only if the group exists (when spec hasn't generated shards yet, land on the default group instead of stalling navigation)
     if (specGroups.value.some((g) => g.srId === pendingSpecSR)) specGroupSR.value = pendingSpecSR
     syncSpecView()
   }

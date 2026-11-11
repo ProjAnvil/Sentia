@@ -1,12 +1,12 @@
 <template>
   <div class="grid grid-cols-12 gap-4 h-[calc(100vh-120px)]">
-    <!-- 会话列表 -->
+    <!-- Session list -->
     <div class="col-span-3 card bg-base-100 shadow-sm flex flex-col min-h-0">
       <div class="p-3 border-b border-base-300">
         <button class="btn btn-primary btn-sm w-full" @click="newSession">新会话</button>
       </div>
       <div class="flex-1 overflow-y-auto p-2 space-y-1">
-        <!-- B7：本地乐观占位（未发送不入库，刷新即弃） -->
+        <!-- B7: local optimistic placeholder (not sent means not stored; discarded on refresh) -->
         <div
           v-if="placeholderActive"
           class="px-3 py-2 rounded-lg text-sm italic text-base-content/50 bg-primary/10 font-medium cursor-default"
@@ -26,9 +26,9 @@
       </div>
     </div>
 
-    <!-- 聊天主区 -->
+    <!-- Chat main area -->
     <div class="col-span-9 card bg-base-100 shadow-sm flex flex-col min-h-0">
-      <!-- B7：打开会话 loading 骨架（3 条气泡形灰块）/ 失败 ErrorState（compact） -->
+      <!-- B7: opening-session loading skeleton (3 bubble-shaped gray blocks) / failure ErrorState (compact) -->
       <div v-if="opening" class="flex-1 overflow-y-auto p-4 space-y-4" role="status" aria-label="加载会话消息中">
         <div class="chat chat-start"><div class="chat-bubble bg-base-200 skeleton h-10 w-3/5"></div></div>
         <div class="chat chat-end"><div class="chat-bubble bg-base-200 skeleton h-8 w-2/5"></div></div>
@@ -69,7 +69,7 @@
               <span v-if="m.impacts.length > 12" class="badge badge-xs">+{{ m.impacts.length - 12 }}</span>
             </div>
           </div>
-          <!-- B7：发送失败/流中断 → 助手气泡位置行内恢复提示 -->
+          <!-- B7: send failure / stream interruption → inline recovery notice at the assistant bubble position -->
           <div v-if="m.failed" class="mt-1 flex items-center gap-2">
             <span class="text-xs text-error">回答中断</span>
             <button class="btn btn-xs" @click="resend(m.content || lastUserQuestion)">重发</button>
@@ -123,12 +123,12 @@ const streaming = ref(false)
 const msgBox = ref<HTMLElement>()
 const router = useRouter()
 
-// B7：openSession 加载/错误态 + 占位会话
+// B7: openSession loading/error states + placeholder session
 const opening = ref(false)
 const openError = ref('')
-// 占位会话生效期（currentSession=0 且尚未有消息落库）
+// Placeholder session validity period (currentSession=0 and no message stored yet)
 const placeholderActive = computed(() => currentSession.value === 0)
-// 重发用：最近一条用户消息
+// For resending: the latest user message
 const lastUserQuestion = ref('')
 
 async function loadSessions() {
@@ -147,7 +147,7 @@ async function openSession(id: number) {
   openError.value = ''
   try {
     const { data } = await api.get(`/chat/sessions/${id}/messages`, { _silent: true })
-    // citations 透传：后端历史若带引用则同样展示 chips
+    // citations passthrough: if backend history carries citations, chips are shown the same way
     messages.value = data.map((m: any) => ({ role: m.role, content: m.content, citations: m.citations }))
   } catch (e) {
     openError.value = errMsg(e)
@@ -215,7 +215,7 @@ async function send(q0?: string) {
     }
     loadSessions()
   } catch (e: any) {
-    // B7：助手气泡位置渲染行内「回答中断 [重发]」，不再只弹 toast
+    // B7: render an inline "answer interrupted [resend]" at the assistant bubble position, not just a toast
     messages.value.push({ role: 'assistant', content: '', failed: true })
     toast(e.message || '请求失败', 'error')
   } finally {
@@ -224,7 +224,7 @@ async function send(q0?: string) {
   }
 }
 
-// 重发：以原问题再调 send（消息区追加新一轮 user+assistant）
+// Resend: call send again with the original question (a new user+assistant round appends to the message area)
 function resend(q: string) {
   if (!q) return
   messages.value = messages.value.filter((m) => !m.failed)

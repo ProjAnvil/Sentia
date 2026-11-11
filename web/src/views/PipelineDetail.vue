@@ -1,6 +1,6 @@
 <template>
   <div>
-    <!-- E2：首载接四态基座（detail 骨架 / ErrorState / 404 NotFoundState） -->
+    <!-- E2: first load on the four-state base (detail skeleton / ErrorState / 404 NotFoundState) -->
     <PageSkeleton v-if="loading" variant="detail" />
     <ErrorState v-else-if="error" :error="error" title="流水线加载失败" @retry="reload" />
     <NotFoundState
@@ -17,7 +17,7 @@
           <li class="opacity-60" aria-current="page">#{{ pipeline.id }}</li>
         </ul>
       </div>
-      <!-- 头部卡：#id + Feature 链接 + spec 版本 + 执行器 + 状态 + 操作 -->
+      <!-- Header card: #id + feature link + spec version + executor + status + actions -->
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-5">
           <div class="flex items-center gap-3 flex-wrap">
@@ -32,7 +32,7 @@
             <span class="badge badge-outline badge-sm">{{ pipeline.executor }}</span>
             <span class="text-xs text-base-content/50 font-mono truncate max-w-56" :title="pipeline.branch_name">{{ pipeline.branch_name }}</span>
             <div class="ml-auto flex items-center gap-2">
-              <!-- E2：「实时」指示 = polling.active -->
+              <!-- E2: the "live" indicator = polling.active -->
               <span
                 v-if="polling.active.value"
                 class="text-xs text-base-content/40 flex items-center gap-1"
@@ -55,7 +55,7 @@
       </div>
 
       <div class="grid xl:grid-cols-4 gap-4 mt-4">
-        <!-- 左栏：四阶段进度条 -->
+        <!-- Left column: four-stage progress bar -->
         <div class="xl:col-span-1 card bg-base-100 shadow-sm self-start">
           <div class="card-body p-5">
             <h4 class="font-semibold mb-2">执行阶段</h4>
@@ -82,10 +82,10 @@
           </div>
         </div>
 
-        <!-- 右栏：页签（日志 / 测试结果 / 变更与回传） -->
+        <!-- Right column: tabs (logs / test results / changes & write-back) -->
         <div class="xl:col-span-3 card bg-base-100 shadow-sm">
           <div class="card-body p-5">
-            <!-- B1：tabs 方向键切换（role=tablist/tab + ArrowLeft/Right） -->
+            <!-- B1: tabs arrow-key switching (role=tablist/tab + ArrowLeft/Right) -->
             <div
               ref="tablistEl"
               role="tablist"
@@ -113,12 +113,12 @@
               >变更与回传</button>
             </div>
 
-            <!-- ① 日志流 -->
+            <!-- (1) Log stream -->
             <div v-if="tab === 'logs'">
               <div v-if="pipeline.stale_heartbeat" role="alert" class="alert alert-warning py-2 text-sm mb-2">
                 <span>与 agent 失去连接，正在重试…</span>
               </div>
-              <!-- E2：连接中断细条 = 基座 polling.degraded（连续失败降级语义） -->
+              <!-- E2: connection-lost strip = base polling.degraded (consecutive-failure degraded semantics) -->
               <div
                 v-if="polling.degraded.value"
                 role="status"
@@ -145,7 +145,7 @@
                   </div>
                   <div v-if="!logs.length" class="text-neutral-content/40 text-center py-8">暂无日志，等待 agent 输出…</div>
                 </div>
-                <!-- 底部吸附条：距底 ≥40px 暂停跟随 -->
+                <!-- Bottom sticky bar: pause following when ≥40px from the bottom -->
                 <div
                   v-if="logs.length && !following"
                   class="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-base-300/95 rounded-full px-3 py-1 text-xs shadow"
@@ -156,7 +156,7 @@
               </div>
             </div>
 
-            <!-- ② 测试结果 -->
+            <!-- (2) Test results -->
             <div v-else-if="tab === 'tests'">
               <template v-if="testReport">
                 <div class="flex items-center gap-2 flex-wrap text-sm mb-3">
@@ -259,9 +259,9 @@ import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import { pipelineStatusName, pipelineStatusBadgeClass } from '../ui/labels'
 
-// ---------- 类型（后端 snake_case 直传，不做映射） ----------
+// ---------- Types (backend snake_case passthrough, no mapping) ----------
 
-// GET /pipelines/:id = Pipeline 实体 + 顶层派生字段 stale_heartbeat
+// GET /pipelines/:id = the Pipeline entity + top-level derived field stale_heartbeat
 interface PipelineDetail extends Pipeline {
   stale_heartbeat: boolean
   base_branch?: string
@@ -282,20 +282,20 @@ interface TestReport {
   duration: string; cases: TestCaseRow[] | null; raw_tail: string
 }
 
-// ---------- 常量与映射 ----------
+// ---------- Constants and mappings ----------
 
 const STAGES = ['dispatching', 'coding', 'testing', 'reporting'] as const
 const STAGE_NAMES: Record<string, string> = { dispatching: '下发', coding: '编码', testing: '测试', reporting: '回传' }
 
-// 状态徽标统一走 labels.ts（P1-5：删除本文件与 Pipelines.vue 各自的 STATUS 常量）
-// pipelineStatusName / pipelineStatusBadgeClass 见 imports。
+// Status badges uniformly via labels.ts (P1-5: removed this file's and Pipelines.vue's own STATUS constants)
+// See imports for pipelineStatusName / pipelineStatusBadgeClass.
 
-// 轮询停止的终态集合（waiting_review 停轮询，审核/回填动作后手动重启）
+// Terminal states that stop polling (waiting_review stops polling; review/write-back actions restart it manually)
 const TERMINAL = ['success', 'failed', 'cancelled', 'rejected', 'waiting_review']
 const isTerminal = (s?: string) => !!s && TERMINAL.includes(s)
 const RUNNING = ['dispatching', 'coding', 'testing', 'reporting']
 
-// channel → 徽标五色
+// channel → five badge colors
 const CHANNEL_BADGE: Record<string, string> = {
   dispatch: 'badge-info',
   agent: 'badge-primary',
@@ -307,7 +307,7 @@ const channelBadge = (c: string) => CHANNEL_BADGE[c] || 'badge-ghost'
 const caseBadge = (r: string) => ({ pass: 'badge-success', fail: 'badge-error', skip: 'badge-ghost' } as Record<string, string>)[r] || 'badge-ghost'
 const caseName = (r: string) => ({ pass: '通过', fail: '失败', skip: '跳过' } as Record<string, string>)[r] || r
 
-// ---------- 路由与基础状态 ----------
+// ---------- Route and base state ----------
 
 const route = useRoute()
 const router = useRouter()
@@ -318,18 +318,18 @@ const pipeline = ref<PipelineDetail | null>(null)
 
 const tab = ref<'logs' | 'tests' | 'diff'>('logs')
 const logs = ref<LogRow[]>([])
-const cursor = ref(0) // 已拉取到的最后一条 seq（增量游标）
-const following = ref(true) // 日志自动跟随（距底 <40px）
+const cursor = ref(0) // the last fetched seq (incremental cursor)
+const following = ref(true) // auto-follow logs (within <40px of the bottom)
 const logBox = ref<HTMLDivElement>()
 const tablistEl = ref<HTMLDivElement>()
 
 const diff = ref<DiffInfo | null>(null)
 
-const acting = ref(false) // pause/resume/cancel/retry 提交中
+const acting = ref(false) // pause/resume/cancel/retry submitting
 const reviewing = ref(false)
 const backfilling = ref(false)
 
-// ---------- B1：页签方向键切换 ----------
+// ---------- B1: tab arrow-key switching ----------
 function onTablistKeydown(e: KeyboardEvent) {
   if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
   e.preventDefault()
@@ -341,17 +341,17 @@ function onTablistKeydown(e: KeyboardEvent) {
   btns[next]?.click()
 }
 
-// ---------- 派生 ----------
+// ---------- Derived ----------
 
 const isTerminalStatus = computed(() => isTerminal(pipeline.value?.status))
 const isRunning = computed(() => !!pipeline.value && RUNNING.includes(pipeline.value.status))
 
-// 单次渲染上限：>200 行只渲染尾部 200 行 + 顶部折叠提示
+// Per-render cap: >200 rows renders only the last 200 + a collapse notice on top
 const RENDER_CAP = 200
 const visibleLogs = computed(() => (logs.value.length > RENDER_CAP ? logs.value.slice(-RENDER_CAP) : logs.value))
 const collapsedCount = computed(() => Math.max(0, logs.value.length - RENDER_CAP))
 
-// test_report 为 JSON 字符串（T8 TestReport），解析失败/为空 → null（页签随之禁用）
+// test_report is a JSON string (T8 TestReport); parse failure/empty → null (the tab disables accordingly)
 const testReport = computed<TestReport | null>(() => {
   const raw = pipeline.value?.test_report
   if (!raw) return null
@@ -363,7 +363,7 @@ const testReport = computed<TestReport | null>(() => {
   }
 })
 
-// 变更页签可用：进入回传（reporting）或更晚的状态；failed 仅 reporting 阶段失败才可能有 diff
+// Changes tab availability: entering write-back (reporting) or later; failed can only have a diff when the reporting stage failed
 const diffReady = computed(() => {
   const s = pipeline.value?.status
   if (!s) return false
@@ -371,9 +371,9 @@ const diffReady = computed(() => {
   return s === 'failed' && pipeline.value?.stage === 'reporting'
 })
 
-// 阶段条着色（FeatureDetail stepClass 模式）：
-// 当前=step-primary（paused=step-warning），完成=step-success，失败阶段=step-error。
-// failed/rejected 保留失败时 stage → 该阶段 error；success 全绿；cancelled 停在原地不点亮。
+// Stage bar coloring (the FeatureDetail stepClass pattern):
+// current=step-primary (paused=step-warning), completed=step-success, failed stage=step-error.
+// failed/rejected keeps the stage at failure → that stage gets error; success all green; cancelled stays put, unlit.
 function stageClass(i: number): string {
   const p = pipeline.value
   if (!p) return ''
@@ -391,7 +391,7 @@ function stageClass(i: number): string {
   return ''
 }
 
-// ---------- 日志流 ----------
+// ---------- Log stream ----------
 
 function fmtTime(iso: string): string {
   const d = new Date(iso)
@@ -400,7 +400,7 @@ function fmtTime(iso: string): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-// payload 是 JSON 字符串，内形 {"text": "...", ...data}（T7 emit）；异常时回退原文
+// payload is a JSON string shaped {"text": "...", ...data} (T7 emit); falls back to the raw text on error
 function parseText(payload: string): string {
   try {
     const v = JSON.parse(payload)
@@ -411,7 +411,7 @@ function parseText(payload: string): string {
   }
 }
 
-// 事件数组上限截断，防长流水线内存膨胀
+// Cap the event array to prevent memory bloat on long pipelines
 const MAX_EVENTS = 2000
 function appendEvents(raw: RawEvent[]) {
   const rows = raw
@@ -438,21 +438,21 @@ function jumpToBottom() {
   nextTick(scrollToBottom)
 }
 
-// 切回日志页签时若仍处于跟随态，滚到底部（v-if 卸载后 scrollTop 会重置）
+// When switching back to the logs tab while still following, scroll to the bottom (v-if unmount resets scrollTop)
 watch(tab, (t) => {
   if (t === 'logs' && following.value) nextTick(scrollToBottom)
 })
 
-// ---------- E2：首载四态（useAsyncPage）+ 轮询（usePolling 替换自写实现） ----------
-// 轮询 fn 保留 fetchPipe + fetchLogs 双任务与 seq 游标；任一失败 → throw，
-// 由基座退避/降级（interrupted 细条 = polling.degraded，语义复用）。
-// 与旧实现的差异：hidden 由「降 30s」改为基座的「暂停 + 回前台补拉一次」。
+// ---------- E2: first-load four states (useAsyncPage) + polling (usePolling replacing the hand-rolled implementation) ----------
+// The polling fn keeps the fetchPipe + fetchLogs dual task and the seq cursor; any failure → throw,
+// with backoff/degradation by the base (the interrupted strip = polling.degraded, semantics reused).
+// Difference from the old implementation: hidden goes from "drop to 30s" to the base's "pause + catch up once on return".
 
-const LOG_BATCH = 500 // 后端 ListEventsAfter 单次上限；整批拉满 → 继续追拉
+const LOG_BATCH = 500 // backend ListEventsAfter per-call cap; a full batch → keep catching up
 
 const { data, loading, error, notFound, reload } = useAsyncPage(async () => {
   if (!Number.isInteger(pid) || pid <= 0) {
-    // 无效 id → 404 语义（NotFoundState）
+    // Invalid id → 404 semantics (NotFoundState)
     throw Object.assign(new Error('无效的流水线 id'), { response: { status: 404 } })
   }
   const { data } = await getPipeline(pid, true)
@@ -462,7 +462,7 @@ const { data, loading, error, notFound, reload } = useAsyncPage(async () => {
 watch(data, (p) => {
   if (!p) return
   applyPipeline(p as PipelineDetail, true)
-  void fetchLogs() // 首拉全量日志（after=0）
+  void fetchLogs() // initial full log fetch (after=0)
   syncPolling()
 })
 
@@ -478,7 +478,7 @@ async function fetchPipe(): Promise<boolean> {
 
 async function fetchLogs(): Promise<boolean> {
   try {
-    // 追拉循环：补齐暂停/断线期间积压（单轮上限 20×500 条防死循环）
+    // Catch-up loop: drain the backlog accrued while paused/disconnected (capped at 20×500 rows per round against infinite loops)
     for (let i = 0; i < 20; i++) {
       const { data } = await pipelineLogs(pid, cursor.value, true)
       const evs: RawEvent[] = data?.events || []
@@ -498,7 +498,7 @@ const polling = usePolling(async () => {
   if (isTerminal(pipeline.value?.status)) polling.stop()
 }, { interval: 5000 })
 
-// 终态停轮询；非终态且未在轮询 → start（retry/resume 后由 applyPipeline 触发）
+// Terminal states stop polling; non-terminal and not polling → start (triggered by applyPipeline after retry/resume)
 function syncPolling() {
   if (!pipeline.value) return
   if (!isTerminal(pipeline.value.status) && !polling.active.value) polling.start()
@@ -507,7 +507,7 @@ function syncPolling() {
 function applyPipeline(p: PipelineDetail, initial = false) {
   const prev = pipeline.value?.status
   pipeline.value = p
-  // 进入审核/终态：预热 diff（变更页签即开即用）；轮询中发现进入审核态 → 跳审核页签
+  // Entering review/terminal: warm the diff (the changes tab is instantly usable); polling that detects review state → jump to the review tab
   if (isTerminal(p.status) && prev !== p.status) {
     if (p.status !== 'cancelled') void loadDiff()
     if (p.status === 'waiting_review' && !initial) tab.value = 'diff'
@@ -515,27 +515,27 @@ function applyPipeline(p: PipelineDetail, initial = false) {
   syncPolling()
 }
 
-// 动作（retry/resume 后 status 应回 queued）或审核后手动立即拉一次：
-// 先按最新状态校正轮询开关，再 tick（不并发堆叠由基座防重入承担）。
+// After actions (status should be back to queued after retry/resume) or after review, one manual immediate fetch:
+// first correct the polling switch per the newest status, then tick (non-concurrent stacking is the base's re-entrancy guard).
 async function refreshNow() {
   syncPolling()
   await polling.tick()
 }
 
-// ---------- diff / 审核与回填 ----------
+// ---------- diff / review and write-back ----------
 
 async function loadDiff() {
   try {
     const { data } = await pipelineDiff(pid)
     diff.value = { files: data?.files || [], branch: data?.branch || '', pushed: !!data?.pushed }
   } catch {
-    // 拦截器已 toast
+    // the interceptor already toasted
   }
 }
 
 function openDiff() {
   tab.value = 'diff'
-  void loadDiff() // 每次打开页签刷新一次（diff 在 reporting 末尾才写入）
+  void loadDiff() // refresh each time the tab opens (diff is only written at the end of reporting)
 }
 
 async function act(action: string) {
@@ -550,7 +550,7 @@ async function act(action: string) {
     toast(ACTION_TOAST[action] || '操作已提交', 'success')
     await refreshNow()
   } catch {
-    // 拦截器已 toast（如状态守卫 409）
+    // the interceptor already toasted (e.g. the state guard's 409)
   } finally {
     acting.value = false
   }
@@ -574,7 +574,7 @@ async function review(approve: boolean) {
     toast(approve ? '已通过审核' : '已驳回', 'success')
     await refreshNow()
   } catch {
-    // 拦截器已 toast
+    // the interceptor already toasted
   } finally {
     reviewing.value = false
   }
@@ -587,7 +587,7 @@ async function backfill() {
     await backfillPipeline(pid)
     toast('结果已回填 Feature', 'success')
   } catch {
-    // 拦截器已 toast
+    // the interceptor already toasted
   } finally {
     backfilling.value = false
   }

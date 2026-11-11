@@ -101,17 +101,17 @@
         <div v-for="d in diffViews" :key="d.id" class="bg-base-200 rounded p-3">
           <div class="text-sm font-medium mb-1">v{{ d.from_version }} → v{{ d.to_version }}</div>
           <template v-if="d.structured">
-            <!-- + 新增 -->
+            <!-- + added -->
             <div v-if="d.added.length" class="mb-1">
               <div class="text-xs font-semibold text-success">+ 新增</div>
               <div v-for="(it, i) in d.added" :key="i" class="text-xs font-mono text-success whitespace-pre-wrap break-all">+ {{ it }}</div>
             </div>
-            <!-- - 删除 -->
+            <!-- - removed -->
             <div v-if="d.removed.length" class="mb-1">
               <div class="text-xs font-semibold text-error">- 删除</div>
               <div v-for="(it, i) in d.removed" :key="i" class="text-xs font-mono text-error whitespace-pre-wrap break-all">- {{ it }}</div>
             </div>
-            <!-- ~ 变更 -->
+            <!-- ~ changed -->
             <div v-if="d.changed.length">
               <div class="text-xs font-semibold text-warning">~ 变更</div>
               <div v-for="(it, i) in d.changed" :key="i" class="text-xs font-mono text-warning whitespace-pre-wrap break-all">~ {{ it }}</div>
@@ -168,7 +168,7 @@ const diffDlg = ref(false)
 const snapDlg = ref(false)
 const snaps = ref<any[]>([])
 
-// P1-7 跳转上下文（database 实体目标页）
+// P1-7 jump context (database entity target page)
 const highlightId = ref<number | null>(null)
 onMounted(() => {
   const focus = Number(route.query.focus)
@@ -186,7 +186,7 @@ const { form, errors, run, reset } = useForm(
   { repo_id: null as number | null, name: '', db_type: 'sqlite', dsn: '' },
 )
 
-// 四态 + 分页 + 搜索（B6：Databases 接 DataTable 一次到位）
+// Four states + pagination + search (B6: Databases adopts DataTable in one step)
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const [{ data: l }, { data: r }] = await Promise.all([
     api.get('/databases', { _silent: true }),
@@ -229,7 +229,7 @@ async function snapshot(row: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- Diff 历史（A2：结构化优先，回退行级 diff） ----------
+// ---------- Diff history (A2: structured first, falling back to line-level diff) ----------
 interface DiffView {
   id: number
   from_version: number
@@ -243,7 +243,7 @@ interface DiffView {
 const diffViews = ref<DiffView[]>([])
 
 async function showDiffs(row: any) {
-  // diffs + snapshots 并拉：结构化键命中时无需快照；回退路径用快照做行级 diff
+  // diffs + snapshots fetched together: snapshots are unneeded when a structured key hits; the fallback path uses snapshots for line-level diff
   const [{ data: ds }, { data: sn }] = await Promise.all([
     api.get(`/databases/${row.id}/diffs`, { _silent: true }),
     api.get(`/databases/${row.id}/snapshots`, { _silent: true }),
@@ -252,7 +252,7 @@ async function showDiffs(row: any) {
   diffViews.value = (ds || []).map((d: any) => {
     const base = { id: d.id, from_version: d.from_version, to_version: d.to_version }
     const parsed = tryParse(d.diff_json)
-    // 结构化键（后端 schemadiff.go 六键）；spec 设想的 added/removed/changed 一并兼容
+    // Structured keys (the six keys of backend schemadiff.go); the spec's envisioned added/removed/changed are all compatible
     if (parsed && (parsed.added_tables || parsed.removed_tables || parsed.added_columns || parsed.removed_columns || parsed.changed_columns || parsed.added || parsed.removed || parsed.changed)) {
       const added = [
         ...(parsed.added_tables || []).map((t: string) => `表 ${t}`),
@@ -264,14 +264,14 @@ async function showDiffs(row: any) {
         ...(parsed.removed || []).map((t: string) => `${t}`),
         ...Object.entries(parsed.removed_columns || {}).flatMap(([t, cols]: [string, string[]]) => cols.map((c) => `表 ${t} · 列 ${c}`)),
       ]
-      // changed_columns 是 table→列名映射（后端不存 old/new 值），按「定义已变更」呈现
+      // changed_columns maps table → column names (the backend stores no old/new values), presented as "definition changed"
       const changed = [
         ...(parsed.changed || []).map((t: string) => `${t}`),
         ...Object.entries(parsed.changed_columns || {}).flatMap(([t, cols]: [string, string[]]) => cols.map((c) => `表 ${t} · 列 ${c}: 定义已变更`)),
       ]
       return { ...base, structured: true, added, removed, changed, lines: [] }
     }
-    // 回退：from/to 快照 schema_json pretty 后行级 diff
+    // Fallback: pretty-print the from/to snapshot schema_json, then line-level diff
     const fromSnap = snapOf(d.from_version)
     const toSnap = snapOf(d.to_version)
     const lines = fromSnap && toSnap ? lineDiff(pretty(fromSnap.schema_json), pretty(toSnap.schema_json)) : []

@@ -28,7 +28,7 @@
         <th>ID</th><th>标题</th><th>项目</th><th>状态</th><th>迭代</th><th>创建人</th>
       </template>
       <template #row="{ row }">
-        <!-- B1：可点行键盘路径（tabindex + enter + aria-label） -->
+        <!-- B1: keyboard path for clickable rows (tabindex + enter + aria-label) -->
         <tr
           class="hover cursor-pointer"
           tabindex="0"
@@ -208,15 +208,15 @@ async function create() {
   })
 }
 
-// ---------- 上传 PRD 开工（P0-4：失败恢复，不回滚） ----------
-// 三连请求：建 feature → 解析 PRD → 启动 run。任一步失败：停在失败步就地重试，
-// 会话内复用已建的 feat.id 从失败步续传（绝不重建）；失败态关弹窗时 toast 告知
-// feature 已保留，杜绝静默孤儿。
+// ---------- Upload PRD to start (P0-4: failure recovery, no rollback) ----------
+// Three requests in a row: create feature → parse PRD → start run. Any step failing: stay on the failed step and retry in place,
+// reusing the already-created feat.id in-session to resume from the failed step (never re-creating); closing the dialog in a failed state toasts
+// that the feature is kept, eliminating silent orphans.
 const kickoffDlg = ref(false)
 const kickoffFile = ref<HTMLInputElement>()
 const kickoff = ref<any>({ project_id: null, title: '', url: '' })
 const kickBusy = ref(false)
-// kickStep：0=未开始，1..3=当前进行到第几步；kickFailed：0=无失败，1..3=失败步
+// kickStep: 0=not started, 1..3=current step; kickFailed: 0=no failure, 1..3=the failed step
 const kickStep = ref(0)
 const kickFailed = ref(0)
 const kickErr = ref('')
@@ -261,7 +261,7 @@ function openKickoff() {
   kickoffDlg.value = true
 }
 
-// 失败态下关弹窗：feature 已保留 → toast（带「去补传」动作，P2-3 动作插槽）；第 1 步失败（无实体）则静默
+// Closing the dialog in a failed state: feature kept → toast (with a "go upload" action, P2-3 action slot); silent when step 1 failed (no entity)
 function closeKickoff() {
   if (kickFailed.value && createdId.value) {
     toast(`功能「${createdTitle.value}」（#${createdId.value}）已保留在功能列表，可随时补传 PRD`, 'info', {
@@ -278,7 +278,7 @@ function goFeaturePage() {
 
 async function kickoffStart() {
   if (kickBusy.value) return
-  // 首次开始或第 1 步失败重试（尚无实体可复用）时校验输入；第 2/3 步重试跳过（续传）
+  // Validate input on first start or when retrying a failed step 1 (no entity to reuse yet); step 2/3 retries skip it (resuming)
   if (!createdId.value) {
     const file = kickoffFile.value?.files?.[0]
     if (!file && !kickoff.value.url) {
@@ -289,7 +289,7 @@ async function kickoffStart() {
   kickBusy.value = true
   kickErr.value = ''
   try {
-    // 第 1 步：创建功能（仅当本会话尚未创建过——重试绝不重建）
+    // Step 1: create the feature (only if not yet created this session — retries never re-create)
     if (!createdId.value) {
       kickStep.value = 1
       kickFailed.value = 0
@@ -303,7 +303,7 @@ async function kickoffStart() {
       createdTitle.value = feat.title || kickoff.value.title
     }
 
-    // 第 2 步：解析 PRD（文件 input 保留已选文件，重试直接续传）
+    // Step 2: parse the PRD (the file input keeps the chosen file; retries resume directly)
     kickStep.value = 2
     kickFailed.value = 0
     const formData = new FormData()
@@ -313,7 +313,7 @@ async function kickoffStart() {
     const { data: prd } = await api.post(`/features/${createdId.value}/prd`, formData)
     prdChars.value = prd.chars
 
-    // 第 3 步：启动 workflow
+    // Step 3: start the workflow
     kickStep.value = 3
     kickFailed.value = 0
     await api.post(`/features/${createdId.value}/runs`, {})
@@ -325,7 +325,7 @@ async function kickoffStart() {
   } catch (e) {
     kickFailed.value = kickStep.value
     kickErr.value = errMsg(e)
-    // 操作失败的 toast 由 http.ts 拦截器统一弹出；步骤条 + inline alert 承载详情
+    // Operation-failure toasts come from the http.ts interceptor; the stepper + inline alert carry the details
   } finally {
     kickBusy.value = false
   }

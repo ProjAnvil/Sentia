@@ -1,6 +1,6 @@
 <template>
   <div>
-    <!-- E5：keyset 渐进加载——「加载更早的记录」（追加批次 unshift，筛选心智不变） -->
+    <!-- E5: keyset progressive loading — "load earlier records" (appended batches unshift; filtering mental model unchanged) -->
     <div class="flex flex-wrap items-center gap-2 mb-3">
       <button
         class="btn btn-outline btn-sm"
@@ -13,7 +13,7 @@
       <span class="text-xs text-base-content/40">筛选作用于已加载的 {{ combined.length }} 条</span>
     </div>
 
-    <!-- 客户端筛选栏（作用于已加载记录；无网络请求，无需防抖） -->
+    <!-- Client-side filter bar (applies to loaded records; no network requests, no debounce needed) -->
     <div class="flex flex-wrap items-center gap-2 mb-3">
       <label class="flex items-center gap-1">
         <span class="text-xs text-base-content/60">操作人</span>
@@ -84,8 +84,8 @@ import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 
-// E5：data 保持首拉 300 条；older 为 keyset 追加批次（unshift 到展示列表头部）。
-// before_id 始终取「当前列表最小 id」（含 older）。
+// E5: data keeps the first 300 rows; older is a keyset-appended batch (unshifted onto the head of the displayed list).
+// before_id always takes "the smallest id in the current list" (including older).
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const { data } = await api.get('/audit', { _silent: true })
   return data || []
@@ -114,13 +114,13 @@ async function loadOlder() {
       reachedEnd.value = true
       return
     }
-    // id 去重断言：同屏连点不产生重复行
+    // id dedup assertion: rapid clicks must not produce duplicate rows
     const seen = new Set(combined.value.map((r) => r.id))
     older.value = [...rows.filter((r) => !seen.has(r.id)), ...older.value]
     if (rows.length < 300) reachedEnd.value = true
   } catch (e) {
-    // errMsg（错误码规格 §5.1）：_silent 请求拦截器不 toast，此处走 errText
-    // 回退链（err.<CODE> 词条 → 后端英文原文 → axios message → 通用文案）。
+    // errMsg (error-code spec §5.1): the interceptor does not toast _silent requests, so this goes through the errText
+    // fallback chain (err.<CODE> entry → backend English original → axios message → generic copy).
     toast(errMsg(e), 'error')
   } finally {
     loadingOlder.value = false
@@ -139,7 +139,7 @@ const actionOptions = computed(() => [...new Set(combined.value.map((r) => r.act
 function inRange(ts: string): boolean {
   if (fRange.value === 'all') return true
   const t = new Date(ts).getTime()
-  if (Number.isNaN(t)) return true // 解析失败保守放行，避免整表消失
+  if (Number.isNaN(t)) return true // parse failure passes conservatively to avoid wiping the whole table
   const now = new Date()
   if (fRange.value === 'today') {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
@@ -158,10 +158,10 @@ const filtered = computed(() =>
   ),
 )
 
-// 任一筛选变化 → 立即回到第 1 页（清除筛选不重置已加载数据）
+// Any filter change → immediately back to page 1 (clearing filters does not reset loaded data)
 watch([fUser, fAction, fRange], () => (page.value = 1))
 
-// 清除筛选：一键重置筛选与搜索，回到第 1 页全量
+// Clear filters: one-click reset of filters and search, back to page 1 full data
 function clearFilters() {
   fUser.value = ''
   fAction.value = ''

@@ -71,7 +71,7 @@ import { releaseStatusName, releaseStatusBadgeClass, rbacDeniedText } from '../u
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()
-// 归档 / 重发 Webhook 后端要求 gate:confirm
+// Archive / resend webhook require gate:confirm on the backend
 const canConfirm = computed(() => auth.can('gate:confirm'))
 const deniedText = rbacDeniedText(['gate:confirm'])
 
@@ -83,7 +83,7 @@ const dlg = ref(false)
 const current = ref<any>(null)
 const busyId = ref<number | null>(null)
 
-// P1-7 跳转上下文（release 实体目标页）
+// P1-7 jump context (release entity target page)
 const highlightId = ref<number | null>(null)
 onMounted(() => {
   const focus = Number(route.query.focus)
@@ -104,7 +104,7 @@ const matchRelease = (row: any, kw: string) =>
 
 function preview(row: any) { current.value = row; dlg.value = true }
 
-// 归档发布单（danger 确认：锁定只读、不可撤销）
+// Archive the release (danger confirm: locked read-only, irreversible)
 async function archive(row: any) {
   if (!canConfirm.value) return
   const ok = await confirmDialog(
@@ -122,7 +122,7 @@ async function archive(row: any) {
   finally { busyId.value = null }
 }
 
-// 重发 Webhook（danger 确认：外部系统可能重复执行部署动作）
+// Resend webhook (danger confirm: external systems may re-run deployment actions)
 async function resend(row: any) {
   if (!canConfirm.value) return
   const ok = await confirmDialog(
@@ -135,7 +135,7 @@ async function resend(row: any) {
   try {
     await api.post(`/releases/${row.id}/resend-webhook`)
     toast('已触发重发，CI 回调状态稍后更新', 'success')
-    setTimeout(reload, 1500) // 保留原有的延迟刷新语义（等待 CI 回调更新状态）
+    setTimeout(reload, 1500) // keep the existing delayed-refresh semantics (waiting for the CI callback to update status)
   } catch (e) { toast(errMsg(e), 'error') }
   finally { busyId.value = null }
 }

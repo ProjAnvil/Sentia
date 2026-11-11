@@ -126,7 +126,7 @@ const keyword = ref('')
 const dlg = ref(false)
 const saving = ref(false)
 
-// P1-7 跳转上下文（redis_key 实体目标页）
+// P1-7 jump context (redis_key entity target page)
 const highlightId = ref<number | null>(null)
 onMounted(() => {
   const focus = Number(route.query.focus)

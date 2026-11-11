@@ -38,9 +38,9 @@ async function submit() {
     await auth.login(email.value, password.value)
     router.push('/')
   } catch (e: any) {
-    // errMsg（错误码规格 §5.1）：401 时拦截器不 toast，此处经 errText 回退链
-    // 渲染 err.AUTH_INVALID_CREDENTIALS 等词条。第三参透传 e.code（拦截器
-    // 已挂到 err 对象），FeedbackHost 渲染 data-code 供 e2e 断码（§6.2）。
+    // errMsg (error-code spec §5.1): on 401 the interceptor doesn't toast; this goes through the errText fallback chain
+    // to render entries like err.AUTH_INVALID_CREDENTIALS. The third argument passes through e.code (the interceptor
+    // already attached it to the err object); FeedbackHost renders data-code for e2e code assertions (§6.2).
     toast(errMsg(e), 'error', e?.code)
   } finally {
     loading.value = false

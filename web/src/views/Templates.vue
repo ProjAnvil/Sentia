@@ -34,7 +34,7 @@
           </td>
           <td class="text-xs">{{ row.created_at }}</td>
           <td class="text-right whitespace-nowrap">
-            <!-- E4：编辑入口（GET 回填 → PUT，内容变更产生新版本） -->
+            <!-- E4: edit entry (GET backfill → PUT; content changes produce a new version) -->
             <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">编辑</button>
             <button class="btn btn-xs btn-ghost" @click="preview(row)">预览</button>
           </td>
@@ -141,7 +141,7 @@ const dlg = ref(false)
 const pvDlg = ref(false)
 const pv = ref('')
 const saving = ref(false)
-// 编辑前快照（判定「内容变更 → 新版本」vs「仅元数据」）
+// Pre-edit snapshot (decides "content changed → new version" vs "metadata only")
 const original = ref<any>(null)
 
 const { form, errors, run, reset } = useForm(
@@ -172,7 +172,7 @@ function openCreate() {
   dlg.value = true
 }
 
-// E4：GET /templates/:id 回填 → PUT /templates/:id（内容变更产生新版本）
+// E4: GET /templates/:id backfill → PUT /templates/:id (content changes produce a new version)
 async function openEdit(row: any) {
   if (!canWrite.value) return
   try {
@@ -197,7 +197,7 @@ async function save() {
           is_default: !!form.is_default,
           rollout: form.rollout,
         })
-        // 保存 toast 区分「新版本 / 仅元数据」（E4）
+        // Save toast distinguishes "new version / metadata only" (E4)
         if (data.version > (original.value?.version || 0)) {
           toast(`模板 ${data.name} 已保存为新版本 v${data.version}`, 'success')
         } else {

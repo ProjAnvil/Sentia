@@ -32,7 +32,7 @@
       </button>
     </div>
 
-    <!-- 长任务反馈（P1-6）：耗时计数 + >10s 次行提示 + 细进度条 -->
+    <!-- Long-task feedback (P1-6): elapsed counter + >10s second-line hint + thin progress bar -->
     <div v-if="probing" class="mb-3">
       <p class="text-xs text-base-content/60">{{ probeHint || '探测运行环境中…' }}</p>
       <p v-if="probeSlow" class="text-xs text-base-content/40">任务较大，可能需要 1–2 分钟，可先处理其他页面</p>
@@ -88,7 +88,7 @@ const deniedText = rbacDeniedText(['entity:write'])
 const page = ref(1)
 const keyword = ref('')
 const probeOff = ref<string[]>([])
-// E3：后端 probe.go 已注册 claude/codex（--version 在位探测，缺席不算错误）
+// E3: backend probe.go already registers claude/codex (--version presence probing; absence is not an error)
 const probeOptions = [
   { key: 'uv', name: 'uv' },
   { key: 'python3', name: 'python3' },
@@ -97,7 +97,7 @@ const probeOptions = [
   { key: 'codex', name: 'Codex CLI（agent 执行器）' },
 ]
 
-// 四态（/probes + /settings 并拉，_silent）
+// Four states (/probes + /settings fetched together, _silent)
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const [p, s] = await Promise.all([
     api.get('/probes', { _silent: true }),
@@ -108,7 +108,7 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
 })
 const list = computed(() => data.value?.list || [])
 
-// 页数据到达后回填探测开关勾选
+// Backfill the probe checkboxes once page data arrives
 watch(data, (d) => {
   if (d) probeOff.value = d.off
 })
@@ -124,7 +124,7 @@ async function saveProbes() {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// 重新探测（useLongTask，label「探测运行环境」）；错误 toast 由拦截器弹出
+// Re-probe (useLongTask, label "probe runtime"); error toasts come from the interceptor
 const { run: runProbe, running: probing, hint: probeHint, slow: probeSlow } = useLongTask(async () => {
   const { data } = await api.post('/probes/refresh')
   toast(`探测完成：${data.count} 项`, 'success')

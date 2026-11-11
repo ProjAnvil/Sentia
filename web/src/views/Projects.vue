@@ -24,7 +24,7 @@
             <td>{{ row.group_name }}</td>
             <td>{{ row.feature_count }}</td>
             <td>
-              <!-- 代码库数可点：带 ?project= 跳 Repos（Layout 同步器据此切换全局范围，§4.2） -->
+              <!-- Repo count is clickable: jumps to Repos with ?project= (the Layout syncer adopts it as the global scope, §4.2) -->
               <button class="link link-hover" :title="`查看「${row.name}」的代码库`" @click="goRepos(row)">{{ row.repo_count }}</button>
             </td>
             <td class="text-right whitespace-nowrap">
@@ -58,7 +58,7 @@
             <option v-for="g in groups" :key="g.name" :value="g.name">{{ g.name }}</option>
           </select>
         </fieldset>
-        <!-- P2-5：原生 date 输入 + end ≥ start 校验 -->
+        <!-- P2-5: native date inputs + end ≥ start validation -->
         <div class="grid grid-cols-2 gap-3">
           <fieldset class="fieldset"><legend class="fieldset-legend">开始</legend><input v-model="form.start_date" type="date" class="input input-bordered w-full" /></fieldset>
           <fieldset class="fieldset">
@@ -136,7 +136,7 @@ const projectStore = useProject()
 const route = useRoute()
 const router = useRouter()
 
-// P1-7 跳转定位（project 实体目标页）：行高亮 + 滚动，消费后清 query（保留 ?project=）
+// P1-7 jump targeting (project entity target page): row highlight + scroll; query cleared after consumption (?project= kept)
 const highlightId = ref<number | null>(null)
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 onMounted(() => {
@@ -154,7 +154,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (highlightTimer) clearTimeout(highlightTimer)
 })
-// 后端项目写操作（建/改/删）要求 feature:write；菜单置灰沿用 org:write（B2 映射表）
+// Backend project writes (create/update/delete) require feature:write; menu graying reuses org:write (B2 mapping table)
 const canWrite = computed(() => auth.can('feature:write'))
 const deniedText = rbacDeniedText(['feature:write'])
 
@@ -163,18 +163,18 @@ const groups = ref<any[]>([])
 const dlg = ref(false)
 const saving = ref(false)
 
-// 成员管理（C3）
+// Member management (C3)
 const memberDlg = ref(false)
 const memberProject = ref<any>(null)
 const members = ref<any[]>([])
 const users = ref<any[]>([])
 const memberForm = ref<{ user_id: number | ''; role: string }>({ user_id: '', role: 'member' })
-// 下拉仅列尚未是成员的用户，避免选中即静默 upsert 改角色
+// The dropdown lists only non-members, avoiding a silent upsert role change on selection
 const candidateUsers = computed(() =>
   users.value.filter((u: any) => !members.value.some((m: any) => m.user_id === u.id)),
 )
 
-// A3：名称必填；end ≥ start（custom）
+// A3: name required; end ≥ start (custom)
 const { form, errors, run, reset } = useForm(
   {
     name: [{ type: 'required', msg: '请输入名称' }],
@@ -193,11 +193,11 @@ async function load() {
   const [{ data }, { data: g }] = await Promise.all([api.get('/projects'), api.get('/groups')])
   list.value = data
   groups.value = g
-  // 项目集合变化（建/删）后同步顶栏切换器下拉
+  // After the project set changes (create/delete), sync the top-bar switcher dropdown
   projectStore.ensureLoaded(true)
 }
 
-// 跳到该项目的代码库列表：?project= 由 Layout 同步器采纳为全局选中项目（§4.2）
+// Jump to that project's repo list: ?project= is adopted by the Layout syncer as the globally selected project (§4.2)
 function goRepos(row: any) {
   router.push({ path: '/settings/repos', query: { project: String(row.id) } })
 }
@@ -240,7 +240,7 @@ async function openMembers(row: any) {
     const [{ data: m }, { data: u }] = await Promise.all([
       api.get(`/projects/${row.id}/members`), api.get('/users'),
     ])
-    if (memberProject.value?.id !== row.id) return // 竞态守卫：已切换到其他项目，丢弃陈旧响应
+    if (memberProject.value?.id !== row.id) return // race guard: already switched to another project, drop the stale response
     members.value = m
     users.value = u
   } catch (e) { toast(errMsg(e), 'error') }
@@ -259,7 +259,7 @@ async function addMember() {
     })
     memberForm.value = { user_id: '', role: 'member' }
     loadMembers()
-  } catch { /* 错误已由 http 拦截器统一 toast（如 403） */ }
+  } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
 }
 async function removeMember(m: any) {
   if (!canWrite.value) return
@@ -268,7 +268,7 @@ async function removeMember(m: any) {
   try {
     await api.delete(`/projects/${memberProject.value.id}/members/${m.user_id}`)
     loadMembers()
-  } catch { /* 错误已由 http 拦截器统一 toast（如 403） */ }
+  } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
 }
 onMounted(load)
 </script>

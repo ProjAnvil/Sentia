@@ -1,11 +1,11 @@
 <template>
   <div>
-    <!-- 四态契约：首载骨架 / 错误重试 / 内容（空分组引导 + 主布局） -->
+    <!-- Four-state contract: first-load skeleton / error retry / content (empty-group guide + main layout) -->
     <PageSkeleton v-if="loading" variant="table" />
     <ErrorState v-else-if="error" :error="error" title="列表加载失败" @retry="reload" />
 
     <template v-else>
-      <!-- 无分组：空态引导先建组 -->
+      <!-- No groups: empty-state guide to create one first -->
       <div v-if="!groups.length" class="card bg-base-100 shadow-sm py-16 text-center">
         <h3 class="font-bold text-lg mb-2">还没有 API 分组</h3>
         <p class="text-sm text-base-content/60 mb-4">Knot 引擎按「分组 → 接口」两级管理 API。先创建一个分组（可对应原代码库 / 服务名），再往里添加接口。</p>
@@ -13,7 +13,7 @@
       </div>
 
       <div v-else class="flex flex-col lg:flex-row gap-4 items-stretch">
-      <!-- 左侧分组列表 -->
+      <!-- Left: group list -->
       <aside class="card bg-base-100 shadow-sm w-full lg:w-56 shrink-0 flex flex-col">
         <div class="flex items-center justify-between px-4 pt-4 pb-1">
           <span class="text-sm font-semibold">分组</span>
@@ -32,7 +32,7 @@
                 <span class="flex-1 min-w-0 truncate text-sm" :class="g.id === currentId ? 'font-medium text-primary' : ''">{{ g.name }}</span>
                 <span class="badge badge-ghost badge-sm">{{ g.apis.length }}</span>
               </div>
-              <!-- repo 徽标（ADR 0003）：最多 2 个 + +n；无挂靠显示孤儿警示（P1-2 唯一入口警示） -->
+              <!-- repo badges (ADR 0003): at most 2 + "+n"; unattached shows the orphan warning (P1-2 single entry-point warning) -->
               <div v-if="repoNamesOf(g.id).length" class="flex flex-wrap gap-0.5 mt-0.5">
                 <span v-for="(n, i) in repoNamesOf(g.id).slice(0, 2)" :key="i" class="badge badge-ghost badge-xs max-w-full truncate">{{ n }}</span>
                 <span v-if="repoNamesOf(g.id).length > 2" class="badge badge-ghost badge-xs">+{{ repoNamesOf(g.id).length - 2 }}</span>
@@ -41,7 +41,7 @@
                 <span class="badge badge-xs" :class="flashOrphans ? 'badge-error' : 'badge-warning'">未挂靠</span>
               </div>
             </div>
-            <!-- P1-2：挂靠编辑唯一入口（hover 操作组） -->
+            <!-- P1-2: the single entry point for attach editing (hover action group) -->
             <span class="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
               <button class="btn btn-xs btn-ghost px-1" title="挂靠代码库" :class="{ 'btn-disabled': !canWrite }" @click.stop="openAttach(g)">挂靠</button>
               <button class="btn btn-xs btn-ghost px-1" title="重命名" :class="{ 'btn-disabled': !canWrite }" @click.stop="renameGroup(g)">重命名</button>
@@ -49,7 +49,7 @@
             </span>
           </li>
         </ul>
-        <!-- P1-2：孤儿警示唯一化——侧栏底部汇总条（点击滚动顶部逐项标红） -->
+        <!-- P1-2: unified orphan warning — summary bar at the sidebar bottom (click scrolls to top and marks each red) -->
         <button
           v-if="orphanGroups.length"
           class="m-2 mt-auto rounded-lg border border-warning/40 bg-warning/10 p-2 text-left text-warning text-xs leading-relaxed"
@@ -59,7 +59,7 @@
         </button>
       </aside>
 
-      <!-- 右侧接口表格 -->
+      <!-- Right: API table -->
       <div class="flex-1 min-w-0 w-full">
         <div class="flex gap-2 mb-3 flex-wrap items-center">
           <div class="join">
@@ -71,7 +71,7 @@
           <button class="btn btn-sm" :disabled="!apis.length" @click="openExport">导出</button>
         </div>
 
-        <!-- 服务端跨分组搜索结果提示（keyword 为空时回到当前分组视图） -->
+        <!-- Cross-group server search result notice (empty keyword returns to the current-group view) -->
         <p v-if="searchMode" class="text-xs text-base-content/50 mb-1">
           搜索「{{ keyword }}」共 {{ searchTotal }} 条<template v-if="truncated">，仅显示前 {{ searchRows.length }} 条，可细化关键词</template>；点击分组名可跳转到该分组
         </p>
@@ -361,7 +361,7 @@ const groups = ref<ApiGroup[]>([])
 const currentId = ref<number | null>(null)
 const checkedIds = ref<number[]>([])
 
-// 服务端跨分组搜索（GET /knot/apis?keyword=）——P0-5 抽出的 useDebouncedSearch(server)
+// Cross-group server search (GET /knot/apis?keyword=) — the useDebouncedSearch(server) extracted in P0-5
 const search = useDebouncedSearch({
   mode: 'server',
   server: {
@@ -376,7 +376,7 @@ const searchRows = search.results
 const searchTotal = search.total
 const searching = search.searching
 
-// ---------- 接口表单（useForm：分组/名称/路径必填；Schema 非法 JSON 字段级报错） ----------
+// ---------- API form (useForm: group/name/path required; invalid Schema JSON reports at field level) ----------
 const dlg = ref(false)
 const saving = ref(false)
 const { form, errors, run: runSave, reset: resetForm } = useForm(
@@ -403,10 +403,10 @@ const exportDlg = ref(false)
 const exportScope = ref<'group' | 'selected'>('group')
 const exportFormat = ref('openapi')
 
-// ---------- repo 挂靠（侧栏徽标 + 挂靠 modal，P1-2 唯一编辑入口） ----------
-const repos = ref<RepoItem[]>([]) // GET /repos（含 {id,name}）
-const repoLinks = ref<{ repo_id: number; group_id: number }[]>([]) // GET /repo-groups 全量映射
-// groupId → repo 名数组（链接指向已删除 repo 的项跳过，避免徽标出现空名）
+// ---------- repo attach (sidebar badges + attach modal, the P1-2 single edit entry) ----------
+const repos = ref<RepoItem[]>([]) // GET /repos (carries {id,name})
+const repoLinks = ref<{ repo_id: number; group_id: number }[]>([]) // GET /repo-groups full mapping
+// groupId → repo name array (entries pointing at deleted repos are skipped so badges never show empty names)
 const groupRepos = computed(() => {
   const nameOf = new Map(repos.value.map((r) => [r.id, r.name]))
   const m = new Map<number, string[]>()
@@ -420,7 +420,7 @@ const groupRepos = computed(() => {
 function repoNamesOf(gid: number): string[] {
   return groupRepos.value.get(gid) || []
 }
-// 孤儿分组（未挂靠任何 repo）：P1-2 侧栏底部汇总条数据源
+// Orphan groups (no repo attached): data source for the P1-2 sidebar summary bar
 const orphanGroups = computed(() => groups.value.filter((g) => !repoNamesOf(g.id).length))
 const flashOrphans = ref(false)
 const sidebarEl = ref<HTMLElement>()
@@ -432,8 +432,8 @@ function flashOrphanBadges() {
   orphanTimer = setTimeout(() => (flashOrphans.value = false), 3000)
 }
 
-// 建组 / 改名共用 modal：groupEdit 为 null 时是新建
-// 名称走 useForm（字段级校验 + 出错重校验）；repoIds 与名称分离
+// Create-group / rename share one modal: null groupEdit means create
+// The name goes through useForm (field-level validation + re-validation on error); repoIds is kept separate from the name
 const groupDlg = ref(false)
 const groupEdit = ref<ApiGroup | null>(null)
 const groupRepoIds = ref<number[]>([])
@@ -443,16 +443,16 @@ const { form: gForm, errors: groupErrors, run: runGroupSave, reset: resetGroup }
   { name: '' },
 )
 
-// 挂靠 modal（P1-2 主入口）
+// Attach modal (P1-2 main entry)
 const attachDlg = ref(false)
 const attachGroup = ref<ApiGroup | null>(null)
-const attachIds = ref<number[]>([]) // modal 勾选，允许空数组 = 全部解绑
+const attachIds = ref<number[]>([]) // modal checkboxes; an empty array is allowed = detach all
 const attachSaving = ref(false)
 const attachProgress = ref<{ done: number; total: number } | null>(null)
 
 const currentGroup = computed(() => groups.value.find((g) => g.id === currentId.value) || null)
 const apis = computed(() => currentGroup.value?.apis || [])
-// keyword 非空 → 服务端跨分组搜索结果表（带分组列）；为空 → 当前分组平铺
+// Non-empty keyword → cross-group server-search result table (with a group column); empty → flat view of the current group
 const searchMode = computed(() => keyword.value !== '')
 const truncated = computed(() => searchTotal.value > searchRows.value.length)
 const rows = computed(() => (searchMode.value ? searchRows.value : apis.value))
@@ -464,18 +464,18 @@ function selectGroup(id: number) {
   checkedIds.value = []
 }
 
-// 搜索视图下勾选可能跨分组：关键词变化即清空勾选
+// In search view, checked rows may cross groups: clear the selection whenever the keyword changes
 watch(keyword, () => {
   checkedIds.value = []
 })
 
-// 搜索结果里点击分组名：清空关键词回到分组视图并选中该分组
+// Clicking a group name in search results: clear the keyword to return to the group view with that group selected
 function jumpToGroup(id: number) {
   keyword.value = ''
   selectGroup(id)
 }
 
-// 分组树 + 挂靠映射 + repo 列表并行拉取；页面级请求 _silent（P0-1）
+// Group tree + attach mapping + repo list fetched in parallel; page-level requests are _silent (P0-1)
 const { data: pageData, loading, error, reload: load } = useAsyncPage(async () => {
   const [groupsRes, linksRes, reposRes] = await Promise.all([
     api.get('/knot/groups/with-apis', { _silent: true }),
@@ -491,11 +491,11 @@ watch(pageData, (d) => {
   repoLinks.value = d.links
   repos.value = d.repos
   if (!groups.value.some((g) => g.id === currentId.value)) currentId.value = groups.value[0]?.id ?? null
-  // 搜索视图下勾选可能跨分组，不做按当前分组的裁剪
+  // In search view the selection may cross groups; no trimming to the current group
   if (!searchMode.value) checkedIds.value = checkedIds.value.filter((id) => apis.value.some((a) => a.id === id))
 })
 
-// 变更后统一刷新：分组树 + 搜索结果 + 挂靠映射（挂靠保存后侧栏徽标随 refresh() 刷新，P1-2）
+// Unified refresh after changes: group tree + search results + attach mapping (after saving attaches the sidebar badges refresh via refresh(), P1-2)
 async function refresh() {
   await Promise.all([load(), searchMode.value ? search.refresh() : undefined])
 }
@@ -504,7 +504,7 @@ function toggleAll() {
   checkedIds.value = allChecked.value ? [] : rows.value.map((a) => a.id)
 }
 
-// ---------- 分组 ----------
+// ---------- Groups ----------
 function createGroup() {
   if (!canWrite.value) return
   groupEdit.value = null
@@ -534,7 +534,7 @@ async function saveGroup() {
         const { data } = await api.post('/knot/groups', { name: gForm.name })
         const gid = data.data.id
         const done = await attachNewGroup(gid, groupRepoIds.value)
-        // POST 已成功即关 modal（避免重试建出重复分组）；挂靠中途失败不再报成功
+        // Close the modal once the POST succeeds (avoids duplicate groups on retry); a mid-way attach failure no longer reports success
         groupDlg.value = false
         currentId.value = gid
         if (done !== null) {
@@ -542,10 +542,10 @@ async function saveGroup() {
         }
       }
     } catch {
-      // 失败 toast（含 PUT 中途失败）由 http.ts 拦截器统一弹出，modal 留开可直接重试
+      // Failure toasts (incl. mid-way PUT failures) come from the http.ts interceptor; the modal stays open for a direct retry
     } finally {
       groupSaving.value = false
-      // 无论成败都刷新：侧栏徽标 / 孤儿汇总需反映已落库的部分挂靠；改名波及搜索行分组名
+      // Refresh regardless of outcome: sidebar badges / the orphan summary must reflect partially saved attaches; renames affect group names in search rows
       await refresh()
     }
   })
@@ -560,12 +560,12 @@ async function delGroup(g: ApiGroup) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- 挂靠（P1-2 唯一编辑入口；每次打开重新拉取，保证映射新鲜） ----------
+// ---------- Attach (P1-2 single edit entry; re-fetched on every open to keep the mapping fresh) ----------
 async function openAttach(g: ApiGroup) {
   if (!canWrite.value) return
   attachGroup.value = g
   attachProgress.value = null
-  // 每次打开重新 GET（他人在 Repos 侧新建分组/改动挂靠后数据已刷新）；失败回退缓存
+  // Re-GET on every open (others may have created groups / changed attaches on the Repos side); fall back to the cache on failure
   await refresh().catch(() => undefined)
   const attached = new Set(repoLinks.value.filter((l) => l.group_id === g.id).map((l) => l.repo_id))
   attachIds.value = repos.value.filter((r) => attached.has(r.id)).map((r) => r.id)
@@ -585,18 +585,18 @@ async function saveAttach() {
       attachProgress.value = null
       toast('挂靠已保存，图谱将重建', 'success')
     } else {
-      // 中途失败：modal 留开可续传；首个失败 toast 由拦截器弹出，这里补上下文文案
+      // Mid-way failure: the modal stays open so it can resume; the first failure toast comes from the interceptor, contextual copy is added here
       toast(`第 ${res.done + 1} 个代码库挂靠失败，已停止。列表已刷新为最新状态，可直接重试剩余项`, 'warning')
     }
   } catch {
-    // 初始映射拉取失败：toast 由拦截器弹出，modal 留开可重试
+    // Initial mapping fetch failed: the interceptor toasts; the modal stays open for retry
   } finally {
     attachSaving.value = false
   }
   await refresh()
 }
 
-// ---------- 接口 ----------
+// ---------- APIs ----------
 function openCreate() {
   if (!canWrite.value) return
   if (!groups.value.length) return toast('请先创建分组', 'error')
@@ -606,7 +606,7 @@ function openCreate() {
 async function openEdit(row: ApiItem) {
   if (!canWrite.value) return
   try {
-    // 参数树只挂在 GET /knot/apis/:id 的平铺 parameters 里，取回后重建 request/response 两棵树
+    // Parameter trees only exist in the flat parameters of GET /knot/apis/:id; rebuild the request/response trees after fetching
     const { data } = await api.get(`/knot/apis/${row.id}`)
     const d = data.data
     resetForm({
@@ -622,7 +622,7 @@ async function save() {
   if (saving.value) return
   await runSave(async () => {
     const f = { ...form }
-    // groupId 始终随 body 提交：新建必填；编辑时与原组相同则原组保留，不同即移动
+    // groupId is always submitted with the body: required on create; on edit, same-as-original keeps the group, different moves it
     const base = { groupId: f.groupId, name: f.name.trim(), endpoint: f.endpoint.trim(), method: f.type === 'HTTP' ? f.method : '', type: f.type, note: f.note || '' }
     const req = f.reqSchema.trim() ? JSON.parse(f.reqSchema) : undefined
     const resp = f.respSchema.trim() ? JSON.parse(f.respSchema) : undefined
@@ -631,7 +631,7 @@ async function save() {
       let id = f.id as number
       if (id) await api.patch(`/knot/apis/${id}`, base)
       else id = (await api.post('/knot/apis', base)).data.data.id
-      // request/response 各提交一次参数树；留空跳过（不覆盖已存参数）
+      // request/response each submit their parameter tree; blank skips it (stored parameters are not overwritten)
       if (req !== undefined) await api.put(`/knot/apis/${id}/parameters`, { paramType: 'request', parameters: schemaToNodes(req) })
       if (resp !== undefined) await api.put(`/knot/apis/${id}/parameters`, { paramType: 'response', parameters: schemaToNodes(resp) })
       dlg.value = false
@@ -678,7 +678,7 @@ function itemsToNodes(items: any): ParamNode[] {
   if (schemaType(items) === 'object') return schemaToNodes(items)
   return [propertyToNode('item', items, false)]
 }
-// 反向：参数树 → JSON Schema，用于编辑时回填文本框
+// Reverse: parameter tree → JSON Schema, used to backfill the textarea when editing
 function paramsToSchemaText(flat: ParamRow[], paramType: string): string {
   const rows = flat.filter((p) => p.paramType === paramType)
   if (!rows.length) return ''
@@ -723,7 +723,7 @@ function nodeToSchema(n: ParamNode): any {
   return s
 }
 
-// ---------- 导入 ----------
+// ---------- Import ----------
 function openImport() {
   if (!canWrite.value) return
   importFile.value = null
@@ -752,7 +752,7 @@ async function doImport(dryRun: boolean) {
   } catch (e) { toast(errMsg(e), 'error') } finally { importing.value = false }
 }
 
-// ---------- 导出 ----------
+// ---------- Export ----------
 function openExport() {
   exportScope.value = checkedIds.value.length ? 'selected' : 'group'
   exportDlg.value = true
@@ -777,7 +777,7 @@ async function doExport() {
   }
 }
 
-// P1-7：?group={gid} 直达选中分组（Repos 页徽标 / 旧跳转兜底）
+// P1-7: ?group={gid} deep-links to the selected group (Repos page badges / legacy jump fallback)
 onMounted(() => {
   const g = Number(route.query.group)
   if (g > 0) {

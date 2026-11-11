@@ -7,7 +7,7 @@
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
       >接入代码库</button>
-      <!-- 扫描接入（RepoScan P0）：目录探查批量接入 -->
+      <!-- Scan import (RepoScan P0): batch registration via directory probing -->
       <button
         class="btn btn-sm"
         :class="{ 'btn-disabled': !canWrite }"
@@ -35,7 +35,7 @@
           <td>{{ row.name }}</td>
           <td>
             <template v-if="row.project_id">{{ row.project_name }}</template>
-            <!-- 未关联项目 badge（§4.1/§4.2）：仅「全部项目」视图显示，点击补挂 -->
+            <!-- Project-unlinked badge (§4.1/§4.2): shown only in the "all projects" view; click to attach -->
             <template v-else>
               <button
                 v-if="isAllProjects"
@@ -265,7 +265,7 @@ import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 import { rbacDeniedText, unlinkedProjectLabel } from '../ui/labels'
 
-// 代码浏览 drawer（Task 4A）：defineAsyncComponent 拆包——shiki 只进该异步 chunk
+// Code-browsing drawer (Task 4A): defineAsyncComponent code-splitting — shiki only enters that async chunk
 const RepoBrowser = defineAsyncComponent(() => import('../ui/RepoBrowser.vue'))
 const { t } = useI18n()
 
@@ -273,7 +273,7 @@ const auth = useAuth()
 const canWrite = computed(() => auth.can('entity:write'))
 const deniedText = rbacDeniedText(['entity:write'])
 const project = useProject()
-// 未关联 badge 只在「全部项目」视图显示（选定具体项目时后端严格过滤，未关联行不出现）
+// The unlinked badge shows only in the "all projects" view (with a specific project selected the backend filters strictly; unlinked rows don't appear)
 const isAllProjects = computed(() => project.projectId === 0)
 
 const route = useRoute()
@@ -289,12 +289,12 @@ const kbDocs = ref<any[]>([])
 const kbTab = ref('')
 const current = ref<any>(null)
 
-// P1-7 跳转上下文（repo 实体目标页）
+// P1-7 jump context (repo entity target page)
 const highlightId = ref<number | null>(null)
 
-// ---------- API 分组徽标数据源（只读；编辑入口收敛到 APIs 页，P1-2） ----------
-const knotGroups = ref<any[]>([]) // GET /knot/groups（Knot 信封 {data:[{id,name}]}）
-const repoLinks = ref<{ repo_id: number; group_id: number }[]>([]) // GET /repo-groups 全量映射
+// ---------- API group badge data source (read-only; editing converges on the APIs page, P1-2) ----------
+const knotGroups = ref<any[]>([]) // GET /knot/groups (Knot envelope {data:[{id,name}]})
+const repoLinks = ref<{ repo_id: number; group_id: number }[]>([]) // GET /repo-groups full mapping
 
 function groupsOf(repoId: number): { id: number; name: string }[] {
   const ids = new Set(repoLinks.value.filter((l) => l.repo_id === repoId).map((l) => l.group_id))
@@ -323,7 +323,7 @@ const projects = computed(() => pageData.value?.projects || [])
 const matchRepo = (row: any, kw: string) =>
   `${row.name} ${row.project_name || ''} ${row.url || ''}`.toLowerCase().includes(kw.toLowerCase())
 
-// ---------- 接入 / 编辑表单（useForm，A3：名称必填、地址必填 + pattern） ----------
+// ---------- Register / edit form (useForm, A3: name required, URL required + pattern) ----------
 const dlg = ref(false)
 const { form, errors, submitting: savingForm, run, reset } = useForm(
   {
@@ -357,7 +357,7 @@ async function save() {
   })
 }
 
-// ---------- 感知索引（A5 长任务：行级禁用 + 进度条 + 耗时计数） ----------
+// ---------- Perception indexing (A5 long task: row-level disable + progress bar + elapsed counter) ----------
 const scanningId = ref<number | null>(null)
 const { run: runScan, hint: scanHint, slow: scanSlow } = useLongTask(async (row: any) => {
   const { data } = await api.post(`/repos/${row.id}/scan`, { force: true })
@@ -371,25 +371,25 @@ async function scan(row: any) {
   try {
     await runScan(row)
   } catch {
-    // 错误 toast 由拦截器弹出；elapsed 由 composable 复位
+    // Error toasts come from the interceptor; elapsed resets in the composable
   } finally {
     scanningId.value = null
   }
 }
 
-// ---------- AI 感知设计（Task 10）：行内派遣 → 2s 轮询 latest → done 跳设计页 ----------
-// 状态机（per repo）：running（dispatch/queued/running 合并展示）→ done|failed。
-// done → success toast（「去确认」动作跳设计页）+ 菜单项转「查看草稿」常驻入口；
-// failed → 行内展示后端 Result 文案 + error toast；409 → 拦截器弹「已在运行」
-// 后仍挂轮询跟进既有任务。卸载清全部轮询定时器并置 disposed——GET 在途时
-// 卸载，响应回来不得再调度/改状态/弹 toast；轮询设 ~5 分钟上限防挂死。
+// ---------- AI perception design (Task 10): inline dispatch → 2s latest polling → done jumps to the design page ----------
+// State machine (per repo): running (dispatch/queued/running merged) → done|failed.
+// done → success toast (a "go confirm" action jumps to the design page) + the menu item becomes a persistent "view draft" entry;
+// failed → backend Result copy shown inline + error toast; 409 → the interceptor toasts "already running"
+// and polling continues tracking the existing task. Unmount clears all polling timers and sets disposed — if a GET is in flight
+// when unmounting, the response must not schedule/change state/toast on return; polling caps at ~5 minutes to avoid hanging.
 const PERCEIVE_KINDS = ['enum', 'database', 'redis_key']
 const PERCEIVE_POLL_MS = 2000
 const PERCEIVE_MAX_POLLS = 150
 const perceiveStates = ref<Record<number, { phase: 'running' | 'done' | 'failed'; message?: string; path?: string }>>({})
 const perceiveTimers = new Map<number, ReturnType<typeof setTimeout>>()
-// 卸载竞态哨兵：onUnmounted 置位后，一切轮询入口（每个 await 之后、每次
-// schedule 之前）一律 no-op，杜绝「在途 GET 返回 → 重新注册定时器」复活链。
+// Unmount race sentinel: once set by onUnmounted, every polling entry (after each await, before each
+// schedule) is a no-op, cutting off the "in-flight GET returns → re-registers a timer" revival chain.
 let perceiveDisposed = false
 
 function perceiveState(repoId: number) {
@@ -399,7 +399,7 @@ function perceivePhase(repoId: number) {
   return perceiveStates.value[repoId]?.phase || ''
 }
 
-// kinds（逗号串）→ 草稿确认目标页：enum 优先，其次 database，最后 redis_keys
+// kinds (comma-separated string) → draft-confirmation target page: enum first, then database, finally redis_keys
 function designPathOf(kinds: string): string {
   const set = new Set((kinds || '').split(',').map((k) => k.trim()))
   if (set.has('enum')) return '/enum-designs'
@@ -414,16 +414,16 @@ function stopPerceivePoll(repoId: number) {
 }
 
 function schedulePerceivePoll(row: any, attempt: number) {
-  if (perceiveDisposed) return // 卸载后不再注册任何新定时器
+  if (perceiveDisposed) return // after unmount, never register new timers
   stopPerceivePoll(row.id)
   perceiveTimers.set(row.id, setTimeout(() => pollPerceive(row, attempt), PERCEIVE_POLL_MS))
 }
 
 async function pollPerceive(row: any, attempt: number) {
-  if (perceiveDisposed || perceivePhase(row.id) !== 'running') return // 已终态或被重置
+  if (perceiveDisposed || perceivePhase(row.id) !== 'running') return // already terminal or reset
   try {
     const { data } = await api.get(`/repos/${row.id}/perception/latest`, { _silent: true })
-    if (perceiveDisposed) return // 卸载竞态：await 期间组件已销毁，就地终止（不改状态/不弹 toast/不再调度）
+    if (perceiveDisposed) return // unmount race: the component died during the await; stop here (no state change/no toast/no more scheduling)
     if (data.status === 'done') {
       const path = designPathOf(data.kinds)
       perceiveStates.value[row.id] = { phase: 'done', path }
@@ -438,14 +438,14 @@ async function pollPerceive(row: any, attempt: number) {
       toast(`${t('perceive.failed')}：${message}`, 'error')
       return
     }
-    // queued/running：继续轮询；超上限放弃（不挂死）
+    // queued/running: keep polling; give up past the cap (no hanging)
     if (attempt >= PERCEIVE_MAX_POLLS) {
       perceiveStates.value[row.id] = { phase: 'failed', message: t('perceive.timeout') }
       return
     }
     schedulePerceivePoll(row, attempt + 1)
   } catch {
-    // 网络抖动静默重试（_silent 不弹 toast）；超上限放弃
+    // Silent retry on network jitter (_silent, no toast); give up past the cap
     if (perceiveDisposed) return
     if (attempt >= PERCEIVE_MAX_POLLS) {
       perceiveStates.value[row.id] = { phase: 'failed', message: t('perceive.timeout') }
@@ -458,23 +458,23 @@ async function pollPerceive(row: any, attempt: number) {
 async function perceive(row: any) {
   if (!canWrite.value) return
   const state = perceiveStates.value[row.id]
-  if (state?.phase === 'running') return // 防重入
-  if (state?.phase === 'done' && state.path) return router.push(state.path) // 「查看草稿」跳设计页
+  if (state?.phase === 'running') return // re-entrancy guard
+  if (state?.phase === 'done' && state.path) return router.push(state.path) // "view draft" jumps to the design page
   perceiveStates.value[row.id] = { phase: 'running' }
   try {
     await api.post(`/repos/${row.id}/perceive`, { kinds: PERCEIVE_KINDS })
   } catch (e: any) {
     if (e?.response?.status !== 409) {
-      // 400/403/5xx：拦截器已 toast；回 idle
+      // 400/403/5xx: the interceptor already toasted; back to idle
       delete perceiveStates.value[row.id]
       return
     }
-    // 409：同 repo 已排队/执行中（拦截器弹「已在运行」）→ 挂轮询跟进既有任务
+    // 409: the repo already has a queued/running job (the interceptor toasts "already running") → attach polling to track the existing task
   }
   pollPerceive(row, 0)
 }
 
-// 列表首次就绪后接管在途任务（重载/切页回来恢复轮询；已有本地状态的行不动）
+// Once the list is ready, adopt in-flight tasks (restore polling after reload/navigation; rows with local state are left alone)
 let perceptionsResumed = false
 watch(list, (rows) => {
   if (perceptionsResumed || !rows.length) return
@@ -483,22 +483,22 @@ watch(list, (rows) => {
     if (perceiveDisposed || perceiveStates.value[row.id]) return
     try {
       const { data } = await api.get(`/repos/${row.id}/perception/latest`, { _silent: true })
-      if (perceiveDisposed) return // await 期间卸载：不接管、不恢复轮询
+      if (perceiveDisposed) return // unmounted during the await: don't adopt, don't restore polling
       if (data.status === 'queued' || data.status === 'running') {
         perceiveStates.value[row.id] = { phase: 'running' }
         schedulePerceivePoll(row, 1)
       }
-    } catch { /* 404 无任务，忽略 */ }
+    } catch { /* 404 no task, ignore */ }
   })
 })
 
 onUnmounted(() => {
-  perceiveDisposed = true // 先置哨兵再清定时器：在途 GET 的响应回来后全链 no-op
+  perceiveDisposed = true // set the sentinel before clearing timers: in-flight GET responses hit no-ops the whole way
   perceiveTimers.forEach((timer) => clearTimeout(timer))
   perceiveTimers.clear()
 })
 
-// ---------- 未关联项目补挂（§4.2：下拉改 project_id，PUT /repos/:id） ----------
+// ---------- Attaching unlinked projects (§4.2: dropdown changes project_id, PUT /repos/:id) ----------
 const attachDlg = ref(false)
 const attachRepo = ref<any>(null)
 const attachProjectId = ref(0)
@@ -520,7 +520,7 @@ async function saveAttachProject() {
   }
   attaching.value = true
   try {
-    // 全量 body（同编辑表单路径）：空 token 保留原密文
+    // Full body (same path as the edit form): an empty token keeps the original ciphertext
     await api.put(`/repos/${attachRepo.value.id}`, { ...attachRepo.value, project_id: attachProjectId.value })
     attachDlg.value = false
     toast(`已补挂到 ${projects.value.find((p) => p.id === attachProjectId.value)?.name || ''}`, 'success')
@@ -539,7 +539,7 @@ async function showFiles(row: any) {
   fileDlg.value = true
 }
 
-// ---------- 代码浏览 drawer（Task 4A）：open/close 由本组件控，RepoBrowser 只吃 repoId ----------
+// ---------- Code-browsing drawer (Task 4A): open/close controlled by this component; RepoBrowser only takes repoId ----------
 const codeDlg = ref(false)
 const codeRepo = ref<any>(null)
 
@@ -564,13 +564,13 @@ async function del(row: any) {
 }
 
 onMounted(() => {
-  // P1-7：消费 ?focus/&keyword（来自影响面/Chat 跳转），随后 replace 去掉 query
+  // P1-7: consume ?focus/&keyword (from impact-surface/Chat jumps), then replace to drop the query
   const focus = Number(route.query.focus)
   const kw = route.query.keyword
   if (kw) keyword.value = String(kw)
   if (focus > 0) highlightId.value = focus
   if (focus > 0 || kw) router.replace({ query: {} })
-  // 徽标数据源（挂靠编辑在 APIs 页，此处只读展示）
+  // Badge data source (attach editing lives on the APIs page; read-only display here)
   loadGroupRefs()
 })
 </script>

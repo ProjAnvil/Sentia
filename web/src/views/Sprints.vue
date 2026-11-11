@@ -52,7 +52,7 @@
             </table>
             <p v-else class="text-xs text-base-content/40">（该迭代下暂无功能）</p>
 
-            <!-- 微服务段（§4.8/§9.1 推导聚合，唯一正式方案）：GET /sprints/:id/services -->
+            <!-- Microservices section (§4.8/§9.1 inference aggregation, the only official scheme): GET /sprints/:id/services -->
             <h5
               class="text-xs font-semibold text-base-content/60 mt-3 mb-1"
               title="由本迭代 PRD 的需求条目挂靠（B2 requirement_repos）推导；PRD 级声明（feature_repos）并入"
@@ -72,7 +72,7 @@
                 </tr>
               </tbody>
             </table>
-            <!-- 空态策略（§8.5/§9.8）：空 = 未挂靠，文案引导回 B2，不静默启发式补 -->
+            <!-- Empty-state policy (§8.5/§9.8): empty = unattached; copy guides back to B2, no silent heuristic filling -->
             <p v-else class="text-xs text-base-content/40">（暂无微服务——需先在 B2 确认需求条目的服务挂靠）</p>
           </td>
         </tr>
@@ -171,10 +171,10 @@ const expanded = ref<Record<number, boolean>>({})
 const sprintFeatures = ref<Record<number, any[]>>({})
 const sprintServices = ref<Record<number, any[]>>({})
 
-// P1-7 跳转定位（sprint 实体目标页，来自 FeatureDetail 迭代 chip）：高亮 + 自动展开
+// P1-7 jump targeting (sprint entity target page, from the FeatureDetail iteration chip): highlight + auto-expand
 const highlightId = ref<number | null>(null)
 
-// A3：名称必填；end ≥ start（custom，挂在 end_date 字段）
+// A3: name required; end ≥ start (custom, attached to the end_date field)
 const { form, errors, run, reset } = useForm(
   {
     name: [{ type: 'required', msg: '请输入名称' }],
@@ -201,8 +201,8 @@ const projects = computed(() => data.value?.projects || [])
 
 const matchSprint = (row: any, kw: string) => `${row.name}`.toLowerCase().includes(kw.toLowerCase())
 
-// 展开行懒加载：功能列表 + 微服务推导聚合（§4.8）并行拉取；结果按行缓存。
-// services 是本轮新端点：非致命（失败归空走「暂无微服务」空态），不连坐功能列表。
+// Expanded-row lazy loading: feature list + microservice inference aggregation (§4.8) fetched in parallel; results cached per row.
+// services is a new endpoint this round: non-fatal (failure resolves to empty and shows the "no microservices yet" empty state); the feature list is not implicated.
 async function lazyLoad(id: number) {
   if (sprintFeatures.value[id]) return
   try {
@@ -232,7 +232,7 @@ async function exportCSV(row: any) {
 }
 function openCreate() {
   if (!canWrite.value) return
-  // §4.4：切换器生效时创建表单预选当前项目
+  // §4.4: the create form preselects the current project when the switcher is active
   reset({ project_id: project.projectId || (projects.value[0]?.id ?? null) })
   dlg.value = true
 }
@@ -256,7 +256,7 @@ async function del(row: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// 消费 ?focus=&keyword=（jump.ts sprint 目标）：高亮该行并自动展开（保留 ?project=）
+// Consume ?focus=&keyword= (jump.ts sprint target): highlight the row and auto-expand (?project= kept)
 onMounted(() => {
   const focus = Number(route.query.focus)
   const kw = route.query.keyword

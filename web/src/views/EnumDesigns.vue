@@ -35,7 +35,7 @@
             <span v-if="row.source === 'ai'" class="badge badge-outline badge-sm ml-1">{{ t('designs.aiGenerated') }}</span>
           </td>
           <td class="text-right whitespace-nowrap">
-            <!-- 草稿行：确认/拒绝（仅可写者可见——只读者无草稿处置动作） -->
+            <!-- Draft row: confirm/reject (visible to writers only — readers get no draft disposal actions) -->
             <template v-if="row.status === 'draft'">
               <template v-if="canWrite">
                 <button class="btn btn-xs btn-outline btn-primary" @click="confirmRow(row)">{{ t('designs.confirmBtn') }}</button>
@@ -150,10 +150,10 @@ const page = ref(1)
 const keyword = ref('')
 const dlg = ref(false)
 const saving = ref(false)
-// 编辑中的行（PUT 全量替换须回显 repo_id 等不可变字段，防止 400「不允许变更所属代码库」）
+// Row being edited (PUT full replacement must echo back immutable fields like repo_id, preventing the 400 "repo change not allowed")
 const editing = ref<any | null>(null)
 
-// 空/合法 JSON 才放行（结构化编辑器超出本期范围，textarea + JSON.parse 校验）
+// Only empty/valid JSON passes (a structured editor is out of scope this phase; textarea + JSON.parse validation)
 const isJSON = (v: string) => {
   if (!v.trim()) return true
   try { JSON.parse(v); return true } catch { return false }
@@ -200,7 +200,7 @@ async function save() {
     saving.value = true
     try {
       if (editing.value) {
-        // PUT 全量替换：repo_id/code/status/source 回显当前行（服务端拒绝 repo_id 变更）
+        // PUT full replacement: repo_id/code/status/source echo the current row (the server rejects repo_id changes)
         await api.put(`/enum-designs/${editing.value.id}`, {
           id: editing.value.id,
           repo_id: editing.value.repo_id,
@@ -221,7 +221,7 @@ async function save() {
     finally { saving.value = false }
   })
 }
-// 草稿定稿：draft → confirmed（DEFINES 图谱边随重建落图，幂等）
+// Draft finalization: draft → confirmed (DEFINES graph edges land via rebuild, idempotent)
 async function confirmRow(row: any) {
   if (!canWrite.value) return
   try {
@@ -229,7 +229,7 @@ async function confirmRow(row: any) {
     reload()
   } catch (e) { toast(errMsg(e), 'error') }
 }
-// 拒绝 = 删行（草稿废弃）
+// Reject = delete the row (draft discarded)
 async function rejectRow(row: any) {
   if (!canWrite.value) return
   const ok = await confirmDialog(

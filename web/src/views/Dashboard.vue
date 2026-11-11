@@ -1,6 +1,6 @@
 <template>
   <div>
-    <!-- 首载骨架：统计卡区 + 下方资源卡/过程指标卡占位 -->
+    <!-- First-load skeleton: stat-card area + placeholders for resource/process metric cards below -->
     <template v-if="loading">
       <PageSkeleton variant="cards" :count="8" />
       <div class="grid md:grid-cols-2 gap-3 mt-4">
@@ -12,7 +12,7 @@
     <ErrorState v-else-if="error" :error="error" title="仪表盘加载失败" @retry="reload" />
 
     <template v-else>
-      <!-- 首次使用引导 -->
+      <!-- First-use guide -->
       <div v-if="onboarding && !onboarding.done" class="card bg-gradient-to-br from-primary/10 to-base-100 shadow-sm mb-4">
         <div class="card-body p-5">
           <div class="flex items-center justify-between flex-wrap gap-2">
@@ -33,18 +33,18 @@
         </div>
       </div>
 
-      <!-- C3：待我确认的审批（零待办不渲染；30s 可见性感知轮询） -->
+      <!-- C3: gate approvals awaiting me (zero pending renders nothing; 30s visibility-aware polling) -->
       <div v-if="pending.length" class="card bg-base-100 shadow-sm mb-4">
         <div class="card-body p-5">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <h3 class="font-bold">待我确认的审批（{{ pending.length }}）</h3>
             <span class="text-xs text-base-content/50">每 30 秒自动刷新</span>
           </div>
-          <!-- 降级条（复用基座语义，compact） -->
+          <!-- Degraded banner (reuses base semantics, compact) -->
           <div v-if="pendingPolling.degraded.value" class="text-xs text-warning bg-warning/10 rounded px-2 py-1 inline-block">
             待办刷新暂不可用，显示上次结果
           </div>
-          <!-- n>5 时按 gate_role 分组小标题 -->
+          <!-- With n>5, grouped subheadings by gate_role -->
           <template v-for="grp in pendingGroups" :key="grp.role">
             <p v-if="pendingGroups.length > 1" class="text-xs font-semibold text-base-content/50 mt-2 mb-1">{{ grp.role }}（{{ grp.items.length }}）</p>
             <div
@@ -142,7 +142,7 @@ import { fmtWaitSeconds, waitOverdue } from '../ui/format'
 
 const { t } = useI18n()
 
-// 页面数据加载走四态契约：请求 _silent（失败由 ErrorState 呈现，不再依赖 toast）
+// Page data loading follows the four-state contract: requests are _silent (failures render via ErrorState, no longer toast-dependent)
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const [st, ob] = await Promise.all([
     api.get('/stats/dashboard', { _silent: true }),
@@ -151,9 +151,9 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
   return { stats: st.data, onboarding: ob.data }
 })
 
-// ---------- C3：待我确认的审批 ----------
-// 独立 useAsyncPage（error 静默——主区已有 ErrorState，待办卡失败只隐藏）+
-// usePolling 30s 低频轮询（_silent，可见性感知与退避由基座承担）。
+// ---------- C3: gate approvals awaiting me ----------
+// A separate useAsyncPage (errors silent — the main area already has an ErrorState; a failed pending card just hides) +
+// usePolling 30s low-frequency polling (_silent; visibility awareness and backoff are handled by the base).
 const { data: pendingData, reload: reloadPending } = useAsyncPage(async () => {
   const { data } = await api.get('/gates/pending', { _silent: true })
   return data || []
@@ -163,7 +163,7 @@ pendingPolling.start()
 reloadPending()
 
 const pending = computed<any[]>(() => pendingData.value || [])
-// 排序沿用服务端（等待最久在前）；n>5 时按 gate_role 分组
+// Ordering stays server-side (longest waiting first); with n>5, grouped by gate_role
 const pendingGroups = computed(() => {
   const items = pending.value
   if (items.length <= 5) return [{ role: '', items }]

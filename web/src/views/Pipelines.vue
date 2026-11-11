@@ -1,6 +1,6 @@
 <template>
   <div>
-    <!-- 汇总统计（Dashboard.vue 同构 stats 卡） -->
+    <!-- Summary stats (same stats cards as Dashboard.vue) -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
       <div class="stat bg-base-100 shadow-sm place-items-center">
         <div class="stat-title text-xs">{{ t('stats.running') }}</div>
@@ -20,7 +20,7 @@
       </div>
     </div>
 
-    <!-- E2：useAsyncPage + DataTable（搜索/分页/空态一次到位）；状态过滤走 toolbar -->
+    <!-- E2: useAsyncPage + DataTable (search/pagination/empty state in one go); status filtering via the toolbar -->
     <DataTable
       v-model:page="page"
       class="mt-4"
@@ -46,7 +46,7 @@
         <th>流水线</th><th>Feature</th><th>阶段进度</th><th>Repo</th><th>状态</th>
       </template>
       <template #row="{ row }">
-        <!-- B1：可点行键盘路径 -->
+        <!-- B1: keyboard path for clickable rows -->
         <tr
           class="cursor-pointer hover:bg-base-200"
           tabindex="0"
@@ -61,7 +61,7 @@
           </td>
           <td><span class="badge badge-ghost badge-sm">Feature #{{ row.feature_id }}</span></td>
           <td>
-            <!-- 阶段进度：4 圆点 status 组件（完成=success，当前=primary 呼吸，未到=默认 base 色） -->
+            <!-- Stage progress: 4-dot status components (completed=success, current=primary pulsing, unreached=default base color) -->
             <div class="flex items-center gap-1.5">
               <span
                 v-for="(s, i) in STAGES"
@@ -101,7 +101,7 @@ const { t } = useI18n()
 const page = ref(1)
 const filter = ref('all')
 
-// E2：四态接基座（_silent，失败由 ErrorState 呈现）
+// E2: four states on the base (_silent; failures render via ErrorState)
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const { data } = await listPipelines()
   return { list: data.pipelines || [], summary: data.summary }
@@ -109,12 +109,12 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
 const list = computed<Pipeline[]>(() => data.value?.list || [])
 const summary = computed(() => data.value?.summary || { running: 0, waiting_review: 0, failed_today: 0, done_today: 0 })
 
-// 阶段顺序与后端 stage 字段口径一致（stage 进入终态后保留，从不清空——
-// failed/rejected 停在失败阶段，见 dotClass 终态分支）
+// Stage order matches the backend stage field semantics (stage is kept after entering a terminal state, never cleared —
+// failed/rejected stops at the failed stage; see dotClass's terminal branches)
 const STAGES = ['dispatching', 'coding', 'testing', 'reporting'] as const
 const STAGE_NAMES: Record<string, string> = { dispatching: '下发', coding: '编码', testing: '测试', reporting: '报告' }
 
-// 前端过滤分组：queued 归入运行中（未结束），paused 归入等审核（等人工恢复）
+// Frontend filter groups: queued goes under running (not finished); paused under awaiting review (awaiting manual resume)
 const RUNNING_STATUSES = ['queued', 'dispatching', 'coding', 'testing', 'reporting']
 const REVIEW_STATUSES = ['waiting_review', 'paused']
 const DONE_STATUSES = ['success', 'failed', 'cancelled', 'rejected']
@@ -129,10 +129,10 @@ const filtered = computed(() => {
 const matchPipe = (row: any, kw: string) =>
   `${row.branch_name || ''} Feature #${row.feature_id} ${pipelineStatusName(row.status)}`.toLowerCase().includes(kw.toLowerCase())
 
-// 阶段圆点着色：先判终态（stage 保留不清空，口径同 PipelineDetail.stageClass）——
-// success 全绿；failed/rejected 按最后 stage：完成段绿 + 失败段 error；
-// cancelled 只点亮已过段灰置其余；非终态按当前 stage：完成段绿、当前段呼吸。
-// daisyUI status 组件修饰类：空串 = 默认 base 色（未到/灰置段）
+// Stage dot coloring: check terminal states first (stage kept, not cleared; same basis as PipelineDetail.stageClass) —
+// success all green; failed/rejected by last stage: completed segments green + failed segment error;
+// cancelled lights only passed segments and grays the rest; non-terminal by current stage: completed segments green, current segment pulsing.
+// daisyUI status component modifier classes: empty string = default base color (unreached/grayed segments)
 function dotClass(p: Pipeline, i: number): string {
   const cur = STAGES.indexOf(p.stage as (typeof STAGES)[number])
   if (p.status === 'success') return 'status-success'

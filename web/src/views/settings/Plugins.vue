@@ -8,13 +8,13 @@
       <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openAdd">+ 添加来源</button>
     </div>
 
-    <!-- B1：页签方向键切换 -->
+    <!-- B1: tab arrow-key switching -->
     <div ref="tablistEl" role="tablist" class="tabs tabs-bordered" @keydown="onTablistKeydown">
       <button role="tab" :aria-selected="tab === 'installed'" class="tab" :class="{ 'tab-active': tab === 'installed' }" @click="tab = 'installed'">已安装</button>
       <button role="tab" :aria-selected="tab === 'market'" class="tab" :class="{ 'tab-active': tab === 'market' }" @click="enterMarket">市场</button>
     </div>
 
-    <!-- Tab: 已安装（E2：四态接入，table 骨架 / ErrorState / 空态文案式） -->
+    <!-- Tab: installed (E2: four-state integration, table skeleton / ErrorState / copy-style empty state) -->
     <div v-if="tab === 'installed'" class="card bg-base-100 shadow-sm">
       <div class="card-body p-0">
         <PageSkeleton v-if="loadingPlugins" variant="table" :count="4" />
@@ -74,7 +74,7 @@
       </div>
     </div>
 
-    <!-- Tab: 市场 -->
+    <!-- Tab: marketplace -->
     <div v-else class="space-y-3">
       <div v-if="registries.length" class="flex items-center gap-2 flex-wrap">
         <select v-model="registryId" class="select select-bordered select-sm min-w-48" aria-label="插件来源">
@@ -90,7 +90,7 @@
         </span>
       </div>
 
-      <!-- 无来源引导 -->
+      <!-- No-source guide -->
       <div v-if="!registries.length" class="card bg-base-100 shadow-sm">
         <div class="card-body p-10 text-center">
           <h4 class="font-bold">先添加来源</h4>
@@ -214,21 +214,21 @@ const deniedText = rbacDeniedText(['entity:write'])
 
 const tab = ref<'installed' | 'market'>('installed')
 
-// 已安装清单
+// Installed list
 const plugins = ref<PluginItem[]>([])
 const loadingPlugins = ref(false)
-// E2：四态——首载错误可重试（重试重拉全部）
+// E2: four states — first-load error retryable (retry refetches everything)
 const loadError = ref<any>(null)
 
-// 来源与市场目录
+// Sources and the marketplace catalog
 const registries = ref<PluginRegistry[]>([])
 const registryId = ref(0)
 const catalog = ref<PluginCatalogItem[]>([])
 const refreshing = ref(false)
 const catalogLoaded = ref(false)
-const marketVisited = ref(false) // 首次进入市场 tab 自动拉一次目录
+const marketVisited = ref(false) // auto-fetch the catalog once on first entry to the marketplace tab
 
-// 添加来源 modal（useForm：地址/名称必填，字段级错误）
+// Add-source modal (useForm: URL/name required, field-level errors)
 const addDlg = ref(false)
 const adding = ref(false)
 const { form: addForm, errors: addErrors, run: runAdd, reset: resetAdd } = useForm(
@@ -239,12 +239,12 @@ const { form: addForm, errors: addErrors, run: runAdd, reset: resetAdd } = useFo
   { name: '', git_url: '' },
 )
 
-// 安装确认 modal
+// Install confirmation modal
 const installDlg = ref(false)
 const installTarget = ref<PluginCatalogItem | null>(null)
 const installing = ref(false)
 
-// B1：页签方向键
+// B1: tab arrow keys
 const tablistEl = ref<HTMLDivElement>()
 function onTablistKeydown(e: KeyboardEvent) {
   if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
@@ -259,8 +259,8 @@ function onTablistKeydown(e: KeyboardEvent) {
 
 const installedMap = computed(() => new Map(plugins.value.map((p) => [p.name, p])))
 
-// 切换来源即弃置上一来源的目录：安装请求用当前 select 值作 registry_id，
-// 旧目录若不清空会出现「看着 A 来源的卡片、实际装到 B 来源」的错配
+// Switching sources discards the previous source's catalog: install requests use the current select value as registry_id;
+// without clearing, you'd see source A's cards while actually installing into source B
 watch(registryId, () => {
   catalog.value = []
   catalogLoaded.value = false
@@ -277,7 +277,7 @@ function sourceBadge(s: string): { cls: string; label: string } {
   return { cls: 'badge-ghost', label: '本地' }
 }
 
-// 来源徽标 tooltip：market/git 显示来源仓库地址，local 显示本地目录约定
+// Source badge tooltip: market/git shows the source repo URL; local shows the local-directory convention
 function sourceTitle(p: PluginItem): string {
   const reg = registries.value.find((r) => r.id === p.registry_id)
   if (p.source_type === 'local') return '本地插件（数据目录 agent/plugins/ 下）'
@@ -297,7 +297,7 @@ async function loadPlugins() {
   }
 }
 
-// E2：重试 = 重拉全部（插件 + 来源）
+// E2: retry = refetch everything (plugins + sources)
 async function loadAll() {
   await Promise.all([loadPlugins(), loadRegistries()])
 }
@@ -306,9 +306,9 @@ async function loadRegistries() {
   try {
     const { data } = await listRegistries()
     registries.value = data
-    // 当前选中项被删/不存在时回落到第一项；无来源则归零（市场 tab 显示引导卡）
+    // Fall back to the first item when the selected one is deleted/missing; zero out when no sources exist (marketplace tab shows the guide card)
     if (!data.some((r) => r.id === registryId.value)) registryId.value = data[0]?.id ?? 0
-  } catch { /* 拦截器已 toast */ }
+  } catch { /* the interceptor already toasted */ }
 }
 
 function enterMarket() {
@@ -319,7 +319,7 @@ function enterMarket() {
   }
 }
 
-// 启停：乐观更新，失败回滚（错误由拦截器 toast）
+// Enable/disable: optimistic update, rollback on failure (errors toasted by the interceptor)
 async function onToggle(p: PluginItem, e: Event) {
   if (!canWrite.value) {
     ;(e.target as HTMLInputElement).checked = p.enabled
@@ -345,7 +345,7 @@ async function onUninstall(p: PluginItem) {
     await uninstallPlugin(p.id)
     toast(`已卸载 ${p.name}`, 'success')
     await loadPlugins()
-  } catch { /* 拦截器已 toast */ }
+  } catch { /* the interceptor already toasted */ }
 }
 
 async function refreshCatalog() {
@@ -356,7 +356,7 @@ async function refreshCatalog() {
     catalog.value = data.plugins ?? []
     catalogLoaded.value = true
   } catch {
-    catalog.value = [] // 拦截器已 toast（502 带克隆/读取原因）
+    catalog.value = [] // the interceptor already toasted (502 carries the clone/read reason)
     catalogLoaded.value = false
   } finally {
     refreshing.value = false
@@ -373,7 +373,7 @@ async function onRemoveRegistry() {
     catalog.value = []
     catalogLoaded.value = false
     await loadRegistries()
-  } catch { /* 拦截器已 toast */ }
+  } catch { /* the interceptor already toasted */ }
 }
 
 function openAdd() {
@@ -394,9 +394,9 @@ async function submitAdd() {
       addDlg.value = false
       await loadRegistries()
       registryId.value = data.id
-      // 地址/凭证有误时此处 502 由拦截器 toast（如「读取 marketplace.json 失败」）
+      // A 502 here from a wrong URL/credentials is toasted by the interceptor (e.g. "failed to read marketplace.json")
       await refreshCatalog()
-    } catch { /* 拦截器已 toast */ } finally {
+    } catch { /* the interceptor already toasted */ } finally {
       adding.value = false
     }
   })
@@ -414,8 +414,8 @@ async function confirmInstall() {
   installing.value = true
   try {
     const existed = installedMap.value.has(item.name)
-    // rev 由后端在安装时解析落库：version 视为 tag pin，空/"HEAD" 会被克隆
-    // registry 解析为真实 HEAD hash（可复现），故沿用 version||"HEAD" 即可
+    // rev is resolved and stored by the backend at install: version is a tag pin; empty/"HEAD" gets resolved by cloning
+    // the registry for the real HEAD hash (reproducible), so version||"HEAD" is fine
     await installPlugin({
       name: item.name,
       registry_id: reg.id,
@@ -426,7 +426,7 @@ async function confirmInstall() {
     toast(existed ? `已更新 ${item.name} → ${item.version || 'HEAD'}` : `已安装 ${item.name}`, 'success')
     installDlg.value = false
     await loadPlugins()
-  } catch { /* 拦截器已 toast，modal 保留供重试 */ } finally {
+  } catch { /* the interceptor already toasted; the modal stays for retry */ } finally {
     installing.value = false
   }
 }

@@ -1,7 +1,7 @@
 <template>
   <div class="flex items-start gap-6 flex-1 min-w-0">
-    <!-- 分区子导航：项来自 GET /menus（RBAC v2 DR8——不可见分区不渲染）；
-         /menus 不可用时静态兜底（全部显示，写权限缺失置灰） -->
+    <!-- Section sub-nav: items from GET /menus (RBAC v2 DR8 — invisible sections are not rendered);
+         static fallback when /menus is unavailable (show all; missing write permissions grayed out) -->
     <aside class="w-56 shrink-0 bg-base-100 border border-base-300 rounded-lg shadow-sm py-2">
       <div class="px-4 pt-2 pb-1 text-xs font-semibold text-base-content/50">{{ t('common.settingsSections') }}</div>
       <nav class="menu px-2 gap-1" aria-label="设置分区">
@@ -17,7 +17,7 @@
       <div v-if="!menu.length" class="px-4 py-6 text-sm text-base-content/40">{{ t('common.noSections') }}</div>
     </aside>
 
-    <!-- 分区页面 -->
+    <!-- Section pages -->
     <div class="flex-1 min-w-0">
       <router-view />
     </div>
@@ -36,8 +36,8 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
 
-// 菜单 key ↔ 分区路径与显示名（RBAC v2：label 以 menu_registry 为准；改名项
-// 「平台集成」→「大模型设置」随 seed 生效，path 不动保深链）
+// Menu key ↔ section path and display name (RBAC v2: label comes from menu_registry; renames
+// like platform-integration → LLM settings land via seed while the path stays fixed to keep deep links)
 const SECTION_PATHS: Record<string, string> = {
   llm: '/settings/integrations',
   repos: '/settings/repos',
@@ -67,7 +67,7 @@ const menu = computed(() => {
       .filter((m) => SECTION_PATHS[m.key])
       .map((m) => ({ path: SECTION_PATHS[m.key], name: menuLabel(m.key, m.label), denied: undefined as string | undefined }))
   }
-  // 兜底：全部显示，写权限缺失置灰 + tooltip（B2，仍可进入只读浏览）
+  // Fallback: show all; missing write permissions gray out + tooltip (B2; read-only browsing still allowed)
   const d = (...actions: string[]) => (actions.some((a) => auth.can(a)) ? undefined : rbacDeniedText(actions))
   return FALLBACK.map((f) => ({
     path: SECTION_PATHS[f.key],
@@ -78,7 +78,7 @@ const menu = computed(() => {
 
 const isActive = (path: string) => route.path.startsWith(path)
 
-// 深链兜底：目标分区不可见时重定向到第一个可见分区（UIUX 裁定：不渲染 404）
+// Deep-link fallback: redirect to the first visible section when the target is invisible (UIUX ruling: no 404 rendering)
 watch(
   () => [route.path, menu.value.length] as const,
   ([path]) => {

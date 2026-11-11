@@ -33,7 +33,7 @@
             <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">编辑</button>
             <button class="btn btn-xs btn-ghost text-success" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'pass')">通过</button>
             <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'fail')">失败</button>
-            <!-- 行内操作「常驻 2+更多▾」（P2-8）：删除入下拉 -->
+            <!-- Inline actions "always 2 + more▾" (P2-8): delete goes into the dropdown -->
             <div v-if="canWrite" class="dropdown dropdown-end inline-block">
               <button class="btn btn-xs btn-ghost" tabindex="0" aria-label="更多操作">更多 ▾</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
@@ -81,7 +81,7 @@ const keyword = ref('')
 const dlg = ref(false)
 const editId = ref<number | null>(null)
 
-// P1-7 跳转上下文：?focus={id}&keyword={title} 定位行（消费后 replace 去掉 query）
+// P1-7 jump context: ?focus={id}&keyword={title} locates the row (replace drops the query after consumption)
 const highlightId = ref<number | null>(null)
 onMounted(() => {
   const focus = Number(route.query.focus)

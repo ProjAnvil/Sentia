@@ -2,18 +2,18 @@
   <div class="drawer lg:drawer-open">
     <input id="nav-drawer" type="checkbox" class="drawer-toggle" v-model="drawerOpen" />
     <div class="drawer-content flex flex-col min-h-screen">
-      <!-- 跳到主内容（P2-1 skip link） -->
+      <!-- Skip to main content (P2-1 skip link) -->
       <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">跳到主内容</a>
 
-      <!-- 顶栏：左标题，右侧 = 项目切换器（需求①）→ LLM badge → 组切换 → 用户 -->
+      <!-- Top bar: title on the left; right side = project switcher (requirement ①) → LLM badge → group switch → user -->
       <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
-        <!-- shrink-0：<lg 右簇控件极多，左簇不加保护会被压到 0 宽，☰ 开关被盖住不可点 -->
+        <!-- shrink-0: below lg the right cluster has many controls; without protection the left cluster collapses to 0 width and the ☰ toggle gets covered and unclickable -->
         <div class="flex items-center gap-3 min-w-0 shrink-0">
           <label for="nav-drawer" class="btn btn-ghost btn-sm lg:hidden"><span aria-hidden="true">☰</span><span class="sr-only">{{ t('common.openNav') }}</span></label>
           <span class="font-semibold truncate">{{ title }}</span>
         </div>
         <div class="flex items-center gap-3">
-          <!-- project 全局切换器（物料关联规格 §4.1）：全局工作上下文，不是页面级筛选 -->
+          <!-- Global project switcher (materials-to-specs §4.1): the global working context, not a page-level filter -->
           <div class="dropdown dropdown-end">
             <div tabindex="0" role="button" class="btn btn-xs btn-outline gap-1.5 max-w-56" :aria-label="t('common.projectScope')">
               <span class="truncate">{{ currentProjectName }}</span>
@@ -31,14 +31,14 @@
               </li>
             </ul>
           </div>
-          <!-- LLM badge 降噪（P2-4）：仅可配置者（llm:write / admin）可见可点 -->
+          <!-- LLM badge noise reduction (P2-4): visible and clickable only to configurators (llm:write / admin) -->
           <button
             v-if="canConfigureLlm"
             class="btn btn-xs btn-ghost gap-1.5"
             :title="auth.llmAvailable ? 'LLM 已接入' : 'LLM 未配置（规则降级）'"
             @click="router.push('/settings/integrations')"
           >
-            <!-- status 组件就地三元：单布尔、仅此一处，不抽进 labels.ts -->
+            <!-- status component with an inline ternary: a single boolean, only here, not extracted into labels.ts -->
             <span class="status" :class="auth.llmAvailable ? 'status-success' : 'status-warning'"></span>
             LLM
           </button>
@@ -50,7 +50,7 @@
           >
             <option v-for="g in auth.groups" :key="g" :value="g">{{ groupName(g) }}</option>
           </select>
-          <!-- 语言切换（i18n 规格）：zh-CN 默认，en-US 切换即时生效并持久化 -->
+          <!-- Language switch (i18n spec): zh-CN default; en-US takes effect immediately and persists -->
           <select
             class="select select-bordered select-xs w-20"
             :aria-label="t('common.language')"
@@ -66,12 +66,12 @@
       </header>
 
       <main id="main" class="flex-1 overflow-y-auto p-6 bg-base-200">
-        <!-- :key = 当前项目：切换项目时页面组件整体重挂，列表数据按新范围重载（§4.1） -->
+        <!-- :key = current project: switching projects remounts the page component so list data reloads for the new scope (§4.1) -->
         <router-view :key="project.projectId" />
       </main>
     </div>
 
-    <!-- 侧边导航：<lg 抽屉（路由变化自动收起），≥lg 常驻；项来自 GET /menus（RBAC v2 唯一事实源），静态数组兜底 -->
+    <!-- Side nav: drawer below <lg (auto-collapses on route change), persistent ≥lg; items from GET /menus (RBAC v2 single source of truth), static array as fallback -->
     <div class="drawer-side z-40">
       <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
       <aside class="w-56 shrink-0 bg-base-100 border-r border-base-300 flex flex-col">
@@ -107,8 +107,8 @@ const project = useProject()
 const route = useRoute()
 const router = useRouter()
 
-// <lg 抽屉导航（daisyUI drawer）：开合由 #nav-drawer checkbox 驱动；路由变化即收起
-// （移动端选完菜单自动关闭；≥lg lg:drawer-open 侧栏常驻，checkbox 不参与）
+// Drawer nav below <lg (daisyUI drawer): open/close driven by the #nav-drawer checkbox; collapses on route change
+// (on mobile, picking a menu auto-closes; ≥lg lg:drawer-open keeps the sidebar persistent, checkbox uninvolved)
 const drawerOpen = ref(false)
 watch(
   () => route.fullPath,
@@ -117,14 +117,14 @@ watch(
   },
 )
 
-// 菜单 key ↔ 路由（RBAC v2：/menus 只发 key/label/group，路径映射在前端维护）
+// Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend)
 const MENU_PATHS: Record<string, string> = {
   dashboard: '/', features: '/features', pipelines: '/pipelines', apis: '/apis',
   'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
   'test-cases': '/test-cases', sprints: '/sprints',
   releases: '/releases', chat: '/chat',
 }
-// 静态兜底（/menus 不可用时）：全员业务区 + 问答置灰（B2 策略）
+// Static fallback (when /menus is unavailable): everyone gets business sections + Q&A grayed out (B2 policy)
 const FALLBACK = [
   { key: 'dashboard', label: '仪表盘' }, { key: 'features', label: '功能(Feature)' },
   { key: 'pipelines', label: '执行流水线' }, { key: 'apis', label: 'API 接口' },
@@ -140,7 +140,7 @@ const mainMenu = computed(() => {
     : FALLBACK
   return rows.filter((m) => MENU_PATHS[m.key]).map((m) => ({ ...m, path: MENU_PATHS[m.key] }))
 })
-// 设置入口：任一设置分区可见（main 菜单里不含设置项，由 Settings 页内分区渲染）
+// Settings entry: visible if any settings section is (the main menu has no settings item; sections render inside the Settings page)
 const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.length)
 const navItems = computed(() => {
   const items = mainMenu.value.map((m) => ({
@@ -160,11 +160,11 @@ const currentProjectName = computed(
 )
 function pickProject(id: number) {
   project.setProject(id)
-  // 收起 dropdown（焦点元素失焦即关闭）
+  // Collapse the dropdown (blurring the focused element closes it)
   ;(document.activeElement as HTMLElement | null)?.blur()
 }
 
-// P2-4 / RBAC v2：LLM 配置是系统管理员信息——llm:write（admin 直通）
+// P2-4 / RBAC v2: LLM configuration is system-administrator information — llm:write (admin passes through)
 const canConfigureLlm = computed(() => auth.can('llm:write'))
 
 onMounted(() => {
@@ -172,14 +172,14 @@ onMounted(() => {
   project.ensureLoaded()
 })
 
-// ---------- ?project= 双向同步（§4.1/§9.5） ----------
+// ---------- ?project= two-way sync (§4.1/§9.5) ----------
 function queryProjectId(): number {
   const q = route.query.project
   return Number(Array.isArray(q) ? q[0] : q) || 0
 }
 
-// URL → store：?project= 显式出现且与 store 不一致（深链/分享/手改地址）时以 URL 为准。
-// adopting 标记抑制本周期反向回写，避免「URL 改 → 采纳 → 又按旧 store 回写」抖动。
+// URL → store: when ?project= appears explicitly and differs from the store (deep link/share/hand-edited address), the URL wins.
+// The adopting flag suppresses this cycle's reverse write-back, avoiding "URL changed → adopted → written back from the stale store" flapping.
 let adopting = false
 watch(
   () => route.query.project,
@@ -194,9 +194,9 @@ watch(
   },
 )
 
-// store → URL：选定项目追加到当前页 URL（replace 不入历史栈），「全部项目」移除参数；
-// 页面跳转或清理 query 后自动补齐，保证 ?project= 深链随处可用。「全部」只能经下拉
-// 显式选择（手删 URL 参数视为无效操作，会被补回）。
+// store → URL: a selected project is appended to the current page URL (replace, no history entry); "all projects" removes the param;
+// navigation or query cleanup re-adds it automatically, keeping ?project= deep links usable everywhere. "All" is reachable only via the dropdown
+// (deleting the URL param by hand counts as invalid and gets re-added).
 watch(
   [() => project.projectId, () => route.fullPath],
   () => {

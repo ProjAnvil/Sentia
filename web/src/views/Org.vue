@@ -57,7 +57,7 @@
       </table>
     </div>
 
-    <!-- 邀请人员（AppModal + useForm：邮箱/姓名/初始密码必填） -->
+    <!-- Invite member (AppModal + useForm: email/name/initial password required) -->
     <AppModal :open="dlg" title="邀请人员" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
@@ -144,7 +144,7 @@ const { form, errors, run, reset } = useForm(
   { email: '', name: '', password: '', groups: ['开发'] },
 )
 
-// i18n DR3：矩阵列=英文组键（role_matrix.role 存量已迁移英文），表头显示走字典
+// i18n DR3: matrix columns = English group keys (existing role_matrix.role values already migrated to English); header display goes through the dictionary
 const roles = ['product', 'development', 'testing', 'operations', 'architect', 'admin']
 const groupNames = computed(() => groups.value.map((g) => g.name))
 const actions = computed(() => [...new Set(matrix.value.map((m: any) => m.action))].sort())

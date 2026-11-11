@@ -5,7 +5,7 @@
       <span class="text-sm text-base-content/50">定稿 spec 派发给 Agent，自动编码、测试并报告</span>
     </div>
 
-    <!-- feature 状态门禁：仅 planned / implementing 可下发（与后端校验同口径） -->
+    <!-- Feature status gate: only planned / implementing can dispatch (same basis as backend validation) -->
     <div v-if="feature && !canDispatch" role="alert" class="alert alert-warning text-sm mt-4">
       <span>Feature #{{ feature.id }}「{{ feature.title }}」当前状态为 {{ feature.state }}，仅 planned / implementing 可下发执行，请先推进状态。</span>
     </div>
@@ -14,10 +14,10 @@
       <li v-for="(name, i) in stepNames" :key="name" class="step" :class="{ 'step-primary': i < step }">{{ name }}</li>
     </ul>
 
-    <!-- ① Feature + spec 版本 -->
+    <!-- (1) Feature + spec version -->
     <div v-if="step === 1" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-4">
-        <!-- E2：features 拉取失败 → 步骤 1 内联 ErrorState（retry 只重拉 features） -->
+        <!-- E2: features fetch failure → inline ErrorState in step 1 (retry refetches only features) -->
         <div v-if="featuresError" role="alert" class="alert alert-error text-sm py-2">
           <span>Feature 列表加载失败：{{ featuresError }}</span>
           <button class="btn btn-xs btn-outline" @click="loadFeatures">重试</button>
@@ -39,8 +39,8 @@
           <p v-else-if="featureId && !wizardSpecGroups.length" class="text-sm text-base-content/50 py-2">
             {{ featureSharded ? '该 Feature 的系统需求分片尚未生成 spec（请先运行 B4 生成分片 spec 并冻结）。' : '该 Feature 暂无 spec 版本，请先在 Feature 详情生成并冻结 spec。' }}
           </p>
-          <!-- §9.4：spec 按系统需求分片分组；分片引用可留空 spec_version（下发时
-               后端取该分片最新冻结版）；feature 有分片时 legacy 全量组不作为下发基线 -->
+          <!-- §9.4: specs grouped by system-requirement shard; a shard reference may leave spec_version empty (at dispatch
+               the backend takes the shard's latest frozen version); when the feature has shards, the legacy full group is not a dispatch baseline -->
           <div v-else-if="wizardSpecGroups.length" class="space-y-2">
             <div v-for="g in wizardSpecGroups" :key="g.srId" class="rounded border border-base-200">
               <div class="text-xs font-semibold px-3 py-1.5 bg-base-200/50 rounded-t" :title="g.srId > 0 ? `SR${g.srId}` : undefined">{{ specGroupLabel(g) }}</div>
@@ -64,7 +64,7 @@
       </div>
     </div>
 
-    <!-- ② 代码库 + 基线分支 -->
+    <!-- (2) Repo + baseline branch -->
     <div v-else-if="step === 2" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-4">
         <fieldset class="fieldset">
@@ -103,7 +103,7 @@
       </div>
     </div>
 
-    <!-- ③ 运行器 -->
+    <!-- (3) Runner -->
     <div v-else-if="step === 3" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-4">
         <fieldset class="fieldset">
@@ -133,7 +133,7 @@
       </div>
     </div>
 
-    <!-- ④ 确认 -->
+    <!-- (4) Confirm -->
     <div v-else-if="step === 4" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-3">
         <h4 class="font-semibold">下发配置汇总</h4>
@@ -153,7 +153,7 @@
       </div>
     </div>
 
-    <!-- 底部导航 -->
+    <!-- Bottom navigation -->
     <div class="flex items-center gap-2 mt-4">
       <button class="btn btn-sm btn-ghost" @click="router.back()">取消</button>
       <div class="ml-auto flex gap-2">
@@ -162,7 +162,7 @@
       </div>
     </div>
 
-    <!-- 确认下发 modal（AppModal，E2/P2-1） -->
+    <!-- Dispatch confirmation modal (AppModal, E2/P2-1) -->
     <AppModal :open="confirmDlg" title="确认下发执行" @close="confirmDlg = false">
       <table class="table table-zebra table-sm">
         <tbody>
@@ -174,7 +174,7 @@
         </tbody>
       </table>
       <p class="text-xs text-base-content/50 mt-3">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
-      <!-- 409（如同 repo 已有运行中流水线）内联展示，modal 保持打开 -->
+      <!-- 409 (e.g. a pipeline already running for the repo) shown inline, modal stays open -->
       <div v-if="submitErr" role="alert" class="alert alert-error text-sm mt-3 py-2">
         <span>{{ submitErr }}</span>
       </div>
@@ -212,7 +212,7 @@ interface RepoRow { id: number; name: string; default_branch: string; descriptio
 interface ExecutorRow { name: string; available: boolean; reason: string }
 
 const auth = useAuth()
-// 后端创建流水线要求 entity:write
+// The backend requires entity:write to create a pipeline
 const canCreate = computed(() => auth.can('entity:write'))
 const deniedText = rbacDeniedText(['entity:write'])
 
@@ -222,15 +222,15 @@ const router = useRouter()
 const stepNames = ['选 Spec 版本', '代码库与分支', '选运行器', '确认下发']
 const step = ref(1)
 
-// 选中态
+// Selection state
 const featureId = ref<number | null>(null)
-// §9.4 g：spec 选择编码为 `${srId}:${version|''}`——srId>0 = 分片引用，version
-// 空 = 自动取最新冻结版（spec_version 可缺省）；srId=0 = legacy 全量（版本必选）。
+// §9.4 g: the spec selection is encoded `${srId}:${version|''}` — srId>0 = shard reference; version
+// empty = latest frozen automatically (spec_version may be omitted); srId=0 = legacy full (version required).
 const specPick = ref('')
 const repoId = ref<number | null>(null)
 const executor = ref('')
 
-// 数据
+// Data
 const features = ref<FeatureRow[]>([])
 const feature = ref<FeatureRow | null>(null)
 const specVersions = ref<SpecVerRow[]>([])
@@ -239,11 +239,11 @@ const artifacts = ref<any>({})
 const repos = ref<RepoRow[]>([])
 const executors = ref<ExecutorRow[]>([])
 
-// E2：features 拉取失败 → 步骤 1 内联 ErrorState（retry 只重拉 features）
+// E2: features fetch failure → inline ErrorState in step 1 (retry refetches only features)
 const loadingFeatures = ref(false)
 const featuresError = ref('')
 
-// E2/A3：基线分支字段级校验（nextHint 保留为流程闸）
+// E2/A3: baseline-branch field-level validation (nextHint stays as the flow gate)
 const { form: branchForm, errors: branchErrors, run: runBranch } = useForm(
   { baseBranch: [{ type: 'required', msg: '请填写执行基线分支' }] },
   { baseBranch: '' },
@@ -253,20 +253,20 @@ const baseBranch = computed({
   set: (v: string) => (branchForm.baseBranch = v),
 })
 
-// 加载/流程态
+// Loading / flow state
 const loadingSpecs = ref(false)
 const loadingRepos = ref(false)
 const loadingExecutors = ref(false)
 const executorsLoaded = ref(false)
 const confirmDlg = ref(false)
 const creating = ref(false)
-// 提交冲突（409，如「该代码库已有运行中流水线」）：modal 内联展示，不关闭。
+// Submit conflict (409, e.g. "a pipeline is already running for this repo"): shown inline in the modal, not closed.
 const submitErr = ref('')
 
-// feature 状态门禁：仅 planned（首次）/ implementing（重跑）可下发。
+// Feature status gate: only planned (first run) / implementing (rerun) can dispatch.
 const canDispatch = computed(() => !!feature.value && ['planned', 'implementing'].includes(feature.value.state))
-// §9.4：spec 平铺版本按系统需求分片分组；feature 有分片时 legacy 全量组不作为
-// 下发基线（srID=0 会被后端按 repo 自动解析成分片，legacy 版本选择无意义）。
+// §9.4: flat spec versions grouped by system-requirement shard; when the feature has shards, the legacy full group is not a
+// dispatch baseline (srId=0 gets auto-resolved by the backend per repo into a shard; picking a legacy version is meaningless).
 const specGroups = computed<SpecGroup[]>(() => groupSpecVersions(specVersions.value))
 const featureSharded = computed(() => sysreqs.value.length > 0)
 const wizardSpecGroups = computed(() =>
@@ -285,13 +285,13 @@ const selectedSpec = computed(() =>
 )
 const selectedShard = computed(() => sysreqs.value.find((s) => s.id === selSpecSR.value) || null)
 const selectedRepo = computed(() => repos.value.find((r) => r.id === repoId.value) || null)
-// plan 预检：后端 LatestPlan 缺失会直接 400，前端提前闸掉（字段同 FeatureDetail plan tab）。
+// plan pre-check: a missing backend LatestPlan would 400 outright; the frontend gates early (same fields as the FeatureDetail plan tab).
 const hasPlan = computed(() => !!artifacts.value?.plan)
-// 所选 repo 下的系统需求分片（§9.4 g：repo 一致性校验与唯一分片自动解析）
+// System-requirement shards under the selected repo (§9.4 g: repo consistency check and unique-shard auto-resolution)
 const repoShards = computed(() => (repoId.value ? sysreqs.value.filter((s) => s.repo_id === repoId.value) : []))
-// 终提闸门：feature 状态 / spec 冻结 / plan 存在（三项均为后端强校验），
-// 任一不满足则 step4 与确认 modal 的「确认下发」禁用 + title 说明原因。
-// 分片自动版本（spec_version 缺省）→ 后端取最新冻结版：该分片须至少存在一个冻结版。
+// Final submission gate: feature status / spec frozen / plan exists (all three strictly validated by the backend);
+// any miss disables step 4 and the confirm modal's "confirm dispatch" + a title explaining why.
+// Shard auto version (spec_version omitted) → backend takes the latest frozen: that shard must have at least one frozen version.
 const dispatchBlock = computed(() => {
   if (!canDispatch.value) return `feature 状态为 ${feature.value?.state}，不可下发`
   if (!selSpecSR.value && !selSpecVer.value) return '请选择 spec 版本'
@@ -304,7 +304,7 @@ const dispatchBlock = computed(() => {
   return undefined
 })
 
-// 各步「下一步」就绪条件；未就绪按钮禁用 + title 提示原因。
+// Each step's "next" readiness condition; unready disables the button + a title explaining why.
 const canNext = computed(() => !nextHint.value)
 const nextHint = computed(() => {
   if (step.value === 1) {
@@ -314,7 +314,7 @@ const nextHint = computed(() => {
   } else if (step.value === 2) {
     if (!repoId.value) return '请选择代码库'
     if (!baseBranch.value) return '请填写执行基线分支'
-    // §9.4 g：repo × 分片一致性（后端 resolvePipelineSystemRequirement 同口径）
+    // §9.4 g: repo × shard consistency (same basis as backend resolvePipelineSystemRequirement)
     if (featureSharded.value) {
       const shards = repoShards.value
       if (!shards.length) return '该代码库在本 feature 下无系统需求分片（请先补系统需求或重跑 B4）'
@@ -330,8 +330,8 @@ const nextHint = computed(() => {
   return undefined
 })
 
-// 选 repo 自动解析唯一分片：spec 选择切到该分片（版本留空 = 自动取最新冻结版；
-// 用户已显式选了该分片的具体版本则不覆盖）。多条分片需用户回第一步手选。
+// Selecting a repo auto-resolves a unique shard: the spec selection switches to it (empty version = latest frozen automatically;
+// not overridden if the user explicitly picked a concrete version of that shard). Multiple shards require a manual pick back in step 1.
 watch(repoShards, (list) => {
   if (!featureSharded.value || !repoId.value || list.length !== 1) return
   const only = list[0]
@@ -344,7 +344,7 @@ const snippet = (s: string) => (s || '').slice(0, 100).replace(/\s+/g, ' ')
 
 async function next() {
   if (!canNext.value) return
-  // 未冻结版本可选中，但离开 step1 前需二次确认（终提被闸，仅供预览后续步骤）。
+  // Unfrozen versions can be selected, but leaving step 1 needs a second confirmation (final submission stays gated; only for previewing later steps).
   if (step.value === 1) {
     const cur = selectedSpec.value
     if (cur && !cur.frozen) {
@@ -355,7 +355,7 @@ async function next() {
       if (!go) return
     }
   }
-  // step2：分支字段级校验（nextHint 仍是流程闸，此处补可见错误）
+  // step2: branch field-level validation (nextHint stays the flow gate; visible errors added here)
   if (step.value === 2) {
     const ok = await runBranch(async () => {})
     if (!ok) return
@@ -365,7 +365,7 @@ async function next() {
 }
 
 function onRepoPick(r: RepoRow) {
-  // 分支默认跟随所选代码库的默认分支（输入触发已出错字段的重校验，错消即清）。
+  // The branch defaults to the selected repo's default branch (input re-validates errored fields; clears once fixed).
   baseBranch.value = r.default_branch || 'main'
 }
 
@@ -376,11 +376,11 @@ async function loadExecutors() {
     const { data } = await fetchExecutors()
     executors.value = data || []
     executorsLoaded.value = true
-  } catch { /* 拦截器已 toast */ }
+  } catch { /* the interceptor already toasted */ }
   finally { loadingExecutors.value = false }
 }
 
-// 打开确认 modal：清掉上次的提交冲突提示。
+// Opening the confirm modal: clear the previous submit-conflict notice.
 function openConfirm() {
   submitErr.value = ''
   confirmDlg.value = true
@@ -390,8 +390,8 @@ async function submit() {
   if (creating.value || dispatchBlock.value || !canCreate.value) return
   creating.value = true
   try {
-    // §9.4 g：分片引用带 system_requirement_id，spec_version 可缺省（后端取该
-    // 分片最新冻结版）；legacy 全量路径 spec_version 必填。
+    // §9.4 g: a shard reference carries system_requirement_id; spec_version may be omitted (the backend takes the
+    // shard's latest frozen version); the legacy full path requires spec_version.
     const body: { feature_id: number; repo_id: number; base_branch: string; executor: string; spec_version?: number; system_requirement_id?: number } = {
       feature_id: featureId.value!,
       repo_id: repoId.value!,
@@ -410,16 +410,16 @@ async function submit() {
     confirmDlg.value = false
     router.push(`/pipelines/${data.id}`)
   } catch (e) {
-    // 409 冲突（同 repo 已有运行中流水线等）在 modal 内联展示，modal 保持
-    // 打开可改选/重试；其余错误由 http 拦截器统一 toast。
+    // 409 conflicts (e.g. a pipeline already running for the repo) show inline in the modal, which stays
+    // open for re-picking/retrying; other errors are toasted uniformly by the http interceptor.
     if (e?.response?.status === 409) submitErr.value = errMsg(e)
   } finally {
     creating.value = false
   }
 }
 
-// 切换 feature：重拉详情 + spec 版本 + 系统需求 + artifacts（plan 预检；并预取
-// repo 列表），清空下游选择。系统需求拉取失败按空处理（降级为 legacy 全量选择）。
+// Switching feature: refetch details + spec versions + system requirements + artifacts (plan pre-check; also prefetch
+// the repo list), clearing downstream selections. A system-requirements fetch failure is treated as empty (degraded to legacy full selection).
 watch(featureId, async (id) => {
   feature.value = null
   specVersions.value = []
@@ -445,17 +445,17 @@ watch(featureId, async (id) => {
     sysreqs.value = srq.data || []
     if (needRepos) repos.value = rs.data || []
     artifacts.value = art.data || {}
-    // 默认选择：分片 feature → 首个分片组（有冻结版选冻结版，否则留空=自动）；
-    // legacy feature → 最新冻结版本，无冻结版落最新版本（badge 警告 + 二次确认）。
+    // Default selection: sharded feature → first shard group (frozen version if any, otherwise empty=auto);
+    // legacy feature → newest frozen version, falling to the newest version if none frozen (badge warning + second confirmation).
     specPick.value = defaultSpecPick()
-  } catch { /* 拦截器已 toast */ }
+  } catch { /* the interceptor already toasted */ }
   finally {
     loadingSpecs.value = false
     loadingRepos.value = false
   }
 })
 
-// 默认 spec 选择（编码 `${srId}:${version|''}`，见 specPick 注释）
+// Default spec selection (encoded `${srId}:${version|''}`, see the specPick comment)
 function defaultSpecPick(): string {
   const groups = wizardSpecGroups.value
   if (!groups.length) return ''
@@ -469,11 +469,11 @@ onMounted(async () => {
   const q = route.query.feature
   const qid = Number(Array.isArray(q) ? q[0] : q)
   await loadFeatures()
-  // 入口 query：/pipelines/new?feature=<id>，预选后仍可在 step1 改选。
+  // Entry query: /pipelines/new?feature=<id>; after preselecting it can still be changed in step 1.
   if (qid > 0) featureId.value = qid
 })
 
-// E2：features 独立拉取（失败呈现步骤 1 内联 ErrorState，可单独重试）
+// E2: features fetched independently (failure shows step 1's inline ErrorState, retryable on its own)
 async function loadFeatures() {
   loadingFeatures.value = true
   featuresError.value = ''
