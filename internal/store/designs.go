@@ -46,7 +46,7 @@ func (k DesignKind) table() (string, error) {
 	case DesignKindRedisKey:
 		return "redis_keys", nil
 	default:
-		return "", fmt.Errorf("store: 未知设计类型 %q", string(k))
+		return "", fmt.Errorf("store: unknown design kind %q", string(k))
 	}
 }
 
@@ -60,7 +60,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (string, error) {
 	case DesignKindEnum:
 		r, ok := row.(*model.EnumDesign)
 		if !ok {
-			return "", fmt.Errorf("store: %s 需要 *model.EnumDesign, got %T", kind, row)
+			return "", fmt.Errorf("store: %s requires *model.EnumDesign, got %T", kind, row)
 		}
 		confirmed, draftID, err := s.probeDesignDraft("enum_designs", map[string]any{"repo_id": r.RepoID, "code": r.Code})
 		if err != nil {
@@ -82,7 +82,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (string, error) {
 	case DesignKindDatabase:
 		r, ok := row.(*model.DatabaseDesign)
 		if !ok {
-			return "", fmt.Errorf("store: %s 需要 *model.DatabaseDesign, got %T", kind, row)
+			return "", fmt.Errorf("store: %s requires *model.DatabaseDesign, got %T", kind, row)
 		}
 		confirmed, draftID, err := s.probeDesignDraft("database_designs", map[string]any{"repo_id": r.RepoID, "name": r.Name})
 		if err != nil {
@@ -104,7 +104,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (string, error) {
 	case DesignKindRedisKey:
 		r, ok := row.(*model.RedisKeyDesign)
 		if !ok {
-			return "", fmt.Errorf("store: %s 需要 *model.RedisKeyDesign, got %T", kind, row)
+			return "", fmt.Errorf("store: %s requires *model.RedisKeyDesign, got %T", kind, row)
 		}
 		confirmed, draftID, err := s.probeDesignDraft("redis_keys", map[string]any{"repo_id": r.RepoID, "key_pattern": r.KeyPattern})
 		if err != nil {
@@ -124,7 +124,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (string, error) {
 		r.CreatedAt = Now()
 		return UpsertActionCreated, s.db.Create(r).Error
 	default:
-		return "", fmt.Errorf("store: 未知设计类型 %q", string(kind))
+		return "", fmt.Errorf("store: unknown design kind %q", string(kind))
 	}
 }
 
@@ -173,7 +173,7 @@ func (s *Store) ListDesigns(kind DesignKind, repoID int64) (any, error) {
 	case DesignKindRedisKey:
 		return s.ListRedisKeys(repoID)
 	default:
-		return nil, fmt.Errorf("store: 未知设计类型 %q", string(kind))
+		return nil, fmt.Errorf("store: unknown design kind %q", string(kind))
 	}
 }
 
@@ -200,7 +200,7 @@ func (s *Store) GetDesign(kind DesignKind, id int64) (any, error) {
 		}
 		return &r, nil
 	default:
-		return nil, fmt.Errorf("store: 未知设计类型 %q", string(kind))
+		return nil, fmt.Errorf("store: unknown design kind %q", string(kind))
 	}
 }
 
@@ -211,7 +211,7 @@ func (s *Store) CreateDesign(kind DesignKind, row any) error {
 	case DesignKindEnum:
 		r, ok := row.(*model.EnumDesign)
 		if !ok {
-			return fmt.Errorf("store: %s 需要 *model.EnumDesign, got %T", kind, row)
+			return fmt.Errorf("store: %s requires *model.EnumDesign, got %T", kind, row)
 		}
 		if r.Status == "" {
 			r.Status = designStatusConfirmed
@@ -224,7 +224,7 @@ func (s *Store) CreateDesign(kind DesignKind, row any) error {
 	case DesignKindDatabase:
 		r, ok := row.(*model.DatabaseDesign)
 		if !ok {
-			return fmt.Errorf("store: %s 需要 *model.DatabaseDesign, got %T", kind, row)
+			return fmt.Errorf("store: %s requires *model.DatabaseDesign, got %T", kind, row)
 		}
 		if r.Status == "" {
 			r.Status = designStatusConfirmed
@@ -237,7 +237,7 @@ func (s *Store) CreateDesign(kind DesignKind, row any) error {
 	case DesignKindRedisKey:
 		r, ok := row.(*model.RedisKeyDesign)
 		if !ok {
-			return fmt.Errorf("store: %s 需要 *model.RedisKeyDesign, got %T", kind, row)
+			return fmt.Errorf("store: %s requires *model.RedisKeyDesign, got %T", kind, row)
 		}
 		if r.Status == "" {
 			r.Status = designStatusConfirmed
@@ -248,7 +248,7 @@ func (s *Store) CreateDesign(kind DesignKind, row any) error {
 		r.CreatedAt = Now()
 		return s.db.Create(r).Error
 	default:
-		return fmt.Errorf("store: 未知设计类型 %q", string(kind))
+		return fmt.Errorf("store: unknown design kind %q", string(kind))
 	}
 }
 
@@ -259,7 +259,7 @@ func (s *Store) UpdateDesign(kind DesignKind, row any) error {
 	case DesignKindEnum:
 		r, ok := row.(*model.EnumDesign)
 		if !ok {
-			return fmt.Errorf("store: %s 需要 *model.EnumDesign, got %T", kind, row)
+			return fmt.Errorf("store: %s requires *model.EnumDesign, got %T", kind, row)
 		}
 		return s.updateDesignRow(kind, r.ID, map[string]any{
 			"project_id": r.ProjectID, "name": r.Name, "description": r.Description,
@@ -268,7 +268,7 @@ func (s *Store) UpdateDesign(kind DesignKind, row any) error {
 	case DesignKindDatabase:
 		r, ok := row.(*model.DatabaseDesign)
 		if !ok {
-			return fmt.Errorf("store: %s 需要 *model.DatabaseDesign, got %T", kind, row)
+			return fmt.Errorf("store: %s requires *model.DatabaseDesign, got %T", kind, row)
 		}
 		return s.updateDesignRow(kind, r.ID, map[string]any{
 			"database_id": r.DatabaseID, "description": r.Description,
@@ -277,14 +277,14 @@ func (s *Store) UpdateDesign(kind DesignKind, row any) error {
 	case DesignKindRedisKey:
 		r, ok := row.(*model.RedisKeyDesign)
 		if !ok {
-			return fmt.Errorf("store: %s 需要 *model.RedisKeyDesign, got %T", kind, row)
+			return fmt.Errorf("store: %s requires *model.RedisKeyDesign, got %T", kind, row)
 		}
 		return s.updateDesignRow(kind, r.ID, map[string]any{
 			"feature_id": r.FeatureID, "ttl": r.TTL, "value_struct": r.ValueStruct,
 			"serialization": r.Serialization, "scenario": r.Scenario,
 		})
 	default:
-		return fmt.Errorf("store: 未知设计类型 %q", string(kind))
+		return fmt.Errorf("store: unknown design kind %q", string(kind))
 	}
 }
 
@@ -314,7 +314,7 @@ func (s *Store) DeleteDesign(kind DesignKind, id int64) error {
 	case DesignKindRedisKey:
 		return s.db.Delete(&model.RedisKeyDesign{}, id).Error
 	default:
-		return fmt.Errorf("store: 未知设计类型 %q", string(kind))
+		return fmt.Errorf("store: unknown design kind %q", string(kind))
 	}
 }
 

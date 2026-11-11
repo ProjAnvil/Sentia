@@ -153,7 +153,7 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 		in.Ctx = context.Background()
 	}
 	if in.Worktree == "" {
-		return ExecResult{}, fmt.Errorf("ExecInput.Worktree 为空,拒绝执行")
+		return ExecResult{}, fmt.Errorf("ExecInput.Worktree is empty, refusing to execute")
 	}
 	ctx, cancel := context.WithCancel(in.Ctx)
 	defer cancel()
@@ -172,7 +172,7 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 	}
 	taskBranch, err := currentBranch(in.Worktree)
 	if err != nil {
-		return ExecResult{}, fmt.Errorf("解析 worktree 当前分支失败: %w", err)
+		return ExecResult{}, fmt.Errorf("failed to resolve worktree current branch: %w", err)
 	}
 	opts.CanUseTool = canUseToolPolicy(taskBranch)
 
@@ -236,17 +236,17 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 				runErr = err
 			}
 		case <-ctx.Done():
-			return res, fmt.Errorf("claude 执行被中断: %w", ctx.Err())
+			return res, fmt.Errorf("claude execution interrupted: %w", ctx.Err())
 		}
 	}
 	if runErr != nil {
-		return res, fmt.Errorf("claude 执行出错: %w", runErr)
+		return res, fmt.Errorf("claude execution error: %w", runErr)
 	}
 	if resultIs {
-		return res, fmt.Errorf("claude 执行失败: %s", res.FinalText)
+		return res, fmt.Errorf("claude execution failed: %s", res.FinalText)
 	}
 	if res.SessionID == "" && res.FinalText == "" {
-		return res, fmt.Errorf("claude 执行未返回结果帧")
+		return res, fmt.Errorf("claude execution returned no result frame")
 	}
 	return res, nil
 }

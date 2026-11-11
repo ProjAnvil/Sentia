@@ -41,7 +41,7 @@ func SnapshotDB(dbType, dsn string) (string, error) {
 	case "postgres":
 		snap, err = snapshotInformationSchema("postgres", dsn)
 	default:
-		return "", fmt.Errorf("不支持的 DB 类型: %s", dbType)
+		return "", fmt.Errorf("unsupported DB type: %s", dbType)
 	}
 	if err != nil {
 		return "", err

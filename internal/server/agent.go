@@ -213,7 +213,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		}
 	}
 	if body.FeatureID <= 0 || body.RepoID <= 0 {
-		return bodyErr(c, errors.New("feature_id、repo_id 必填且为正整数"))
+		return bodyErr(c, errors.New("feature_id and repo_id are required and must be positive integers"))
 	}
 	executorName := strings.TrimSpace(body.Executor)
 	if executorName == "" {
@@ -238,18 +238,18 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 				return bodyErr(c, err)
 			}
 			if !frozen {
-				return bodyErr(c, fmt.Errorf("spec 分片未冻结（feature %d 系统需求 %d 版本 %d），请先冻结后再下发",
+				return bodyErr(c, fmt.Errorf("spec shard not frozen (feature %d system requirement %d version %d), freeze it before dispatch",
 					body.FeatureID, sr.ID, specVersion))
 			}
 		} else {
 			specContent, specVersion, err = s.St.LatestFrozenSpecShard(body.FeatureID, sr.ID)
 			if err != nil {
-				return bodyErr(c, fmt.Errorf("系统需求 %d 无冻结 spec 分片（先过 B4 gate）: %v", sr.ID, err))
+				return bodyErr(c, fmt.Errorf("system requirement %d has no frozen spec shard (pass the B4 gate first): %v", sr.ID, err))
 			}
 		}
 	} else {
 		if specVersion <= 0 {
-			return bodyErr(c, errors.New("feature_id、spec_version、repo_id 必填且为正整数"))
+			return bodyErr(c, errors.New("feature_id, spec_version and repo_id are required and must be positive integers"))
 		}
 		var frozen bool
 		specContent, frozen, err = s.St.GetSpecVersion(body.FeatureID, 0, specVersion)
@@ -257,7 +257,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 			return bodyErr(c, err)
 		}
 		if !frozen {
-			return bodyErr(c, fmt.Errorf("spec 未冻结（feature %d 版本 %d），请先冻结后再下发", body.FeatureID, specVersion))
+			return bodyErr(c, fmt.Errorf("spec not frozen (feature %d version %d), freeze it before dispatch", body.FeatureID, specVersion))
 		}
 	}
 
@@ -267,7 +267,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	if feat.State != "planned" && feat.State != "implementing" {
-		return bodyErr(c, fmt.Errorf("feature 状态为 %s，仅 planned/implementing 可下发", feat.State))
+		return bodyErr(c, fmt.Errorf("feature state is %s, only planned/implementing can be dispatched", feat.State))
 	}
 
 	// plan 快照：runner 据此拼装执行提示词，缺 plan 直接拒绝。分片引用取该
@@ -297,7 +297,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 			}
 		}
 		if !linked {
-			return bodyErr(c, fmt.Errorf("repo %d 未挂靠该 feature（挂靠中的 repo: %v）", body.RepoID, repoIDs))
+			return bodyErr(c, fmt.Errorf("repo %d is not attached to this feature (attached repos: %v)", body.RepoID, repoIDs))
 		}
 	}
 	// TODO(B2): feature 无挂靠数据时仅校验 repo 存在，待 B2 挂靠必填后收紧。
@@ -318,7 +318,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if ok, reason := ex.Available(); !ok {
-		return bodyErr(c, fmt.Errorf("执行器 %s 不可用: %s", executorName, reason))
+		return bodyErr(c, fmt.Errorf("executor %s unavailable: %s", executorName, reason))
 	}
 
 	// 副作用链：感知 repo（确保克隆 + 拿 HEAD）→ 快照冻结 → 建流水线。
@@ -378,13 +378,13 @@ func (s *Server) resolvePipelineSystemRequirement(featureID, repoID, srID int64)
 	if srID > 0 {
 		sr, err := s.St.GetSystemRequirement(srID)
 		if err != nil {
-			return nil, fmt.Errorf("系统需求 %d 不存在", srID)
+			return nil, fmt.Errorf("system requirement %d not found", srID)
 		}
 		if sr.FeatureID != featureID {
-			return nil, fmt.Errorf("系统需求 %d 不属于 feature %d", srID, featureID)
+			return nil, fmt.Errorf("system requirement %d does not belong to feature %d", srID, featureID)
 		}
 		if sr.RepoID != repoID {
-			return nil, fmt.Errorf("repo 一致性校验失败：系统需求 %d 挂 repo %d，与下发 repo %d 不符",
+			return nil, fmt.Errorf("repo consistency check failed: system requirement %d is attached to repo %d, which does not match dispatched repo %d",
 				srID, sr.RepoID, repoID)
 		}
 		return sr, nil
@@ -403,9 +403,9 @@ func (s *Server) resolvePipelineSystemRequirement(featureID, repoID, srID int64)
 	}
 	switch {
 	case n == 0:
-		return nil, fmt.Errorf("repo %d 在 feature %d 下无系统需求分片（B4 按系统需求分片生成 spec，请先补系统需求或重跑 B4）", repoID, featureID)
+		return nil, fmt.Errorf("repo %d has no system requirement shard under feature %d (B4 generates spec per system requirement shard; add system requirements or re-run B4 first)", repoID, featureID)
 	case n > 1:
-		return nil, fmt.Errorf("repo %d 在 feature %d 下有 %d 条系统需求分片，须显式指定 system_requirement_id", repoID, featureID, n)
+		return nil, fmt.Errorf("repo %d has %d system requirement shards under feature %d, system_requirement_id must be specified explicitly", repoID, featureID, n)
 	}
 	return hit, nil
 }
@@ -449,11 +449,11 @@ type pluginSnapshotItem struct {
 func (s *Server) buildPluginSnapshot() (string, error) {
 	items, err := s.St.EnabledPlugins()
 	if err != nil {
-		return "", fmt.Errorf("读取启用插件失败: %w", err)
+		return "", fmt.Errorf("failed to read enabled plugins: %w", err)
 	}
 	regs, err := s.St.ListRegistries()
 	if err != nil {
-		return "", fmt.Errorf("读取插件 registry 失败: %w", err)
+		return "", fmt.Errorf("failed to read plugin registry: %w", err)
 	}
 	regURL := make(map[int64]string, len(regs))
 	for _, r := range regs {
@@ -466,15 +466,15 @@ func (s *Server) buildPluginSnapshot() (string, error) {
 		case "market", "git":
 			url = regURL[it.RegistryID]
 			if url == "" {
-				return "", fmt.Errorf("插件 %s 的 registry(%d) 未登记或已删除，无法解析 git_url", it.Name, it.RegistryID)
+				return "", fmt.Errorf("registry(%d) of plugin %s is not registered or was deleted, cannot resolve git_url", it.RegistryID, it.Name)
 			}
 			if it.Rev == "" {
-				return "", fmt.Errorf("插件 %s（%s 项）缺少 rev pin", it.Name, it.SourceType)
+				return "", fmt.Errorf("plugin %s (%s entry) missing rev pin", it.Name, it.SourceType)
 			}
 		case "local":
 			url = filepath.Join(s.DataDir, "agent", "plugins", it.Name)
 		default:
-			return "", fmt.Errorf("插件 %s 来源类型 %q 不支持（须为 market|git|local）", it.Name, it.SourceType)
+			return "", fmt.Errorf("plugin %s source type %q unsupported (must be market|git|local)", it.Name, it.SourceType)
 		}
 		out = append(out, pluginSnapshotItem{
 			Name: it.Name, SourceType: it.SourceType, Rev: it.Rev, GitURL: url,
@@ -482,7 +482,7 @@ func (s *Server) buildPluginSnapshot() (string, error) {
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return "", fmt.Errorf("序列化插件快照失败: %w", err)
+		return "", fmt.Errorf("failed to serialize plugin snapshot: %w", err)
 	}
 	return string(b), nil
 }
@@ -511,12 +511,12 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 	switch strings.TrimSpace(body.Action) {
 	case "pause":
 		if err := s.St.PausePipeline(id); err != nil {
-			return s.conflictErr(c, id, "running", err)
+			return s.conflictErr(c, err)
 		}
 		s.St.Audit(u.ID, u.Name, "pipeline.pause", "pipeline", id, "")
 	case "resume", "retry":
 		if err := s.St.ResumePipelineToQueued(id); err != nil {
-			return s.conflictErr(c, id, "paused|failed", err)
+			return s.conflictErr(c, err)
 		}
 		auditAction := "pipeline.resume"
 		if body.Action == "retry" {
@@ -525,11 +525,11 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 		s.St.Audit(u.ID, u.Name, auditAction, "pipeline", id, body.Action)
 	case "cancel":
 		if err := s.St.CancelPipeline(id); err != nil {
-			return s.conflictErr(c, id, "non-terminal", err)
+			return s.conflictErr(c, err)
 		}
 		s.St.Audit(u.ID, u.Name, "pipeline.cancel", "pipeline", id, "")
 	default:
-		return bodyErr(c, fmt.Errorf("不支持的动作 %q（须为 pause|resume|cancel|retry）", body.Action))
+		return bodyErr(c, fmt.Errorf("unsupported action %q (must be pause|resume|cancel|retry)", body.Action))
 	}
 	return c.JSON(fiber.Map{"ok": true})
 }
@@ -559,14 +559,14 @@ func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if !body.Approve && strings.TrimSpace(body.Comment) == "" {
-		return bodyErr(c, errors.New("驳回必须填写 comment"))
+		return bodyErr(c, errors.New("rejection requires a comment"))
 	}
 	p, err := s.St.GetPipeline(id)
 	if err != nil {
 		return pipelineErr(c, err)
 	}
 	if err := s.St.ReviewPipeline(id, body.Approve, body.Comment, u.Name); err != nil {
-		return s.conflictErr(c, id, "waiting_review", err)
+		return s.conflictErr(c, err)
 	}
 	if body.Approve {
 		if err := s.St.AdvanceFeature(p.FeatureID, "in_test", u.Name, u.ID); err != nil {
@@ -600,7 +600,7 @@ func (s *Server) handlePipelineBackfill(c *fiber.Ctx) error {
 		return pipelineErr(c, err)
 	}
 	if strings.TrimSpace(p.TestReport) == "" {
-		return bodyErr(c, errors.New("流水线尚无测试报告，无法回填"))
+		return bodyErr(c, errors.New("pipeline has no test report yet, cannot backfill"))
 	}
 	if err := s.St.SetFeatureArtifact(p.FeatureID, "test_report", p.TestReport); err != nil {
 		// Coded exit: spec 3.2 lands the artifact write failure here (500).
@@ -620,19 +620,22 @@ func pipelineErr(c *fiber.Ctx, err error) error {
 	return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 }
 
-// conflictErr maps a conditional-update (state guard) failure to coded exits:
-// not found → 404 PIPELINE_NOT_FOUND; a state mismatch re-reads the row and
-// fills the PIPELINE_STATE_INVALID (409) template with the live status; a
-// failed re-read falls back to INTERNAL_ERROR. expect carries the caller-side
-// expected status set (the store guard keeps the authoritative wording until
-// its P1 sentinel upgrade).
-func (s *Server) conflictErr(c *fiber.Ctx, id int64, expect string, err error) error {
+// conflictErr maps a conditional-update (state guard) failure to coded
+// exits: not found → 404 PIPELINE_NOT_FOUND; a state mismatch arrives as a
+// sentinel-wrapped store error (store.ErrPipelineStateInvalid carrying the
+// live status and expected-set wording) and is decoded through the startup
+// sentinel binding, so the 409 keeps the store guard's authoritative message;
+// anything else falls back to INTERNAL_ERROR. The provisional caller-side
+// expect literals were retired with the T7 sentinel upgrade (spec 8-P1.2).
+func (s *Server) conflictErr(c *fiber.Ctx, err error) error {
 	if errors.Is(err, store.ErrNotFound) {
 		// Coded exit: keep the errors.Is branch during migration (spec 4.4).
 		return errcode.FailWrap(c, err, errcode.PIPELINE_NOT_FOUND)
 	}
-	if p, rerr := s.St.GetPipeline(id); rerr == nil {
-		return errcode.FailWrap(c, err, errcode.PIPELINE_STATE_INVALID, id, p.Status, expect)
+	if errors.Is(err, store.ErrPipelineStateInvalid) {
+		// Sentinel decode: code/status from the registry binding, message
+		// from the store guard's English wording.
+		return errcode.Respond(c, err)
 	}
 	return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 }
@@ -675,7 +678,7 @@ func (s *Server) handleCreatePluginRegistry(c *fiber.Ctx) error {
 	}
 	body.Name, body.GitURL = strings.TrimSpace(body.Name), strings.TrimSpace(body.GitURL)
 	if body.Name == "" || body.GitURL == "" {
-		return bodyErr(c, errors.New("name 与 git_url 必填"))
+		return bodyErr(c, errors.New("name and git_url are required"))
 	}
 	r := &model.PluginRegistry{Name: body.Name, GitURL: body.GitURL, AddedBy: u.Name}
 	if err := s.St.CreateRegistry(r); err != nil {
@@ -711,18 +714,18 @@ func (s *Server) handleDeletePluginRegistry(c *fiber.Ctx) error {
 func (s *Server) cloneRegistryTemp(reg *model.PluginRegistry) (string, error) {
 	base := filepath.Join(s.DataDir, "tmp")
 	if err := os.MkdirAll(base, 0o755); err != nil {
-		return "", fmt.Errorf("创建临时目录失败: %w", err)
+		return "", fmt.Errorf("failed to create temp directory: %w", err)
 	}
 	tmp, err := os.MkdirTemp(base, fmt.Sprintf("registry-%d-", reg.ID))
 	if err != nil {
-		return "", fmt.Errorf("创建临时目录失败: %w", err)
+		return "", fmt.Errorf("failed to create temp directory: %w", err)
 	}
 	// CloneOrPull 以「目录存在」判定为已有克隆走 Pull 分支，MkdirTemp 预建的
 	// 空目录会被误判；这里只用 MkdirTemp 保证名字唯一，随即删除交由全新克隆。
 	_ = os.Remove(tmp)
 	if err := gitutil.CloneOrPull(tmp, reg.GitURL, ""); err != nil {
 		_ = os.RemoveAll(tmp)
-		return "", fmt.Errorf("克隆 registry 源失败: %w", err)
+		return "", fmt.Errorf("failed to clone registry source: %w", err)
 	}
 	return tmp, nil
 }
@@ -738,7 +741,7 @@ func (s *Server) resolveRegistryHead(reg *model.PluginRegistry) (string, error) 
 	defer os.RemoveAll(tmp)
 	hash, err := gitutil.HeadHash(tmp)
 	if err != nil {
-		return "", fmt.Errorf("解析 registry HEAD 失败: %w", err)
+		return "", fmt.Errorf("failed to resolve registry HEAD: %w", err)
 	}
 	return hash, nil
 }
@@ -841,16 +844,16 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 	}
 	body.Name = strings.TrimSpace(body.Name)
 	if body.Name == "" {
-		return bodyErr(c, errors.New("name 必填"))
+		return bodyErr(c, errors.New("name is required"))
 	}
 	switch body.SourceType {
 	case "market", "git":
 		if body.RegistryID <= 0 {
-			return bodyErr(c, errors.New("market/git 插件必须指定 registry_id"))
+			return bodyErr(c, errors.New("market/git plugins must specify registry_id"))
 		}
 		reg, err := s.findRegistry(body.RegistryID)
 		if err != nil {
-			return bodyErr(c, fmt.Errorf("registry %d 不存在", body.RegistryID))
+			return bodyErr(c, fmt.Errorf("registry %d not found", body.RegistryID))
 		}
 		rev, err := s.resolvePluginRev(reg, body.Rev)
 		if err != nil {
@@ -861,7 +864,7 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 	case "local":
 		body.RegistryID = 0
 	default:
-		return bodyErr(c, fmt.Errorf("source_type %q 不支持（须为 market|git|local）", body.SourceType))
+		return bodyErr(c, fmt.Errorf("source_type %q unsupported (must be market|git|local)", body.SourceType))
 	}
 	body.Enabled = true // 安装即启用；停用走 PATCH
 	body.InstalledBy = u.Name

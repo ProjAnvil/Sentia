@@ -15,7 +15,7 @@ import (
 
 // ErrPerceptionRunning 同 repo 已有 queued/running 感知任务（防重入），
 // server 层映射 409。
-var ErrPerceptionRunning = errors.New("store: 该仓库已有感知任务排队或执行中")
+var ErrPerceptionRunning = errors.New("store: perception already queued or running for this repo")
 
 // 感知任务状态（model.PerceptionTask.Status 取值）。
 const (
@@ -31,14 +31,14 @@ const (
 // 的竞态窗口）；无新行（RETURNING 空）即防重入命中。
 func (s *Store) EnqueuePerception(repoID int64, kinds []string) (int64, error) {
 	if repoID <= 0 {
-		return 0, fmt.Errorf("store: repoID 必须为正, got %d", repoID)
+		return 0, fmt.Errorf("store: repoID must be positive, got %d", repoID)
 	}
 	if len(kinds) == 0 {
-		return 0, errors.New("store: kinds 不能为空")
+		return 0, errors.New("store: kinds must not be empty")
 	}
 	for _, k := range kinds {
 		if _, err := DesignKind(k).table(); err != nil {
-			return 0, fmt.Errorf("store: 未知感知类型 %q", k)
+			return 0, fmt.Errorf("store: unknown perception kind %q", k)
 		}
 	}
 	var id int64

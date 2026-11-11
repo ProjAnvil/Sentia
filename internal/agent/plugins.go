@@ -55,31 +55,31 @@ func MaterializePlugins(pluginsDir string, items []model.PluginItem) ([]Material
 // materializeOne 物化单个插件项。
 func materializeOne(pluginsDir string, it model.PluginItem) (MaterializedPlugin, error) {
 	if it.Name == "" {
-		return MaterializedPlugin{}, fmt.Errorf("插件项缺少 name,无法物化")
+		return MaterializedPlugin{}, fmt.Errorf("plugin entry missing name, cannot materialize")
 	}
 	if err := safePathSegment(it.Name); err != nil {
-		return MaterializedPlugin{}, fmt.Errorf("插件 %s 的 name 非法: %w", it.Name, err)
+		return MaterializedPlugin{}, fmt.Errorf("plugin %s has invalid name: %w", it.Name, err)
 	}
 
 	switch it.SourceType {
 	case "local":
 		if it.GitURL == "" {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 缺少本地路径(local 项 GitURL 必填)", it.Name)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s missing local path (GitURL required for local entries)", it.Name)
 		}
 		if err := ValidatePluginDir(it.GitURL); err != nil {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 校验失败: %w", it.Name, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s verification failed: %w", it.Name, err)
 		}
 		return MaterializedPlugin{Name: it.Name, Rev: it.Rev, Path: it.GitURL}, nil
 
 	case "market", "git":
 		if it.GitURL == "" {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 缺少 GitURL(%s 项必填,应由 registry 解析)", it.Name, it.SourceType)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s missing GitURL (required for %s entries, expected to be resolved by registry)", it.Name, it.SourceType)
 		}
 		if it.Rev == "" {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 缺少 rev pin,无法物化", it.Name)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s missing rev pin, cannot materialize", it.Name)
 		}
 		if err := safePathSegment(it.Rev); err != nil {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 的 rev %s 非法: %w", it.Name, it.Rev, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s has invalid rev %s: %w", it.Name, it.Rev, err)
 		}
 
 		target := filepath.Join(pluginsDir, fmt.Sprintf("%s@%s", it.Name, it.Rev))
@@ -89,7 +89,7 @@ func materializeOne(pluginsDir string, it model.PluginItem) (MaterializedPlugin,
 		}
 
 		if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 创建目录 %s 失败: %w", it.Name, pluginsDir, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s failed to create directory %s: %w", it.Name, pluginsDir, err)
 		}
 		// 浅克隆/拉取(纯 go-git);token 语义由 URL 侧承载,此处传空。
 		if err := gitutil.CloneOrPull(target, it.GitURL, ""); err != nil {
@@ -98,28 +98,28 @@ func materializeOne(pluginsDir string, it model.PluginItem) (MaterializedPlugin,
 			// 让下次从干净 clone 开始。只清理本次物化失败的 target;幂等
 			// 跳过与已成功目录不走此路径。
 			if rmErr := os.RemoveAll(target); rmErr != nil {
-				return MaterializedPlugin{}, fmt.Errorf("插件 %s 克隆失败: %w(清理残留目录 %s 也失败: %v)", it.Name, err, target, rmErr)
+				return MaterializedPlugin{}, fmt.Errorf("plugin %s clone failed: %w (cleanup of leftover directory %s also failed: %v)", it.Name, err, target, rmErr)
 			}
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 克隆失败: %w", it.Name, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s clone failed: %w", it.Name, err)
 		}
 		// 无全局 identity 的环境需要 local config 才能 checkout/后续 commit。
 		if _, err := runGit(target, "config", "user.name", agentGitUser); err != nil {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 设置 git identity 失败: %w", it.Name, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s failed to set git identity: %w", it.Name, err)
 		}
 		if _, err := runGit(target, "config", "user.email", agentGitEmail); err != nil {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 设置 git identity 失败: %w", it.Name, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s failed to set git identity: %w", it.Name, err)
 		}
 		// checkout pin 的 rev(commit hash / tag / branch)。
 		if _, err := runGit(target, "checkout", it.Rev); err != nil {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s checkout rev %s 失败: %w", it.Name, it.Rev, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s failed to checkout rev %s: %w", it.Name, it.Rev, err)
 		}
 		if err := ValidatePluginDir(target); err != nil {
-			return MaterializedPlugin{}, fmt.Errorf("插件 %s 校验失败: %w", it.Name, err)
+			return MaterializedPlugin{}, fmt.Errorf("plugin %s verification failed: %w", it.Name, err)
 		}
 		return MaterializedPlugin{Name: it.Name, Rev: it.Rev, Path: target}, nil
 
 	default:
-		return MaterializedPlugin{}, fmt.Errorf("插件 %s 来源类型 %q 不支持(须为 market|git|local)", it.Name, it.SourceType)
+		return MaterializedPlugin{}, fmt.Errorf("plugin %s source type %q unsupported (must be market|git|local)", it.Name, it.SourceType)
 	}
 }
 
@@ -127,7 +127,7 @@ func materializeOne(pluginsDir string, it model.PluginItem) (MaterializedPlugin,
 // pluginsDir(name@rev 直接拼进路径)。
 func safePathSegment(seg string) error {
 	if seg == "." || seg == ".." || strings.ContainsAny(seg, `/\`) {
-		return fmt.Errorf("%q 不能作为路径段", seg)
+		return fmt.Errorf("%q is not usable as a path segment", seg)
 	}
 	return nil
 }
@@ -138,16 +138,16 @@ func ValidatePluginDir(path string) error {
 	manifestPath := filepath.Join(path, ".claude-plugin", "plugin.json")
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return fmt.Errorf("读取 %s 失败: %w", manifestPath, err)
+		return fmt.Errorf("failed to read %s: %w", manifestPath, err)
 	}
 	var manifest struct {
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return fmt.Errorf("解析 %s 失败: %w", manifestPath, err)
+		return fmt.Errorf("failed to parse %s: %w", manifestPath, err)
 	}
 	if manifest.Name == "" {
-		return fmt.Errorf("%s 缺少非空 name", manifestPath)
+		return fmt.Errorf("%s missing non-empty name", manifestPath)
 	}
 	return nil
 }

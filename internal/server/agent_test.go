@@ -98,7 +98,7 @@ func TestResolvePluginRevCloneFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("克隆不存在的源应报错")
 	}
-	if !strings.Contains(err.Error(), "克隆 registry 源失败") {
+	if !strings.Contains(err.Error(), "failed to clone registry source") {
 		t.Fatalf("错误应带克隆失败原因, got %v", err)
 	}
 }

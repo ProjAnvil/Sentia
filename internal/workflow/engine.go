@@ -211,7 +211,7 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 	case "B8":
 		out, err = e.b8Release(ctx, featureID, runID)
 	default:
-		return fmt.Errorf("未知节点 %s", nodeID)
+		return fmt.Errorf("unknown node %s", nodeID)
 	}
 	if err != nil {
 		return err
@@ -607,7 +607,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 				}
 			}
 			if len(targets) == 0 {
-				return nil, fmt.Errorf("驳回分片 system_requirement %d 不属于 feature %d", focusSR, featureID)
+				return nil, fmt.Errorf("reject-target shard system_requirement %d does not belong to feature %d", focusSR, featureID)
 			}
 		}
 		shards := make([]map[string]any, 0, len(targets))

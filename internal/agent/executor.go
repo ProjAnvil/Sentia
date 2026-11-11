@@ -93,7 +93,7 @@ func FindExecutor(name string) (Executor, error) {
 	for _, ex := range list {
 		names = append(names, ex.Name())
 	}
-	return nil, fmt.Errorf("执行器 %q 未注册(可用: %s)", name, strings.Join(names, ", "))
+	return nil, fmt.Errorf("executor %q not registered (available: %s)", name, strings.Join(names, ", "))
 }
 
 // agentCtxKey 是本包 context key 的私有类型,避免与他包冲突。

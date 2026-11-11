@@ -20,9 +20,9 @@ const (
 
 // 文件读取哨兵错误：调用方以 errors.Is 判别。
 var (
-	ErrTraversal = errors.New("sense: 路径越界（穿越或符号链接逃逸）")
-	ErrBinary    = errors.New("sense: 二进制文件")
-	ErrTooLarge  = errors.New("sense: 文件超过 10MB 上限")
+	ErrTraversal = errors.New("sense: path escapes repository root (traversal or symlink escape)")
+	ErrBinary    = errors.New("sense: binary file")
+	ErrTooLarge  = errors.New("sense: file exceeds 10MB limit")
 )
 
 // FileContent 是一次读取的结果。Size 记录真实文件大小；窗口模式下

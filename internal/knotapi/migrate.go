@@ -52,7 +52,7 @@ func (legacyAPI) TableName() string { return "apis" }
 func ImportLegacyAPI(db *gorm.DB, in LegacyAPIInput) (*knotmodels.API, error) {
 	g, err := GetOrCreateGroup(db, in.GroupName)
 	if err != nil {
-		return nil, fmt.Errorf("取分组 %s: %w", in.GroupName, err)
+		return nil, fmt.Errorf("get group %s: %w", in.GroupName, err)
 	}
 	typ := strings.ToUpper(strings.TrimSpace(in.Type))
 	if typ != "RPC" {
@@ -68,13 +68,13 @@ func ImportLegacyAPI(db *gorm.DB, in LegacyAPIInput) (*knotmodels.API, error) {
 		Note:     buildNote(in.GroupPath, in.Doc, in.Example),
 	}
 	if err := db.Create(a).Error; err != nil {
-		return nil, fmt.Errorf("写入接口 %s: %w", in.Name, err)
+		return nil, fmt.Errorf("write API %s: %w", in.Name, err)
 	}
 	if err := saveSchemaParams(db, a.ID, "request", in.RequestSchema); err != nil {
-		return nil, fmt.Errorf("接口 %s 请求参数: %w", in.Name, err)
+		return nil, fmt.Errorf("API %s request params: %w", in.Name, err)
 	}
 	if err := saveSchemaParams(db, a.ID, "response", in.ResponseSchema); err != nil {
-		return nil, fmt.Errorf("接口 %s 响应参数: %w", in.Name, err)
+		return nil, fmt.Errorf("API %s response params: %w", in.Name, err)
 	}
 	return a, nil
 }
@@ -89,14 +89,14 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 	}
 	var legacyN int64
 	if err := db.Table("apis").Count(&legacyN).Error; err != nil {
-		return fmt.Errorf("统计旧接口: %w", err)
+		return fmt.Errorf("count legacy APIs: %w", err)
 	}
 	if legacyN == 0 {
 		return nil
 	}
 	var knotN int64
 	if err := db.Table(knotmodels.API{}.TableName()).Count(&knotN).Error; err != nil {
-		return fmt.Errorf("统计 Knot 接口: %w", err)
+		return fmt.Errorf("count Knot APIs: %w", err)
 	}
 	if knotN > 0 {
 		log.Printf("knotapi: Knot 表已有 %d 条接口，跳过旧表 apis 迁移", knotN)
@@ -110,7 +110,7 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 			Name string
 		}{}
 		if err := db.Table("repos").Select("id, name").Scan(&rows).Error; err != nil {
-			return fmt.Errorf("读取代码库: %w", err)
+			return fmt.Errorf("read repos: %w", err)
 		}
 		for _, r := range rows {
 			names[r.ID] = r.Name
@@ -118,7 +118,7 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 	}
 	var legacy []legacyAPI
 	if err := db.Table("apis").Order("id").Find(&legacy).Error; err != nil {
-		return fmt.Errorf("读取旧接口: %w", err)
+		return fmt.Errorf("read legacy APIs: %w", err)
 	}
 	groups := map[string]bool{}
 	orders := map[string]int{} // 分组内 Order 递增
@@ -150,7 +150,7 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("迁移旧接口（共 %d 条，已回滚）: %w", len(legacy), err)
+		return fmt.Errorf("migrate legacy APIs (%d total, rolled back): %w", len(legacy), err)
 	}
 	log.Printf("knotapi: 旧表 apis 迁移完成：%d 条接口 / %d 个分组（旧表保留，后续人工清理）",
 		len(legacy), len(groups))
@@ -172,14 +172,14 @@ func BackfillRepoGroups(db *gorm.DB) error {
 		Name string
 	}
 	if err := db.Table("repos").Select("id, name").Find(&repos).Error; err != nil {
-		return fmt.Errorf("读取代码库: %w", err)
+		return fmt.Errorf("read repos: %w", err)
 	}
 	if len(repos) == 0 {
 		return nil
 	}
 	var groups []knotmodels.Group
 	if err := db.Find(&groups).Error; err != nil {
-		return fmt.Errorf("读取 Knot 分组: %w", err)
+		return fmt.Errorf("read Knot groups: %w", err)
 	}
 	groupIDByName := map[string]uint{}
 	for _, g := range groups {
@@ -187,7 +187,7 @@ func BackfillRepoGroups(db *gorm.DB) error {
 	}
 	var existing []model.RepoGroup
 	if err := db.Find(&existing).Error; err != nil {
-		return fmt.Errorf("读取已有关联: %w", err)
+		return fmt.Errorf("read existing associations: %w", err)
 	}
 	seen := map[string]bool{}
 	for _, x := range existing {
@@ -206,7 +206,7 @@ func BackfillRepoGroups(db *gorm.DB) error {
 	}
 	// 幂等兜底：并发/异常重复时主键冲突忽略
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(links, 200).Error; err != nil {
-		return fmt.Errorf("回填 repo 分组关联: %w", err)
+		return fmt.Errorf("backfill repo-group associations: %w", err)
 	}
 	log.Printf("knotapi: repo_groups 回填完成：补 %d 条同名关联", len(links))
 	return nil
@@ -248,7 +248,7 @@ func saveSchemaParams(db *gorm.DB, apiID uint, paramType, schema string) error {
 				ParamType: paramType, Order: n.Order,
 			}
 			if err := db.Create(&p).Error; err != nil {
-				return fmt.Errorf("写入参数 %s: %w", n.Name, err)
+				return fmt.Errorf("write param %s: %w", n.Name, err)
 			}
 			if len(n.Children) > 0 {
 				if err := walk(&p.ID, n.Children); err != nil {

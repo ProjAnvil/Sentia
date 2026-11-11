@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-var ErrUnavailable = errors.New("LLM 不可用")
+var ErrUnavailable = errors.New("LLM unavailable")
 
 // Provider 是可插拔 LLM 端点。
 // 四种调用对齐 Porto 范式：Complete / Stream / Structured / WithTools（D 层）。
@@ -131,7 +131,7 @@ func (o *openAI) Complete(ctx context.Context, system, user string) (string, err
 		return "", err
 	}
 	if len(out.Choices) == 0 {
-		return "", errors.New("LLM 返回空结果")
+		return "", errors.New("LLM returned empty result")
 	}
 	return out.Choices[0].Message.Content, nil
 }
@@ -197,7 +197,7 @@ func (o *openAI) Structured(ctx context.Context, system, user string, schema map
 	}
 	var raw json.RawMessage
 	if err := json.Unmarshal([]byte(s), &raw); err != nil {
-		return nil, fmt.Errorf("LLM 输出不是合法 JSON: %v", err)
+		return nil, fmt.Errorf("LLM output is not valid JSON: %v", err)
 	}
 	return raw, nil
 }
@@ -231,7 +231,7 @@ func (o *openAI) WithTools(ctx context.Context, system, user string, tools []Too
 		}
 		resp.Body.Close()
 		if len(out.Choices) == 0 {
-			return "", errors.New("LLM 返回空结果")
+			return "", errors.New("LLM returned empty result")
 		}
 		m := out.Choices[0].Message
 		if len(m.ToolCalls) == 0 {
@@ -253,7 +253,7 @@ func (o *openAI) WithTools(ctx context.Context, system, user string, tools []Too
 			msgs = append(msgs, chatMsg{Role: "tool", ToolCallID: tc.ID, Content: result})
 		}
 	}
-	return "", fmt.Errorf("工具调用超过 %d 轮，终止", maxToolRounds)
+	return "", fmt.Errorf("tool calls exceeded %d rounds, aborting", maxToolRounds)
 }
 
 func mustMarshal(v any) string {

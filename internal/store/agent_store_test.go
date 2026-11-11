@@ -2,8 +2,8 @@
 package store
 
 import (
+	"errors"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -550,13 +550,13 @@ func TestPipelineGuardStaleStatus(t *testing.T) {
 	s := openAgentStore(t)
 	p := mustPipeline(t, s, "queued") // 非 waiting_review、非运行中、非 paused
 
-	if err := s.ReviewPipeline(p.ID, true, "x", "y"); err == nil || !strings.Contains(err.Error(), "状态为") {
+	if err := s.ReviewPipeline(p.ID, true, "x", "y"); err == nil || !errors.Is(err, ErrPipelineStateInvalid) {
 		t.Fatalf("Review 守卫应拒绝并说明状态不符, got %v", err)
 	}
-	if err := s.PausePipeline(p.ID); err == nil || !strings.Contains(err.Error(), "状态为") {
+	if err := s.PausePipeline(p.ID); err == nil || !errors.Is(err, ErrPipelineStateInvalid) {
 		t.Fatalf("Pause 守卫应拒绝并说明状态不符, got %v", err)
 	}
-	if err := s.ResumePipelineToQueued(p.ID); err == nil || !strings.Contains(err.Error(), "状态为") {
+	if err := s.ResumePipelineToQueued(p.ID); err == nil || !errors.Is(err, ErrPipelineStateInvalid) {
 		t.Fatalf("Resume 守卫应拒绝并说明状态不符, got %v", err)
 	}
 	got, err := s.GetPipeline(p.ID)

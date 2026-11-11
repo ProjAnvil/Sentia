@@ -14,6 +14,11 @@ import (
 
 var ErrNotFound = gorm.ErrRecordNotFound
 
+// ErrFeatureStateInvalid is the feature state-machine guard sentinel
+// (spec 8-P1.2): plain error so this package stays free of errcode imports;
+// server startup binds it to FEATURE_STATE_INVALID via RegisterSentinel.
+var ErrFeatureStateInvalid = errors.New("illegal state transition")
+
 // ---------- 项目（A1） ----------
 
 func (s *Store) CreateProject(p *model.Project) error {
@@ -363,7 +368,7 @@ func (s *Store) ListTemplates(kind string) ([]model.Template, error) {
 
 func (s *Store) CreateTemplate(name, kind, content string, isDefault bool, rollout int) error {
 	if rollout < 0 || rollout > 100 {
-		return fmt.Errorf("灰度比例必须在 0-100 之间")
+		return fmt.Errorf("gray percent must be 0-100")
 	}
 	var maxVer int
 	s.db.Model(&model.Template{}).Where("name = ?", name).Select("COALESCE(MAX(version), 0)").Scan(&maxVer)
@@ -415,7 +420,7 @@ func (s *Store) UpdateTemplate(id int64, name, content string, isDefault *bool, 
 		return nil, err
 	}
 	if rollout != nil && (*rollout < 0 || *rollout > 100) {
-		return nil, fmt.Errorf("灰度比例必须在 0-100 之间")
+		return nil, fmt.Errorf("gray percent must be 0-100")
 	}
 	if name == "" {
 		name = cur.Name
@@ -531,7 +536,7 @@ func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error 
 	if !model.CanTransition(f.State, to) {
 		s.Audit(userID, byUser, "feature.state.rejected", "feature", id,
 			fmt.Sprintf("非法跳转 %s → %s", f.State, to))
-		return fmt.Errorf("非法状态跳转: %s → %s", f.State, to)
+		return fmt.Errorf("feature state %s does not allow %s: %w", f.State, to, ErrFeatureStateInvalid)
 	}
 	from := f.State
 	if err := s.db.Model(&model.Feature{}).Where("id = ?", id).
@@ -780,7 +785,7 @@ func (s *Store) LatestExplorationReport(featureID int64) (string, error) {
 		return "", err
 	}
 	if content == "" {
-		return "", errors.New("无探索报告")
+		return "", errors.New("no exploration report")
 	}
 	return content, nil
 }
@@ -801,7 +806,7 @@ func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
 		return "", err
 	}
 	if content == "" {
-		return "", errors.New("无验收报告")
+		return "", errors.New("no acceptance report")
 	}
 	return content, nil
 }
@@ -887,7 +892,7 @@ func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string
 	}
 	err = q.Order("version DESC, id DESC").Limit(1).Scan(&row).Error
 	if err != nil || row.Version == 0 {
-		return "", 0, false, errors.New("无 spec")
+		return "", 0, false, errors.New("no spec")
 	}
 	return row.Content, row.Version, row.Frozen == 1, nil
 }
@@ -935,7 +940,7 @@ func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error)
 			return "", err
 		}
 		if content == "" {
-			return "", errors.New("无 plan")
+			return "", errors.New("no plan")
 		}
 		return content, nil
 	}
@@ -944,7 +949,7 @@ func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error)
 		return "", err
 	}
 	if content == "" {
-		return "", errors.New("无 plan")
+		return "", errors.New("no plan")
 	}
 	return content, nil
 }
@@ -1112,7 +1117,7 @@ var KnownSettings = map[string]struct {
 func (s *Store) SetSetting(key, value string) error {
 	def, ok := KnownSettings[key]
 	if !ok {
-		return fmt.Errorf("未知设置项: %s", key)
+		return fmt.Errorf("unknown setting key: %s", key)
 	}
 	if value == "" {
 		return s.db.Where("key = ?", key).Delete(&Setting{}).Error

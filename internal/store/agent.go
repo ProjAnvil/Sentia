@@ -27,6 +27,19 @@ func pipelineTerminal(status string) bool {
 	return false
 }
 
+// State-machine guard sentinels (spec 8-P1.2): plain errors so this package
+// stays free of errcode imports; server startup binds them to domain codes
+// via errcode.RegisterSentinel, and guards wrap them with %w to carry detail.
+var (
+	// ErrPipelineStateInvalid marks a pipeline conditional-update guard
+	// failure (RowsAffected==0 with the row present but in the wrong status).
+	ErrPipelineStateInvalid = errors.New("pipeline state mismatch")
+	// ErrSpecVersionNotFound marks a missing spec version lookup.
+	ErrSpecVersionNotFound = errors.New("spec version not found")
+	// ErrSpecNotFrozen marks a shard that has no frozen spec to reference.
+	ErrSpecNotFrozen = errors.New("shard has no frozen spec")
+)
+
 // pipelineGuardErr 条件更新守卫失败（RowsAffected==0，即不存在或状态不符）时，
 // 读取当前状态构造明确错误；并发下的最终裁决以 UPDATE 的 WHERE 为准，
 // 此处读库仅用于报错文案，不参与守卫。
@@ -35,7 +48,7 @@ func (s *Store) pipelineGuardErr(id int64, expect string) error {
 	if err != nil {
 		return err // 不存在（ErrNotFound）
 	}
-	return fmt.Errorf("流水线 %d 状态为 %s，%s", id, p.Status, expect)
+	return fmt.Errorf("pipeline %d status is %s, %s: %w", id, p.Status, expect, ErrPipelineStateInvalid)
 }
 
 // CreatePipeline 建流水线并连同 task 行一起写入（P0 一管道一任务），事务。
@@ -278,7 +291,7 @@ func (s *Store) ReviewPipeline(id int64, approve bool, comment, by string) error
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return s.pipelineGuardErr(id, "仅 waiting_review 可审核")
+		return s.pipelineGuardErr(id, "only waiting_review can be reviewed")
 	}
 	return nil
 }
@@ -293,7 +306,7 @@ func (s *Store) PausePipeline(id int64) error {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return s.pipelineGuardErr(id, "仅运行中（dispatching/coding/testing/reporting）可暂停")
+		return s.pipelineGuardErr(id, "only running (dispatching/coding/testing/reporting) can be paused")
 	}
 	return nil
 }
@@ -325,7 +338,7 @@ func (s *Store) ResumePipelineToQueued(id int64) error {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return s.pipelineGuardErr(id, "仅 paused/failed 可恢复或重试")
+		return s.pipelineGuardErr(id, "only paused/failed can be resumed or retried")
 	}
 	return nil
 }
@@ -340,7 +353,7 @@ func (s *Store) CancelPipeline(id int64) error {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return s.pipelineGuardErr(id, "已终态，不可取消")
+		return s.pipelineGuardErr(id, "terminal status, cannot cancel")
 	}
 	return nil
 }
@@ -491,7 +504,7 @@ func (s *Store) GetSpecVersion(featureID, systemRequirementID int64, version int
 		return "", false, err
 	}
 	if row.Content == "" {
-		return "", false, errors.New("spec 版本不存在")
+		return "", false, ErrSpecVersionNotFound
 	}
 	return row.Content, row.Frozen == 1, nil
 }
@@ -511,7 +524,7 @@ func (s *Store) LatestFrozenSpecShard(featureID, systemRequirementID int64) (con
 		return "", 0, err
 	}
 	if row.Version == 0 {
-		return "", 0, errors.New("分片无冻结 spec")
+		return "", 0, ErrSpecNotFrozen
 	}
 	return row.Content, row.Version, nil
 }

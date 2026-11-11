@@ -23,7 +23,7 @@ const (
 // ExtractFile 按扩展名解析上传文件为文本。
 func ExtractFile(filename string, data []byte) (string, error) {
 	if len(data) > MaxUploadBytes {
-		return "", fmt.Errorf("文件超过 %dMB 限制", MaxUploadBytes>>20)
+		return "", fmt.Errorf("file exceeds %dMB limit", MaxUploadBytes>>20)
 	}
 	ext := strings.ToLower(filepath.Ext(filename))
 	switch ext {
@@ -31,11 +31,11 @@ func ExtractFile(filename string, data []byte) (string, error) {
 		return extractPDF(data)
 	case ".txt", ".md", ".markdown":
 		if !utf8.Valid(data) {
-			return "", fmt.Errorf("%s 不是 UTF-8 文本", ext)
+			return "", fmt.Errorf("%s is not UTF-8 text", ext)
 		}
 		return string(data), nil
 	default:
-		return "", fmt.Errorf("不支持的格式 %s（支持 .pdf / .txt / .md）", ext)
+		return "", fmt.Errorf("unsupported format %s (supported: .pdf / .txt / .md)", ext)
 	}
 }
 
@@ -53,7 +53,7 @@ func extractPDF(data []byte) (string, error) {
 
 	f, r, err := pdf.Open(tmp.Name())
 	if err != nil {
-		return "", fmt.Errorf("PDF 打开失败: %w", err)
+		return "", fmt.Errorf("failed to open PDF: %w", err)
 	}
 	defer f.Close()
 	var sb strings.Builder
@@ -76,7 +76,7 @@ func extractPDF(data []byte) (string, error) {
 	}
 	text := strings.TrimSpace(sb.String())
 	if text == "" {
-		return "", fmt.Errorf("PDF 未抽取到文本（可能是扫描件，需要 OCR）")
+		return "", fmt.Errorf("no text extracted from PDF (possibly a scan, OCR required)")
 	}
 	return text, nil
 }
@@ -84,7 +84,7 @@ func extractPDF(data []byte) (string, error) {
 // FetchURL 抓取 PRD 链接文本（只接受 http/https，限制大小）。
 func FetchURL(url string) (string, error) {
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return "", fmt.Errorf("只支持 http/https 链接")
+		return "", fmt.Errorf("only http/https URLs are supported")
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Get(url)
@@ -93,7 +93,7 @@ func FetchURL(url string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("抓取失败: status %d", resp.StatusCode)
+		return "", fmt.Errorf("fetch failed: status %d", resp.StatusCode)
 	}
 	ct := resp.Header.Get("Content-Type")
 	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxFetchBytes+1))
@@ -101,7 +101,7 @@ func FetchURL(url string) (string, error) {
 		return "", err
 	}
 	if len(data) > MaxFetchBytes {
-		return "", fmt.Errorf("页面超过 %dMB 限制", MaxFetchBytes>>20)
+		return "", fmt.Errorf("page exceeds %dMB limit", MaxFetchBytes>>20)
 	}
 	filename := "prd"
 	if strings.Contains(ct, "pdf") || strings.HasSuffix(strings.ToLower(url), ".pdf") {

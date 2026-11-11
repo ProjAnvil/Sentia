@@ -67,7 +67,7 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	// Knot 引擎每进程仅创建一次（表前缀为进程级全局）；失败即启动失败，避免带病运行。
 	k, err := knotapi.New(st.DB())
 	if err != nil {
-		return nil, fmt.Errorf("knot 引擎初始化失败: %w", err)
+		return nil, fmt.Errorf("knot engine init failed: %w", err)
 	}
 	// 旧自研 A3 数据（apis 表）迁移到 Knot 表：幂等；失败仅告警，不阻断启动。
 	if err := knotapi.MigrateLegacyAPIs(st.DB()); err != nil {
@@ -86,6 +86,16 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	errcode.RegisterSentinel(sense.ErrTraversal, errcode.REPO_FILE_PATH_TRAVERSAL)
 	errcode.RegisterSentinel(sense.ErrBinary, errcode.REPO_FILE_BINARY)
 	errcode.RegisterSentinel(sense.ErrTooLarge, errcode.REPO_FILE_TOO_LARGE)
+	// T7 state-machine guard sentinels (spec §8-P1.2, §3.2 rows landing in
+	// store/agent.go, store/workflow.go and store/entities.go): plain store
+	// errors bound to their domain codes so guards surface coded exits.
+	errcode.RegisterSentinel(store.ErrPipelineStateInvalid, errcode.PIPELINE_STATE_INVALID)
+	errcode.RegisterSentinel(store.ErrSpecVersionNotFound, errcode.SPEC_VERSION_NOT_FOUND)
+	errcode.RegisterSentinel(store.ErrSpecNotFrozen, errcode.SPEC_NOT_FROZEN)
+	errcode.RegisterSentinel(store.ErrRunStateInvalid, errcode.RUN_STATE_INVALID)
+	errcode.RegisterSentinel(store.ErrGateNotWaiting, errcode.GATE_NOT_WAITING)
+	errcode.RegisterSentinel(store.ErrGateReasonRequired, errcode.GATE_REASON_REQUIRED)
+	errcode.RegisterSentinel(store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID)
 	// gate 等待通知：审计 + CI webhook（确认人通过订阅的机器人接收）。
 	e.OnGateWait = func(featureID int64, nodeID, title string) {
 		s.St.Audit(0, "system", "gate.pending", "workflow", featureID, fmt.Sprintf("%s %s 等待确认", nodeID, title))
@@ -620,7 +630,7 @@ func (s *Server) handleDeleteUser(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	if id == u.ID {
-		return bodyErr(c, errors.New("不能删除自己"))
+		return bodyErr(c, errors.New("cannot delete yourself"))
 	}
 	if err := s.St.DeleteUser(id); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
@@ -727,7 +737,7 @@ func (s *Server) handleCreateProject(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if strings.TrimSpace(p.Name) == "" {
-		return bodyErr(c, errors.New("项目名称不能为空"))
+		return bodyErr(c, errors.New("project name must not be empty"))
 	}
 	if err := s.St.CreateProject(&p); err != nil {
 		return bodyErr(c, err)
@@ -1215,7 +1225,7 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 		return nil, err
 	}
 	if root == "" {
-		return nil, errors.New("repo 路径为空")
+		return nil, errors.New("repo path is empty")
 	}
 	head, _ := gitutil.HeadHash(root)
 	if files, _ := s.St.ListRepoFiles(repoID); repoSenseSkip(force, head, repo.LastHead, len(files)) {
@@ -1462,10 +1472,10 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 		}
 	}
 	if strings.TrimSpace(body.Name) == "" {
-		return bodyErr(c, errors.New("数据库名称不能为空"))
+		return bodyErr(c, errors.New("database name must not be empty"))
 	}
 	if body.RepoID == 0 {
-		return bodyErr(c, errors.New("必须选择所属代码库"))
+		return bodyErr(c, errors.New("must select an owning repo"))
 	}
 	dsnEnc, err := s.Vault.Encrypt(body.DSN)
 	if err != nil {
@@ -1622,7 +1632,7 @@ func parseDesignBody(kind store.DesignKind, c *fiber.Ctx) (row any, repoID int64
 		}
 		row, repoID, name = &r, r.RepoID, r.Name
 	default:
-		err = fmt.Errorf("未知设计类型 %q", string(kind))
+		err = fmt.Errorf("unknown design kind %q", string(kind))
 	}
 	return
 }
@@ -1708,10 +1718,10 @@ func (s *Server) handleCreateDesign(kind store.DesignKind) fiber.Handler {
 			return bodyErr(c, err)
 		}
 		if repoID == 0 {
-			return bodyErr(c, errors.New("必须选择所属代码库"))
+			return bodyErr(c, errors.New("must select an owning repo"))
 		}
 		if strings.TrimSpace(name) == "" {
-			return bodyErr(c, errors.New("名称不能为空"))
+			return bodyErr(c, errors.New("name must not be empty"))
 		}
 		// 数据源创建同款：叠加授权时限定 repo 所属项目
 		if !s.St.Allowed(u, "entity:write") {
@@ -1750,7 +1760,7 @@ func (s *Server) handleUpdateDesign(kind store.DesignKind) fiber.Handler {
 		// repo 归属不可经 PUT 变更：授权按当前 repo 的项目判定，放行换库会把
 		// 写落到未授权项目（项目叠加写手搬库到无权项目）。同值整行提交不受影响。
 		if _, curRepoID := designRowRef(cur); newRepoID != curRepoID {
-			return bodyErr(c, errors.New("不允许变更所属代码库"))
+			return bodyErr(c, errors.New("changing the owning repo is not allowed"))
 		}
 		switch r := row.(type) {
 		case *model.EnumDesign:
@@ -2192,6 +2202,12 @@ func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.AdvanceFeature(id, body.To, u.Name, u.ID); err != nil {
+		// Coded exit (T7): illegal state transitions surface as 409
+		// FEATURE_STATE_INVALID via the sentinel binding (spec 3.2,
+		// store/entities.go guard); other errors keep the 400 body exit.
+		if errors.Is(err, store.ErrFeatureStateInvalid) {
+			return errcode.Respond(c, err)
+		}
 		return bodyErr(c, err)
 	}
 	return c.JSON(fiber.Map{"ok": true})
@@ -2668,13 +2684,13 @@ func (s *Server) handleStartRun(c *fiber.Ctx) error {
 			switch kind {
 			case "spec", "plan", "testcase", "release":
 			default:
-				return bodyErr(c, fmt.Errorf("template_versions 的 kind %q 非法（须为 spec|plan|testcase|release）", kind))
+				return bodyErr(c, fmt.Errorf("template_versions kind %q invalid (must be spec|plan|testcase|release)", kind))
 			}
 			if strings.TrimSpace(pin.Name) == "" || pin.Version <= 0 {
-				return bodyErr(c, fmt.Errorf("kind %s 的 pin 须含 name 与正整数 version", kind))
+				return bodyErr(c, fmt.Errorf("pin for kind %s must contain name and a positive integer version", kind))
 			}
 			if _, terr := s.St.TemplateByNameVersion(pin.Name, pin.Version); terr != nil {
-				return bodyErr(c, fmt.Errorf("模板 %s@v%d 不存在（run 已创建，默认 pin 生效）", pin.Name, pin.Version))
+				return bodyErr(c, fmt.Errorf("template %s@v%d not found (run created, default pin in effect)", pin.Name, pin.Version))
 			}
 			pins[kind] = pin
 		}
@@ -2742,6 +2758,11 @@ func (s *Server) handleGateApprove(c *fiber.Ctx) error {
 	}
 	_ = c.BodyParser(&body)
 	if err := s.Engine.ConfirmGate(context.Background(), rid, node, body.Comment, u.Name, u.ID); err != nil {
+		// Coded exit (T7): gate-state conflicts surface as 409 via the
+		// sentinel binding instead of a masked 400 body error.
+		if errors.Is(err, store.ErrGateNotWaiting) || errors.Is(err, store.ErrFeatureStateInvalid) {
+			return errcode.Respond(c, err)
+		}
 		return bodyErr(c, err)
 	}
 	s.touchGraph()
@@ -2773,7 +2794,7 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 		RejectTarget string `json:"reject_target"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Comment == "" {
-		return bodyErr(c, errors.New("驳回必须填写意见"))
+		return bodyErr(c, errors.New("rejection reason required"))
 	}
 	// 目标步校验：必须是 B1-B8 中步序早于被驳回节点的节点。分片驳回用扩展
 	// 编码（"B4:SR123"，规格 §9.4 c：B4 驳回指定系统需求分片重跑），旧编码
@@ -2783,17 +2804,25 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 		tgtNode, tgtSR := model.ParseRejectTarget(target)
 		tn, err := s.St.GetNode(rid, tgtNode)
 		if err != nil || tn.Step >= nodeRow.Step {
-			return bodyErr(c, errors.New("驳回目标步必须是本节点之前的流程节点（如 B6；分片目标如 B4:SR123）"))
+			return bodyErr(c, errors.New("reject target must be a workflow node before this node (e.g. B6; shard target e.g. B4:SR123)"))
 		}
 		if tgtSR > 0 {
 			run, rerr := s.St.GetRun(rid)
 			sr, serr := s.St.GetSystemRequirement(tgtSR)
 			if rerr != nil || serr != nil || sr.FeatureID != run.FeatureID {
-				return bodyErr(c, fmt.Errorf("驳回分片目标 %s 不存在或不属于该 feature", target))
+				return bodyErr(c, fmt.Errorf("reject shard target %s not found or not owned by this feature", target))
 			}
 		}
 	}
 	if err := s.Engine.RejectGate(rid, node, body.Comment, target, u.Name, u.ID); err != nil {
+		// Coded exit (T7): gate-state conflicts surface as 409; a missing
+		// rejection reason keeps 400 but carries GATE_REASON_REQUIRED.
+		if errors.Is(err, store.ErrGateNotWaiting) {
+			return errcode.Respond(c, err)
+		}
+		if errors.Is(err, store.ErrGateReasonRequired) {
+			return errcode.Fail(c, errcode.GATE_REASON_REQUIRED)
+		}
 		return bodyErr(c, err)
 	}
 	return c.JSON(fiber.Map{"ok": true})
@@ -2808,6 +2837,12 @@ func (s *Server) handleBranch(c *fiber.Ctx) error {
 	node := c.Params("node")
 	newID, err := s.St.BranchFromGate(rid, node, u.Name)
 	if err != nil {
+		// Coded exit (T7, ledger ③): fork guard semantics — a non-forkable
+		// node state is a 409 GATE_NOT_WAITING conflict, not a body error.
+		// Genuine body errors keep the 400 exit.
+		if errors.Is(err, store.ErrGateNotWaiting) {
+			return errcode.FailWrap(c, err, errcode.GATE_NOT_WAITING, node)
+		}
 		return bodyErr(c, err)
 	}
 	s.St.Audit(u.ID, u.Name, "workflow.branch", "workflow_run", newID, fmt.Sprintf("from run=%d node=%s", rid, node))
@@ -2838,6 +2873,11 @@ func (s *Server) handlePause(c *fiber.Ctx) error {
 	if err := s.St.PauseRun(rid); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
+		}
+		// Coded exit (T7): pausing a non-pausable run is a 409
+		// RUN_STATE_INVALID conflict per spec 3.2 (was a masked 400).
+		if errors.Is(err, store.ErrRunStateInvalid) {
+			return errcode.Respond(c, err)
 		}
 		return bodyErr(c, err)
 	}
@@ -2960,7 +3000,7 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 		Message   string `json:"message"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Message == "" {
-		return bodyErr(c, errors.New("message 不能为空"))
+		return bodyErr(c, errors.New("message must not be empty"))
 	}
 	if body.SessionID == 0 {
 		id, err := s.Bot.NewSession(u.ID, truncateStr(body.Message, 20))
@@ -3099,7 +3139,7 @@ func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 			return bodyErr(c, err)
 		}
 	} else {
-		return bodyErr(c, errors.New("缺少文件或 url"))
+		return bodyErr(c, errors.New("missing file or url"))
 	}
 	if len([]rune(text)) > 100000 {
 		text = string([]rune(text)[:100000]) + "\n…（已截断）"
@@ -3128,7 +3168,7 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 		SystemRequirementID int64  `json:"system_requirement_id"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Content == "" {
-		return bodyErr(c, errors.New("content 不能为空"))
+		return bodyErr(c, errors.New("content must not be empty"))
 	}
 	if body.SystemRequirementID > 0 {
 		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
@@ -3136,7 +3176,7 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 			return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
 		}
 		if sr.FeatureID != id {
-			return bodyErr(c, fmt.Errorf("系统需求 %d 不属于 feature %d", body.SystemRequirementID, id))
+			return bodyErr(c, fmt.Errorf("system requirement %d does not belong to feature %d", body.SystemRequirementID, id))
 		}
 	}
 	ver, err := s.St.SaveSpec(id, body.SystemRequirementID, body.Content, false)
@@ -3167,7 +3207,7 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 		SystemRequirementID int64  `json:"system_requirement_id"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Content == "" {
-		return bodyErr(c, errors.New("content 不能为空"))
+		return bodyErr(c, errors.New("content must not be empty"))
 	}
 	if body.SystemRequirementID > 0 {
 		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
@@ -3175,7 +3215,7 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 			return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
 		}
 		if sr.FeatureID != id {
-			return bodyErr(c, fmt.Errorf("系统需求 %d 不属于 feature %d", body.SystemRequirementID, id))
+			return bodyErr(c, fmt.Errorf("system requirement %d does not belong to feature %d", body.SystemRequirementID, id))
 		}
 	}
 	ver, err := s.St.SavePlan(id, body.SystemRequirementID, body.Content)
@@ -3224,7 +3264,7 @@ func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
 // handleGraphImpact 物料影响面（G1：图查询）。
 func (s *Server) handleGraphImpact(c *fiber.Ctx) error {
 	if s.G == nil {
-		return bodyErr(c, errors.New("图谱未启用"))
+		return bodyErr(c, errors.New("graph not enabled"))
 	}
 	et := c.Query("entity_type")
 	eid, _ := strconv.ParseInt(c.Query("entity_id"), 10, 64)
@@ -3254,7 +3294,7 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 		Value string `json:"value"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Key == "" {
-		return bodyErr(c, errors.New("key 不能为空"))
+		return bodyErr(c, errors.New("key must not be empty"))
 	}
 	if err := s.St.SetSetting(body.Key, body.Value); err != nil {
 		return bodyErr(c, err)
@@ -3275,7 +3315,7 @@ func (s *Server) handleTestLLM(c *fiber.Ctx) error {
 	}
 	d, ok := s.LLM.(*llm.Dynamic)
 	if !ok {
-		return bodyErr(c, errors.New("LLM  provider 不支持动态配置"))
+		return bodyErr(c, errors.New("LLM provider does not support dynamic configuration"))
 	}
 	resp, err := d.TestConnection(context.Background())
 	if err != nil {

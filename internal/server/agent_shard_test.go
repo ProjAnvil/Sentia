@@ -65,13 +65,13 @@ func TestResolvePipelineSystemRequirement(t *testing.T) {
 	}
 	// 显式指定但 repo 不符：repo 一致性校验拒绝。
 	_, err = s.resolvePipelineSystemRequirement(f.ID, r2.ID, sr1.ID)
-	if err == nil || !strings.Contains(err.Error(), "repo 一致性校验失败") {
+	if err == nil || !strings.Contains(err.Error(), "repo consistency check failed") {
 		t.Fatalf("repo 不符应拒绝, got %v", err)
 	}
 	// 显式指定不属于该 feature 的分片：拒绝。
 	f2, _, _ := pipelineFixture(t, st)
 	_, err = s.resolvePipelineSystemRequirement(f2.ID, r1.ID, sr1.ID)
-	if err == nil || !strings.Contains(err.Error(), "不属于 feature") {
+	if err == nil || !strings.Contains(err.Error(), "does not belong to feature") {
 		t.Fatalf("跨 feature 分片应拒绝, got %v", err)
 	}
 	// 不存在的分片：拒绝。

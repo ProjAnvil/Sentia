@@ -57,7 +57,7 @@ type Deps struct {
 func NewChatModel(st *store.Store) (language.ChatModel, error) {
 	base := strings.TrimRight(st.GetSetting("llm.base"), "/")
 	if base == "" {
-		return nil, errors.New("LLM 未配置（设置页 llm.base 为空），无法执行感知任务")
+		return nil, errors.New("LLM not configured (llm.base is empty on the settings page), cannot run perception task")
 	}
 	name := st.GetSetting("llm.model")
 	if name == "" {
@@ -78,11 +78,11 @@ func NewChatModel(st *store.Store) (language.ChatModel, error) {
 // （entity:write）据它判定；不注入则写工具拒绝（fail-closed）。
 func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) error {
 	if deps.NewModel == nil {
-		return errors.New("perception: NewModel 未注入")
+		return errors.New("perception: NewModel not injected")
 	}
 	chatModel, err := deps.NewModel()
 	if err != nil {
-		return fmt.Errorf("感知任务 %d 无法启动: %w", task.ID, err)
+		return fmt.Errorf("perception task %d failed to start: %w", task.ID, err)
 	}
 	if deps.Principal != nil {
 		ctx = store.WithMCPPrincipal(ctx, deps.Principal)
@@ -93,12 +93,12 @@ func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) e
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("MCP InProcess 连接失败: %w", err)
+		return fmt.Errorf("MCP InProcess connection failed: %w", err)
 	}
 	defer func() { _ = adapter.Close() }()
 	tools, err := adapter.LoadTools(ctx)
 	if err != nil {
-		return fmt.Errorf("MCP 工具发现失败: %w", err)
+		return fmt.Errorf("MCP tool discovery failed: %w", err)
 	}
 
 	rec := newEventRecorder(deps.St, task.ID)
@@ -112,10 +112,10 @@ func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) e
 		agents.WithAgentRecursionLimit(limit),
 	)
 	if err != nil {
-		return fmt.Errorf("CreateReactAgent 组装失败（模型需支持 function calling）: %w", err)
+		return fmt.Errorf("CreateReactAgent assembly failed (model must support function calling): %w", err)
 	}
 	if _, err := agent.Invoke(ctx, []messages.Message{messages.Human("请开始感知。")}); err != nil {
-		return fmt.Errorf("感知 agent 执行失败: %w", err)
+		return fmt.Errorf("perception agent execution failed: %w", err)
 	}
 
 	mc, tc := rec.snapshot()

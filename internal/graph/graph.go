@@ -273,7 +273,7 @@ func (gr *Graph) Impact(entityType string, id int64, depth int) ([]ImpactItem, e
 	gr.mu.Unlock()
 	key := Key(entityType, id)
 	if _, ok := g.NodeByKey(key); !ok {
-		return nil, errors.New("物料不在图中")
+		return nil, errors.New("material not in graph")
 	}
 	seen := map[string]int{}
 	items := []ImpactItem{}

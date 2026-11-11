@@ -6,7 +6,7 @@
 package store
 
 import (
-	"strings"
+	"errors"
 	"testing"
 
 	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
@@ -68,7 +68,7 @@ func TestPauseRunStateMachine(t *testing.T) {
 	}
 
 	// 已 paused：再次暂停拒绝。
-	if err := s.PauseRun(run.ID); err == nil || !strings.Contains(err.Error(), "可暂停") {
+	if err := s.PauseRun(run.ID); err == nil || !errors.Is(err, ErrRunStateInvalid) {
 		t.Fatalf("已暂停的 run 再暂停应报错, got %v", err)
 	}
 
@@ -84,7 +84,7 @@ func TestPauseRunStateMachine(t *testing.T) {
 	if err := s.SetRunStatus(run.ID, "done", "B8"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PauseRun(run.ID); err == nil || !strings.Contains(err.Error(), "可暂停") {
+	if err := s.PauseRun(run.ID); err == nil || !errors.Is(err, ErrRunStateInvalid) {
 		t.Fatalf("终态 run 暂停应报错, got %v", err)
 	}
 

@@ -113,7 +113,7 @@ func (s *Store) migrate() error {
 	// vec0 虚表（sqlite-vec）：GORM 不管虚表，手动建。
 	if err := s.db.Exec(fmt.Sprintf(
 		`CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks_vec USING vec0(embedding float[%d])`, EmbedDim)).Error; err != nil {
-		return fmt.Errorf("vec0 虚表: %w", err)
+		return fmt.Errorf("vec0 virtual table: %w", err)
 	}
 	return nil
 }
@@ -177,7 +177,7 @@ func (s *Store) migrateBase() error {
 	}
 	for _, stmt := range rawTables {
 		if err := s.db.Exec(stmt).Error; err != nil {
-			return fmt.Errorf("建表失败: %w", err)
+			return fmt.Errorf("create table failed: %w", err)
 		}
 	}
 	// 物料关联 P1（规格 §9.4 a/g）：存量库补 specs/plans 的分片列（NULL =
@@ -185,14 +185,14 @@ func (s *Store) migrateBase() error {
 	for _, tbl := range []string{"specs", "plans"} {
 		if !s.db.Migrator().HasColumn(tbl, "system_requirement_id") {
 			if err := s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN system_requirement_id INTEGER`, tbl)).Error; err != nil {
-				return fmt.Errorf("%s 加分片列: %w", tbl, err)
+				return fmt.Errorf("%s add sharding column: %w", tbl, err)
 			}
 		}
 	}
 	// A6 灰度列一次性回填：升级前已有模板 rollout 为 0，视为全量 100。
 	if s.GetSetting("tpl.rollout.backfill") == "" {
 		if err := s.db.Exec(`UPDATE templates SET rollout = 100 WHERE rollout = 0`).Error; err != nil {
-			return fmt.Errorf("模板灰度回填: %w", err)
+			return fmt.Errorf("template gray-release backfill: %w", err)
 		}
 		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('tpl.rollout.backfill','1',0,?)`, Now())
 	}
@@ -201,7 +201,7 @@ func (s *Store) migrateBase() error {
 	if s.GetSetting("redis_keys.backfill") == "" {
 		if err := s.db.Exec(`UPDATE redis_keys SET status = 'confirmed', source = 'manual'
 		  WHERE status IS NULL OR status = ''`).Error; err != nil {
-			return fmt.Errorf("redis_keys 状态回填: %w", err)
+			return fmt.Errorf("redis_keys status backfill: %w", err)
 		}
 		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('redis_keys.backfill','1',0,?)`, Now()).Error
 	}
@@ -211,12 +211,12 @@ func (s *Store) migrateBase() error {
 	if err := s.db.Raw(`SELECT COUNT(*) FROM (
 		  SELECT repo_id, key_pattern FROM redis_keys GROUP BY repo_id, key_pattern HAVING COUNT(*) > 1)`).
 		Scan(&redisKeyDups).Error; err != nil {
-		return fmt.Errorf("redis_keys 自然键查重: %w", err)
+		return fmt.Errorf("redis_keys natural-key dedup: %w", err)
 	}
 	if redisKeyDups == 0 {
 		if err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_redis_keys_repo_pattern
 		  ON redis_keys(repo_id, key_pattern)`).Error; err != nil {
-			return fmt.Errorf("redis_keys 唯一索引: %w", err)
+			return fmt.Errorf("redis_keys unique index: %w", err)
 		}
 	}
 	return nil

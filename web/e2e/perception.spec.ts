@@ -35,7 +35,7 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
     // 终态：e2e 无 LLM，消费者 ~1s 认领即 failed，首轮 2s 轮询必见失败
     // （行内 Result 文案 + error toast；toast 断言限定 .toast-item——行内
     // 失败文案同为 role=alert，否则 strict mode 双匹配）
-    await expect(row.getByText('LLM 未配置')).toBeVisible()
+    await expect(row.getByText('LLM not configured')).toBeVisible()
     await expect(page.locator('.toast-item').filter({ hasText: '感知失败' })).toBeVisible()
 
     // 后端真相：latest.status=failed、result 为明确错误信息
@@ -43,7 +43,7 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
       .get(`/api/repos/${repo.id}/perception/latest`, { headers })
       .then((r) => r.json())
     expect(latest.status).toBe('failed')
-    expect(latest.result).toContain('LLM 未配置')
+    expect(latest.result).toContain('LLM not configured')
   })
 
   test('QA（无 entity:write）：POST /perceive 403（UI 入口被设置分区门禁挡住）', async ({ page }) => {

@@ -257,7 +257,7 @@ func intersect(a, b []string) bool {
 // ReindexAll 重建全量索引（collect 遍历所有物料并调用 emit）。
 func (s *Store) ReindexAll(collect func(emit func(ChunkSource) error) error) error {
 	if err := s.db.Exec(`DELETE FROM vec_chunks_vec`).Error; err != nil {
-		return fmt.Errorf("清空向量表: %w", err)
+		return fmt.Errorf("clear vector table: %w", err)
 	}
 	if err := s.db.Exec(`DELETE FROM vec_chunks`).Error; err != nil {
 		return err

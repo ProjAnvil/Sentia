@@ -14,6 +14,20 @@ import (
 // templateKinds run 记录模板版本 pin 的四个 kind（A6-4）。
 var templateKinds = []string{"spec", "plan", "testcase", "release"}
 
+// State-machine guard sentinels (spec 8-P1.2): plain errors so this package
+// stays free of errcode imports; server startup binds them to domain codes
+// via errcode.RegisterSentinel, and guards wrap them with %w to carry detail.
+var (
+	// ErrRunStateInvalid marks a run status guard failure (e.g. pause on a
+	// non-pausable run).
+	ErrRunStateInvalid = errors.New("run state mismatch")
+	// ErrGateNotWaiting marks gate decisions or forks attempted on a node
+	// outside its expected gate state.
+	ErrGateNotWaiting = errors.New("gate not waiting")
+	// ErrGateReasonRequired marks a gate rejection without a comment.
+	ErrGateReasonRequired = errors.New("rejection reason required")
+)
+
 // defaultTemplatePins 各 kind 当前生效的默认模板 pin（无可用模板的 kind 省略）。
 func (s *Store) defaultTemplatePins() map[string]model.TplPin {
 	pins := map[string]model.TplPin{}
@@ -191,7 +205,7 @@ func (s *Store) PauseRun(runID int64) error {
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("run %d 状态为 %s，仅 running/waiting_gate 可暂停", runID, run.Status)
+		return fmt.Errorf("run %d status is %s, only running/waiting_gate can be paused: %w", runID, run.Status, ErrRunStateInvalid)
 	}
 	return nil
 }
@@ -231,10 +245,10 @@ func (s *Store) DecideGate(runID int64, nodeID string, approve bool, comment, us
 		return err
 	}
 	if node.Status != "waiting_gate" {
-		return fmt.Errorf("节点 %s 不在 gate 等待状态", nodeID)
+		return fmt.Errorf("node %s not in gate-waiting state: %w", nodeID, ErrGateNotWaiting)
 	}
 	if !approve && comment == "" {
-		return fmt.Errorf("驳回必须填写意见")
+		return ErrGateReasonRequired
 	}
 	if approve {
 		if err := s.db.Exec(`UPDATE workflow_nodes SET status='done', gate_comment=?, updated_at=? WHERE run_id=? AND node_id=?`,
@@ -315,7 +329,7 @@ func (s *Store) BranchFromGate(runID int64, nodeID, createdBy string) (int64, er
 		return 0, err
 	}
 	if node.Status != "waiting_gate" && node.Status != "done" {
-		return 0, fmt.Errorf("只能从 gate（waiting_gate/done）分叉")
+		return 0, fmt.Errorf("fork only from gate (waiting_gate/done): %w", ErrGateNotWaiting)
 	}
 	run, err := s.GetRun(runID)
 	if err != nil {

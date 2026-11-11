@@ -147,7 +147,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		}
 		_ = r.St.UpdatePipelineStatus(p.ID, "failed", stage, "runner 中断: "+err.Error())
 		r.emit(p.ID, "system", "runner 中断("+stage+"): "+err.Error(), nil)
-		return fmt.Errorf("流水线 %d 阶段 %s 被取消: %w", p.ID, stage, err)
+		return fmt.Errorf("pipeline %d stage %s cancelled: %w", p.ID, stage, err)
 	}
 	// yield 在阶段流转与终态写之前复查执行资格：库内已被 API 置
 	// paused/cancelled（不依赖 ctx——pause 可能落在看门狗 2s 轮询窗口内、
@@ -175,7 +175,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		}
 		_ = r.St.UpdatePipelineStatus(p.ID, "failed", stage, err.Error())
 		r.emit(p.ID, "system", "执行失败("+stage+"): "+err.Error(), nil)
-		return fmt.Errorf("流水线 %d 阶段 %s 失败: %w", p.ID, stage, err)
+		return fmt.Errorf("pipeline %d stage %s failed: %w", p.ID, stage, err)
 	}
 
 	// 心跳 goroutine：周期刷新 heartbeat_at，runOne 返回即停。
@@ -231,14 +231,14 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	})
 
 	if ok, reason := r.Executor.Available(); !ok {
-		return fail(fmt.Errorf("执行器 %s 不可用: %s", r.Executor.Name(), reason))
+		return fail(fmt.Errorf("executor %s unavailable: %s", r.Executor.Name(), reason))
 	}
 	if p.BranchName == "" {
-		return fail(fmt.Errorf("流水线缺少 branch_name"))
+		return fail(fmt.Errorf("pipeline missing branch_name"))
 	}
 	repo, err := r.St.GetRepo(p.RepoID)
 	if err != nil {
-		return fail(fmt.Errorf("读取 repo %d: %w", p.RepoID, err))
+		return fail(fmt.Errorf("read repo %d: %w", p.RepoID, err))
 	}
 	localPath, err := r.repoLocalPath(repo)
 	if err != nil {
@@ -262,7 +262,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 			}
 			if cur != p.BaseBranch {
 				if _, err := runGit(localPath, "checkout", p.BaseBranch); err != nil {
-					return fail(fmt.Errorf("检出基线分支 %s: %w", p.BaseBranch, err))
+					return fail(fmt.Errorf("checkout baseline branch %s: %w", p.BaseBranch, err))
 				}
 			}
 		}
@@ -329,7 +329,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 	if res.SessionID != "" {
 		if err := r.St.SetPipelineSession(p.ID, res.SessionID); err != nil {
-			return fail(fmt.Errorf("记录会话 ID: %w", err))
+			return fail(fmt.Errorf("record session ID: %w", err))
 		}
 	}
 
@@ -367,7 +367,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 	stats, err := DiffNumstat(wt.Dir, p.BaseBranch)
 	if err != nil {
-		return fail(fmt.Errorf("统计 diff: %w", err))
+		return fail(fmt.Errorf("compute diff stats: %w", err))
 	}
 	// TODO(磁盘治理):worktree 终态统一不删（人工排查),v1 仅保留目录。
 	pushed := false
@@ -383,14 +383,14 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 	testJSON, err := json.Marshal(report)
 	if err != nil {
-		return fail(fmt.Errorf("序列化测试报告: %w", err))
+		return fail(fmt.Errorf("serialize test report: %w", err))
 	}
 	diffJSON, err := json.Marshal(stats)
 	if err != nil {
-		return fail(fmt.Errorf("序列化 diff 统计: %w", err))
+		return fail(fmt.Errorf("serialize diff stats: %w", err))
 	}
 	if err := r.St.SavePipelineResult(p.ID, string(testJSON), string(diffJSON), pushed); err != nil {
-		return fail(fmt.Errorf("回填执行结果: %w", err))
+		return fail(fmt.Errorf("backfill exec result: %w", err))
 	}
 	// 终态写之前的最后一次复查:reporting 尾部（CommitAll/diff/push 可达
 	// 秒级）落进的 paused/cancelled 不得被 waiting_review 覆盖。
@@ -398,7 +398,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		return yerr
 	}
 	if err := r.St.UpdatePipelineStatus(p.ID, "waiting_review", "reporting", ""); err != nil {
-		return fail(fmt.Errorf("流转 waiting_review: %w", err))
+		return fail(fmt.Errorf("transition to waiting_review: %w", err))
 	}
 	pushWord := "未推送(本地 repo)"
 	if pushed {
@@ -428,10 +428,10 @@ func (r *Runner) repoLocalPath(repo *model.Repo) (string, error) {
 		return "", err
 	}
 	if err := gitutil.CloneOrPull(dir, repo.URL, token); err != nil {
-		return "", fmt.Errorf("克隆/更新 repo %d(%s): %w", repo.ID, repo.URL, err)
+		return "", fmt.Errorf("clone/update repo %d(%s): %w", repo.ID, repo.URL, err)
 	}
 	if err := r.St.UpdateRepoLocalPath(repo.ID, dir); err != nil {
-		return "", fmt.Errorf("回写 repo %d 本地路径: %w", repo.ID, err)
+		return "", fmt.Errorf("write back repo %d local path: %w", repo.ID, err)
 	}
 	return dir, nil
 }
@@ -444,14 +444,14 @@ func (r *Runner) repoToken(repo *model.Repo) (string, error) {
 	}
 	enc, err := r.St.RepoTokenEnc(repo.ID)
 	if err != nil {
-		return "", fmt.Errorf("读取 repo %d token: %w", repo.ID, err)
+		return "", fmt.Errorf("read repo %d token: %w", repo.ID, err)
 	}
 	if enc == "" {
 		return "", nil
 	}
 	token, err := r.Vault.Decrypt(enc)
 	if err != nil {
-		return "", fmt.Errorf("解密 repo %d token: %w", repo.ID, err)
+		return "", fmt.Errorf("decrypt repo %d token: %w", repo.ID, err)
 	}
 	return token, nil
 }
@@ -484,15 +484,15 @@ func (r *Runner) emit(pipelineID int64, channel, text string, data map[string]an
 func writeSnapshotFiles(wtDir string, p *model.AgentPipeline) error {
 	dir := filepath.Join(wtDir, "sentia")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("创建 %s: %w", dir, err)
+		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	spec := filepath.Join(dir, fmt.Sprintf("spec-v%d.md", p.SpecVersion))
 	if err := os.WriteFile(spec, []byte(p.SpecSnapshot), 0o644); err != nil {
-		return fmt.Errorf("写入 %s: %w", spec, err)
+		return fmt.Errorf("write %s: %w", spec, err)
 	}
 	plan := filepath.Join(dir, "plan.md")
 	if err := os.WriteFile(plan, []byte(p.PlanSnapshot), 0o644); err != nil {
-		return fmt.Errorf("写入 %s: %w", plan, err)
+		return fmt.Errorf("write %s: %w", plan, err)
 	}
 	return nil
 }
@@ -509,7 +509,7 @@ func statusWord(status string) string {
 func gitCurrentBranch(dir string) (string, error) {
 	out, err := runGit(dir, "symbolic-ref", "--short", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("读取 %s 当前分支: %w", dir, err)
+		return "", fmt.Errorf("read %s current branch: %w", dir, err)
 	}
 	return strings.TrimSpace(out), nil
 }
@@ -532,7 +532,7 @@ func parsePluginSnapshot(raw string) ([]model.PluginItem, error) {
 	}
 	var snaps []snapshotPlugin
 	if err := json.Unmarshal([]byte(s), &snaps); err != nil {
-		return nil, fmt.Errorf("解析 plugin_snapshot: %w", err)
+		return nil, fmt.Errorf("parse plugin_snapshot: %w", err)
 	}
 	items := make([]model.PluginItem, 0, len(snaps))
 	for _, sp := range snaps {

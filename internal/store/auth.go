@@ -112,7 +112,7 @@ func (s *Store) ListGroups() ([]model.Group, error) {
 func (s *Store) groupID(name string) (int64, error) {
 	var g model.Group
 	if err := s.db.Where("name = ?", name).First(&g).Error; err != nil {
-		return 0, fmt.Errorf("组不存在: %s", name)
+		return 0, fmt.Errorf("group not found: %s", name)
 	}
 	return g.ID, nil
 }
@@ -177,7 +177,7 @@ func (s *Store) UserBySession(token string) (*model.User, error) {
 	}
 	if time.Now().UTC().After(sess.ExpiresAt) {
 		_ = s.DeleteSession(token)
-		return nil, errors.New("会话已过期")
+		return nil, errors.New("session expired")
 	}
 	return s.GetUser(sess.UserID)
 }
@@ -213,7 +213,7 @@ func (s *Store) Require(u *model.User, action string) error {
 	if s.Allowed(u, action) {
 		return nil
 	}
-	return fmt.Errorf("无权限执行 %s", action)
+	return fmt.Errorf("permission denied: %s", action)
 }
 
 // ---------- RBAC v2：项目级叠加 + 菜单注册表（规格 2026-11-11-rbac-menus-project-scope） ----------
