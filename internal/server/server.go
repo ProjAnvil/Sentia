@@ -269,6 +269,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
 	api.Get("/repos/:id/files", s.handleRepoFiles)
+	// 单文件内容读取（UI 文件查看器）：读侧，登录 + 读侧 RBAC 即可
+	api.Get("/repos/:id/file", s.handleRepoFile)
 	api.Get("/repos/:id/kb", s.handleKBDocs)
 	api.Post("/repos/:id/kb", s.handleGenKB)
 	// repo ↔ Knot 分组关联（ADR 0003，Sentia 自维护；写权限同 repo 更新）
@@ -1304,6 +1306,38 @@ func (s *Server) handleRepoFiles(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(list)
+}
+
+// handleRepoFile 单文件内容读取（UI 文件查看器）：?path= 为仓库内相对路径，
+// 全文件模式（零 LineWindow；1MB–10MB 截断为前 1MB 置 truncated）。与 MCP 的
+// sentia_repo_read_file 复用同一 repoRoot + sense.ReadRepoFile。错误映射：
+// 穿越/repo 不存在→404、二进制→415、超 10MB→413、缺 path→400。
+func (s *Server) handleRepoFile(c *fiber.Ctx) error {
+	relPath := c.Query("path")
+	if relPath == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "缺少 path 查询参数"})
+	}
+	id, _ := idParam(c, "id")
+	root, err := s.repoRoot(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在或本地副本不可用"})
+	}
+	fc, err := sense.ReadRepoFile(root, relPath, sense.LineWindow{})
+	if err != nil {
+		switch {
+		case errors.Is(err, sense.ErrTraversal):
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "路径越界：禁止绝对路径或逃逸仓库根目录的相对路径"})
+		case errors.Is(err, sense.ErrBinary):
+			return c.Status(fiber.StatusUnsupportedMediaType).JSON(fiber.Map{"error": "二进制文件不支持读取"})
+		case errors.Is(err, sense.ErrTooLarge):
+			return c.Status(fiber.StatusRequestEntityTooLarge).JSON(fiber.Map{"error": "文件超过 10MB 读取上限"})
+		case os.IsNotExist(err):
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "文件不存在"})
+		default:
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+	}
+	return c.JSON(fc)
 }
 
 func (s *Server) handleKBDocs(c *fiber.Ctx) error {
