@@ -1,9 +1,9 @@
-// mcpserver.go：内嵌 MCP server（Task 2，mark3labs/mcp-go）——对外经 /mcp
-// StreamableHTTP 面（Bearer 鉴权复用 authMiddleware，未授权 401 先于任何
-// MCP 协议处理）；对内 Task 9 感知 agent 进程内复用同一实例（buildMCPServer
-// 幂等）。只读四工具：文件清单 / 文件窗口读取 / KB 查询 / 上下文总览；
-// Task 9 追加写侧两工具：设计草稿 upsert / 草稿清单；
-// 每次 tools/call 落一条 action=mcp.tool 审计。
+// mcpserver.go: embedded MCP server (Task 2, mark3labs/mcp-go) — externally served at /mcp
+// via the StreamableHTTP surface (Bearer auth reuses authMiddleware; an unauthorized 401 precedes any
+// MCP protocol handling); internally the Task 9 perception agent reuses the same instance in-process (buildMCPServer
+// is idempotent). Four read-only tools: file listing / windowed file read / KB query / context overview;
+// Task 9 adds two write-side tools: design-draft upsert / draft listing;
+// every tools/call records one action=mcp.tool audit entry.
 package server
 
 import (
@@ -24,14 +24,14 @@ import (
 	"sentia/internal/store"
 )
 
-// read 工具行窗口约束（brief 规定：缺省 500、上限 2000——sense.ReadRepoFile
-// 本身不封顶，收敛只在此处做一次）。
+// Read-tool line-window constraints (brief: default 500, cap 2000 — sense.ReadRepoFile
+// itself is uncapped; the clamping happens only here).
 const (
 	mcpReadDefaultLimit = 500
 	mcpReadMaxLimit     = 2000
 )
 
-// mcpRequireRepoID 解析 repo_id 参数（mcp RequireInt 返回 int，store 侧为 int64）。
+// mcpRequireRepoID parses the repo_id argument (mcp RequireInt returns int; the store side uses int64).
 func mcpRequireRepoID(req mcp.CallToolRequest) (int64, error) {
 	v, err := req.RequireInt("repo_id")
 	if err != nil {
@@ -40,8 +40,8 @@ func mcpRequireRepoID(req mcp.CallToolRequest) (int64, error) {
 	return int64(v), nil
 }
 
-// buildMCPServer 构造注册四个只读工具的 MCP server。幂等：实例缓存在
-// Server 上，Handler() 重复调用与 Task 9 进程内直连拿到的是同一实例。
+// buildMCPServer builds the MCP server registering the four read-only tools. Idempotent: the instance is cached on
+// the Server, so repeated Handler() calls and the Task 9 in-process direct connection share one instance.
 func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 	if s.mcpSrv != nil {
 		return s.mcpSrv
@@ -76,7 +76,7 @@ func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
 	), s.mcpContextOverview)
 
-	// Task 9 写侧两工具（外部 AI 经 /mcp 面同样可用）：草稿 upsert 与清单。
+	// Task 9 write-side tools (also usable by external AI via the /mcp surface): draft upsert and listing.
 	srv.AddTool(mcp.NewTool("sentia_design_upsert_draft",
 		mcp.WithDescription("写入/替换一类设计草稿（同键已确认的行不动，返回 skipped_confirmed）。按 kind 填对应字段：enum 需 code；database 需 name；redis_key 需 key_pattern"),
 		mcp.WithString("kind", mcp.Required(), mcp.Enum("enum", "database", "redis_key"), mcp.Description("设计类型")),
@@ -103,17 +103,17 @@ func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 	return srv
 }
 
-// MCPServer 暴露内嵌 MCP server 实例（Task 9 感知 agent 经 partners/mcp
-// InProcess 直连）：HTTP /mcp 面与进程内感知共用同一实例与工具注册（规格：
-// 同一实例双面）。
+// MCPServer exposes the embedded MCP server instance (the Task 9 perception agent connects
+// in-process via partners/mcp InProcess): the HTTP /mcp surface and in-process perception share the same
+// instance and tool registrations (spec: one instance, two surfaces).
 func (s *Server) MCPServer() *mcpserver.MCPServer {
 	return s.buildMCPServer()
 }
 
-// mountMCP 挂载 /mcp HTTP 面：链式先 s.authMiddleware（未授权 401，不进入
-// 任何 MCP 协议处理），再经 fiber adaptor 转 mark3labs StreamableHTTP。
-// stateless 模式：每个 POST 独立会话、不依赖 Mcp-Session-Id，curl/AI 客户端
-// 可直接 POST JSON-RPC。
+// mountMCP mounts the /mcp HTTP surface: chained with s.authMiddleware first (unauthorized 401 before
+// any MCP protocol handling), then a fiber adaptor into mark3labs StreamableHTTP.
+// Stateless mode: each POST is an independent session with no Mcp-Session-Id dependency, so curl/AI clients
+// can POST JSON-RPC directly.
 func (s *Server) mountMCP(app *fiber.App) {
 	httpFace := mcpserver.NewStreamableHTTPServer(s.buildMCPServer(),
 		mcpserver.WithStateLess(true),
@@ -122,10 +122,10 @@ func (s *Server) mountMCP(app *fiber.App) {
 	app.All("/mcp", s.authMiddleware, adaptor.HTTPHandler(httpFace))
 }
 
-// mcpUserFromRequest 把会话用户注入 MCP tool handler 的 ctx（键在 store 层：
-// 进程内感知 agent 注入 Deps.Principal 走同一 key，双面共用）。adaptor 不透传
-// fiber Locals，故从 Bearer（回退 cookie，与 authMiddleware 同一判定）重解析；
-// authMiddleware 已在 fiber 层拦截无效会话，此处解析失败仅降级为匿名。
+// mcpUserFromRequest injects the session user into the MCP tool handler ctx (the key lives in the store
+// layer: the in-process perception agent injects Deps.Principal under the same key, shared by both surfaces). The adaptor does not
+// pass fiber Locals through, so re-parse from the Bearer token (cookie fallback, same rule as authMiddleware);
+// authMiddleware already blocks invalid sessions at the fiber layer, so a parse failure here only degrades to anonymous.
 func (s *Server) mcpUserFromRequest(ctx context.Context, r *http.Request) context.Context {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token == "" {
@@ -143,8 +143,8 @@ func (s *Server) mcpUserFromRequest(ctx context.Context, r *http.Request) contex
 	return store.WithMCPPrincipal(ctx, u)
 }
 
-// mcpAudit 记一次 tools/call（action=mcp.tool，detail 含工具名与参数摘要）。
-// 用户取 HTTP 面注入的 ctx；进程内直连（Task 9）无主体时记 system。
+// mcpAudit records one tools/call (action=mcp.tool, detail carries tool name and an argument digest).
+// The user comes from the ctx injected on the HTTP surface; in-process callers (Task 9) without a principal record system.
 func (s *Server) mcpAudit(ctx context.Context, tool string, repoID int64, args string) {
 	var uid int64
 	uname := "system"
@@ -158,7 +158,7 @@ func (s *Server) mcpAudit(ctx context.Context, tool string, repoID int64, args s
 	s.St.Audit(uid, uname, "mcp.tool", "repo", repoID, detail)
 }
 
-// mcpListFiles：已索引文件清单（repo_files 表，感知产出）。
+// mcpListFiles: listing of indexed files (repo_files table, a perception product).
 func (s *Server) mcpListFiles(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
@@ -181,7 +181,7 @@ func (s *Server) mcpListFiles(ctx context.Context, req mcp.CallToolRequest) (*mc
 	return mcp.NewToolResultJSON(map[string]any{"files": out})
 }
 
-// mcpReadFile：行窗口读取。limit 收敛：<=0 取缺省 500，>2000 封顶 2000。
+// mcpReadFile: windowed line read. limit clamping: <=0 takes the default 500, >2000 caps at 2000.
 func (s *Server) mcpReadFile(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
@@ -224,7 +224,7 @@ func mcpReadErrMessage(err error) string {
 	}
 }
 
-// mcpGetKB：读取感知产出的 KB 文档；kind 可选过滤。
+// mcpGetKB: reads the KB documents produced by perception; optional kind filter.
 func (s *Server) mcpGetKB(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
@@ -262,8 +262,8 @@ func (s *Server) mcpGetKB(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	return mcp.NewToolResultJSON(map[string]any{"docs": out})
 }
 
-// mcpContextOverview：repo 元信息 + 语言构成 + KB 四件套，一次调用拿到
-// 感知 agent（Task 9）所需的完整上下文。
+// mcpContextOverview: repo metadata + language breakdown + the four KB artifacts — one call yields the
+// full context the perception agent (Task 9) needs.
 func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
@@ -295,11 +295,11 @@ func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest
 	})
 }
 
-// mcpDesignUpsertDraft（Task 9 写侧）：按 kind 组装行后走 store.
-// UpsertDesignDraft（created / replaced / skipped_confirmed），source 固定
-// ai——人工确认走 Web 界面（Task 6 REST），MCP 面只产草稿。
-// 写侧 RBAC（规格 §5.1：写工具要求 entity:write，含项目叠加限定）：
-// mcpRequireDesignWrite 先拒绝无主体/无权限/不存在 repo，再放行落库。
+// mcpDesignUpsertDraft (Task 9 write side): assembles the row by kind, then goes through store.
+// UpsertDesignDraft (created / replaced / skipped_confirmed); source is fixed
+// to ai — human confirmation goes through the Web UI (Task 6 REST); the MCP surface only produces drafts.
+// Write-side RBAC (spec §5.1: write tools require entity:write, including project-overlay scoping):
+// mcpRequireDesignWrite first rejects missing principal/permission/nonexistent repo, then lets the write through.
 func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	kind, err := req.RequireString("kind")
 	if err != nil {
@@ -360,12 +360,12 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 	}
 }
 
-// mcpRequireDesignWrite 写工具授权（规格 §5.1）：主体缺失（HTTP 面匿名 /
-// 进程内未注入 Principal）拒绝；repo 必须存在（草稿不得指向不存在的
-// repo_id）；判定 AllowedWithProject(主体, entity:write, repo.ProjectID)。
-// 拒绝返回工具级错误结果（MCP StreamableHTTP 传输不把工具错误映射为 HTTP
-// 状态码——denial 走 JSON-RPC envelope 内 isError，消息携带 403 语义），
-// 并与 Web 面 requireProject 同款落 rbac.denied 审计；放行返回 nil。
+// mcpRequireDesignWrite authorizes write tools (spec §5.1): reject when the principal is missing (anonymous on the HTTP
+// surface / no Principal injected in-process); the repo must exist (a draft must not point at a nonexistent
+// repo_id); decision is AllowedWithProject(principal, entity:write, repo.ProjectID).
+// Denials return a tool-level error result (the MCP StreamableHTTP transport does not map tool errors to HTTP
+// status codes — the denial goes inside the JSON-RPC envelope as isError, the message carrying 403 semantics),
+// and records an rbac.denied audit just like the Web-side requireProject; allowance returns nil.
 func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.CallToolResult {
 	u := store.MCPPrincipal(ctx)
 	if u == nil {
@@ -383,7 +383,7 @@ func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.C
 	return nil
 }
 
-// mcpUpsertResult 统一把 store upsert 结果转为工具返回。
+// mcpUpsertResult uniformly converts store upsert results into tool returns.
 func mcpUpsertResult(action string, err error) (*mcp.CallToolResult, error) {
 	if err != nil {
 		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to write draft: %v", err), nil
@@ -391,8 +391,8 @@ func mcpUpsertResult(action string, err error) (*mcp.CallToolResult, error) {
 	return mcp.NewToolResultJSON(map[string]any{"action": action})
 }
 
-// mcpDesignListDrafts：三类设计草稿清单（只列 status=draft）。redis_keys
-// 直查（ListRedisKeys 带 repos INNER JOIN，感知中 repo 行未必就绪）。
+// mcpDesignListDrafts: listing of the three design-draft kinds (status=draft only). redis_keys
+// is queried directly (ListRedisKeys with a repos INNER JOIN — the perception repo row may not be ready).
 func (s *Server) mcpDesignListDrafts(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID := int64(req.GetInt("repo_id", 0))
 	s.mcpAudit(ctx, "sentia_design_list_drafts", repoID, "")

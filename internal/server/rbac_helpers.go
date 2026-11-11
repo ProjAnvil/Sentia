@@ -1,5 +1,5 @@
-// rbac_helpers.go RBAC v2 项目维度辅助（规格 2026-11-11-rbac-menus-project-scope §3）：
-// 资源 → projectID 反查与「任意项目叠加」判定，供写路径 requireProject 使用。
+// rbac_helpers.go: RBAC v2 project-dimension helpers (spec 2026-11-11-rbac-menus-project-scope §3):
+// resource -> projectID lookup and the "any project overlay" decision, used by write-path requireProject.
 package server
 
 import (
@@ -8,7 +8,7 @@ import (
 	"sentia/internal/model"
 )
 
-// projectOfFeature feature → project（不存在返回 0，叠加不生效=仅全局判定）。
+// projectOfFeature: feature -> project (0 when missing; overlay inert = global-matrix-only decision).
 func (s *Server) projectOfFeature(id int64) int64 {
 	f, err := s.St.GetFeature(id)
 	if err != nil {
@@ -53,7 +53,7 @@ func (s *Server) projectOfSprint(id int64) int64 {
 	return sp.ProjectID
 }
 
-// projectOfTestCase 用例经 feature 归属项目。
+// projectOfTestCase: test case -> project via its feature.
 func (s *Server) projectOfTestCase(id int64) int64 {
 	var tc model.TestCase
 	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&tc).Error; err != nil || tc.ID == 0 {
@@ -62,7 +62,7 @@ func (s *Server) projectOfTestCase(id int64) int64 {
 	return s.projectOfFeature(tc.FeatureID)
 }
 
-// projectOfRelease 发布单经 feature 归属项目。
+// projectOfRelease: release record -> project via its feature.
 func (s *Server) projectOfRelease(id int64) int64 {
 	var rel model.Release
 	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&rel).Error; err != nil || rel.ID == 0 {
@@ -71,8 +71,8 @@ func (s *Server) projectOfRelease(id int64) int64 {
 	return s.projectOfFeature(rel.FeatureID)
 }
 
-// requireAnyProject 项目无关工具端点（fs/browse、scan-disk）：全局允许 ∨ 任一
-// 成员角色叠加允许。
+// requireAnyProject: project-agnostic tool endpoints (fs/browse, scan-disk): global allows OR any
+// member-role overlay allows.
 func (s *Server) requireAnyProject(c *fiber.Ctx, action string) (*model.User, error) {
 	u := userOf(c)
 	if !s.St.AllowedAnyProject(u, action) {
@@ -82,7 +82,7 @@ func (s *Server) requireAnyProject(c *fiber.Ctx, action string) (*model.User, er
 	return u, nil
 }
 
-// projectOfDatabase 数据源经 repo 归属项目。
+// projectOfDatabase: datasource -> project via its repo.
 func (s *Server) projectOfDatabase(id int64) int64 {
 	var d model.Database
 	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&d).Error; err != nil || d.ID == 0 {
@@ -91,8 +91,8 @@ func (s *Server) projectOfDatabase(id int64) int64 {
 	return s.projectOfRepo(d.RepoID)
 }
 
-// projectOfDesign 设计物料（enum/database）经 repo 归属项目；行来自
-// GetDesign（不存在返回 0，叠加不生效=仅全局判定）。
+// projectOfDesign: design material (enum/database) -> project via its repo; the row comes from
+// GetDesign (0 when missing; overlay inert = global-matrix-only decision).
 func (s *Server) projectOfDesign(row any) int64 {
 	switch r := row.(type) {
 	case *model.EnumDesign:

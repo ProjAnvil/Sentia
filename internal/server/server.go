@@ -1,4 +1,4 @@
-// Package server 暴露全部 REST API、SSE chatbot 与内嵌 SPA。基于 Fiber。
+// Package server exposes all REST APIs, the SSE chatbot, and the embedded SPA. Built on Fiber.
 package server
 
 import (
@@ -56,31 +56,31 @@ type Server struct {
 	DataDir       string
 	G             *graph.Graph
 	ProbeDisabled []string
-	Knot          *knot.Knot           // 嵌入的 API 管理引擎（每进程一个，供 chatbot/workflow 直接调 Import/Export）
-	mcpSrv        *mcpserver.MCPServer // 内嵌 MCP server 缓存实例（buildMCPServer 幂等；Task 9 感知 agent 进程内复用）
-	// agentExecutorsMounted 执行器注册幂等标志（mountAgentRoutes；Handler()
-	// 重复调用时避免重复 RegisterExecutor）。
+	Knot          *knot.Knot           // embedded API management engine (one per process; chatbot/workflow call Import/Export directly)
+	mcpSrv        *mcpserver.MCPServer // cached embedded MCP server instance (buildMCPServer is idempotent; reused in-process by the Task 9 perception agent)
+	// agentExecutorsMounted marks executor registration done (mountAgentRoutes; avoids duplicate
+	// RegisterExecutor when Handler() is called repeatedly).
 	agentExecutorsMounted bool
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
-	// Knot 引擎每进程仅创建一次（表前缀为进程级全局）；失败即启动失败，避免带病运行。
+	// The Knot engine is created once per process (table prefix is process-global); failure aborts startup instead of running degraded.
 	k, err := knotapi.New(st.DB())
 	if err != nil {
 		return nil, fmt.Errorf("knot engine init failed: %w", err)
 	}
-	// 旧自研 A3 数据（apis 表）迁移到 Knot 表：幂等；失败仅告警，不阻断启动。
+	// Migrate legacy homegrown A3 data (apis table) into Knot tables: idempotent; failure only warns, never blocks startup.
 	if err := knotapi.MigrateLegacyAPIs(st.DB()); err != nil {
 		log.Printf("server: 旧接口数据迁移失败（已回滚，下次启动重试）: %v", err)
 	}
-	// repo_groups 关联回填（ADR 0003：存量库同名弱关联一次性固化为关联表行；幂等）。
+	// Backfill repo_groups associations (ADR 0003: one-time promotion of legacy same-name weak links into association rows; idempotent).
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
 		log.Printf("server: repo 分组关联回填失败: %v", err)
 	}
 	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k}
-	// sentinel 挂码（错误码规格 §4.3/§4.4，5 条）：store/sense 导出 sentinel
-	// 原样保留，仅在此绑定到注册表码——未显式挂码的出口经 Respond 第 2 级
-	// 解码自动获得对应 code。幂等：同一 sentinel 重复注册为 no-op。
+	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
+	// are kept as-is and only bound to registry codes here — exits without an explicit code
+	// still resolve to one via Respond's second-level decoding. Idempotent: re-registering the same sentinel is a no-op.
 	errcode.RegisterSentinel(store.ErrNotFound, errcode.NOT_FOUND)
 	errcode.RegisterSentinel(store.ErrPerceptionRunning, errcode.PERCEPTION_RUNNING)
 	errcode.RegisterSentinel(sense.ErrTraversal, errcode.REPO_FILE_PATH_TRAVERSAL)
@@ -96,7 +96,7 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	errcode.RegisterSentinel(store.ErrGateNotWaiting, errcode.GATE_NOT_WAITING)
 	errcode.RegisterSentinel(store.ErrGateReasonRequired, errcode.GATE_REASON_REQUIRED)
 	errcode.RegisterSentinel(store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID)
-	// gate 等待通知：审计 + CI webhook（确认人通过订阅的机器人接收）。
+	// Gate-wait notifications: audit + CI webhook (the confirmer receives them via a subscribed bot).
 	e.OnGateWait = func(featureID int64, nodeID, title string) {
 		s.St.Audit(0, "system", "gate.pending", "workflow", featureID, fmt.Sprintf("%s %s 等待确认", nodeID, title))
 		s.notifyGateWebhook(featureID, nodeID, title)
@@ -104,7 +104,7 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	return s, nil
 }
 
-// notifyGateWebhook 向 ci.webhook 推送 gate.pending 事件（未配置则跳过）。
+// notifyGateWebhook pushes a gate.pending event to ci.webhook (skipped when unset).
 func (s *Server) notifyGateWebhook(featureID int64, nodeID, title string) {
 	url := s.St.GetSetting("ci.webhook")
 	if url == "" {
@@ -135,7 +135,7 @@ func (s *Server) notifyGateWebhook(featureID int64, nodeID, title string) {
 	}
 }
 
-// probeDisabled 运行时读设置（网页可配），环境变量为兜底。
+// probeDisabled reads the runtime setting (configurable in the web UI); the env var is the fallback.
 func (s *Server) probeDisabled() []string {
 	v := s.St.GetSetting("probe.disabled")
 	if v == "" {
@@ -147,20 +147,20 @@ func (s *Server) probeDisabled() []string {
 	return strings.Split(v, ",")
 }
 
-// touchGraph 物料变更后防抖重建图谱（G1）。
+// touchGraph schedules a debounced graph rebuild after material changes (G1).
 func (s *Server) touchGraph() {
 	if s.G != nil {
 		s.G.RefreshDebounced()
 	}
 }
 
-// userOf 取当前登录用户。
+// userOf returns the current logged-in user.
 func userOf(c *fiber.Ctx) *model.User {
 	u, _ := c.Locals("user").(*model.User)
 	return u
 }
 
-// require 检查 RBAC；拒绝时记审计并返回 fiber 错误（由 ErrorHandler 统一输出，避免重复写响应）。
+// require checks RBAC; on denial it records an audit entry and returns a fiber error (rendered uniformly by the ErrorHandler, avoiding duplicate response writes).
 func (s *Server) require(c *fiber.Ctx, action string) (*model.User, error) {
 	u := userOf(c)
 	if err := s.St.Require(u, action); err != nil {
@@ -170,8 +170,8 @@ func (s *Server) require(c *fiber.Ctx, action string) (*model.User, error) {
 	return u, nil
 }
 
-// requireProject RBAC v2 项目维度判定（规格 DR2/DR5）：全局矩阵允许 ∨ 项目叠加
-// 允许（projectID 由调用方从 body/query/资源反查解析）。拒绝审计附项目 id。
+// requireProject is the RBAC v2 project-dimension check (spec DR2/DR5): global matrix allows OR project
+// overlay allows (projectID is resolved by the caller from body/query/resource lookup). Denial audits carry the project id.
 func (s *Server) requireProject(c *fiber.Ctx, action string, projectID int64) (*model.User, error) {
 	u := userOf(c)
 	if !s.St.AllowedWithProject(u, action, projectID) {
@@ -182,8 +182,8 @@ func (s *Server) requireProject(c *fiber.Ctx, action string, projectID int64) (*
 	return u, nil
 }
 
-// scopeProjectList 列表收敛（DR4）：系统管理员 project_id 原样（0=全部，all=true）；
-// 普通用户 0 → 成员项目合集；指定非成员项目 → 空集（返回空列表而非 403，避免探测）。
+// scopeProjectList narrows list scope (DR4): sysadmins keep project_id as-is (0=all, all=true);
+// regular users: 0 -> union of member projects; a named non-member project -> empty set (return an empty list, not 403, to avoid probing).
 func (s *Server) scopeProjectList(c *fiber.Ctx, q int64) (ids []int64, all bool) {
 	u := userOf(c)
 	if u == nil || s.St.IsSysAdmin(u) {
@@ -201,8 +201,8 @@ func (s *Server) scopeProjectList(c *fiber.Ctx, q int64) (ids []int64, all bool)
 	return members, false
 }
 
-// bodyErr 统一 400 出口：挂 VALIDATION_INVALID_BODY 码，parse 错误作为
-// 模板 {err} 参数透传（全部 bodyErr 调用点随本函数一次性挂码）。
+// bodyErr is the unified 400 exit: it attaches VALIDATION_INVALID_BODY and passes the parse
+// error through as the template {err} parameter (all bodyErr call sites get the code via this one function).
 func bodyErr(c *fiber.Ctx, err error) error {
 	return errcode.Fail(c, errcode.VALIDATION_INVALID_BODY, err)
 }
@@ -211,17 +211,17 @@ func idParam(c *fiber.Ctx, name string) (int64, error) {
 	return strconv.ParseInt(c.Params(name), 10, 64)
 }
 
-// ---------- 路由 ----------
+// ---------- Routing ----------
 
 func (s *Server) Handler() *fiber.App {
 	app := fiber.New(fiber.Config{
-		BodyLimit: 32 << 20, // OpenAPI 导入与 PRD 上传
-		// 错误统一出口（错误码规格 §4.2/§4.3）：四级解码后恒输出
-		// {"error": "<EN>", "code": "<CODE>"} 并附结构化日志。
+		BodyLimit: 32 << 20, // OpenAPI imports and PRD uploads
+		// Unified error exit (error-code spec §4.2/§4.3): after four-level decoding always emit
+		// {"error": "<EN>", "code": "<CODE>"} plus a structured log.
 		ErrorHandler: func(c *fiber.Ctx, err error) error { return errcode.Respond(c, err) },
 	})
 
-	// 认证
+	// Auth
 	app.Use(recover.New(recover.Config{
 		EnableStackTrace: true,
 		StackTraceHandler: func(c *fiber.Ctx, e any) {
@@ -232,7 +232,7 @@ func (s *Server) Handler() *fiber.App {
 	app.Post("/api/auth/logout", s.handleLogout)
 
 	api := app.Group("/api", s.authMiddleware)
-	// 读侧 RBAC（A7）：GET 统一要求 feature:read；白名单为登录态/引导/chat 自身数据。
+	// Read-side RBAC (A7): every GET requires feature:read; the whitelist covers login/onboarding/chat-own data.
 	api.Use(func(c *fiber.Ctx) error {
 		if c.Method() != fiber.MethodGet {
 			return c.Next()
@@ -241,7 +241,7 @@ func (s *Server) Handler() *fiber.App {
 		if p == "/api/auth/me" || p == "/api/onboarding" || strings.HasPrefix(p, "/api/chat") {
 			return c.Next()
 		}
-		// /apis 等被 group 前缀匹配误伤的路径没有注入用户，放行给 SPA。
+		// Paths like /apis accidentally caught by the group prefix match have no user injected; let them through to the SPA.
 		if userOf(c) == nil {
 			return c.Next()
 		}
@@ -255,7 +255,7 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/menus", s.handleMenus)
 	api.Get("/stats/dashboard", s.handleDashboard)
 
-	// C 层：组织与权限
+	// Layer C: organizations and permissions
 	api.Get("/users", s.handleUsers)
 	api.Post("/users", s.handleCreateUser)
 	api.Put("/users/:id", s.handleUpdateUser)
@@ -267,7 +267,7 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/matrix", s.handleMatrix)
 	api.Put("/matrix", s.handleSetMatrix)
 
-	// A1 项目
+	// A1 Projects
 	api.Get("/projects", s.handleProjects)
 	api.Post("/projects", s.handleCreateProject)
 	api.Put("/projects/:id", s.handleUpdateProject)
@@ -276,34 +276,34 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/projects/:id/members", s.handleAddProjectMember)
 	api.Delete("/projects/:id/members/:uid", s.handleRemoveProjectMember)
 
-	// A2 代码库
+	// A2 Repositories
 	api.Get("/repos", s.handleRepos)
 	api.Post("/repos", s.handleCreateRepo)
-	// 扫描接入（RepoScan P0）：目录探查只读预览，不落库；导入复用 POST /repos
+	// Scan onboarding (RepoScan P0): read-only directory probe preview, nothing persisted; import reuses POST /repos
 	api.Post("/repos/scan-disk", s.handleScanDisk)
-	// 目录浏览器（Browse 按钮）：列一级子目录供 FolderPicker 选择（服务端视角）
+	// Directory browser (Browse button): lists first-level subdirectories for the FolderPicker (server-side view)
 	api.Get("/fs/browse", s.handleFSBrowse)
 	api.Put("/repos/:id", s.handleUpdateRepo)
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
 	api.Post("/repos/:id/perceive", s.handlePerceiveRepo)
-	// 感知任务读侧（Task 10 UI 轮询）：最近一次任务状态/结果。
+	// Perception-task read side (Task 10 UI polling): latest task status/result.
 	api.Get("/repos/:id/perception/latest", s.handleLatestPerception)
 	api.Get("/repos/:id/files", s.handleRepoFiles)
-	// 单文件内容读取（UI 文件查看器）：读侧，登录 + 读侧 RBAC 即可
+	// Single-file content read (UI file viewer): read side; login + read-side RBAC suffice
 	api.Get("/repos/:id/file", s.handleRepoFile)
 	api.Get("/repos/:id/kb", s.handleKBDocs)
 	api.Post("/repos/:id/kb", s.handleGenKB)
-	// repo ↔ Knot 分组关联（ADR 0003，Sentia 自维护；写权限同 repo 更新）
+	// repo <-> Knot group associations (ADR 0003, maintained by Sentia; write permission same as repo update)
 	api.Get("/repos/:id/groups", s.handleRepoGroups)
 	api.Put("/repos/:id/groups", s.handleSetRepoGroups)
-	// 全量挂靠映射（读侧）：设置页反查 groupId→repos
+	// Full attachment mapping (read side): settings page resolves groupId->repos
 	api.Get("/repo-groups", s.handleRepoGroupLinks)
 
-	// A3 API 接口：数据面已全部切换到嵌入的 Knot 引擎，CRUD/导入/导出统一走
-	// /api/knot/*（见下方 Mount）；旧 /api/apis 与 /api/repos/:id/openapi 已删除。
+	// A3 API endpoints: the data plane is fully on the embedded Knot engine; CRUD/import/export all go through
+	// /api/knot/* (see the Mount below); the old /api/apis and /api/repos/:id/openapi are deleted.
 
-	// A4 数据库 / 缓存
+	// A4 Databases / caches
 	api.Get("/databases", s.handleDatabases)
 	api.Post("/databases", s.handleCreateDatabase)
 	api.Delete("/databases/:id", s.handleDeleteDatabase)
@@ -313,28 +313,28 @@ func (s *Server) Handler() *fiber.App {
 		api.Get("/redis-keys", s.handleRedisKeys)
 		api.Post("/redis-keys", s.handleCreateRedisKey)
 		api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
-		// 设计物料 v2（Task 6）：enum / database 设计 CRUD + 确认/驳回。
-		// 一套 handler 经 kind 参数分派两张表；redis_key 设计沿用上方旧端点。
+		// Design materials v2 (Task 6): enum / database design CRUD + confirm/reject.
+		// One handler set dispatches to two tables via the kind parameter; redis_key designs keep the legacy endpoints above.
 		s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
 		s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
 
-	// A5 测试用例
+	// A5 Test cases
 	api.Get("/test-cases", s.handleTestCases)
 	api.Post("/test-cases", s.handleCreateTestCase)
 	api.Put("/test-cases/:id", s.handleUpdateTestCase)
 	api.Delete("/test-cases/:id", s.handleDeleteTestCase)
 
-	// A6 模板
+	// A6 Templates
 	api.Get("/templates", s.handleTemplates)
 	api.Post("/templates", s.handleCreateTemplate)
 	api.Get("/templates/:id", s.handleGetTemplate)
 	api.Put("/templates/:id", s.handleUpdateTemplate)
 
-	// A8 周期
+	// A8 Sprints
 	api.Get("/sprints", s.handleSprints)
 	api.Post("/sprints", s.handleCreateSprint)
 	api.Delete("/sprints/:id", s.handleDeleteSprint)
-	// sprint × 微服务推导聚合（规格 §9.1：经 feature 级联推导，不落表）
+	// sprint x microservice derivation aggregate (spec §9.1: derived via the feature cascade, not persisted)
 	api.Get("/sprints/:id/services", s.handleSprintServices)
 
 	// A9 feature
@@ -349,30 +349,30 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/features/:id/plan", s.handleSavePlan)
 	api.Get("/features/:id/specs", s.handleListSpecs)
 
-	// 物料关联 v2（规格 §9.2）：PRD↔repo 一跳声明（与 B 层条目挂靠并存）
+	// Material linkage v2 (spec §9.2): PRD<->repo one-hop declarations (coexists with B-layer item attachments)
 	api.Get("/features/:id/repos", s.handleFeatureRepos)
 	api.Put("/features/:id/repos", s.handleSetFeatureRepos)
-	// 系统需求实体（规格 §9.3）：feature × repo 的微服务级需求单元
+	// System requirement entities (spec §9.3): microservice-level requirement units of feature x repo
 	api.Get("/features/:id/system-requirements", s.handleSystemRequirements)
 	api.Post("/features/:id/system-requirements", s.handleCreateSystemRequirement)
 	api.Post("/features/:id/system-requirements/generate-defaults", s.handleGenerateDefaultSysReqs)
 	api.Put("/system-requirements/:id", s.handleUpdateSystemRequirement)
 	api.Delete("/system-requirements/:id", s.handleDeleteSystemRequirement)
 
-	// G1 物料图谱
+	// G1 Material graph
 	api.Get("/graph/impact", s.handleGraphImpact)
 
-	// A10 发布记录
+	// A10 Release records
 	api.Get("/releases", s.handleReleases)
 	api.Put("/releases/:id", s.handleUpdateRelease)
 	api.Post("/releases/:id/archive", s.handleArchiveRelease)
 	api.Post("/releases/:id/resend-webhook", s.handleResendWebhook)
 
-	// A11 环境探测
+	// A11 Environment probing
 	api.Get("/probes", s.handleProbes)
 	api.Post("/probes/refresh", s.handleRefreshProbes)
 
-	// B 层 workflow
+	// Layer B: workflow
 	api.Get("/features/:id/requirements", s.handleRequirements)
 	api.Put("/requirements/:id", s.handleUpdateRequirement)
 	api.Delete("/requirements/:id", s.handleDeleteRequirement)
@@ -390,44 +390,44 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/runs/:id/nodes/:node/rerun", s.handleRerunNode)
 	api.Get("/features/:id/artifacts", s.handleArtifacts)
 
-	// D 层 chatbot
+	// Layer D: chatbot
 	api.Get("/chat/sessions", s.handleChatSessions)
 	api.Post("/chat/sessions", s.handleNewChatSession)
 	api.Get("/chat/sessions/:id/messages", s.handleChatMessages)
 	api.Post("/chat", s.handleChat)
 
-	// 平台设置（网页配置）
+	// Platform settings (web-configurable)
 	api.Get("/settings", s.handleListSettings)
 	api.Put("/settings", s.handlePutSetting)
 	api.Post("/settings/test-llm", s.handleTestLLM)
 
-	// 首次使用引导
+	// First-use onboarding
 	api.Get("/onboarding", s.handleOnboarding)
 
-	// 审计
+	// Audit
 	api.Get("/audit", s.handleAudit)
 
-	// E 层 agent 执行（流水线/插件/执行器，SPEC-AE T9）
+	// Layer E: agent execution (pipelines/plugins/executors, SPEC-AE T9)
 	s.mountAgentRoutes(api)
 
-	// Knot API 管理（A3 增强侧）：路由挂 /api/knot，认证复用上方 /api group 的
-	// authMiddleware 与 GET 读侧 RBAC（Fiber 中间件按注册顺序前缀匹配，Mount 必须在其后）。
-	// Mount 对同一引擎幂等，Handler() 重复调用不会重复注册路由。
+	// Knot API management (A3 enhancement side): routes mounted at /api/knot, reusing the authMiddleware
+	// and GET read-side RBAC of the /api group above (Fiber middleware prefix-matches in registration order, so Mount must come after them).
+	// Mount is idempotent per engine; repeated Handler() calls do not double-register routes.
 	if s.Knot != nil {
 		s.Knot.Mount(app)
 	}
 
-	// 内嵌 MCP server（Task 2）：/mcp StreamableHTTP 面，链式先 authMiddleware
-	//（未授权 401）再经 adaptor 转 mark3labs handler，见 mcpserver.go。
+	// Embedded MCP server (Task 2): the /mcp StreamableHTTP surface, chained with authMiddleware first
+	// (401 when unauthorized) then an adaptor into the mark3labs handler; see mcpserver.go.
 	s.mountMCP(app)
 
-	// 内嵌 SPA
+	// Embedded SPA
 	dist, err := fs.Sub(webui.FS, "dist")
 	if err != nil {
 		dist = webui.FS
 	}
 	app.Get("/*", func(c *fiber.Ctx) error {
-		// API 路径不走 SPA 兜底：已删路由（如 /api/apis）应 404 而非回 HTML。
+		// API paths skip the SPA fallback: deleted routes (e.g. /api/apis) must 404, not return HTML.
 		if strings.HasPrefix(c.Path(), "/api/") {
 			return errcode.Fail(c, errcode.NOT_FOUND)
 		}
@@ -475,8 +475,8 @@ func (s *Server) Handler() *fiber.App {
 	return app
 }
 
-// authMiddleware 校验 Bearer token 或 cookie，注入当前用户。
-// 处理 /api 与 /api/ 前缀及内嵌 MCP 的 /mcp（Task 2）；/apis 等前端路由放行给 SPA。
+// authMiddleware validates the Bearer token or cookie and injects the current user.
+// It covers the /api and /api/ prefixes plus the embedded MCP /mcp (Task 2); frontend routes like /apis pass through to the SPA.
 func (s *Server) authMiddleware(c *fiber.Ctx) error {
 	p := c.Path()
 	if p != "/api" && !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/mcp/") {
@@ -494,7 +494,7 @@ func (s *Server) authMiddleware(c *fiber.Ctx) error {
 	return c.Next()
 }
 
-// ---------- 认证 ----------
+// ---------- Auth ----------
 
 func (s *Server) handleLogin(c *fiber.Ctx) error {
 	var body struct {
@@ -534,8 +534,8 @@ func (s *Server) handleMe(c *fiber.Ctx) error {
 	})
 }
 
-// handleMenus 当前用户可见菜单（RBAC v2 DR1：global 纯全局矩阵，project 允许
-// 项目叠加）。前端随登录拉取缓存，作侧栏与设置分区的唯一来源。
+// handleMenus returns the menus visible to the current user (RBAC v2 DR1: global uses only the
+// global matrix, project allows overlays). The frontend fetches it at login, caches it, and treats it as the sole source for the sidebar and settings sections.
 func (s *Server) handleMenus(c *fiber.Ctx) error {
 	menus, err := s.St.VisibleMenus(userOf(c))
 	if err != nil {
@@ -565,7 +565,7 @@ func (s *Server) handleDashboard(c *fiber.Ctx) error {
 	})
 }
 
-// ---------- C 层 ----------
+// ---------- Layer C ----------
 
 func (s *Server) handleUsers(c *fiber.Ctx) error {
 	users, err := s.St.ListUsers()
@@ -612,7 +612,7 @@ func (s *Server) handleUpdateUser(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// 防提权：is_admin 仅管理员可改；普通用户改自己时强制保持 false
+	// Anti-privilege-escalation: is_admin is admin-writable only; a regular user editing themselves is forced to false
 	if !me.IsAdmin {
 		body.IsAdmin = false
 	}
@@ -717,7 +717,7 @@ func (s *Server) handleSetMatrix(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- A1 项目 ----------
+// ---------- A1 Projects ----------
 
 func (s *Server) handleProjects(c *fiber.Ctx) error {
 	list, err := s.St.ListProjects()
@@ -728,7 +728,7 @@ func (s *Server) handleProjects(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleCreateProject(c *fiber.Ctx) error {
-	u, err := s.require(c, "org:write") // DR10：项目管理属组织级配置
+	u, err := s.require(c, "org:write") // DR10: project management is org-level configuration
 	if err != nil {
 		return err
 	}
@@ -791,7 +791,7 @@ func (s *Server) handleProjectMembers(c *fiber.Ctx) error {
 
 func (s *Server) handleAddProjectMember(c *fiber.Ctx) error {
 	pid, _ := idParam(c, "id")
-	// DR10：本项目 owner/maintainer 经项目叠加 org:write 可管本项目成员
+	// DR10: this project's owner/maintainer may manage project members via the project overlay of org:write
 	u, err := s.requireProject(c, "org:write", pid)
 	if err != nil {
 		return err
@@ -813,7 +813,7 @@ func (s *Server) handleAddProjectMember(c *fiber.Ctx) error {
 func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 	pid, _ := idParam(c, "id")
 	uid, _ := idParam(c, "uid")
-	u, err := s.requireProject(c, "org:write", pid) // DR10：项目内成员管理
+	u, err := s.requireProject(c, "org:write", pid) // DR10: in-project member management
 	if err != nil {
 		return err
 	}
@@ -824,9 +824,9 @@ func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- A2 代码库 ----------
+// ---------- A2 Repositories ----------
 
-// handleRepos 取 repo 列表；?project_id= 按项目过滤（规格 §4.1：0/缺省 = 全部）。
+// handleRepos lists repos; ?project_id= filters by project (spec §4.1: 0/absent = all).
 func (s *Server) handleRepos(c *fiber.Ctx) error {
 	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
 	ids, all := s.scopeProjectList(c, q)
@@ -838,7 +838,7 @@ func (s *Server) handleRepos(c *fiber.Ctx) error {
 		}
 		out = l
 	} else {
-		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
 			l, _ := s.St.ListRepos(id)
 			out = append(out, l...)
 		}
@@ -846,7 +846,7 @@ func (s *Server) handleRepos(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// senseSem 限制注册后异步感知的并发数（扫描接入批量注册时避免克隆/索引 IO 风暴）。
+// senseSem caps the concurrency of post-registration async perception (avoids clone/index IO storms when batch-registering via scan onboarding).
 var senseSem = make(chan struct{}, 3)
 
 func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
@@ -861,7 +861,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// 指定项目归属时须为成员项目（叠加路径）；project_id=0 未关联仅全局可建
+	// An explicit project must be a member project (overlay path); project_id=0 stays unattached and is globally creatable
 	if body.Repo.ProjectID > 0 && !s.St.Allowed(u, "entity:write") {
 		if _, err := s.requireProject(c, "entity:write", body.Repo.ProjectID); err != nil {
 			return err
@@ -875,8 +875,8 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.create", "repo", body.Repo.ID, body.Repo.Name)
-	// A2-2 注册后自动感知：异步触发一次（复用手动 scan 的 SenseRepo 逻辑；
-	// 克隆大仓可达分钟级，不拖长注册响应）。失败仅记日志，可手动 scan 补。
+	// A2-2 auto-perception after registration: one async trigger (reuses the manual-scan SenseRepo logic;
+	// cloning a large repo can take minutes, so it must not stretch the register response). Failures are only logged; a manual scan can retry.
 	go func(repoID int64) {
 		senseSem <- struct{}{}
 		defer func() { <-senseSem }()
@@ -889,21 +889,21 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	return c.JSON(body.Repo)
 }
 
-// ---------- 扫描接入（RepoScan P0） ----------
+// ---------- Scan onboarding (RepoScan P0) ----------
 
-// scanDiskItem 预览行：探查结果 + 注册去重/同名标记。
+// scanDiskItem is a preview row: probe result + registration duplicate/name-conflict flags.
 type scanDiskItem struct {
 	gitutil.DiscoveredRepo
-	Registered   bool  `json:"registered"`    // 与已注册 repo 同 URL 或同路径
-	RegisteredID int64 `json:"registered_id"` // 命中的已注册 repo（跳转/提示用）
-	NameConflict bool  `json:"name_conflict"` // 与已注册 repo 同名（无唯一约束，仅警示可改名）
-	Duplicate    bool  `json:"duplicate"`     // 本次结果内部重复（同 URL/路径）
+	Registered   bool  `json:"registered"`    // same URL or path as an already-registered repo
+	RegisteredID int64 `json:"registered_id"` // the matched registered repo (for jump/hint UI)
+	NameConflict bool  `json:"name_conflict"` // same name as a registered repo (no unique constraint; warning only, renaming is allowed)
+	Duplicate    bool  `json:"duplicate"`     // duplicate within this result set (same URL/path)
 }
 
-// handleScanDisk 目录探查：body {path, recursive}，只读预览目录本身或子目录中
-// 的项目目录（.git 或 go.mod/package.json/pom.xml/build.gradle/uv.lock 等构建
-// 标志；路径以服务端视角为准，支持 ~）。recursive=true 递归最多 3 层（检测到
-// 项目即不再下钻，跳过 node_modules 等）。不落库，导入复用 POST /repos。
+// handleScanDisk probes directories: body {path, recursive}; read-only preview of the directory itself or of project
+// directories among its children (.git or build markers such as go.mod/package.json/pom.xml/build.gradle/uv.lock;
+// paths are server-side, ~ supported). recursive=true descends at most 3 levels (stops once a project is
+// detected, skips node_modules etc.). Nothing is persisted; import reuses POST /repos.
 func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 	if _, err := s.requireAnyProject(c, "entity:write"); err != nil {
 		return err
@@ -944,9 +944,9 @@ func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"root": root, "items": items})
 }
 
-// handleFSBrowse 目录浏览器（Browse 按钮）：列出 path 下的一级子目录（只目录
-// 不透出文件内容），供前端 FolderPicker 做系统级目录选择。path 空 = 用户 home，
-// 并附快捷根（主目录/Desktop/Documents/Downloads，存在才返回）。
+// handleFSBrowse is the directory browser (Browse button): lists first-level subdirectories under path
+// (directories only, no file contents exposed), letting the frontend FolderPicker pick a system-level directory. Empty path = user home,
+// plus quick roots (home/Desktop/Documents/Downloads, only those that exist).
 func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
 	if _, err := s.requireAnyProject(c, "entity:write"); err != nil {
 		return err
@@ -982,13 +982,13 @@ func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "path is not a directory")
 	}
 	parent := filepath.Dir(root)
-	if parent == root { // 根目录无上级
+	if parent == root { // no parent above the root
 		parent = ""
 	}
 	return c.JSON(fiber.Map{"path": root, "parent": parent, "dirs": listSubDirs(root), "home": ""})
 }
 
-// listSubDirs 列一级子目录（含 symlink→目录），按文件名序。
+// listSubDirs lists first-level subdirectories (including symlinks to directories), sorted by name.
 func listSubDirs(root string) []fiber.Map {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -997,7 +997,7 @@ func listSubDirs(root string) []fiber.Map {
 	dirs := []fiber.Map{}
 	for _, e := range entries {
 		if !e.IsDir() {
-			// symlink 到目录：DirEntry.IsDir 为 false，跟随链接再判定一次
+			// symlink to a directory: DirEntry.IsDir is false, so follow the link and re-check
 			if e.Type()&os.ModeSymlink == 0 {
 				continue
 			}
@@ -1010,16 +1010,16 @@ func listSubDirs(root string) []fiber.Map {
 	return dirs
 }
 
-// markScanItems 与库内 repo 做去重标记（双轨：有 remote → URL 归一匹配；
-// 无 remote → 本地路径归一匹配，同时比对已注册 repo 的 URL 与 LocalPath），
-// 另标同名冲突与本次结果内部重复。纯逻辑，便于直测。
+// markScanItems flags duplicates against registered repos (two tracks: with a remote -> normalized-URL match;
+// without -> normalized local-path match, comparing both URL and LocalPath of registered repos),
+// and additionally flags name conflicts and in-result duplicates. Pure logic, easy to unit-test directly.
 func (s *Server) markScanItems(found []gitutil.DiscoveredRepo) ([]scanDiskItem, error) {
 	repos, err := s.St.ListRepos(0)
 	if err != nil {
 		return nil, err
 	}
-	urlMap := map[string]int64{}  // 归一 remote URL → repo id
-	pathMap := map[string]int64{} // 归一本地路径 → repo id
+	urlMap := map[string]int64{}  // normalized remote URL -> repo id
+	pathMap := map[string]int64{} // normalized local path -> repo id
 	names := map[string]bool{}
 	for _, r := range repos {
 		if gitutil.IsRemoteURL(r.URL) {
@@ -1103,7 +1103,7 @@ func (s *Server) handleDeleteRepo(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleRepoGroups 列出 repo 关联的 Knot 分组 ID（ADR 0003）。
+// handleRepoGroups lists the Knot group IDs attached to a repo (ADR 0003).
 func (s *Server) handleRepoGroups(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -1115,8 +1115,8 @@ func (s *Server) handleRepoGroups(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"groupIds": s.St.ListRepoGroups(id)})
 }
 
-// handleSetRepoGroups 全量替换 repo 的分组关联（body {groupIds:[...]}，空数组清空；
-// 校验分组真实存在；权限同 repo 更新 entity:write）。
+// handleSetRepoGroups fully replaces the group associations of a repo (body {groupIds:[...]}; empty array clears;
+// groups are validated to exist; permission same as repo update: entity:write).
 func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -1138,7 +1138,7 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 	if _, err := s.St.GetRepo(id); err != nil {
 		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
-	// 去重后校验：所有分组 ID 必须存在于 knot_groups（knot 表未建时非空列表直接拒绝）。
+	// Validate after dedup: every group ID must exist in knot_groups (a non-empty list is rejected outright when the knot tables are absent).
 	seen := map[uint]bool{}
 	uniq := make([]uint, 0, len(body.GroupIDs))
 	for _, gid := range body.GroupIDs {
@@ -1154,15 +1154,15 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", id, fmt.Sprintf("group_ids=%v", uniq))
-	s.touchGraph() // 关联变化影响图谱 PROVIDES/REFERENCES 边
+	s.touchGraph() // association changes affect the graph PROVIDES/REFERENCES edges
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleRepoGroupLinks 全量挂靠映射（设置页反查 groupId→repos；读侧同 handleRepoGroups
-// 走 api 组的 feature:read，handler 内不加 require）。
+// handleRepoGroupLinks returns the full attachment mapping (settings page resolves groupId->repos; read side,
+// same api-group feature:read as handleRepoGroups — no require inside the handler).
 func (s *Server) handleRepoGroupLinks(c *fiber.Ctx) error {
 	links := s.St.ListRepoGroupLinks()
-	// 预分配非 nil 切片，空表序列化为 [] 而非 null
+	// Pre-allocate a non-nil slice so an empty table serializes as [] instead of null
 	out := make([]fiber.Map, 0, len(links))
 	for _, l := range links {
 		out = append(out, fiber.Map{"repo_id": l.RepoID, "group_id": l.GroupID})
@@ -1170,10 +1170,10 @@ func (s *Server) handleRepoGroupLinks(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// repoLocalPath 解析 repo 的本地路径：本地路径 repo 直接用（LocalPath 已有
-// 优先）；远程 git 地址无视 DB LocalPath 始终 CloneOrPull 到 DataDir/repos/<id>
-// 并回写——首次克隆回写的 LocalPath 若短路复用，SenseRepo/下发感知的基线将
-// 永不更新（force 语义：每次感知都先拉取远端最新）。
+// repoLocalPath resolves the local path of a repo: local-path repos are used directly (existing LocalPath
+// wins); a remote git URL ignores the DB LocalPath and always CloneOrPulls into DataDir/repos/<id>
+// then writes it back — short-circuiting on the first-cloned LocalPath would freeze the baseline of
+// SenseRepo/dispatched perception forever (force semantics: every perception pulls the remote tip first).
 func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 	if !gitutil.IsRemoteURL(repo.URL) {
 		if repo.LocalPath != "" {
@@ -1195,10 +1195,10 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 	return dir, nil
 }
 
-// repoRoot 按 repoID 解析本地工作副本根——MCP 工具（mcpserver.go）与文件 API
-// 的统一入口，与 SenseRepo 共用 repoLocalPath 同一套规则（单一事实来源：
-// 本地 repo 直用 LocalPath/URL；远程 repo CloneOrPull 到 DataDir/repos/<id>
-// 并回写），避免各调用点自行拼 DataDir 路径造成漂移。
+// repoRoot resolves the local working-copy root by repoID — the single entry point for MCP tools (mcpserver.go)
+// and the file APIs, sharing the same repoLocalPath rules as SenseRepo (single source of truth:
+// local repos use LocalPath/URL directly; remote repos CloneOrPull into DataDir/repos/<id>
+// and write back), so call sites cannot drift by assembling DataDir paths themselves.
 func (s *Server) repoRoot(repoID int64) (string, error) {
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
@@ -1207,14 +1207,14 @@ func (s *Server) repoRoot(repoID int64) (string, error) {
 	return s.repoLocalPath(repo)
 }
 
-// repoSenseSkip 判定本轮感知是否可跳过（A2-2 HEAD 增量）：远端 HEAD 与本地
-// 记录一致且已有文件索引时无需重建；force 恒不跳过。纯函数，便于单测。
+// repoSenseSkip decides whether this perception round can be skipped (A2-2 HEAD increments): no rebuild needed
+// when the remote HEAD matches the local record and a file index already exists; force never skips. Pure function, easy to unit-test.
 func repoSenseSkip(force bool, head, lastHead string, indexedFiles int) bool {
 	return !force && head != "" && head == lastHead && indexedFiles > 0
 }
 
-// SenseRepo 感知一个代码库：确保本地副本 → 文件索引（内容哈希）→ KB 四件套 → HEAD 记录 → 向量索引。
-// HEAD 未变化且已有索引时可跳过（增量）。返回统计信息。
+// SenseRepo perceives one repository: ensure local copy -> file index (content hashes) -> the four KB artifacts -> HEAD record -> vector index.
+// Skippable (incremental) when HEAD is unchanged and an index exists. Returns stats.
 func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
@@ -1273,7 +1273,7 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 	if err := s.St.ReplaceRepoFiles(repoID, files); err != nil {
 		return nil, err
 	}
-	// KB 四件套 + 向量索引。
+	// Four KB artifacts + vector index.
 	kb := sense.KBDocs(repo, files)
 	for kind, content := range kb {
 		if err := s.St.SaveKBDoc(repoID, kind, content); err != nil {
@@ -1304,7 +1304,7 @@ func fnvHash(a int64, b string) int64 {
 	return int64(h.Sum64() % (1 << 62))
 }
 
-// handleScanRepo 感知代码库（A2 + M1：注册后产出文件索引与 KB，HEAD 变化增量更新）。
+// handleScanRepo perceives a repository (A2 + M1: after registration, produces the file index and KB; incremental updates on HEAD changes).
 func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
@@ -1324,9 +1324,9 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	return c.JSON(result)
 }
 
-// handlePerceiveRepo 入队一次 AI 感知（Task 8）：kinds 非空且为
-// enum/database/redis_key 子集（去重），同 repo 已有 queued/running → 409，
-// 成功 202 {task_id}。任务由 Task 9 接线的 perception 消费者执行。
+// handlePerceiveRepo enqueues one AI perception run (Task 8): kinds must be non-empty and a deduped
+// subset of enum/database/redis_key; a queued/running task on the same repo -> 409;
+// success returns 202 {task_id}. Tasks are executed by the perception consumer wired up in Task 9.
 func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
@@ -1357,7 +1357,7 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	}
 	taskID, err := s.St.EnqueuePerception(id, kinds)
 	if err != nil {
-		// 挂 PERCEPTION_RUNNING 码（cause 保留）；分支删除留待 P1 全量迁移。
+		// Attach PERCEPTION_RUNNING (cause preserved); branch deletion awaits the P1 full migration.
 		if errors.Is(err, store.ErrPerceptionRunning) {
 			return errcode.FailWrap(c, err, errcode.PERCEPTION_RUNNING)
 		}
@@ -1367,8 +1367,8 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"task_id": taskID})
 }
 
-// handleLatestPerception 读侧（Task 9 路由 / Task 10 UI 轮询）：repo 最近
-// 一次感知任务；无任务 404。
+// handleLatestPerception read side (Task 9 routes / Task 10 UI polling): the most recent
+// perception task of a repo; 404 when none exists.
 func (s *Server) handleLatestPerception(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	task, err := s.St.LatestPerception(id)
@@ -1387,10 +1387,10 @@ func (s *Server) handleRepoFiles(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// handleRepoFile 单文件内容读取（UI 文件查看器）：?path= 为仓库内相对路径，
-// 全文件模式（零 LineWindow；1MB–10MB 截断为前 1MB 置 truncated）。与 MCP 的
-// sentia_repo_read_file 复用同一 repoRoot + sense.ReadRepoFile。错误映射：
-// 穿越/repo 不存在→404、二进制→415、超 10MB→413、缺 path→400。
+// handleRepoFile reads a single file's content (UI file viewer): ?path= is a repo-relative path,
+// full-file mode (zero LineWindow; 1MB-10MB files are truncated to the first 1MB with truncated set). Shares
+// repoRoot + sense.ReadRepoFile with the MCP tool sentia_repo_read_file. Error mapping:
+// traversal/missing repo -> 404, binary -> 415, over 10MB -> 413, missing path -> 400.
 func (s *Server) handleRepoFile(c *fiber.Ctx) error {
 	relPath := c.Query("path")
 	if relPath == "" {
@@ -1443,7 +1443,7 @@ func (s *Server) handleGenKB(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// ---------- A4 数据库 ----------
+// ---------- A4 Databases ----------
 
 func (s *Server) handleDatabases(c *fiber.Ctx) error {
 	list, err := s.St.ListDatabases()
@@ -1465,7 +1465,7 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// 数据源挂 repo：经叠加授权时限定 repo 所属项目
+	// Datasource attached to a repo: overlay-granted writes are scoped to the repo's project
 	if !s.St.Allowed(u, "entity:write") {
 		if _, err := s.requireProject(c, "entity:write", s.projectOfRepo(body.RepoID)); err != nil {
 			return err
@@ -1486,7 +1486,7 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 	}
 	s.St.Audit(u.ID, u.Name, "database.create", "database", body.Database.ID, body.Name)
 	s.touchGraph()
-	// D4：数据库属敏感物料，检索限运维/架构/admin。
+	// D4: databases are sensitive materials; search is limited to ops/arch/admin.
 	s.St.IndexEntity(store.ChunkSource{
 		EntityType: "database", EntityID: body.Database.ID,
 		Title:      "数据库 " + body.Name,
@@ -1602,9 +1602,9 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- 设计物料 v2（Task 6：enum / database 设计 CRUD + confirm/reject） ----------
+// ---------- Design materials v2 (Task 6: enum / database design CRUD + confirm/reject) ----------
 
-// mountDesignRoutes 一套 handler 经 kind 参数分派两张表。
+// mountDesignRoutes: one handler set dispatches to the two tables via the kind parameter.
 func (s *Server) mountDesignRoutes(api fiber.Router, prefix string, kind store.DesignKind) {
 	api.Get(prefix, s.handleListDesigns(kind))
 	api.Post(prefix, s.handleCreateDesign(kind))
@@ -1615,8 +1615,8 @@ func (s *Server) mountDesignRoutes(api fiber.Router, prefix string, kind store.D
 	api.Post(prefix+"/:id/reject", s.handleRejectDesign(kind))
 }
 
-// parseDesignBody 按 kind 解析创建/更新请求体（enum/database 两形状），
-// 返回行指针（store 方法入参）与 repo 归属、自然键名（校验/审计用）。
+// parseDesignBody parses the create/update body per kind (enum/database shapes),
+// returning the row pointer (store method input) plus repo ownership and the natural-key name (for validation/audit).
 func parseDesignBody(kind store.DesignKind, c *fiber.Ctx) (row any, repoID int64, name string, err error) {
 	switch kind {
 	case store.DesignKindEnum:
@@ -1637,7 +1637,7 @@ func parseDesignBody(kind store.DesignKind, c *fiber.Ctx) (row any, repoID int64
 	return
 }
 
-// designRowRef 行摘要：审计 detail 名 + 写路径项目反查用 RepoID。
+// designRowRef is a row digest: name for audit detail + RepoID for write-path project lookup.
 func designRowRef(row any) (name string, repoID int64) {
 	switch r := row.(type) {
 	case *model.EnumDesign:
@@ -1648,7 +1648,7 @@ func designRowRef(row any) (name string, repoID int64) {
 	return "", 0
 }
 
-// designEntityType 审计/图谱实体名（与表名一致）。
+// designEntityType: audit/graph entity name (matches the table name).
 func designEntityType(kind store.DesignKind) string {
 	switch kind {
 	case store.DesignKindEnum:
@@ -1659,12 +1659,12 @@ func designEntityType(kind store.DesignKind) string {
 	return string(kind)
 }
 
-// isUniqueViolation SQLite 唯一约束冲突判定（设计自然键重复 → 409）。
+// isUniqueViolation detects a SQLite unique-constraint violation (duplicate design natural key -> 409).
 func isUniqueViolation(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
-// getDesignOr404 按 kind+id 取设计行；缺失/库错时写响应并返回 nil。
+// getDesignOr404 fetches a design row by kind+id; on missing/DB error it writes the response and returns nil.
 func (s *Server) getDesignOr404(c *fiber.Ctx, kind store.DesignKind, id int64) any {
 	row, err := s.St.GetDesign(kind, id)
 	if err != nil {
@@ -1678,7 +1678,7 @@ func (s *Server) getDesignOr404(c *fiber.Ctx, kind store.DesignKind, id int64) a
 	return row
 }
 
-// handleListDesigns 列表（?repo_id= 过滤）；读侧仅登录 + feature:read。
+// handleListDesigns: list (?repo_id= filter); read side needs only login + feature:read.
 func (s *Server) handleListDesigns(kind store.DesignKind) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
@@ -1690,7 +1690,7 @@ func (s *Server) handleListDesigns(kind store.DesignKind) fiber.Handler {
 	}
 }
 
-// handleGetDesign 单个设计；缺失 404。
+// handleGetDesign: single design; 404 when missing.
 func (s *Server) handleGetDesign(kind store.DesignKind) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		id, err := idParam(c, "id")
@@ -1705,8 +1705,8 @@ func (s *Server) handleGetDesign(kind store.DesignKind) fiber.Handler {
 	}
 }
 
-// handleCreateDesign 人工新建设计（默认 confirmed/manual）：全局 entity:write，
-// 经项目叠加放行时限定 repo 所属项目；自然键冲突 409。
+// handleCreateDesign creates a design manually (defaults confirmed/manual): global entity:write,
+// or project-overlay authorization scoped to the repo's project; duplicate natural key -> 409.
 func (s *Server) handleCreateDesign(kind store.DesignKind) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		u, err := s.require(c, "entity:write")
@@ -1723,7 +1723,7 @@ func (s *Server) handleCreateDesign(kind store.DesignKind) fiber.Handler {
 		if strings.TrimSpace(name) == "" {
 			return bodyErr(c, errors.New("name must not be empty"))
 		}
-		// 数据源创建同款：叠加授权时限定 repo 所属项目
+		// Same as datasource creation: overlay-granted authorization is scoped to the repo's project
 		if !s.St.Allowed(u, "entity:write") {
 			if _, err := s.requireProject(c, "entity:write", s.projectOfRepo(repoID)); err != nil {
 				return err
@@ -1736,12 +1736,12 @@ func (s *Server) handleCreateDesign(kind store.DesignKind) fiber.Handler {
 			return bodyErr(c, err)
 		}
 		s.St.Audit(u.ID, u.Name, "design.create", designEntityType(kind), designRowID(row), name)
-		s.touchGraph() // 人工录入即 confirmed：DEFINES 边随重建落图
+		s.touchGraph() // manual entry is born confirmed: the DEFINES edge lands via the rebuild
 		return c.JSON(row)
 	}
 }
 
-// handleUpdateDesign 更新内容字段（状态/来源不动，走 confirm/reject）。
+// handleUpdateDesign updates content fields (status/source untouched; those go through confirm/reject).
 func (s *Server) handleUpdateDesign(kind store.DesignKind) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		id, _ := idParam(c, "id")
@@ -1757,8 +1757,8 @@ func (s *Server) handleUpdateDesign(kind store.DesignKind) fiber.Handler {
 		if err != nil {
 			return bodyErr(c, err)
 		}
-		// repo 归属不可经 PUT 变更：授权按当前 repo 的项目判定，放行换库会把
-		// 写落到未授权项目（项目叠加写手搬库到无权项目）。同值整行提交不受影响。
+		// Repo ownership must not change via PUT: authorization is judged against the current repo's project, and allowing
+		// a swap would land writes in an unauthorized project (a project-overlay write moving the repo somewhere it has no rights). Same-value submits are unaffected.
 		if _, curRepoID := designRowRef(cur); newRepoID != curRepoID {
 			return bodyErr(c, errors.New("changing the owning repo is not allowed"))
 		}
@@ -1778,14 +1778,14 @@ func (s *Server) handleUpdateDesign(kind store.DesignKind) fiber.Handler {
 			return bodyErr(c, err)
 		}
 		s.St.Audit(u.ID, u.Name, "design.update", designEntityType(kind), id, "")
-		s.touchGraph() // 名称变化联动图谱节点名
+		s.touchGraph() // name changes propagate to graph node names
 		return c.JSON(fiber.Map{"ok": true})
 	}
 }
 
-// handleDeleteDesign 删除设计。Task-5 DeleteDesign 对缺失 id 静默返回 nil，
-// 这里先 GetDesign 预检：缺失 → 404（与其余 CRUD 错误映射一致，且项目
-// 反查本就需要该行）。
+// handleDeleteDesign deletes a design. Task-5 DeleteDesign silently returns nil for missing ids,
+// so pre-check with GetDesign here: missing -> 404 (consistent with the other CRUD error mappings, and
+// the project lookup needs the row anyway).
 func (s *Server) handleDeleteDesign(kind store.DesignKind) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		id, _ := idParam(c, "id")
@@ -1801,12 +1801,12 @@ func (s *Server) handleDeleteDesign(kind store.DesignKind) fiber.Handler {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		s.St.Audit(u.ID, u.Name, "design.delete", designEntityType(kind), id, "")
-		s.touchGraph() // 已确认设计的 DEFINES 边随重建移除
+		s.touchGraph() // the confirmed design's DEFINES edge is removed by the rebuild
 		return c.JSON(fiber.Map{"ok": true})
 	}
 }
 
-// handleConfirmDesign 草稿定稿：DEFINES(repo→design) 边随重建落图（幂等）。
+// handleConfirmDesign finalizes a draft: the DEFINES(repo->design) edge lands via the rebuild (idempotent).
 func (s *Server) handleConfirmDesign(kind store.DesignKind) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		id, _ := idParam(c, "id")
@@ -1831,8 +1831,8 @@ func (s *Server) handleConfirmDesign(kind store.DesignKind) fiber.Handler {
 	}
 }
 
-// handleRejectDesign 驳回 = 删行（草稿废弃或已确认设计回退），
-// DEFINES 边随重建移除；缺失 → 404。
+// handleRejectDesign: rejection = row deletion (discard a draft or revert a confirmed design);
+// the DEFINES edge is removed by the rebuild; missing -> 404.
 func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		id, _ := idParam(c, "id")
@@ -1854,7 +1854,7 @@ func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
 	}
 }
 
-// designRowID 行主键（审计 entity_id 用）。
+// designRowID: row primary key (used as the audit entity_id).
 func designRowID(row any) int64 {
 	switch r := row.(type) {
 	case *model.EnumDesign:
@@ -1865,9 +1865,9 @@ func designRowID(row any) int64 {
 	return 0
 }
 
-// ---------- A5 测试用例 ----------
+// ---------- A5 Test cases ----------
 
-// handleTestCases 取用例列表；?feature_id= / ?project_id= 过滤（规格 §4.1）。
+// handleTestCases lists test cases; ?feature_id= / ?project_id= filters (spec §4.1).
 func (s *Server) handleTestCases(c *fiber.Ctx) error {
 	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
 	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
@@ -1880,7 +1880,7 @@ func (s *Server) handleTestCases(c *fiber.Ctx) error {
 		}
 		out = l
 	} else {
-		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
 			l, _ := s.St.ListTestCases(featureID, id)
 			out = append(out, l...)
 		}
@@ -1897,7 +1897,7 @@ func (s *Server) handleCreateTestCase(c *fiber.Ctx) error {
 	if err := c.BodyParser(&tc); err != nil {
 		return bodyErr(c, err)
 	}
-	// 用例归属项目复核：经叠加授权时只能建在用例所属 feature 的项目内
+	// Test-case project check: with overlay-granted authorization, creation is limited to the project of the case's feature
 	if !s.St.Allowed(u, "testcase:write") {
 		if _, err := s.requireProject(c, "testcase:write", s.projectOfFeature(tc.FeatureID)); err != nil {
 			return err
@@ -1946,7 +1946,7 @@ func (s *Server) handleDeleteTestCase(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- A6 模板 ----------
+// ---------- A6 Templates ----------
 
 func (s *Server) handleTemplates(c *fiber.Ctx) error {
 	list, err := s.St.ListTemplates(c.Query("kind"))
@@ -1981,7 +1981,7 @@ func (s *Server) handleCreateTemplate(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleGetTemplate 单个模板版本查询（A6-2 版本化：按 id 精确取历史版本）。
+// handleGetTemplate fetches a single template version (A6-2 versioning: exact historical version by id).
 func (s *Server) handleGetTemplate(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -1997,9 +1997,9 @@ func (s *Server) handleGetTemplate(c *fiber.Ctx) error {
 	return c.JSON(t)
 }
 
-// handleUpdateTemplate 更新模板（A6-2，PUT）：内容变更产生新版本（历史版本
-// 不可变，保留可回溯）；内容不变仅更新元数据（name/is_default/rollout，请求
-// 未携带的元数据保持现值）。响应回显生效行（内容变更时含新版本号）。
+// handleUpdateTemplate updates a template (A6-2, PUT): content changes produce a new version (historical
+// versions are immutable and kept for traceability); unchanged content updates metadata only (name/is_default/rollout;
+// metadata absent from the request keeps its current value). The response echoes the effective row (with the new version number on content change).
 func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -2009,7 +2009,7 @@ func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	// is_default/rollout 用指针区分「未携带」与「显式 false/0」（0=停用灰度是合法值）。
+	// is_default/rollout use pointers to tell "absent" from an explicit false/0 (0 = rollout disabled is a legal value).
 	var body struct {
 		Name      string `json:"name"`
 		Content   string `json:"content"`
@@ -2034,7 +2034,7 @@ func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
 	return c.JSON(t)
 }
 
-// ---------- A8 周期 ----------
+// ---------- A8 Sprints ----------
 
 func (s *Server) handleSprints(c *fiber.Ctx) error {
 	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
@@ -2047,7 +2047,7 @@ func (s *Server) handleSprints(c *fiber.Ctx) error {
 		}
 		out = l
 	} else {
-		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
 			l, _ := s.St.ListSprints(id)
 			out = append(out, l...)
 		}
@@ -2111,7 +2111,7 @@ func (s *Server) handleFeatures(c *fiber.Ctx) error {
 		}
 		out = l
 	} else {
-		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
 			l, _ := s.St.ListFeatures(id)
 			out = append(out, l...)
 		}
@@ -2137,7 +2137,7 @@ func (s *Server) handleCreateFeature(c *fiber.Ctx) error {
 	if err := c.BodyParser(&f); err != nil {
 		return bodyErr(c, err)
 	}
-	// 项目归属复核：非全局授权（经叠加）时只能建在自己成员项目内
+	// Project ownership check: without global authorization (via overlay), creation is limited to one's own member projects
 	if !s.St.Allowed(u, "feature:write") {
 		if _, err := s.requireProject(c, "feature:write", f.ProjectID); err != nil {
 			return err
@@ -2213,9 +2213,9 @@ func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- A10 发布 ----------
+// ---------- A10 Releases ----------
 
-// handleReleases 取发布单列表；?feature_id= / ?project_id= 过滤（规格 §4.1）。
+// handleReleases lists release records; ?feature_id= / ?project_id= filters (spec §4.1).
 func (s *Server) handleReleases(c *fiber.Ctx) error {
 	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
 	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
@@ -2228,7 +2228,7 @@ func (s *Server) handleReleases(c *fiber.Ctx) error {
 		}
 		out = l
 	} else {
-		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
 			l, _ := s.St.ListReleases(featureID, id)
 			out = append(out, l...)
 		}
@@ -2250,13 +2250,13 @@ func (s *Server) handleArchiveRelease(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// finalizeRelease 归档最新发布单（A10），补算代码 diff 摘要，并触发 CI webhook（M4）。
+// finalizeRelease archives the latest release record (A10), computes the code diff summary, and fires the CI webhook (M4).
 func (s *Server) finalizeRelease(featureID int64) {
 	rel, err := s.St.LatestRelease(featureID)
 	if err != nil {
 		return
 	}
-	// 代码 diff 摘要：每个挂靠 repo 的最近一次 commit 变化。
+	// Code diff summary: the latest commit change of each attached repo.
 	repoIDs, _ := s.St.FeatureRepoIDs(featureID)
 	codeDiffs := []map[string]any{}
 	for _, rid := range repoIDs {
@@ -2295,11 +2295,11 @@ func (s *Server) finalizeRelease(featureID int64) {
 	s.fireWebhook(rel.ID)
 }
 
-// fireWebhook 向 SENTIA_CI_WEBHOOK 投递发布事件（异步，状态落库可重发）。
+// fireWebhook delivers the release event to SENTIA_CI_WEBHOOK (async; delivery state persisted for retries).
 func (s *Server) fireWebhook(releaseID int64) {
 	url := s.St.GetSetting("ci.webhook")
 	if url == "" {
-		url = os.Getenv("SENTIA_CI_WEBHOOK") // 旧部署兜底
+		url = os.Getenv("SENTIA_CI_WEBHOOK") // fallback for legacy deployments
 	}
 	if url == "" {
 		_ = s.St.SetReleaseWebhookStatus(releaseID, "未配置 CI Webhook（设置页配置）")
@@ -2344,7 +2344,7 @@ func (s *Server) handleResendWebhook(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- A11 探测 ----------
+// ---------- A11 Probing ----------
 
 func (s *Server) handleProbes(c *fiber.Ctx) error {
 	list, err := s.St.ListProbes()
@@ -2364,7 +2364,7 @@ func (s *Server) handleRefreshProbes(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"count": len(results), "results": results})
 }
 
-// ---------- B 层 ----------
+// ---------- Layer B ----------
 
 func (s *Server) handleRequirements(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
@@ -2377,7 +2377,7 @@ func (s *Server) handleRequirements(c *fiber.Ctx) error {
 
 func (s *Server) handleUpdateRequirement(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
-	// DR6：需求条目编辑属 PRD 链（prd:write），项目内叠加判定
+	// DR6: requirement-item edits belong to the PRD chain (prd:write), judged with the in-project overlay
 	u, err := s.requireProject(c, "prd:write", s.projectOfRequirement(id))
 	if err != nil {
 		return err
@@ -2414,7 +2414,7 @@ func (s *Server) handleDeleteRequirement(c *fiber.Ctx) error {
 
 func (s *Server) handleSetReqRepos(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
-	u, err := s.requireProject(c, "prd:write", s.projectOfRequirement(id)) // 挂靠=PRD 链
+	u, err := s.requireProject(c, "prd:write", s.projectOfRequirement(id)) // attachment = PRD chain
 	if err != nil {
 		return err
 	}
@@ -2430,9 +2430,9 @@ func (s *Server) handleSetReqRepos(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- 物料关联 v2（规格 §9.2/§9.3：feature_repos / system_requirements） ----------
+// ---------- Material linkage v2 (spec §9.2/§9.3: feature_repos / system_requirements) ----------
 
-// handleFeatureRepos 列出 feature 的 PRD 级微服务声明 repo ID（不含条目级推导）。
+// handleFeatureRepos lists the PRD-level declared microservice repo IDs of a feature (excluding item-level derivation).
 func (s *Server) handleFeatureRepos(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -2444,15 +2444,15 @@ func (s *Server) handleFeatureRepos(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"repoIds": s.St.ListFeatureRepos(id)})
 }
 
-// handleSetFeatureRepos 全量替换 feature 的 PRD 级声明（body {repoIds:[...]}，
-// 空数组清空；校验 repo 存在；权限 feature:write；变更后防抖重建图谱）。
-// 幂等：重复提交同一集合结果不变。
+// handleSetFeatureRepos fully replaces the PRD-level declarations of a feature (body {repoIds:[...]};
+// empty array clears; repos validated to exist; permission feature:write; graph rebuild debounced after the change).
+// Idempotent: resubmitting the same set changes nothing.
 func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // 微服务声明=PRD 链
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // microservice declaration = PRD chain
 	if err != nil {
 		return err
 	}
@@ -2468,7 +2468,7 @@ func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
 	if _, err := s.St.GetFeature(id); err != nil {
 		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
-	// 去重后校验：所有 repo ID 必须真实存在（与 handleSetRepoGroups 校验分组同口径）
+	// Validate after dedup: every repo ID must really exist (same rule as handleSetRepoGroups' group validation)
 	seen := map[int64]bool{}
 	uniq := make([]int64, 0, len(body.RepoIDs))
 	for _, rid := range body.RepoIDs {
@@ -2488,7 +2488,7 @@ func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleSystemRequirements 列出 feature 的系统需求（带 repo 名/条目标题投影）。
+// handleSystemRequirements lists the system requirements of a feature (with repo-name/item-title projections).
 func (s *Server) handleSystemRequirements(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -2504,13 +2504,13 @@ func (s *Server) handleSystemRequirements(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// handleCreateSystemRequirement 新建系统需求（feature 取路径参数，repo_id 必填）。
+// handleCreateSystemRequirement creates a system requirement (feature from the path param, repo_id required).
 func (s *Server) handleCreateSystemRequirement(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6：分片属 spec 链
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6: shards belong to the spec chain
 	if err != nil {
 		return err
 	}
@@ -2541,7 +2541,7 @@ func (s *Server) handleCreateSystemRequirement(c *fiber.Ctx) error {
 	return c.JSON(sr)
 }
 
-// handleUpdateSystemRequirement 更新系统需求（改挂 repo / 溯源条目 / 标题 / 描述 / 排序）。
+// handleUpdateSystemRequirement updates a system requirement (attached repo / source item / title / description / ordering).
 func (s *Server) handleUpdateSystemRequirement(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -2576,7 +2576,7 @@ func (s *Server) handleUpdateSystemRequirement(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleDeleteSystemRequirement 删除单条系统需求。
+// handleDeleteSystemRequirement deletes a single system requirement.
 func (s *Server) handleDeleteSystemRequirement(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -2597,8 +2597,8 @@ func (s *Server) handleDeleteSystemRequirement(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleGenerateDefaultSysReqs 一键默认拆分（规格 §9.3）：feature 的
-// requirement_repos 逐行 1:1 展开成系统需求；幂等，只补缺失组合。
+// handleGenerateDefaultSysReqs is the one-click default split (spec §9.3): the feature's
+// requirement_repos rows expand 1:1 into system requirements; idempotent, only fills in missing combinations.
 func (s *Server) handleGenerateDefaultSysReqs(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -2623,8 +2623,8 @@ func (s *Server) handleGenerateDefaultSysReqs(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"created": created})
 }
 
-// handleSprintServices 推导聚合 sprint 的微服务清单（规格 §9.1：经 feature →
-// (feature_repos ∪ requirement_repos) → repo 去重，不落表）。
+// handleSprintServices derives and aggregates the microservice roster of a sprint (spec §9.1: feature ->
+// (feature_repos UNION requirement_repos) -> repo dedup, nothing persisted).
 func (s *Server) handleSprintServices(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -2642,7 +2642,7 @@ func (s *Server) handleSprintServices(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// gateRoleAllowed 校验确认人属于该 gate 角色组（或 admin）。
+// gateRoleAllowed checks that the confirmer belongs to the gate's role group (or is admin).
 func (s *Server) gateRoleAllowed(u *model.User, role string) bool {
 	if u.IsAdmin {
 		return true
@@ -2664,9 +2664,9 @@ func (s *Server) handleStartRun(c *fiber.Ctx) error {
 	}
 	var body struct {
 		PRDText string `json:"prd_text"`
-		// TemplateVersions 显式指定各 kind 用的模板版本（A6-4 workflow 指定版本，
-		// 形如 {"spec":{"name":"spec-默认","version":1}}）；未指定的 kind 沿用
-		// CreateRun 冻结的当前默认 pin。版本必须真实存在。
+		// TemplateVersions explicitly pins the template version per kind (A6-4 workflow-pinned versions,
+		// e.g. {"spec":{"name":"spec-default","version":1}}); kinds left unspecified keep
+		// the current-default pin frozen by CreateRun. Versions must really exist.
 		TemplateVersions map[string]model.TplPin `json:"template_versions"`
 	}
 	_ = c.BodyParser(&body)
@@ -2679,7 +2679,7 @@ func (s *Server) handleStartRun(c *fiber.Ctx) error {
 		_ = s.St.SetNodeInput(run.ID, "B1", string(b))
 	}
 	if len(body.TemplateVersions) > 0 {
-		pins := s.St.RunTemplatePins(run.ID) // CreateRun 已冻结默认 pin，此处覆盖指定项
+		pins := s.St.RunTemplatePins(run.ID) // CreateRun already froze the default pins; explicitly pinned kinds are overridden here
 		for kind, pin := range body.TemplateVersions {
 			switch kind {
 			case "spec", "plan", "testcase", "release":
@@ -2767,7 +2767,7 @@ func (s *Server) handleGateApprove(c *fiber.Ctx) error {
 	}
 	s.touchGraph()
 	if node == "B8" {
-		// M4：运维确认后归档 A10 并触发 CI webhook。
+		// M4: after ops confirms, archive the A10 release record and fire the CI webhook.
 		if run, err := s.St.GetRun(rid); err == nil {
 			s.finalizeRelease(run.FeatureID)
 		}
@@ -2800,9 +2800,9 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// 目标步校验：必须是 B1-B8 中步序早于被驳回节点的节点。分片驳回用扩展
-	// 编码（"B4:SR123"，规格 §9.4 c：B4 驳回指定系统需求分片重跑），旧编码
-	//（纯节点，如 "B6"）保持兼容。
+	// Target-node validation: must be a B1-B8 node ordered earlier than the rejected node. Shard rejection uses the extended
+	// encoding ("B4:SR123", spec §9.4 c: a B4 rejection re-runs the given system-requirement shard); the legacy encoding
+	// (bare node, e.g. "B6") stays compatible.
 	target := strings.TrimSpace(strings.ToUpper(body.RejectTarget))
 	if target != "" {
 		tgtNode, tgtSR := model.ParseRejectTarget(target)
@@ -2865,9 +2865,9 @@ func (s *Server) handleResume(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handlePause 主动暂停 workflow run（B-12，与 /resume 对称）：仅
-// running/waiting_gate 可暂停（store 条件更新守卫，状态不符 400）；节点状态
-// 不动，resume 从原 gate/断点继续。前端接「暂停」按钮。
+// handlePause actively pauses a workflow run (B-12, symmetric with /resume): only
+// running/waiting_gate runs may pause (guarded by a store conditional update; 400 on state mismatch); node states
+// are untouched, and resume continues from the original gate/checkpoint. Backs the frontend Pause button.
 func (s *Server) handlePause(c *fiber.Ctx) error {
 	u, err := s.require(c, "feature:write")
 	if err != nil {
@@ -2889,17 +2889,17 @@ func (s *Server) handlePause(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleGatesPending 待办 gate 聚合（Dashboard）：全部 status=waiting_gate 的
-// 节点 + feature / 挂靠 repo / 等待时长。可见范围按现有权限模型过滤：只展示
-// 当前用户所属组可确认的 gate（gate_role 匹配 BuiltinGroups，admin 全见）；
-// run 被主动暂停的 gate 不进待办（store 侧过滤）。
+// handleGatesPending aggregates the pending-gate todo list (Dashboard): all status=waiting_gate
+// nodes + feature / attached repos / wait duration. Visibility follows the existing permission model: only gates
+// confirmable by the current user's groups are shown (gate_role matched against BuiltinGroups; admin sees all);
+// gates of actively paused runs stay out of the todo list (filtered store-side).
 func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 	u := userOf(c)
 	rows, err := s.St.ListPendingGateNodes()
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
-	repoNames := map[int64][]string{} // feature_id → 挂靠 repo 名（同 feature 多 gate 只查一次）
+	repoNames := map[int64][]string{} // feature_id -> attached repo names (one lookup for many gates of the same feature)
 	out := make([]fiber.Map, 0, len(rows))
 	for _, g := range rows {
 		if u == nil || !s.gateRoleAllowed(u, g.GateRole) {
@@ -2934,9 +2934,9 @@ func (s *Server) handleRerunNode(c *fiber.Ctx) error {
 	}
 	rid, _ := idParam(c, "id")
 	node := c.Params("node")
-	// 不预先置 pending：LangGraph 节点函数按状态幂等执行
-	// （done 跳过 / waiting_gate 挂起 / 其余重跑），
-	// 且 rejected+reject_target 需保持到 Resume 内的回跳重置。
+	// Do not preset pending: LangGraph node functions execute idempotently by state
+	// (done skipped / waiting_gate suspended / others re-run),
+	// and rejected+reject_target must persist until the back-jump reset inside Resume.
 	s.St.Audit(u.ID, u.Name, "workflow.rerun", "workflow_run", rid, node)
 	if err := s.Engine.Resume(context.Background(), rid); err != nil {
 		return c.JSON(fiber.Map{"ok": true, "warning": err.Error()})
@@ -2944,8 +2944,8 @@ func (s *Server) handleRerunNode(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleArtifacts 汇总 feature 全部产出物料（spec/plan/报告/用例/发布单）。
-// spec/plan 取最新一行（分片时代 = 最新分片行；legacy feature 行为不变）。
+// handleArtifacts aggregates all artifacts of a feature (spec/plan/reports/test cases/release records).
+// spec/plan take the latest row (in the shard era = the latest shard row; legacy feature-row behavior unchanged).
 func (s *Server) handleArtifacts(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
 	spec, specVer, specFrozen, _ := s.St.LatestSpec(fid, 0)
@@ -2960,7 +2960,7 @@ func (s *Server) handleArtifacts(c *fiber.Ctx) error {
 	})
 }
 
-// ---------- D 层 chatbot ----------
+// ---------- Layer D: chatbot ----------
 
 func (s *Server) handleChatSessions(c *fiber.Ctx) error {
 	u := userOf(c)
@@ -2993,7 +2993,7 @@ func (s *Server) handleChatMessages(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// handleChat SSE 流式问答（prep 非流式，答案流式）。
+// handleChat: SSE streaming Q&A (prep is non-streaming; the answer streams).
 func (s *Server) handleChat(c *fiber.Ctx) error {
 	if _, err := s.require(c, "chat:use"); err != nil {
 		return err
@@ -3031,8 +3031,8 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 			return nil
 		})
 		if err != nil {
-			// error 事件增 code 字段（additive，错误码规格红线 7）：已挂码
-			// 取其码，未挂码兜底 INTERNAL_ERROR；error 文本保持原样。
+			// The error event gains a code field (additive, error-code spec red line 7): use the attached
+			// code if present, fall back to INTERNAL_ERROR; the error text stays as-is.
 			// Payload uses a plain map (JSON identical to the errcode.Respond
 			// shape); it is an SSE event body, not an HTTP error exit, so it
 			// must not go through Respond.
@@ -3048,15 +3048,15 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 	return nil
 }
 
-// ---------- 审计 ----------
+// ---------- Audit ----------
 
 func (s *Server) handleAudit(c *fiber.Ctx) error {
 	var eid, beforeID int64
 	if v := c.Query("entity_id"); v != "" {
 		eid, _ = strconv.ParseInt(v, 10, 64)
 	}
-	// before_id keyset 分页（渐进增强）：取 id 更早的批次，配合前端 300 条
-	// cap 客户端分页向后翻页；不传时行为与原端点完全一致。
+	// before_id keyset pagination (progressive enhancement): fetch the batch of earlier ids, letting the
+	// frontend's 300-item cap page backwards client-side; when absent, behavior is identical to the original endpoint.
 	if v := c.Query("before_id"); v != "" {
 		beforeID, _ = strconv.ParseInt(v, 10, 64)
 	}
@@ -3069,21 +3069,21 @@ func (s *Server) handleAudit(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// ---------- 启动 ----------
+// ---------- Startup ----------
 
 func (s *Server) Run() error {
-	// 启动清扫（崩溃恢复）：上一进程硬崩溃残留的 queued/running 感知任务
-	// 置 failed——否则 running 行永不收尾，EnqueuePerception 的防重入
-	// NOT EXISTS 会 409 封死该 repo。先于消费者启动。
+	// Startup sweep (crash recovery): queued/running perception tasks left behind by a hard-crashed
+	// previous process are marked failed — otherwise the running row never resolves and the re-entry-guard
+	// NOT EXISTS of EnqueuePerception would 409 that repo forever. Runs before the consumer starts.
 	if n, err := s.St.FailStalePerceptions(); err != nil {
 		log.Printf("perception: 启动清扫失败: %v", err)
 	} else if n > 0 {
 		log.Printf("perception: 启动清扫——%d 条崩溃残留任务已置 failed（进程重启中断）", n)
 	}
-	// Task 9：接线感知消费者——run = RunPerception（InProcess 连同一 MCP
-	// 实例；LLM 未配置/构造失败 → 任务内立刻 failed，不降级）。ctx 随进程
-	// 生命周期；模型每任务现构造，设置页改完即生效。Principal 注入系统
-	// 主体：写工具（entity:write，规格 §5.1）在 tool ctx 里据此放行。
+	// Task 9: wire up the perception consumer — run = RunPerception (InProcess shares the same MCP
+	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the
+	// process lifetime; the model is constructed per task so settings-page changes take effect immediately. Principal is the
+	// system principal: write tools (entity:write, spec §5.1) are authorized accordingly in the tool ctx.
 	consumerCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) error {
@@ -3109,12 +3109,12 @@ func truncateStr(s string, n int) string {
 
 var _ = time.Now
 
-// ---------- 打磨增补：PRD 上传 / spec·plan 编辑 / 图谱影响面 ----------
+// ---------- Polish additions: PRD upload / spec·plan editing / graph impact ----------
 
-// handleUploadPRD 上传 PRD 文件（multipart pdf/txt/md）或链接，解析为 feature 描述（上传即开工的输入侧）。
+// handleUploadPRD uploads a PRD file (multipart pdf/txt/md) or a link and parses it into the feature description (input side of upload-to-start).
 func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
-	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6：PRD 链专属动作
+	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6: PRD-chain-specific action
 	if err != nil {
 		return err
 	}
@@ -3158,9 +3158,9 @@ func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"chars": len([]rune(text))})
 }
 
-// handleSaveSpec 人工修订 spec 并保存新版本（B4 驳回后重跑之外的编辑通道）。
-// body.system_requirement_id>0 时写入该分片（version 分片内递增）；缺省写
-// legacy feature 级全量文档（NULL 组，行为与分片前一致）。
+// handleSaveSpec saves a manually revised spec as a new version (an edit channel besides B4-rejection re-runs).
+// body.system_requirement_id>0 writes that shard (version increments within the shard); the default writes
+// the legacy feature-level full document (NULL group, pre-shard behavior).
 func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6
@@ -3198,8 +3198,8 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"version": ver})
 }
 
-// handleSavePlan 人工修订 plan 保存新版本（B5 验收：开发可编辑任务与依赖）。
-// body.system_requirement_id>0 时写入该分片 plan（对称 B5 分片，规格 §9.4 g）。
+// handleSavePlan saves a manually revised plan as a new version (B5 acceptance: developers may edit tasks and dependencies).
+// body.system_requirement_id>0 writes that shard's plan (symmetric with B5 shards, spec §9.4 g).
 func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6
@@ -3231,10 +3231,10 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"version": ver})
 }
 
-// handleListSpecs spec 版本列表（规格 §9.4 b）：?system_requirement_id=N 只取
-// 该分片；缺省取全部分片。行内带分片维度字段（system_requirement_id /
-// repo_id / repo_name / title），前端按分片分组展示（响应保持平铺列表，
-// 对 legacy 消费方为纯增量字段）。
+// handleListSpecs lists spec versions (spec §9.4 b): ?system_requirement_id=N fetches only
+// that shard; the default fetches all shards. Rows carry shard-dimension fields (system_requirement_id /
+// repo_id / repo_name / title) so the frontend can group by shard (the response stays a flat list;
+// purely additive fields for legacy consumers).
 func (s *Server) handleListSpecs(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	srID, _ := strconv.ParseInt(c.Query("system_requirement_id"), 10, 64)
@@ -3265,7 +3265,7 @@ func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleGraphImpact 物料影响面（G1：图查询）。
+// handleGraphImpact: material impact surface (G1: graph query).
 func (s *Server) handleGraphImpact(c *fiber.Ctx) error {
 	if s.G == nil {
 		return bodyErr(c, errors.New("graph not enabled"))
@@ -3280,14 +3280,14 @@ func (s *Server) handleGraphImpact(c *fiber.Ctx) error {
 	return c.JSON(items)
 }
 
-// ---------- 平台设置与引导 ----------
+// ---------- Platform settings and onboarding ----------
 
-// handleListSettings 全部已知设置项（密钥脱敏）。任何登录用户可读。
+// handleListSettings: all known settings (secrets masked). Readable by any logged-in user.
 func (s *Server) handleListSettings(c *fiber.Ctx) error {
 	return c.JSON(s.St.ListSettings())
 }
 
-// handlePutSetting 写入设置（仅管理员）。value 为空删除该项。
+// handlePutSetting writes a setting (admin only). An empty value deletes the item.
 func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	u := userOf(c)
 	if !u.IsAdmin {
@@ -3311,7 +3311,7 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleTestLLM 用当前设置测试 LLM 连通性（仅管理员）。
+// handleTestLLM tests LLM connectivity against current settings (admin only).
 func (s *Server) handleTestLLM(c *fiber.Ctx) error {
 	u := userOf(c)
 	if !u.IsAdmin {
@@ -3329,7 +3329,7 @@ func (s *Server) handleTestLLM(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"response": resp})
 }
 
-// handleOnboarding 首次使用引导清单：返回各步骤完成状态与入口路由。
+// handleOnboarding: first-use onboarding checklist; returns per-step completion status and entry routes.
 func (s *Server) handleOnboarding(c *fiber.Ctx) error {
 	var projects, repos, users, features, files int64
 	s.St.DB().Model(&model.Project{}).Count(&projects)

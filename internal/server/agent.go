@@ -1,7 +1,7 @@
-// agent.go 实现 agent 执行层的 HTTP API（SPEC-AE T9）：流水线建立/列表/
-// 详情/日志/diff、审核 gate 与动作、执行器可用性、插件与 registry 管理。
-// 路由挂载见 mountAgentRoutes（由 Handler() 调用）；响应惯例与 server.go
-// 一致：无包装直出实体、写成功 fiber.Map{"ok":true}、错误 bodyErr /
+// agent.go implements the HTTP API of the agent execution layer (SPEC-AE T9): pipeline create/list/
+// detail/logs/diff, review gate and actions, executor availability, plugin and registry management.
+// Routes are mounted by mountAgentRoutes (called from Handler()); response conventions match
+// server.go: entities returned unwrapped, writes return fiber.Map{"ok":true}, errors via bodyErr /
 // fiber.NewError(404/409/502)。
 package server
 
@@ -24,31 +24,31 @@ import (
 	"sentia/internal/store"
 )
 
-// pipelineStaleHeartbeat 心跳超时阈值：运行态超过该时长无心跳视为 stale
-// （与 runner 侧 90s 无心跳转 paused 的口径一致）。
+// pipelineStaleHeartbeat is the heartbeat timeout threshold: a running pipeline with no heartbeat
+// for this long is considered stale (aligned with the runner-side 90s-no-heartbeat -> paused rule).
 const pipelineStaleHeartbeat = 90 * time.Second
 
-// pipelineRunningSet 运行态集合（与 store.pipelineRunningStatuses 同口径；
-// store 侧为私有变量，此处独立维护判定 stale 心跳）。
+// pipelineRunningSet is the set of running statuses (same definition as store.pipelineRunningStatuses;
+// the store side is private, so this is maintained independently to detect stale heartbeats).
 var pipelineRunningSet = map[string]bool{
 	"dispatching": true, "coding": true, "testing": true, "reporting": true,
 }
 
-// defaultPipelineBudgetUSD 与 ClaudeExecutor 默认预算一致（agent/claude.go）。
+// defaultPipelineBudgetUSD matches the ClaudeExecutor default budget (agent/claude.go).
 const defaultPipelineBudgetUSD = 5.0
 
-// mountAgentRoutes 挂载 agent 执行层路由（E 层）。GET 走 api 组统一的
-// feature:read 读侧校验；写操作均为 entity:write。
+// mountAgentRoutes mounts the agent execution layer routes (layer E). GETs go through the api
+// group's uniform feature:read read-side check; all writes require entity:write.
 func (s *Server) mountAgentRoutes(api fiber.Router) {
-	// 执行器注册（幂等）：注册读 store 设置的 claude 实例。Executors() 对
-	// 空表有默认实例回退（FindExecutor("claude") 永远命中），不能作为幂等
-	// 判据，改用 Server 级标志防 Handler() 重复调用导致重复注册。
+	// Executor registration (idempotent): registers a claude instance that reads store settings. Executors()
+	// falls back to a default instance on an empty registry (FindExecutor("claude") always hits), so it is not a valid
+	// idempotency witness; a Server-level flag prevents duplicate registration when Handler() repeats.
 	if !s.agentExecutorsMounted {
 		agent.RegisterExecutor(agent.NewClaudeExecutor(s.St.GetSetting))
 		s.agentExecutorsMounted = true
 	}
 
-	// 流水线
+	// Pipelines
 	api.Get("/pipelines", s.handlePipelines)
 	api.Post("/pipelines", s.handleCreatePipeline)
 	api.Get("/pipelines/:id", s.handleGetPipeline)
@@ -58,7 +58,7 @@ func (s *Server) mountAgentRoutes(api fiber.Router) {
 	api.Post("/pipelines/:id/review", s.handlePipelineReview)
 	api.Post("/pipelines/:id/backfill", s.handlePipelineBackfill)
 
-	// 执行器 / 插件 registry / 插件清单
+	// Executors / plugin registry / plugin inventory
 	api.Get("/agent/executors", s.handleExecutors)
 	api.Get("/plugin-registries", s.handlePluginRegistries)
 	api.Post("/plugin-registries", s.handleCreatePluginRegistry)
@@ -70,16 +70,16 @@ func (s *Server) mountAgentRoutes(api fiber.Router) {
 	api.Delete("/plugins/:id", s.handleDeletePlugin)
 }
 
-// ---------- 流水线 ----------
+// ---------- Pipelines ----------
 
-// sweepStalePipelines 心跳超时 sweep（读入口顺带调用，阈值 now-90s）：把
-// runner 崩溃后心跳枯竭的运行态流水线转 paused，否则 resume/retry 守卫只认
-// paused|failed，会永久卡运行态。best-effort，失败不阻断读路径。
+// sweepStalePipelines is the heartbeat-timeout sweep (piggybacked on read endpoints, threshold
+// now-90s): it moves running pipelines whose heartbeats died with a crashed runner to paused,
+// otherwise resume/retry guards (which only accept paused|failed) would leave them stuck running forever. Best-effort; failure never blocks the read path.
 func (s *Server) sweepStalePipelines() {
 	s.St.StalePausePipelines(time.Now().Add(-pipelineStaleHeartbeat))
 }
 
-// handlePipelines 流水线列表（id 倒序）+ 看板汇总。
+// handlePipelines: pipeline list (id-descending) + kanban summary.
 func (s *Server) handlePipelines(c *fiber.Ctx) error {
 	s.sweepStalePipelines()
 	limit, _ := strconv.Atoi(c.Query("limit"))
@@ -93,7 +93,7 @@ func (s *Server) handlePipelines(c *fiber.Ctx) error {
 		}
 		list = l
 	} else {
-		for _, id := range ids { // DR4：非系统管理员收敛为成员项目合集
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
 			l, _ := s.St.ListPipelines(limit, id)
 			list = append(list, l...)
 		}
@@ -116,14 +116,14 @@ func (s *Server) handlePipelines(c *fiber.Ctx) error {
 	})
 }
 
-// pipelineDetail 单条流水线响应：实体字段 + 派生的 stale_heartbeat。
+// pipelineDetail is the single-pipeline response: entity fields + the derived stale_heartbeat.
 type pipelineDetail struct {
 	model.AgentPipeline
 	StaleHeartbeat bool `json:"stale_heartbeat"`
 }
 
-// handleGetPipeline 流水线详情（附加 stale_heartbeat：运行态且心跳>90s）。
-// 入口顺带跑一次心跳 sweep——详情页 5s 轮询是卡死流水线被发现的主要入口。
+// handleGetPipeline: pipeline detail (adds stale_heartbeat: running and heartbeat > 90s).
+// Also runs one heartbeat sweep here — the detail page's 5s polling is the main place stuck pipelines get noticed.
 func (s *Server) handleGetPipeline(c *fiber.Ctx) error {
 	s.sweepStalePipelines()
 	id, err := idParam(c, "id")
@@ -138,7 +138,7 @@ func (s *Server) handleGetPipeline(c *fiber.Ctx) error {
 	return c.JSON(pipelineDetail{AgentPipeline: *p, StaleHeartbeat: stale})
 }
 
-// handlePipelineLogs 事件流（seq 升序，after 增量拉取）+ 当前状态。
+// handlePipelineLogs: event stream (seq ascending, incremental after= fetch) + current status.
 func (s *Server) handlePipelineLogs(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -156,14 +156,14 @@ func (s *Server) handlePipelineLogs(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"events": events, "status": p.Status})
 }
 
-// diffFile 与 runner 写入的 DiffStat JSON 同构：[{path,add,del}]。
+// diffFile mirrors the DiffStat JSON written by the runner: [{path,add,del}].
 type diffFile struct {
 	Path string `json:"path"`
 	Add  int    `json:"add"`
 	Del  int    `json:"del"`
 }
 
-// handlePipelineDiff 变更统计（DiffStat JSON 解析后直出）+ 分支 + 推送位。
+// handlePipelineDiff: change stats (DiffStat JSON parsed and returned as-is) + branch + pushed flag.
 func (s *Server) handlePipelineDiff(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -183,13 +183,13 @@ func (s *Server) handlePipelineDiff(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"files": files, "branch": p.BranchName, "pushed": p.Pushed})
 }
 
-// handleCreatePipeline 建立并排队流水线。校验链：spec 冻结 → feature 状态
-// ∈{planned,implementing} → repo 挂靠（B2）→ 执行器可用；副作用：感知 repo
-// 拿 HEAD → 冻结 spec/plan/插件快照 → CreatePipeline → AdvanceFeature
-// （planned→implementing，幂等）→ 审计 pipeline.create。
-// 分片时代（规格 §9.4 g）：spec/plan 快照改引用该 repo 下系统需求的冻结
-// 分片——body.system_requirement_id 显式指定，或按 repo 唯一分片自动解析；
-// feature 无系统需求（legacy）走原 feature 级全量 spec 路径，行为不变。
+// handleCreatePipeline creates and queues a pipeline. Validation chain: spec frozen -> feature status
+// in {planned,implementing} -> repo attached (B2) -> executor available; side effects: perceive repo
+// for its HEAD -> freeze spec/plan/plugin snapshot -> CreatePipeline -> AdvanceFeature
+// (planned->implementing, idempotent) -> audit pipeline.create.
+// Shard era (spec §9.4 g): the spec/plan snapshot now references the frozen shard of a system
+// requirement under that repo — body.system_requirement_id names it explicitly, or the repo's unique
+// shard is auto-resolved; features without system requirements (legacy) keep the original feature-level full-spec path.
 func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -206,7 +206,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// RBAC v2：经叠加授权时限定 feature 所属项目内下发
+	// RBAC v2: overlay-granted dispatch is scoped to the feature's project
 	if !s.St.Allowed(u, "entity:write") {
 		if _, err := s.requireProject(c, "entity:write", s.projectOfFeature(body.FeatureID)); err != nil {
 			return err
@@ -220,14 +220,14 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		executorName = "claude"
 	}
 
-	// ⓪ 系统需求分片解析（§9.4 g）：分片引用 + repo 一致性校验。
+	// (0) System-requirement shard resolution (§9.4 g): shard reference + repo consistency checks.
 	sr, err := s.resolvePipelineSystemRequirement(body.FeatureID, body.RepoID, body.SystemRequirementID)
 	if err != nil {
 		return bodyErr(c, err)
 	}
 
-	// ① spec 冻结：只有冻结版本才可作为下发基线（防执行中 spec 漂移）。
-	// 分片引用时 spec_version 可缺省（取该分片最新冻结版）；legacy 路径必填。
+	// (1) Spec frozen: only a frozen version can serve as the dispatch baseline (prevents spec drift mid-run).
+	// With a shard reference spec_version may be omitted (latest frozen version of that shard); the legacy path requires it.
 	var specContent string
 	specVersion := body.SpecVersion
 	if sr != nil {
@@ -261,7 +261,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		}
 	}
 
-	// ② feature 状态：仅 planned（首次下发）/ implementing（重跑）可建。
+	// (2) Feature status: only planned (first dispatch) / implementing (re-run) may create.
 	feat, err := s.St.GetFeature(body.FeatureID)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
@@ -270,8 +270,8 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return bodyErr(c, fmt.Errorf("feature state is %s, only planned/implementing can be dispatched", feat.State))
 	}
 
-	// plan 快照：runner 据此拼装执行提示词，缺 plan 直接拒绝。分片引用取该
-	// 分片 plan（无分片 plan 时 LatestPlan 内部回退 legacy 组，迁移窗口兼容）。
+	// Plan snapshot: the runner assembles execution prompts from it; a missing plan is rejected outright.
+	// A shard reference takes that shard's plan (LatestPlan internally falls back to the legacy group when no shard plan exists, for the migration window).
 	var planContent string
 	if sr != nil {
 		planContent, err = s.St.LatestPlan(body.FeatureID, sr.ID)
@@ -282,7 +282,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 
-	// ③ repo 挂靠（B2）：feature 需求条目挂靠的 repo 之内。
+	// (3) Repo attachment (B2): must be among the repos attached to the feature's requirement items.
 	repo, err := s.St.GetRepo(body.RepoID)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
@@ -300,11 +300,11 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 			return bodyErr(c, fmt.Errorf("repo %d is not attached to this feature (attached repos: %v)", body.RepoID, repoIDs))
 		}
 	}
-	// TODO(B2): feature 无挂靠数据时仅校验 repo 存在，待 B2 挂靠必填后收紧。
+	// TODO(B2): without attachment data only repo existence is checked; tighten once B2 makes attachment mandatory.
 
-	// ③b 同 repo 运行中互斥（SPEC-AE §4.1「同一 repo 同时至多一条运行中
-	// 流水线」）：已有排队/运行中的流水线时 409——双开标签/双击提交不再
-	// 产出两条并发流水线（worktree/分支同名互踩）。
+	// (3b) Per-repo mutual exclusion (SPEC-AE §4.1 "at most one running pipeline per repo at a
+	// time"): 409 when a queued/running pipeline exists — double tabs / double clicks no longer
+	// produce two concurrent pipelines (worktree/branch name collisions).
 	if active, aerr := s.St.HasActivePipelineForRepo(body.RepoID, 0); aerr != nil {
 		return errcode.FailWrap(c, aerr, errcode.INTERNAL_ERROR, aerr)
 	} else if active != nil {
@@ -312,7 +312,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.PIPELINE_ALREADY_RUNNING, active.ID)
 	}
 
-	// ④ 执行器可用性：CLI 不在位等情况下尽早拒绝，避免排队后即失败。
+	// (4) Executor availability: reject early when e.g. the CLI is missing, instead of failing right after queueing.
 	ex, err := agent.FindExecutor(executorName)
 	if err != nil {
 		return bodyErr(c, err)
@@ -321,7 +321,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return bodyErr(c, fmt.Errorf("executor %s unavailable: %s", executorName, reason))
 	}
 
-	// 副作用链：感知 repo（确保克隆 + 拿 HEAD）→ 快照冻结 → 建流水线。
+	// Side-effect chain: perceive repo (ensure clone + get HEAD) -> freeze snapshots -> create pipeline.
 	sensed, err := s.SenseRepo(body.RepoID, false)
 	if err != nil {
 		// Coded exit: spec 3.1 lands this site on INTERNAL_ERROR (was a bare 502).
@@ -357,8 +357,8 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	if err := s.St.CreatePipeline(p); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
-	// planned→implementing（幂等：已是 implementing 时 no-op）；失败不回滚
-	// 流水线（排队仍有效）。Coded exit: compound success — the pipeline row is
+	// planned->implementing (idempotent: no-op when already implementing); failure does not roll back
+	// the pipeline (the queue entry stays valid). Coded exit: compound success — the pipeline row is
 	// already queued, so the advance failure is a server-side partial failure:
 	// 500 PIPELINE_STAGE_ADVANCE_FAILED per spec 3.2 (was a bare 409).
 	if err := s.St.AdvanceFeature(body.FeatureID, "implementing", u.Name, u.ID); err != nil {
@@ -370,10 +370,10 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": p.ID, "system_requirement_id": p.SystemRequirementID})
 }
 
-// resolvePipelineSystemRequirement 解析流水线引用的系统需求分片（规格 §9.4 g）：
-// 显式 system_requirement_id > 按 repo 唯一分片自动解析；校验分片属于该 feature
-// 且 repo 一致（pipeline.RepoID == system_requirement.RepoID）。feature 无系统
-// 需求返回 (nil, nil)——legacy feature 级全量 spec 路径。
+// resolvePipelineSystemRequirement resolves the system-requirement shard a pipeline references (spec §9.4 g):
+// explicit system_requirement_id > auto-resolve of the repo's unique shard; verifies the shard belongs to the feature
+// and the repo matches (pipeline.RepoID == system_requirement.RepoID). A feature without system
+// requirements returns (nil, nil) — the legacy feature-level full-spec path.
 func (s *Server) resolvePipelineSystemRequirement(featureID, repoID, srID int64) (*model.SystemRequirement, error) {
 	if srID > 0 {
 		sr, err := s.St.GetSystemRequirement(srID)
@@ -391,7 +391,7 @@ func (s *Server) resolvePipelineSystemRequirement(featureID, repoID, srID int64)
 	}
 	srs, err := s.St.ListSystemRequirements(featureID)
 	if err != nil || len(srs) == 0 {
-		return nil, nil // legacy：feature 无系统需求，走全量 spec 路径
+		return nil, nil // legacy: feature has no system requirements, take the full-spec path
 	}
 	var hit *model.SystemRequirement
 	n := 0
@@ -410,7 +410,7 @@ func (s *Server) resolvePipelineSystemRequirement(featureID, repoID, srID int64)
 	return hit, nil
 }
 
-// systemRequirementIDOf 取分片 ID（nil 安全，legacy 为 0）。
+// systemRequirementIDOf extracts the shard ID (nil-safe; 0 for legacy).
 func systemRequirementIDOf(sr *model.SystemRequirement) int64 {
 	if sr == nil {
 		return 0
@@ -418,8 +418,8 @@ func systemRequirementIDOf(sr *model.SystemRequirement) int64 {
 	return sr.ID
 }
 
-// budgetFromSettings 解析 agent.max_budget_usd；空/非法/非正回退默认 5
-// （与 ClaudeExecutor.maxBudgetUSD 同口径）。
+// budgetFromSettings parses agent.max_budget_usd; empty/invalid/non-positive falls back to the default 5
+// (same definition as ClaudeExecutor.maxBudgetUSD).
 func budgetFromSettings(v string) float64 {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -432,9 +432,9 @@ func budgetFromSettings(v string) float64 {
 	return f
 }
 
-// pluginSnapshotItem 是 PluginSnapshot JSON 中的一项。契约键名固定
-// （name/source_type/rev/git_url，T7 runner.parsePluginSnapshot 消费）；
-// model.PluginItem.GitURL 带 json:"-"，不能直接序列化实体，须显式组装。
+// pluginSnapshotItem is one entry of the PluginSnapshot JSON. Contract key names are fixed
+// (name/source_type/rev/git_url, consumed by T7 runner.parsePluginSnapshot);
+// model.PluginItem.GitURL carries json:"-", so the entity cannot be serialized directly — assemble explicitly.
 type pluginSnapshotItem struct {
 	Name       string `json:"name"`
 	SourceType string `json:"source_type"`
@@ -442,10 +442,10 @@ type pluginSnapshotItem struct {
 	GitURL     string `json:"git_url"`
 }
 
-// buildPluginSnapshot 冻结启用插件的快照：market/git 项的 git_url 由
-// RegistryID 查 registry 解析；local 项为本地插件目录（约定
-// <DataDir>/agent/plugins/<name>，物化时原地校验）。任一项无法解析即报错
-// ——宁可建失败，也不下发注定在 coding 阶段物化失败的快照。
+// buildPluginSnapshot freezes a snapshot of enabled plugins: for market/git items the git_url is
+// resolved from the registry via RegistryID; local items are local plugin directories (convention
+// <DataDir>/agent/plugins/<name>, validated in place at materialization). Any unresolvable item is an error
+// — better to fail the create than to dispatch a snapshot doomed to fail materialization in the coding stage.
 func (s *Server) buildPluginSnapshot() (string, error) {
 	items, err := s.St.EnabledPlugins()
 	if err != nil {
@@ -459,7 +459,7 @@ func (s *Server) buildPluginSnapshot() (string, error) {
 	for _, r := range regs {
 		regURL[r.ID] = r.GitURL
 	}
-	out := make([]pluginSnapshotItem, 0, len(items)) // 非-nil:空快照序列化为 []
+	out := make([]pluginSnapshotItem, 0, len(items)) // non-nil: an empty snapshot serializes as []
 	for _, it := range items {
 		url := ""
 		switch it.SourceType {
@@ -487,9 +487,9 @@ func (s *Server) buildPluginSnapshot() (string, error) {
 	return string(b), nil
 }
 
-// handlePipelineAction 运行控制：pause（运行中→paused）/ resume（paused→queued，
-// 保留 CLI 会话）/ retry（paused|failed→queued；failed 重试为全新执行并清会话）/
-// cancel（非终态→cancelled）。状态不符（store 条件更新守卫）→ 409。
+// handlePipelineAction: run control: pause (running->paused) / resume (paused->queued,
+// CLI session preserved) / retry (paused|failed->queued; a failed retry is a fresh execution with the session cleared) /
+// cancel (non-terminal->cancelled). State mismatch (store conditional-update guard) -> 409.
 func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -534,14 +534,14 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handlePipelineReview 人工审核 gate：approve → 流水线 success + feature 推进
-// in_test；reject → 流水线 rejected 终态（重跑 = 新建流水线，历史保留）。
+// handlePipelineReview: manual review gate: approve -> pipeline success + feature advances
+// to in_test; reject -> pipeline terminal rejected (re-run = new pipeline, history kept).
 //
-// 顺序选择（先 Review 后 Advance）：ReviewPipeline 的守卫（仅
-// waiting_review）是严格条件更新，而 AdvanceFeature 幂等且宽松（已 in_test
-// 时 no-op）——先提交人的裁决再推状态，失败窗口只剩「Review 已提交但
-// feature 未推进」，可手动推进补齐；反序则可能出现 feature 已 in_test 而
-// 流水线未过审的更差不一致。
+// Ordering (Review before Advance): ReviewPipeline's guard (waiting_review
+// only) is a strict conditional update, while AdvanceFeature is idempotent and lenient (no-op when
+// already in_test) — commit the human verdict first, then advance the state; the remaining failure
+// window is only "Review committed but feature not advanced", which a manual advance can fix; the
+// reverse order could leave the feature in_test with an unapproved pipeline — a worse inconsistency.
 func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -584,8 +584,8 @@ func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handlePipelineBackfill 把流水线测试报告回填到 feature 产物（键 test_report，
-// 幂等覆盖），供 B6 用例/验收侧消费。
+// handlePipelineBackfill backfills a pipeline test report into feature artifacts (key test_report,
+// idempotent overwrite) for consumption by the B6 test/acceptance side.
 func (s *Server) handlePipelineBackfill(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -611,7 +611,7 @@ func (s *Server) handlePipelineBackfill(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// pipelineErr 流水线读取错误映射：不存在 → 404，其余 → 500。
+// pipelineErr maps pipeline read errors: not-found -> 404, anything else -> 500.
 func pipelineErr(c *fiber.Ctx, err error) error {
 	if errors.Is(err, store.ErrNotFound) {
 		// Coded exit: keep the errors.Is branch during migration (spec 4.4).
@@ -640,10 +640,10 @@ func (s *Server) conflictErr(c *fiber.Ctx, err error) error {
 	return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 }
 
-// ---------- 执行器 ----------
+// ---------- Executors ----------
 
-// handleExecutors 执行器清单 + 可用性探测。注意 Available() 会实际探测 CLI
-// （LookPath + --version，最坏 ~10s/执行器），属管理端低频接口。
+// handleExecutors: executor list + availability probe. Note Available() actually probes the CLI
+// (LookPath + --version, worst case ~10s per executor); this is a low-frequency admin endpoint.
 func (s *Server) handleExecutors(c *fiber.Ctx) error {
 	out := make([]fiber.Map, 0)
 	for _, ex := range agent.Executors() {
@@ -653,7 +653,7 @@ func (s *Server) handleExecutors(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// ---------- 插件 registry ----------
+// ---------- Plugin registry ----------
 
 func (s *Server) handlePluginRegistries(c *fiber.Ctx) error {
 	list, err := s.St.ListRegistries()
@@ -663,7 +663,7 @@ func (s *Server) handlePluginRegistries(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// handleCreatePluginRegistry 登记插件源（marketplace/git 白名单条目）。
+// handleCreatePluginRegistry registers a plugin source (marketplace/git whitelist entry).
 func (s *Server) handleCreatePluginRegistry(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -707,10 +707,10 @@ func (s *Server) handleDeletePluginRegistry(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// cloneRegistryTemp 把 registry 源克隆到一次性临时目录并返回路径（调用方
-// 负责 os.RemoveAll）。目录名由 os.MkdirTemp 生成——此前 refresh 用固定名
-// <DataDir>/tmp/registry-<id>，install 侧解析 rev 复用同段逻辑后并发触发会
-// 互踩，改唯一临时目录（此前 review 的 deferred minor 一并修复）。
+// cloneRegistryTemp clones a registry source into a throwaway temp dir and returns its path
+// (the caller owns os.RemoveAll). The dir name comes from os.MkdirTemp — refresh previously used
+// the fixed name <DataDir>/tmp/registry-<id>, and after install started reusing the same rev-resolution
+// logic, concurrent triggers would collide; switched to a unique temp dir (also fixes the deferred minor from an earlier review).
 func (s *Server) cloneRegistryTemp(reg *model.PluginRegistry) (string, error) {
 	base := filepath.Join(s.DataDir, "tmp")
 	if err := os.MkdirAll(base, 0o755); err != nil {
@@ -720,8 +720,8 @@ func (s *Server) cloneRegistryTemp(reg *model.PluginRegistry) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to create temp directory: %w", err)
 	}
-	// CloneOrPull 以「目录存在」判定为已有克隆走 Pull 分支，MkdirTemp 预建的
-	// 空目录会被误判；这里只用 MkdirTemp 保证名字唯一，随即删除交由全新克隆。
+	// CloneOrPull treats "directory exists" as an existing clone and takes the Pull branch, so the
+	// pre-created empty MkdirTemp dir would be misdetected; use MkdirTemp only for a unique name, then remove it and let a fresh clone run.
 	_ = os.Remove(tmp)
 	if err := gitutil.CloneOrPull(tmp, reg.GitURL, ""); err != nil {
 		_ = os.RemoveAll(tmp)
@@ -730,9 +730,9 @@ func (s *Server) cloneRegistryTemp(reg *model.PluginRegistry) (string, error) {
 	return tmp, nil
 }
 
-// resolveRegistryHead 克隆 registry 源并返回其当前 HEAD 的 commit hash，
-// 供安装时把 rev="HEAD"/空 解析为可复现的 pin。失败与 refresh 克隆同口径
-// （502 语义，由调用方映射）。
+// resolveRegistryHead clones a registry source and returns the commit hash of its current HEAD,
+// so installs can resolve rev="HEAD"/empty into a reproducible pin. Failure handling matches the
+// refresh clone (502 semantics, mapped by the caller).
 func (s *Server) resolveRegistryHead(reg *model.PluginRegistry) (string, error) {
 	tmp, err := s.cloneRegistryTemp(reg)
 	if err != nil {
@@ -746,9 +746,9 @@ func (s *Server) resolveRegistryHead(reg *model.PluginRegistry) (string, error) 
 	return hash, nil
 }
 
-// resolvePluginRev 归一 market/git 插件的 rev pin：空或 "HEAD" 解析为该
-// 插件所属 registry 当前 HEAD 的真实 hash（"HEAD" 直接落库会随上游推送
-// 漂移，pin 不可复现），其余 rev（hash/tag）原样返回。
+// resolvePluginRev normalizes the rev pin of market/git plugins: empty or "HEAD" resolves to the
+// real hash of the owning registry's current HEAD (storing "HEAD" verbatim would drift with upstream
+// pushes, making the pin irreproducible); any other rev (hash/tag) is returned as-is.
 func (s *Server) resolvePluginRev(reg *model.PluginRegistry, rev string) (string, error) {
 	rev = strings.TrimSpace(rev)
 	if rev != "" && rev != "HEAD" {
@@ -757,11 +757,11 @@ func (s *Server) resolvePluginRev(reg *model.PluginRegistry, rev string) (string
 	return s.resolveRegistryHead(reg)
 }
 
-// handleRefreshPluginRegistry 拉取 registry 源读 .claude-plugin/
-// marketplace.json，返回市场目录（浏览用，不落库）。克隆到一次性临时目录，
-// 用后即删；克隆/读取失败 → 502 带原因。
+// handleRefreshPluginRegistry clones the registry source and reads .claude-plugin/
+// marketplace.json, returning the marketplace catalog (for browsing, nothing persisted). Clones into
+// a throwaway temp dir deleted afterwards; clone/read failure -> 502 with cause.
 func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
-	// refresh 为只读浏览(不落库、不审计),仅做权限校验。
+	// refresh is read-only browsing (no persistence, no audit); permission check only.
 	if _, err := s.require(c, "entity:write"); err != nil {
 		return err
 	}
@@ -802,7 +802,7 @@ func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"plugins": plugins})
 }
 
-// findRegistry 按 id 定位 registry 条目（无专用 Get，列表内匹配）。
+// findRegistry locates a registry entry by id (no dedicated Get; matched within the list).
 func (s *Server) findRegistry(id int64) (*model.PluginRegistry, error) {
 	list, err := s.St.ListRegistries()
 	if err != nil {
@@ -816,7 +816,7 @@ func (s *Server) findRegistry(id int64) (*model.PluginRegistry, error) {
 	return nil, store.ErrNotFound
 }
 
-// ---------- 插件清单 ----------
+// ---------- Plugin inventory ----------
 
 func (s *Server) handlePlugins(c *fiber.Ctx) error {
 	list, err := s.St.ListPlugins()
@@ -826,19 +826,19 @@ func (s *Server) handlePlugins(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// handleInstallPlugin 登记插件清单项（幂等：同名覆盖更新）。market/git 项
-// 须指定已登记的 registry_id + rev pin：rev 为空或 "HEAD" 时克隆该 registry
-// 解析当前 HEAD 的真实 hash 落库（"HEAD" 直接存库会随上游推送漂移，pin 不可
-// 复现；非 tag 名的 rev 也会拖到运行期 checkout 才失败），其余 rev（hash/tag）
-// 原样存；响应体回显解析后的 rev。local 项目录约定位于
-// <DataDir>/agent/plugins/<name>（物化时校验），registry_id 强制归零、rev
-// 语义保持调用方传入值（不经 registry 解析）。
+// handleInstallPlugin registers a plugin inventory item (idempotent: same name overwrites). market/git
+// items need a registered registry_id + rev pin: when rev is empty or "HEAD", the registry is cloned and
+// the real hash of its current HEAD is stored (storing "HEAD" verbatim drifts with upstream pushes,
+// making the pin irreproducible; a rev that is not a tag name would also fail only at runtime checkout),
+// any other rev (hash/tag) is stored as-is; the response echoes the resolved rev. The local-item
+// directory convention is <DataDir>/agent/plugins/<name> (validated at materialization); registry_id is
+// force-zeroed and rev keeps the caller-supplied semantics (no registry resolution).
 func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
 		return err
 	}
-	var body model.PluginItem // GitURL 为 json:"-" 运行时字段，不随请求注入
+	var body model.PluginItem // GitURL is a json:"-" runtime field, not injected from requests
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
@@ -866,10 +866,10 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 	default:
 		return bodyErr(c, fmt.Errorf("source_type %q unsupported (must be market|git|local)", body.SourceType))
 	}
-	body.Enabled = true // 安装即启用；停用走 PATCH
+	body.Enabled = true // installed = enabled; disabling goes through PATCH
 	body.InstalledBy = u.Name
-	// 就近判断新建/更新（同名即更新，与 UpsertPlugin 的 name 定位同口径）：
-	// 新建 201、覆盖更新 200。安装语义按 name 定位，忽略请求携带的 id。
+	// Decide create/update in place (same name = update, same locating rule as UpsertPlugin's name key):
+	// 201 for create, 200 for overwrite-update. Install semantics locate by name and ignore any id in the request.
 	body.ID = 0
 	_, lookupErr := s.St.GetPluginByName(body.Name)
 	if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
@@ -882,12 +882,12 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 		fmt.Sprintf("%s(%s) rev=%s", body.Name, body.SourceType, body.Rev))
 	status := fiber.StatusCreated
 	if lookupErr == nil {
-		status = fiber.StatusOK // 覆盖更新已有插件
+		status = fiber.StatusOK // overwrite-update of an existing plugin
 	}
 	return c.Status(status).JSON(body)
 }
 
-// handleTogglePlugin 启用/禁用插件（影响下一次流水线的插件快照）。
+// handleTogglePlugin enables/disables a plugin (affects the next pipeline's plugin snapshot).
 func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -903,8 +903,8 @@ func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// 前置存在性检查：store.Toggle 对不存在 id 静默成功（0 行受影响），
-	// 这里显式 404，与 registry delete 语义一致。
+	// Existence pre-check: store.Toggle silently succeeds on a missing id (0 rows affected);
+	// return an explicit 404 here, consistent with the registry delete semantics.
 	if _, err := s.St.GetPlugin(id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// Coded exit: keep the errors.Is branch during migration (spec 4.4).
@@ -920,7 +920,7 @@ func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleDeletePlugin 卸载插件（清单移除；已下发流水线的快照不受影响）。
+// handleDeletePlugin uninstalls a plugin (inventory removal; snapshots of already-dispatched pipelines are unaffected).
 func (s *Server) handleDeletePlugin(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -930,7 +930,7 @@ func (s *Server) handleDeletePlugin(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	// 前置存在性检查（同 toggle：store.Delete 对不存在 id 静默成功）。
+	// Existence pre-check (same as toggle: store.Delete silently succeeds on a missing id).
 	if _, err := s.St.GetPlugin(id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// Coded exit: keep the errors.Is branch during migration (spec 4.4).
