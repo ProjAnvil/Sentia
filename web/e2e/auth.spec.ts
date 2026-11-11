@@ -18,8 +18,8 @@ test.describe('登录', () => {
     await page.getByPlaceholder('密码').fill('wrong-password')
     await page.getByRole('button', { name: '登录' }).click()
 
-    // 错误 toast（role=alert）出现，文案来自后端 401
-    await expect(page.getByRole('alert').filter({ hasText: '邮箱或密码错误' })).toBeVisible()
+    // 错误 toast 出现，按后端错误码断言（spec §6.2，不断中文文案）
+    await expect(page.locator('.toast [data-code="AUTH_INVALID_CREDENTIALS"]')).toBeVisible()
     // 停留在登录页，未写入 token
     await expect(page).toHaveURL(/\/login$/)
     const token = await page.evaluate(() => localStorage.getItem('sentia_token'))

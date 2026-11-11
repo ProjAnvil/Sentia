@@ -79,11 +79,19 @@ export function toast(
   const o = typeof opts === 'object' ? opts : undefined
   const code = typeof opts === 'string' ? opts : o?.code
   const now = Date.now()
-  // 去重：3s 内同文本同类型合并，计数 ×2 并重置寿命
-  const existing = toasts.find((t) => t.msg === msg && t.type === type && !t.leaving && now - t.bornAt < DEDUP_WINDOW)
+  // 去重：3s 内同文本同类型合并，计数 ×2 并重置寿命。
+  // code 语义（错误码规格 §6.2 断码前提）：双方都带码且不同码 → 视为不同
+  // 错误各自成条（防先到条目吞掉后到的 data-code）；任一方无码 → 仍合并，
+  // 并把码补给裸条目。后者必要：拦截器（带码 toast）与视图 catch（裸
+  // errMsg toast）对同一错误会各发一次，无码也分条会把一条错误显示成两条。
+  const existing = toasts.find(
+    (t) => t.msg === msg && t.type === type && !t.leaving && now - t.bornAt < DEDUP_WINDOW
+      && (t.code === code || !t.code || !code),
+  )
   if (existing) {
     existing.count++
     existing.bornAt = now
+    if (!existing.code && code) existing.code = code
     armRemoval(existing, o?.duration ?? TOAST_DURATION[type])
     return
   }
