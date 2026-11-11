@@ -127,6 +127,7 @@ func (s *Store) migrateBase() error {
 		&model.Repo{}, &model.RepoFile{}, &model.RepoGroup{}, &model.Database{},
 		&model.KBDoc{}, &model.RepoCall{}, &Setting{},
 		&model.SchemaSnapshot{}, &model.SchemaDiff{}, &model.RedisKeyDesign{},
+		&model.EnumDesign{}, &model.DatabaseDesign{}, // 设计物料 v2（Task 5）
 		&model.TestCase{}, &model.Template{}, &model.Feature{}, &model.Sprint{},
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // 物料关联 v2（规格 §9.2/§9.3）
@@ -193,6 +194,29 @@ func (s *Store) migrateBase() error {
 			return fmt.Errorf("模板灰度回填: %w", err)
 		}
 		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('tpl.rollout.backfill','1',0,?)`, Now())
+	}
+	// 设计物料 v2（Task 5）：redis_keys 加 status/source 列后存量行一次性
+	// 回填 confirmed/manual（幂等键守卫，WHERE 空值兜底）。
+	if s.GetSetting("redis_keys.backfill") == "" {
+		if err := s.db.Exec(`UPDATE redis_keys SET status = 'confirmed', source = 'manual'
+		  WHERE status IS NULL OR status = ''`).Error; err != nil {
+			return fmt.Errorf("redis_keys 状态回填: %w", err)
+		}
+		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('redis_keys.backfill','1',0,?)`, Now()).Error
+	}
+	// redis_keys 自然键唯一索引：仅当存量无重复时建立（有重复则不强加，
+	// UpsertDesignDraft 保持查询式判定兜底）。
+	var redisKeyDups int64
+	if err := s.db.Raw(`SELECT COUNT(*) FROM (
+		  SELECT repo_id, key_pattern FROM redis_keys GROUP BY repo_id, key_pattern HAVING COUNT(*) > 1)`).
+		Scan(&redisKeyDups).Error; err != nil {
+		return fmt.Errorf("redis_keys 自然键查重: %w", err)
+	}
+	if redisKeyDups == 0 {
+		if err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_redis_keys_repo_pattern
+		  ON redis_keys(repo_id, key_pattern)`).Error; err != nil {
+			return fmt.Errorf("redis_keys 唯一索引: %w", err)
+		}
 	}
 	return nil
 }

@@ -209,7 +209,8 @@ type RepoCall struct {
 
 func (RepoCall) TableName() string { return "repo_calls" }
 
-// RedisKeyDesign 缓存 key 设计（A4，手动录入）。
+// RedisKeyDesign 缓存 key 设计（A4，手动录入；设计物料 v2 加 Status/Source，
+// 存量行由迁移回填 confirmed/manual）。
 type RedisKeyDesign struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	RepoID        int64     `json:"repo_id"`
@@ -220,10 +221,47 @@ type RedisKeyDesign struct {
 	ValueStruct   string    `json:"value_struct" gorm:"type:text"`
 	Serialization string    `json:"serialization" gorm:"size:64"`
 	Scenario      string    `json:"scenario" gorm:"type:text"`
+	Status        string    `json:"status" gorm:"size:16"` // draft | confirmed
+	Source        string    `json:"source" gorm:"size:16"` // manual | ai
 	CreatedAt     time.Time `json:"created_at"`
 }
 
 func (RedisKeyDesign) TableName() string { return "redis_keys" }
+
+// EnumDesign 枚举设计物料（设计物料 v2）：AI 感知产出 draft、人工确认
+// confirmed；自然键 (repo_id, code)。
+type EnumDesign struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RepoID      int64     `json:"repo_id" gorm:"uniqueIndex:idx_enum_designs_repo_code"`
+	ProjectID   int64     `json:"project_id"`
+	Name        string    `json:"name" gorm:"size:255"`
+	Code        string    `json:"code" gorm:"size:255;uniqueIndex:idx_enum_designs_repo_code"`
+	Description string    `json:"description" gorm:"type:text"`
+	ValuesJSON  string    `json:"values_json" gorm:"type:text"`
+	Status      string    `json:"status" gorm:"size:16"` // draft | confirmed
+	Source      string    `json:"source" gorm:"size:16"` // manual | ai
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (EnumDesign) TableName() string { return "enum_designs" }
+
+// DatabaseDesign 库表设计物料（设计物料 v2），TablesJSON 为表结构快照；
+// 自然键 (repo_id, name)。
+type DatabaseDesign struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RepoID      int64     `json:"repo_id" gorm:"uniqueIndex:idx_database_designs_repo_name"`
+	DatabaseID  int64     `json:"database_id"`
+	Name        string    `json:"name" gorm:"size:255;uniqueIndex:idx_database_designs_repo_name"`
+	Description string    `json:"description" gorm:"type:text"`
+	TablesJSON  string    `json:"tables_json" gorm:"type:text"`
+	Status      string    `json:"status" gorm:"size:16"` // draft | confirmed
+	Source      string    `json:"source" gorm:"size:16"` // manual | ai
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (DatabaseDesign) TableName() string { return "database_designs" }
 
 type TestCase struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`

@@ -249,6 +249,14 @@ func (s *Store) ListDiffs(databaseID int64) ([]model.SchemaDiff, error) {
 // ---------- Redis key 设计（A4，手动录入） ----------
 
 func (s *Store) CreateRedisKey(k *model.RedisKeyDesign) error {
+	// 设计物料 v2（Task 5）：手动录入默认 confirmed/manual（与存量回填一致），
+	// 避免 '' 状态行绕过草稿/确认语义。
+	if k.Status == "" {
+		k.Status = designStatusConfirmed
+	}
+	if k.Source == "" {
+		k.Source = designSourceManual
+	}
 	k.CreatedAt = Now()
 	return s.db.Create(k).Error
 }
