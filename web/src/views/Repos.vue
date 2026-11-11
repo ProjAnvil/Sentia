@@ -378,12 +378,16 @@ async function scan(row: any) {
 // 状态机（per repo）：running（dispatch/queued/running 合并展示）→ done|failed。
 // done → success toast（「去确认」动作跳设计页）+ 菜单项转「查看草稿」常驻入口；
 // failed → 行内展示后端 Result 文案 + error toast；409 → 拦截器弹「已在运行」
-// 后仍挂轮询跟进既有任务。卸载清全部轮询定时器；轮询设 ~5 分钟上限防挂死。
+// 后仍挂轮询跟进既有任务。卸载清全部轮询定时器并置 disposed——GET 在途时
+// 卸载，响应回来不得再调度/改状态/弹 toast；轮询设 ~5 分钟上限防挂死。
 const PERCEIVE_KINDS = ['enum', 'database', 'redis_key']
 const PERCEIVE_POLL_MS = 2000
 const PERCEIVE_MAX_POLLS = 150
 const perceiveStates = ref<Record<number, { phase: 'running' | 'done' | 'failed'; message?: string; path?: string }>>({})
 const perceiveTimers = new Map<number, ReturnType<typeof setTimeout>>()
+// 卸载竞态哨兵：onUnmounted 置位后，一切轮询入口（每个 await 之后、每次
+// schedule 之前）一律 no-op，杜绝「在途 GET 返回 → 重新注册定时器」复活链。
+let perceiveDisposed = false
 
 function perceiveState(repoId: number) {
   return perceiveStates.value[repoId] || null
@@ -407,14 +411,16 @@ function stopPerceivePoll(repoId: number) {
 }
 
 function schedulePerceivePoll(row: any, attempt: number) {
+  if (perceiveDisposed) return // 卸载后不再注册任何新定时器
   stopPerceivePoll(row.id)
   perceiveTimers.set(row.id, setTimeout(() => pollPerceive(row, attempt), PERCEIVE_POLL_MS))
 }
 
 async function pollPerceive(row: any, attempt: number) {
-  if (perceivePhase(row.id) !== 'running') return // 已终态或被重置
+  if (perceiveDisposed || perceivePhase(row.id) !== 'running') return // 已终态或被重置
   try {
     const { data } = await api.get(`/repos/${row.id}/perception/latest`, { _silent: true })
+    if (perceiveDisposed) return // 卸载竞态：await 期间组件已销毁，就地终止（不改状态/不弹 toast/不再调度）
     if (data.status === 'done') {
       const path = designPathOf(data.kinds)
       perceiveStates.value[row.id] = { phase: 'done', path }
@@ -437,6 +443,7 @@ async function pollPerceive(row: any, attempt: number) {
     schedulePerceivePoll(row, attempt + 1)
   } catch {
     // 网络抖动静默重试（_silent 不弹 toast）；超上限放弃
+    if (perceiveDisposed) return
     if (attempt >= PERCEIVE_MAX_POLLS) {
       perceiveStates.value[row.id] = { phase: 'failed', message: t('perceive.timeout') }
       return
@@ -470,9 +477,10 @@ watch(list, (rows) => {
   if (perceptionsResumed || !rows.length) return
   perceptionsResumed = true
   rows.forEach(async (row: any) => {
-    if (perceiveStates.value[row.id]) return
+    if (perceiveDisposed || perceiveStates.value[row.id]) return
     try {
       const { data } = await api.get(`/repos/${row.id}/perception/latest`, { _silent: true })
+      if (perceiveDisposed) return // await 期间卸载：不接管、不恢复轮询
       if (data.status === 'queued' || data.status === 'running') {
         perceiveStates.value[row.id] = { phase: 'running' }
         schedulePerceivePoll(row, 1)
@@ -482,6 +490,7 @@ watch(list, (rows) => {
 })
 
 onUnmounted(() => {
+  perceiveDisposed = true // 先置哨兵再清定时器：在途 GET 的响应回来后全链 no-op
   perceiveTimers.forEach((timer) => clearTimeout(timer))
   perceiveTimers.clear()
 })

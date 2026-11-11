@@ -62,4 +62,52 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
     })
     expect(resp.status()).toBe(403)
   })
+
+  // 卸载竞态回归（评审 Important）：轮询 GET 在途时 SPA 内离开 /settings/repos
+  // （组件卸载、JS 上下文存活），响应返回后不得重挂定时器复活轮询链。
+  // 确定性手法：page.route 扣住首轮 GET → 点击侧边栏跳转（SPA 路由，非 page.goto
+  // ——整页导航会杀掉 JS 上下文，掩盖 bug）→ 放行响应（status=running）→
+  // 未修复代码会在 2s（PERCEIVE_POLL_MS）后再发一次 GET；断言没有后续请求。
+  test('卸载竞态：在途轮询 GET 响应返回后不复活轮询链', async ({ page }) => {
+    await login(page, DEV)
+    await page.goto('/settings/repos')
+    const row = page.locator('table tbody tr', { hasText: 'core-banking' }).first()
+    await expect(row).toBeVisible()
+
+    let hold = false // 扣留模式开关（挂载期恢复路径的 GET 直接放行，不扣）
+    let navDone = false
+    let held = 0
+    let afterNav = 0
+    let release: (() => void) | undefined
+    await page.route('**/api/repos/*/perception/latest', async (route) => {
+      if (!hold) {
+        await route.fulfill({ json: { status: 'failed', result: 'stub' } })
+        return
+      }
+      held++
+      if (navDone) afterNav++
+      await new Promise<void>((resolve) => (release = resolve))
+      release = undefined
+      try {
+        await route.fulfill({ json: { status: 'running', kinds: 'enum' } })
+      } catch { /* 卸载竞态下请求可能已被中止，忽略 */ }
+    })
+
+    hold = true
+    await row.getByRole('button', { name: '更多操作' }).click()
+    await row.getByRole('button', { name: 'AI 感知设计' }).click()
+    await expect
+      .poll(() => held, { timeout: 10_000 })
+      .toBe(1) // 首轮轮询 GET 已发出且被扣住在途
+
+    // SPA 内卸载组件（侧边栏 → 仪表盘），再放行在途响应
+    await page.locator('aside nav a[href="/"]').click()
+    await expect(page).toHaveURL(/\/$/)
+    navDone = true
+    release!()
+
+    // 未修复：running → schedulePerceivePoll → 2s 后新 GET（afterNav=1）
+    await page.waitForTimeout(2500)
+    expect(afterNav).toBe(0)
+  })
 })
