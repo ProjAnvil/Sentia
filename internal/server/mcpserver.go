@@ -1,0 +1,266 @@
+// mcpserver.go：内嵌 MCP server（Task 2，mark3labs/mcp-go）——对外经 /mcp
+// StreamableHTTP 面（Bearer 鉴权复用 authMiddleware，未授权 401 先于任何
+// MCP 协议处理）；对内 Task 9 感知 agent 进程内复用同一实例（buildMCPServer
+// 幂等）。只读四工具：文件清单 / 文件窗口读取 / KB 查询 / 上下文总览；
+// 每次 tools/call 落一条 action=mcp.tool 审计。
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path"
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/adaptor"
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+
+	"sentia/internal/model"
+	"sentia/internal/sense"
+)
+
+// read 工具行窗口约束（brief 规定：缺省 500、上限 2000——sense.ReadRepoFile
+// 本身不封顶，收敛只在此处做一次）。
+const (
+	mcpReadDefaultLimit = 500
+	mcpReadMaxLimit     = 2000
+)
+
+// mcpUserKey 是 HTTP 面注入 tool handler ctx 的当前用户键。
+type mcpUserKey struct{}
+
+// mcpRequireRepoID 解析 repo_id 参数（mcp RequireInt 返回 int，store 侧为 int64）。
+func mcpRequireRepoID(req mcp.CallToolRequest) (int64, error) {
+	v, err := req.RequireInt("repo_id")
+	if err != nil {
+		return 0, err
+	}
+	return int64(v), nil
+}
+
+// buildMCPServer 构造注册四个只读工具的 MCP server。幂等：实例缓存在
+// Server 上，Handler() 重复调用与 Task 9 进程内直连拿到的是同一实例。
+func (s *Server) buildMCPServer() *mcpserver.MCPServer {
+	if s.mcpSrv != nil {
+		return s.mcpSrv
+	}
+	srv := mcpserver.NewMCPServer("sentia", "0.1.0")
+
+	srv.AddTool(mcp.NewTool("sentia_repo_list_files",
+		mcp.WithDescription("列出代码库已索引的文件清单（路径/大小/语言）"),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
+	), s.mcpListFiles)
+
+	srv.AddTool(mcp.NewTool("sentia_repo_read_file",
+		mcp.WithDescription("读取代码库内一个文本文件（行窗口：offset 0 基行号，limit 缺省 500、上限 2000）"),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
+		mcp.WithString("path", mcp.Required(), mcp.Description("仓库内相对路径")),
+		mcp.WithNumber("offset", mcp.Description("0 基起始行号，缺省 0")),
+		mcp.WithNumber("limit", mcp.Description("读取行数"), mcp.DefaultNumber(mcpReadDefaultLimit)),
+	), s.mcpReadFile)
+
+	srv.AddTool(mcp.NewTool("sentia_repo_get_kb",
+		mcp.WithDescription("获取代码库感知产出的知识库文档（README/SUMMARY/ARCHITECTURE/FILE_INDEX）"),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
+		mcp.WithString("kind", mcp.Description("文档类型（README/SUMMARY/ARCHITECTURE/FILE_INDEX），缺省返回全部")),
+	), s.mcpGetKB)
+
+	srv.AddTool(mcp.NewTool("sentia_context_overview",
+		mcp.WithDescription("代码库上下文总览：repo 元信息 + 语言构成 + KB 四件套内容（AI 感知的一站式入口）"),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
+	), s.mcpContextOverview)
+
+	s.mcpSrv = srv
+	return srv
+}
+
+// mountMCP 挂载 /mcp HTTP 面：链式先 s.authMiddleware（未授权 401，不进入
+// 任何 MCP 协议处理），再经 fiber adaptor 转 mark3labs StreamableHTTP。
+// stateless 模式：每个 POST 独立会话、不依赖 Mcp-Session-Id，curl/AI 客户端
+// 可直接 POST JSON-RPC。
+func (s *Server) mountMCP(app *fiber.App) {
+	httpFace := mcpserver.NewStreamableHTTPServer(s.buildMCPServer(),
+		mcpserver.WithStateLess(true),
+		mcpserver.WithHTTPContextFunc(s.mcpUserFromRequest),
+	)
+	app.All("/mcp", s.authMiddleware, adaptor.HTTPHandler(httpFace))
+}
+
+// mcpUserFromRequest 把会话用户注入 MCP tool handler 的 ctx。adaptor 不透传
+// fiber Locals，故从 Bearer（回退 cookie，与 authMiddleware 同一判定）重解析；
+// authMiddleware 已在 fiber 层拦截无效会话，此处解析失败仅降级为匿名。
+func (s *Server) mcpUserFromRequest(ctx context.Context, r *http.Request) context.Context {
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token == "" {
+		if ck, err := r.Cookie("sentia_token"); err == nil {
+			token = ck.Value
+		}
+	}
+	if token == "" {
+		return ctx
+	}
+	u, err := s.St.UserBySession(token)
+	if err != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, mcpUserKey{}, u)
+}
+
+// mcpAudit 记一次 tools/call（action=mcp.tool，detail 含工具名与参数摘要）。
+// 用户取 HTTP 面注入的 ctx；进程内直连（Task 9）无用户时记 system。
+func (s *Server) mcpAudit(ctx context.Context, tool string, repoID int64, args string) {
+	var uid int64
+	uname := "system"
+	if u, ok := ctx.Value(mcpUserKey{}).(*model.User); ok && u != nil {
+		uid, uname = u.ID, u.Name
+	}
+	detail := "tool=" + tool
+	if args != "" {
+		detail += " " + args
+	}
+	s.St.Audit(uid, uname, "mcp.tool", "repo", repoID, detail)
+}
+
+// mcpListFiles：已索引文件清单（repo_files 表，感知产出）。
+func (s *Server) mcpListFiles(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	repoID, err := mcpRequireRepoID(req)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+	}
+	s.mcpAudit(ctx, "sentia_repo_list_files", repoID, "")
+	files, err := s.St.ListRepoFiles(repoID)
+	if err != nil {
+		return mcp.NewToolResultErrorf("读取文件索引失败: %v", err), nil
+	}
+	type entry struct {
+		Path     string `json:"path"`
+		Size     int64  `json:"size"`
+		Language string `json:"language"`
+	}
+	out := make([]entry, 0, len(files))
+	for _, f := range files {
+		out = append(out, entry{Path: f.Path, Size: f.Size, Language: sense.DetectLanguage(path.Ext(f.Path))})
+	}
+	return mcp.NewToolResultJSON(map[string]any{"files": out})
+}
+
+// mcpReadFile：行窗口读取。limit 收敛：<=0 取缺省 500，>2000 封顶 2000。
+func (s *Server) mcpReadFile(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	repoID, err := mcpRequireRepoID(req)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+	}
+	relPath, err := req.RequireString("path")
+	if err != nil {
+		return mcp.NewToolResultErrorf("path 参数无效: %v", err), nil
+	}
+	offset := max(req.GetInt("offset", 0), 0)
+	limit := req.GetInt("limit", mcpReadDefaultLimit)
+	if limit <= 0 {
+		limit = mcpReadDefaultLimit
+	}
+	limit = min(limit, mcpReadMaxLimit)
+	s.mcpAudit(ctx, "sentia_repo_read_file", repoID, fmt.Sprintf("path=%s offset=%d limit=%d", relPath, offset, limit))
+
+	root, err := s.repoRoot(repoID)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo 不存在或本地副本不可用: %v", err), nil
+	}
+	fc, err := sense.ReadRepoFile(root, relPath, sense.LineWindow{Offset: offset, Limit: limit})
+	if err != nil {
+		return mcp.NewToolResultError(mcpReadErrMessage(err)), nil
+	}
+	return mcp.NewToolResultJSON(fc)
+}
+
+// mcpReadErrMessage 把 sense 读取哨兵错误映射为面向 AI 客户端的可读信息。
+func mcpReadErrMessage(err error) string {
+	switch {
+	case errors.Is(err, sense.ErrTraversal):
+		return "路径越界：禁止绝对路径或逃逸仓库根目录的相对路径"
+	case errors.Is(err, sense.ErrBinary):
+		return "二进制文件不支持读取"
+	case errors.Is(err, sense.ErrTooLarge):
+		return "文件超过 10MB 读取上限"
+	default:
+		return fmt.Sprintf("读取失败: %v", err)
+	}
+}
+
+// mcpGetKB：读取感知产出的 KB 文档；kind 可选过滤。
+func (s *Server) mcpGetKB(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	repoID, err := mcpRequireRepoID(req)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+	}
+	kind := req.GetString("kind", "")
+	s.mcpAudit(ctx, "sentia_repo_get_kb", repoID, "kind="+kind)
+	docs, err := s.St.ListKBDocs(repoID)
+	if err != nil {
+		return mcp.NewToolResultErrorf("读取知识库失败: %v", err), nil
+	}
+	if kind != "" {
+		filtered := docs[:0]
+		for _, d := range docs {
+			if d.Kind == kind {
+				filtered = append(filtered, d)
+			}
+		}
+		docs = filtered
+	}
+	if len(docs) == 0 {
+		if kind != "" {
+			return mcp.NewToolResultErrorf("repo %d 没有 kind=%s 的知识库文档", repoID, kind), nil
+		}
+		return mcp.NewToolResultErrorf("repo %d 尚无知识库文档（请先在 Web 界面触发感知）", repoID), nil
+	}
+	type doc struct {
+		Kind    string `json:"kind"`
+		Content string `json:"content"`
+	}
+	out := make([]doc, 0, len(docs))
+	for _, d := range docs {
+		out = append(out, doc{Kind: d.Kind, Content: d.Content})
+	}
+	return mcp.NewToolResultJSON(map[string]any{"docs": out})
+}
+
+// mcpContextOverview：repo 元信息 + 语言构成 + KB 四件套，一次调用拿到
+// 感知 agent（Task 9）所需的完整上下文。
+func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	repoID, err := mcpRequireRepoID(req)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+	}
+	s.mcpAudit(ctx, "sentia_context_overview", repoID, "")
+	repo, err := s.St.GetRepo(repoID)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo 不存在: %v", err), nil
+	}
+	files, _ := s.St.ListRepoFiles(repoID)
+	langs := map[string]int{}
+	for _, f := range files {
+		langs[sense.DetectLanguage(path.Ext(f.Path))]++
+	}
+	docs, _ := s.St.ListKBDocs(repoID)
+	kb := map[string]string{}
+	for _, d := range docs {
+		kb[d.Kind] = d.Content
+	}
+	return mcp.NewToolResultJSON(map[string]any{
+		"repo": map[string]any{
+			"id": repo.ID, "name": repo.Name, "url": repo.URL,
+			"description": repo.Description, "default_branch": repo.DefaultBranch,
+		},
+		"file_count": len(files),
+		"languages":  langs,
+		"kb":         kb,
+	})
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/ProjAnvil/knot/backend"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/recover"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"sentia/internal/chatbot"
 	"sentia/internal/ddl"
@@ -52,7 +53,8 @@ type Server struct {
 	DataDir       string
 	G             *graph.Graph
 	ProbeDisabled []string
-	Knot          *knot.Knot // 嵌入的 API 管理引擎（每进程一个，供 chatbot/workflow 直接调 Import/Export）
+	Knot          *knot.Knot           // 嵌入的 API 管理引擎（每进程一个，供 chatbot/workflow 直接调 Import/Export）
+	mcpSrv        *mcpserver.MCPServer // 内嵌 MCP server 缓存实例（buildMCPServer 幂等；Task 9 感知 agent 进程内复用）
 	// agentExecutorsMounted 执行器注册幂等标志（mountAgentRoutes；Handler()
 	// 重复调用时避免重复 RegisterExecutor）。
 	agentExecutorsMounted bool
@@ -388,6 +390,10 @@ func (s *Server) Handler() *fiber.App {
 		s.Knot.Mount(app)
 	}
 
+	// 内嵌 MCP server（Task 2）：/mcp StreamableHTTP 面，链式先 authMiddleware
+	//（未授权 401）再经 adaptor 转 mark3labs handler，见 mcpserver.go。
+	s.mountMCP(app)
+
 	// 内嵌 SPA
 	dist, err := fs.Sub(webui.FS, "dist")
 	if err != nil {
@@ -443,10 +449,10 @@ func (s *Server) Handler() *fiber.App {
 }
 
 // authMiddleware 校验 Bearer token 或 cookie，注入当前用户。
-// 仅处理 /api 与 /api/ 前缀；/apis 等前端路由放行给 SPA。
+// 处理 /api 与 /api/ 前缀及内嵌 MCP 的 /mcp（Task 2）；/apis 等前端路由放行给 SPA。
 func (s *Server) authMiddleware(c *fiber.Ctx) error {
 	p := c.Path()
-	if p != "/api" && !strings.HasPrefix(p, "/api/") {
+	if p != "/api" && !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/mcp/") {
 		return c.Next()
 	}
 	token := strings.TrimPrefix(c.Get("Authorization"), "Bearer ")
@@ -1160,6 +1166,18 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 		return "", err
 	}
 	return dir, nil
+}
+
+// repoRoot 按 repoID 解析本地工作副本根——MCP 工具（mcpserver.go）与文件 API
+// 的统一入口，与 SenseRepo 共用 repoLocalPath 同一套规则（单一事实来源：
+// 本地 repo 直用 LocalPath/URL；远程 repo CloneOrPull 到 DataDir/repos/<id>
+// 并回写），避免各调用点自行拼 DataDir 路径造成漂移。
+func (s *Server) repoRoot(repoID int64) (string, error) {
+	repo, err := s.St.GetRepo(repoID)
+	if err != nil {
+		return "", err
+	}
+	return s.repoLocalPath(repo)
 }
 
 // repoSenseSkip 判定本轮感知是否可跳过（A2-2 HEAD 增量）：远端 HEAD 与本地

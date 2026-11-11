@@ -1,0 +1,250 @@
+// mcpserver_test.go：内嵌 MCP server（Task 2）HTTP 面全链路测试——fiber
+// app.Test 走 authMiddleware → adaptor → mark3labs StreamableHTTP（stateless）。
+// store.Open 在测试二进制因 vec0 不可用（见 agent_test.go 头注），与
+// scan_disk_test.go 一致改用 store.OpenPlain 构造带库 Server。
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gofiber/fiber/v2"
+
+	"sentia/internal/model"
+	"sentia/internal/store"
+)
+
+// mcpTestApp 构造带 OpenPlain 库与假会话的 Server + Handler()。
+func mcpTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.OpenPlain(dir+"/mcp.db", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	u, err := st.CreateUser("mcp@test.local", "mcptest", "pass123", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := st.CreateSession(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{St: st, DataDir: dir}
+	return s, st, s.Handler(), token
+}
+
+// mcpResp 是测试关心的 JSON-RPC 响应子集（tools/list 与 tools/call 两种形状）。
+type mcpResp struct {
+	Result struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	} `json:"result"`
+	Error *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// mcpPost 发一次 JSON-RPC POST /mcp，返回 HTTP 状态码与解码后的响应。
+func mcpPost(t *testing.T, app *fiber.App, token, method, params string) (int, mcpResp, string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params)
+	req := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := app.Test(req, 5000)
+	if err != nil {
+		t.Fatalf("app.Test(%s): %v", method, err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	var out mcpResp
+	_ = json.Unmarshal(raw, &out)
+	return resp.StatusCode, out, string(raw)
+}
+
+// mcpRepo 在临时目录造一个本地 repo 并注册，返回 repo ID 与目录路径。
+func mcpRepo(t *testing.T, st *store.Store, name string) (int64, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := &model.Project{Name: "mcp-proj-" + name}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	r := &model.Repo{ProjectID: p.ID, Name: name, URL: dir, Description: "MCP 测试库"}
+	if err := st.CreateRepo(r, ""); err != nil {
+		t.Fatal(err)
+	}
+	return r.ID, dir
+}
+
+// mcpAuditRows 取该 repo 的审计行数。
+func mcpAuditRows(t *testing.T, st *store.Store, repoID int64) []model.AuditLog {
+	t.Helper()
+	logs, err := st.ListAudit(store.AuditFilter{EntityType: "repo", EntityID: repoID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return logs
+}
+
+func TestMCPToolsListUnauthorized(t *testing.T) {
+	_, _, app, _ := mcpTestApp(t)
+	code, _, raw := mcpPost(t, app, "", "tools/list", `{}`)
+	if code != 401 {
+		t.Fatalf("无 token POST /mcp 状态码 = %d，期望 401；body=%s", code, raw)
+	}
+	if !strings.Contains(raw, "未登录") {
+		t.Errorf("401 响应应含中文未登录提示，got %s", raw)
+	}
+}
+
+func TestMCPToolsList(t *testing.T) {
+	_, _, app, token := mcpTestApp(t)
+	code, resp, raw := mcpPost(t, app, token, "tools/list", `{}`)
+	if code != 200 {
+		t.Fatalf("tools/list 状态码 = %d，期望 200；body=%s", code, raw)
+	}
+	if resp.Error != nil {
+		t.Fatalf("tools/list 返回 JSON-RPC 错误: %+v", resp.Error)
+	}
+	got := map[string]bool{}
+	for _, tl := range resp.Result.Tools {
+		got[tl.Name] = true
+	}
+	for _, want := range []string{
+		"sentia_repo_list_files", "sentia_repo_read_file", "sentia_repo_get_kb", "sentia_context_overview",
+	} {
+		if !got[want] {
+			t.Errorf("tools/list 缺少工具 %q；实际 %v", want, got)
+		}
+	}
+}
+
+func TestMCPRepoReadFileRoundtrip(t *testing.T) {
+	_, st, app, token := mcpTestApp(t)
+	repoID, _ := mcpRepo(t, st, "roundtrip")
+	wantContent := "package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"
+
+	before := len(mcpAuditRows(t, st, repoID))
+	code, resp, raw := mcpPost(t, app, token, "tools/call",
+		fmt.Sprintf(`{"name":"sentia_repo_read_file","arguments":{"repo_id":%d,"path":"main.go"}}`, repoID))
+	if code != 200 {
+		t.Fatalf("tools/call 状态码 = %d，期望 200；body=%s", code, raw)
+	}
+	if resp.Error != nil {
+		t.Fatalf("tools/call JSON-RPC 错误: %+v", resp.Error)
+	}
+	if resp.Result.IsError || len(resp.Result.Content) == 0 {
+		t.Fatalf("read_file 工具执行失败: %s", raw)
+	}
+	var fc struct {
+		Path       string `json:"path"`
+		Content    string `json:"content"`
+		Language   string `json:"language"`
+		TotalLines int    `json:"total_lines"`
+		Offset     int    `json:"offset"`
+		Limit      int    `json:"limit"`
+	}
+	if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &fc); err != nil {
+		t.Fatalf("工具结果不是 FileContent JSON: %v；text=%s", err, resp.Result.Content[0].Text)
+	}
+	if fc.Path != "main.go" || fc.Language != "go" || fc.TotalLines != 5 {
+		t.Errorf("FileContent 元数据不符：path=%q language=%q total_lines=%d，期望 main.go/go/5", fc.Path, fc.Language, fc.TotalLines)
+	}
+	if got := strings.TrimSuffix(fc.Content, "\n"); got != strings.TrimSuffix(wantContent, "\n") {
+		t.Errorf("content 不符：got %q want %q", got, strings.TrimSuffix(wantContent, "\n"))
+	}
+	if fc.Limit != 500 {
+		t.Errorf("缺省 limit 应回显 500，got %d", fc.Limit)
+	}
+
+	logs := mcpAuditRows(t, st, repoID)
+	if len(logs)-before != 1 {
+		t.Fatalf("tools/call 后应新增 1 条审计，before=%d after=%d", before, len(logs))
+	}
+	if logs[0].Action != "mcp.tool" {
+		t.Errorf("审计 action = %q，期望 mcp.tool", logs[0].Action)
+	}
+	if !strings.Contains(logs[0].Detail, "sentia_repo_read_file") {
+		t.Errorf("审计 detail 应含工具名，got %q", logs[0].Detail)
+	}
+}
+
+func TestMCPReadFileWindow(t *testing.T) {
+	_, st, app, token := mcpTestApp(t)
+	repoID, dir := mcpRepo(t, st, "window")
+	lines := make([]string, 10)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("L%d", i)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "win.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	readWin := func(args string) (mcpResp, string) {
+		code, resp, raw := mcpPost(t, app, token, "tools/call",
+			fmt.Sprintf(`{"name":"sentia_repo_read_file","arguments":{"repo_id":%d,%s}}`, repoID, args))
+		if code != 200 || resp.Error != nil || resp.Result.IsError {
+			t.Fatalf("read_file(%s) 失败：code=%d raw=%s", args, code, raw)
+		}
+		return resp, raw
+	}
+	parseFC := func(resp mcpResp) map[string]any {
+		var fc map[string]any
+		if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &fc); err != nil {
+			t.Fatalf("工具结果不是 JSON: %v", err)
+		}
+		return fc
+	}
+
+	// offset/limit 生效：取第 2 行起 3 行。
+	before := len(mcpAuditRows(t, st, repoID))
+	resp, _ := readWin(`"path":"win.txt","offset":2,"limit":3`)
+	fc := parseFC(resp)
+	if fc["content"] != "L2\nL3\nL4" {
+		t.Errorf("窗口 content = %v，期望 L2\\nL3\\nL4", fc["content"])
+	}
+	if fc["total_lines"] != float64(10) || fc["offset"] != float64(2) || fc["limit"] != float64(3) {
+		t.Errorf("窗口元数据不符：%v", fc)
+	}
+
+	// limit 超上限收敛到 2000。
+	resp, _ = readWin(`"path":"win.txt","limit":99999`)
+	if got := parseFC(resp)["limit"]; got != float64(2000) {
+		t.Errorf("limit=99999 应收敛到 2000，got %v", got)
+	}
+
+	// 缺省 limit=500 且能读全文。
+	resp, _ = readWin(`"path":"win.txt"`)
+	fc = parseFC(resp)
+	if fc["limit"] != float64(500) {
+		t.Errorf("缺省 limit 应为 500，got %v", fc["limit"])
+	}
+	if fc["content"] != strings.Join(lines, "\n") {
+		t.Errorf("缺省窗口 content 应含全部 10 行，got %v", fc["content"])
+	}
+
+	// 每次 tools/call 各留一条 mcp.tool 审计。
+	if n := len(mcpAuditRows(t, st, repoID)) - before; n != 3 {
+		t.Errorf("3 次 tools/call 应新增 3 条审计，got %d", n)
+	}
+}

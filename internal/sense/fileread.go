@@ -26,16 +26,17 @@ var (
 )
 
 // FileContent 是一次读取的结果。Size 记录真实文件大小；窗口模式下
-// Offset/Limit 回显请求参数，TotalLines 始终为全文件行数。
+// Offset/Limit 回显请求参数，TotalLines 始终为全文件行数。json 标签供
+// MCP 工具与文件 API 直接序列化（snake_case，面向 AI 客户端）。
 type FileContent struct {
-	Path       string
-	Content    string
-	Language   string
-	Size       int64
-	Truncated  bool
-	TotalLines int
-	Offset     int
-	Limit      int
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	Language   string `json:"language"`
+	Size       int64  `json:"size"`
+	Truncated  bool   `json:"truncated"`
+	TotalLines int    `json:"total_lines"`
+	Offset     int    `json:"offset"`
+	Limit      int    `json:"limit"`
 }
 
 // LineWindow 是行窗口请求：Offset 为 0 基行号，Limit 为行数。
