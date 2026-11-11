@@ -127,14 +127,18 @@
         </fieldset>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">地址 / 本地路径<span class="text-error" aria-hidden="true">*</span></legend>
-          <input
-            v-model="form.url"
-            class="input input-bordered w-full"
-            placeholder="git 地址或本地目录路径"
-            :class="{ 'input-error': errors.url }"
-            :aria-invalid="!!errors.url"
-            :aria-describedby="errors.url ? 'err-url' : undefined"
-          />
+          <div class="join w-full">
+            <input
+              v-model="form.url"
+              class="input input-bordered join-item w-full"
+              placeholder="git 地址或本地目录路径"
+              :class="{ 'input-error': errors.url }"
+              :aria-invalid="!!errors.url"
+              :aria-describedby="errors.url ? 'err-url' : undefined"
+            />
+            <!-- Browse：本地目录场景唤起服务端目录浏览器（git 远程地址无需浏览） -->
+            <button class="btn join-item" type="button" title="浏览本地目录" @click="browseDlg = true">浏览</button>
+          </div>
           <p v-if="errors.url" id="err-url" class="text-xs text-error mt-1" role="alert">{{ errors.url }}</p>
         </fieldset>
         <fieldset class="fieldset"><legend class="fieldset-legend">访问 Token</legend><input v-model="form.token" type="password" class="input input-bordered w-full" placeholder="落库前加密" /></fieldset>
@@ -150,6 +154,7 @@
           <span v-if="savingForm" class="loading loading-spinner loading-sm"></span>保存
         </button>
       </div>
+      <FolderPicker :open="browseDlg" :initial="form.url" @close="browseDlg = false" @pick="form.url = $event" />
     </AppModal>
 
     <!-- 补挂项目（§4.2 行内快捷入口：未关联 repo 的收敛处） -->
@@ -221,6 +226,7 @@ import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import ScanImportDialog from '../ui/ScanImportDialog.vue'
+import FolderPicker from '../ui/FolderPicker.vue'
 import { useForm } from '../ui/useForm'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
@@ -240,6 +246,7 @@ const keyword = ref('')
 const fileDlg = ref(false)
 const kbDlg = ref(false)
 const scanDlg = ref(false)
+const browseDlg = ref(false)
 const files = ref<any[]>([])
 const kbDocs = ref<any[]>([])
 const kbTab = ref('')

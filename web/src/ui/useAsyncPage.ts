@@ -20,7 +20,10 @@ export function useAsyncPage<T>(
   opts?: { immediate?: boolean; watchDeps?: () => unknown },
 ): UseAsyncPage<T> {
   const data = ref<T | null>(null) as Ref<T | null>
-  const loading = ref(false)
+  // 初始 loading 跟随 immediate：首帧（onMounted(reload) 之前的渲染）就出骨架，
+  // 否则 loading/error/notFound 全 false 时页面会走内容分支拿空数据（FeatureDetail
+  // 曾因此在首帧读 feature.id 抛 TypeError）。
+  const loading = ref(opts?.immediate !== false)
   const error = ref<any | null>(null)
   const notFound = ref(false)
   let seq = 0

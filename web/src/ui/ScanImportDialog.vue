@@ -9,15 +9,18 @@
       </p>
       <fieldset class="fieldset">
         <legend class="fieldset-legend">目录路径<span class="text-error" aria-hidden="true">*</span></legend>
-        <input
-          v-model="path"
-          class="input input-bordered w-full"
-          placeholder="如 ~/projects 或 /Users/you/code"
-          :class="{ 'input-error': pathErr }"
-          :aria-invalid="!!pathErr"
-          :aria-describedby="pathErr ? 'err-scan-path' : undefined"
-          @keydown.enter="scan"
-        />
+        <div class="join w-full">
+          <input
+            v-model="path"
+            class="input input-bordered join-item w-full"
+            placeholder="如 ~/projects 或 /Users/you/code"
+            :class="{ 'input-error': pathErr }"
+            :aria-invalid="!!pathErr"
+            :aria-describedby="pathErr ? 'err-scan-path' : undefined"
+            @keydown.enter="scan"
+          />
+          <button class="btn join-item" :disabled="scanRunning" @click="browseDlg = true">浏览</button>
+        </div>
         <p v-if="pathErr" id="err-scan-path" class="text-xs text-error mt-1" role="alert">{{ pathErr }}</p>
       </fieldset>
       <fieldset class="fieldset">
@@ -96,6 +99,9 @@
       </div>
     </div>
 
+    <!-- 目录浏览（Browse）：服务端视角选目录 -->
+    <FolderPicker :open="browseDlg" :initial="path" @close="browseDlg = false" @pick="path = $event" />
+
     <div class="modal-action">
       <template v-if="stage === 'input'">
         <button class="btn" @click="$emit('close')">取消</button>
@@ -120,6 +126,7 @@ import { computed, ref, watch } from 'vue'
 import { api, errMsg } from '../api/http'
 import { toast } from './feedback'
 import AppModal from './AppModal.vue'
+import FolderPicker from './FolderPicker.vue'
 import { useLongTask } from './useLongTask'
 import { scanRowStatusNames } from './labels'
 
@@ -140,6 +147,7 @@ const root = ref('')
 const items = ref<any[]>([])
 const picked = ref<boolean[]>([])
 const importing = ref(false)
+const browseDlg = ref(false)
 const progress = ref(0)
 const selectedTotalAtStart = ref(0)
 

@@ -229,6 +229,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/repos", s.handleCreateRepo)
 	// 扫描接入（RepoScan P0）：目录探查只读预览，不落库；导入复用 POST /repos
 	api.Post("/repos/scan-disk", s.handleScanDisk)
+	// 目录浏览器（Browse 按钮）：列一级子目录供 FolderPicker 选择（服务端视角）
+	api.Get("/fs/browse", s.handleFSBrowse)
 	api.Put("/repos/:id", s.handleUpdateRepo)
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
@@ -841,6 +843,59 @@ func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"root": root, "items": items})
+}
+
+// handleFSBrowse 目录浏览器（Browse 按钮）：列出 path 下的一级子目录（只目录
+// 不透出文件内容），供前端 FolderPicker 做系统级目录选择。path 空 = 用户 home。
+func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
+	if _, err := s.require(c, "entity:write"); err != nil {
+		return err
+	}
+	root := strings.TrimSpace(c.Query("path"))
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		root = home
+	}
+	root, err := gitutil.ExpandPath(root)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "请输入目录路径"})
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不存在或不可访问"})
+	}
+	if !info.IsDir() {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "路径不是目录"})
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不可读取"})
+	}
+	type fsDir struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	dirs := []fsDir{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			// symlink 到目录：DirEntry.IsDir 为 false，跟随链接再判定一次
+			if e.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if st, err := os.Stat(filepath.Join(root, e.Name())); err != nil || !st.IsDir() {
+				continue
+			}
+		}
+		dirs = append(dirs, fsDir{Name: e.Name(), Path: filepath.Join(root, e.Name())})
+	}
+	parent := filepath.Dir(root)
+	if parent == root { // 根目录无上级
+		parent = ""
+	}
+	return c.JSON(fiber.Map{"path": root, "parent": parent, "dirs": dirs})
 }
 
 // markScanItems 与库内 repo 做去重标记（双轨：有 remote → URL 归一匹配；
