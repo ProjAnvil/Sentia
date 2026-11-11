@@ -147,8 +147,8 @@ const { form, errors, run, reset } = useForm(
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const [{ data: l }, { data: r }, { data: f }] = await Promise.all([
     api.get('/redis-keys', { _silent: true }),
-    api.get('/repos', { _silent: true }),
-    api.get('/features', { _silent: true }),
+    api.get('/repos', { _silent: true, _skipProject: true }),
+    api.get('/features', { _silent: true, _skipProject: true }),
   ])
   return { list: l || [], repos: r || [], features: f || [] }
 })

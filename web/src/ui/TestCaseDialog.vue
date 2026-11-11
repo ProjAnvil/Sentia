@@ -139,13 +139,13 @@ watch(
     caseRow.value = null
     try {
       if (!features.value.length) {
-        const { data } = await api.get('/features', { _silent: true })
+        const { data } = await api.get('/features', { _silent: true, _skipProject: true })
         features.value = data || []
       }
       if (props.caseId) {
         // 无单条 GET 端点：列表端点返回全字段，按 id 取行回填
         loadingRow.value = true
-        const { data } = await api.get('/test-cases', { _silent: true })
+        const { data } = await api.get('/test-cases', { _silent: true, _skipProject: true })
         caseRow.value = (data || []).find((c: any) => c.id === props.caseId) || null
         if (caseRow.value) {
           Object.assign(form, {

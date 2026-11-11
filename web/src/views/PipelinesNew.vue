@@ -362,7 +362,7 @@ watch(featureId, async (id) => {
     const [f, sp, rs, art] = await Promise.all([
       api.get(`/features/${id}`),
       api.get(`/features/${id}/specs`),
-      needRepos ? api.get('/repos') : Promise.resolve({ data: repos.value }),
+      needRepos ? api.get('/repos', { _skipProject: true }) : Promise.resolve({ data: repos.value }),
       api.get(`/features/${id}/artifacts`),
     ])
     feature.value = f.data
@@ -392,7 +392,7 @@ async function loadFeatures() {
   loadingFeatures.value = true
   featuresError.value = ''
   try {
-    const { data } = await api.get('/features', { _silent: true })
+    const { data } = await api.get('/features', { _silent: true, _skipProject: true })
     features.value = data || []
   } catch (e) {
     featuresError.value = errMsg(e)

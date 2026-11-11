@@ -160,6 +160,33 @@ export function releaseStatusBadgeClass(s: string): string {
   return releaseStatusClass[s] || 'badge-ghost'
 }
 
+// ---------- 需求分层与关联来源（物料关联规格 v2 §9.2/§9.3） ----------
+// 业务需求 = PRD(feature) 拆出的条目（requirement）；系统需求 = feature × repo 的
+// 微服务级需求单元（可选溯源一条条目）。全站文案统一经本节取值，不再散落硬编码。
+export const requirementLayerNames: Record<string, string> = {
+  business: '业务需求',
+  system: '系统需求',
+}
+
+export function requirementLayerName(l: string): string {
+  return requirementLayerNames[l] || l
+}
+
+// FeatureDetail 微服务并集展示的来源标注：feature_repos 显式声明（PRD 级）
+// vs requirement_repos 条目级推导（B2 挂靠）。
+export const repoSourceNames: Record<string, string> = {
+  declared: 'PRD 声明',
+  derived: '条目挂靠',
+}
+
+export function repoSourceName(s: string): string {
+  return repoSourceNames[s] || s
+}
+
+// 「全部项目」视图下未关联 project 物料的收敛入口文案（§4.1：选定具体项目时严格
+// 过滤不出现，未关联物料只在全部视图以 badge 呈现并可补挂）。
+export const unlinkedProjectLabel = '未关联项目'
+
 // ---------- RBAC 动作名（置灰 tooltip 用，B2） ----------
 export const actionNames: Record<string, string> = {
   'feature:read': '查看功能',

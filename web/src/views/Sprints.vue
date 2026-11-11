@@ -11,18 +11,20 @@
 
     <DataTable
       v-model:page="page"
+      v-model:keyword="keyword"
       :rows="list"
       :loading="loading"
       :error="error"
       :columns="5"
+      :highlight-id="highlightId"
       :searchable="{ placeholder: '搜索名称', predicate: matchSprint }"
       @retry="reload"
     >
       <template #columns>
         <th>名称</th><th>开始</th><th>结束</th><th>功能数</th><th></th>
       </template>
-      <template #row="{ row }">
-        <tr>
+      <template #row="{ row, highlighted }">
+        <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
           <td>
             <button class="link link-hover" :aria-expanded="!!expanded[row.id]" @click="toggle(row)">
               {{ expanded[row.id] ? '▾' : '▸' }} {{ row.name }}
@@ -37,7 +39,7 @@
           </td>
         </tr>
         <tr v-if="expanded[row.id]">
-          <td colspan="5">
+          <td colspan="5" class="bg-base-200/40">
             <table v-if="(sprintFeatures[row.id] || []).length" class="table table-sm">
               <thead><tr><th>ID</th><th>标题</th><th>状态</th></tr></thead>
               <tbody>
@@ -49,6 +51,29 @@
               </tbody>
             </table>
             <p v-else class="text-xs text-base-content/40">（该迭代下暂无功能）</p>
+
+            <!-- 微服务段（§4.8/§9.1 推导聚合，唯一正式方案）：GET /sprints/:id/services -->
+            <h5
+              class="text-xs font-semibold text-base-content/60 mt-3 mb-1"
+              title="由本迭代 PRD 的需求条目挂靠（B2 requirement_repos）推导；PRD 级声明（feature_repos）并入"
+            >微服务（推导）</h5>
+            <table v-if="(sprintServices[row.id] || []).length" class="table table-sm">
+              <thead><tr><th>微服务</th><th>关联功能</th><th class="w-20">条目数</th><th class="w-20">发布</th></tr></thead>
+              <tbody>
+                <tr v-for="s in sprintServices[row.id]" :key="s.repo_id">
+                  <td>
+                    <button class="link link-hover" :title="`查看微服务 ${s.repo_name}`" @click="jumpEntity(router, 'repo', s.repo_id, s.repo_name)">{{ s.repo_name }}</button>
+                  </td>
+                  <td class="text-xs max-w-64 truncate" :title="(s.feature_titles || []).join('、')">
+                    {{ (s.feature_titles || []).join('、') || '—' }}（{{ s.feature_count }}）
+                  </td>
+                  <td class="text-xs">{{ s.requirement_count }}</td>
+                  <td class="text-xs">{{ s.release_count }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <!-- 空态策略（§8.5/§9.8）：空 = 未挂靠，文案引导回 B2，不静默启发式补 -->
+            <p v-else class="text-xs text-base-content/40">（暂无微服务——需先在 B2 确认需求条目的服务挂靠）</p>
           </td>
         </tr>
       </template>
@@ -117,7 +142,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -125,18 +151,28 @@ import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import { useForm } from '../ui/useForm'
 import { fmtDate } from '../ui/format'
+import { jumpEntity } from '../ui/jump'
 import { featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
+import { useProject } from '../stores/project'
 
 const auth = useAuth()
 const canWrite = computed(() => auth.can('feature:write'))
 const deniedText = rbacDeniedText(['feature:write'])
+const project = useProject()
 
+const route = useRoute()
+const router = useRouter()
 const page = ref(1)
+const keyword = ref('')
 const dlg = ref(false)
 const saving = ref(false)
 const expanded = ref<Record<number, boolean>>({})
 const sprintFeatures = ref<Record<number, any[]>>({})
+const sprintServices = ref<Record<number, any[]>>({})
+
+// P1-7 跳转定位（sprint 实体目标页，来自 FeatureDetail 迭代 chip）：高亮 + 自动展开
+const highlightId = ref<number | null>(null)
 
 // A3：名称必填；end ≥ start（custom，挂在 end_date 字段）
 const { form, errors, run, reset } = useForm(
@@ -165,14 +201,23 @@ const projects = computed(() => data.value?.projects || [])
 
 const matchSprint = (row: any, kw: string) => `${row.name}`.toLowerCase().includes(kw.toLowerCase())
 
+// 展开行懒加载：功能列表 + 微服务推导聚合（§4.8）并行拉取；结果按行缓存。
+// services 是本轮新端点：非致命（失败归空走「暂无微服务」空态），不连坐功能列表。
+async function lazyLoad(id: number) {
+  if (sprintFeatures.value[id]) return
+  try {
+    const [f, s] = await Promise.all([
+      api.get('/features', { params: { sprint_id: id }, _silent: true }),
+      api.get(`/sprints/${id}/services`, { _silent: true }).catch(() => ({ data: null as any })),
+    ])
+    sprintFeatures.value[id] = f.data || []
+    sprintServices.value[id] = s.data || []
+  } catch (e) { toast(errMsg(e), 'error') }
+}
+
 async function toggle(row: any) {
   expanded.value[row.id] = !expanded.value[row.id]
-  if (expanded.value[row.id] && !sprintFeatures.value[row.id]) {
-    try {
-      const { data } = await api.get('/features', { params: { sprint_id: row.id } })
-      sprintFeatures.value[row.id] = data
-    } catch (e) { toast(errMsg(e), 'error') }
-  }
+  if (expanded.value[row.id]) await lazyLoad(row.id)
 }
 async function exportCSV(row: any) {
   const { data } = await api.get('/features', { params: { sprint_id: row.id } })
@@ -187,7 +232,8 @@ async function exportCSV(row: any) {
 }
 function openCreate() {
   if (!canWrite.value) return
-  reset({ project_id: projects.value[0]?.id ?? null })
+  // §4.4：切换器生效时创建表单预选当前项目
+  reset({ project_id: project.projectId || (projects.value[0]?.id ?? null) })
   dlg.value = true
 }
 async function save() {
@@ -209,4 +255,20 @@ async function del(row: any) {
     reload()
   } catch (e) { toast(errMsg(e), 'error') }
 }
+
+// 消费 ?focus=&keyword=（jump.ts sprint 目标）：高亮该行并自动展开（保留 ?project=）
+onMounted(() => {
+  const focus = Number(route.query.focus)
+  const kw = route.query.keyword
+  if (kw) keyword.value = String(kw)
+  if (focus > 0) {
+    highlightId.value = focus
+    expanded.value[focus] = true
+    lazyLoad(focus)
+    const rest = { ...route.query }
+    delete rest.focus
+    delete rest.keyword
+    router.replace({ query: rest })
+  }
+})
 </script>

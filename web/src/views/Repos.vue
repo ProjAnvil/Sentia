@@ -26,7 +26,20 @@
       <template #row="{ row, highlighted }">
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
           <td>{{ row.name }}</td>
-          <td>{{ row.project_name }}</td>
+          <td>
+            <template v-if="row.project_id">{{ row.project_name }}</template>
+            <!-- 未关联项目 badge（§4.1/§4.2）：仅「全部项目」视图显示，点击补挂 -->
+            <template v-else>
+              <button
+                v-if="isAllProjects"
+                class="badge badge-ghost badge-sm text-base-content/50 hover:badge-warning"
+                :class="{ 'btn-disabled': !canWrite }"
+                :title="canWrite ? '未关联项目，点击补挂' : deniedText"
+                @click="openAttachProject(row)"
+              >{{ unlinkedProjectLabel }}</button>
+              <span v-else class="text-xs text-base-content/40">—</span>
+            </template>
+          </td>
           <td class="max-w-56 truncate" :title="row.url">{{ row.url }}</td>
           <td>{{ row.file_count }}</td>
           <td class="max-w-64">
@@ -131,6 +144,31 @@
       </div>
     </AppModal>
 
+    <!-- 补挂项目（§4.2 行内快捷入口：未关联 repo 的收敛处） -->
+    <AppModal :open="attachDlg" title="补挂项目" @close="attachDlg = false">
+      <p class="text-xs text-base-content/50 mb-3">「{{ attachRepo?.name }}」尚未关联项目，选择归属后保存。</p>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">项目<span class="text-error" aria-hidden="true">*</span></legend>
+        <select
+          v-model="attachProjectId"
+          class="select select-bordered w-full"
+          :class="{ 'select-error': attachErr }"
+          :aria-invalid="!!attachErr"
+          :aria-describedby="attachErr ? 'err-attach-project' : undefined"
+        >
+          <option disabled :value="0">选择项目</option>
+          <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+        </select>
+        <p v-if="attachErr" id="err-attach-project" class="text-xs text-error mt-1" role="alert">{{ attachErr }}</p>
+      </fieldset>
+      <div class="modal-action">
+        <button class="btn" @click="attachDlg = false">取消</button>
+        <button class="btn btn-primary" :disabled="attaching" @click="saveAttachProject">
+          <span v-if="attaching" class="loading loading-spinner loading-sm"></span>保存
+        </button>
+      </div>
+    </AppModal>
+
     <AppModal :open="fileDlg" :title="`文件索引 · ${current?.name || ''}`" max-w="max-w-2xl" @close="fileDlg = false">
       <div class="max-h-[60vh] overflow-y-auto">
         <table class="table table-zebra table-sm">
@@ -167,11 +205,15 @@ import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import { useForm } from '../ui/useForm'
 import { useAuth } from '../stores/auth'
-import { rbacDeniedText } from '../ui/labels'
+import { useProject } from '../stores/project'
+import { rbacDeniedText, unlinkedProjectLabel } from '../ui/labels'
 
 const auth = useAuth()
 const canWrite = computed(() => auth.can('entity:write'))
 const deniedText = rbacDeniedText(['entity:write'])
+const project = useProject()
+// 未关联 badge 只在「全部项目」视图显示（选定具体项目时后端严格过滤，未关联行不出现）
+const isAllProjects = computed(() => project.projectId === 0)
 
 const route = useRoute()
 const router = useRouter()
@@ -269,6 +311,40 @@ async function scan(row: any) {
     // 错误 toast 由拦截器弹出；elapsed 由 composable 复位
   } finally {
     scanningId.value = null
+  }
+}
+
+// ---------- 未关联项目补挂（§4.2：下拉改 project_id，PUT /repos/:id） ----------
+const attachDlg = ref(false)
+const attachRepo = ref<any>(null)
+const attachProjectId = ref(0)
+const attachErr = ref('')
+const attaching = ref(false)
+
+function openAttachProject(row: any) {
+  if (!canWrite.value) return
+  attachRepo.value = row
+  attachProjectId.value = 0
+  attachErr.value = ''
+  attachDlg.value = true
+}
+
+async function saveAttachProject() {
+  if (!attachProjectId.value) {
+    attachErr.value = '请选择项目'
+    return
+  }
+  attaching.value = true
+  try {
+    // 全量 body（同编辑表单路径）：空 token 保留原密文
+    await api.put(`/repos/${attachRepo.value.id}`, { ...attachRepo.value, project_id: attachProjectId.value })
+    attachDlg.value = false
+    toast(`已补挂到 ${projects.value.find((p) => p.id === attachProjectId.value)?.name || ''}`, 'success')
+    load()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  } finally {
+    attaching.value = false
   }
 }
 

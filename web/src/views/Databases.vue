@@ -190,7 +190,7 @@ const { form, errors, run, reset } = useForm(
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const [{ data: l }, { data: r }] = await Promise.all([
     api.get('/databases', { _silent: true }),
-    api.get('/repos', { _silent: true }),
+    api.get('/repos', { _silent: true, _skipProject: true }),
   ])
   return { list: l || [], repos: r || [] }
 })

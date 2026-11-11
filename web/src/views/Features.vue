@@ -188,7 +188,7 @@ const matchFeature = (row: any, kw: string) =>
 function openCreate() {
   if (!canWrite.value) return
   reset({ project_id: projects_.value[0]?.id ?? null })
-  api.get('/sprints').then(({ data }) => (sprints.value = data))
+  api.get('/sprints', { _skipProject: true }).then(({ data }) => (sprints.value = data))
   dlg.value = true
 }
 

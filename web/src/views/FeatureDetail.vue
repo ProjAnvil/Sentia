@@ -16,13 +16,60 @@
     <template v-else>
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-5">
-          <div class="flex items-center gap-3 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
             <h3 class="text-lg font-bold">#{{ feature.id }} {{ feature.title }}</h3>
             <span class="badge" :class="featureStateBadgeClass(feature.state)">{{ featureStateName(feature.state) }}</span>
-            <span class="text-sm text-base-content/50">{{ feature.project_name }}<template v-if="feature.sprint_name"> / {{ feature.sprint_name }}</template></span>
+            <!-- 关联链 chips（§4.5/§9.6-4）：project / sprint 可经 jump.ts 跳转 -->
+            <button
+              class="badge badge-ghost badge-sm hover:badge-primary"
+              title="查看项目"
+              @click="jumpEntity(router, 'project', feature.project_id, feature.project_name)"
+            >{{ feature.project_name }}</button>
+            <button
+              v-if="feature.sprint_name"
+              class="badge badge-ghost badge-sm hover:badge-primary"
+              title="查看迭代（展开该迭代行）"
+              @click="jumpEntity(router, 'sprint', feature.iteration_id, feature.sprint_name)"
+            >{{ feature.sprint_name }}</button>
+            <span v-else class="badge badge-ghost badge-sm text-base-content/40">未挂迭代</span>
+            <!-- sprint 改挂（§4.5 缺口补齐）：PUT /features/:id 更新 iteration_id -->
+            <select
+              v-model="sprintPick"
+              class="select select-bordered select-xs w-36"
+              :disabled="!canWrite"
+              :title="canWrite ? '改挂迭代' : deniedText"
+              aria-label="改挂迭代"
+              @change="changeSprint"
+            >
+              <option :value="0">（不挂迭代）</option>
+              <option v-for="sp in sprints" :key="sp.id" :value="sp.id">{{ sp.name }}</option>
+            </select>
             <button class="btn btn-xs btn-ghost ml-auto" @click="showImpact('feature', feature.id)">影响面</button>
           </div>
           <pre class="whitespace-pre-wrap text-sm bg-base-200 rounded p-3 mt-2 max-h-64 overflow-auto">{{ feature.description }}</pre>
+
+          <!-- 微服务声明区（§9.2）：PRD 级 feature_repos 声明 ∪ 条目级 requirement_repos 推导 -->
+          <div class="flex items-start gap-2 mt-3 flex-wrap">
+            <span class="text-xs text-base-content/50 mt-1.5 shrink-0" title="本 PRD 涉及的微服务（repo）">微服务</span>
+            <div class="flex flex-wrap gap-1.5 items-center">
+              <span v-for="m in microRepos" :key="m.repo_id" class="flex items-center gap-1">
+                <button
+                  class="badge badge-outline badge-sm hover:badge-primary"
+                  :title="`查看微服务 ${m.repo_name}`"
+                  @click="jumpEntity(router, 'repo', m.repo_id, m.repo_name)"
+                >{{ m.repo_name }}</button>
+                <span v-if="m.declared && m.derived" class="text-[10px] text-base-content/40">{{ repoSourceName('declared') }}+{{ repoSourceName('derived') }}</span>
+                <span v-else class="text-[10px] text-base-content/40">{{ repoSourceName(m.declared ? 'declared' : 'derived') }}</span>
+              </span>
+              <span v-if="!microRepos.length" class="text-xs text-base-content/40 py-1">（未声明；B2 挂靠需求条目后自动并入）</span>
+              <button
+                class="btn btn-xs btn-ghost"
+                :class="{ 'btn-disabled': !canWrite }"
+                :title="canWrite ? '声明本 PRD 涉及的微服务（feature_repos，PRD 级）' : deniedText"
+                @click="openDeclare"
+              >声明</button>
+            </div>
+          </div>
           <div class="flex items-center gap-2 mt-3 flex-wrap">
             <button
               class="btn btn-primary btn-sm"
@@ -183,6 +230,22 @@
                     <button v-if="!compareMode" class="btn btn-xs" @click="editSpec">{{ editingSpec ? '取消' : '编辑' }}</button>
                     <button v-if="!compareMode && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">保存新版本</button>
                   </template>
+                  <!-- 系统需求 tab 工具组（§9.3）：默认拆分 + 新建 -->
+                  <template v-if="tab === 'sysreq'">
+                    <button
+                      class="btn btn-xs"
+                      :class="{ 'btn-disabled': !canWrite }"
+                      :disabled="generating"
+                      :title="canWrite ? '按「需求条目 × 微服务」1:1 展开补齐缺失组合（幂等）' : deniedText"
+                      @click="generateDefaults"
+                    ><span v-if="generating" class="loading loading-spinner loading-xs"></span>一键默认拆分</button>
+                    <button
+                      class="btn btn-xs btn-primary"
+                      :class="{ 'btn-disabled': !canWrite }"
+                      :title="canWrite ? undefined : deniedText"
+                      @click="openSysreq()"
+                    >新建系统需求</button>
+                  </template>
                   <template v-if="tab === 'plan'">
                     <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? '取消' : '编辑' }}</button>
                     <button v-if="editingPlan" class="btn btn-xs btn-primary" @click="savePlan">保存新版本</button>
@@ -292,6 +355,57 @@
                     <pre class="text-xs whitespace-pre-wrap">{{ artifacts.acceptance }}</pre>
                   </div>
                 </details>
+              </div>
+
+              <!-- 系统需求 tab（§9.3）：按 repo 分组的微服务级需求单元；B4 分片生成的输入 -->
+              <div v-if="tab === 'sysreq'">
+                <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
+                  <span class="badge badge-sm badge-ghost">{{ requirementLayerName('system') }} {{ sysreqs.length }}</span>
+                  <span class="badge badge-sm badge-ghost">微服务 {{ sysreqGroups.length }}</span>
+                </div>
+                <div class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
+                  <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
+                    <div class="flex items-center gap-2 mb-1">
+                      <button
+                        class="link link-hover text-xs font-semibold"
+                        :title="`查看微服务 ${g.repoName}`"
+                        @click="jumpEntity(router, 'repo', g.repoId, g.repoName)"
+                      >{{ g.repoName }}</button>
+                      <span class="badge badge-xs badge-ghost">{{ g.items.length }} 条</span>
+                    </div>
+                    <table class="table table-sm">
+                      <thead><tr><th>标题</th><th class="w-44">溯源条目</th><th>描述</th><th class="w-24"></th></tr></thead>
+                      <tbody>
+                        <tr v-for="sr in g.items" :key="sr.id">
+                          <td class="text-xs">{{ sr.title }}</td>
+                          <td class="text-xs">
+                            <template v-if="sr.requirement_id">
+                              {{ sr.requirement_title || `#${sr.requirement_id}` }}
+                              <span v-if="reqAmbiguity(sr.requirement_id)" class="text-warning" :title="`歧义：${reqAmbiguity(sr.requirement_id)}`">⚠</span>
+                            </template>
+                            <span v-else class="text-base-content/40">—（技术性需求）</span>
+                          </td>
+                          <td class="text-xs max-w-48 truncate" :title="sr.description">{{ sr.description || '—' }}</td>
+                          <td class="text-right whitespace-nowrap">
+                            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openSysreq(sr)">编辑</button>
+                            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delSysreq(sr)">删除</button>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <!-- 空态策略（§8.5/§9.8）：空挂靠 = 无可生成，引导回 B2，不静默补启发式 -->
+                <p v-if="!sysreqGroups.length" class="text-sm text-base-content/40 py-6 text-center">
+                  暂无系统需求——
+                  <button
+                    class="btn btn-xs btn-ghost text-primary"
+                    :class="{ 'btn-disabled': !canWrite || !hasRequirementRepos }"
+                    :title="!hasRequirementRepos ? '需求条目尚未挂靠微服务，请先在 B2 确认挂靠' : (canWrite ? undefined : deniedText)"
+                    @click="generateDefaults"
+                  >按需求条目一键默认拆分</button>
+                  <span v-if="!hasRequirementRepos" class="block mt-1 text-xs">需求条目尚未挂靠微服务，请先在 B2 确认挂靠。</span>
+                </p>
               </div>
 
               <!-- cases tab：行加「编辑」，弹窗走 TestCaseDialog -->
@@ -426,6 +540,77 @@
       <div class="modal-action"><button class="btn" @click="impactDlg = false">关闭</button></div>
     </AppModal>
 
+    <!-- 微服务声明（§9.2）：feature_repos 全量替换（ADR 0003 风格，PUT /features/:id/repos） -->
+    <AppModal :open="declareDlg" title="声明 PRD 微服务范围" @close="declareDlg = false">
+      <p class="text-xs text-base-content/50 mb-3">
+        PRD 级声明只增不减：B2 挂靠新微服务时自动并入；取消勾选并保存即手动移除声明。与条目级挂靠（B2）并存展示。
+      </p>
+      <div class="space-y-2 max-h-64 overflow-y-auto">
+        <label v-for="r in allRepos" :key="r.id" class="flex items-center gap-2">
+          <input v-model="declarePick" type="checkbox" class="checkbox checkbox-sm" :value="r.id" />
+          <span class="text-sm">{{ r.name }}</span>
+          <span v-if="derivedRepoIds.has(r.id)" class="text-xs text-base-content/40">（条目已挂靠）</span>
+        </label>
+        <p v-if="!allRepos.length" class="text-xs text-base-content/40">（尚无代码库可声明）</p>
+      </div>
+      <div class="modal-action">
+        <button class="btn" @click="declareDlg = false">取消</button>
+        <button class="btn btn-primary" :disabled="declaring" @click="saveDeclare">
+          <span v-if="declaring" class="loading loading-spinner loading-sm"></span>保存
+        </button>
+      </div>
+    </AppModal>
+
+    <!-- 系统需求新建/编辑（§9.3）：feature 必填隐藏（即当前 PRD），repo 必选，
+         requirement 可选下拉（歧义条目带 ⚠ 标注） -->
+    <AppModal :open="sysreqDlg" :title="sysreqForm.id ? '编辑系统需求' : '新建系统需求'" @close="sysreqDlg = false">
+      <div class="space-y-3">
+        <p class="text-xs text-base-content/40 -mt-2">* 为必填；归属功能：{{ feature?.title }}</p>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">微服务<span class="text-error" aria-hidden="true">*</span></legend>
+          <select
+            v-model="sysreqForm.repo_id"
+            class="select select-bordered w-full"
+            :class="{ 'select-error': sysreqErrors.repo_id }"
+            :aria-invalid="!!sysreqErrors.repo_id"
+            :aria-describedby="sysreqErrors.repo_id ? 'err-sysreq-repo' : undefined"
+          >
+            <option disabled :value="0">选择微服务</option>
+            <option v-for="r in allRepos" :key="r.id" :value="r.id">{{ r.name }}</option>
+          </select>
+          <p v-if="sysreqErrors.repo_id" id="err-sysreq-repo" class="text-xs text-error mt-1" role="alert">{{ sysreqErrors.repo_id }}</p>
+        </fieldset>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">标题<span class="text-error" aria-hidden="true">*</span></legend>
+          <input
+            v-model="sysreqForm.title"
+            class="input input-bordered w-full"
+            :class="{ 'input-error': sysreqErrors.title }"
+            :aria-invalid="!!sysreqErrors.title"
+            :aria-describedby="sysreqErrors.title ? 'err-sysreq-title' : undefined"
+          />
+          <p v-if="sysreqErrors.title" id="err-sysreq-title" class="text-xs text-error mt-1" role="alert">{{ sysreqErrors.title }}</p>
+        </fieldset>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">溯源需求条目</legend>
+          <select v-model="sysreqForm.requirement_id" class="select select-bordered w-full" aria-label="溯源需求条目（可选）">
+            <option :value="0">（无对应条目）</option>
+            <option v-for="r in requirements" :key="r.id" :value="r.id">
+              {{ r.title }}<template v-if="r.ambiguity">（歧义⚠）</template>
+            </option>
+          </select>
+          <p class="text-xs text-base-content/40 mt-1">可选：溯源到本 PRD 的{{ requirementLayerName('business') }}条目；同一（条目 × 微服务）可拆多条。</p>
+        </fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">描述</legend><textarea v-model="sysreqForm.description" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
+      </div>
+      <div class="modal-action">
+        <button class="btn" @click="sysreqDlg = false">取消</button>
+        <button class="btn btn-primary" :disabled="sysreqSaving" @click="saveSysreq">
+          <span v-if="sysreqSaving" class="loading loading-spinner loading-sm"></span>保存
+        </button>
+      </div>
+    </AppModal>
+
     <!-- C2：用例编辑弹窗（presetFeatureId=当前 feature） -->
     <TestCaseDialog :open="caseDlg" :case-id="editingCaseId" :preset-feature-id="Number(fid)" @close="caseDlg = false" @saved="onCaseSaved" />
   </div>
@@ -447,9 +632,11 @@ import DiffView from '../ui/DiffView.vue'
 import TestCaseDialog from '../ui/TestCaseDialog.vue'
 import { lineDiff, diffCollapsed } from '../ui/diff'
 import { jumpEntity } from '../ui/jump'
+import { useForm } from '../ui/useForm'
 import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
-  testResultName, releaseStatusName, releaseStatusBadgeClass, rbacDeniedText,
+  testResultName, releaseStatusName, releaseStatusBadgeClass, rbacDeniedText, repoSourceName,
+  requirementLayerName,
 } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
@@ -475,9 +662,10 @@ const activeRun = ref<number | null>(null)
 const rejectTargets = ref<Record<string, string>>({})
 const tab = ref('spec')
 const tabs = [
-  { key: 'spec', name: 'Spec' }, { key: 'plan', name: 'Plan' },
-  { key: 'exploration', name: '探索报告' }, { key: 'acceptance', name: '验收报告' },
-  { key: 'cases', name: '用例' }, { key: 'releases', name: '发布单' },
+  { key: 'spec', name: 'Spec' }, { key: 'sysreq', name: '系统需求' },
+  { key: 'plan', name: 'Plan' }, { key: 'exploration', name: '探索报告' },
+  { key: 'acceptance', name: '验收报告' }, { key: 'cases', name: '用例' },
+  { key: 'releases', name: '发布单' },
 ]
 const allStates = ['draft', 'specified', 'planned', 'in_test', 'accepted', 'released', 'archived']
 const allRepos = ref<any[]>([])
@@ -516,6 +704,28 @@ const archiving = ref<number | null>(null)
 const caseDlg = ref(false)
 const editingCaseId = ref<number | null>(null)
 
+// ---------- 关联链（§4.5/§9.2/§9.3） ----------
+// sprint 改挂下拉（PUT /features/:id 全量 body 更新 iteration_id）
+const sprints = ref<any[]>([])
+const sprintPick = ref(0)
+// PRD 级微服务声明（feature_repos）：GET/PUT /features/:id/repos
+const featureRepoIds = ref<number[]>([])
+const declareDlg = ref(false)
+const declarePick = ref<number[]>([])
+const declaring = ref(false)
+// 系统需求实体（§9.3）
+const sysreqs = ref<any[]>([])
+const sysreqDlg = ref(false)
+const sysreqSaving = ref(false)
+const generating = ref(false)
+const { form: sysreqForm, errors: sysreqErrors, run: runSysreqForm, reset: resetSysreqForm } = useForm(
+  {
+    title: [{ type: 'required', msg: '请输入标题' }],
+    repo_id: [{ type: 'custom', msg: '请选择微服务', check: (v) => Number(v) > 0 }],
+  },
+  { id: null as number | null, repo_id: 0, requirement_id: 0, title: '', description: '' },
+)
+
 // D：暂停/恢复防重入
 const acting = ref(false)
 const workflowCard = ref<HTMLElement>()
@@ -540,19 +750,26 @@ const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null,
 // 任一失败整页 ErrorState，一次重试全部重拉。路由参数变化自动回骨架态重载。
 const { data: pageData, loading, error, notFound, reload: load } = useAsyncPage(async () => {
   const id = route.params.id as string
-  const [{ data: f }, { data: rs }, { data: reqs }, { data: art }, { data: sv }] = await Promise.all([
+  // 关联链三件套一并拉取：feature_repos（声明）、系统需求、全量 repo（名称解析与声明下拉；
+  // _skipProject：不受全局项目切换器过滤，避免跨项目 PRD 看不到可声明微服务）。
+  // 两个新端点非致命（catch 归空）：feature 本体 404 仍走 NotFound 态，关联区降级为空态，
+  // 不因新端点异常放大为整页错误。
+  const [{ data: f }, { data: rs }, { data: reqs }, { data: art }, { data: sv }, fr, srs, { data: ars }] = await Promise.all([
     api.get(`/features/${id}`, { _silent: true }),
     api.get(`/features/${id}/runs`, { _silent: true }),
     api.get(`/features/${id}/requirements`, { _silent: true }),
     api.get(`/features/${id}/artifacts`, { _silent: true }),
     api.get(`/features/${id}/specs`, { _silent: true }),
+    api.get(`/features/${id}/repos`, { _silent: true }).catch(() => ({ data: null as any })),
+    api.get(`/features/${id}/system-requirements`, { _silent: true }).catch(() => ({ data: null as any })),
+    api.get('/repos', { _silent: true, _skipProject: true }),
   ])
   const nodesMap: Record<number, any[]> = {}
   for (const r of rs || []) {
     const { data } = await api.get(`/runs/${r.id}/nodes`, { _silent: true })
     nodesMap[r.id] = data || []
   }
-  return { f, rs, reqs, art, sv, nodesMap }
+  return { f, rs, reqs, art, sv, fr, srs, ars, nodesMap }
 }, { watchDeps: () => route.params.id })
 
 watch(pageData, (d) => { if (d) applyPage(d) })
@@ -564,6 +781,11 @@ function applyPage(d: typeof pageData.value) {
   requirements.value = d.reqs || []
   artifacts.value = d.art
   specVersions.value = d.sv || []
+  featureRepoIds.value = d.fr?.repoIds || []
+  sysreqs.value = d.srs || []
+  allRepos.value = d.ars || []
+  sprintPick.value = d.f?.iteration_id || 0
+  ensureSprints() // 改挂下拉选项（静默、全量迭代）
   if (d.sv && d.sv.length) {
     specViewVer.value = d.sv[0].version
     specView.value = d.sv[0].content
@@ -991,7 +1213,7 @@ async function editRepos(r: any) {
   try {
     currentReq.value = r
     if (!allRepos.value.length) {
-      const { data } = await api.get('/repos')
+      const { data } = await api.get('/repos', { _skipProject: true })
       allRepos.value = data
     }
     repoPick.value = (r.repos || []).map((x: any) => x.repo_id)
@@ -1010,6 +1232,172 @@ async function saveRepos() {
     toast('挂靠已保存', 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
+}
+
+// ---------- 关联链：project/sprint chip + 迭代改挂（§4.5） ----------
+// 改挂下拉选项：全量迭代（_skipProject，不受全局切换器过滤；feature 可能不在当前选中项目）
+async function ensureSprints() {
+  if (sprints.value.length) return
+  try {
+    const { data } = await api.get('/sprints', { _skipProject: true, _silent: true })
+    sprints.value = data || []
+  } catch { /* 静默：下拉选项下次加载再取，不打断详情页 */ }
+}
+
+// 迭代改挂：PUT /features/:id 是全量更新（project_id/title/description/iteration_id），
+// 必须带完整 feature body 防止其余字段被零值覆盖。复用确认模式（可逆操作 + 后果说明）。
+async function changeSprint() {
+  if (!canWrite.value) return
+  const to = sprintPick.value
+  const name = to ? sprints.value.find((s) => s.id === to)?.name || `#${to}` : '（不挂迭代）'
+  const ok = await confirmDialog(`将「${feature.value?.title}」的迭代改挂为「${name}」？`, '改挂迭代')
+  if (!ok) {
+    sprintPick.value = feature.value?.iteration_id || 0
+    return
+  }
+  try {
+    await api.put(`/features/${fid.value}`, { ...feature.value, iteration_id: to })
+    toast('迭代已更新', 'success')
+    load()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+    sprintPick.value = feature.value?.iteration_id || 0
+  }
+}
+
+// ---------- 微服务声明区（§9.2）：声明 ∪ 推导并集展示 ----------
+// 条目级推导来源：requirements[].repos（B2 requirement_repos）
+const derivedRepos = computed(() => {
+  const m = new Map<number, string>()
+  for (const r of requirements.value) {
+    for (const rr of r.repos || []) m.set(rr.repo_id, rr.repo_name)
+  }
+  return m
+})
+const derivedRepoIds = computed(() => new Set(derivedRepos.value.keys()))
+
+function repoNameOf(id: number): string {
+  return derivedRepos.value.get(id) || allRepos.value.find((r) => r.id === id)?.name || `#${id}`
+}
+
+// 并集：PRD 级声明（feature_repos）在前，条目推导仅剩的补后；按名称排序稳定展示
+const microRepos = computed(() => {
+  const declared = new Set(featureRepoIds.value)
+  const out: { repo_id: number; repo_name: string; declared: boolean; derived: boolean }[] = []
+  for (const id of declared) {
+    out.push({ repo_id: id, repo_name: repoNameOf(id), declared: true, derived: derivedRepoIds.value.has(id) })
+  }
+  for (const id of derivedRepoIds.value) {
+    if (!declared.has(id)) out.push({ repo_id: id, repo_name: repoNameOf(id), declared: false, derived: true })
+  }
+  return out.sort((a, b) => a.repo_name.localeCompare(b.repo_name))
+})
+
+function openDeclare() {
+  if (!canWrite.value) return
+  declarePick.value = [...featureRepoIds.value]
+  declareDlg.value = true
+}
+
+async function saveDeclare() {
+  declaring.value = true
+  try {
+    await api.put(`/features/${fid.value}/repos`, { repoIds: declarePick.value })
+    declareDlg.value = false
+    toast('微服务声明已保存', 'success')
+    load()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  } finally {
+    declaring.value = false
+  }
+}
+
+// ---------- 系统需求 tab（§9.3） ----------
+// 按需求条目（B2 requirement_repos）是否已有挂靠判断默认拆分可用性
+const hasRequirementRepos = computed(() => requirements.value.some((r) => (r.repos || []).length))
+
+// 按 repo 分组（保持后端返回顺序，组内不再排序）
+const sysreqGroups = computed(() => {
+  const groups: { repoId: number; repoName: string; items: any[] }[] = []
+  const idx = new Map<number, number>()
+  for (const sr of sysreqs.value) {
+    const rid = sr.repo_id || 0
+    if (!idx.has(rid)) {
+      idx.set(rid, groups.length)
+      groups.push({ repoId: rid, repoName: sr.repo_name || repoNameOf(rid), items: [] })
+    }
+    groups[idx.get(rid)!].items.push(sr)
+  }
+  return groups
+})
+
+function reqAmbiguity(rid: number): string {
+  return requirements.value.find((r) => r.id === rid)?.ambiguity || ''
+}
+
+function openSysreq(sr?: any) {
+  if (!canWrite.value) return
+  if (sr) {
+    resetSysreqForm({
+      id: sr.id,
+      repo_id: sr.repo_id,
+      requirement_id: sr.requirement_id || 0,
+      title: sr.title,
+      description: sr.description || '',
+    })
+  } else {
+    resetSysreqForm({ repo_id: 0, requirement_id: 0, title: '', description: '' })
+  }
+  sysreqDlg.value = true
+}
+
+async function saveSysreq() {
+  await runSysreqForm(async () => {
+    sysreqSaving.value = true
+    try {
+      const body = {
+        title: sysreqForm.title,
+        description: sysreqForm.description,
+        repo_id: sysreqForm.repo_id,
+        requirement_id: sysreqForm.requirement_id || 0, // 0 = 无条目对应的技术性需求
+      }
+      if (sysreqForm.id) await api.put(`/system-requirements/${sysreqForm.id}`, body)
+      else await api.post(`/features/${fid.value}/system-requirements`, body)
+      sysreqDlg.value = false
+      toast('系统需求已保存', 'success')
+      load()
+    } catch (e) { toast(errMsg(e), 'error') }
+    finally { sysreqSaving.value = false }
+  })
+}
+
+async function delSysreq(sr: any) {
+  if (!canWrite.value) return
+  if (!(await confirmDialog(`删除系统需求「${sr.title}」？`, '删除系统需求'))) return
+  try {
+    await api.delete(`/system-requirements/${sr.id}`)
+    toast('已删除', 'success')
+    load()
+  } catch (e) { toast(errMsg(e), 'error') }
+}
+
+// 一键默认拆分（§9.3）：requirement × repo 1:1 展开补缺，幂等；有确认（生成实体属写操作）
+async function generateDefaults() {
+  if (!canWrite.value || generating.value) return
+  const ok = await confirmDialog(
+    '将按「需求条目 × 微服务」1:1 展开补齐缺失的系统需求（幂等：已存在的组合不重复生成），生成后可继续编辑、拆分或改挂。',
+    '一键默认拆分系统需求？',
+  )
+  if (!ok) return
+  generating.value = true
+  try {
+    // 端点拼写以后端实际路由为准（/generate-defaults 子路径，非规格原文的冒号形式）
+    const { data } = await api.post(`/features/${fid.value}/system-requirements/generate-defaults`)
+    toast(data?.created != null ? `已补齐 ${data.created} 条系统需求` : '已按默认规则拆分', 'success')
+    load()
+  } catch (e) { toast(errMsg(e), 'error') }
+  finally { generating.value = false }
 }
 
 // ---------- spec / plan 编辑 ----------

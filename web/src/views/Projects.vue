@@ -13,12 +13,20 @@
         <thead><tr><th>ID</th><th>名称</th><th>归属组</th><th>功能数</th><th>代码库数</th><th></th></tr></thead>
         <tbody>
           <tr v-if="!list.length"><td colspan="6" class="text-center text-base-content/40 py-8">还没有项目——<button class="btn btn-xs btn-ghost text-primary" @click="openCreate">新建项目</button></td></tr>
-          <tr v-for="row in list" :key="row.id">
+          <tr
+            v-for="row in list"
+            :key="row.id"
+            :class="row.id === highlightId ? 'ring-1 ring-primary bg-primary/10' : ''"
+            :data-highlight="row.id === highlightId || undefined"
+          >
             <td>{{ row.id }}</td>
             <td>{{ row.name }}</td>
             <td>{{ row.group_name }}</td>
             <td>{{ row.feature_count }}</td>
-            <td>{{ row.repo_count }}</td>
+            <td>
+              <!-- 代码库数可点：带 ?project= 跳 Repos（Layout 同步器据此切换全局范围，§4.2） -->
+              <button class="link link-hover" :title="`查看「${row.name}」的代码库`" @click="goRepos(row)">{{ row.repo_count }}</button>
+            </td>
             <td class="text-right whitespace-nowrap">
               <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">编辑</button>
               <button class="btn btn-xs btn-ghost text-primary" @click="openMembers(row)">成员</button>
@@ -113,15 +121,39 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import { useForm } from '../ui/useForm'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
+import { useProject } from '../stores/project'
 
 const auth = useAuth()
+const projectStore = useProject()
+const route = useRoute()
+const router = useRouter()
+
+// P1-7 跳转定位（project 实体目标页）：行高亮 + 滚动，消费后清 query（保留 ?project=）
+const highlightId = ref<number | null>(null)
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
+onMounted(() => {
+  const focus = Number(route.query.focus)
+  if (focus > 0) {
+    highlightId.value = focus
+    const rest = { ...route.query }
+    delete rest.focus
+    delete rest.keyword
+    router.replace({ query: rest })
+    nextTick(() => document.querySelector('[data-highlight]')?.scrollIntoView({ block: 'center' }))
+    highlightTimer = setTimeout(() => (highlightId.value = null), 1500)
+  }
+})
+onUnmounted(() => {
+  if (highlightTimer) clearTimeout(highlightTimer)
+})
 // 后端项目写操作（建/改/删）要求 feature:write；菜单置灰沿用 org:write（B2 映射表）
 const canWrite = computed(() => auth.can('feature:write'))
 const deniedText = rbacDeniedText(['feature:write'])
@@ -161,6 +193,13 @@ async function load() {
   const [{ data }, { data: g }] = await Promise.all([api.get('/projects'), api.get('/groups')])
   list.value = data
   groups.value = g
+  // 项目集合变化（建/删）后同步顶栏切换器下拉
+  projectStore.ensureLoaded(true)
+}
+
+// 跳到该项目的代码库列表：?project= 由 Layout 同步器采纳为全局选中项目（§4.2）
+function goRepos(row: any) {
+  router.push({ path: '/settings/repos', query: { project: String(row.id) } })
 }
 function openCreate() {
   if (!canWrite.value) return

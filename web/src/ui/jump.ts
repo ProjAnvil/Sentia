@@ -31,6 +31,13 @@ export function jumpEntity(router: Router, type: string, id: number | string, na
     case 'release':
       router.push({ path: '/releases', query: { focus: String(id), keyword: kw } })
       break
+    // 物料关联规格 §4.10/§9.6：sprint → /sprints 展开高亮该行；project → 项目设置页定位
+    case 'sprint':
+      router.push({ path: '/sprints', query: { focus: String(id), keyword: kw } })
+      break
+    case 'project':
+      router.push({ path: '/settings/projects', query: { focus: String(id), keyword: kw } })
+      break
     default:
       break
   }

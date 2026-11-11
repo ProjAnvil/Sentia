@@ -480,7 +480,7 @@ const { data: pageData, loading, error, reload: load } = useAsyncPage(async () =
   const [groupsRes, linksRes, reposRes] = await Promise.all([
     api.get('/knot/groups/with-apis', { _silent: true }),
     api.get('/repo-groups', { _silent: true }),
-    api.get('/repos', { _silent: true }),
+    api.get('/repos', { _silent: true, _skipProject: true }),
   ])
   return { groups: groupsRes.data.data || [], links: linksRes.data || [], repos: reposRes.data || [] }
 })
