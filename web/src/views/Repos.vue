@@ -1,12 +1,19 @@
 <template>
   <div>
-    <div class="flex justify-end mb-3">
+    <div class="flex justify-end gap-2 mb-3">
       <button
         class="btn btn-primary btn-sm"
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
       >接入代码库</button>
+      <!-- 扫描接入（RepoScan P0）：目录探查批量接入 -->
+      <button
+        class="btn btn-sm"
+        :class="{ 'btn-disabled': !canWrite }"
+        :title="canWrite ? undefined : deniedText"
+        @click="scanDlg = true"
+      >扫描接入</button>
     </div>
 
     <DataTable
@@ -89,6 +96,7 @@
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
           还没有代码库——<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">接入代码库</button>
+          或<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="scanDlg = true">扫描接入</button>
         </template>
         <template v-else>
           没有匹配的代码库，可能已被删除 <button class="btn btn-xs" @click="keyword = ''">清除搜索</button>
@@ -191,6 +199,15 @@
       </div>
       <div class="modal-action"><button class="btn" @click="kbDlg = false">关闭</button></div>
     </AppModal>
+
+    <!-- 扫描接入（RepoScan P0）：目录探查 → 预览勾选 → 批量注册 -->
+    <ScanImportDialog
+      :open="scanDlg"
+      :projects="projects"
+      :default-project-id="project.projectId || null"
+      @close="scanDlg = false"
+      @imported="load"
+    />
   </div>
 </template>
 
@@ -203,6 +220,7 @@ import { useAsyncPage } from '../ui/useAsyncPage'
 import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import ScanImportDialog from '../ui/ScanImportDialog.vue'
 import { useForm } from '../ui/useForm'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
@@ -221,6 +239,7 @@ const page = ref(1)
 const keyword = ref('')
 const fileDlg = ref(false)
 const kbDlg = ref(false)
+const scanDlg = ref(false)
 const files = ref<any[]>([])
 const kbDocs = ref<any[]>([])
 const kbTab = ref('')

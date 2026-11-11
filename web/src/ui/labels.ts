@@ -183,6 +183,15 @@ export function repoSourceName(s: string): string {
   return repoSourceNames[s] || s
 }
 
+// ---------- 代码库扫描接入（RepoScan P0）预览行状态 ----------
+export const scanRowStatusNames = {
+  registered: '已注册',
+  fresh: '新发现',
+  duplicate: '本次重复',
+  root: '根目录',
+  noRemote: '无远程',
+} as const
+
 // 「全部项目」视图下未关联 project 物料的收敛入口文案（§4.1：选定具体项目时严格
 // 过滤不出现，未关联物料只在全部视图以 badge 呈现并可补挂）。
 export const unlinkedProjectLabel = '未关联项目'

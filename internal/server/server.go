@@ -227,6 +227,8 @@ func (s *Server) Handler() *fiber.App {
 	// A2 代码库
 	api.Get("/repos", s.handleRepos)
 	api.Post("/repos", s.handleCreateRepo)
+	// 扫描接入（RepoScan P0）：目录探查只读预览，不落库；导入复用 POST /repos
+	api.Post("/repos/scan-disk", s.handleScanDisk)
 	api.Put("/repos/:id", s.handleUpdateRepo)
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
@@ -756,6 +758,9 @@ func (s *Server) handleRepos(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
+// senseSem 限制注册后异步感知的并发数（扫描接入批量注册时避免克隆/索引 IO 风暴）。
+var senseSem = make(chan struct{}, 3)
+
 func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -779,6 +784,8 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	// A2-2 注册后自动感知：异步触发一次（复用手动 scan 的 SenseRepo 逻辑；
 	// 克隆大仓可达分钟级，不拖长注册响应）。失败仅记日志，可手动 scan 补。
 	go func(repoID int64) {
+		senseSem <- struct{}{}
+		defer func() { <-senseSem }()
 		if _, err := s.SenseRepo(repoID, false); err != nil {
 			log.Printf("repo %d 注册后自动感知失败（可手动 scan 重试）: %v", repoID, err)
 			return
@@ -786,6 +793,105 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		s.touchGraph()
 	}(body.Repo.ID)
 	return c.JSON(body.Repo)
+}
+
+// ---------- 扫描接入（RepoScan P0） ----------
+
+// scanDiskItem 预览行：探查结果 + 注册去重/同名标记。
+type scanDiskItem struct {
+	gitutil.DiscoveredRepo
+	Registered   bool  `json:"registered"`    // 与已注册 repo 同 URL 或同路径
+	RegisteredID int64 `json:"registered_id"` // 命中的已注册 repo（跳转/提示用）
+	NameConflict bool  `json:"name_conflict"` // 与已注册 repo 同名（无唯一约束，仅警示可改名）
+	Duplicate    bool  `json:"duplicate"`     // 本次结果内部重复（同 URL/路径）
+}
+
+// handleScanDisk 目录探查：body {path}，只读预览目录本身或一级子目录中的
+// git 仓库（路径以服务端视角为准，支持 ~）。不落库，导入复用 POST /repos。
+func (s *Server) handleScanDisk(c *fiber.Ctx) error {
+	if _, err := s.require(c, "entity:write"); err != nil {
+		return err
+	}
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	root, err := gitutil.ExpandPath(body.Path)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "请输入目录路径"})
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不存在，请检查路径是否正确"})
+		}
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不可访问：" + err.Error()})
+	}
+	if !info.IsDir() {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "路径不是目录"})
+	}
+	found, err := gitutil.DiscoverRepos(root)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不可读取：" + err.Error()})
+	}
+	items, err := s.markScanItems(found)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"root": root, "items": items})
+}
+
+// markScanItems 与库内 repo 做去重标记（双轨：有 remote → URL 归一匹配；
+// 无 remote → 本地路径归一匹配，同时比对已注册 repo 的 URL 与 LocalPath），
+// 另标同名冲突与本次结果内部重复。纯逻辑，便于直测。
+func (s *Server) markScanItems(found []gitutil.DiscoveredRepo) ([]scanDiskItem, error) {
+	repos, err := s.St.ListRepos(0)
+	if err != nil {
+		return nil, err
+	}
+	urlMap := map[string]int64{}  // 归一 remote URL → repo id
+	pathMap := map[string]int64{} // 归一本地路径 → repo id
+	names := map[string]bool{}
+	for _, r := range repos {
+		if gitutil.IsRemoteURL(r.URL) {
+			urlMap[gitutil.NormalizeRemote(r.URL)] = r.ID
+		} else {
+			pathMap[gitutil.NormalizeLocalPath(r.URL)] = r.ID
+		}
+		if r.LocalPath != "" {
+			pathMap[gitutil.NormalizeLocalPath(r.LocalPath)] = r.ID
+		}
+		names[r.Name] = true
+	}
+	items := make([]scanDiskItem, 0, len(found))
+	seenURL := map[string]bool{}
+	seenPath := map[string]bool{}
+	for _, f := range found {
+		it := scanDiskItem{DiscoveredRepo: f}
+		if f.RemoteURL != "" {
+			if id, ok := urlMap[gitutil.NormalizeRemote(f.RemoteURL)]; ok {
+				it.Registered, it.RegisteredID = true, id
+			}
+		}
+		if !it.Registered {
+			if id, ok := pathMap[gitutil.NormalizeLocalPath(f.Path)]; ok {
+				it.Registered, it.RegisteredID = true, id
+			}
+		}
+		if !it.Registered {
+			it.Duplicate = seenPath[gitutil.NormalizeLocalPath(f.Path)]
+			if f.RemoteURL != "" && seenURL[gitutil.NormalizeRemote(f.RemoteURL)] {
+				it.Duplicate = true
+			}
+		}
+		it.NameConflict = names[f.Name] && !it.Registered
+		seenURL[gitutil.NormalizeRemote(f.RemoteURL)] = true
+		seenPath[gitutil.NormalizeLocalPath(f.Path)] = true
+		items = append(items, it)
+	}
+	return items, nil
 }
 
 func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
