@@ -173,36 +173,72 @@ func (s *Server) handlePipelineDiff(c *fiber.Ctx) error {
 // ∈{planned,implementing} → repo 挂靠（B2）→ 执行器可用；副作用：感知 repo
 // 拿 HEAD → 冻结 spec/plan/插件快照 → CreatePipeline → AdvanceFeature
 // （planned→implementing，幂等）→ 审计 pipeline.create。
+// 分片时代（规格 §9.4 g）：spec/plan 快照改引用该 repo 下系统需求的冻结
+// 分片——body.system_requirement_id 显式指定，或按 repo 唯一分片自动解析；
+// feature 无系统需求（legacy）走原 feature 级全量 spec 路径，行为不变。
 func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
 		return err
 	}
 	var body struct {
-		FeatureID   int64  `json:"feature_id"`
-		SpecVersion int    `json:"spec_version"`
-		RepoID      int64  `json:"repo_id"`
-		BaseBranch  string `json:"base_branch"`
-		Executor    string `json:"executor"`
+		FeatureID           int64  `json:"feature_id"`
+		SpecVersion         int    `json:"spec_version"`
+		SystemRequirementID int64  `json:"system_requirement_id"`
+		RepoID              int64  `json:"repo_id"`
+		BaseBranch          string `json:"base_branch"`
+		Executor            string `json:"executor"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if body.FeatureID <= 0 || body.RepoID <= 0 || body.SpecVersion <= 0 {
-		return bodyErr(c, errors.New("feature_id、spec_version、repo_id 必填且为正整数"))
+	if body.FeatureID <= 0 || body.RepoID <= 0 {
+		return bodyErr(c, errors.New("feature_id、repo_id 必填且为正整数"))
 	}
 	executorName := strings.TrimSpace(body.Executor)
 	if executorName == "" {
 		executorName = "claude"
 	}
 
-	// ① spec 冻结：只有冻结版本才可作为下发基线（防执行中 spec 漂移）。
-	specContent, frozen, err := s.St.GetSpecVersion(body.FeatureID, body.SpecVersion)
+	// ⓪ 系统需求分片解析（§9.4 g）：分片引用 + repo 一致性校验。
+	sr, err := s.resolvePipelineSystemRequirement(body.FeatureID, body.RepoID, body.SystemRequirementID)
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	if !frozen {
-		return bodyErr(c, fmt.Errorf("spec 未冻结（feature %d 版本 %d），请先冻结后再下发", body.FeatureID, body.SpecVersion))
+
+	// ① spec 冻结：只有冻结版本才可作为下发基线（防执行中 spec 漂移）。
+	// 分片引用时 spec_version 可缺省（取该分片最新冻结版）；legacy 路径必填。
+	var specContent string
+	specVersion := body.SpecVersion
+	if sr != nil {
+		if specVersion > 0 {
+			var frozen bool
+			specContent, frozen, err = s.St.GetSpecVersion(body.FeatureID, sr.ID, specVersion)
+			if err != nil {
+				return bodyErr(c, err)
+			}
+			if !frozen {
+				return bodyErr(c, fmt.Errorf("spec 分片未冻结（feature %d 系统需求 %d 版本 %d），请先冻结后再下发",
+					body.FeatureID, sr.ID, specVersion))
+			}
+		} else {
+			specContent, specVersion, err = s.St.LatestFrozenSpecShard(body.FeatureID, sr.ID)
+			if err != nil {
+				return bodyErr(c, fmt.Errorf("系统需求 %d 无冻结 spec 分片（先过 B4 gate）: %v", sr.ID, err))
+			}
+		}
+	} else {
+		if specVersion <= 0 {
+			return bodyErr(c, errors.New("feature_id、spec_version、repo_id 必填且为正整数"))
+		}
+		var frozen bool
+		specContent, frozen, err = s.St.GetSpecVersion(body.FeatureID, 0, specVersion)
+		if err != nil {
+			return bodyErr(c, err)
+		}
+		if !frozen {
+			return bodyErr(c, fmt.Errorf("spec 未冻结（feature %d 版本 %d），请先冻结后再下发", body.FeatureID, specVersion))
+		}
 	}
 
 	// ② feature 状态：仅 planned（首次下发）/ implementing（重跑）可建。
@@ -214,8 +250,14 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return bodyErr(c, fmt.Errorf("feature 状态为 %s，仅 planned/implementing 可下发", feat.State))
 	}
 
-	// plan 快照：runner 据此拼装执行提示词，缺 plan 直接拒绝。
-	planContent, err := s.St.LatestPlan(body.FeatureID)
+	// plan 快照：runner 据此拼装执行提示词，缺 plan 直接拒绝。分片引用取该
+	// 分片 plan（无分片 plan 时 LatestPlan 内部回退 legacy 组，迁移窗口兼容）。
+	var planContent string
+	if sr != nil {
+		planContent, err = s.St.LatestPlan(body.FeatureID, sr.ID)
+	} else {
+		planContent, err = s.St.LatestPlan(body.FeatureID, 0)
+	}
 	if err != nil {
 		return bodyErr(c, err)
 	}
@@ -279,18 +321,19 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		baseBranch = repo.DefaultBranch
 	}
 	p := &model.AgentPipeline{
-		FeatureID:      body.FeatureID,
-		RepoID:         body.RepoID,
-		SpecVersion:    body.SpecVersion,
-		SpecSnapshot:   specContent,
-		PlanSnapshot:   planContent,
-		PluginSnapshot: pluginSnapshot,
-		BaseBranch:     baseBranch,
-		BranchName:     agent.BranchName(body.FeatureID),
-		Executor:       executorName,
-		RepoHead:       head,
-		BudgetUSD:      budgetFromSettings(s.St.GetSetting(agent.SettingAgentMaxBudgetUSD)),
-		CreatedBy:      u.Name,
+		FeatureID:           body.FeatureID,
+		RepoID:              body.RepoID,
+		SystemRequirementID: systemRequirementIDOf(sr),
+		SpecVersion:         specVersion,
+		SpecSnapshot:        specContent,
+		PlanSnapshot:        planContent,
+		PluginSnapshot:      pluginSnapshot,
+		BaseBranch:          baseBranch,
+		BranchName:          agent.BranchName(body.FeatureID),
+		Executor:            executorName,
+		RepoHead:            head,
+		BudgetUSD:           budgetFromSettings(s.St.GetSetting(agent.SettingAgentMaxBudgetUSD)),
+		CreatedBy:           u.Name,
 	}
 	if err := s.St.CreatePipeline(p); err != nil {
 		return c.Status(fiber.StatusInternalServerError).
@@ -304,9 +347,57 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		})
 	}
 	s.St.Audit(u.ID, u.Name, "pipeline.create", "pipeline", p.ID,
-		fmt.Sprintf("feature=%d repo=%d executor=%s branch=%s spec=v%d budget=%.2f",
-			body.FeatureID, body.RepoID, executorName, p.BranchName, body.SpecVersion, p.BudgetUSD))
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": p.ID})
+		fmt.Sprintf("feature=%d repo=%d system_requirement=%d executor=%s branch=%s spec=v%d budget=%.2f",
+			body.FeatureID, body.RepoID, p.SystemRequirementID, executorName, p.BranchName, p.SpecVersion, p.BudgetUSD))
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": p.ID, "system_requirement_id": p.SystemRequirementID})
+}
+
+// resolvePipelineSystemRequirement 解析流水线引用的系统需求分片（规格 §9.4 g）：
+// 显式 system_requirement_id > 按 repo 唯一分片自动解析；校验分片属于该 feature
+// 且 repo 一致（pipeline.RepoID == system_requirement.RepoID）。feature 无系统
+// 需求返回 (nil, nil)——legacy feature 级全量 spec 路径。
+func (s *Server) resolvePipelineSystemRequirement(featureID, repoID, srID int64) (*model.SystemRequirement, error) {
+	if srID > 0 {
+		sr, err := s.St.GetSystemRequirement(srID)
+		if err != nil {
+			return nil, fmt.Errorf("系统需求 %d 不存在", srID)
+		}
+		if sr.FeatureID != featureID {
+			return nil, fmt.Errorf("系统需求 %d 不属于 feature %d", srID, featureID)
+		}
+		if sr.RepoID != repoID {
+			return nil, fmt.Errorf("repo 一致性校验失败：系统需求 %d 挂 repo %d，与下发 repo %d 不符",
+				srID, sr.RepoID, repoID)
+		}
+		return sr, nil
+	}
+	srs, err := s.St.ListSystemRequirements(featureID)
+	if err != nil || len(srs) == 0 {
+		return nil, nil // legacy：feature 无系统需求，走全量 spec 路径
+	}
+	var hit *model.SystemRequirement
+	n := 0
+	for i := range srs {
+		if srs[i].RepoID == repoID {
+			hit = &srs[i]
+			n++
+		}
+	}
+	switch {
+	case n == 0:
+		return nil, fmt.Errorf("repo %d 在 feature %d 下无系统需求分片（B4 按系统需求分片生成 spec，请先补系统需求或重跑 B4）", repoID, featureID)
+	case n > 1:
+		return nil, fmt.Errorf("repo %d 在 feature %d 下有 %d 条系统需求分片，须显式指定 system_requirement_id", repoID, featureID, n)
+	}
+	return hit, nil
+}
+
+// systemRequirementIDOf 取分片 ID（nil 安全，legacy 为 0）。
+func systemRequirementIDOf(sr *model.SystemRequirement) int64 {
+	if sr == nil {
+		return 0
+	}
+	return sr.ID
 }
 
 // budgetFromSettings 解析 agent.max_budget_usd；空/非法/非正回退默认 5

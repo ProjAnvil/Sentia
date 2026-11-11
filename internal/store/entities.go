@@ -303,6 +303,7 @@ func (s *Store) UpdateTestCase(c *model.TestCase) error {
 		"title": c.Title, "preconditions": c.Preconditions, "steps": c.Steps,
 		"expected": c.Expected, "env_runtime": c.EnvRuntime, "result": c.Result,
 		"requirement_id": c.RequirementID, "feature_id": c.FeatureID,
+		"system_requirement_id": c.SystemRequirementID,
 	}).Error
 }
 
@@ -311,19 +312,34 @@ func (s *Store) DeleteTestCase(id int64) error {
 }
 
 // ListTestCases 取用例列表；featureID>0 按 feature 过滤，projectID>0 经
-// feature join 按项目过滤（规格 §4.1：0/缺省 = 全部）。
+// feature join 按项目过滤（规格 §4.1：0/缺省 = 全部）。带条目/系统需求分片
+// 标题投影（规格 §9.4 e：分片用例可溯源展示）；投影字段带 gorm:"-"，Scan
+// 不映射，经行结构回填（与 ListRepos 同法）。
 func (s *Store) ListTestCases(featureID, projectID int64) ([]model.TestCase, error) {
-	out := []model.TestCase{}
+	type caseRow struct {
+		model.TestCase
+		RequirementTitle       string `gorm:"column:requirement_title"`
+		SystemRequirementTitle string `gorm:"column:system_requirement_title"`
+	}
+	rows := []caseRow{}
 	q := s.db.Table("test_cases AS c").
-		Select("c.*, r.title AS requirement_title").
-		Joins("LEFT JOIN requirements r ON r.id = c.requirement_id")
+		Select("c.*, r.title AS requirement_title, sr.title AS system_requirement_title").
+		Joins("LEFT JOIN requirements r ON r.id = c.requirement_id").
+		Joins("LEFT JOIN system_requirements sr ON sr.id = c.system_requirement_id")
 	if featureID > 0 {
 		q = q.Where("c.feature_id = ?", featureID)
 	}
 	if projectID > 0 {
 		q = q.Joins("JOIN features f ON f.id = c.feature_id").Where("f.project_id = ?", projectID)
 	}
-	return out, q.Order("c.id").Scan(&out).Error
+	err := q.Order("c.id").Scan(&rows).Error
+	out := make([]model.TestCase, len(rows))
+	for i := range rows {
+		rows[i].TestCase.RequirementTitle = rows[i].RequirementTitle
+		rows[i].TestCase.SystemRequirementTitle = rows[i].SystemRequirementTitle
+		out[i] = rows[i].TestCase
+	}
+	return out, err
 }
 
 // ---------- 模板（A6） ----------
@@ -782,20 +798,41 @@ func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
 	return content, nil
 }
 
-// SaveSpec 保存 spec 新版本；freeze=true 时冻结当前版本（B4）。
-func (s *Store) SaveSpec(featureID int64, content string, freeze bool) (int, error) {
+// SaveSpec 保存 spec 新版本（物料关联规格 §9.4 a）：systemRequirementID>0 时
+// 写入该系统需求分片，version 在分片内递增；0 写 legacy feature 级全量文档
+//（system_requirement_id=NULL，version 在 NULL 组内递增——存量库全为 NULL 行，
+// 行为与旧的 feature 内递增一致）。freeze=true 时先冻结该范围内的未冻结版本。
+func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, freeze bool) (int, error) {
 	var version int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if freeze {
-			if err := tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND frozen = 0`, featureID).Error; err != nil {
+			var err error
+			if systemRequirementID > 0 {
+				err = tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ? AND frozen = 0`,
+					featureID, systemRequirementID).Error
+			} else {
+				err = tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id IS NULL AND frozen = 0`,
+					featureID).Error
+			}
+			if err != nil {
 				return err
 			}
 		}
 		var maxVer int
-		tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ?`, featureID).Scan(&maxVer)
+		if systemRequirementID > 0 {
+			tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ? AND system_requirement_id = ?`,
+				featureID, systemRequirementID).Scan(&maxVer)
+		} else {
+			tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ? AND system_requirement_id IS NULL`,
+				featureID).Scan(&maxVer)
+		}
 		version = maxVer + 1
-		return tx.Exec(`INSERT INTO specs(feature_id, content, version, frozen, created_at) VALUES(?,?,?,0,?)`,
-			featureID, content, version, Now()).Error
+		var srID any
+		if systemRequirementID > 0 {
+			srID = systemRequirementID
+		}
+		return tx.Exec(`INSERT INTO specs(feature_id, system_requirement_id, content, version, frozen, created_at) VALUES(?,?,?,?,0,?)`,
+			featureID, srID, content, version, Now()).Error
 	})
 	if err != nil {
 		return 0, err
@@ -803,44 +840,105 @@ func (s *Store) SaveSpec(featureID int64, content string, freeze bool) (int, err
 	return version, nil
 }
 
-// FreezeSpec 冻结 feature 当前最新 spec 版本（B4 gate 通过时调用）。
-func (s *Store) FreezeSpec(featureID int64) error {
-	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ?)`,
+// FreezeSpec 冻结指定范围的当前最新 spec 版本（B4 gate 通过时逐分片调用）。
+// systemRequirementID>0 冻结该分片最新版；0 冻结 legacy NULL 组最新版（存量库
+// 无分片行，行为与旧的 feature 级冻结一致）。
+func (s *Store) FreezeSpec(featureID, systemRequirementID int64) error {
+	if systemRequirementID > 0 {
+		return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ?
+		  AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ? AND system_requirement_id = ?)`,
+			featureID, systemRequirementID, featureID, systemRequirementID).Error
+	}
+	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id IS NULL
+	  AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ? AND system_requirement_id IS NULL)`,
 		featureID, featureID).Error
 }
 
-func (s *Store) LatestSpec(featureID int64) (content string, version int, frozen bool, err error) {	var row struct {
+// FreezeAllSpecShards 逐分片冻结（规格 §9.4 b）：冻结 feature 下每个分片
+//（含 legacy NULL 组）各自的最新版本；B4 gate 通过时由 engine 调用，
+// 取代旧的 feature 级单次冻结。存量库只有 NULL 组 → 行为不变。
+func (s *Store) FreezeAllSpecShards(featureID int64) error {
+	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ?
+	  AND version = (SELECT MAX(s2.version) FROM specs s2
+	    WHERE s2.feature_id = specs.feature_id
+	      AND s2.system_requirement_id IS specs.system_requirement_id)`,
+		featureID).Error
+}
+
+// LatestSpec 取最新 spec：systemRequirementID>0 取该分片最新版；0 取 feature
+// 下最新一行（不分分片——legacy feature 全为 NULL 行，行为与旧版一致）。
+func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string, version int, frozen bool, err error) {
+	var row struct {
 		Content string
 		Version int
 		Frozen  int
 	}
-	err = s.db.Table("specs").Select("content, version, frozen").
-		Where("feature_id = ?", featureID).Order("version DESC").Limit(1).Scan(&row).Error
+	q := s.db.Table("specs").Select("content, version, frozen").Where("feature_id = ?", featureID)
+	if systemRequirementID > 0 {
+		q = q.Where("system_requirement_id = ?", systemRequirementID)
+	}
+	err = q.Order("version DESC, id DESC").Limit(1).Scan(&row).Error
 	if err != nil || row.Version == 0 {
 		return "", 0, false, errors.New("无 spec")
 	}
 	return row.Content, row.Version, row.Frozen == 1, nil
 }
 
-func (s *Store) SavePlan(featureID int64, content string) (int, error) {
+// SavePlan 保存 plan 新版本（规格 §9.4 g）：systemRequirementID>0 写分片 plan
+//（version 分片内递增）；0 写 legacy feature 级 plan（NULL 组内递增）。
+func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (int, error) {
 	var maxVer int
-	s.db.Table("plans").Where("feature_id = ?", featureID).
-		Select("COALESCE(MAX(version), 0)").Scan(&maxVer)
-	if err := s.db.Exec(`INSERT INTO plans(feature_id, content, version, created_at) VALUES(?,?,?,?)`,
-		featureID, content, maxVer+1, Now()).Error; err != nil {
+	q := s.db.Table("plans").Select("COALESCE(MAX(version), 0)").Where("feature_id = ?", featureID)
+	if systemRequirementID > 0 {
+		q = q.Where("system_requirement_id = ?", systemRequirementID)
+	} else {
+		q = q.Where("system_requirement_id IS NULL")
+	}
+	q.Scan(&maxVer)
+	var srID any
+	if systemRequirementID > 0 {
+		srID = systemRequirementID
+	}
+	if err := s.db.Exec(`INSERT INTO plans(feature_id, system_requirement_id, content, version, created_at) VALUES(?,?,?,?,?)`,
+		featureID, srID, content, maxVer+1, Now()).Error; err != nil {
 		return 0, err
 	}
 	return maxVer + 1, nil
 }
 
-func (s *Store) LatestPlan(featureID int64) (string, error) {
-	var content string
-	err := s.db.Table("plans").Select("content").Where("feature_id = ?", featureID).
-		Order("version DESC").Limit(1).Scan(&content).Error
+// LatestPlan 取最新 plan：systemRequirementID>0 取该分片最新版，无分片 plan 时
+// 回退 legacy NULL 组（迁移窗口内 B5 可能只产出过 feature 级 plan）；0 取
+// feature 下最新一行（legacy feature 行为不变）。
+func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error) {
+	fetch := func(where string, args ...any) (string, error) {
+		var content string
+		err := s.db.Table("plans").Select("content").
+			Where("feature_id = ?", featureID).
+			Where(where, args...).
+			Order("version DESC, id DESC").Limit(1).Scan(&content).Error
+		return content, err
+	}
+	if systemRequirementID > 0 {
+		if content, err := fetch("system_requirement_id = ?", systemRequirementID); err == nil && content != "" {
+			return content, nil
+		}
+		content, err := fetch("system_requirement_id IS NULL")
+		if err != nil {
+			return "", err
+		}
+		if content == "" {
+			return "", errors.New("无 plan")
+		}
+		return content, nil
+	}
+	content, err := fetch("1 = 1")
+	if err != nil {
+		return "", err
+	}
 	if content == "" {
 		return "", errors.New("无 plan")
 	}
-	return content, err
+	return content, nil
 }
 
 // ExplorationReport 表未建模（直接 SQL），这里补 AutoMigrate 用不到的建表。
@@ -882,18 +980,34 @@ func (s *Store) UpdateRepoLocalPath(id int64, localPath string) error {
 
 // ---------- 打磨增补：spec 版本 / 发布单编辑 / 过程指标 ----------
 
-// SpecVersion 是 spec 版本（驳回后快照对比）。
+// SpecVersion 是 spec 版本（驳回后快照对比）。分片时代（规格 §9.4 a）每行
+// 带分片维度字段：SystemRequirementID=0 为 legacy feature 级全量文档。
 type SpecVersion struct {
-	Version   int       `json:"version"`
-	Content   string    `json:"content"`
-	Frozen    bool      `json:"frozen"`
-	CreatedAt time.Time `json:"created_at"`
+	Version              int       `json:"version"`
+	Content              string    `json:"content"`
+	Frozen               bool      `json:"frozen"`
+	CreatedAt            time.Time `json:"created_at"`
+	SystemRequirementID  int64     `json:"system_requirement_id"`
+	RepoID               int64     `json:"repo_id"`
+	RepoName             string    `json:"repo_name"`
+	Title                string    `json:"title"`
 }
 
-func (s *Store) ListSpecs(featureID int64) ([]SpecVersion, error) {
+// ListSpecs 取 feature 的 spec 版本列表（规格 §9.4 b）：systemRequirementID>0
+// 只取该分片；0 取全部分片（legacy feature 全为 NULL 行，顺序与旧版一致）。
+// 行内带分片的 repo / 标题投影，前端按 system_requirement_id 分组展示。
+func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, error) {
 	out := []SpecVersion{}
-	err := s.db.Table("specs").Select("version, content, frozen, created_at").
-		Where("feature_id = ?", featureID).Order("version DESC").Scan(&out).Error
+	q := s.db.Table("specs AS sp").
+		Select(`sp.version, sp.content, sp.frozen, sp.created_at, sp.system_requirement_id,
+		  sr.repo_id, sr.title, r.name AS repo_name`).
+		Joins("LEFT JOIN system_requirements sr ON sr.id = sp.system_requirement_id").
+		Joins("LEFT JOIN repos r ON r.id = sr.repo_id").
+		Where("sp.feature_id = ?", featureID)
+	if systemRequirementID > 0 {
+		q = q.Where("sp.system_requirement_id = ?", systemRequirementID)
+	}
+	err := q.Order("sp.system_requirement_id, sp.version DESC").Scan(&out).Error
 	return out, err
 }
 

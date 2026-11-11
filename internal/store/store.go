@@ -65,6 +65,31 @@ func (s *Store) Close() error {
 	return sqlDB.Close()
 }
 
+// OpenPlain 打开数据库并完成除 vec0 虚表外的全部迁移（不含向量索引层）。
+// 测试二进制里 vec0 模块不可用（sqlite-vec 绑定随正式装配注册），workflow/
+// server 等跨包测试用它构造 Store：IndexEntity/Search 在此库上会因缺虚表而
+// 失败，调用方（engine 等）本就忽略索引错误，不影响 B 链逻辑测试。
+// 生产路径仍走 Open（vec0 缺失即启动失败，不静默降级）。
+func OpenPlain(path string, emb Embedder) (*Store, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", path)
+	db, err := gorm.Open(gormlite.Open(dsn), &gorm.Config{
+		Logger: gormlogger.Default.LogMode(gormlogger.Warn),
+	})
+	if err != nil {
+		return nil, err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(4)
+	s := &Store{db: db, Emb: emb}
+	if err := s.migrateBase(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 func (s *Store) DB() *gorm.DB { return s.db }
 
 // Now 统一时间。
@@ -74,6 +99,19 @@ func Now() time.Time { return time.Now().UTC() }
 func vecSerialize(v []float32) ([]byte, error) { return sentiavc.SerializeFloat32(v) }
 
 func (s *Store) migrate() error {
+	if err := s.migrateBase(); err != nil {
+		return err
+	}
+	// vec0 虚表（sqlite-vec）：GORM 不管虚表，手动建。
+	if err := s.db.Exec(fmt.Sprintf(
+		`CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks_vec USING vec0(embedding float[%d])`, EmbedDim)).Error; err != nil {
+		return fmt.Errorf("vec0 虚表: %w", err)
+	}
+	return nil
+}
+
+// migrateBase 是除 vec0 虚表外的全部迁移（OpenPlain 与 migrate 共用）。
+func (s *Store) migrateBase() error {
 	err := s.db.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.UserGroup{}, &model.Session{},
 		&model.Project{}, &model.ProjectMember{}, &model.RoleMatrixEntry{},
@@ -96,6 +134,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS specs (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
 		  feature_id INTEGER NOT NULL,
+		  system_requirement_id INTEGER,
 		  content TEXT NOT NULL,
 		  version INTEGER NOT NULL,
 		  frozen INTEGER NOT NULL DEFAULT 0,
@@ -103,6 +142,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS plans (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
 		  feature_id INTEGER NOT NULL,
+		  system_requirement_id INTEGER,
 		  content TEXT NOT NULL,
 		  version INTEGER NOT NULL,
 		  created_at TEXT NOT NULL)`,
@@ -129,17 +169,21 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("建表失败: %w", err)
 		}
 	}
+	// 物料关联 P1（规格 §9.4 a/g）：存量库补 specs/plans 的分片列（NULL =
+	// legacy feature 级全量文档，只读保留）。
+	for _, tbl := range []string{"specs", "plans"} {
+		if !s.db.Migrator().HasColumn(tbl, "system_requirement_id") {
+			if err := s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN system_requirement_id INTEGER`, tbl)).Error; err != nil {
+				return fmt.Errorf("%s 加分片列: %w", tbl, err)
+			}
+		}
+	}
 	// A6 灰度列一次性回填：升级前已有模板 rollout 为 0，视为全量 100。
 	if s.GetSetting("tpl.rollout.backfill") == "" {
 		if err := s.db.Exec(`UPDATE templates SET rollout = 100 WHERE rollout = 0`).Error; err != nil {
 			return fmt.Errorf("模板灰度回填: %w", err)
 		}
 		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('tpl.rollout.backfill','1',0,?)`, Now())
-	}
-	// vec0 虚表（sqlite-vec）：GORM 不管虚表，手动建。
-	if err := s.db.Exec(fmt.Sprintf(
-		`CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks_vec USING vec0(embedding float[%d])`, EmbedDim)).Error; err != nil {
-		return fmt.Errorf("vec0 虚表: %w", err)
 	}
 	return nil
 }

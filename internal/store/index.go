@@ -42,7 +42,11 @@ func splitChunks(text string, size int) []string {
 }
 
 // IndexEntity 重建某物料的向量 chunk（先删后插）。
+// Embedder 未注入（OpenPlain 构造的库，如跨包测试）时跳过向量索引。
 func (s *Store) IndexEntity(src ChunkSource) error {
+	if s.Emb == nil {
+		return nil
+	}
 	roles := "[]"
 	if len(src.AllowedRoles) > 0 {
 		b, _ := json.Marshal(src.AllowedRoles)

@@ -2069,12 +2069,22 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil || body.Comment == "" {
 		return bodyErr(c, errors.New("驳回必须填写意见"))
 	}
-	// 目标步校验：必须是 B1-B8 中步序早于被驳回节点的节点。
+	// 目标步校验：必须是 B1-B8 中步序早于被驳回节点的节点。分片驳回用扩展
+	// 编码（"B4:SR123"，规格 §9.4 c：B4 驳回指定系统需求分片重跑），旧编码
+	//（纯节点，如 "B6"）保持兼容。
 	target := strings.TrimSpace(strings.ToUpper(body.RejectTarget))
 	if target != "" {
-		tn, err := s.St.GetNode(rid, target)
+		tgtNode, tgtSR := model.ParseRejectTarget(target)
+		tn, err := s.St.GetNode(rid, tgtNode)
 		if err != nil || tn.Step >= nodeRow.Step {
-			return bodyErr(c, errors.New("驳回目标步必须是本节点之前的流程节点（如 B6）"))
+			return bodyErr(c, errors.New("驳回目标步必须是本节点之前的流程节点（如 B6；分片目标如 B4:SR123）"))
+		}
+		if tgtSR > 0 {
+			run, rerr := s.St.GetRun(rid)
+			sr, serr := s.St.GetSystemRequirement(tgtSR)
+			if rerr != nil || serr != nil || sr.FeatureID != run.FeatureID {
+				return bodyErr(c, fmt.Errorf("驳回分片目标 %s 不存在或不属于该 feature", target))
+			}
 		}
 	}
 	if err := s.Engine.RejectGate(rid, node, body.Comment, target, u.Name, u.ID); err != nil {
@@ -2185,10 +2195,11 @@ func (s *Server) handleRerunNode(c *fiber.Ctx) error {
 }
 
 // handleArtifacts 汇总 feature 全部产出物料（spec/plan/报告/用例/发布单）。
+// spec/plan 取最新一行（分片时代 = 最新分片行；legacy feature 行为不变）。
 func (s *Server) handleArtifacts(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
-	spec, specVer, specFrozen, _ := s.St.LatestSpec(fid)
-	plan, _ := s.St.LatestPlan(fid)
+	spec, specVer, specFrozen, _ := s.St.LatestSpec(fid, 0)
+	plan, _ := s.St.LatestPlan(fid, 0)
 	report, _ := s.St.LatestExplorationReport(fid)
 	acceptance, _ := s.St.LatestAcceptanceReport(fid)
 	cases, _ := s.St.ListTestCases(fid, 0)
@@ -2365,6 +2376,8 @@ func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 }
 
 // handleSaveSpec 人工修订 spec 并保存新版本（B4 驳回后重跑之外的编辑通道）。
+// body.system_requirement_id>0 时写入该分片（version 分片内递增）；缺省写
+// legacy feature 级全量文档（NULL 组，行为与分片前一致）。
 func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	u, err := s.require(c, "feature:write")
 	if err != nil {
@@ -2372,22 +2385,38 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	var body struct {
-		Content string `json:"content"`
+		Content             string `json:"content"`
+		SystemRequirementID int64  `json:"system_requirement_id"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Content == "" {
 		return bodyErr(c, errors.New("content 不能为空"))
 	}
-	ver, err := s.St.SaveSpec(id, body.Content, false)
+	if body.SystemRequirementID > 0 {
+		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
+		if err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "系统需求不存在"})
+		}
+		if sr.FeatureID != id {
+			return bodyErr(c, fmt.Errorf("系统需求 %d 不属于 feature %d", body.SystemRequirementID, id))
+		}
+	}
+	ver, err := s.St.SaveSpec(id, body.SystemRequirementID, body.Content, false)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
+	title := fmt.Sprintf("Spec v%d", ver)
+	if body.SystemRequirementID > 0 {
+		title = fmt.Sprintf("Spec SR%d v%d", body.SystemRequirementID, ver)
+	}
 	s.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: id,
-		Title: fmt.Sprintf("Spec v%d", ver), Text: body.Content})
-	s.St.Audit(u.ID, u.Name, "spec.update", "feature", id, fmt.Sprintf("version=%d", ver))
+		Title: title, Text: body.Content})
+	s.St.Audit(u.ID, u.Name, "spec.update", "feature", id,
+		fmt.Sprintf("version=%d system_requirement_id=%d", ver, body.SystemRequirementID))
 	return c.JSON(fiber.Map{"version": ver})
 }
 
 // handleSavePlan 人工修订 plan 保存新版本（B5 验收：开发可编辑任务与依赖）。
+// body.system_requirement_id>0 时写入该分片 plan（对称 B5 分片，规格 §9.4 g）。
 func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	u, err := s.require(c, "feature:write")
 	if err != nil {
@@ -2395,22 +2424,38 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	var body struct {
-		Content string `json:"content"`
+		Content             string `json:"content"`
+		SystemRequirementID int64  `json:"system_requirement_id"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Content == "" {
 		return bodyErr(c, errors.New("content 不能为空"))
 	}
-	ver, err := s.St.SavePlan(id, body.Content)
+	if body.SystemRequirementID > 0 {
+		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
+		if err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "系统需求不存在"})
+		}
+		if sr.FeatureID != id {
+			return bodyErr(c, fmt.Errorf("系统需求 %d 不属于 feature %d", body.SystemRequirementID, id))
+		}
+	}
+	ver, err := s.St.SavePlan(id, body.SystemRequirementID, body.Content)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
-	s.St.Audit(u.ID, u.Name, "plan.update", "feature", id, fmt.Sprintf("version=%d", ver))
+	s.St.Audit(u.ID, u.Name, "plan.update", "feature", id,
+		fmt.Sprintf("version=%d system_requirement_id=%d", ver, body.SystemRequirementID))
 	return c.JSON(fiber.Map{"version": ver})
 }
 
+// handleListSpecs spec 版本列表（规格 §9.4 b）：?system_requirement_id=N 只取
+// 该分片；缺省取全部分片。行内带分片维度字段（system_requirement_id /
+// repo_id / repo_name / title），前端按分片分组展示（响应保持平铺列表，
+// 对 legacy 消费方为纯增量字段）。
 func (s *Server) handleListSpecs(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
-	list, err := s.St.ListSpecs(id)
+	srID, _ := strconv.ParseInt(c.Query("system_requirement_id"), 10, 64)
+	list, err := s.St.ListSpecs(id, srID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}

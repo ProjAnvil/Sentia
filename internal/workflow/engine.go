@@ -35,6 +35,15 @@ func New(st *store.Store, p llm.Provider) *Engine {
 // 编排底座为 langgraphgo（LangGraph 的 Go 移植）：workflow 图即 LangGraph 图，
 // 节点状态以 workflow_nodes 表为准（幂等跳过已完成节点），gate 用 Interrupt 挂起等人。
 func (e *Engine) Resume(ctx context.Context, runID int64) error {
+	// 分片驳回（规格 §9.4 c）：ResetRejectedToTarget 会清除驳回标记，先取出
+	// 带分片后缀的目标编码（如 B4:SR123），经 RunState 传给 B4——重跑只重生
+	// 被驳回的分片，其余分片版本不动。
+	focusSR := int64(0)
+	if _, target, ok := e.St.PendingRejectTarget(runID); ok {
+		if node, sr := model.ParseRejectTarget(target); node == "B4" && sr > 0 {
+			focusSR = sr
+		}
+	}
 	// 驳回回跳：存在带目标步的 rejected 节点时，先把目标步范围重置为 pending。
 	if _, err := e.St.ResetRejectedToTarget(runID); err != nil {
 		return err
@@ -49,7 +58,7 @@ func (e *Engine) Resume(ctx context.Context, runID int64) error {
 		}
 		_ = e.St.SetRunStatus(runID, restore, run.CurrentNode)
 	}
-	return e.invoke(ctx, runID)
+	return e.invoke(ctx, runID, focusSR)
 }
 
 // templateFor 取 kind 的执行模板（A6-4）：优先 run 创建时冻结的版本 pin
@@ -64,7 +73,8 @@ func (e *Engine) templateFor(runID int64, kind string) (name, content string, ve
 }
 
 // invoke 构建 LangGraph 图并执行；节点进入 gate 等待时返回 nil（人工介入点）。
-func (e *Engine) invoke(ctx context.Context, runID int64) error {
+// focusSR 是分片驳回透传的 B4 重跑焦点系统需求（0 = 全量重跑，规格 §9.4 c）。
+func (e *Engine) invoke(ctx context.Context, runID int64, focusSR int64) error {
 	run, err := e.St.GetRun(runID)
 	if err != nil {
 		return err
@@ -74,7 +84,7 @@ func (e *Engine) invoke(ctx context.Context, runID int64) error {
 	if err != nil {
 		return err
 	}
-	_, err = runnable.Invoke(ctx, RunState{RunID: runID, FeatureID: run.FeatureID})
+	_, err = runnable.Invoke(ctx, RunState{RunID: runID, FeatureID: run.FeatureID, B4FocusSR: focusSR})
 	if err != nil {
 		var interrupt *lgraph.GraphInterrupt
 		if errors.As(err, &interrupt) {
@@ -91,6 +101,9 @@ type RunState struct {
 	FeatureID int64  `json:"feature_id"`
 	RouteTo   string `json:"route_to,omitempty"` // 驳回目标步（如 B6）
 	Halt      bool   `json:"halt,omitempty"`     // 驳回到头：终止流程
+	// B4FocusSR 分片驳回的 B4 重跑焦点（B4:SRn 编码的系统需求，规格 §9.4 c）；
+	// 0 = 无焦点（全量重跑 B4）。
+	B4FocusSR int64 `json:"b4_focus_sr,omitempty"`
 }
 
 // buildGraph 构建 B1→gate→B2→…→B8→END 的 LangGraph 状态图。
@@ -144,7 +157,7 @@ func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState
 			if err := e.St.SetRunStatus(runID, "running", nodeID); err != nil {
 				return state, err
 			}
-			if err := e.execNode(ctx, nodeID, state.FeatureID, runID, node.InputJSON); err != nil {
+			if err := e.execNode(ctx, nodeID, state.FeatureID, runID, node.InputJSON, state.B4FocusSR); err != nil {
 				// 节点失败：run 进入 paused，可重试（B1/B5 验收标准要求）。
 				_, _ = e.St.SetNodeStatus(runID, nodeID, "failed", "", err.Error())
 				_ = e.St.SetRunStatus(runID, "paused", nodeID)
@@ -173,7 +186,8 @@ func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState
 }
 
 // execNode 执行单个节点的业务逻辑并把产出写入快照（节点定义见 model.WorkflowSteps）。
-func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID int64, inputJSON string) error {
+// focusSR 仅 B4 消费（分片驳回的重跑焦点）。
+func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID int64, inputJSON string, focusSR int64) error {
 	var input map[string]any
 	_ = json.Unmarshal([]byte(inputJSON), &input)
 
@@ -187,7 +201,7 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 	case "B3":
 		out, err = e.b3Explore(ctx, featureID)
 	case "B4":
-		out, err = e.b4Spec(ctx, featureID, runID)
+		out, err = e.b4Spec(ctx, featureID, runID, focusSR)
 	case "B5":
 		out, err = e.b5Plan(ctx, featureID, runID)
 	case "B6":
@@ -215,9 +229,11 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 	if err != nil {
 		return err
 	}
-	// B4 架构审核通过：冻结 spec 当前版本（PRD 验收「通过后 spec 冻结版本」）。
+	// B4 架构审核通过：逐分片冻结 spec 当前版本（PRD 验收「通过后 spec 冻结
+	// 版本」；规格 §9.4 b——分片时代冻结每个系统需求分片的最新版，legacy
+	// feature 退化为冻结唯一 NULL 组最新版，行为不变）。
 	if nodeID == "B4" {
-		if err := e.St.FreezeSpec(run.FeatureID); err != nil {
+		if err := e.St.FreezeAllSpecShards(run.FeatureID); err != nil {
 			return err
 		}
 	}
@@ -553,29 +569,121 @@ func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any
 
 // ---------- B4 生成 spec（SDD：User Stories + FR 编号 + SC，对齐 Spec Kit spec-template） ----------
 
-func (e *Engine) b4Spec(ctx context.Context, featureID, runID int64) (map[string]any, error) {
+// b4Spec 生成 spec（物料关联规格 §9.4 c/d）：feature 有系统需求 → 按系统需求
+// 逐分片生成（每分片一份 spec 文档，version 分片内递增）；focusSR>0 时只重生
+// 该分片（B4:SRn 驳回指定分片重跑，其余分片版本不动）。feature 无系统需求时
+// 先触发默认拆分（惰性迁移 §9.4 h，幂等复用 GenerateDefaultSystemRequirements；
+// 已过 B8 的 feature 永不迁移），拆分后仍无系统需求（空挂靠，§9.8）回退
+// legacy feature 级全量文档路径（行为与分片前一致）。B4 gate 保持 feature 级
+// 一次审（架构角色审全部分片）。
+func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
 		return nil, err
 	}
+	srs, err := e.St.ListSystemRequirements(featureID)
+	if err != nil {
+		return nil, err
+	}
+	if len(srs) == 0 {
+		srs = e.lazySplitSystemRequirements(feat)
+	}
 	report, _ := e.St.LatestExplorationReport(featureID)
 	reqs, _ := e.St.ListRequirements(featureID)
+	reqByID := map[int64]model.Requirement{}
+	for _, r := range reqs {
+		reqByID[r.ID] = r
+	}
 	tplName, tplContent, tplVer, _ := e.templateFor(runID, "spec")
 
+	// 分片路径：每条系统需求一个 spec 文档。
+	if len(srs) > 0 {
+		targets := srs
+		if focusSR > 0 {
+			targets = nil
+			for _, sr := range srs {
+				if sr.ID == focusSR {
+					targets = append(targets, sr)
+				}
+			}
+			if len(targets) == 0 {
+				return nil, fmt.Errorf("驳回分片 system_requirement %d 不属于 feature %d", focusSR, featureID)
+			}
+		}
+		shards := make([]map[string]any, 0, len(targets))
+		for _, sr := range targets {
+			trace := reqByID[sr.RequirementID]
+			srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
+			spec := e.renderSpec(ctx, feat.Title, truncate(sr.Description, 200), map[string]string{
+				"system_requirement_title": sr.Title,
+				"repo_name":                sr.RepoName,
+			}, []model.Requirement{srReq}, report, tplContent)
+			ver, err := e.St.SaveSpec(featureID, sr.ID, spec, false)
+			if err != nil {
+				return nil, err
+			}
+			e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: sr.ID,
+				Title: fmt.Sprintf("Spec v%d: %s @ %s", ver, sr.Title, sr.RepoName), Text: spec})
+			shards = append(shards, map[string]any{
+				"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "spec_version": ver,
+			})
+		}
+		// 分片清单即 B4 节点产出快照（规格 §9.4 d）。
+		return map[string]any{"sharded": true, "specs": shards,
+			"template": tplName, "template_version": tplVer}, nil
+	}
+
+	// legacy 路径：feature 级全量文档（system_requirement_id=NULL，存量只读）。
+	spec := e.renderSpec(ctx, feat.Title, truncate(feat.Description, 200), nil, reqs, report, tplContent)
+	ver, err := e.St.SaveSpec(featureID, 0, spec, false)
+	if err != nil {
+		return nil, err
+	}
+	e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: featureID,
+		Title: fmt.Sprintf("Spec v%d: %s", ver, feat.Title), Text: spec})
+	return map[string]any{"sharded": false, "spec_version": ver,
+		"specs": []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "spec_version": ver}},
+		"template": tplName, "template_version": tplVer}, nil
+}
+
+// lazySplitSystemRequirements 惰性迁移（规格 §9.4 h）：feature 首次进入分片
+// 时代的 B4 且尚无系统需求时，触发默认拆分（幂等复用 P0 的
+// GenerateDefaultSystemRequirements）。已过 B8（released/archived）的 feature
+// 永不迁移——历史只读；拆分失败（如空挂靠）也返回空，调用方回退 legacy 路径。
+func (e *Engine) lazySplitSystemRequirements(feat *model.Feature) []model.SystemRequirement {
+	if feat.State == "released" || feat.State == "archived" {
+		return nil
+	}
+	if _, err := e.St.GenerateDefaultSystemRequirements(feat.ID, "b4-lazy-migration"); err != nil {
+		return nil
+	}
+	srs, _ := e.St.ListSystemRequirements(feat.ID)
+	return srs
+}
+
+// renderSpec 渲染一份 spec 文档（分片与 legacy 共用）：模板变量由需求单元集合
+//（分片=单条系统需求，legacy=全量条目）+ 探索报告构成，LLM 可用时走
+// polish + evaluator-optimizer 循环（PRD：只用于 B4 spec 生成）。input 为
+// 该文档的需求输入摘要（分片=系统需求描述，legacy=feature 描述）。
+func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, extra map[string]string,
+	reqs []model.Requirement, report, tplContent string) string {
 	vars := map[string]string{
-		"feature_title":      feat.Title,
-		"date":               time.Now().Format("2006-01-02"),
-		"status":             "Draft（待架构组审核）",
-		"input":              truncate(feat.Description, 200),
-		"user_stories":       buildUserStories(reqs),
-		"edge_cases":         buildEdgeCases(reqs),
-		"fr_list":            buildFRList(reqs),
-		"entities":           buildEntities(report),
-		"sc_list":            buildSCList(reqs),
-		"assumptions":        buildAssumptions(reqs),
+		"feature_title":       featureTitle,
+		"date":                time.Now().Format("2006-01-02"),
+		"status":              "Draft（待架构组审核）",
+		"input":               input,
+		"user_stories":        buildUserStories(reqs),
+		"edge_cases":          buildEdgeCases(reqs),
+		"fr_list":             buildFRList(reqs),
+		"entities":            buildEntities(report),
+		"sc_list":             buildSCList(reqs),
+		"assumptions":         buildAssumptions(reqs),
 		"exploration_summary": report,
-		"api_changes":        "（来自探索报告的接口变更，见上下文）",
-		"schema_changes":     "（来自 A4 schema diff，见上下文）",
+		"api_changes":         "（来自探索报告的接口变更，见上下文）",
+		"schema_changes":      "（来自 A4 schema diff，见上下文）",
+	}
+	for k, v := range extra {
+		vars[k] = v
 	}
 	spec := render(tplContent, vars)
 	if e.LLM.Available() {
@@ -584,8 +692,8 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID int64) (map[string
 			spec); err == nil && polished != "" {
 			spec = polished
 		}
-		// evaluator-optimizer 循环（PRD：只用于 B4 spec 生成）：
-		// 生成 → 自评 → 按意见修订，最多 2 轮；评审通过（PASS）或 LLM 不可用时退出。
+		// evaluator-optimizer 循环：生成 → 自评 → 按意见修订，最多 2 轮；
+		// 评审通过（PASS）或 LLM 不可用时退出。
 		for i := 0; i < 2; i++ {
 			critique, err := e.LLM.Complete(ctx,
 				"你是严格的架构评审。检查 spec 的完整性、与需求条目的一致性、可执行性。只输出问题列表；没有问题输出 PASS。",
@@ -605,13 +713,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID int64) (map[string
 			spec = revised
 		}
 	}
-	ver, err := e.St.SaveSpec(featureID, spec, false)
-	if err != nil {
-		return nil, err
-	}
-	e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: featureID,
-		Title: fmt.Sprintf("Spec v%d: %s", ver, feat.Title), Text: spec})
-	return map[string]any{"spec_version": ver, "template": tplName, "template_version": tplVer}, nil
+	return spec
 }
 
 // buildUserStories：每条需求条目 → 一个独立可测的用户故事（P1..Pn）。
@@ -717,14 +819,45 @@ func firstLine(s, def string) string {
 
 // ---------- B5 生成 plan（SDD tasks-template：Phase 组织 + T 编号 + US 追溯） ----------
 
+// b5Plan 生成 plan（规格 §9.4 g）：feature 有系统需求 → 与 B4 对称分片（每分片
+// 一份 plan，引用该分片的最新 spec，version 分片内递增）；无系统需求回退
+// legacy feature 级单文档路径（行为不变）。
 func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
 		return nil, err
 	}
-	spec, specVer, _, _ := e.St.LatestSpec(featureID)
 	reqs, _ := e.St.ListRequirements(featureID)
 	tplName, tplContent, tplVer, _ := e.templateFor(runID, "plan")
+	srs, _ := e.St.ListSystemRequirements(featureID)
+	reqByID := map[int64]model.Requirement{}
+	for _, r := range reqs {
+		reqByID[r.ID] = r
+	}
+
+	// 分片路径：每条系统需求一份 plan（对应分片 spec）。
+	if len(srs) > 0 {
+		plans := make([]map[string]any, 0, len(srs))
+		for _, sr := range srs {
+			spec, specVer, _, _ := e.St.LatestSpec(featureID, sr.ID)
+			trace := reqByID[sr.RequirementID]
+			srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
+			plan := e.renderPlan(ctx, featureID, feat.Title, []model.Requirement{srReq},
+				[]string{sr.RepoName}, spec, specVer, tplContent)
+			ver, err := e.St.SavePlan(featureID, sr.ID, plan)
+			if err != nil {
+				return nil, err
+			}
+			plans = append(plans, map[string]any{
+				"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "plan_version": ver,
+			})
+		}
+		return map[string]any{"sharded": true, "plans": plans,
+			"template": tplName, "template_version": tplVer}, nil
+	}
+
+	// legacy 路径：feature 级单文档。
+	spec, specVer, _, _ := e.St.LatestSpec(featureID, 0)
 	repoIDs, _ := e.St.FeatureRepoIDs(featureID)
 	repos, _ := e.St.ListRepos(0)
 	repoNames := []string{}
@@ -735,7 +868,21 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 			}
 		}
 	}
+	plan := e.renderPlan(ctx, featureID, feat.Title, reqs, repoNames, spec, specVer, tplContent)
+	ver, err := e.St.SavePlan(featureID, 0, plan)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"sharded": false, "plan_version": ver,
+		"plans":              []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "plan_version": ver}},
+		"template":           tplName,
+		"template_version":   tplVer}, nil
+}
 
+// renderPlan 渲染一份 plan 文档（分片与 legacy 共用）：Phase 1/2 共享基建 +
+// 按需求单元（分片=单条系统需求，legacy=全量条目）组织 Phase 3+ 任务。
+func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle string,
+	reqs []model.Requirement, repoNames []string, spec string, specVer int, tplContent string) string {
 	// Phase 1/2：Setup + Foundational（共享基建）
 	var tasks strings.Builder
 	tasks.WriteString("### Phase 1: Setup (Shared Infrastructure)\n\n")
@@ -770,7 +917,7 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 	}
 
 	plan := render(tplContent, map[string]string{
-		"feature_title":     feat.Title,
+		"feature_title":     featureTitle,
 		"feature_id":        fmt.Sprintf("%d", featureID),
 		"date":              time.Now().Format("2006-01-02"),
 		"spec_version":      fmt.Sprintf("%d", specVer),
@@ -798,15 +945,15 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 			plan = refined
 		}
 	}
-	ver, err := e.St.SavePlan(featureID, plan)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"plan_version": ver, "template": tplName, "template_version": tplVer}, nil
+	return plan
 }
 
 // ---------- B6 生成测试用例（入 A5） ----------
 
+// b6TestCases 生成测试用例（规格 §9.4 e）：feature 有系统需求 → 按系统需求
+// 分片出用例，TestCase 挂 system_requirement_id 且 RequirementID 双填溯源
+//（分片无条目对应时 RequirementID=0）；老 feature 无系统需求回退条目级
+// 路径（行为不变，SystemRequirementID=0）。
 func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	reqs, err := e.St.ListRequirements(featureID)
 	if err != nil {
@@ -816,54 +963,90 @@ func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[s
 	created := []int64{}
 	// B6 规则降级时优先用 testcase 模板渲染（A6：模板接线，版本取 run pin）。
 	tplName, testcaseTpl, tplVer, tplErr := e.templateFor(runID, "testcase")
-	kinds := []struct{ title, given, when, expected, priority string }{
-		{"Happy Path", "前置条件已满足，环境与依赖可用", "执行主流程的标准输入", "返回成功，数据落库正确", "P1"},
-		{"Boundary", "构造临界值输入（空/最大/最小/并发）", "触发边界条件", "系统行为符合边界预期，无异常", "P2"},
-		{"Error Path", "构造非法输入或依赖故障", "触发校验失败/依赖超时/DB 不可用", "返回明确错误码，不产生脏数据", "P2"},
-	}
-	for i, r := range reqs {
-		var cases []model.TestCase
-		if e.LLM.Available() {
-			cases, _ = e.llmGenCases(ctx, r.Title, r.Description, env)
-		}
-		if len(cases) == 0 {
-			for _, k := range kinds {
-				pre, steps, exp := "Given "+k.given, "When "+k.when, "Then "+k.expected
-				if tplErr == nil {
-					doc := render(testcaseTpl, map[string]string{
-						"requirement_title": r.Title, "us_id": fmt.Sprintf("US%d", i+1), "fr_id": fmt.Sprintf("FR%d", r.ID),
-						"priority": k.priority, "given": k.given, "when": k.when, "expected": k.expected, "env_runtime": env,
-					})
-					if p2, s2, e2, ok := extractScenario(doc); ok {
-						pre, steps, exp = p2, s2, e2
-					}
-				}
-				cases = append(cases, model.TestCase{
-					FeatureID: featureID, RequirementID: r.ID,
-					Title: fmt.Sprintf("[%s][US%d] %s — %s", k.priority, i+1, r.Title, k.title),
-					Preconditions: pre,
-					Steps:         steps,
-					Expected:      exp,
-					EnvRuntime:    env,
-				})
-			}
-		}
+
+	persist := func(cases []model.TestCase) error {
 		for i := range cases {
 			c := cases[i]
 			c.FeatureID = featureID
-			c.RequirementID = r.ID
 			if c.EnvRuntime == "" {
 				c.EnvRuntime = env
 			}
 			if err := e.St.CreateTestCase(&c); err != nil {
-				return nil, err
+				return err
 			}
 			created = append(created, c.ID)
 			e.St.IndexEntity(store.ChunkSource{EntityType: "testcase", EntityID: c.ID,
 				Title: "用例: " + c.Title, Text: c.Preconditions + "\n" + c.Steps + "\n" + c.Expected})
 		}
+		return nil
 	}
-	return map[string]any{"case_count": len(created), "template": tplName, "template_version": tplVer}, nil
+
+	srs, _ := e.St.ListSystemRequirements(featureID)
+	if len(srs) > 0 {
+		for i, sr := range srs {
+			cases := e.genCasesForSource(ctx, i+1, sr.Title, sr.Description, env,
+				sr.RequirementID, sr.ID, testcaseTpl, tplErr)
+			if err := persist(cases); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"case_count": len(created), "sharded": true,
+			"template": tplName, "template_version": tplVer}, nil
+	}
+
+	for i, r := range reqs {
+		cases := e.genCasesForSource(ctx, i+1, r.Title, r.Description, env,
+			r.ID, 0, testcaseTpl, tplErr)
+		if err := persist(cases); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"case_count": len(created), "sharded": false,
+		"template": tplName, "template_version": tplVer}, nil
+}
+
+// b6Kinds 规则降级用例三类型（Happy Path / Boundary / Error Path）。
+var b6Kinds = []struct{ title, given, when, expected, priority string }{
+	{"Happy Path", "前置条件已满足，环境与依赖可用", "执行主流程的标准输入", "返回成功，数据落库正确", "P1"},
+	{"Boundary", "构造临界值输入（空/最大/最小/并发）", "触发边界条件", "系统行为符合边界预期，无异常", "P2"},
+	{"Error Path", "构造非法输入或依赖故障", "触发校验失败/依赖超时/DB 不可用", "返回明确错误码，不产生脏数据", "P2"},
+}
+
+// genCasesForSource 为一个需求单元（条目或系统需求分片）生成用例：LLM 优先，
+// 规则降级走 testcase 模板渲染；usID 为 User Story 序号；reqID/srID 为溯源
+// 双填（规格 §9.4 e：分片路径 reqID=溯源条目（0=无），legacy 路径只填 reqID）。
+func (e *Engine) genCasesForSource(ctx context.Context, usID int, title, desc, env string,
+	reqID, srID int64, testcaseTpl string, tplErr error) []model.TestCase {
+	var cases []model.TestCase
+	if e.LLM.Available() {
+		cases, _ = e.llmGenCases(ctx, title, desc, env)
+	}
+	if len(cases) == 0 {
+		for _, k := range b6Kinds {
+			pre, steps, exp := "Given "+k.given, "When "+k.when, "Then "+k.expected
+			if tplErr == nil {
+				doc := render(testcaseTpl, map[string]string{
+					"requirement_title": title, "us_id": fmt.Sprintf("US%d", usID), "fr_id": fmt.Sprintf("FR%d", reqID),
+					"priority": k.priority, "given": k.given, "when": k.when, "expected": k.expected, "env_runtime": env,
+				})
+				if p2, s2, e2, ok := extractScenario(doc); ok {
+					pre, steps, exp = p2, s2, e2
+				}
+			}
+			cases = append(cases, model.TestCase{
+				Title: fmt.Sprintf("[%s][US%d] %s — %s", k.priority, usID, title, k.title),
+				Preconditions: pre,
+				Steps:         steps,
+				Expected:      exp,
+				EnvRuntime:    env,
+			})
+		}
+	}
+	for i := range cases {
+		cases[i].RequirementID = reqID
+		cases[i].SystemRequirementID = srID
+	}
+	return cases
 }
 
 func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]model.TestCase, error) {
@@ -897,37 +1080,105 @@ func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]mo
 
 // ---------- B7 验收：需求 × 用例覆盖矩阵 ----------
 
+// b7Acceptance 验收矩阵（规格 §9.4 f）：feature 有系统需求 → 聚合键改
+// bySysReq[SystemRequirementID]，矩阵一级行 = 系统需求（按 repo 分组），
+// 向上汇总 requirement 一级；无系统需求的老 feature 回退 byReq 兼容（行为不变）。
 func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]any, error) {
 	reqs, err := e.St.ListRequirements(featureID)
 	if err != nil {
 		return nil, err
 	}
 	cases, _ := e.St.ListTestCases(featureID, 0)
-	byReq := map[int64][]model.TestCase{}
-	for _, c := range cases {
-		byReq[c.RequirementID] = append(byReq[c.RequirementID], c)
-	}
+	srs, _ := e.St.ListSystemRequirements(featureID)
+
 	var sb strings.Builder
-	sb.WriteString("# 验收报告：需求 × 用例矩阵\n\n")
 	uncovered := 0
-	for _, r := range reqs {
-		cs := byReq[r.ID]
-		fmt.Fprintf(&sb, "## %s\n\n", r.Title)
-		if len(cs) == 0 {
-			uncovered++
-			sb.WriteString("**未覆盖** ⚠️\n\n")
-			continue
-		}
-		for _, c := range cs {
-			res := c.Result
-			if res == "" {
-				res = "未执行"
+	if len(srs) > 0 {
+		bySysReq := map[int64][]model.TestCase{}
+		legacyCases := []model.TestCase{} // 未挂分片的存量用例（条目级，迁移窗口残留）
+		for _, c := range cases {
+			if c.SystemRequirementID > 0 {
+				bySysReq[c.SystemRequirementID] = append(bySysReq[c.SystemRequirementID], c)
+			} else {
+				legacyCases = append(legacyCases, c)
 			}
-			fmt.Fprintf(&sb, "- %s — 结果: %s\n", c.Title, res)
 		}
-		sb.WriteString("\n")
+		sb.WriteString("# 验收报告：系统需求 × 用例矩阵\n\n")
+		// 一级行 = 系统需求，按 repo 分组（规格 §9.8：分片报告按 repo 分组）
+		repoOrder := []string{}
+		byRepo := map[string][]model.SystemRequirement{}
+		for _, sr := range srs {
+			name := sr.RepoName
+			if name == "" {
+				name = fmt.Sprintf("repo#%d", sr.RepoID)
+			}
+			if _, ok := byRepo[name]; !ok {
+				repoOrder = append(repoOrder, name)
+			}
+			byRepo[name] = append(byRepo[name], sr)
+		}
+		for _, repoName := range repoOrder {
+			fmt.Fprintf(&sb, "## 微服务 %s\n\n", repoName)
+			for _, sr := range byRepo[repoName] {
+				cs := bySysReq[sr.ID]
+				trace := ""
+				if sr.RequirementID > 0 {
+					trace = fmt.Sprintf("（溯源条目 #%d %s）", sr.RequirementID, sr.RequirementTitle)
+				}
+				fmt.Fprintf(&sb, "### %s %s\n\n", sr.Title, trace)
+				if len(cs) == 0 {
+					uncovered++
+					sb.WriteString("**未覆盖** ⚠️\n\n")
+					continue
+				}
+				writeCaseLines(&sb, cs)
+			}
+		}
+		// 向上汇总 requirement 一级
+		sb.WriteString("## 需求条目汇总\n\n")
+		srsByReq := map[int64][]model.SystemRequirement{}
+		for _, sr := range srs {
+			if sr.RequirementID > 0 {
+				srsByReq[sr.RequirementID] = append(srsByReq[sr.RequirementID], sr)
+			}
+		}
+		for _, r := range reqs {
+			srOf := srsByReq[r.ID]
+			if len(srOf) == 0 {
+				fmt.Fprintf(&sb, "- %s：无系统需求分片\n", r.Title)
+				continue
+			}
+			covered := 0
+			for _, sr := range srOf {
+				if len(bySysReq[sr.ID]) > 0 {
+					covered++
+				}
+			}
+			fmt.Fprintf(&sb, "- %s：系统需求 %d 条，已覆盖 %d 条\n", r.Title, len(srOf), covered)
+		}
+		if len(legacyCases) > 0 {
+			sb.WriteString("\n## 条目级存量用例（未挂分片）\n\n")
+			writeCaseLines(&sb, legacyCases)
+		}
+		fmt.Fprintf(&sb, "\n未覆盖系统需求数：%d\n", uncovered)
+	} else {
+		byReq := map[int64][]model.TestCase{}
+		for _, c := range cases {
+			byReq[c.RequirementID] = append(byReq[c.RequirementID], c)
+		}
+		sb.WriteString("# 验收报告：需求 × 用例矩阵\n\n")
+		for _, r := range reqs {
+			cs := byReq[r.ID]
+			fmt.Fprintf(&sb, "## %s\n\n", r.Title)
+			if len(cs) == 0 {
+				uncovered++
+				sb.WriteString("**未覆盖** ⚠️\n\n")
+				continue
+			}
+			writeCaseLines(&sb, cs)
+		}
+		fmt.Fprintf(&sb, "\n未覆盖需求条目数：%d\n", uncovered)
 	}
-	fmt.Fprintf(&sb, "\n未覆盖需求条目数：%d\n", uncovered)
 	report := sb.String()
 	if e.LLM.Available() {
 		if summarized, err := e.LLM.Complete(ctx,
@@ -938,7 +1189,20 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 	e.St.IndexEntity(store.ChunkSource{EntityType: "acceptance", EntityID: featureID,
 		Title: "验收报告", Text: report})
 	e.St.SaveAcceptanceReport(featureID, report)
-	return map[string]any{"uncovered": uncovered, "requirement_count": len(reqs)}, nil
+	return map[string]any{"uncovered": uncovered, "requirement_count": len(reqs),
+		"system_requirement_count": len(srs)}, nil
+}
+
+// writeCaseLines 输出一组用例的执行结果行（矩阵行体，两种聚合共用）。
+func writeCaseLines(sb *strings.Builder, cs []model.TestCase) {
+	for _, c := range cs {
+		res := c.Result
+		if res == "" {
+			res = "未执行"
+		}
+		fmt.Fprintf(sb, "- %s — 结果: %s\n", c.Title, res)
+	}
+	sb.WriteString("\n")
 }
 
 // ---------- B8 发布单（入 A10） ----------

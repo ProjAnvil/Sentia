@@ -2,7 +2,11 @@
 // 所有结构体直接作为 GORM 模型使用（AutoMigrate 建表）。
 package model
 
-import "time"
+import (
+	"strconv"
+	"strings"
+	"time"
+)
 
 // ---------- C. 组织层 ----------
 
@@ -193,15 +197,19 @@ type TestCase struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	FeatureID     int64     `json:"feature_id"`
 	RequirementID int64     `json:"requirement_id"`
-	Title         string    `json:"title" gorm:"size:255"`
-	Preconditions string    `json:"preconditions" gorm:"type:text"`
-	Steps         string    `json:"steps" gorm:"type:text"`
-	Expected      string    `json:"expected" gorm:"type:text"`
-	EnvRuntime    string    `json:"env_runtime" gorm:"type:text"` // A11 探测到的可用运行时
-	Result        string    `json:"result" gorm:"size:16"`        // pass | fail | ""
-	CreatedAt     time.Time `json:"created_at"`
+	// SystemRequirementID 溯源系统需求分片（物料关联规格 §9.4 e）：B6 有系统
+	// 需求的 feature 按分片出用例时与 RequirementID 双填；0 = legacy 条目级用例。
+	SystemRequirementID int64     `json:"system_requirement_id"`
+	Title               string    `json:"title" gorm:"size:255"`
+	Preconditions       string    `json:"preconditions" gorm:"type:text"`
+	Steps               string    `json:"steps" gorm:"type:text"`
+	Expected            string    `json:"expected" gorm:"type:text"`
+	EnvRuntime          string    `json:"env_runtime" gorm:"type:text"` // A11 探测到的可用运行时
+	Result              string    `json:"result" gorm:"size:16"`        // pass | fail | ""
+	CreatedAt           time.Time `json:"created_at"`
 
-	RequirementTitle string `json:"requirement_title" gorm:"-"`
+	RequirementTitle        string `json:"requirement_title" gorm:"-"`
+	SystemRequirementTitle  string `json:"system_requirement_title" gorm:"-"`
 }
 
 func (TestCase) TableName() string { return "test_cases" }
@@ -374,7 +382,9 @@ type WorkflowNode struct {
 	SnapshotVer  int       `json:"snapshot_version" gorm:"column:snapshot_version"`
 	GateRole     string    `json:"gate_role" gorm:"size:64"`
 	GateComment  string    `json:"gate_comment" gorm:"type:text"`
-	RejectTarget string    `json:"reject_target" gorm:"size:8"` // 驳回目标步（如 B6），空=重跑本节点
+	// RejectTarget 驳回目标步（如 B6），空=重跑本节点；B4 分片驳回用扩展编码
+	//（"B4:SR123"，§9.4 c），旧编码（纯节点）保持兼容。
+	RejectTarget string    `json:"reject_target" gorm:"size:32"`
 	Error        string    `json:"error" gorm:"type:text"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -511,6 +521,21 @@ var NodeAdvancesState = map[string]string{
 	"B8": "released",
 }
 
+// ParseRejectTarget 解析驳回目标编码（物料关联规格 §9.4 c）：纯节点（"B6"，
+// 旧编码）或节点 + 分片焦点（"B4:SR123"，B4 驳回指定系统需求重跑）。
+// 返回节点 ID 与系统需求 ID（0 = 无分片焦点）；无法解析分片后缀时按纯节点处理。
+func ParseRejectTarget(target string) (nodeID string, systemRequirementID int64) {
+	node, rest, ok := strings.Cut(strings.TrimSpace(strings.ToUpper(target)), ":")
+	if !ok {
+		return node, 0
+	}
+	rest = strings.TrimSpace(rest)
+	if id, err := strconv.ParseInt(strings.TrimPrefix(rest, "SR"), 10, 64); err == nil && id > 0 {
+		return node, id
+	}
+	return node, 0
+}
+
 // ---------- E. Agent 执行层（SPEC-AE） ----------
 
 // AgentPipeline 一次 agent 执行流水线：spec/plan/plugin 快照冻结 + 执行状态。
@@ -518,6 +543,10 @@ type AgentPipeline struct {
 	ID                               int64     `json:"id" gorm:"primaryKey"`
 	FeatureID                        int64     `json:"feature_id"`
 	RepoID                           int64     `json:"repo_id"`
+	// SystemRequirementID 引用的系统需求分片（物料关联规格 §9.4 g）：SpecVersion/
+	// SpecSnapshot 指向该分片的冻结 spec（派发时校验 RepoID == 分片 RepoID）；
+	// 0 = legacy feature 级全量 spec（无系统需求的老 feature）。
+	SystemRequirementID              int64     `json:"system_requirement_id"`
 	SpecVersion                      int       `json:"spec_version"`
 	SpecSnapshot                     string    `json:"spec_snapshot" gorm:"type:text"`   // 冻结 spec 全文
 	PlanSnapshot                     string    `json:"plan_snapshot" gorm:"type:text"`   // 冻结 plan 全文
@@ -545,13 +574,15 @@ type AgentPipeline struct {
 
 func (AgentPipeline) TableName() string { return "agent_pipelines" }
 
-// AgentPipelineTask 多 repo 预留,P0 一管道一任务。
+// AgentPipelineTask 多 repo 预留,P0 一管道一任务;P1（§9.4 g）起 SystemRequirementID
+// 与系统需求一一对应，预留字段直接启用（沿用流水线分片引用）。
 type AgentPipelineTask struct {
-	ID             int64  `json:"id" gorm:"primaryKey"`
-	PipelineID     int64  `json:"pipeline_id"`
-	RepoID         int64  `json:"repo_id"`
-	BranchName     string `json:"branch_name"`
-	DispatchStatus string `json:"dispatch_status"` // pending|done|failed
+	ID                  int64  `json:"id" gorm:"primaryKey"`
+	PipelineID          int64  `json:"pipeline_id"`
+	RepoID              int64  `json:"repo_id"`
+	SystemRequirementID int64  `json:"system_requirement_id"`
+	BranchName          string `json:"branch_name"`
+	DispatchStatus      string `json:"dispatch_status"` // pending|done|failed
 }
 
 func (AgentPipelineTask) TableName() string { return "agent_pipeline_tasks" }

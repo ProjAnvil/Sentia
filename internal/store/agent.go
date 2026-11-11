@@ -55,7 +55,7 @@ func (s *Store) CreatePipeline(p *model.AgentPipeline) error {
 			return nil
 		}
 		return tx.Create(&model.AgentPipelineTask{
-			PipelineID: p.ID, RepoID: p.RepoID,
+			PipelineID: p.ID, RepoID: p.RepoID, SystemRequirementID: p.SystemRequirementID,
 			BranchName: p.BranchName, DispatchStatus: "pending",
 		}).Error
 	})
@@ -430,15 +430,22 @@ func (s *Store) EnabledPlugins() ([]model.PluginItem, error) {
 // ---------- spec/plan 快照源（raw 表） ----------
 
 // GetSpecVersion 按版本取 spec 原文与冻结位（下发时冻结快照用）。
+// systemRequirementID>0 取该分片的版本（version 分片内递增后同 feature 各分片
+// 版本号会重合，必须带分片维度定位）；0 取 legacy NULL 组（存量库行为不变）。
 // 最新 plan 快照复用既有 LatestPlan（entities.go）。
-func (s *Store) GetSpecVersion(featureID int64, version int) (content string, frozen bool, err error) {
+func (s *Store) GetSpecVersion(featureID, systemRequirementID int64, version int) (content string, frozen bool, err error) {
 	var row struct {
 		Content string
 		Frozen  int
 	}
-	err = s.db.Table("specs").Select("content, frozen").
-		Where("feature_id = ? AND version = ?", featureID, version).
-		Limit(1).Scan(&row).Error
+	q := s.db.Table("specs").Select("content, frozen").
+		Where("feature_id = ? AND version = ?", featureID, version)
+	if systemRequirementID > 0 {
+		q = q.Where("system_requirement_id = ?", systemRequirementID)
+	} else {
+		q = q.Where("system_requirement_id IS NULL")
+	}
+	err = q.Limit(1).Scan(&row).Error
 	if err != nil {
 		return "", false, err
 	}
@@ -446,6 +453,26 @@ func (s *Store) GetSpecVersion(featureID int64, version int) (content string, fr
 		return "", false, errors.New("spec 版本不存在")
 	}
 	return row.Content, row.Frozen == 1, nil
+}
+
+// LatestFrozenSpecShard 取系统需求分片最新冻结版 spec（流水线分片引用用；
+// 规格 §9.4 g：AgentPipeline 快照改引用该 repo 下系统需求的冻结分片）。
+// 无冻结分片时报错（引导先过 B4 gate）。
+func (s *Store) LatestFrozenSpecShard(featureID, systemRequirementID int64) (content string, version int, err error) {
+	var row struct {
+		Content string
+		Version int
+	}
+	err = s.db.Table("specs").Select("content, version").
+		Where("feature_id = ? AND system_requirement_id = ? AND frozen = 1", featureID, systemRequirementID).
+		Order("version DESC").Limit(1).Scan(&row).Error
+	if err != nil {
+		return "", 0, err
+	}
+	if row.Version == 0 {
+		return "", 0, errors.New("分片无冻结 spec")
+	}
+	return row.Content, row.Version, nil
 }
 
 // ---------- feature 产物（T9 回填：测试报告等 key-value 产物） ----------

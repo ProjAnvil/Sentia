@@ -260,7 +260,8 @@ func (s *Store) DecideGate(runID int64, nodeID string, approve bool, comment, us
 
 // ResetRejectedToTarget 若 run 中存在「带驳回目标步」的 rejected 节点，
 // 把目标步到被驳回节点之间（含两端）的所有节点重置为 pending 并清除标记。
-// 返回是否发生了重置。
+// 目标编码支持分片扩展（规格 §9.4 c："B4:SR123"），分片后缀由调用方在清除
+// 标记前经 PendingRejectTarget 取走，这里只按节点部分回跳。返回是否发生了重置。
 func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 	var rej struct {
 		NodeID  string `gorm:"column:node_id"`
@@ -274,9 +275,10 @@ func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 	if err != nil || rej.Target == "" {
 		return false, err
 	}
+	tgtNode, _ := model.ParseRejectTarget(rej.Target)
 	var tgtStep int
 	if err := s.db.Table("workflow_nodes").
-		Select("step").Where("run_id = ? AND node_id = ?", runID, rej.Target).
+		Select("step").Where("run_id = ? AND node_id = ?", runID, tgtNode).
 		Scan(&tgtStep).Error; err != nil || tgtStep == 0 {
 		// 目标步不存在：清除标记，退化为重跑本节点。
 		_ = s.db.Exec(`UPDATE workflow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
@@ -288,6 +290,22 @@ func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 	}
 	_ = s.db.Exec(`UPDATE workflow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
 	return true, nil
+}
+
+// PendingRejectTarget 取 run 中最早一条带驳回目标步的 rejected 节点
+//（nodeID = 被驳回节点，target = 原始编码，可能含分片后缀）；无则 ok=false。
+// Engine.Resume 在 ResetRejectedToTarget 清除标记前读取，用于 B4 分片驳回
+// 焦点透传（规格 §9.4 c）。
+func (s *Store) PendingRejectTarget(runID int64) (nodeID, target string, ok bool) {
+	var rej struct {
+		NodeID string `gorm:"column:node_id"`
+		Target string `gorm:"column:reject_target"`
+	}
+	err := s.db.Table("workflow_nodes").
+		Select("node_id, reject_target").
+		Where("run_id = ? AND status = 'rejected' AND reject_target != ''", runID).
+		Order("step").Limit(1).Scan(&rej).Error
+	return rej.NodeID, rej.Target, err == nil && rej.Target != ""
 }
 
 // BranchFromGate 从指定 gate 分叉出新分支（并行方案对比）。

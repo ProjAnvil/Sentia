@@ -649,14 +649,16 @@ func TestPluginStoreCRUD(t *testing.T) {
 	}
 }
 
-// TestGetSpecVersion spec 快照源：按版本取原文与冻结位；最新 plan 复用既有 LatestPlan。
+// TestGetSpecVersion spec 快照源：按版本取原文与冻结位（legacy NULL 组）；分片
+// 维度定位（同 feature 各分片版本号重合）见 spec_shards_test.go；最新 plan 复用既有 LatestPlan。
 func TestGetSpecVersion(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
-	// specs/plans 是 raw 表（store.go rawTables），测试库手工建。
+	// specs/plans 是 raw 表（store.go rawTables），测试库手工建（含 P1 分片列）。
 	if err := db.Exec(`CREATE TABLE IF NOT EXISTS specs (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
+	  system_requirement_id INTEGER,
 	  content TEXT NOT NULL,
 	  version INTEGER NOT NULL,
 	  frozen INTEGER NOT NULL DEFAULT 0,
@@ -666,6 +668,7 @@ func TestGetSpecVersion(t *testing.T) {
 	if err := db.Exec(`CREATE TABLE IF NOT EXISTS plans (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
+	  system_requirement_id INTEGER,
 	  content TEXT NOT NULL,
 	  version INTEGER NOT NULL,
 	  created_at TEXT NOT NULL)`).Error; err != nil {
@@ -694,26 +697,26 @@ func TestGetSpecVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	content, frozen, err := s.GetSpecVersion(1, 2)
+	content, frozen, err := s.GetSpecVersion(1, 0, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if content != "spec-f1-v2" || frozen {
-		t.Fatalf("GetSpecVersion(1,2) = (%q,%v), want (spec-f1-v2,false)", content, frozen)
+		t.Fatalf("GetSpecVersion(1,0,2) = (%q,%v), want (spec-f1-v2,false)", content, frozen)
 	}
-	content, frozen, err = s.GetSpecVersion(1, 1)
+	content, frozen, err = s.GetSpecVersion(1, 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if content != "spec-f1-v1" || !frozen {
-		t.Fatalf("GetSpecVersion(1,1) = (%q,%v), want (spec-f1-v1,true)", content, frozen)
+		t.Fatalf("GetSpecVersion(1,0,1) = (%q,%v), want (spec-f1-v1,true)", content, frozen)
 	}
-	if _, _, err := s.GetSpecVersion(1, 9); err == nil {
+	if _, _, err := s.GetSpecVersion(1, 0, 9); err == nil {
 		t.Fatal("不存在的版本应报错")
 	}
 
 	// 计划快照源：LatestPlan 已存在（entities.go），此处断言语义满足快照需要。
-	plan, err := s.LatestPlan(1)
+	plan, err := s.LatestPlan(1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
