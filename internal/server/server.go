@@ -30,6 +30,7 @@ import (
 
 	"sentia/internal/chatbot"
 	"sentia/internal/ddl"
+	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
 	"sentia/internal/graph"
 	"sentia/internal/knotapi"
@@ -77,6 +78,14 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 		log.Printf("server: repo 分组关联回填失败: %v", err)
 	}
 	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k}
+	// sentinel 挂码（错误码规格 §4.3/§4.4，5 条）：store/sense 导出 sentinel
+	// 原样保留，仅在此绑定到注册表码——未显式挂码的出口经 Respond 第 2 级
+	// 解码自动获得对应 code。幂等：同一 sentinel 重复注册为 no-op。
+	errcode.RegisterSentinel(store.ErrNotFound, errcode.NOT_FOUND)
+	errcode.RegisterSentinel(store.ErrPerceptionRunning, errcode.PERCEPTION_RUNNING)
+	errcode.RegisterSentinel(sense.ErrTraversal, errcode.REPO_FILE_PATH_TRAVERSAL)
+	errcode.RegisterSentinel(sense.ErrBinary, errcode.REPO_FILE_BINARY)
+	errcode.RegisterSentinel(sense.ErrTooLarge, errcode.REPO_FILE_TOO_LARGE)
 	// gate 等待通知：审计 + CI webhook（确认人通过订阅的机器人接收）。
 	e.OnGateWait = func(featureID int64, nodeID, title string) {
 		s.St.Audit(0, "system", "gate.pending", "workflow", featureID, fmt.Sprintf("%s %s 等待确认", nodeID, title))
@@ -146,7 +155,7 @@ func (s *Server) require(c *fiber.Ctx, action string) (*model.User, error) {
 	u := userOf(c)
 	if err := s.St.Require(u, action); err != nil {
 		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0, action+" "+c.Method()+" "+c.Path())
-		return nil, fiber.NewError(fiber.StatusForbidden, err.Error())
+		return nil, errcode.New(errcode.PERM_DENIED, action)
 	}
 	return u, nil
 }
@@ -158,7 +167,7 @@ func (s *Server) requireProject(c *fiber.Ctx, action string, projectID int64) (*
 	if !s.St.AllowedWithProject(u, action, projectID) {
 		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
 			fmt.Sprintf("%s %s %s project=%d", action, c.Method(), c.Path(), projectID))
-		return nil, fiber.NewError(fiber.StatusForbidden, "无权限执行 "+action)
+		return nil, errcode.New(errcode.PERM_DENIED, action)
 	}
 	return u, nil
 }
@@ -182,8 +191,10 @@ func (s *Server) scopeProjectList(c *fiber.Ctx, q int64) (ids []int64, all bool)
 	return members, false
 }
 
+// bodyErr 统一 400 出口：挂 VALIDATION_INVALID_BODY 码，parse 错误作为
+// 模板 {err} 参数透传（全部 bodyErr 调用点随本函数一次性挂码）。
 func bodyErr(c *fiber.Ctx, err error) error {
-	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	return errcode.Fail(c, errcode.VALIDATION_INVALID_BODY, err)
 }
 
 func idParam(c *fiber.Ctx, name string) (int64, error) {
@@ -195,14 +206,9 @@ func idParam(c *fiber.Ctx, name string) (int64, error) {
 func (s *Server) Handler() *fiber.App {
 	app := fiber.New(fiber.Config{
 		BodyLimit: 32 << 20, // OpenAPI 导入与 PRD 上传
-		ErrorHandler: func(c *fiber.Ctx, err error) error {
-			code := fiber.StatusInternalServerError
-			var fe *fiber.Error
-			if errors.As(err, &fe) {
-				code = fe.Code
-			}
-			return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-		},
+		// 错误统一出口（错误码规格 §4.2/§4.3）：四级解码后恒输出
+		// {"error": "<EN>", "code": "<CODE>"} 并附结构化日志。
+		ErrorHandler: func(c *fiber.Ctx, err error) error { return errcode.Respond(c, err) },
 	})
 
 	// 认证
@@ -472,7 +478,7 @@ func (s *Server) authMiddleware(c *fiber.Ctx) error {
 	}
 	u, err := s.St.UserBySession(token)
 	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "未登录或会话过期"})
+		return errcode.Fail(c, errcode.AUTH_UNAUTHENTICATED)
 	}
 	c.Locals("user", u)
 	return c.Next()
@@ -493,7 +499,7 @@ func (s *Server) handleLogin(c *fiber.Ctx) error {
 		if err == nil {
 			s.St.Audit(u.ID, u.Name, "auth.login.failed", "user", u.ID, "")
 		}
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "邮箱或密码错误"})
+		return errcode.Fail(c, errcode.AUTH_INVALID_CREDENTIALS)
 	}
 	token, err := s.St.CreateSession(u.ID)
 	if err != nil {
@@ -586,7 +592,7 @@ func (s *Server) handleUpdateUser(c *fiber.Ctx) error {
 	me := userOf(c)
 	id, _ := idParam(c, "id")
 	if me.ID != id && !me.IsAdmin {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "只能修改自己或管理员操作"})
+		return errcode.Fail(c, errcode.PERM_DENIED, "only self or admin")
 	}
 	var body struct {
 		Name        string `json:"name"`
@@ -627,7 +633,7 @@ func (s *Server) handleSetPassword(c *fiber.Ctx) error {
 	me := userOf(c)
 	id, _ := idParam(c, "id")
 	if me.ID != id && !me.IsAdmin {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "只能改自己密码或管理员操作"})
+		return errcode.Fail(c, errcode.PERM_DENIED, "only self or admin")
 	}
 	var body struct {
 		Password string `json:"password"`
@@ -1321,7 +1327,7 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 		Kinds []string `json:"kinds"`
 	}
 	if err := c.BodyParser(&body); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "请求体格式错误"})
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_BODY, err)
 	}
 	seen := make(map[string]bool, len(body.Kinds))
 	kinds := make([]string, 0, len(body.Kinds))
@@ -1341,8 +1347,9 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	}
 	taskID, err := s.St.EnqueuePerception(id, kinds)
 	if err != nil {
+		// 挂 PERCEPTION_RUNNING 码（cause 保留）；分支删除留待 P1 全量迁移。
 		if errors.Is(err, store.ErrPerceptionRunning) {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "该仓库已有感知任务排队或执行中"})
+			return errcode.FailWrap(c, err, errcode.PERCEPTION_RUNNING)
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -1652,7 +1659,7 @@ func (s *Server) getDesignOr404(c *fiber.Ctx, kind store.DesignKind, id int64) a
 	row, err := s.St.GetDesign(kind, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			_ = c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "设计不存在"})
+			_ = errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
 		} else {
 			_ = c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -1714,7 +1721,7 @@ func (s *Server) handleCreateDesign(kind store.DesignKind) fiber.Handler {
 		}
 		if err := s.St.CreateDesign(kind, row); err != nil {
 			if isUniqueViolation(err) {
-				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "同代码库下已存在同键设计"})
+				return errcode.FailWrap(c, err, errcode.DESIGN_DUPLICATE_KEY)
 			}
 			return bodyErr(c, err)
 		}
@@ -2728,7 +2735,7 @@ func (s *Server) handleGateApprove(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 	}
 	if !s.gateRoleAllowed(u, nodeRow.GateRole) {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("gate %s 需要 %s 组确认", node, nodeRow.GateRole)})
+		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, node, nodeRow.GateRole)
 	}
 	var body struct {
 		Comment string `json:"comment"`
@@ -2759,7 +2766,7 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 	}
 	if !s.gateRoleAllowed(u, nodeRow.GateRole) {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": fmt.Sprintf("gate %s 需要 %s 组确认", node, nodeRow.GateRole)})
+		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, node, nodeRow.GateRole)
 	}
 	var body struct {
 		Comment      string `json:"comment"`
@@ -2980,7 +2987,13 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 			return nil
 		})
 		if err != nil {
-			send("error", fiber.Map{"error": err.Error()})
+			// error 事件增 code 字段（additive，错误码规格红线 7）：已挂码
+			// 取其码，未挂码兜底 INTERNAL_ERROR；error 文本保持原样。
+			sseCode := errcode.CodeOf(err)
+			if sseCode == "" {
+				sseCode = errcode.INTERNAL_ERROR
+			}
+			send("error", fiber.Map{"error": err.Error(), "code": string(sseCode)})
 			return
 		}
 		send("done", ans)
@@ -3231,7 +3244,7 @@ func (s *Server) handleListSettings(c *fiber.Ctx) error {
 func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	u := userOf(c)
 	if !u.IsAdmin {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "仅管理员可修改设置"})
+		return errcode.Fail(c, errcode.PERM_DENIED, "admin only")
 	}
 	var body struct {
 		Key   string `json:"key"`
@@ -3255,7 +3268,7 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 func (s *Server) handleTestLLM(c *fiber.Ctx) error {
 	u := userOf(c)
 	if !u.IsAdmin {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "仅管理员可测试"})
+		return errcode.Fail(c, errcode.PERM_DENIED, "admin only")
 	}
 	d, ok := s.LLM.(*llm.Dynamic)
 	if !ok {

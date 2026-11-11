@@ -12,6 +12,7 @@ package errcode
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -209,6 +210,8 @@ func FailWrap(c *fiber.Ctx, err error, code Code, args ...any) error {
 // success.
 func Respond(c *fiber.Ctx, err error) error {
 	code, status, message := decode(err)
+	// The log line renders the wrapped error itself (%v of err): for coded
+	// errors that is "CODE: message", not the bare cause text.
 	fmt.Printf("[error] %s %s code=%s: %v\n", c.Method(), c.Path(), code, err)
 	if jerr := c.Status(status).JSON(fiber.Map{"error": message, "code": string(code)}); jerr != nil {
 		return jerr
@@ -237,7 +240,14 @@ func decode(err error) (code Code, status int, message string) {
 		c := fiberErrorCode(fe.Code)
 		msg := fe.Message
 		if msg == "" {
-			msg = lookup(c).template
+			// Empty-message fiber.Error (e.g. fiber.NewError(500) from a
+			// panic path): never fall back to the raw registered template —
+			// it may contain {placeholder} markers that would leak to
+			// clients. Use a placeholder-free status text instead.
+			msg = http.StatusText(fe.Code)
+			if msg == "" {
+				msg = "request failed"
+			}
 		}
 		return c, fe.Code, msg
 	}

@@ -112,8 +112,9 @@ func TestMCPToolsListUnauthorized(t *testing.T) {
 	if code != 401 {
 		t.Fatalf("无 token POST /mcp 状态码 = %d，期望 401；body=%s", code, raw)
 	}
-	if !strings.Contains(raw, "未登录") {
-		t.Errorf("401 响应应含中文未登录提示，got %s", raw)
+	// authMiddleware 已挂码（错误码规格 §8 P0.3）：断码不断文案（§6.1）。
+	if !strings.Contains(raw, `"code":"AUTH_UNAUTHENTICATED"`) {
+		t.Errorf("401 响应应含 code=AUTH_UNAUTHENTICATED，got %s", raw)
 	}
 }
 

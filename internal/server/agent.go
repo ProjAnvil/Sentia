@@ -18,6 +18,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"sentia/internal/agent"
+	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
 	"sentia/internal/model"
 	"sentia/internal/store"
@@ -263,7 +264,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	// ② feature 状态：仅 planned（首次下发）/ implementing（重跑）可建。
 	feat, err := s.St.GetFeature(body.FeatureID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	if feat.State != "planned" && feat.State != "implementing" {
 		return bodyErr(c, fmt.Errorf("feature 状态为 %s，仅 planned/implementing 可下发", feat.State))
@@ -284,7 +285,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	// ③ repo 挂靠（B2）：feature 需求条目挂靠的 repo 之内。
 	repo, err := s.St.GetRepo(body.RepoID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在"})
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	repoIDs, err := s.St.FeatureRepoIDs(body.FeatureID)
 	if err == nil && len(repoIDs) > 0 {

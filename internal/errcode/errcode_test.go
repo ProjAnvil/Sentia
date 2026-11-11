@@ -283,6 +283,10 @@ func TestRegisterSentinel(t *testing.T) {
 // TestRespondDecodeOrder covers the four decode levels of spec 4.2, one case
 // each, plus the full fiber.Error status-to-code mapping table.
 func TestRespondDecodeOrder(t *testing.T) {
+	// Self-sufficient sentinel binding so this test also passes under -run
+	// filters (idempotent no-op after TestRegisterSentinel).
+	RegisterSentinel(errTestRunning, PERCEPTION_RUNNING)
+
 	tests := []struct {
 		name       string
 		err        error
@@ -331,6 +335,23 @@ func TestRespondDecodeOrder(t *testing.T) {
 			wantStatus: fiber.StatusTeapot,
 			wantCode:   "INTERNAL_ERROR",
 			wantError:  "teapot",
+		},
+		{
+			// Rider fix: an empty-message fiber.Error must never fall back to
+			// the raw registered template (INTERNAL_ERROR's "internal error:
+			// {err}" would leak the placeholder to clients).
+			name:       "level 3 empty-message fiber 500 falls back placeholder-free",
+			err:        fiber.NewError(fiber.StatusInternalServerError),
+			wantStatus: 500,
+			wantCode:   "INTERNAL_ERROR",
+			wantError:  "Internal Server Error",
+		},
+		{
+			name:       "level 3 empty-message fiber 401 falls back placeholder-free",
+			err:        fiber.NewError(fiber.StatusUnauthorized),
+			wantStatus: 401,
+			wantCode:   "AUTH_UNAUTHENTICATED",
+			wantError:  "Unauthorized",
 		},
 		{
 			name:       "level 4 fallback wraps cause in INTERNAL_ERROR template",
