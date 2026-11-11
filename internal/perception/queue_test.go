@@ -1,7 +1,7 @@
-// queue_test.go：perception_tasks 队列（Task 8）测试——防重入
-// （同 repo queued/running → ErrPerceptionRunning，终态放行）、认领互斥
-// （两 goroutine 单语句条件 UPDATE）、终态/Result 落库与消费 goroutine
-// 全链路（fake run）。
+// queue_test.go: tests for the perception_tasks queue (Task 8) — the re-entry guard
+// (same repo queued/running → ErrPerceptionRunning; terminal states let through), claim exclusivity
+// (two goroutines, single-statement conditional UPDATE), terminal-state/Result persistence, and the consumer
+// goroutine full flow (fake run).
 package perception
 
 import (
@@ -17,8 +17,8 @@ import (
 	"sentia/internal/store"
 )
 
-// openQueueStore 建临时库（store.OpenPlain 全量迁移，含 perception_tasks；
-// 测试二进制 vec0 不可用，不走 store.Open——与 store/server 测试同款约束）。
+// openQueueStore builds a temp DB (store.OpenPlain full migration, including perception_tasks;
+// vec0 unusable in the test binary, so not store.Open — same constraint as the store/server tests).
 func openQueueStore(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.OpenPlain(t.TempDir()+"/perception.db", nil)
@@ -29,9 +29,9 @@ func openQueueStore(t *testing.T) *store.Store {
 	return s
 }
 
-// TestEnqueueDuplicate409 防重入：同 repo queued（未被消费）与 running
-// （已认领未收尾）均拒绝二次入队，ErrPerceptionRunning 由 handler 映射 409；
-// 不同 repo 不受影响；kinds 空或非法值拒绝。
+// TestEnqueueDuplicate409 re-entry guard: same repo queued (not yet consumed) and running
+// (claimed but not finalized) both reject a second enqueue; the handler maps ErrPerceptionRunning to 409;
+// different repos are unaffected; empty or invalid kinds are rejected.
 func TestEnqueueDuplicate409(t *testing.T) {
 	s := openQueueStore(t)
 	id1, err := s.EnqueuePerception(1, []string{"enum", "database"})
@@ -62,8 +62,8 @@ func TestEnqueueDuplicate409(t *testing.T) {
 	}
 }
 
-// TestEnqueueAfterTerminal 409 只针对 queued/running：done/failed 终态后
-// 同 repo 允许重新入队。
+// TestEnqueueAfterTerminal: the 409 only targets queued/running: after done/failed terminal states,
+// the same repo may enqueue again.
 func TestEnqueueAfterTerminal(t *testing.T) {
 	s := openQueueStore(t)
 	for i, failed := range []bool{false, true} {
@@ -85,7 +85,7 @@ func TestEnqueueAfterTerminal(t *testing.T) {
 		if _, err := s.EnqueuePerception(repo, []string{"enum"}); err != nil {
 			t.Fatalf("终态(failed=%v)后同 repo 重新入队应放行: %v", failed, err)
 		}
-		// 排空本轮重新入队的任务，保证下一轮从空队列开始。
+		// Drain the tasks enqueued this round so the next round starts from an empty queue.
 		left, err := s.ClaimNextPerception()
 		if err != nil || left == nil {
 			t.Fatalf("#%d 排空: task=%v err=%v", i, left, err)
@@ -96,8 +96,8 @@ func TestEnqueueAfterTerminal(t *testing.T) {
 	}
 }
 
-// TestClaimExclusive 认领互斥：两条 queued 任务由两个 goroutine 并发认领，
-// 各得一条、无重复无遗漏；队列取空后返回 (nil, nil)。
+// TestClaimExclusive claim exclusivity: two queued tasks concurrently claimed by two goroutines,
+// each gets one, no duplicates no omissions; an empty queue returns (nil, nil).
 func TestClaimExclusive(t *testing.T) {
 	s := openQueueStore(t)
 	enqueued := []int64{}
@@ -146,8 +146,8 @@ func TestClaimExclusive(t *testing.T) {
 	}
 }
 
-// TestFinish 终态落库：认领置 running + started_at；FinishPerception 落
-// done/failed、result、finished_at；LatestPerception 取同 repo 最新一条。
+// TestFinish terminal-state persistence: claiming sets running + started_at; FinishPerception writes
+// done/failed, result, finished_at; LatestPerception returns the newest row for the repo.
 func TestFinish(t *testing.T) {
 	s := openQueueStore(t)
 	if _, err := s.EnqueuePerception(1, []string{"enum", "redis_key"}); err != nil {
@@ -173,7 +173,7 @@ func TestFinish(t *testing.T) {
 	if got.Status != "done" || got.Result != `{"enums":2}` || got.FinishedAt.IsZero() {
 		t.Fatalf("done 落库错误: status=%q result=%q finished_at=%v", got.Status, got.Result, got.FinishedAt)
 	}
-	// failed：错误信息进 Result。
+	// failed: the error message goes into Result.
 	if _, err := s.EnqueuePerception(2, []string{"database"}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestFinish(t *testing.T) {
 	if got2.Status != "failed" || got2.Result != "agent exploded" || got2.FinishedAt.IsZero() {
 		t.Fatalf("failed 落库错误: status=%q result=%q", got2.Status, got2.Result)
 	}
-	// done 后同 repo 重新入队 → LatestPerception 返回更新的那条。
+	// After done, re-enqueue the same repo → LatestPerception returns the newer one.
 	newID, err := s.EnqueuePerception(1, []string{"enum"})
 	if err != nil {
 		t.Fatalf("done 后重新入队: %v", err)
@@ -206,12 +206,12 @@ func TestFinish(t *testing.T) {
 	}
 }
 
-// TestFailStalePerceptions 启动清扫（崩溃恢复）：queued 与 running 残留全部
-// 置 failed（result 固定「进程重启中断」、finished_at 置位），done 终态不动；
-// 二次清扫 0 行（幂等）。对应 server.Run 在 StartConsumer 前的接线。
+// TestFailStalePerceptions startup sweep (crash recovery): queued and running leftovers are all
+// set to failed (result fixed to the fixed Chinese process-restart message, finished_at set); the done terminal state is untouched;
+// a second sweep affects 0 rows (idempotent). Corresponds to server.Run's wiring before StartConsumer.
 func TestFailStalePerceptions(t *testing.T) {
 	s := openQueueStore(t)
-	// repo1：先走完 done（清扫不应触碰）。
+	// repo1: runs to done first (the sweep must not touch it).
 	if _, err := s.EnqueuePerception(1, []string{"enum"}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,14 +222,14 @@ func TestFailStalePerceptions(t *testing.T) {
 	if err := s.FinishPerception(first.ID, "ok", false); err != nil {
 		t.Fatal(err)
 	}
-	// repo2 → running 残留（认领后不收尾 = 硬崩溃现场）；repo3 → queued 残留。
+	// repo2 → running leftover (claimed but never finalized = hard-crash scene); repo3 → queued leftover.
 	if _, err := s.EnqueuePerception(2, []string{"enum"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.EnqueuePerception(3, []string{"redis_key"}); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := s.ClaimNextPerception() // 队头是 repo2 → running
+	claimed, err := s.ClaimNextPerception() // queue head is repo2 → running
 	if err != nil || claimed == nil || claimed.RepoID != 2 {
 		t.Fatalf("认领 #2: task=%v err=%v（应认领 repo2）", claimed, err)
 	}
@@ -258,18 +258,18 @@ func TestFailStalePerceptions(t *testing.T) {
 	if done.Status != "done" || done.Result != "ok" {
 		t.Fatalf("done 行不应被清扫: status=%q result=%q", done.Status, done.Result)
 	}
-	// 幂等：无残留时 0 行。
+	// Idempotent: 0 rows when nothing is stale.
 	if n, err := s.FailStalePerceptions(); err != nil || n != 0 {
 		t.Fatalf("二次清扫应 0 行, got n=%d err=%v", n, err)
 	}
-	// 清扫后同 repo 可重新入队（409 封锁解除）。
+	// After the sweep the same repo can enqueue again (the 409 lock is lifted).
 	if _, err := s.EnqueuePerception(2, []string{"enum"}); err != nil {
 		t.Fatalf("清扫后 repo2 重新入队应放行: %v", err)
 	}
 }
 
-// TestStartConsumer 消费 goroutine 全链路（fake run）：认领 → run →
-// FinishPerception（成功 done / 出错 failed + 错误信息）；ctx 取消后退出。
+// TestStartConsumer consumer-goroutine full flow (fake run): claim → run →
+// FinishPerception (done on success / failed + message on error); exits after ctx cancel.
 func TestStartConsumer(t *testing.T) {
 	s := openQueueStore(t)
 	for _, repo := range []int64{1, 2, 3} {
@@ -293,7 +293,7 @@ func TestStartConsumer(t *testing.T) {
 			t.Fatal("消费超时：任务未被 run 处理")
 		}
 	}
-	// 终态落库（consumer 收尾是异步的，轮询等待）。
+	// Terminal state persisted (the consumer finalizes asynchronously; poll and wait).
 	var doneCnt, failedCnt int64
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -321,7 +321,7 @@ func TestStartConsumer(t *testing.T) {
 	}
 }
 
-// TestStartConsumerNilRun 未接线守卫：run == nil 时直接退出不启动 goroutine。
+// TestStartConsumerNilRun unwired guard: with run == nil it exits directly without starting a goroutine.
 func TestStartConsumerNilRun(t *testing.T) {
 	s := openQueueStore(t)
 	select {
@@ -341,8 +341,8 @@ func countByStatus(t *testing.T, s *store.Store, status string) int64 {
 	return n
 }
 
-// TestStartConsumerRecoversPanic run panic 不击穿消费者：任务落 failed
-// （result 含 panic 信息），队列继续消费后续任务。
+// TestStartConsumerRecoversPanic: a run panic does not take down the consumer: the task lands failed
+// (result carries the panic message) and the queue keeps consuming subsequent tasks.
 func TestStartConsumerRecoversPanic(t *testing.T) {
 	s := openQueueStore(t)
 	for _, repo := range []int64{1, 2} {

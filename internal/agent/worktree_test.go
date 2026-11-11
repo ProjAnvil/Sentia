@@ -10,14 +10,14 @@ import (
 	"testing"
 )
 
-// gitFixture 构造一个"本地 bare 远端 + 已克隆工作副本"的测试环境。
+// gitFixture constructs a test environment of "local bare remote + cloned working copy".
 type gitFixture struct {
 	tmp    string
-	remote string // bare 远端仓库路径
-	work   string // 已克隆的工作副本(含一次初始 commit 并已 push)
+	remote string // bare remote repo path
+	work   string // cloned working copy (with one initial commit, already pushed)
 }
 
-// runTestGit 在测试内直接 exec 系统 git,失败即 Fatal。
+// runTestGit directly execs the system git inside the test; Fatal on failure.
 func runTestGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
@@ -34,7 +34,7 @@ func runTestGit(t *testing.T, dir string, args ...string) string {
 	return out.String()
 }
 
-// newGitFixture 建立测试 fixture;testing.Short() 时跳过(shell git 环境前提)。
+// newGitFixture sets up the test fixture; skipped under testing.Short() (requires a shell git environment).
 func newGitFixture(t *testing.T) *gitFixture {
 	t.Helper()
 	if testing.Short() {
@@ -86,7 +86,7 @@ func TestWorktreeAddBranchAndCommit(t *testing.T) {
 		t.Errorf("worktree HEAD = %q, want branch %q", got, branch)
 	}
 
-	// 写入新文件 + 修改既有文件,CommitAll 应返回 true;无变更时返回 false。
+	// Write a new file + modify an existing one: CommitAll should return true; returns false with no changes.
 	if err := os.WriteFile(filepath.Join(dest, "new.txt"), []byte("a\nb\nc\n"), 0o644); err != nil {
 		t.Fatalf("write new.txt: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestWorktreeAddBranchAndCommit(t *testing.T) {
 		t.Fatal("CommitAll = true with no changes, want false")
 	}
 
-	// DiffNumstat 统计 new.txt {3,0} 与 README.md {2,0}。
+	// DiffNumstat counts new.txt {3,0} and README.md {2,0}.
 	stats, err := DiffNumstat(dest, base)
 	if err != nil {
 		t.Fatalf("DiffNumstat: %v", err)
@@ -139,7 +139,7 @@ func TestWorktreeAddBranchAndCommit(t *testing.T) {
 func TestRemoveWorktree(t *testing.T) {
 	fx := newGitFixture(t)
 
-	// 干净 worktree:直接移除,分支保留。
+	// Clean worktree: removed directly, branch kept.
 	branch := BranchName(7)
 	wt, err := AddWorktree(fx.work, branch, filepath.Join(fx.tmp, "wt-clean"))
 	if err != nil {
@@ -151,9 +151,9 @@ func TestRemoveWorktree(t *testing.T) {
 	if _, err := os.Stat(wt.Dir); !os.IsNotExist(err) {
 		t.Errorf("worktree dir still exists after remove: %v", err)
 	}
-	runTestGit(t, fx.work, "rev-parse", "--verify", "refs/heads/"+branch) // 分支保留
+	runTestGit(t, fx.work, "rev-parse", "--verify", "refs/heads/"+branch) // branch kept
 
-	// 脏 worktree:无 force 失败,force 成功。
+	// Dirty worktree: fails without force, succeeds with force.
 	branch2 := BranchName(8)
 	wt2, err := AddWorktree(fx.work, branch2, filepath.Join(fx.tmp, "wt-dirty"))
 	if err != nil {
@@ -193,9 +193,9 @@ func TestPushBranchToBare(t *testing.T) {
 	if err := PushBranch(wt.Dir, fx.remote, "", branch); err != nil {
 		t.Fatalf("PushBranch: %v", err)
 	}
-	runTestGit(t, fx.remote, "rev-parse", "--verify", "refs/heads/"+branch) // bare 远端已有该分支
+	runTestGit(t, fx.remote, "rev-parse", "--verify", "refs/heads/"+branch) // the bare remote already has the branch
 
-	// remoteURL 为空:直接跳过(nil),不触发任何 git push。
+	// Empty remoteURL: skip directly (nil), no git push triggered.
 	if err := PushBranch(wt.Dir, "", "some-token", branch); err != nil {
 		t.Errorf("PushBranch with empty remoteURL = %v, want nil", err)
 	}
@@ -222,7 +222,7 @@ func TestPushBranchNoTokenLeak(t *testing.T) {
 		token string
 	}{
 		{"plain-token", "super-secret-token-42"},
-		{"url-reserved-chars", "ab%cd/ef+gh"}, // url.UserPassword 会把它百分号编码进 URL
+		{"url-reserved-chars", "ab%cd/ef+gh"}, // url.UserPassword percent-encodes it into the URL
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -237,7 +237,7 @@ func TestPushBranchNoTokenLeak(t *testing.T) {
 			if pushURL, ok := withTokenAuth(remoteURL, tc.token); ok && strings.Contains(msg, pushURL) {
 				t.Errorf("PushBranch error leaks pushURL (含百分号编码 token): %s", msg)
 			}
-			// 兜底:x-access-token 凭证段必须整体脱敏为 ****。
+			// Fallback: the x-access-token credential segment must be masked wholesale as ****.
 			for _, m := range regexp.MustCompile(`x-access-token:[^@]*@`).FindAllString(msg, -1) {
 				if m != "x-access-token:****@" {
 					t.Errorf("PushBranch error 未脱敏凭证段 %q: %s", m, msg)
@@ -251,7 +251,7 @@ func TestPushBranchNoTokenLeak(t *testing.T) {
 }
 
 func TestDiffNumstatRenamesOrBinary(t *testing.T) {
-	// 解析层:重命名/二进制行 "-\t-\tpath" 容错,add/del 记 0。
+	// Parsing layer: rename/binary lines "-\t-\tpath" tolerated, add/del recorded as 0.
 	tests := []struct {
 		name string
 		line string
@@ -279,7 +279,7 @@ func TestDiffNumstatRenamesOrBinary(t *testing.T) {
 		})
 	}
 
-	// 端到端:二进制文件在 numstat 中为 "-\t-\t",Add/Del 记 0。
+	// End-to-end: binary files appear in numstat as "-\t-\t", Add/Del recorded as 0.
 	fx := newGitFixture(t)
 	base, err := HeadOf(fx.work)
 	if err != nil {
@@ -314,13 +314,13 @@ func TestDiffNumstatRenamesOrBinary(t *testing.T) {
 	}
 }
 
-// TestScrubToken 直接针对清洗函数做确定性测试:git 2.37+ 的 transport 错误
-// 会自动脱敏凭证(见 e2e TestPushBranchNoTokenLeak),单元层用合成 stderr
-// 覆盖旧版本/其他错误路径下"带凭证 URL 被原样回显"的场景。
+// TestScrubToken tests the scrubbing function deterministically: git 2.37+ transport errors
+// scrub credentials automatically (see the e2e TestPushBranchNoTokenLeak); at the unit level, synthetic stderr covers
+// the "credential-bearing URL echoed verbatim" scenario under older versions/other error paths.
 func TestScrubToken(t *testing.T) {
 	const remoteURL = "https://git.invalid/sentia/repo.git"
-	token := "ab%cd/ef+gh" // 含 URL 保留字符;Go 的 url.UserPassword 至少把 % 编码为 %25
-	//(/ + 保持原样),凭证段因此不含原始 token 串,单靠原串匹配清洗不到。
+	token := "ab%cd/ef+gh" // Contains URL reserved characters; Go's url.UserPassword at least encodes % as %25
+	// (/ and + stay as-is), so the credential segment no longer contains the original token string and matching on the raw string alone cannot scrub it.
 	pushURL, ok := withTokenAuth(remoteURL, token)
 	if !ok || !strings.Contains(pushURL, "ab%25cd") || strings.Contains(pushURL, "x-access-token:"+token+"@") {
 		t.Fatalf("fixture sanity: pushURL = %q, want percent-encoded credential", pushURL)
@@ -352,7 +352,7 @@ func TestScrubToken(t *testing.T) {
 		})
 	}
 
-	// 无凭证文本应原样保留。
+	// Credential-free text must be preserved as-is.
 	if got := scrubToken(tests[3].in, token, pushURL); got != tests[3].in {
 		t.Errorf("scrubToken altered credential-free text: %q", got)
 	}

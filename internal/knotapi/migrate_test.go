@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	knotmodels "github.com/ProjAnvil/knot/models"
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -14,7 +14,7 @@ import (
 	"sentia/internal/model"
 )
 
-// openLegacyDB 建临时 SQLite 并建旧结构（apis + repos），模拟待迁移老库。
+// openLegacyDB builds a temp SQLite with the legacy schema (apis + repos), simulating an old DB awaiting migration.
 func openLegacyDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/legacy.db"), &gorm.Config{
@@ -34,7 +34,7 @@ const testReqSchema = `{"type":"object","required":["order_no"],"properties":{` 
 	`"amount":{"type":"integer"},` +
 	`"extra":{"type":"object","properties":{"channel":{"type":"string"}}}}}`
 
-// seedLegacy 插 2 条带 schema 的旧接口数据。
+// seedLegacy inserts 2 legacy API rows with schemas.
 func seedLegacy(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	repos := []model.Repo{
@@ -143,7 +143,7 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 	db := openLegacyDB(t)
 	seedLegacy(t, db)
 
-	// 建引擎（knot_ 建表）后执行迁移。
+	// Build the engine (knot_ table creation) then run the migration.
 	if _, err := New(db); err != nil {
 		t.Fatal(err)
 	}
@@ -151,17 +151,17 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 条数断言
+	// Row-count assertions
 	var apiN, groupN, paramN int64
 	db.Table("knot_apis").Count(&apiN)
 	db.Table("knot_groups").Count(&groupN)
 	db.Table("knot_parameters").Count(&paramN)
-	// api1：request 树 body+3+1=5 行，response 树 body+1=2 行；api2 无参数
+	// api1: request tree body+3+1=5 rows, response tree body+1=2 rows; api2 has no params
 	if apiN != 2 || groupN != 2 || paramN != 7 {
 		t.Fatalf("条数不符: apis=%d groups=%d params=%d（期望 2/2/7）", apiN, groupN, paramN)
 	}
 
-	// 字段映射断言（api1：http→HTTP、post→POST、path→endpoint、Note 拼 3 段）
+	// Field-mapping assertions (api1: http→HTTP, post→POST, path→endpoint, Note joins 3 segments)
 	var api1 knotmodels.API
 	if err := db.Preload("Group").Where("name = ?", "支付回调").First(&api1).Error; err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 		t.Fatalf("Note 应含文档与示例段，got %q", note)
 	}
 
-	// 参数树断言：request 根 body 无父、子节点 ParentID 正确挂接
+	// Param-tree assertions: request root body has no parent; child nodes' ParentID correctly attached
 	var reqParams []knotmodels.Parameter
 	db.Where("api_id = ? AND param_type = ?", api1.ID, "request").Order("id").Find(&reqParams)
 	if len(reqParams) != 5 {
@@ -206,10 +206,10 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 			extraID = p.ID
 		}
 	}
-	if children != 3 { // 一层：order_no + amount + extra
+	if children != 3 { // Level 1: order_no + amount + extra
 		t.Fatalf("根下直接子节点应 3 个，got %d", children)
 	}
-	// 二层：extra.channel 挂在 extra 下
+	// Level 2: extra.channel attached under extra
 	var channel knotmodels.Parameter
 	if err := db.Where("api_id = ? AND param_type = ? AND name = ?", api1.ID, "request", "channel").
 		First(&channel).Error; err != nil || channel.ParentID == nil || *channel.ParentID != extraID {
@@ -220,7 +220,7 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 		First(&orderNo).Error; err != nil || !orderNo.Required {
 		t.Fatal("order_no 应 required=true")
 	}
-	// 响应树 ParamType=response
+	// response tree has ParamType=response
 	var respRoot knotmodels.Parameter
 	if err := db.Where("api_id = ? AND param_type = ?", api1.ID, "response").Order("id").First(&respRoot).Error; err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 		t.Fatalf("response 根应为 body，got %s", respRoot.Name)
 	}
 
-	// api2：rpc→RPC、无 Note、无参数
+	// api2: rpc→RPC, no Note, no params
 	var api2 knotmodels.API
 	if err := db.Preload("Group").Where("name = ?", "查询余额").First(&api2).Error; err != nil {
 		t.Fatal(err)
@@ -243,7 +243,7 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 		t.Fatalf("api2 无 schema 不应产参数，got %d", api2Params)
 	}
 
-	// 幂等：再跑一次不重复迁移
+	// Idempotent: running again does not re-migrate
 	if err := MigrateLegacyAPIs(db); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 		t.Fatalf("重跑后条数应不变，got apis=%d params=%d", apiN, paramN)
 	}
 
-	// Knot 侧已有数据时：即使旧表新增也跳过
+	// When the Knot side already has data: skip even if the legacy table gains rows
 	if err := db.Create(&legacyAPI{ID: 103, RepoID: 1, Name: "新 legacy", Type: "http", Path: "/x"}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestMigrateLegacyAPIs(t *testing.T) {
 }
 
 func TestMigrateLegacyAPIsSkipsWithoutLegacyTable(t *testing.T) {
-	// 全新库：无 apis 表 → 直接跳过，不报错
+	// Fresh DB: no apis table → skip directly, no error
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/fresh.db"), &gorm.Config{
 		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
 	})
@@ -355,7 +355,7 @@ func TestGetOrCreateGroup(t *testing.T) {
 }
 
 func TestImportLegacyAPIDemoPath(t *testing.T) {
-	// demo seed 路径：直接走统一映射写 Knot 表，索引用 knot id
+	// demo seed path: writes Knot tables directly through the unified mapping, using knot ids for indices
 	db := openLegacyDB(t)
 	if _, err := New(db); err != nil {
 		t.Fatal(err)
@@ -375,7 +375,7 @@ func TestImportLegacyAPIDemoPath(t *testing.T) {
 	}
 	var params int64
 	db.Model(&knotmodels.Parameter{}).Where("api_id = ?", a.ID).Count(&params)
-	if params != 3 { // request body+amount；response 仅 body
+	if params != 3 { // request body+amount; response only body
 		t.Fatalf("参数行数不符，got %d", params)
 	}
 }

@@ -1,6 +1,6 @@
-// runner_test.go：Runner 编排核心的测试（SPEC-AE T7）。全部用 FakeExecutor +
-// 临时 SQLite 假 store（fakeRunStore，方法语义镜像 internal/store 生产实现）+
-// 本地 git fixture（bare 远端 + 已克隆工作副本，复用 worktree_test.go）。
+// runner_test.go: tests for the Runner orchestration core (SPEC-AE T7). All use FakeExecutor +
+// a temp SQLite fake store (fakeRunStore, method semantics mirroring the internal/store production implementation) +
+// a local git fixture (bare remote + cloned working copy, reusing worktree_test.go).
 package agent
 
 import (
@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -25,31 +25,31 @@ import (
 	"sentia/internal/secrets"
 )
 
-// ---------- 假 store：RunStore 的 DB 支撑测试实现 ----------
+// ---------- Fake store: DB-backed test implementation of RunStore ----------
 
-// fakeRunStore 用临时 SQLite 实现 RunStore，方法语义镜像 internal/store生产
-// 实现（ClaimPipeline 用同款原子条件 UPDATE...RETURNING，UpdatePipelineStatus
-// 终态写 finished_at，AppendEvent 管道内 max(seq)+1）。store.Open 在测试二进制
-// 因 vec0 迁移不可用、Store 字段不可导出，故 runner 依赖经 RunStore 接口注入。
+// fakeRunStore implements RunStore on a temp SQLite, method semantics mirroring the internal/store production
+// implementation (ClaimPipeline uses the same atomic conditional UPDATE...RETURNING, UpdatePipelineStatus
+// writes finished_at on terminal states, AppendEvent does max(seq)+1 within the pipeline). store.Open is unusable in the
+// test binary due to the vec0 migration and Store fields are unexported, so runner dependencies are injected via the RunStore interface.
 type fakeRunStore struct {
 	db *gorm.DB
 
-	// ops 记录关键写操作的相对次序（"session:<id>" / "event:<channel>"），
-	// 供"会话即时落库早于 Run 返回"类时序断言（runOne 返回后读取，无并发）。
+	// ops records the relative order of key write operations ("session:<id>" / "event:<channel>"),
+	// for timing assertions like "the session is persisted before Run returns" (read after runOne returns, no concurrency).
 	ops []string
-	// pauseBeforeStatus 非空时：该 status 的状态更新落库后，把管道翻成
-	// paused（模拟 API PausePipeline 恰好在 runner 推进到该阶段后落库，
-	// 一次性触发）。覆盖"最后一次 ctx 感知点之后"的 reporting 窗口竞态。
+	// When pauseBeforeStatus is non-empty: after that status's state update is persisted, flip the pipeline to
+	// paused (simulating the API's PausePipeline landing exactly after the runner advanced to that stage,
+	// one-shot trigger). Covers the reporting-window race "after the last ctx perception point".
 	pauseBeforeStatus string
 }
 
-// op 追加一条操作次序记录。
+// op appends one ordering record.
 func (f *fakeRunStore) op(s string) {
 	f.ops = append(f.ops, s)
 }
 
-// openRunnerStore 建临时库并 AutoMigrate runner 涉及的表；WAL + busy_timeout
-// 支撑 TestClaimRace 的并发认领。
+// openRunnerStore builds a temp DB and AutoMigrates the tables the runner touches; WAL + busy_timeout
+// support TestClaimRace's concurrent claims.
 func openRunnerStore(t *testing.T) *fakeRunStore {
 	t.Helper()
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)",
@@ -70,7 +70,7 @@ func openRunnerStore(t *testing.T) *fakeRunStore {
 	return &fakeRunStore{db: db}
 }
 
-// fakeTerminal Status 终态集合（与 store.pipelineTerminalStatuses 一致）。
+// fakeTerminal: the terminal-status set (consistent with store.pipelineTerminalStatuses).
 func fakeTerminal(status string) bool {
 	switch status {
 	case "success", "failed", "cancelled", "rejected":
@@ -114,7 +114,7 @@ func (f *fakeRunStore) GetPipeline(id int64) (*model.AgentPipeline, error) {
 func (f *fakeRunStore) UpdatePipelineStatus(id int64, status, stage, errMsg string) error {
 	err := f.updatePipelineStatus(id, status, stage, errMsg)
 	if err == nil && f.pauseBeforeStatus != "" && status == f.pauseBeforeStatus {
-		f.pauseBeforeStatus = "" // 一次性触发
+		f.pauseBeforeStatus = "" // one-shot trigger
 		return f.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
 			Update("status", "paused").Error
 	}
@@ -198,16 +198,16 @@ func (f *fakeRunStore) UpdateRepoLocalPath(id int64, localPath string) error {
 	return f.db.Model(&model.Repo{}).Where("id = ?", id).Update("local_path", localPath).Error
 }
 
-// ---------- 测试环境装配 ----------
+// ---------- Test environment assembly ----------
 
-// runnerEnv 聚合 runner 测试环境：假 store + git fixture + FakeExecutor + Runner。
+// runnerEnv aggregates the runner test environment: fake store + git fixture + FakeExecutor + Runner.
 type runnerEnv struct {
 	st      *fakeRunStore
 	fx      *gitFixture
 	fake    *FakeExecutor
 	r       *Runner
 	dataDir string
-	base    string // fixture 工作副本当前分支（管道 BaseBranch 用）
+	base    string // the fixture working copy's current branch (used as the pipeline BaseBranch)
 }
 
 func newRunnerEnv(t *testing.T) *runnerEnv {
@@ -228,7 +228,7 @@ func newRunnerEnv(t *testing.T) *runnerEnv {
 	}
 }
 
-// mustRepo 插入一条 repo 记录并返回。
+// mustRepo inserts a repo record and returns it.
 func (e *runnerEnv) mustRepo(t *testing.T, url string) *model.Repo {
 	t.Helper()
 	repo := &model.Repo{ProjectID: 1, Name: "fixture", URL: url, DefaultBranch: e.base}
@@ -238,7 +238,7 @@ func (e *runnerEnv) mustRepo(t *testing.T, url string) *model.Repo {
 	return repo
 }
 
-// mustPipeline 插入一条 queued 管道（快照字段齐备）并返回。
+// mustPipeline inserts a queued pipeline (snapshot fields complete) and returns it.
 func (e *runnerEnv) mustPipeline(t *testing.T, repoID int64) *model.AgentPipeline {
 	t.Helper()
 	p := &model.AgentPipeline{
@@ -261,7 +261,7 @@ func (e *runnerEnv) mustPipeline(t *testing.T, repoID int64) *model.AgentPipelin
 	return p
 }
 
-// events 取管道全量事件（升序）。
+// events returns all pipeline events (ascending).
 func (e *runnerEnv) events(t *testing.T, pipelineID int64) []model.AgentPipelineEvent {
 	t.Helper()
 	out := []model.AgentPipelineEvent{}
@@ -271,8 +271,8 @@ func (e *runnerEnv) events(t *testing.T, pipelineID int64) []model.AgentPipeline
 	return out
 }
 
-// eventTexts 把事件的 payload（{"text":...,"data":...}）解出文本，按 channel 过滤
-// （channel 空串 = 全部）。
+// eventTexts decodes the events' payloads ({"text":...,"data":...}) into texts, filtered by channel
+// (empty channel = all).
 func eventTexts(evs []model.AgentPipelineEvent, channel string) []string {
 	texts := []string{}
 	for _, ev := range evs {
@@ -290,7 +290,7 @@ func eventTexts(evs []model.AgentPipelineEvent, channel string) []string {
 	return texts
 }
 
-// hasText 报告 texts 中是否有包含 sub 的条目。
+// hasText reports whether any entry in texts contains sub.
 func hasText(texts []string, sub string) bool {
 	for _, s := range texts {
 		if strings.Contains(s, sub) {
@@ -300,8 +300,8 @@ func hasText(texts []string, sub string) bool {
 	return false
 }
 
-// dispatchReuseCount 统计 dispatch 通道标记 worktree_reused=true 的事件条数
-// （C1：重下发复用既有 worktree 时 runner 在快照下发事件里置位）。
+// dispatchReuseCount counts the events on the dispatch channel marked worktree_reused=true
+// (C1: when re-dispatch reuses an existing worktree the runner sets the flag in the snapshot-dispatch event).
 func dispatchReuseCount(t *testing.T, e *runnerEnv, pipelineID int64) int {
 	t.Helper()
 	n := 0
@@ -321,14 +321,14 @@ func dispatchReuseCount(t *testing.T, e *runnerEnv, pipelineID int64) int {
 	return n
 }
 
-// ---------- 测试 ----------
+// ---------- Tests ----------
 
-// TestRunnerHappyPath：远端 fixture repo（.git 后缀 bare）→ runOne 全程走通，
-// 状态到 waiting_review、会话已记、DiffStat 非空含快照文件、分支已推送、
-// 执行器输入正确、事件覆盖各通道且按阶段有序。
+// TestRunnerHappyPath: remote fixture repo (.git-suffixed bare) → runOne completes the whole flow,
+// status reaches waiting_review, session recorded, DiffStat non-empty containing snapshot files, branch pushed,
+// correct executor input, events covering all channels and ordered by stage.
 func TestRunnerHappyPath(t *testing.T) {
 	e := newRunnerEnv(t)
-	repo := e.mustRepo(t, e.fx.remote) // bare 远端路径，.git 后缀 → 视为远端
+	repo := e.mustRepo(t, e.fx.remote) // bare remote path, .git suffix → treated as remote
 	p := e.mustPipeline(t, repo.ID)
 	e.fake.Events = []FakeExecEvent{
 		{Channel: "agent", Text: "开始实施任务 1"},
@@ -374,10 +374,10 @@ func TestRunnerHappyPath(t *testing.T) {
 		t.Errorf("TestReport.Cmd = %q, want 空串（无测试命令，跳过）", tr.Cmd)
 	}
 
-	// 远端 bare 已收到任务分支。
+	// The bare remote has received the task branch.
 	runTestGit(t, e.fx.remote, "rev-parse", "--verify", "refs/heads/"+p.BranchName)
 
-	// repo 副本已克隆并回写 local_path。
+	// The repo has been cloned and local_path written back.
 	repo2, err := e.st.GetRepo(repo.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +387,7 @@ func TestRunnerHappyPath(t *testing.T) {
 		t.Errorf("repo.LocalPath = %q, want %q", repo2.LocalPath, wantClone)
 	}
 
-	// 执行器输入：worktree 路径、prompt 内容、无插件、预算传递、非恢复会话。
+	// Executor input: worktree path, prompt content, no plugins, budget passed through, non-resumed session.
 	if len(e.fake.Inputs) != 1 {
 		t.Fatalf("FakeExecutor.Run 调用 %d 次, want 1", len(e.fake.Inputs))
 	}
@@ -414,15 +414,15 @@ func TestRunnerHappyPath(t *testing.T) {
 	if in.ResumeSessionID != "" {
 		t.Errorf("ResumeSessionID = %q, want 空串（新管道）", in.ResumeSessionID)
 	}
-	// 快照文件已写入 worktree 并提交。
+	// Snapshot files written into the worktree and committed.
 	for _, f := range []string{"sentia/spec-v3.md", "sentia/plan.md"} {
 		if _, err := os.Stat(filepath.Join(in.Worktree, f)); err != nil {
 			t.Errorf("worktree 缺 %s: %v", f, err)
 		}
 	}
 
-	// 会话即时落库(T7 review Important-3):executor Run 开始即经 OnSession
-	// 落库,早于任何 agent 事件(Run 期间 OnEvent 桥出的),即早于 Run 返回。
+	// Session persisted immediately (T7 review Important-3): executor Run persists via OnSession the moment it
+	// starts, earlier than any agent event (bridged out by OnEvent during Run), i.e. earlier than Run returns.
 	var firstSession, firstAgentEvent = -1, -1
 	for i, s := range e.st.ops {
 		if strings.HasPrefix(s, "session:") && firstSession < 0 {
@@ -439,7 +439,7 @@ func TestRunnerHappyPath(t *testing.T) {
 		t.Errorf("会话落库(op#%d)晚于首个 agent 事件(op#%d),want 早于", firstSession, firstAgentEvent)
 	}
 
-	// 事件：各通道齐备、seq 管道内从 1 连续递增、阶段有序。
+	// Events: all channels present, seq consecutively increasing from 1 within the pipeline, ordered by stage.
 	evs := e.events(t, p.ID)
 	if len(evs) < 6 {
 		t.Fatalf("事件数 %d, want >= 6: %+v", len(evs), evs)
@@ -462,7 +462,7 @@ func TestRunnerHappyPath(t *testing.T) {
 	if !hasText(eventTexts(evs, "system"), "等待人工审核") {
 		t.Errorf("system 通道缺 reporting 收尾: %+v", eventTexts(evs, "system"))
 	}
-	// 阶段有序：首条 dispatch 事件 < 首条 agent 事件 < test 事件 < 收尾 system 事件。
+	// Stage ordering: first dispatch event < first agent event < test event < finalizing system event.
 	var firstDispatch, firstAgent, firstTest, lastSystem int64 = -1, -1, -1, -1
 	for _, ev := range evs {
 		switch ev.Channel {
@@ -488,7 +488,7 @@ func TestRunnerHappyPath(t *testing.T) {
 	}
 }
 
-// TestClaimRace：5 个 goroutine 并发 ClaimPipeline，同一 queued 管道恰被认领一次。
+// TestClaimRace: 5 goroutines concurrently ClaimPipeline; the single queued pipeline is claimed exactly once.
 func TestClaimRace(t *testing.T) {
 	st := openRunnerStore(t)
 	p := &model.AgentPipeline{
@@ -541,20 +541,20 @@ func TestClaimRace(t *testing.T) {
 	}
 }
 
-// TestRunOnce：--once 模式的单轮语义——空库返回 false；有 queued 时恰好
-// 认领执行一条即返回 true（其余保持 queued，不排队消费），执行结果与
-// Loop 路径一致（本地 repo → waiting_review）。
+// TestRunOnce: single-round semantics of --once mode — an empty store returns false; with queued present it claims and
+// executes exactly one then returns true (the rest stay queued, not consumed as a queue), and the execution result is
+// consistent with the Loop path (local repo → waiting_review).
 func TestRunOnce(t *testing.T) {
 	e := newRunnerEnv(t)
-	repo := e.mustRepo(t, e.fx.work) // 本地路径 repo，免推送
+	repo := e.mustRepo(t, e.fx.work) // local-path repo, no push needed
 	ctx := context.Background()
 
-	// 空库：无任务，false。
+	// Empty store: no tasks, false.
 	if e.r.RunOnce(ctx) {
 		t.Fatal("空库 RunOnce 应返回 false")
 	}
 
-	// 两条 queued：单轮只消费第一条，第二条保持 queued。
+	// Two queued: a single round consumes only the first; the second stays queued.
 	p1 := e.mustPipeline(t, repo.ID)
 	p2 := e.mustPipeline(t, repo.ID)
 	if !e.r.RunOnce(ctx) {
@@ -575,7 +575,7 @@ func TestRunOnce(t *testing.T) {
 		t.Fatalf("p2 状态 = %q, want queued（单轮不连续消费）", rest.Status)
 	}
 
-	// 再各跑一轮：消费第二条，之后空转 false。
+	// Run one more round each: consumes the second, then idles with false.
 	if !e.r.RunOnce(ctx) {
 		t.Fatal("第二条 queued 应被认领")
 	}
@@ -584,11 +584,11 @@ func TestRunOnce(t *testing.T) {
 	}
 }
 
-// TestRunnerLocalRepoNoPush：本地路径 repo（非远端 URL）→ 不推送（Pushed=false）
-// 但完整走到 waiting_review，且不回写 local_path。
+// TestRunnerLocalRepoNoPush: a local-path repo (not a remote URL) → no push (Pushed=false)
+// but the flow completes to waiting_review, and local_path is not written back.
 func TestRunnerLocalRepoNoPush(t *testing.T) {
 	e := newRunnerEnv(t)
-	repo := e.mustRepo(t, e.fx.work) // 本地工作副本路径，无 .git 后缀 → 本地 repo
+	repo := e.mustRepo(t, e.fx.work) // local working-copy path, no .git suffix → local repo
 	p := e.mustPipeline(t, repo.ID)
 
 	if err := e.r.runOne(context.Background(), p); err != nil {
@@ -619,15 +619,15 @@ func TestRunnerLocalRepoNoPush(t *testing.T) {
 		t.Error("system 通道缺 reporting 收尾事件")
 	}
 
-	// 用户仓库的本地 git 配置未被改写(T7 review Important-2):identity 走
-	// 提交时 -c 命令级注入,linked worktree 的 git config 不落共享配置。
+	// The user repo's local git config is not rewritten (T7 review Important-2): identity goes
+	// through per-invocation -c injection at commit time; a linked worktree's git config never lands in the shared config.
 	for _, cfg := range [][2]string{{"user.name", "Sentia Test"}, {"user.email", "test@sentia.local"}} {
 		got := strings.TrimSpace(runTestGit(t, e.fx.work, "config", "--local", cfg[0]))
 		if got != cfg[1] {
 			t.Errorf("用户 repo %s 被改写为 %q, want 保持 %q", cfg[0], got, cfg[1])
 		}
 	}
-	// 快照提交的作者即命令级注入的 sentia-agent 身份。
+	// The snapshot commit's author is exactly the sentia-agent identity injected at the command level.
 	wtDir := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
 	for _, who := range [][2]string{{"--format=%an", "sentia-agent"}, {"--format=%ae", "agent@sentia.local"}} {
 		got := strings.TrimSpace(runTestGit(t, wtDir, "log", "-1", who[0]))
@@ -637,15 +637,15 @@ func TestRunnerLocalRepoNoPush(t *testing.T) {
 	}
 }
 
-// TestRunnerPauseDuringReporting：pause 落在 reporting 窗口(RunTests 之后、
-// waiting_review 终态写之前)时,runner 终态写前复查状态——不覆盖 API 已写
-// 的 paused,发 system 事件后按 interrupted 语义退出(reporting 前段已完成的
-// 推送/统计保留)。
+// TestRunnerPauseDuringReporting: when pause lands inside the reporting window (after RunTests,
+// before the waiting_review terminal-state write), the runner re-checks the status before the terminal write — it does not overwrite the API-written
+// paused, emits a system event and exits with interrupted semantics (the push/stats already completed in the earlier
+// reporting phase are preserved).
 func TestRunnerPauseDuringReporting(t *testing.T) {
 	e := newRunnerEnv(t)
 	repo := e.mustRepo(t, e.fx.remote)
 	p := e.mustPipeline(t, repo.ID)
-	// runner 推进到 reporting 的瞬间,模拟 API 并发把管道置 paused。
+	// At the instant the runner advances to reporting, simulate the API concurrently setting the pipeline to paused.
 	e.st.pauseBeforeStatus = "reporting"
 
 	if err := e.r.runOne(context.Background(), p); err != nil {
@@ -670,8 +670,8 @@ func TestRunnerPauseDuringReporting(t *testing.T) {
 	}
 }
 
-// TestRunnerExecutorError：Fake 执行器报错 → 状态 failed、Error 非空含原因、
-// system 事件记录错误、执行器被调用过一次。
+// TestRunnerExecutorError: the Fake executor errors → status failed, Error non-empty with the cause,
+// a system event records the error, and the executor was called exactly once.
 func TestRunnerExecutorError(t *testing.T) {
 	e := newRunnerEnv(t)
 	e.fake.Err = fmt.Errorf("cli 进程崩溃")
@@ -703,8 +703,8 @@ func TestRunnerExecutorError(t *testing.T) {
 	}
 }
 
-// TestRunnerUnavailableExecutor：执行器不可用 → 认领后立即 failed（原因进
-// Error）、不创建 worktree、Run 从未被调用。
+// TestRunnerUnavailableExecutor: executor unavailable → fails immediately after claiming (cause goes into
+// Error), no worktree created, Run never called.
 func TestRunnerUnavailableExecutor(t *testing.T) {
 	e := newRunnerEnv(t)
 	e.fake.UnavailReason = "claude CLI 不在 PATH"
@@ -737,20 +737,20 @@ func TestRunnerUnavailableExecutor(t *testing.T) {
 	}
 }
 
-// TestRunnerResumeReusesWorktree（C1 终审）：跑到 coding 后被置 paused →
-// resume（paused→queued）→ 再 runOne 复用既有 worktree 目录成功——此前
-// AddWorktree 对已存在目录直接报错，重下发必炸。断言：目录全程保留、两轮
-// 执行器输入的 Worktree 相同、第二轮 dispatch 事件标记 worktree_reused、
-// 最终 waiting_review。
+// TestRunnerResumeReusesWorktree (C1 final review): runs to coding then is set to paused →
+// resume (paused→queued) → the next runOne successfully reuses the existing worktree directory — previously
+// AddWorktree errored outright on an existing directory, so re-dispatch always blew up. Assertions: the directory survives throughout, both rounds'
+// executor inputs share the same Worktree, the second round's dispatch event is marked worktree_reused,
+// and the final status is waiting_review.
 func TestRunnerResumeReusesWorktree(t *testing.T) {
 	e := newRunnerEnv(t)
 	repo := e.mustRepo(t, e.fx.remote)
 	p := e.mustPipeline(t, repo.ID)
-	// runner 推进到 coding 的瞬间模拟 API 把管道翻成 paused。
+	// At the instant the runner advances to coding, simulate the API flipping the pipeline to paused.
 	e.st.pauseBeforeStatus = "coding"
 
-	// 第一轮：dispatching 正常建 worktree，coding 中途 paused，按
-	// interrupted 语义退出（nil error，不覆盖 paused）。
+	// Round 1: dispatching builds the worktree normally; paused mid-coding; exits with
+	// interrupted semantics (nil error, does not overwrite paused).
 	if err := e.r.runOne(context.Background(), p); err != nil {
 		t.Fatalf("runOne #1 = %v, want nil（paused 退出按 interrupted 语义）", err)
 	}
@@ -772,7 +772,7 @@ func TestRunnerResumeReusesWorktree(t *testing.T) {
 		t.Errorf("首轮 dispatch 不应标记复用, got %d", n)
 	}
 
-	// resume：paused→queued（镜像 store.ResumePipelineToQueued，session 保留）。
+	// resume: paused→queued (mirroring store.ResumePipelineToQueued, session kept).
 	if err := e.st.db.Model(&model.AgentPipeline{}).Where("id = ?", p.ID).
 		Updates(map[string]any{"status": "queued", "stage": "dispatching"}).Error; err != nil {
 		t.Fatal(err)
@@ -785,8 +785,8 @@ func TestRunnerResumeReusesWorktree(t *testing.T) {
 		t.Fatalf("resume 后应认领同一条管道, got %+v", p2)
 	}
 
-	// 第二轮：worktree 目录已存在 → 复用（不 AddWorktree、不检出基线），
-	// 快照重写幂等，跑通全流程。
+	// Round 2: the worktree directory already exists → reused (no AddWorktree, no baseline checkout),
+	// snapshot rewrite is idempotent, and the full flow completes.
 	if err := e.r.runOne(context.Background(), p2); err != nil {
 		t.Fatalf("runOne #2（resume 复用 worktree）: %v", err)
 	}
@@ -805,7 +805,7 @@ func TestRunnerResumeReusesWorktree(t *testing.T) {
 			t.Errorf("第 %d 轮 ExecInput.Worktree = %q, want 复用 %q", i+1, in.Worktree, wtDir)
 		}
 	}
-	// resume 会话：第二轮携带第一轮记录的 session_id。
+	// resume session: round 2 carries round 1's recorded session_id.
 	if got.SessionID == "" {
 		t.Error("resume 轮 SessionID 为空（应续跑会话）")
 	}
@@ -814,16 +814,16 @@ func TestRunnerResumeReusesWorktree(t *testing.T) {
 	}
 }
 
-// TestRunnerRetryAfterCodingFailure（C1 终审）：coding 失败 → failed（worktree
-// 保留，ADR 0005 语义）→ retry（failed→queued，全新执行）→ 重跑成功复用同一
-// worktree 目录。此前 AddWorktree 对已存在目录报错，retry 必炸。
+// TestRunnerRetryAfterCodingFailure (C1 final review): coding fails → failed (worktree
+// kept, ADR 0005 semantics) → retry (failed→queued, fresh execution) → the re-run succeeds reusing the same
+// worktree directory. Previously AddWorktree errored on an existing directory, so retry always blew up.
 func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 	e := newRunnerEnv(t)
 	e.fake.Err = fmt.Errorf("cli 进程崩溃")
 	repo := e.mustRepo(t, e.fx.remote)
 	p := e.mustPipeline(t, repo.ID)
 
-	// 第一轮：coding 阶段执行器报错 → failed，worktree 保留。
+	// Round 1: the executor errors in the coding stage → failed, worktree kept.
 	if err := e.r.runOne(context.Background(), p); err == nil {
 		t.Fatal("runOne #1 应返回执行错误")
 	}
@@ -839,8 +839,8 @@ func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 		t.Fatalf("failed 后 worktree 应保留: %v", serr)
 	}
 
-	// retry：failed→queued（镜像 store.ResumePipelineToQueued：清 session、
-	// 清 error/finished_at 残留），执行器恢复健康后重跑。
+	// retry: failed→queued (mirroring store.ResumePipelineToQueued: clears session,
+	// clears error/finished_at residuals); after the executor recovers, re-run.
 	e.fake.Err = nil
 	if err := e.st.db.Model(&model.AgentPipeline{}).Where("id = ?", p.ID).
 		Updates(map[string]any{"status": "queued", "stage": "dispatching", "session_id": ""}).Error; err != nil {
@@ -869,6 +869,6 @@ func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 	if n := dispatchReuseCount(t, e, p.ID); n != 1 {
 		t.Errorf("retry 轮 dispatch 应恰有一条 worktree_reused 事件, got %d", n)
 	}
-	// 远端 bare 已收到任务分支（重跑的推送路径走通）。
+	// The bare remote has received the task branch (the re-run's push path works).
 	runTestGit(t, e.fx.remote, "rev-parse", "--verify", "refs/heads/"+p.BranchName)
 }

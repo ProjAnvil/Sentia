@@ -10,17 +10,17 @@ import (
 	"sentia/internal/model"
 )
 
-// pluginFixture 描述一个可作为插件源使用的本地 bare 远端仓。
+// pluginFixture describes a local bare remote repo usable as a plugin source.
 type pluginFixture struct {
-	remote string // bare 远端路径(CloneOrPull 的 URL)
-	head   string // 初始 commit hash(tag 指向它)
-	tag    string // 初始 tag 名(v1.0.0)
-	work   string // 工作副本(供测试向远端追加 commit)
+	remote string // bare remote path (the URL for CloneOrPull)
+	head   string // initial commit hash (the tag points to it)
+	tag    string // initial tag name (v1.0.0)
+	work   string // working copy (for tests to append commits to the remote)
 }
 
-// newPluginFixture 构造插件源仓:bare 远端 + 工作副本,内容含
-// .claude-plugin/plugin.json(withManifest=false 时省略)+ skills/<name>/SKILL.md
-// + hooks/pre-commit.sh;打 tag v1.0.0 后推送。testing.Short() 时跳过。
+// newPluginFixture builds the plugin source repo: bare remote + working copy, contents including
+// .claude-plugin/plugin.json (omitted when withManifest=false) + skills/<name>/SKILL.md
+// + hooks/pre-commit.sh; tags v1.0.0 then pushes. Skipped under testing.Short().
 func newPluginFixture(t *testing.T, name string, withManifest bool) *pluginFixture {
 	t.Helper()
 	if testing.Short() {
@@ -69,7 +69,7 @@ func newPluginFixture(t *testing.T, name string, withManifest bool) *pluginFixtu
 	return fx
 }
 
-// writeLocalPlugin 在 dir 写一个合法的本地插件目录(plugin.json + skills)。
+// writeLocalPlugin writes a valid local plugin directory under dir (plugin.json + skills).
 func writeLocalPlugin(t *testing.T, dir, name string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, ".claude-plugin"), 0o755); err != nil {
@@ -110,7 +110,7 @@ func TestMaterializePlugins(t *testing.T) {
 		t.Fatalf("got %d plugins (%+v), want 3", len(got), got)
 	}
 
-	// alpha(git,rev=commit hash):路径 <pluginsDir>/alpha@<rev>,HEAD 即 pin。
+	// alpha (git, rev=commit hash): path <pluginsDir>/alpha@<rev>, HEAD is the pin.
 	alphaPath := filepath.Join(pluginsDir, "alpha@"+fxGit.head)
 	if got[0].Name != "alpha" || got[0].Rev != fxGit.head || got[0].Path != alphaPath {
 		t.Errorf("alpha = %+v, want {alpha %s %s}", got[0], fxGit.head, alphaPath)
@@ -127,7 +127,7 @@ func TestMaterializePlugins(t *testing.T) {
 		t.Errorf("alpha SKILL.md missing: %v", err)
 	}
 
-	// beta(market,rev=tag):路径含 tag 名,HEAD 为 tag 指向的 commit。
+	// beta (market, rev=tag): path contains the tag name, HEAD is the commit the tag points to.
 	betaPath := filepath.Join(pluginsDir, "beta@"+fxMarket.tag)
 	if got[1].Name != "beta" || got[1].Rev != fxMarket.tag || got[1].Path != betaPath {
 		t.Errorf("beta = %+v, want {beta %s %s}", got[1], fxMarket.tag, betaPath)
@@ -138,7 +138,7 @@ func TestMaterializePlugins(t *testing.T) {
 		t.Errorf("beta HEAD = %s, want tag target %s", head, fxMarket.head)
 	}
 
-	// gamma(local):路径即本地目录,不复制、不克隆。
+	// gamma (local): the path is the local directory itself — no copy, no clone.
 	if got[2].Name != "gamma" || got[2].Path != localDir {
 		t.Errorf("gamma = %+v, want {gamma %s %s}", got[2], localDir, localDir)
 	}
@@ -146,7 +146,7 @@ func TestMaterializePlugins(t *testing.T) {
 		t.Errorf("gamma plugin.json missing: %v", err)
 	}
 
-	// 克隆出的仓必须带本地 git identity(无全局 identity 环境可 commit)。
+	// The cloned repo must carry a local git identity (needed to commit in an environment without a global identity).
 	if v := strings.TrimSpace(runTestGit(t, alphaPath, "config", "user.name")); v != "sentia-agent" {
 		t.Errorf("alpha user.name = %q, want sentia-agent", v)
 	}
@@ -171,7 +171,7 @@ func TestMaterializeIdempotent(t *testing.T) {
 		t.Fatalf("stat %s: %v", target, err)
 	}
 
-	// 远端前进一个 commit;若二次物化重新 clone/pull,HEAD 与 mtime 都会变。
+	// The remote advances by one commit; if the second materialization re-clones/pulls, both HEAD and mtime change.
 	if err := os.WriteFile(filepath.Join(fx.work, "README.md"), []byte("v2\n"), 0o644); err != nil {
 		t.Fatalf("write README: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestMaterializeBadPlugin(t *testing.T) {
 	tmp := t.TempDir()
 	pluginsDir := filepath.Join(tmp, "plugins")
 
-	// git 仓存在但无 .claude-plugin/plugin.json:错误须含插件名。
+	// Git repo exists but has no .claude-plugin/plugin.json: the error must contain the plugin name.
 	fxNoManifest := newPluginFixture(t, "broken", false)
 	_, err := MaterializePlugins(pluginsDir, []model.PluginItem{
 		{Name: "broken", SourceType: "git", Rev: fxNoManifest.head, GitURL: fxNoManifest.remote},
@@ -216,7 +216,7 @@ func TestMaterializeBadPlugin(t *testing.T) {
 		t.Errorf("error should mention plugin name %q: %s", "broken", err)
 	}
 
-	// local 项目录无 plugin.json:错误含插件名。
+	// The local directory has no plugin.json: the error contains the plugin name.
 	badLocal := filepath.Join(tmp, "bad-local")
 	if err := os.MkdirAll(badLocal, 0o755); err != nil {
 		t.Fatalf("mkdir bad-local: %v", err)
@@ -231,7 +231,7 @@ func TestMaterializeBadPlugin(t *testing.T) {
 		t.Errorf("error should mention plugin name %q: %s", "gamma", err)
 	}
 
-	// rev 不存在:错误含插件名与 rev。
+	// Nonexistent rev: the error contains the plugin name and the rev.
 	fxGood := newPluginFixture(t, "good", true)
 	const badRev = "no-such-rev-xyz"
 	_, err = MaterializePlugins(pluginsDir, []model.PluginItem{
@@ -244,7 +244,7 @@ func TestMaterializeBadPlugin(t *testing.T) {
 		t.Errorf("error should mention plugin %q and rev %q: %s", "good", badRev, err)
 	}
 
-	// market/git 项缺 GitURL:错误含插件名。
+	// market/git entry missing GitURL: the error contains the plugin name.
 	_, err = MaterializePlugins(pluginsDir, []model.PluginItem{
 		{Name: "orphan", SourceType: "market", Rev: "abc1234"},
 	})
@@ -261,8 +261,8 @@ func TestMaterializeCleansResidueOnCloneFailure(t *testing.T) {
 	pluginsDir := filepath.Join(tmp, "plugins")
 	fx := newPluginFixture(t, "alpha", true)
 
-	// 人为制造坏 target 目录:非 git 内容,使 CloneOrPull 走 pull 分支时
-	// PlainOpen 失败(等价于克隆中途失败留下的残缺仓)。
+	// Artificially break the target directory: non-git content so that when CloneOrPull takes the pull branch,
+	// PlainOpen fails (equivalent to a broken repo left behind by a clone interrupted mid-way).
 	target := filepath.Join(pluginsDir, "alpha@"+fx.head)
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		t.Fatalf("mkdir residue: %v", err)
@@ -273,7 +273,7 @@ func TestMaterializeCleansResidueOnCloneFailure(t *testing.T) {
 
 	items := []model.PluginItem{{Name: "alpha", SourceType: "git", Rev: fx.head, GitURL: fx.remote}}
 
-	// 第一次调用:报错(含插件名)且残留目录被清理,可自愈。
+	// First call: error (with the plugin name) and the residual directory cleaned up — self-healing works.
 	_, err := MaterializePlugins(pluginsDir, items)
 	if err == nil {
 		t.Fatal("MaterializePlugins(bad residue) = nil, want error")
@@ -285,7 +285,7 @@ func TestMaterializeCleansResidueOnCloneFailure(t *testing.T) {
 		t.Errorf("residue dir %s not cleaned after failed materialize: %v", target, err)
 	}
 
-	// 第二次调用(远端正常):从干净 clone 开始,应成功。
+	// Second call (remote healthy): starts from a clean clone and should succeed.
 	got, err := MaterializePlugins(pluginsDir, items)
 	if err != nil {
 		t.Fatalf("retry MaterializePlugins: %v", err)

@@ -10,8 +10,8 @@ import (
 	claude "github.com/ProjAnvil/claude-agent-sdk-golang"
 )
 
-// lookHelper 从 PATH 解析测试辅助二进制;环境缺失时跳过用例
-// (true/false 在 darwin/linux 均随系统提供,路径不同)。
+// lookHelper resolves the test helper binary from PATH; skip the cases when absent from the environment
+// (true/false ship with the system on both darwin/linux, with differing paths).
 func lookHelper(t *testing.T, name string) string {
 	t.Helper()
 	p, err := exec.LookPath(name)
@@ -21,12 +21,12 @@ func lookHelper(t *testing.T, name string) string {
 	return p
 }
 
-// settingsMap 把 map 闭包化成 Executor 需要的设置读取函数。
+// settingsMap closures the map into the settings-reading function the Executor needs.
 func settingsMap(m map[string]string) func(string) string {
 	return func(key string) string { return m[key] }
 }
 
-// taskBranchForPolicy 是策略测试共用的工作分支。
+// taskBranchForPolicy is the working branch shared by policy tests.
 const taskBranchForPolicy = "sentia/feature-7-1700000000"
 
 func TestFindExecutor(t *testing.T) {
@@ -65,7 +65,7 @@ func TestClaudeExecutorUnavailable(t *testing.T) {
 	})
 
 	t.Run("version 探测失败", func(t *testing.T) {
-		falseBin := lookHelper(t, "false") // 存在但 --version 必然非零退出
+		falseBin := lookHelper(t, "false") // Exists but --version necessarily exits non-zero
 		ex := NewClaudeExecutor(settingsMap(map[string]string{
 			SettingAgentCLIPath: falseBin,
 		}))
@@ -79,7 +79,7 @@ func TestClaudeExecutorUnavailable(t *testing.T) {
 	})
 
 	t.Run("可用", func(t *testing.T) {
-		trueBin := lookHelper(t, "true") // 存在且任意参数零退出
+		trueBin := lookHelper(t, "true") // Exists and exits zero for any arguments
 		ex := NewClaudeExecutor(settingsMap(map[string]string{
 			SettingAgentCLIPath: trueBin,
 		}))
@@ -141,7 +141,7 @@ func TestOptionAssembly(t *testing.T) {
 		t.Errorf("Resume = %q, want %q", opts.Resume, "sess-9")
 	}
 
-	// 默认值:MaxTurns 兜底 200、无插件、无 resume。
+	// Defaults: MaxTurns falls back to 200, no plugins, no resume.
 	def := buildClaudeOptions(ExecInput{})
 	if def.MaxTurns != 200 {
 		t.Errorf("默认 MaxTurns = %d, want 200", def.MaxTurns)
@@ -170,7 +170,7 @@ func TestSettingsFallback(t *testing.T) {
 		t.Errorf("maxBudgetUSD = %v, want 9.5", got)
 	}
 
-	// 空/非法回退。
+	// Empty/invalid falls back.
 	def := NewClaudeExecutor(nil)
 	if got := def.cliPath(); got != "claude" {
 		t.Errorf("默认 cliPath = %q, want \"claude\"", got)
@@ -294,7 +294,7 @@ func TestFakeExecutor(t *testing.T) {
 		t.Error("FakeExecutor 默认应可用")
 	}
 
-	// 可配置错误与不可用（断码化 §6.3：errors.Is 替代 err.Error() 文本相等）。
+	// Configurable error and unavailable (coded assertions §6.3: errors.Is instead of err.Error() text equality).
 	boom := errors.New("boom")
 	fkErr := &FakeExecutor{Err: boom}
 	if _, err := fkErr.Run(ExecInput{Ctx: context.Background()}); err == nil || !errors.Is(err, boom) {
@@ -315,7 +315,7 @@ func TestInterruptRegistry(t *testing.T) {
 	if called != 1 {
 		t.Fatalf("Interrupt(7) 后 called = %d, want 1", called)
 	}
-	ex.Interrupt(999) // 未注册:不 panic、不影响
+	ex.Interrupt(999) // Not registered: no panic, no impact
 	if called != 1 {
 		t.Errorf("未注册的 Interrupt 不应触发 cancel,called = %d", called)
 	}
@@ -332,18 +332,18 @@ func TestInterruptRegistrySameID(t *testing.T) {
 	tok1 := ex.registerCancel(7, func() { called1++ })
 	tok2 := ex.registerCancel(7, func() { called2++ })
 
-	// 同 ID 并发/续跑:Interrupt 命中最新注册。
+	// Same-ID concurrent/resumed run: Interrupt hits the latest registration.
 	ex.Interrupt(7)
 	if called2 != 1 || called1 != 0 {
 		t.Fatalf("Interrupt(7) 应触发最新注册,called1=%d called2=%d, want 0/1", called1, called2)
 	}
-	// 先结束的 Run(tok1)注销:条目此刻属 tok2,不得误删。
+	// The Run(tok1) that finished first deregisters: the entry now belongs to tok2 and must not be deleted by mistake.
 	ex.unregisterCancel(7, tok1)
 	ex.Interrupt(7)
 	if called2 != 2 {
 		t.Fatalf("tok1 注销不应影响 tok2 在途注册,第二次 Interrupt 后 called2 = %d, want 2", called2)
 	}
-	// tok2 自己注销后清空。
+	// Cleared after tok2 itself deregisters.
 	ex.unregisterCancel(7, tok2)
 	ex.Interrupt(7)
 	if called2 != 2 || called1 != 0 {

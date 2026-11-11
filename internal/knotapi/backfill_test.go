@@ -1,12 +1,12 @@
-// backfill_test.go：repo_groups 一次性回填（ADR 0003）测试。
+// backfill_test.go: tests for the one-shot repo_groups backfill (ADR 0003).
 package knotapi
 
 import (
 	"testing"
 
 	knotmodels "github.com/ProjAnvil/knot/models"
-	_ "github.com/ncruces/go-sqlite3/driver" // 注册 sqlite3 驱动
-	_ "github.com/ncruces/go-sqlite3/embed"  // 内嵌 SQLite WASM 二进制
+	_ "github.com/ncruces/go-sqlite3/driver" // Register the sqlite3 driver
+	_ "github.com/ncruces/go-sqlite3/embed"  // Embed the SQLite WASM binary
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -14,7 +14,7 @@ import (
 	"sentia/internal/model"
 )
 
-// openBackfillDB 建临时库：repos + repo_groups + knot_ 表（经 New）。
+// openBackfillDB builds a temp DB: repos + repo_groups + knot_ tables (via New).
 func openBackfillDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/backfill.db"), &gorm.Config{
@@ -36,7 +36,7 @@ func TestBackfillRepoGroups(t *testing.T) {
 	db := openBackfillDB(t)
 	repos := []model.Repo{
 		{ID: 1, ProjectID: 1, Name: "payment"},
-		{ID: 2, ProjectID: 1, Name: "已改名"},           // 改过名：与任何分组不同名 → 不补
+		{ID: 2, ProjectID: 1, Name: "已改名"},           // Renamed: differs from every group name → no backfill
 		{ID: 3, ProjectID: 1, Name: "customer"},
 	}
 	if err := db.Create(&repos).Error; err != nil {
@@ -50,10 +50,10 @@ func TestBackfillRepoGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := GetOrCreateGroup(db, "无关分组"); err != nil { // 无同名 repo → 不产生关联
+	if _, err := GetOrCreateGroup(db, "无关分组"); err != nil { // No same-named repo → no association created
 		t.Fatal(err)
 	}
-	// 已有显式关联（repo2 改名前留下的 payment 关联）：回填不得动它
+	// Explicit association already present (the payment association left before repo2 was renamed): the backfill must not touch it
 	if err := db.Create(&model.RepoGroup{RepoID: 2, GroupID: pay.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestBackfillRepoGroups(t *testing.T) {
 		}
 	}
 
-	// 幂等：重跑不重复、不改动
+	// Idempotent: re-running neither duplicates nor changes
 	if err := BackfillRepoGroups(db); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestBackfillRepoGroups(t *testing.T) {
 	}
 }
 
-// knot 表未建（首启窗口）或无 repo：跳过、不报错。
+// knot tables not built (first-startup window) or no repos: skip, no error.
 func TestBackfillRepoGroupsSkips(t *testing.T) {
 	tests := []struct {
 		name string
@@ -127,7 +127,7 @@ func TestBackfillRepoGroupsSkips(t *testing.T) {
 	}
 }
 
-// ListAPIsByGroupIDs：按分组 ID 集合过滤，空集合/表缺失安全返回空。
+// ListAPIsByGroupIDs: filter by the group-ID set; empty set/missing table safely returns empty.
 func TestListAPIsByGroupIDs(t *testing.T) {
 	db := openBackfillDB(t)
 	g1, err := GetOrCreateGroup(db, "payment")

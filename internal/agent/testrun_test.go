@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// goTestJSONFixture 是 go test -json 的混合输出样本:pass/fail/skip 用例、
-// 包级事件(不计用例)、非 JSON 行(编译错误/panic)、截断 JSON 行、
-// {} 前后空白、未知 Action 与 JSON 后带多余尾部的行。
+// goTestJSONFixture is a mixed go test -json sample: pass/fail/skip cases,
+// package-level events (not counted as cases), non-JSON lines (compile errors/panic), a truncated JSON line,
+// whitespace around {}, unknown Actions, and a line with extra trailing content after the JSON.
 const goTestJSONFixture = `
 {"Action":"start","Package":"tmp"}
 {"Action":"run","Package":"tmp","Test":"TestOK"}
@@ -123,8 +123,8 @@ func TestRunTestsEmptyCmd(t *testing.T) {
 
 func TestRunTestsGo(t *testing.T) {
 	lookHelper(t, "go")
-	// 临时 module 无外部依赖:清掉 GOFLAGS(-mod=vendor 等)并禁用 go.work,
-	// 防止外层环境干扰子进程 go test。
+	// The temp module has no external dependencies: clear GOFLAGS (-mod=vendor etc.) and disable go.work,
+	// to keep the outer environment from interfering with the subprocess go test.
 	t.Setenv("GOFLAGS", "")
 	t.Setenv("GOWORK", "off")
 
@@ -179,7 +179,7 @@ func TestFail(t *testing.T) {
 	t.Fatal("必败用例")
 }
 `)
-		rep, err := RunTests(context.Background(), dir, nil) // onLine 为 nil 亦可用
+		rep, err := RunTests(context.Background(), dir, nil) // onLine being nil also works
 		if err != nil {
 			t.Fatalf("存在失败用例(exit 非零)不应是 error: %v", err)
 		}
@@ -263,8 +263,8 @@ func TestRunTestsStartupFailures(t *testing.T) {
 	})
 }
 
-// writeTmpGoModule 在临时目录创建最小 go module(module tmp)并写入给定
-// 测试函数源码,返回目录路径。
+// writeTmpGoModule creates a minimal go module (module tmp) in a temp dir and writes the given
+// test function source, returning the directory path.
 func writeTmpGoModule(t *testing.T, testFuncs string) string {
 	t.Helper()
 	dir := t.TempDir()

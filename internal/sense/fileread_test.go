@@ -1,5 +1,5 @@
-// fileread_test.go：仓库文件读取器单元测试——路径穿越与符号链接逃逸拒绝、
-// 二进制探测、全文件模式、1MB 截断、行窗口语义、语言白名单映射。
+// fileread_test.go: unit tests for the repo file reader — path traversal and symlink-escape rejection,
+// binary detection, full-file mode, 1MB truncation, line-window semantics, language allowlist mapping.
 package sense
 
 import (
@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// writeFixture 在 dir 下写文件 name（自动建父目录）。
+// writeFixture writes the file name under dir (parent dirs auto-created).
 func writeFixture(t *testing.T, dir, name, content string) {
 	t.Helper()
 	full := filepath.Join(dir, name)
@@ -71,7 +71,7 @@ func TestReadRepoFileFullMode(t *testing.T) {
 
 func TestReadRepoFileTruncate(t *testing.T) {
 	root := t.TempDir()
-	src := strings.Repeat("a\n", 800<<10) // 1.6MB 文本，介于 1MB 与 10MB 之间
+	src := strings.Repeat("a\n", 800<<10) // 1.6MB text, between 1MB and 10MB
 	writeFixture(t, root, "big.txt", src)
 	fc, err := ReadRepoFile(root, "big.txt", LineWindow{})
 	if err != nil {
@@ -105,7 +105,7 @@ func TestReadRepoFileWindow(t *testing.T) {
 	if fc.TotalLines != 60 {
 		t.Errorf("TotalLines = %d，期望 60", fc.TotalLines)
 	}
-	if want := strings.Join(lines[10:30], "\n"); fc.Content != want { // 第 11–30 行
+	if want := strings.Join(lines[10:30], "\n"); fc.Content != want { // lines 11–30
 		t.Errorf("Content = %q，期望第 11–30 行 %q", fc.Content, want)
 	}
 	if fc.Offset != 10 || fc.Limit != 20 {

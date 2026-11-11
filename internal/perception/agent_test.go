@@ -1,8 +1,8 @@
-// agent_test.go：Task 9 感知 agent 离线全链测试——scriptedModel 双打（仿
-// langchain-golang examples/mcp-tools），MCP 工具经 partners/mcp InProcess
-// 连 server 内嵌的同一 *mcpserver.MCPServer 实例（同一实例双面：写工具与
-// HTTP /mcp 面共享 handler）。外部测试包（perception_test）以绕开
-// server → perception 的接线依赖环。
+// agent_test.go: offline full-flow tests for the Task 9 perception agent — a scriptedModel test double (after the
+// langchain-golang examples/mcp-tools pattern); MCP tools connect through partners/mcp InProcess
+// to the same *mcpserver.MCPServer instance embedded in the server (one instance, two faces: the write tools and the
+// HTTP /mcp surface share handlers). External test package (perception_test) to bypass
+// the server → perception wiring dependency cycle.
 package perception_test
 
 import (
@@ -25,8 +25,8 @@ import (
 	"sentia/internal/store"
 )
 
-// scriptedModel：离线 ChatModel 双打，BindTools 自返回（ToolCalling 能力
-// 申报为 true）。响应序列逐次弹出，耗尽即报错。
+// scriptedModel: an offline ChatModel test double; BindTools returns itself (ToolCalling capability
+// declared as true). Responses pop from the sequence one at a time; exhaustion is an error.
 type scriptedModel struct {
 	mu        sync.Mutex
 	responses []messages.Message
@@ -76,7 +76,7 @@ func (m *scriptedModel) Capabilities() language.ChatModelCapabilities {
 	return language.ChatModelCapabilities{ToolCalling: true}
 }
 
-// scriptToolCall 构造一轮"模型请求调工具"的响应。
+// scriptToolCall constructs a "model requests a tool call" response turn.
 func scriptToolCall(id, name string, args map[string]any) messages.Message {
 	return messages.Message{
 		Role:      messages.RoleAI,
@@ -84,7 +84,7 @@ func scriptToolCall(id, name string, args map[string]any) messages.Message {
 	}
 }
 
-// openPerceptionStore 建临时库（OpenPlain；vec0 在测试二进制不可用）。
+// openPerceptionStore builds a temp DB (OpenPlain; vec0 unusable in the test binary).
 func openPerceptionStore(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.OpenPlain(t.TempDir()+"/perception.db", nil)
@@ -95,9 +95,9 @@ func openPerceptionStore(t *testing.T) *store.Store {
 	return s
 }
 
-// newDeps 组装 Deps：MCP server 取 server.Server 内嵌实例（与 HTTP /mcp
-// 面同一对象），模型注入 scriptedModel，Principal 注入系统主体（进程内
-// 写侧 entity:write 判定，规格 §5.1——server.Run 接线同款）。
+// newDeps assembles Deps: the MCP server takes server.Server's embedded instance (the same object as the HTTP /mcp
+// surface), the model injects the scriptedModel, and Principal injects the system principal (in-process
+// write-side entity:write decision, spec §5.1 — same wiring as server.Run).
 func newDeps(t *testing.T, st *store.Store, m language.ChatModel) perception.Deps {
 	t.Helper()
 	srv := &server.Server{St: st, DataDir: t.TempDir()}
@@ -111,7 +111,7 @@ func newDeps(t *testing.T, st *store.Store, m language.ChatModel) perception.Dep
 	}
 }
 
-// perceptionRepo 建项目 + repo（写侧工具校验 repo 存在与项目叠加，须真实行）。
+// perceptionRepo creates a project + repo (the write-side tool validates repo existence and the project overlay, so real rows are required).
 func perceptionRepo(t *testing.T, st *store.Store) int64 {
 	t.Helper()
 	p := &model.Project{Name: "perception-proj"}
@@ -125,7 +125,7 @@ func perceptionRepo(t *testing.T, st *store.Store) int64 {
 	return r.ID
 }
 
-// countAuditEvents 数 entity_type=perception + 指定 action 的审计事件。
+// countAuditEvents counts audit events with entity_type=perception + the given action.
 func countAuditEvents(t *testing.T, st *store.Store, taskID int64, action string) int {
 	t.Helper()
 	logs, err := st.ListAudit(store.AuditFilter{EntityType: "perception", EntityID: taskID})
@@ -141,11 +141,11 @@ func countAuditEvents(t *testing.T, st *store.Store, taskID int64, action string
 	return n
 }
 
-// TestRunPerceptionDraftAndEvents 全链：脚本 [list_files] → [read_file] →
-// [design_upsert_draft] → [finish]。断言草稿入库（status=draft source=ai）、
-// 3 次工具调用事件 + ≥3 次模型调用事件 + 1 次 done 事件、写工具经同一 MCP
-// 实例留下 mcp.tool 审计。Deps 注入系统主体（server.Run 接线同款）——写
-// 工具 entity:write 判定经 InProcess ctx 透传放行。
+// TestRunPerceptionDraftAndEvents full flow: script [list_files] → [read_file] →
+// [design_upsert_draft] → [finish]. Asserts the draft is persisted (status=draft source=ai),
+// 3 tool-call events + ≥3 model-call events + 1 done event, and the write tool leaving an
+// mcp.tool audit through the same MCP instance. Deps injects the system principal (same wiring as server.Run) — the write
+// tool's entity:write decision passes through the InProcess ctx.
 func TestRunPerceptionDraftAndEvents(t *testing.T) {
 	st := openPerceptionStore(t)
 	repoID := perceptionRepo(t, st)
@@ -168,7 +168,7 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 		t.Fatalf("RunPerception: %v", err)
 	}
 
-	// 草稿入库：status=draft、source=ai、内容来自工具参数。
+	// Draft persisted: status=draft, source=ai, content from the tool parameters.
 	list, err := st.ListDesigns(store.DesignKindEnum, repoID)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 		t.Fatalf("草稿内容不符: %+v", r)
 	}
 
-	// 事件表（entity_type=perception）：3 次工具调用、≥3 次模型调用、1 次收尾。
+	// Event table (entity_type=perception): 3 tool calls, ≥3 model calls, 1 finalization.
 	if n := countAuditEvents(t, st, 7, "perception.tool_call"); n != 3 {
 		t.Errorf("工具调用事件应 3 条, got %d", n)
 	}
@@ -196,7 +196,7 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 		t.Errorf("done 事件应 1 条, got %d", n)
 	}
 
-	// 同一 MCP 实例双面：写工具调用也落 mcp.tool 审计（HTTP 面同款路径）。
+	// One MCP instance, two faces: write-tool calls also leave an mcp.tool audit (same path as the HTTP surface).
 	mcpLogs, err := st.ListAudit(store.AuditFilter{EntityType: "repo", EntityID: repoID})
 	if err != nil {
 		t.Fatal(err)
@@ -212,9 +212,9 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 	}
 }
 
-// TestRunPerceptionWriteRequiresPrincipal fail-closed：Deps 未注入 Principal
-// （= 无显式授权主体）时写工具拒绝（工具级错误，任务本身不失败——模型收
-// 到错误结果继续收尾），草稿不落库。
+// TestRunPerceptionWriteRequiresPrincipal fail-closed: when Deps does not inject a Principal
+// (= no explicitly authorized principal) the write tool is denied (tool-level error; the task itself does not fail — the model receives
+// the error result and continues finalizing), and no draft is persisted.
 func TestRunPerceptionWriteRequiresPrincipal(t *testing.T) {
 	st := openPerceptionStore(t)
 	repoID := perceptionRepo(t, st)
@@ -239,8 +239,8 @@ func TestRunPerceptionWriteRequiresPrincipal(t *testing.T) {
 	}
 }
 
-// TestRunPerceptionRecursionLimit 永不收敛的脚本：递归上限内报错返回，
-// 不崩溃、不留半截状态（草稿不落库）。
+// TestRunPerceptionRecursionLimit a never-converging script: errors out within the recursion limit,
+// no crash, no half-done state (no draft persisted).
 func TestRunPerceptionRecursionLimit(t *testing.T) {
 	st := openPerceptionStore(t)
 	loop := make([]messages.Message, 0, 10)
@@ -260,9 +260,9 @@ func TestRunPerceptionRecursionLimit(t *testing.T) {
 	}
 }
 
-// TestRunPerceptionModelUnavailable LLM 未配置/构造失败：任务内立刻报错
-// （不降级）。断码化（规格 §6.3）：模型构造错误经 RunPerception %w 包裹
-// 透传——errors.Is 校验包裹链，替代 err.Error() 文本断言。
+// TestRunPerceptionModelUnavailable LLM not configured/construction failed: errors immediately within the task
+// (no degradation). Coded assertions (spec §6.3): the model construction error is wrapped and passed through via
+// RunPerception %w — errors.Is verifies the wrapping chain, replacing err.Error() text assertions.
 func TestRunPerceptionModelUnavailable(t *testing.T) {
 	st := openPerceptionStore(t)
 	srv := &server.Server{St: st, DataDir: t.TempDir()}
