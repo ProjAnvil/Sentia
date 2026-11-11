@@ -78,6 +78,8 @@
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
               <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
+                <!-- 浏览代码 drawer（Task 4A）：只读操作，不设 canWrite 门槛（同「文件/KB」） -->
+                <li><button style="min-height: 36px" @click="openCodeBrowser(row)">{{ t('repoBrowser.browse') }}</button></li>
                 <li><button style="min-height: 36px" @click="showFiles(row)">文件</button></li>
                 <li><button style="min-height: 36px" @click="showKB(row)">KB</button></li>
                 <li><button style="min-height: 36px" :class="{ 'text-primary': canWrite }" :disabled="!canWrite" @click="openEdit(row)">编辑</button></li>
@@ -213,12 +215,22 @@
       @close="scanDlg = false"
       @imported="load"
     />
+
+    <!-- 代码浏览 drawer（Task 4A）：异步组件 + v-if——shiki 及语言 chunk 首次打开才加载 -->
+    <RepoBrowser
+      v-if="codeDlg"
+      :open="codeDlg"
+      :repo-id="codeRepo?.id || 0"
+      :repo-name="codeRepo?.name || ''"
+      @close="codeDlg = false"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -231,6 +243,10 @@ import { useForm } from '../ui/useForm'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 import { rbacDeniedText, unlinkedProjectLabel } from '../ui/labels'
+
+// 代码浏览 drawer（Task 4A）：defineAsyncComponent 拆包——shiki 只进该异步 chunk
+const RepoBrowser = defineAsyncComponent(() => import('../ui/RepoBrowser.vue'))
+const { t } = useI18n()
 
 const auth = useAuth()
 const canWrite = computed(() => auth.can('entity:write'))
@@ -379,6 +395,15 @@ async function showFiles(row: any) {
   const { data } = await api.get(`/repos/${row.id}/files`)
   files.value = data
   fileDlg.value = true
+}
+
+// ---------- 代码浏览 drawer（Task 4A）：open/close 由本组件控，RepoBrowser 只吃 repoId ----------
+const codeDlg = ref(false)
+const codeRepo = ref<any>(null)
+
+function openCodeBrowser(row: any) {
+  codeRepo.value = row
+  codeDlg.value = true
 }
 async function showKB(row: any) {
   current.value = row

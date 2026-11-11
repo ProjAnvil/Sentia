@@ -26,4 +26,11 @@ export default {
     settingsSections: '设置分区', noSections: '当前角色无可访问的设置分区，如需配置请联系系统管理员。',
     language: '语言',
   },
+  // 代码浏览 drawer（Task 4A：Shiki 高亮 / 文件树 / 截断提示）
+  repoBrowser: {
+    browse: '浏览代码', fileTree: '文件树', fileCount: '{n} 个文件',
+    empty: '暂无文件索引，请先执行「感知索引」', noFileSelected: '在左侧选择文件查看内容',
+    truncated: '文件超过 1MB，仅显示前 1MB 内容', close: '关闭', lines: '{n} 行',
+    loadFailed: '加载失败',
+  },
 }

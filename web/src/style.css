@@ -106,3 +106,37 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Shiki 双主题（Task 4A CodeViewer） ----------
+ * codeToHtml 以 defaultColor:false 输出 --shiki-light / --shiki-dark CSS 变量，
+ * 此处只做变量选择，明暗切换零重渲染。跟随 daisyUI 主题声明（顶部
+ * light --default / dark --prefersdark）：默认 github-light，系统深色偏好或
+ * data-theme=dark（若未来引入手动切换）时切 github-dark。 */
+.shiki-wrap .shiki,
+.shiki-wrap .shiki span {
+  color: var(--shiki-light);
+}
+.shiki-wrap .shiki {
+  background-color: var(--shiki-light-bg);
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-size: 12.5px;
+  line-height: 1.6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  .shiki-wrap .shiki,
+  .shiki-wrap .shiki span {
+    color: var(--shiki-dark);
+  }
+  .shiki-wrap .shiki {
+    background-color: var(--shiki-dark-bg);
+  }
+}
+:root[data-theme='dark'] .shiki-wrap .shiki,
+:root[data-theme='dark'] .shiki-wrap .shiki span {
+  color: var(--shiki-dark);
+}
+:root[data-theme='dark'] .shiki-wrap .shiki {
+  background-color: var(--shiki-dark-bg);
+}

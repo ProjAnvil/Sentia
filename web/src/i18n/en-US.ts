@@ -26,4 +26,11 @@ export default {
     settingsSections: 'Sections', noSections: 'No settings sections available for your role. Contact an administrator.',
     language: 'Language',
   },
+  // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
+  repoBrowser: {
+    browse: 'Browse Code', fileTree: 'File Tree', fileCount: '{n} files',
+    empty: 'No file index yet — run a perception scan first', noFileSelected: 'Select a file on the left to view it',
+    truncated: 'File exceeds 1MB — showing the first 1MB only', close: 'Close', lines: '{n} lines',
+    loadFailed: 'Failed to load',
+  },
 }
