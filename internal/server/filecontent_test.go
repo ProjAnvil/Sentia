@@ -28,6 +28,7 @@ type fileBody struct {
 	Truncated bool   `json:"truncated"`
 	Content   string `json:"content"`
 	Error     string `json:"error"`
+	Code      string `json:"code"`
 }
 
 // fileRepo 构造带 OpenPlain 库的 Server（复用 mcpTestApp）+ 一个本地路径 repo，
@@ -95,8 +96,8 @@ func TestHandleRepoFileOK(t *testing.T) {
 	}
 }
 
-// TestHandleRepoFileTraversal404 ../ 穿越与绝对路径均 404（错误体标注路径越界，
-// 与路由未命中的裸 404 区分）。
+// TestHandleRepoFileTraversal404 ../ 穿越与绝对路径均 404（错误码
+// REPO_FILE_PATH_TRAVERSAL，与路由未命中的裸 404 区分）。
 func TestHandleRepoFileTraversal404(t *testing.T) {
 	app, token, base := fileRepo(t, map[string]string{"main.go": "x\n"})
 	for _, p := range []string{"../../../etc/passwd", "/etc/passwd"} {
@@ -104,8 +105,8 @@ func TestHandleRepoFileTraversal404(t *testing.T) {
 		if code != fiber.StatusNotFound {
 			t.Errorf("path=%q status = %d, want 404", p, code)
 		}
-		if !strings.Contains(body.Error, "路径越界") {
-			t.Errorf("path=%q error = %q, want 路径越界说明", p, body.Error)
+		if body.Code != "REPO_FILE_PATH_TRAVERSAL" {
+			t.Errorf("path=%q code = %q, want REPO_FILE_PATH_TRAVERSAL", p, body.Code)
 		}
 	}
 }

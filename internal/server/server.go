@@ -419,7 +419,7 @@ func (s *Server) Handler() *fiber.App {
 	app.Get("/*", func(c *fiber.Ctx) error {
 		// API 路径不走 SPA 兜底：已删路由（如 /api/apis）应 404 而非回 HTML。
 		if strings.HasPrefix(c.Path(), "/api/") {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+			return errcode.Fail(c, errcode.NOT_FOUND)
 		}
 		p := strings.TrimPrefix(c.Path(), "/")
 		if p == "" {
@@ -503,7 +503,7 @@ func (s *Server) handleLogin(c *fiber.Ctx) error {
 	}
 	token, err := s.St.CreateSession(u.ID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "auth.login", "user", u.ID, "")
 	return c.JSON(fiber.Map{"token": token, "user": u})
@@ -529,7 +529,7 @@ func (s *Server) handleMe(c *fiber.Ctx) error {
 func (s *Server) handleMenus(c *fiber.Ctx) error {
 	menus, err := s.St.VisibleMenus(userOf(c))
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(menus)
 }
@@ -537,7 +537,7 @@ func (s *Server) handleMenus(c *fiber.Ctx) error {
 func (s *Server) handleDashboard(c *fiber.Ctx) error {
 	feats, err := s.St.ListFeatures(0)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	byState := map[string]int{}
 	for _, f := range feats {
@@ -560,7 +560,7 @@ func (s *Server) handleDashboard(c *fiber.Ctx) error {
 func (s *Server) handleUsers(c *fiber.Ctx) error {
 	users, err := s.St.ListUsers()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(users)
 }
@@ -607,7 +607,7 @@ func (s *Server) handleUpdateUser(c *fiber.Ctx) error {
 		body.IsAdmin = false
 	}
 	if err := s.St.UpdateUser(id, body.Name, body.IsAdmin, body.ActiveGroup); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(me.ID, me.Name, "user.update", "user", id, "")
 	return c.JSON(fiber.Map{"ok": true})
@@ -623,7 +623,7 @@ func (s *Server) handleDeleteUser(c *fiber.Ctx) error {
 		return bodyErr(c, errors.New("不能删除自己"))
 	}
 	if err := s.St.DeleteUser(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "user.delete", "user", id, "")
 	return c.JSON(fiber.Map{"ok": true})
@@ -642,7 +642,7 @@ func (s *Server) handleSetPassword(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.SetPassword(id, body.Password); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(fiber.Map{"ok": true})
 }
@@ -670,7 +670,7 @@ func (s *Server) handleSetUserGroup(c *fiber.Ctx) error {
 func (s *Server) handleGroups(c *fiber.Ctx) error {
 	groups, err := s.St.ListGroups()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(groups)
 }
@@ -678,7 +678,7 @@ func (s *Server) handleGroups(c *fiber.Ctx) error {
 func (s *Server) handleGroupMembers(c *fiber.Ctx) error {
 	members, err := s.St.GroupMembers(c.Params("name"))
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(members)
 }
@@ -686,7 +686,7 @@ func (s *Server) handleGroupMembers(c *fiber.Ctx) error {
 func (s *Server) handleMatrix(c *fiber.Ctx) error {
 	m, err := s.St.ListMatrix()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(m)
 }
@@ -701,7 +701,7 @@ func (s *Server) handleSetMatrix(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.SetMatrix(body.Role, body.Action, body.Allowed); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "matrix.update", "role_matrix", 0, fmt.Sprintf("%s %s=%v", body.Role, body.Action, body.Allowed))
 	return c.JSON(fiber.Map{"ok": true})
@@ -712,7 +712,7 @@ func (s *Server) handleSetMatrix(c *fiber.Ctx) error {
 func (s *Server) handleProjects(c *fiber.Ctx) error {
 	list, err := s.St.ListProjects()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -750,7 +750,7 @@ func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 	}
 	p.ID = id
 	if err := s.St.UpdateProject(&p); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "project.update", "project", id, "")
 	return c.JSON(fiber.Map{"ok": true})
@@ -763,7 +763,7 @@ func (s *Server) handleDeleteProject(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	if err := s.St.DeleteProject(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "project.delete", "project", id, "")
 	s.touchGraph()
@@ -774,7 +774,7 @@ func (s *Server) handleProjectMembers(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.St.ListProjectMembers(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -794,7 +794,7 @@ func (s *Server) handleAddProjectMember(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.SetProjectMember(pid, body.UserID, body.Role); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "project.member", "project", pid, fmt.Sprintf("user=%d role=%s", body.UserID, body.Role))
 	return c.JSON(fiber.Map{"ok": true})
@@ -808,7 +808,7 @@ func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 		return err
 	}
 	if err := s.St.RemoveProjectMember(pid, uid); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "project.member.remove", "project", pid, fmt.Sprintf("user=%d", uid))
 	return c.JSON(fiber.Map{"ok": true})
@@ -824,7 +824,7 @@ func (s *Server) handleRepos(c *fiber.Ctx) error {
 	if all {
 		l, err := s.St.ListRepos(q)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		out = l
 	} else {
@@ -859,7 +859,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	}
 	tokenEnc, err := s.Vault.Encrypt(body.Token)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	if err := s.St.CreateRepo(&body.Repo, tokenEnc); err != nil {
 		return bodyErr(c, err)
@@ -907,17 +907,17 @@ func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 	}
 	root, err := gitutil.ExpandPath(body.Path)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "请输入目录路径"})
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "directory path")
 	}
 	info, err := os.Stat(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不存在，请检查路径是否正确"})
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "directory not found, check the path")
 		}
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不可访问：" + err.Error()})
+		return errcode.FailWrap(c, err, errcode.VALIDATION_INVALID_PARAM, "directory not accessible: "+err.Error())
 	}
 	if !info.IsDir() {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "路径不是目录"})
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "path is not a directory")
 	}
 	maxDepth := 1
 	if body.Recursive {
@@ -925,11 +925,11 @@ func (s *Server) handleScanDisk(c *fiber.Ctx) error {
 	}
 	found, err := gitutil.DiscoverRepos(root, maxDepth)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不可读取：" + err.Error()})
+		return errcode.FailWrap(c, err, errcode.VALIDATION_INVALID_PARAM, "directory not readable: "+err.Error())
 	}
 	items, err := s.markScanItems(found)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(fiber.Map{"root": root, "items": items})
 }
@@ -945,7 +945,7 @@ func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
 	if raw == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		type fsRoot struct {
 			Name string `json:"name"`
@@ -962,14 +962,14 @@ func (s *Server) handleFSBrowse(c *fiber.Ctx) error {
 	}
 	root, err := gitutil.ExpandPath(raw)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "请输入目录路径"})
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "directory path")
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "目录不存在或不可访问"})
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "directory not found or inaccessible")
 	}
 	if !info.IsDir() {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "路径不是目录"})
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "path is not a directory")
 	}
 	parent := filepath.Dir(root)
 	if parent == root { // 根目录无上级
@@ -1069,11 +1069,11 @@ func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
 	if body.Token != "" {
 		tokenEnc, err = s.Vault.Encrypt(body.Token)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 	}
 	if err := s.St.UpdateRepo(&body.Repo, tokenEnc); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.update", "repo", id, "")
 	return c.JSON(fiber.Map{"ok": true})
@@ -1086,7 +1086,7 @@ func (s *Server) handleDeleteRepo(c *fiber.Ctx) error {
 		return err
 	}
 	if err := s.St.DeleteRepo(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.RemoveIndex("repo", id)
 	s.St.Audit(u.ID, u.Name, "repo.delete", "repo", id, "")
@@ -1100,7 +1100,7 @@ func (s *Server) handleRepoGroups(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetRepo(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在"})
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	return c.JSON(fiber.Map{"groupIds": s.St.ListRepoGroups(id)})
 }
@@ -1126,7 +1126,7 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetRepo(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在"})
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	// 去重后校验：所有分组 ID 必须存在于 knot_groups（knot 表未建时非空列表直接拒绝）。
 	seen := map[uint]bool{}
@@ -1138,10 +1138,10 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 		}
 	}
 	if n := knotapi.CountGroupsByIDs(s.St.DB(), uniq); len(uniq) > 0 && n != int64(len(uniq)) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "存在无效的分组 ID"})
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "contains unknown group ID")
 	}
 	if err := s.St.SetRepoGroups(id, uniq); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", id, fmt.Sprintf("group_ids=%v", uniq))
 	s.touchGraph() // 关联变化影响图谱 PROVIDES/REFERENCES 边
@@ -1307,7 +1307,7 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	_ = c.BodyParser(&body)
 	result, err := s.SenseRepo(id, body.Force)
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.scan", "repo", id, fmt.Sprintf("%v", result))
 	s.touchGraph()
@@ -1335,7 +1335,7 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 		switch k {
 		case string(store.DesignKindEnum), string(store.DesignKindDatabase), string(store.DesignKindRedisKey):
 		default:
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "未知感知类型: " + k})
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "unknown perception kind: "+k)
 		}
 		if !seen[k] {
 			seen[k] = true
@@ -1343,7 +1343,7 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 		}
 	}
 	if len(kinds) == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "kinds 不能为空"})
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kinds must not be empty")
 	}
 	taskID, err := s.St.EnqueuePerception(id, kinds)
 	if err != nil {
@@ -1351,7 +1351,7 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 		if errors.Is(err, store.ErrPerceptionRunning) {
 			return errcode.FailWrap(c, err, errcode.PERCEPTION_RUNNING)
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.perceive", "repo", id, fmt.Sprintf("task=%d kinds=%v", taskID, kinds))
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"task_id": taskID})
@@ -1363,7 +1363,7 @@ func (s *Server) handleLatestPerception(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	task, err := s.St.LatestPerception(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "该仓库尚无感知任务"})
+		return errcode.FailWrap(c, err, errcode.PERCEPTION_NOT_FOUND)
 	}
 	return c.JSON(task)
 }
@@ -1372,7 +1372,7 @@ func (s *Server) handleRepoFiles(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.St.ListRepoFiles(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -1384,26 +1384,26 @@ func (s *Server) handleRepoFiles(c *fiber.Ctx) error {
 func (s *Server) handleRepoFile(c *fiber.Ctx) error {
 	relPath := c.Query("path")
 	if relPath == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "缺少 path 查询参数"})
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "path")
 	}
 	id, _ := idParam(c, "id")
 	root, err := s.repoRoot(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "repo 不存在或本地副本不可用"})
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	fc, err := sense.ReadRepoFile(root, relPath, sense.LineWindow{})
 	if err != nil {
 		switch {
 		case errors.Is(err, sense.ErrTraversal):
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "路径越界：禁止绝对路径或逃逸仓库根目录的相对路径"})
+			return errcode.FailWrap(c, err, errcode.REPO_FILE_PATH_TRAVERSAL)
 		case errors.Is(err, sense.ErrBinary):
-			return c.Status(fiber.StatusUnsupportedMediaType).JSON(fiber.Map{"error": "二进制文件不支持读取"})
+			return errcode.FailWrap(c, err, errcode.REPO_FILE_BINARY)
 		case errors.Is(err, sense.ErrTooLarge):
-			return c.Status(fiber.StatusRequestEntityTooLarge).JSON(fiber.Map{"error": "文件超过 10MB 读取上限"})
+			return errcode.FailWrap(c, err, errcode.REPO_FILE_TOO_LARGE)
 		case os.IsNotExist(err):
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "文件不存在"})
+			return errcode.FailWrap(c, err, errcode.REPO_FILE_NOT_FOUND)
 		default:
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 	}
 	return c.JSON(fc)
@@ -1413,7 +1413,7 @@ func (s *Server) handleKBDocs(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.St.ListKBDocs(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -1426,7 +1426,7 @@ func (s *Server) handleGenKB(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	result, err := s.SenseRepo(id, true)
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.sense", "repo", id, fmt.Sprintf("%v", result))
 	list, _ := s.St.ListKBDocs(id)
@@ -1438,7 +1438,7 @@ func (s *Server) handleGenKB(c *fiber.Ctx) error {
 func (s *Server) handleDatabases(c *fiber.Ctx) error {
 	list, err := s.St.ListDatabases()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -1469,7 +1469,7 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 	}
 	dsnEnc, err := s.Vault.Encrypt(body.DSN)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	if err := s.St.CreateDatabase(&body.Database, dsnEnc); err != nil {
 		return bodyErr(c, err)
@@ -1493,7 +1493,7 @@ func (s *Server) handleDeleteDatabase(c *fiber.Ctx) error {
 		return err
 	}
 	if err := s.St.DeleteDatabase(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "database.delete", "database", id, "")
 	s.touchGraph()
@@ -1508,23 +1508,23 @@ func (s *Server) handleSnapshot(c *fiber.Ctx) error {
 	}
 	dbType, err := s.St.DatabaseType(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.SNAPSHOT_NOT_FOUND)
 	}
 	dsnEnc, err := s.St.DatabaseDSNEnc(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.SNAPSHOT_NOT_FOUND)
 	}
 	dsn, err := s.Vault.Decrypt(dsnEnc)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	snap, err := ddl.SnapshotDB(dbType, dsn)
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 	}
 	ver, diffJSON, err := s.St.SaveSnapshot(id, snap)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "database.snapshot", "database", id, fmt.Sprintf("version=%d", ver))
 	return c.JSON(fiber.Map{"version": ver, "diff": json.RawMessage(diffJSON)})
@@ -1534,7 +1534,7 @@ func (s *Server) handleSnapshots(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.St.ListSnapshots(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -1543,7 +1543,7 @@ func (s *Server) handleDiffs(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.St.ListDiffs(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -1552,7 +1552,7 @@ func (s *Server) handleRedisKeys(c *fiber.Ctx) error {
 	repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
 	list, err := s.St.ListRedisKeys(repoID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -1584,7 +1584,7 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	if err := s.St.DeleteRedisKey(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.RemoveIndex("redis_key", id)
 	s.St.Audit(u.ID, u.Name, "rediskey.delete", "redis_key", id, "")
@@ -1661,7 +1661,7 @@ func (s *Server) getDesignOr404(c *fiber.Ctx, kind store.DesignKind, id int64) a
 		if errors.Is(err, store.ErrNotFound) {
 			_ = errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
 		} else {
-			_ = c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			_ = errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		return nil
 	}
@@ -1674,7 +1674,7 @@ func (s *Server) handleListDesigns(kind store.DesignKind) fiber.Handler {
 		repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
 		list, err := s.St.ListDesigns(kind, repoID)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		return c.JSON(list)
 	}
@@ -1760,10 +1760,10 @@ func (s *Server) handleUpdateDesign(kind store.DesignKind) fiber.Handler {
 		}
 		if err := s.St.UpdateDesign(kind, row); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "设计不存在"})
+				return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
 			}
 			if isUniqueViolation(err) {
-				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "同代码库下已存在同键设计"})
+				return errcode.FailWrap(c, err, errcode.DESIGN_DUPLICATE_KEY)
 			}
 			return bodyErr(c, err)
 		}
@@ -1788,7 +1788,7 @@ func (s *Server) handleDeleteDesign(kind store.DesignKind) fiber.Handler {
 			return err
 		}
 		if err := s.St.DeleteDesign(kind, id); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		s.St.Audit(u.ID, u.Name, "design.delete", designEntityType(kind), id, "")
 		s.touchGraph() // 已确认设计的 DEFINES 边随重建移除
@@ -1810,9 +1810,9 @@ func (s *Server) handleConfirmDesign(kind store.DesignKind) fiber.Handler {
 		}
 		if err := s.St.ConfirmDesign(kind, id); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "设计不存在"})
+				return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
 			}
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		name, _ := designRowRef(cur)
 		s.St.Audit(u.ID, u.Name, "design.confirm", designEntityType(kind), id, name)
@@ -1835,7 +1835,7 @@ func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
 			return err
 		}
 		if err := s.St.DeleteDesign(kind, id); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		name, _ := designRowRef(cur)
 		s.St.Audit(u.ID, u.Name, "design.reject", designEntityType(kind), id, name)
@@ -1866,7 +1866,7 @@ func (s *Server) handleTestCases(c *fiber.Ctx) error {
 	if all {
 		l, err := s.St.ListTestCases(featureID, q)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		out = l
 	} else {
@@ -1915,7 +1915,7 @@ func (s *Server) handleUpdateTestCase(c *fiber.Ctx) error {
 	}
 	tc.ID = id
 	if err := s.St.UpdateTestCase(&tc); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "testcase.update", "testcase", id, fmt.Sprintf("result=%s", tc.Result))
 	return c.JSON(fiber.Map{"ok": true})
@@ -1928,7 +1928,7 @@ func (s *Server) handleDeleteTestCase(c *fiber.Ctx) error {
 		return err
 	}
 	if err := s.St.DeleteTestCase(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.RemoveIndex("testcase", id)
 	s.St.Audit(u.ID, u.Name, "testcase.delete", "testcase", id, "")
@@ -1941,7 +1941,7 @@ func (s *Server) handleDeleteTestCase(c *fiber.Ctx) error {
 func (s *Server) handleTemplates(c *fiber.Ctx) error {
 	list, err := s.St.ListTemplates(c.Query("kind"))
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -1980,9 +1980,9 @@ func (s *Server) handleGetTemplate(c *fiber.Ctx) error {
 	t, err := s.St.GetTemplate(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "模板不存在"})
+			return errcode.FailWrap(c, err, errcode.TEMPLATE_NOT_FOUND)
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(t)
 }
@@ -2012,7 +2012,7 @@ func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
 	t, err := s.St.UpdateTemplate(id, body.Name, body.Content, body.IsDefault, body.Rollout)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "模板不存在"})
+			return errcode.FailWrap(c, err, errcode.TEMPLATE_NOT_FOUND)
 		}
 		return bodyErr(c, err)
 	}
@@ -2033,7 +2033,7 @@ func (s *Server) handleSprints(c *fiber.Ctx) error {
 	if all {
 		l, err := s.St.ListSprints(q)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		out = l
 	} else {
@@ -2074,7 +2074,7 @@ func (s *Server) handleDeleteSprint(c *fiber.Ctx) error {
 		return err
 	}
 	if err := s.St.DeleteSprint(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "sprint.delete", "sprint", id, "")
 	s.touchGraph()
@@ -2087,7 +2087,7 @@ func (s *Server) handleFeatures(c *fiber.Ctx) error {
 	if sid, _ := strconv.ParseInt(c.Query("sprint_id"), 10, 64); sid > 0 {
 		list, err := s.St.ListFeaturesBySprint(sid)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		return c.JSON(list)
 	}
@@ -2097,7 +2097,7 @@ func (s *Server) handleFeatures(c *fiber.Ctx) error {
 	if all {
 		l, err := s.St.ListFeatures(q)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		out = l
 	} else {
@@ -2113,7 +2113,7 @@ func (s *Server) handleGetFeature(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	feat, err := s.St.GetFeature(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	return c.JSON(feat)
 }
@@ -2156,7 +2156,7 @@ func (s *Server) handleUpdateFeature(c *fiber.Ctx) error {
 	}
 	f.ID = id
 	if err := s.St.UpdateFeature(&f); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: f.ID,
 		Title: "Feature: " + f.Title, Text: f.Title + "\n" + f.Description})
@@ -2171,7 +2171,7 @@ func (s *Server) handleDeleteFeature(c *fiber.Ctx) error {
 		return err
 	}
 	if err := s.St.DeleteFeature(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.RemoveIndex("feature", id)
 	s.St.Audit(u.ID, u.Name, "feature.delete", "feature", id, "")
@@ -2208,7 +2208,7 @@ func (s *Server) handleReleases(c *fiber.Ctx) error {
 	if all {
 		l, err := s.St.ListReleases(featureID, q)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		out = l
 	} else {
@@ -2227,7 +2227,7 @@ func (s *Server) handleArchiveRelease(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	if err := s.St.ArchiveRelease(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "release.archive", "release", id, "")
 	s.touchGraph()
@@ -2333,7 +2333,7 @@ func (s *Server) handleResendWebhook(c *fiber.Ctx) error {
 func (s *Server) handleProbes(c *fiber.Ctx) error {
 	list, err := s.St.ListProbes()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2342,7 +2342,7 @@ func (s *Server) handleRefreshProbes(c *fiber.Ctx) error {
 	u := userOf(c)
 	results := probe.RunAll(s.probeDisabled())
 	if err := s.St.ReplaceProbes(results); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "probe.refresh", "probe", 0, fmt.Sprintf("count=%d", len(results)))
 	return c.JSON(fiber.Map{"count": len(results), "results": results})
@@ -2354,7 +2354,7 @@ func (s *Server) handleRequirements(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
 	list, err := s.St.ListRequirements(fid)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2375,7 +2375,7 @@ func (s *Server) handleUpdateRequirement(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.UpdateRequirement(id, body.Title, body.Description, body.Ambiguity); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "requirement.update", "requirement", id, "")
 	s.touchGraph()
@@ -2389,7 +2389,7 @@ func (s *Server) handleDeleteRequirement(c *fiber.Ctx) error {
 		return err
 	}
 	if err := s.St.DeleteRequirement(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "requirement.delete", "requirement", id, "")
 	s.touchGraph()
@@ -2407,7 +2407,7 @@ func (s *Server) handleSetReqRepos(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.SetRequirementRepos(id, repos); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "requirement.repos", "requirement", id, fmt.Sprintf("count=%d", len(repos)))
 	s.touchGraph()
@@ -2423,7 +2423,7 @@ func (s *Server) handleFeatureRepos(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetFeature(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	return c.JSON(fiber.Map{"repoIds": s.St.ListFeatureRepos(id)})
 }
@@ -2450,7 +2450,7 @@ func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetFeature(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	// 去重后校验：所有 repo ID 必须真实存在（与 handleSetRepoGroups 校验分组同口径）
 	seen := map[int64]bool{}
@@ -2462,10 +2462,10 @@ func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
 		}
 	}
 	if n := s.St.CountReposByIDs(uniq); len(uniq) > 0 && n != int64(len(uniq)) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "存在无效的 repo ID"})
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "contains unknown repo ID")
 	}
 	if err := s.St.SetFeatureRepos(id, uniq); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "feature.repos", "feature", id, fmt.Sprintf("repo_ids=%v", uniq))
 	s.touchGraph()
@@ -2479,11 +2479,11 @@ func (s *Server) handleSystemRequirements(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetFeature(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	list, err := s.St.ListSystemRequirements(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2506,13 +2506,13 @@ func (s *Server) handleCreateSystemRequirement(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetFeature(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	if sr.RepoID == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo_id 必填"})
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "repo_id")
 	}
 	if _, err := s.St.GetRepo(sr.RepoID); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo 不存在"})
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	sr.ID = 0
 	sr.FeatureID = id
@@ -2543,17 +2543,17 @@ func (s *Server) handleUpdateSystemRequirement(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetSystemRequirement(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "系统需求不存在"})
+		return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
 	}
 	if sr.RepoID == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo_id 必填"})
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "repo_id")
 	}
 	if _, err := s.St.GetRepo(sr.RepoID); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "repo 不存在"})
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	sr.ID = id
 	if err := s.St.UpdateSystemRequirement(&sr); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "sysreq.update", "system_requirement", id, "")
 	s.touchGraph()
@@ -2574,7 +2574,7 @@ func (s *Server) handleDeleteSystemRequirement(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.DeleteSystemRequirement(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "sysreq.delete", "system_requirement", id, "")
 	s.touchGraph()
@@ -2596,11 +2596,11 @@ func (s *Server) handleGenerateDefaultSysReqs(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.St.GetFeature(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "feature 不存在"})
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
 	}
 	created, err := s.St.GenerateDefaultSystemRequirements(id, u.Name)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "sysreq.defaults", "feature", id, fmt.Sprintf("created=%d", created))
 	s.touchGraph()
@@ -2617,11 +2617,11 @@ func (s *Server) handleSprintServices(c *fiber.Ctx) error {
 	var cnt int64
 	s.St.DB().Model(&model.Sprint{}).Where("id = ?", id).Count(&cnt)
 	if cnt == 0 {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "sprint 不存在"})
+		return errcode.Fail(c, errcode.SPRINT_NOT_FOUND)
 	}
 	list, err := s.St.SprintServices(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2700,7 +2700,7 @@ func (s *Server) handleListRuns(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
 	list, err := s.St.ListRuns(fid)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2709,7 +2709,7 @@ func (s *Server) handleGetRun(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	run, err := s.St.GetRun(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
 	}
 	return c.JSON(run)
 }
@@ -2718,7 +2718,7 @@ func (s *Server) handleRunNodes(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.St.ListRunNodes(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2732,7 +2732,7 @@ func (s *Server) handleGateApprove(c *fiber.Ctx) error {
 	node := c.Params("node")
 	nodeRow, err := s.St.GetNode(rid, node)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
 	}
 	if !s.gateRoleAllowed(u, nodeRow.GateRole) {
 		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, node, nodeRow.GateRole)
@@ -2763,7 +2763,7 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 	node := c.Params("node")
 	nodeRow, err := s.St.GetNode(rid, node)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
 	}
 	if !s.gateRoleAllowed(u, nodeRow.GateRole) {
 		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, node, nodeRow.GateRole)
@@ -2837,7 +2837,7 @@ func (s *Server) handlePause(c *fiber.Ctx) error {
 	rid, _ := idParam(c, "id")
 	if err := s.St.PauseRun(rid); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "run 不存在"})
+			return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
 		}
 		return bodyErr(c, err)
 	}
@@ -2853,7 +2853,7 @@ func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 	u := userOf(c)
 	rows, err := s.St.ListPendingGateNodes()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	repoNames := map[int64][]string{} // feature_id → 挂靠 repo 名（同 feature 多 gate 只查一次）
 	out := make([]fiber.Map, 0, len(rows))
@@ -2922,7 +2922,7 @@ func (s *Server) handleChatSessions(c *fiber.Ctx) error {
 	u := userOf(c)
 	list, err := s.Bot.ListSessions(u.ID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2935,7 +2935,7 @@ func (s *Server) handleNewChatSession(c *fiber.Ctx) error {
 	_ = c.BodyParser(&body)
 	id, err := s.Bot.NewSession(u.ID, body.Title)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(fiber.Map{"id": id})
 }
@@ -2944,7 +2944,7 @@ func (s *Server) handleChatMessages(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.Bot.ListMessages(id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -2965,7 +2965,7 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 	if body.SessionID == 0 {
 		id, err := s.Bot.NewSession(u.ID, truncateStr(body.Message, 20))
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		body.SessionID = id
 	}
@@ -2989,11 +2989,14 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 		if err != nil {
 			// error 事件增 code 字段（additive，错误码规格红线 7）：已挂码
 			// 取其码，未挂码兜底 INTERNAL_ERROR；error 文本保持原样。
+			// Payload uses a plain map (JSON identical to the errcode.Respond
+			// shape); it is an SSE event body, not an HTTP error exit, so it
+			// must not go through Respond.
 			sseCode := errcode.CodeOf(err)
 			if sseCode == "" {
 				sseCode = errcode.INTERNAL_ERROR
 			}
-			send("error", fiber.Map{"error": err.Error(), "code": string(sseCode)})
+			send("error", map[string]any{"error": err.Error(), "code": string(sseCode)})
 			return
 		}
 		send("done", ans)
@@ -3017,7 +3020,7 @@ func (s *Server) handleAudit(c *fiber.Ctx) error {
 		EntityType: c.Query("entity_type"), EntityID: eid, BeforeID: beforeID, Limit: 300,
 	})
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -3073,7 +3076,7 @@ func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 	}
 	feat, err := s.St.GetFeature(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.PRD_NOT_FOUND)
 	}
 	var text string
 	if fh, err := c.FormFile("file"); err == nil && fh != nil {
@@ -3102,7 +3105,7 @@ func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 		text = string([]rune(text)[:100000]) + "\n…（已截断）"
 	}
 	if err := s.St.UpdateFeature(&model.Feature{ID: id, ProjectID: feat.ProjectID, Title: feat.Title, Description: text}); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: id,
 		Title: "Feature: " + feat.Title, Text: feat.Title + "\n" + text})
@@ -3130,7 +3133,7 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	if body.SystemRequirementID > 0 {
 		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
 		if err != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "系统需求不存在"})
+			return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
 		}
 		if sr.FeatureID != id {
 			return bodyErr(c, fmt.Errorf("系统需求 %d 不属于 feature %d", body.SystemRequirementID, id))
@@ -3138,7 +3141,7 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	}
 	ver, err := s.St.SaveSpec(id, body.SystemRequirementID, body.Content, false)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	title := fmt.Sprintf("Spec v%d", ver)
 	if body.SystemRequirementID > 0 {
@@ -3169,7 +3172,7 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	if body.SystemRequirementID > 0 {
 		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
 		if err != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "系统需求不存在"})
+			return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
 		}
 		if sr.FeatureID != id {
 			return bodyErr(c, fmt.Errorf("系统需求 %d 不属于 feature %d", body.SystemRequirementID, id))
@@ -3177,7 +3180,7 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	}
 	ver, err := s.St.SavePlan(id, body.SystemRequirementID, body.Content)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "plan.update", "feature", id,
 		fmt.Sprintf("version=%d system_requirement_id=%d", ver, body.SystemRequirementID))
@@ -3193,7 +3196,7 @@ func (s *Server) handleListSpecs(c *fiber.Ctx) error {
 	srID, _ := strconv.ParseInt(c.Query("system_requirement_id"), 10, 64)
 	list, err := s.St.ListSpecs(id, srID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -3212,7 +3215,7 @@ func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if err := s.St.UpdateRelease(id, body.ReleaseNote, body.RollbackNote); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "release.update", "release", id, "")
 	return c.JSON(fiber.Map{"ok": true})
@@ -3276,7 +3279,7 @@ func (s *Server) handleTestLLM(c *fiber.Ctx) error {
 	}
 	resp, err := d.TestConnection(context.Background())
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 	}
 	s.St.Audit(u.ID, u.Name, "settings.llm.test", "setting", 0, "ok")
 	return c.JSON(fiber.Map{"response": resp})
