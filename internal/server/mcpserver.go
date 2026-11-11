@@ -8,7 +8,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -19,6 +18,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"sentia/internal/errcode"
 	"sentia/internal/model"
 	"sentia/internal/sense"
 	"sentia/internal/store"
@@ -162,12 +162,12 @@ func (s *Server) mcpAudit(ctx context.Context, tool string, repoID int64, args s
 func (s *Server) mcpListFiles(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid repo_id parameter: %v", err), nil
 	}
 	s.mcpAudit(ctx, "sentia_repo_list_files", repoID, "")
 	files, err := s.St.ListRepoFiles(repoID)
 	if err != nil {
-		return mcp.NewToolResultErrorf("读取文件索引失败: %v", err), nil
+		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to read file index: %v", err), nil
 	}
 	type entry struct {
 		Path     string `json:"path"`
@@ -185,11 +185,11 @@ func (s *Server) mcpListFiles(ctx context.Context, req mcp.CallToolRequest) (*mc
 func (s *Server) mcpReadFile(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid repo_id parameter: %v", err), nil
 	}
 	relPath, err := req.RequireString("path")
 	if err != nil {
-		return mcp.NewToolResultErrorf("path 参数无效: %v", err), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid path parameter: %v", err), nil
 	}
 	offset := max(req.GetInt("offset", 0), 0)
 	limit := req.GetInt("limit", mcpReadDefaultLimit)
@@ -201,7 +201,8 @@ func (s *Server) mcpReadFile(ctx context.Context, req mcp.CallToolRequest) (*mcp
 
 	root, err := s.repoRoot(repoID)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo 不存在或本地副本不可用: %v", err), nil
+		// R1: missing repo and unavailable local copy merge into REPO_NOT_FOUND.
+		return mcp.NewToolResultErrorf("[REPO_NOT_FOUND] repo not found or local copy unavailable: %v", err), nil
 	}
 	fc, err := sense.ReadRepoFile(root, relPath, sense.LineWindow{Offset: offset, Limit: limit})
 	if err != nil {
@@ -210,17 +211,16 @@ func (s *Server) mcpReadFile(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	return mcp.NewToolResultJSON(fc)
 }
 
-// mcpReadErrMessage 把 sense 读取哨兵错误映射为面向 AI 客户端的可读信息。
+// mcpReadErrMessage renders the coded tool-error text for file read failures:
+// sentinel-bound codes (path traversal / binary / too large) resolve via
+// errcode.CodeOf and reuse the registry's English template; anything else
+// falls back to INTERNAL_ERROR with the cause (spec 4.5).
 func mcpReadErrMessage(err error) string {
-	switch {
-	case errors.Is(err, sense.ErrTraversal):
-		return "路径越界：禁止绝对路径或逃逸仓库根目录的相对路径"
-	case errors.Is(err, sense.ErrBinary):
-		return "二进制文件不支持读取"
-	case errors.Is(err, sense.ErrTooLarge):
-		return "文件超过 10MB 读取上限"
+	switch code := errcode.CodeOf(err); code {
+	case errcode.REPO_FILE_PATH_TRAVERSAL, errcode.REPO_FILE_BINARY, errcode.REPO_FILE_TOO_LARGE:
+		return "[" + string(code) + "] " + errcode.New(code).Message
 	default:
-		return fmt.Sprintf("读取失败: %v", err)
+		return "[INTERNAL_ERROR] " + errcode.New(errcode.INTERNAL_ERROR, err).Message
 	}
 }
 
@@ -228,13 +228,13 @@ func mcpReadErrMessage(err error) string {
 func (s *Server) mcpGetKB(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid repo_id parameter: %v", err), nil
 	}
 	kind := req.GetString("kind", "")
 	s.mcpAudit(ctx, "sentia_repo_get_kb", repoID, "kind="+kind)
 	docs, err := s.St.ListKBDocs(repoID)
 	if err != nil {
-		return mcp.NewToolResultErrorf("读取知识库失败: %v", err), nil
+		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to read knowledge base docs: %v", err), nil
 	}
 	if kind != "" {
 		filtered := docs[:0]
@@ -247,9 +247,9 @@ func (s *Server) mcpGetKB(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	}
 	if len(docs) == 0 {
 		if kind != "" {
-			return mcp.NewToolResultErrorf("repo %d 没有 kind=%s 的知识库文档", repoID, kind), nil
+			return mcp.NewToolResultErrorf("[KB_NOT_FOUND] repo %d has no knowledge base doc of kind=%s", repoID, kind), nil
 		}
-		return mcp.NewToolResultErrorf("repo %d 尚无知识库文档（请先在 Web 界面触发感知）", repoID), nil
+		return mcp.NewToolResultErrorf("[KB_NOT_FOUND] no knowledge base docs for repo %d (run perception first)", repoID), nil
 	}
 	type doc struct {
 		Kind    string `json:"kind"`
@@ -267,12 +267,12 @@ func (s *Server) mcpGetKB(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid repo_id parameter: %v", err), nil
 	}
 	s.mcpAudit(ctx, "sentia_context_overview", repoID, "")
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo 不存在: %v", err), nil
+		return mcp.NewToolResultErrorf("[REPO_NOT_FOUND] repo not found: %v", err), nil
 	}
 	files, _ := s.St.ListRepoFiles(repoID)
 	langs := map[string]int{}
@@ -303,11 +303,11 @@ func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest
 func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	kind, err := req.RequireString("kind")
 	if err != nil {
-		return mcp.NewToolResultErrorf("kind 参数无效: %v", err), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid kind parameter: %v", err), nil
 	}
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid repo_id parameter: %v", err), nil
 	}
 	if denied := s.mcpRequireDesignWrite(ctx, repoID); denied != nil {
 		return denied, nil
@@ -318,7 +318,7 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 	case store.DesignKindEnum:
 		code, err := req.RequireString("code")
 		if err != nil {
-			return mcp.NewToolResultErrorf("enum 需要 code（自然键）: %v", err), nil
+			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] enum requires code (natural key): %v", err), nil
 		}
 		action, err := s.St.UpsertDesignDraft(store.DesignKindEnum, &model.EnumDesign{
 			RepoID: repoID, Code: code,
@@ -331,7 +331,7 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 	case store.DesignKindDatabase:
 		name, err := req.RequireString("name")
 		if err != nil {
-			return mcp.NewToolResultErrorf("database 需要 name（自然键）: %v", err), nil
+			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] database requires name (natural key): %v", err), nil
 		}
 		action, err := s.St.UpsertDesignDraft(store.DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repoID, Name: name,
@@ -343,7 +343,7 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 	case store.DesignKindRedisKey:
 		pattern, err := req.RequireString("key_pattern")
 		if err != nil {
-			return mcp.NewToolResultErrorf("redis_key 需要 key_pattern（自然键）: %v", err), nil
+			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] redis_key requires key_pattern (natural key): %v", err), nil
 		}
 		action, err := s.St.UpsertDesignDraft(store.DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID:        repoID,
@@ -356,7 +356,7 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 		})
 		return mcpUpsertResult(action, err)
 	default:
-		return mcp.NewToolResultErrorf("kind 须为 enum|database|redis_key, got %q", kind), nil
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] kind must be enum|database|redis_key, got %q", kind), nil
 	}
 }
 
@@ -369,16 +369,16 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.CallToolResult {
 	u := store.MCPPrincipal(ctx)
 	if u == nil {
-		return mcp.NewToolResultErrorf("403 主体缺失：写工具需要会话用户（HTTP 面）或系统主体（进程内感知）")
+		return mcp.NewToolResultErrorf("[PERM_DENIED] principal missing: write tools require a session user (HTTP) or a system principal (in-process)")
 	}
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
-		return mcp.NewToolResultErrorf("repo 不存在: %v", err)
+		return mcp.NewToolResultErrorf("[REPO_NOT_FOUND] repo not found: %v", err)
 	}
 	if !s.St.AllowedWithProject(u, "entity:write", repo.ProjectID) {
 		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
 			fmt.Sprintf("entity:write mcp sentia_design_upsert_draft repo=%d project=%d", repoID, repo.ProjectID))
-		return mcp.NewToolResultErrorf("403 无权限执行 entity:write")
+		return mcp.NewToolResultErrorf("[PERM_DENIED] permission denied: entity:write required")
 	}
 	return nil
 }
@@ -386,7 +386,7 @@ func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.C
 // mcpUpsertResult 统一把 store upsert 结果转为工具返回。
 func mcpUpsertResult(action string, err error) (*mcp.CallToolResult, error) {
 	if err != nil {
-		return mcp.NewToolResultErrorf("草稿写入失败: %v", err), nil
+		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to write draft: %v", err), nil
 	}
 	return mcp.NewToolResultJSON(map[string]any{"action": action})
 }

@@ -89,7 +89,7 @@ func (s *Server) handlePipelines(c *fiber.Ctx) error {
 	if all {
 		l, err := s.St.ListPipelines(limit, q)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		list = l
 	} else {
@@ -103,7 +103,7 @@ func (s *Server) handlePipelines(c *fiber.Ctx) error {
 	}
 	running, waiting, failedToday, doneToday, err := s.St.PipelineSummaries()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(fiber.Map{
 		"pipelines": list,
@@ -151,7 +151,7 @@ func (s *Server) handlePipelineLogs(c *fiber.Ctx) error {
 	after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
 	events, err := s.St.ListEventsAfter(id, after, 500)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(fiber.Map{"events": events, "status": p.Status})
 }
@@ -176,8 +176,8 @@ func (s *Server) handlePipelineDiff(c *fiber.Ctx) error {
 	files := make([]diffFile, 0)
 	if p.DiffStat != "" {
 		if err := json.Unmarshal([]byte(p.DiffStat), &files); err != nil {
-			return c.Status(fiber.StatusInternalServerError).
-				JSON(fiber.Map{"error": fmt.Sprintf("解析 diff_stat 失败: %v", err)})
+			// Coded exit: diff_stat is runner-written data, a parse failure is internal.
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 	}
 	return c.JSON(fiber.Map{"files": files, "branch": p.BranchName, "pushed": p.Pushed})
@@ -306,11 +306,10 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	// 流水线」）：已有排队/运行中的流水线时 409——双开标签/双击提交不再
 	// 产出两条并发流水线（worktree/分支同名互踩）。
 	if active, aerr := s.St.HasActivePipelineForRepo(body.RepoID, 0); aerr != nil {
-		return c.Status(fiber.StatusInternalServerError).
-			JSON(fiber.Map{"error": fmt.Sprintf("检查代码库运行中流水线失败: %v", aerr)})
+		return errcode.FailWrap(c, aerr, errcode.INTERNAL_ERROR, aerr)
 	} else if active != nil {
-		return c.Status(fiber.StatusConflict).
-			JSON(fiber.Map{"error": fmt.Sprintf("该代码库已有运行中流水线 #%d", active.ID)})
+		// Coded exit: same-repo mutual exclusion, 409 carrying the active pipeline id.
+		return errcode.Fail(c, errcode.PIPELINE_ALREADY_RUNNING, active.ID)
 	}
 
 	// ④ 执行器可用性：CLI 不在位等情况下尽早拒绝，避免排队后即失败。
@@ -325,8 +324,8 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	// 副作用链：感知 repo（确保克隆 + 拿 HEAD）→ 快照冻结 → 建流水线。
 	sensed, err := s.SenseRepo(body.RepoID, false)
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).
-			JSON(fiber.Map{"error": fmt.Sprintf("感知代码库失败: %v", err)})
+		// Coded exit: spec 3.1 lands this site on INTERNAL_ERROR (was a bare 502).
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	head, _ := sensed["head"].(string)
 	if head == "" {
@@ -356,15 +355,14 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		CreatedBy:           u.Name,
 	}
 	if err := s.St.CreatePipeline(p); err != nil {
-		return c.Status(fiber.StatusInternalServerError).
-			JSON(fiber.Map{"error": fmt.Sprintf("创建流水线失败: %v", err)})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	// planned→implementing（幂等：已是 implementing 时 no-op）；失败不回滚
-	// 流水线（排队仍有效），但明确报 409 提示状态不一致。
+	// 流水线（排队仍有效）。Coded exit: compound success — the pipeline row is
+	// already queued, so the advance failure is a server-side partial failure:
+	// 500 PIPELINE_STAGE_ADVANCE_FAILED per spec 3.2 (was a bare 409).
 	if err := s.St.AdvanceFeature(body.FeatureID, "implementing", u.Name, u.ID); err != nil {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error": fmt.Sprintf("流水线 %d 已创建，但 feature 推进 implementing 失败: %v", p.ID, err),
-		})
+		return errcode.FailWrap(c, err, errcode.PIPELINE_STAGE_ADVANCE_FAILED, err)
 	}
 	s.St.Audit(u.ID, u.Name, "pipeline.create", "pipeline", p.ID,
 		fmt.Sprintf("feature=%d repo=%d system_requirement=%d executor=%s branch=%s spec=v%d budget=%.2f",
@@ -513,12 +511,12 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 	switch strings.TrimSpace(body.Action) {
 	case "pause":
 		if err := s.St.PausePipeline(id); err != nil {
-			return conflictErr(c, err)
+			return s.conflictErr(c, id, "running", err)
 		}
 		s.St.Audit(u.ID, u.Name, "pipeline.pause", "pipeline", id, "")
 	case "resume", "retry":
 		if err := s.St.ResumePipelineToQueued(id); err != nil {
-			return conflictErr(c, err)
+			return s.conflictErr(c, id, "paused|failed", err)
 		}
 		auditAction := "pipeline.resume"
 		if body.Action == "retry" {
@@ -527,7 +525,7 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 		s.St.Audit(u.ID, u.Name, auditAction, "pipeline", id, body.Action)
 	case "cancel":
 		if err := s.St.CancelPipeline(id); err != nil {
-			return conflictErr(c, err)
+			return s.conflictErr(c, id, "non-terminal", err)
 		}
 		s.St.Audit(u.ID, u.Name, "pipeline.cancel", "pipeline", id, "")
 	default:
@@ -568,13 +566,14 @@ func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 		return pipelineErr(c, err)
 	}
 	if err := s.St.ReviewPipeline(id, body.Approve, body.Comment, u.Name); err != nil {
-		return conflictErr(c, err)
+		return s.conflictErr(c, id, "waiting_review", err)
 	}
 	if body.Approve {
 		if err := s.St.AdvanceFeature(p.FeatureID, "in_test", u.Name, u.ID); err != nil {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-				"error": fmt.Sprintf("审核已提交，但 feature 推进 in_test 失败: %v", err),
-			})
+			// Coded exit: compound success — the review verdict is committed, only
+			// the feature advance failed: 500 PIPELINE_STAGE_ADVANCE_FAILED per
+			// spec 3.2 (was a bare 409).
+			return errcode.FailWrap(c, err, errcode.PIPELINE_STAGE_ADVANCE_FAILED, err)
 		}
 	}
 	verdict := "approve"
@@ -604,8 +603,8 @@ func (s *Server) handlePipelineBackfill(c *fiber.Ctx) error {
 		return bodyErr(c, errors.New("流水线尚无测试报告，无法回填"))
 	}
 	if err := s.St.SetFeatureArtifact(p.FeatureID, "test_report", p.TestReport); err != nil {
-		return c.Status(fiber.StatusInternalServerError).
-			JSON(fiber.Map{"error": fmt.Sprintf("写入 feature 产物失败: %v", err)})
+		// Coded exit: spec 3.2 lands the artifact write failure here (500).
+		return errcode.FailWrap(c, err, errcode.PIPELINE_STAGE_ADVANCE_FAILED, err)
 	}
 	s.St.Audit(u.ID, u.Name, "pipeline.backfill", "pipeline", id,
 		fmt.Sprintf("feature=%d test_report", p.FeatureID))
@@ -615,18 +614,27 @@ func (s *Server) handlePipelineBackfill(c *fiber.Ctx) error {
 // pipelineErr 流水线读取错误映射：不存在 → 404，其余 → 500。
 func pipelineErr(c *fiber.Ctx, err error) error {
 	if errors.Is(err, store.ErrNotFound) {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "流水线不存在"})
+		// Coded exit: keep the errors.Is branch during migration (spec 4.4).
+		return errcode.FailWrap(c, err, errcode.PIPELINE_NOT_FOUND)
 	}
-	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 }
 
-// conflictErr 条件更新（状态守卫）失败映射：不存在 → 404，其余视为状态
-// 冲突 → 409（store 守卫错误文案已含当前状态与期望）。
-func conflictErr(c *fiber.Ctx, err error) error {
+// conflictErr maps a conditional-update (state guard) failure to coded exits:
+// not found → 404 PIPELINE_NOT_FOUND; a state mismatch re-reads the row and
+// fills the PIPELINE_STATE_INVALID (409) template with the live status; a
+// failed re-read falls back to INTERNAL_ERROR. expect carries the caller-side
+// expected status set (the store guard keeps the authoritative wording until
+// its P1 sentinel upgrade).
+func (s *Server) conflictErr(c *fiber.Ctx, id int64, expect string, err error) error {
 	if errors.Is(err, store.ErrNotFound) {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "流水线不存在"})
+		// Coded exit: keep the errors.Is branch during migration (spec 4.4).
+		return errcode.FailWrap(c, err, errcode.PIPELINE_NOT_FOUND)
 	}
-	return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+	if p, rerr := s.St.GetPipeline(id); rerr == nil {
+		return errcode.FailWrap(c, err, errcode.PIPELINE_STATE_INVALID, id, p.Status, expect)
+	}
+	return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 }
 
 // ---------- 执行器 ----------
@@ -647,7 +655,7 @@ func (s *Server) handleExecutors(c *fiber.Ctx) error {
 func (s *Server) handlePluginRegistries(c *fiber.Ctx) error {
 	list, err := s.St.ListRegistries()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -671,7 +679,7 @@ func (s *Server) handleCreatePluginRegistry(c *fiber.Ctx) error {
 	}
 	r := &model.PluginRegistry{Name: body.Name, GitURL: body.GitURL, AddedBy: u.Name}
 	if err := s.St.CreateRegistry(r); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "registry.add", "plugin_registry", r.ID, r.Name+" "+r.GitURL)
 	return c.Status(fiber.StatusCreated).JSON(r)
@@ -687,10 +695,10 @@ func (s *Server) handleDeletePluginRegistry(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	if _, err := s.findRegistry(id); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件 registry 不存在"})
+		return errcode.FailWrap(c, err, errcode.PLUGIN_REGISTRY_NOT_FOUND)
 	}
 	if err := s.St.DeleteRegistry(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "registry.delete", "plugin_registry", id, "")
 	return c.JSON(fiber.Map{"ok": true})
@@ -760,17 +768,17 @@ func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
 	}
 	reg, err := s.findRegistry(id)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件 registry 不存在"})
+		return errcode.FailWrap(c, err, errcode.PLUGIN_REGISTRY_NOT_FOUND)
 	}
 	tmp, err := s.cloneRegistryTemp(reg)
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		// Coded exit: registry clone is an upstream git dependency, 502 kept.
+		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 	}
 	defer os.RemoveAll(tmp)
 	data, err := os.ReadFile(filepath.Join(tmp, ".claude-plugin", "marketplace.json"))
 	if err != nil {
-		return c.Status(fiber.StatusBadGateway).
-			JSON(fiber.Map{"error": fmt.Sprintf("读取 marketplace.json 失败: %v", err)})
+		return errcode.FailWrap(c, err, errcode.PLUGIN_MARKETPLACE_INVALID, err)
 	}
 	var manifest struct {
 		Plugins []struct {
@@ -780,8 +788,7 @@ func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
 		} `json:"plugins"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return c.Status(fiber.StatusBadGateway).
-			JSON(fiber.Map{"error": fmt.Sprintf("解析 marketplace.json 失败: %v", err)})
+		return errcode.FailWrap(c, err, errcode.PLUGIN_MARKETPLACE_INVALID, err)
 	}
 	plugins := make([]fiber.Map, 0, len(manifest.Plugins))
 	for _, p := range manifest.Plugins {
@@ -811,7 +818,7 @@ func (s *Server) findRegistry(id int64) (*model.PluginRegistry, error) {
 func (s *Server) handlePlugins(c *fiber.Ctx) error {
 	list, err := s.St.ListPlugins()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
 }
@@ -847,7 +854,8 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 		}
 		rev, err := s.resolvePluginRev(reg, body.Rev)
 		if err != nil {
-			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+			// Coded exit: rev resolution clones the registry, upstream git dep, 502 kept.
+			return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 		}
 		body.Rev = rev
 	case "local":
@@ -862,10 +870,10 @@ func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
 	body.ID = 0
 	_, lookupErr := s.St.GetPluginByName(body.Name)
 	if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": lookupErr.Error()})
+		return errcode.FailWrap(c, lookupErr, errcode.INTERNAL_ERROR, lookupErr)
 	}
 	if err := s.St.UpsertPlugin(&body); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "plugin.install", "plugin", body.ID,
 		fmt.Sprintf("%s(%s) rev=%s", body.Name, body.SourceType, body.Rev))
@@ -896,12 +904,13 @@ func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
 	// 这里显式 404，与 registry delete 语义一致。
 	if _, err := s.St.GetPlugin(id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件不存在"})
+			// Coded exit: keep the errors.Is branch during migration (spec 4.4).
+			return errcode.FailWrap(c, err, errcode.PLUGIN_NOT_FOUND)
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	if err := s.St.TogglePlugin(id, body.Enabled); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "plugin.toggle", "plugin", id,
 		fmt.Sprintf("enabled=%v", body.Enabled))
@@ -921,12 +930,13 @@ func (s *Server) handleDeletePlugin(c *fiber.Ctx) error {
 	// 前置存在性检查（同 toggle：store.Delete 对不存在 id 静默成功）。
 	if _, err := s.St.GetPlugin(id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "插件不存在"})
+			// Coded exit: keep the errors.Is branch during migration (spec 4.4).
+			return errcode.FailWrap(c, err, errcode.PLUGIN_NOT_FOUND)
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	if err := s.St.DeletePlugin(id); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "plugin.uninstall", "plugin", id, "")
 	return c.JSON(fiber.Map{"ok": true})

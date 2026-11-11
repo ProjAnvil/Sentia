@@ -164,10 +164,10 @@ func TestMCPDesignUpsertDraftRBAC(t *testing.T) {
 		t.Fatalf("403 拒绝不应落草稿: %+v", list)
 	}
 
-	// repo 不存在（admin 亦拒）。
+	// repo 不存在（admin 亦拒）。断码不断文案（错误码规格 §6.1）。
 	_, out, raw = mcpPost(t, app, token, "tools/call",
 		`{"name":"sentia_design_upsert_draft","arguments":{"kind":"enum","repo_id":999999,"code":"Ghost"}}`)
-	if !out.Result.IsError || len(out.Result.Content) == 0 || !strings.Contains(out.Result.Content[0].Text, "repo 不存在") {
+	if !out.Result.IsError || len(out.Result.Content) == 0 || !strings.HasPrefix(out.Result.Content[0].Text, "[REPO_NOT_FOUND]") {
 		t.Fatalf("不存在的 repo 应拒绝: raw=%s", raw)
 	}
 
