@@ -1,0 +1,248 @@
+package errcode
+
+// Code constants and registry bootstrap, copied verbatim from the error-code
+// spec §3 tables (docs/specs/2026-11-12-error-code-system-spec.md). Each
+// Register call carries the spec's landing points (file:line) as a comment so
+// call-site migration (Tasks 2-8) can locate every consumer.
+//
+// Count note: the tables enumerate 11 generic codes (§3.1) + 37 domain codes
+// (§3.2) = 48 codes total. The closing note under the §3.2 table mentions
+// "29 families, 38 domain codes, 49 total", but its own table lists only 37
+// domain rows and no 38th domain code (nor 49th code overall) appears anywhere
+// in the spec. The tables are the designated source of truth, so 48 codes are
+// registered here.
+//
+// Two codes have alternate message variants listed in the spec (registered
+// template = first variant; alternates are passed as args at the noted sites):
+//   - PERM_DENIED: "only self or admin" / "admin only" (detail args);
+//   - GATE_NOT_WAITING: "fork only from gate" (workflow.go:318 variant).
+
+// ---------------------------------------------------------------------------
+// Generic codes (spec §3.1): cross-domain reuse, SCREAMING_SNAKE.
+// ---------------------------------------------------------------------------
+
+const (
+	INTERNAL_ERROR           Code = "INTERNAL_ERROR"
+	UPSTREAM_UNAVAILABLE     Code = "UPSTREAM_UNAVAILABLE"
+	AUTH_UNAUTHENTICATED     Code = "AUTH_UNAUTHENTICATED"
+	AUTH_INVALID_CREDENTIALS Code = "AUTH_INVALID_CREDENTIALS"
+	PERM_DENIED              Code = "PERM_DENIED"
+	VALIDATION_INVALID_BODY  Code = "VALIDATION_INVALID_BODY"
+	VALIDATION_MISSING_PARAM Code = "VALIDATION_MISSING_PARAM"
+	VALIDATION_INVALID_PARAM Code = "VALIDATION_INVALID_PARAM"
+	NOT_FOUND                Code = "NOT_FOUND"
+	CONFLICT                 Code = "CONFLICT"
+	RATE_LIMITED             Code = "RATE_LIMITED"
+)
+
+// ---------------------------------------------------------------------------
+// Domain codes (spec §3.2): <RESOURCE>_ prefixed, one family per resource.
+// ---------------------------------------------------------------------------
+
+const (
+	FEATURE_NOT_FOUND             Code = "FEATURE_NOT_FOUND"
+	FEATURE_STATE_INVALID         Code = "FEATURE_STATE_INVALID"
+	REPO_NOT_FOUND                Code = "REPO_NOT_FOUND"
+	REPO_FILE_NOT_FOUND           Code = "REPO_FILE_NOT_FOUND"
+	REPO_FILE_PATH_TRAVERSAL      Code = "REPO_FILE_PATH_TRAVERSAL"
+	REPO_FILE_BINARY              Code = "REPO_FILE_BINARY"
+	REPO_FILE_TOO_LARGE           Code = "REPO_FILE_TOO_LARGE"
+	PIPELINE_NOT_FOUND            Code = "PIPELINE_NOT_FOUND"
+	PIPELINE_ALREADY_RUNNING      Code = "PIPELINE_ALREADY_RUNNING"
+	PIPELINE_STATE_INVALID        Code = "PIPELINE_STATE_INVALID"
+	PIPELINE_STAGE_ADVANCE_FAILED Code = "PIPELINE_STAGE_ADVANCE_FAILED"
+	PERCEPTION_RUNNING            Code = "PERCEPTION_RUNNING"
+	PERCEPTION_NOT_FOUND          Code = "PERCEPTION_NOT_FOUND"
+	KB_NOT_FOUND                  Code = "KB_NOT_FOUND"
+	DESIGN_NOT_FOUND              Code = "DESIGN_NOT_FOUND"
+	DESIGN_DUPLICATE_KEY          Code = "DESIGN_DUPLICATE_KEY"
+	TEMPLATE_NOT_FOUND            Code = "TEMPLATE_NOT_FOUND"
+	SPRINT_NOT_FOUND              Code = "SPRINT_NOT_FOUND"
+	SYSREQ_NOT_FOUND              Code = "SYSREQ_NOT_FOUND"
+	SPEC_VERSION_NOT_FOUND        Code = "SPEC_VERSION_NOT_FOUND"
+	SPEC_NOT_FROZEN               Code = "SPEC_NOT_FROZEN"
+	ARTIFACT_REPORT_MISSING       Code = "ARTIFACT_REPORT_MISSING"
+	ARTIFACT_SPEC_MISSING         Code = "ARTIFACT_SPEC_MISSING"
+	ARTIFACT_PLAN_MISSING         Code = "ARTIFACT_PLAN_MISSING"
+	RUN_NOT_FOUND                 Code = "RUN_NOT_FOUND"
+	RUN_STATE_INVALID             Code = "RUN_STATE_INVALID"
+	GATE_ROLE_REQUIRED            Code = "GATE_ROLE_REQUIRED"
+	GATE_NOT_WAITING              Code = "GATE_NOT_WAITING"
+	GATE_REASON_REQUIRED          Code = "GATE_REASON_REQUIRED"
+	SNAPSHOT_NOT_FOUND            Code = "SNAPSHOT_NOT_FOUND"
+	PRD_NOT_FOUND                 Code = "PRD_NOT_FOUND"
+	PLUGIN_REGISTRY_NOT_FOUND     Code = "PLUGIN_REGISTRY_NOT_FOUND"
+	PLUGIN_NOT_FOUND              Code = "PLUGIN_NOT_FOUND"
+	PLUGIN_MARKETPLACE_INVALID    Code = "PLUGIN_MARKETPLACE_INVALID"
+	GROUP_NOT_FOUND               Code = "GROUP_NOT_FOUND"
+	SETTING_UNKNOWN_KEY           Code = "SETTING_UNKNOWN_KEY"
+	GRAY_PERCENT_INVALID          Code = "GRAY_PERCENT_INVALID"
+)
+
+func init() {
+	// --- Generic codes (spec §3.1) ---
+
+	// server.go 79 passthrough 500 sites: 500,526,534,557,604,620,639,667,675,
+	// 683,698,709,747,760,771,791,805,821,856,926,942,1066,1070,1083,1138,
+	// 1347,1368,1399,1409,1434,1465,1489,1512,1520,1530,1539,1548,1580,1657,
+	// 1670,1784,1808,1831,1862,1911,1924,1937,1978,2029,2070,2083,2093,2152,
+	// 2167,2204,2223,2329,2338,2350,2371,2385,2403,2461,2479,2549,2570,2596,
+	// 2617,2696,2714,2849,2918,2931,2940,2961,3007,3092,3128,3167,3183,3202;
+	// agent.go 18 sites: 91,105,153,179(diff parsing),309,328,359,619,649,673,
+	// 692,813,864,867,900,903,925,928; SSE server.go:2983; store type
+	// assertion sites designs.go:63,85,107,214,227,240,262,271,280.
+	Register(INTERNAL_ERROR, 500, "internal error: {err}")
+
+	// server.go:1304(ScanRepo),1422(GenKB),1516(Snapshot BadGateway),
+	// 3266(TestLLM); agent.go:766,849.
+	Register(UPSTREAM_UNAVAILABLE, 502, "upstream service error: {err}")
+
+	// server.go:475; store/auth.go:180(session expired).
+	Register(AUTH_UNAUTHENTICATED, 401, "authentication required or session expired")
+
+	// server.go:496; e2e auth.spec.ts:25 assertion target.
+	Register(AUTH_INVALID_CREDENTIALS, 401, "invalid email or password")
+
+	// server.go:149(require),161(requireProject),589,630,3234,3258;
+	// store/auth.go:216. Alternate details passed as {action}:
+	// "only self or admin" (589/630), "admin only" (3234/3258).
+	Register(PERM_DENIED, 403, "permission denied: {action}")
+
+	// server.go:186(bodyErr),1324.
+	Register(VALIDATION_INVALID_BODY, 400, "invalid request body: {err}")
+
+	// server.go:904,959(directory path),1380(path),2505,2542(repo_id).
+	Register(VALIDATION_MISSING_PARAM, 400, "missing required parameter: {name}")
+
+	// server.go:909,911,914,922,963,966(directory-scan family),1135(group ID),
+	// 1332(perception type),1340(kinds),2458(repo ID); store/perception.go:
+	// 34,37,41; store/designs.go unknown design types:
+	// 49,127,176,203,251,287,317; MCP invalid-parameter family.
+	Register(VALIDATION_INVALID_PARAM, 400, "invalid parameter: {detail}")
+
+	// server.go:416(SPA fallback); global fallback binding for the
+	// store.ErrNotFound sentinel.
+	Register(NOT_FOUND, 404, "resource not found")
+
+	// Reserved generic fallback; domain conflict codes take precedence.
+	Register(CONFLICT, 409, "conflict")
+
+	// Reserved; no current landing points.
+	Register(RATE_LIMITED, 429, "rate limited")
+
+	// --- Domain codes (spec §3.2) ---
+
+	// agent.go:266; server.go:2109,2419,2446,2475,2502,2592.
+	Register(FEATURE_NOT_FOUND, 404, "feature not found")
+
+	// store/entities.go:534.
+	Register(FEATURE_STATE_INVALID, 409, "feature state {from} does not allow {to}")
+
+	// server.go:1097,1123,1385(local copy unavailable, merged per R1),2508,
+	// 2545; agent.go:287; MCP mcpserver.go:275.
+	Register(REPO_NOT_FOUND, 404, "repo not found")
+
+	// server.go:1397.
+	Register(REPO_FILE_NOT_FOUND, 404, "file not found")
+
+	// server.go:1391; sense/fileread.go:23 (sentinel binding).
+	Register(REPO_FILE_PATH_TRAVERSAL, 404, "path escapes repository root")
+
+	// server.go:1393; sense/fileread.go:24 (sentinel binding).
+	Register(REPO_FILE_BINARY, 415, "binary file not supported")
+
+	// server.go:1395; sense/fileread.go:25 (sentinel binding).
+	Register(REPO_FILE_TOO_LARGE, 413, "file exceeds 10MB limit")
+
+	// agent.go:617,626.
+	Register(PIPELINE_NOT_FOUND, 404, "pipeline not found")
+
+	// agent.go:312.
+	Register(PIPELINE_ALREADY_RUNNING, 409, "repo already has running pipeline #{id}")
+
+	// store/agent.go:38; agent.go:628(conflictErr passthrough).
+	Register(PIPELINE_STATE_INVALID, 409, "pipeline {id} status is {status}, expect {expect}")
+
+	// agent.go:365,575(compound success),607.
+	Register(PIPELINE_STAGE_ADVANCE_FAILED, 500, "pipeline advanced but feature stage failed: {err}")
+
+	// server.go:1345; store/perception.go:18 (sentinel ErrPerceptionRunning
+	// binding).
+	Register(PERCEPTION_RUNNING, 409, "perception already queued or running for repo")
+
+	// server.go:1359.
+	Register(PERCEPTION_NOT_FOUND, 404, "no perception task for repo")
+
+	// MCP mcpserver.go:250,252.
+	Register(KB_NOT_FOUND, 404, "no knowledge base docs for repo (run perception first)")
+
+	// server.go:1655,1756,1806.
+	Register(DESIGN_NOT_FOUND, 404, "design not found")
+
+	// server.go:1717,1759.
+	Register(DESIGN_DUPLICATE_KEY, 409, "design with same key exists in repo")
+
+	// server.go:1976,2008.
+	Register(TEMPLATE_NOT_FOUND, 404, "template not found")
+
+	// server.go:2613.
+	Register(SPRINT_NOT_FOUND, 404, "sprint not found")
+
+	// server.go:2539,3120,3159.
+	Register(SYSREQ_NOT_FOUND, 404, "system requirement not found")
+
+	// store/agent.go:494.
+	Register(SPEC_VERSION_NOT_FOUND, 404, "spec version not found")
+
+	// store/agent.go:514.
+	Register(SPEC_NOT_FROZEN, 409, "shard has no frozen spec")
+
+	// store/entities.go:783(exploration),804(acceptance).
+	Register(ARTIFACT_REPORT_MISSING, 409, "stage report missing: {kind}")
+
+	// store/entities.go:890.
+	Register(ARTIFACT_SPEC_MISSING, 409, "spec artifact missing")
+
+	// store/entities.go:938,947.
+	Register(ARTIFACT_PLAN_MISSING, 409, "plan artifact missing")
+
+	// server.go:2705,2728,2759,2833; store/workflow.go:123.
+	Register(RUN_NOT_FOUND, 404, "run/gate node not found")
+
+	// store/workflow.go:194.
+	Register(RUN_STATE_INVALID, 409, "run {id} status {status} not pausable")
+
+	// server.go:2731,2762.
+	Register(GATE_ROLE_REQUIRED, 403, "gate {node} requires role {role} to confirm")
+
+	// store/workflow.go:234; alternate variant "fork only from gate" at
+	// workflow.go:318.
+	Register(GATE_NOT_WAITING, 409, "node {id} not in gate-waiting state")
+
+	// store/workflow.go:237.
+	Register(GATE_REASON_REQUIRED, 400, "rejection reason required")
+
+	// server.go:1504,1508.
+	Register(SNAPSHOT_NOT_FOUND, 404, "snapshot not found")
+
+	// server.go:3063.
+	Register(PRD_NOT_FOUND, 404, "PRD not found")
+
+	// agent.go:689,762.
+	Register(PLUGIN_REGISTRY_NOT_FOUND, 404, "plugin registry not found")
+
+	// agent.go:898,923.
+	Register(PLUGIN_NOT_FOUND, 404, "plugin not found")
+
+	// agent.go:772,783.
+	Register(PLUGIN_MARKETPLACE_INVALID, 502, "marketplace.json invalid: {err}")
+
+	// store/auth.go:115.
+	Register(GROUP_NOT_FOUND, 404, "group not found: {name}")
+
+	// store/entities.go:1115.
+	Register(SETTING_UNKNOWN_KEY, 400, "unknown setting key: {key}")
+
+	// store/entities.go:366,418.
+	Register(GRAY_PERCENT_INVALID, 400, "gray percent must be 0-100")
+}

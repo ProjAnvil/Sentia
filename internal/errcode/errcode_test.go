@@ -1,0 +1,443 @@
+package errcode
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+// specTable is the full code enumeration from the error-code spec §3 tables,
+// copied verbatim: code -> HTTP status + English message template. The
+// registry must match it exactly.
+//
+// Count note: the §3 tables enumerate 11 generic + 37 domain = 48 codes. The
+// closing note under the §3.2 table claims "38 domain / 49 total", but its own
+// table lists only 37 domain rows and no extra code exists anywhere in the
+// spec. The tables are the designated source of truth, hence 48 entries here.
+var specTable = []struct {
+	code     Code
+	status   int
+	template string
+}{
+	// §3.1 generic codes (11).
+	{"INTERNAL_ERROR", 500, "internal error: {err}"},
+	{"UPSTREAM_UNAVAILABLE", 502, "upstream service error: {err}"},
+	{"AUTH_UNAUTHENTICATED", 401, "authentication required or session expired"},
+	{"AUTH_INVALID_CREDENTIALS", 401, "invalid email or password"},
+	{"PERM_DENIED", 403, "permission denied: {action}"},
+	{"VALIDATION_INVALID_BODY", 400, "invalid request body: {err}"},
+	{"VALIDATION_MISSING_PARAM", 400, "missing required parameter: {name}"},
+	{"VALIDATION_INVALID_PARAM", 400, "invalid parameter: {detail}"},
+	{"NOT_FOUND", 404, "resource not found"},
+	{"CONFLICT", 409, "conflict"},
+	{"RATE_LIMITED", 429, "rate limited"},
+	// §3.2 domain codes (37).
+	{"FEATURE_NOT_FOUND", 404, "feature not found"},
+	{"FEATURE_STATE_INVALID", 409, "feature state {from} does not allow {to}"},
+	{"REPO_NOT_FOUND", 404, "repo not found"},
+	{"REPO_FILE_NOT_FOUND", 404, "file not found"},
+	{"REPO_FILE_PATH_TRAVERSAL", 404, "path escapes repository root"},
+	{"REPO_FILE_BINARY", 415, "binary file not supported"},
+	{"REPO_FILE_TOO_LARGE", 413, "file exceeds 10MB limit"},
+	{"PIPELINE_NOT_FOUND", 404, "pipeline not found"},
+	{"PIPELINE_ALREADY_RUNNING", 409, "repo already has running pipeline #{id}"},
+	{"PIPELINE_STATE_INVALID", 409, "pipeline {id} status is {status}, expect {expect}"},
+	{"PIPELINE_STAGE_ADVANCE_FAILED", 500, "pipeline advanced but feature stage failed: {err}"},
+	{"PERCEPTION_RUNNING", 409, "perception already queued or running for repo"},
+	{"PERCEPTION_NOT_FOUND", 404, "no perception task for repo"},
+	{"KB_NOT_FOUND", 404, "no knowledge base docs for repo (run perception first)"},
+	{"DESIGN_NOT_FOUND", 404, "design not found"},
+	{"DESIGN_DUPLICATE_KEY", 409, "design with same key exists in repo"},
+	{"TEMPLATE_NOT_FOUND", 404, "template not found"},
+	{"SPRINT_NOT_FOUND", 404, "sprint not found"},
+	{"SYSREQ_NOT_FOUND", 404, "system requirement not found"},
+	{"SPEC_VERSION_NOT_FOUND", 404, "spec version not found"},
+	{"SPEC_NOT_FROZEN", 409, "shard has no frozen spec"},
+	{"ARTIFACT_REPORT_MISSING", 409, "stage report missing: {kind}"},
+	{"ARTIFACT_SPEC_MISSING", 409, "spec artifact missing"},
+	{"ARTIFACT_PLAN_MISSING", 409, "plan artifact missing"},
+	{"RUN_NOT_FOUND", 404, "run/gate node not found"},
+	{"RUN_STATE_INVALID", 409, "run {id} status {status} not pausable"},
+	{"GATE_ROLE_REQUIRED", 403, "gate {node} requires role {role} to confirm"},
+	{"GATE_NOT_WAITING", 409, "node {id} not in gate-waiting state"},
+	{"GATE_REASON_REQUIRED", 400, "rejection reason required"},
+	{"SNAPSHOT_NOT_FOUND", 404, "snapshot not found"},
+	{"PRD_NOT_FOUND", 404, "PRD not found"},
+	{"PLUGIN_REGISTRY_NOT_FOUND", 404, "plugin registry not found"},
+	{"PLUGIN_NOT_FOUND", 404, "plugin not found"},
+	{"PLUGIN_MARKETPLACE_INVALID", 502, "marketplace.json invalid: {err}"},
+	{"GROUP_NOT_FOUND", 404, "group not found: {name}"},
+	{"SETTING_UNKNOWN_KEY", 400, "unknown setting key: {key}"},
+	{"GRAY_PERCENT_INVALID", 400, "gray percent must be 0-100"},
+}
+
+// TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
+// spec list: exactly the 48 codes, each with the spec's HTTP status and
+// verbatim message template, and well-formed placeholders.
+func TestRegistryMatchesSpecTable(t *testing.T) {
+	if len(specTable) != 48 {
+		t.Fatalf("hardcoded spec table must hold 48 codes, got %d", len(specTable))
+	}
+	if len(registry) != len(specTable) {
+		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))
+	}
+	seen := make(map[Code]bool, len(specTable))
+	for _, row := range specTable {
+		if seen[row.code] {
+			t.Errorf("hardcoded spec table has duplicate code %s", row.code)
+		}
+		seen[row.code] = true
+		reg, ok := registry[row.code]
+		if !ok {
+			t.Errorf("code %s from spec table not registered", row.code)
+			continue
+		}
+		if reg.status != row.status {
+			t.Errorf("code %s: registered status %d, spec says %d", row.code, reg.status, row.status)
+		}
+		if reg.template != row.template {
+			t.Errorf("code %s: registered template %q, spec says %q", row.code, reg.template, row.template)
+		}
+		n := len(placeholderRe.FindAllString(reg.template, -1))
+		if strings.Count(reg.template, "{") != n || strings.Count(reg.template, "}") != n {
+			t.Errorf("code %s: template %q has malformed placeholders", row.code, reg.template)
+		}
+	}
+	for code := range registry {
+		if !seen[code] {
+			t.Errorf("registry contains code %s which is not in the spec table", code)
+		}
+	}
+}
+
+// TestNewFormatsTemplate covers New formatting and the "CODE: message"
+// Error() rendering, including the spec's PERM_DENIED variant details passed
+// as the {action} arg.
+func TestNewFormatsTemplate(t *testing.T) {
+	tests := []struct {
+		name    string
+		got     *Error
+		wantMsg string
+	}{
+		{
+			name:    "placeholder formatted",
+			got:     New(VALIDATION_MISSING_PARAM, "repo_id"),
+			wantMsg: "missing required parameter: repo_id",
+		},
+		{
+			name:    "three placeholders in order",
+			got:     New(PIPELINE_STATE_INVALID, 7, "running", "paused"),
+			wantMsg: "pipeline 7 status is running, expect paused",
+		},
+		{
+			name:    "hash before placeholder kept literal",
+			got:     New(PIPELINE_ALREADY_RUNNING, 42),
+			wantMsg: "repo already has running pipeline #42",
+		},
+		{
+			name:    "no placeholder no args",
+			got:     New(NOT_FOUND),
+			wantMsg: "resource not found",
+		},
+		{
+			name:    "perm denied variant detail as action",
+			got:     New(PERM_DENIED, "admin only"),
+			wantMsg: "permission denied: admin only",
+		},
+		{
+			name:    "gate role two args",
+			got:     New(GATE_ROLE_REQUIRED, "release", "admin"),
+			wantMsg: "gate release requires role admin to confirm",
+		},
+		{
+			name:    "parenthesized literal text kept",
+			got:     New(KB_NOT_FOUND),
+			wantMsg: "no knowledge base docs for repo (run perception first)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got.Message != tt.wantMsg {
+				t.Errorf("message = %q, want %q", tt.got.Message, tt.wantMsg)
+			}
+			wantErr := string(tt.got.Code) + ": " + tt.wantMsg
+			if tt.got.Error() != wantErr {
+				t.Errorf("Error() = %q, want %q", tt.got.Error(), wantErr)
+			}
+		})
+	}
+	if got := New(NOT_FOUND).Status; got != 404 {
+		t.Errorf("New(NOT_FOUND).Status = %d, want 404", got)
+	}
+}
+
+// TestTemplateArgCountConsistency drives every registered code: New with the
+// exact placeholder count must succeed, one arg more (or fewer, when the
+// template takes args) must panic.
+func TestTemplateArgCountConsistency(t *testing.T) {
+	for _, row := range specTable {
+		n := len(placeholderRe.FindAllString(row.template, -1))
+		t.Run(string(row.code), func(t *testing.T) {
+			args := make([]any, n)
+			for i := range args {
+				args[i] = "v"
+			}
+			e := New(row.code, args...)
+			if strings.Contains(e.Message, "{") || strings.Contains(e.Message, "}") {
+				t.Errorf("formatted message still contains a raw placeholder: %q", e.Message)
+			}
+			mustPanic(t, "too many args", func() { New(row.code, append(args, "extra")...) })
+			if n > 0 {
+				mustPanic(t, "too few args", func() { New(row.code) })
+			}
+		})
+	}
+}
+
+// TestDuplicateRegisterPanics covers startup-time registry validation.
+func TestDuplicateRegisterPanics(t *testing.T) {
+	mustPanic(t, "duplicate code", func() { Register(NOT_FOUND, 404, "dup") })
+	mustPanic(t, "unknown code in New", func() { New(Code("NO_SUCH_CODE")) })
+	mustPanic(t, "unknown code in RegisterSentinel", func() {
+		RegisterSentinel(errors.New("x"), Code("NO_SUCH_CODE"))
+	})
+}
+
+// TestWrapUnwrapPassthrough covers Unwrap/cause semantics: errors.Is reaches
+// the wrapped sentinel through one or more errcode wraps, and un-coded errors
+// resolve to ""/nil/500.
+func TestWrapUnwrapPassthrough(t *testing.T) {
+	base := errors.New("root cause")
+	w := Wrap(base, VALIDATION_INVALID_BODY, base)
+	if !errors.Is(w, base) {
+		t.Error("errors.Is(w, base) = false, want true")
+	}
+	if w.Unwrap() != base {
+		t.Error("Unwrap() did not return the original cause")
+	}
+	if of := Of(w); of == nil || of.Code != VALIDATION_INVALID_BODY {
+		t.Errorf("Of(w) code = %v, want %s", of, VALIDATION_INVALID_BODY)
+	}
+	if c := CodeOf(w); c != VALIDATION_INVALID_BODY {
+		t.Errorf("CodeOf(w) = %q, want %q", c, VALIDATION_INVALID_BODY)
+	}
+	if s := HTTPStatus(w); s != 400 {
+		t.Errorf("HTTPStatus(w) = %d, want 400", s)
+	}
+
+	// Nested wraps: outermost typed error wins, cause chain stays walkable.
+	inner := Wrap(base, INTERNAL_ERROR, base)
+	outer := Wrap(inner, VALIDATION_INVALID_BODY, inner)
+	if !errors.Is(outer, base) {
+		t.Error("errors.Is through two wraps = false, want true")
+	}
+	if c := CodeOf(outer); c != VALIDATION_INVALID_BODY {
+		t.Errorf("CodeOf(outer) = %q, want %q", c, VALIDATION_INVALID_BODY)
+	}
+
+	// Un-coded errors.
+	plain := errors.New("plain")
+	if of := Of(plain); of != nil {
+		t.Errorf("Of(plain) = %v, want nil", of)
+	}
+	if c := CodeOf(plain); c != "" {
+		t.Errorf("CodeOf(plain) = %q, want empty", c)
+	}
+	if s := HTTPStatus(plain); s != 500 {
+		t.Errorf("HTTPStatus(plain) = %d, want 500", s)
+	}
+	if c := CodeOf(nil); c != "" {
+		t.Errorf("CodeOf(nil) = %q, want empty", c)
+	}
+}
+
+// errTestRunning is a package-test sentinel standing in for a store sentinel
+// (the real store.ErrPerceptionRunning binding happens at server startup).
+var errTestRunning = errors.New("test sentinel: perception already running")
+
+// TestRegisterSentinel covers sentinel binding: idempotent re-registration,
+// conflicting rebinding panic, and resolution through CodeOf/HTTPStatus.
+func TestRegisterSentinel(t *testing.T) {
+	RegisterSentinel(errTestRunning, PERCEPTION_RUNNING)
+	RegisterSentinel(errTestRunning, PERCEPTION_RUNNING) // idempotent, must not panic
+	mustPanic(t, "conflicting rebinding", func() {
+		RegisterSentinel(errTestRunning, NOT_FOUND)
+	})
+
+	wrapped := fmt.Errorf("perceive repo: %w", errTestRunning)
+	if c := CodeOf(wrapped); c != PERCEPTION_RUNNING {
+		t.Errorf("CodeOf(wrapped sentinel) = %q, want %q", c, PERCEPTION_RUNNING)
+	}
+	if s := HTTPStatus(wrapped); s != 409 {
+		t.Errorf("HTTPStatus(wrapped sentinel) = %d, want 409", s)
+	}
+}
+
+// TestRespondDecodeOrder covers the four decode levels of spec 4.2, one case
+// each, plus the full fiber.Error status-to-code mapping table.
+func TestRespondDecodeOrder(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+		wantError  string
+	}{
+		{
+			name:       "level 1 typed *Error uses its own code/status/message",
+			err:        New(FEATURE_NOT_FOUND),
+			wantStatus: 404,
+			wantCode:   "FEATURE_NOT_FOUND",
+			wantError:  "feature not found",
+		},
+		{
+			name:       "level 2 registered sentinel promoted with cause text",
+			err:        fmt.Errorf("perceive repo: %w", errTestRunning),
+			wantStatus: 409,
+			wantCode:   "PERCEPTION_RUNNING",
+			wantError:  "perceive repo: test sentinel: perception already running",
+		},
+		{
+			name:       "level 3 fiber.Error keeps status, maps to generic code",
+			err:        fiber.ErrUnauthorized,
+			wantStatus: 401,
+			wantCode:   "AUTH_UNAUTHENTICATED",
+			wantError:  "Unauthorized",
+		},
+		{
+			name:       "level 3 fiber 403 maps to PERM_DENIED",
+			err:        fiber.NewError(fiber.StatusForbidden, "require: admin"),
+			wantStatus: 403,
+			wantCode:   "PERM_DENIED",
+			wantError:  "require: admin",
+		},
+		{
+			name:       "level 3 fiber 404 maps to NOT_FOUND",
+			err:        fiber.NewError(fiber.StatusNotFound, "no route"),
+			wantStatus: 404,
+			wantCode:   "NOT_FOUND",
+			wantError:  "no route",
+		},
+		{
+			name:       "level 3 other statuses keep status, INTERNAL_ERROR code",
+			err:        fiber.NewError(fiber.StatusTeapot, "teapot"),
+			wantStatus: fiber.StatusTeapot,
+			wantCode:   "INTERNAL_ERROR",
+			wantError:  "teapot",
+		},
+		{
+			name:       "level 4 fallback wraps cause in INTERNAL_ERROR template",
+			err:        errors.New("boom"),
+			wantStatus: 500,
+			wantCode:   "INTERNAL_ERROR",
+			wantError:  "internal error: boom",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status, body := doRespond(t, tt.err)
+			if status != tt.wantStatus {
+				t.Errorf("status = %d, want %d", status, tt.wantStatus)
+			}
+			if body.Code != tt.wantCode {
+				t.Errorf("code = %q, want %q", body.Code, tt.wantCode)
+			}
+			if body.Error != tt.wantError {
+				t.Errorf("error = %q, want %q", body.Error, tt.wantError)
+			}
+		})
+	}
+}
+
+// TestFailFailWrapOutput covers the two migrated call-site forms: both write
+// the {"error","code"} JSON body directly with the registered status and
+// return nil (response fully handled).
+func TestFailFailWrapOutput(t *testing.T) {
+	t.Run("FailWrap writes JSON with registered status", func(t *testing.T) {
+		app := fiber.New()
+		app.Get("/pipelines/:id", func(c *fiber.Ctx) error {
+			herr := FailWrap(c, errors.New("agent: no such pipeline"), PIPELINE_NOT_FOUND)
+			if herr != nil {
+				t.Errorf("FailWrap returned %v, want nil", herr)
+			}
+			return nil
+		})
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/pipelines/9", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := readBody(t, resp)
+		if resp.StatusCode != 404 {
+			t.Errorf("status = %d, want 404", resp.StatusCode)
+		}
+		if body.Code != "PIPELINE_NOT_FOUND" || body.Error != "pipeline not found" {
+			t.Errorf("body = %+v, want {error:pipeline not found code:PIPELINE_NOT_FOUND}", body)
+		}
+	})
+
+	t.Run("Fail formats args and writes JSON", func(t *testing.T) {
+		app := fiber.New()
+		app.Get("/login", func(c *fiber.Ctx) error {
+			return Fail(c, INTERNAL_ERROR, errors.New("db down"))
+		})
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/login", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := readBody(t, resp)
+		if resp.StatusCode != 500 {
+			t.Errorf("status = %d, want 500", resp.StatusCode)
+		}
+		if body.Code != "INTERNAL_ERROR" || body.Error != "internal error: db down" {
+			t.Errorf("body = %+v, want {error:internal error: db down code:INTERNAL_ERROR}", body)
+		}
+	})
+}
+
+// doRespond runs err through Respond on a fresh Fiber app and returns the
+// response status and decoded body.
+func doRespond(t *testing.T, err error) (int, responseBody) {
+	t.Helper()
+	app := fiber.New()
+	app.Get("/err", func(c *fiber.Ctx) error { return Respond(c, err) })
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/err", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, readBody(t, resp)
+}
+
+type responseBody struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+func readBody(t *testing.T, resp *http.Response) responseBody {
+	t.Helper()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body responseBody
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("response body %q is not the {{error,code}} JSON contract: %v", raw, err)
+	}
+	return body
+}
+
+func mustPanic(t *testing.T, name string, fn func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Errorf("%s: expected panic, got none", name)
+		}
+	}()
+	fn()
+}
