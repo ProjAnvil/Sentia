@@ -1,6 +1,62 @@
 @import "tailwindcss";
 @plugin "daisyui" {
   themes: light --default, dark --prefersdark;
+  /* join 组件自托管（见下方）：其 @scope(&) 相对选择器被 tailwind v4 hoisting
+     丢弃（tailwindcss#20668 / daisyui#4851），每构建必报 Invalid empty selector */
+  exclude: "join";
+}
+
+/* ---------- join 自托管（daisyUI 5.7.50 等价改写，去 @scope） ----------
+ * 原组件在 @scope(&) 内用 `> :where(...)` 相对选择器；tailwind v4 把 @scope
+ * 提升到顶层后 Lightning CSS 解析不了，规则被静默丢弃且报
+ * "Invalid empty selector"（tailwindcss#20668，官方 workaround 即手写普通选择器）。
+ * @scope(.join){>X} 对直接子元素等价于 .join>X，改写后语义不变。
+ * 仅保留基础断点（响应式 sm:/md: 等变体未使用）。 */
+@layer utilities {
+  .join {
+    --join-ss: 0; --join-se: 0; --join-es: 0; --join-ee: 0;
+    --join-ml: 0; --join-mt: 0; --join-v: 0; --join-h: 1;
+    align-items: stretch;
+    display: inline-flex;
+  }
+  .join > :where(:focus, :has(:focus)) { z-index: 2; }
+  @media (hover: hover) {
+    .join > :where(.btn:hover, :has(.btn:hover)) { z-index: 1; }
+  }
+  .join > :where(:first-child) {
+    --join-ss: var(--radius-field);
+    --join-se: calc(var(--radius-field) * var(--join-v));
+    --join-es: calc(var(--radius-field) * var(--join-h));
+    --join-ee: 0;
+  }
+  .join > :where(:last-child) {
+    --join-ss: 0;
+    --join-se: calc(var(--radius-field) * var(--join-h));
+    --join-es: calc(var(--radius-field) * var(--join-v));
+    --join-ee: var(--radius-field);
+  }
+  .join > :where(:only-child) {
+    --join-ss: var(--radius-field);
+    --join-se: var(--radius-field);
+    --join-es: var(--radius-field);
+    --join-ee: var(--radius-field);
+  }
+  .join > :where(:not(:first-child)) {
+    --join-ml: calc(var(--border, 1px) * -1 * var(--join-h));
+    --join-mt: calc(var(--border, 1px) * -1 * var(--join-v));
+  }
+  .join-item {
+    border-style: solid;
+    border-width: var(--border, 1px);
+    border-start-start-radius: var(--join-ss);
+    border-start-end-radius: var(--join-se);
+    border-end-end-radius: var(--join-ee);
+    border-end-start-radius: var(--join-es);
+    margin-block-start: var(--join-mt, 0);
+    margin-inline-start: var(--join-ml, 0);
+  }
+  .join-vertical { --join-v: 1; --join-h: 0; flex-direction: column; }
+  .join-horizontal { --join-v: 0; --join-h: 1; flex-direction: row; }
 }
 
 /* ---------- P1/P2 全局微调（§0.4） ---------- */
