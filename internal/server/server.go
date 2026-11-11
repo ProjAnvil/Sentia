@@ -268,6 +268,7 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/repos/:id", s.handleUpdateRepo)
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
+	api.Post("/repos/:id/perceive", s.handlePerceiveRepo)
 	api.Get("/repos/:id/files", s.handleRepoFiles)
 	// 单文件内容读取（UI 文件查看器）：读侧，登录 + 读侧 RBAC 即可
 	api.Get("/repos/:id/file", s.handleRepoFile)
@@ -1301,6 +1302,49 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "repo.scan", "repo", id, fmt.Sprintf("%v", result))
 	s.touchGraph()
 	return c.JSON(result)
+}
+
+// handlePerceiveRepo 入队一次 AI 感知（Task 8）：kinds 非空且为
+// enum/database/redis_key 子集（去重），同 repo 已有 queued/running → 409，
+// 成功 202 {task_id}。任务由 Task 9 接线的 perception 消费者执行
+// （StartConsumer 当前未在启动路径挂载）。
+func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Kinds []string `json:"kinds"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "请求体格式错误"})
+	}
+	seen := make(map[string]bool, len(body.Kinds))
+	kinds := make([]string, 0, len(body.Kinds))
+	for _, k := range body.Kinds {
+		switch k {
+		case string(store.DesignKindEnum), string(store.DesignKindDatabase), string(store.DesignKindRedisKey):
+		default:
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "未知感知类型: " + k})
+		}
+		if !seen[k] {
+			seen[k] = true
+			kinds = append(kinds, k)
+		}
+	}
+	if len(kinds) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "kinds 不能为空"})
+	}
+	taskID, err := s.St.EnqueuePerception(id, kinds)
+	if err != nil {
+		if errors.Is(err, store.ErrPerceptionRunning) {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "该仓库已有感知任务排队或执行中"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	s.St.Audit(u.ID, u.Name, "repo.perceive", "repo", id, fmt.Sprintf("task=%d kinds=%v", taskID, kinds))
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"task_id": taskID})
 }
 
 func (s *Server) handleRepoFiles(c *fiber.Ctx) error {

@@ -135,6 +135,7 @@ func (s *Store) migrateBase() error {
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
 		&model.PluginRegistry{}, &model.PluginItem{},
+		&model.PerceptionTask{}, // AI 感知队列（Task 8，独立于 agent_pipelines）
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)

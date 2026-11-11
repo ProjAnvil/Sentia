@@ -703,3 +703,22 @@ type PluginItem struct {
 }
 
 func (PluginItem) TableName() string { return "plugin_items" }
+
+// ---------- F. AI 感知层（2026-11-11 规格 Task 8+） ----------
+
+// PerceptionTask 一次 AI 感知任务：独立于 agent_pipelines 的轻量队列
+// （互不触碰——感知是物料生产侧，流水线是代码执行侧）。Kinds 为逗号连接的
+// 感知类型（enum,database,redis_key）；Result 成功时记摘要 JSON、失败时记
+// 错误信息。防重入：同 repo 存在 queued/running 行时拒绝再入队（409）。
+type PerceptionTask struct {
+	ID         int64     `json:"id" gorm:"primaryKey"`
+	RepoID     int64     `json:"repo_id"`
+	Kinds      string    `json:"kinds"`                   // 逗号连接：enum,database,redis_key
+	Status     string    `json:"status"`                  // queued|running|done|failed
+	Result     string    `json:"result" gorm:"type:text"` // 成功摘要 JSON / 失败错误信息
+	CreatedAt  time.Time `json:"created_at"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
+}
+
+func (PerceptionTask) TableName() string { return "perception_tasks" }
