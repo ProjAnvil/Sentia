@@ -1,6 +1,6 @@
-// executor.go 定义执行层抽象:ExecInput/ExecResult/Executor 接口、
-// 执行器注册表(Executors/FindExecutor)与测试用 FakeExecutor。
-// Claude CLI 执行器的实现在 claude.go。
+// executor.go defines the execution-layer abstractions: ExecInput/ExecResult/Executor interface,
+// the executor registry (Executors/FindExecutor), and the FakeExecutor for tests.
+// The Claude CLI executor implementation lives in claude.go.
 package agent
 
 import (
@@ -10,55 +10,55 @@ import (
 	"sync"
 )
 
-// ExecInput 是一次代理执行的完整输入。Ctx 携带取消信号与 pipeline 归属
-// (WithPipelineID——执行器据此注册 Interrupt 取消函数);OnEvent 把执行
-// 中的消息流桥接出去:assistant 文本/工具调用 → "agent",系统消息 →
+// ExecInput is the complete input of one agent execution. Ctx carries the cancellation signal and the pipeline
+// identity (WithPipelineID — the executor registers its Interrupt cancel function by it); OnEvent bridges the
+// in-flight message stream out: assistant text/tool calls -> "agent", system messages ->
 // "system"。
 type ExecInput struct {
 	Ctx             context.Context
-	Worktree        string // CWD(任务 worktree,已检出任务分支)
-	SystemPrompt    string // spec 模板拼装产物(含 spec 全文 + plan + repo API 上下文)
-	UserPrompt      string // 任务指令:按 plan 实施,提交到当前分支
+	Worktree        string // CWD (the task worktree, task branch already checked out)
+	SystemPrompt    string // product of the spec template assembly (full spec + plan + repo API context)
+	UserPrompt      string // task instruction: implement per the plan, commit to the current branch
 	Plugins         []MaterializedPlugin
-	BudgetUSD       float64 // 0 = 由执行器按设置兜底(默认 5)
-	MaxTurns        int     // 默认 200
-	ResumeSessionID string // 非空 = 恢复会话
+	BudgetUSD       float64 // 0 = executor falls back to the setting (default 5)
+	MaxTurns        int     // default 200
+	ResumeSessionID string // non-empty = resume the session
 	OnEvent         func(channel, text string, data map[string]any)
-	// OnSession 把执行中首次获得的 CLI 会话 ID 即时回传调用方（T7 runner
-	// 据此在 Run 结束前就落库——pause-during-run 后 resume 不丢会话）；
-	// 可为 nil。执行器保证只回调一次（首个携带 session_id 的消息）。
+	// OnSession returns the first CLI session ID to the caller the moment it arrives (the T7 runner
+	// persists it before Run even finishes — a resume after pause-during-run keeps the session);
+	// may be nil. Executors guarantee a single callback (the first message carrying session_id).
 	OnSession func(sessionID string)
 }
 
-// ExecResult 是一次成功执行的结果:会话 ID(供恢复)与最终回复文本。
+// ExecResult is the outcome of one successful execution: session ID (for resuming) and the final reply text.
 type ExecResult struct {
 	SessionID string
 	FinalText string
 }
 
-// Executor 是一个可用的代理执行器(如 claude CLI)。
+// Executor is a usable agent executor (e.g. the claude CLI).
 type Executor interface {
-	// Name 返回执行器注册名(如 "claude")。
+	// Name returns the registry name (e.g. "claude").
 	Name() string
-	// Available 探测执行器是否可用:false + 原因(CLI 不在位/版本过低)。
+	// Available probes executor usability: false + reason (CLI missing / version too old).
 	Available() (bool, string)
-	// Run 在 in.Worktree 内执行任务,消息流经 in.OnEvent 桥出。
+	// Run executes the task inside in.Worktree; the message stream is bridged out via in.OnEvent.
 	Run(in ExecInput) (ExecResult, error)
-	// Interrupt 是给 runner 的暂停钩子:取消 pipelineID 对应的在途 Run。
-	// claude 实现里 v1 直接 cancel context。
+	// Interrupt is the pause hook for the runner: cancels the in-flight Run of a pipelineID.
+	// In the claude implementation, v1 simply cancels the context.
 	Interrupt(pipelineID int64)
 }
 
-// 注册表。默认空表回退到内置 claude 执行器(全默认设置);装配期
-// (server/agent 命令)可 RegisterExecutor 注入读 store 设置的实例。
+// Registry. An empty registry falls back to the built-in claude executor (all-default
+// settings); wiring (server / the agent command) can RegisterExecutor an instance reading store settings.
 var (
 	executorsMu sync.RWMutex
 	executors   []Executor
 )
 
-// RegisterExecutor 把执行器加入注册表(装配期调用;nil 忽略)。
-// ExecInput 携带的设置来自构造期闭包,因此不同设置来源应注册各自的
-// 实例;FindExecutor 取首个同名者。
+// RegisterExecutor adds an executor to the registry (called at wiring time; nil ignored).
+// Settings carried in ExecInput come from construction-time closures, so distinct settings
+// sources should register their own instances; FindExecutor takes the first of a name.
 func RegisterExecutor(ex Executor) {
 	if ex == nil {
 		return
@@ -68,8 +68,8 @@ func RegisterExecutor(ex Executor) {
 	executors = append(executors, ex)
 }
 
-// Executors 返回注册表快照。v1 仅 claude;未显式注册时返回默认设置
-// 的 claude 执行器(cli_path=claude、预算 5)。
+// Executors returns a snapshot of the registry. v1 is claude only; with no explicit
+// registration it returns a default-settings claude executor (cli_path=claude, budget 5).
 func Executors() []Executor {
 	executorsMu.RLock()
 	list := make([]Executor, len(executors))
@@ -81,7 +81,7 @@ func Executors() []Executor {
 	return []Executor{NewClaudeExecutor(nil)}
 }
 
-// FindExecutor 按名查找执行器;找不到报错(错误含可用名列表)。
+// FindExecutor looks up an executor by name; a miss is an error (the error lists available names).
 func FindExecutor(name string) (Executor, error) {
 	list := Executors()
 	for _, ex := range list {
@@ -96,19 +96,19 @@ func FindExecutor(name string) (Executor, error) {
 	return nil, fmt.Errorf("executor %q not registered (available: %s)", name, strings.Join(names, ", "))
 }
 
-// agentCtxKey 是本包 context key 的私有类型,避免与他包冲突。
+// agentCtxKey is the unexported context key type of this package, avoiding collisions with others.
 type agentCtxKey int
 
 const pipelineIDKey agentCtxKey = iota
 
-// WithPipelineID 把 pipeline ID 放入 ctx。Executor.Run 据此把自身的
-// 取消函数注册进 Interrupt 表;未携带时 Run 不注册(Interrupt 找不到
-// 目标,no-op)。调用方(T7 runner)发起 Run 前应注入。
+// WithPipelineID puts the pipeline ID into ctx. Executor.Run uses it to register its
+// cancel function in the Interrupt table; without it Run does not register (Interrupt finds no
+// target, no-op). Callers (the T7 runner) should inject it before starting Run.
 func WithPipelineID(ctx context.Context, id int64) context.Context {
 	return context.WithValue(ctx, pipelineIDKey, id)
 }
 
-// PipelineIDFromContext 取出 WithPipelineID 放入的 pipeline ID。
+// PipelineIDFromContext extracts the pipeline ID put in by WithPipelineID.
 func PipelineIDFromContext(ctx context.Context) (int64, bool) {
 	if ctx == nil {
 		return 0, false
@@ -117,24 +117,24 @@ func PipelineIDFromContext(ctx context.Context) (int64, bool) {
 	return id, ok
 }
 
-// FakeExecEvent 是 FakeExecutor 脚本里的一条事件。
+// FakeExecEvent is one event in a FakeExecutor script.
 type FakeExecEvent struct {
 	Channel string
 	Text    string
 	Data    map[string]any
 }
 
-// FakeExecutor 是测试用假执行器:Run 按脚本顺序发 OnEvent、返回可配置
-// 的结果/错误,并记录收到的 ExecInput 与 Interrupt 调用。实现 Executor
-// 接口(测试替身,勿用于生产)。
+// FakeExecutor is the test fake executor: Run emits OnEvents in scripted order, returns a configurable
+// result/error, and records received ExecInputs and Interrupt calls. Implements the Executor
+// interface (test double — never use in production).
 type FakeExecutor struct {
-	FakeName      string          // Name(),空 → "fake"
-	Events        []FakeExecEvent // Run 时按序发出的 OnEvent
-	Result        ExecResult      // Run 的返回值
-	Err           error           // 非空时 Run 报错
-	UnavailReason string          // 非空 → Available()=(false, 原因)
-	Inputs        []ExecInput     // 记录每次 Run 收到的输入
-	Interrupts    []int64         // 记录 Interrupt 调用的 pipelineID
+	FakeName      string          // Name(); empty -> "fake"
+	Events        []FakeExecEvent // OnEvents emitted in order during Run
+	Result        ExecResult      // Run's return value
+	Err           error           // non-nil makes Run fail
+	UnavailReason string          // non-empty -> Available()=(false, reason)
+	Inputs        []ExecInput     // records the input of every Run
+	Interrupts    []int64         // records the pipelineIDs of Interrupt calls
 }
 
 func (f *FakeExecutor) Name() string {
@@ -150,7 +150,7 @@ func (f *FakeExecutor) Available() (bool, string) {
 
 func (f *FakeExecutor) Run(in ExecInput) (ExecResult, error) {
 	f.Inputs = append(f.Inputs, in)
-	// Run 开始即回调会话（模拟 claude 首条消息携带 session_id 的即时性）。
+	// Fire the session callback right at the start of Run (mimicking how the first claude message carries session_id immediately).
 	if in.OnSession != nil && f.Result.SessionID != "" {
 		in.OnSession(f.Result.SessionID)
 	}

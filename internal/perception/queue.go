@@ -1,7 +1,7 @@
-// Package perception 实现 AI 感知任务队列的进程内消费者（Task 8）与感知
-// agent 执行体（Task 9）。表与防重入/认领/收尾在 store 层
-// （perception_tasks），本包做轮询消费 + agent 组装；服务端启动在
-// Server.Run 接线 StartConsumer（run = RunPerception）。
+// Package perception implements the in-process consumer of the AI perception task queue (Task 8) and the
+// perception agent executor (Task 9). The table plus re-entry guard/claim/finalization live in the store
+// layer (perception_tasks); this package does the polling consumption + agent assembly; server startup
+// wires StartConsumer in Server.Run (run = RunPerception).
 package perception
 
 import (
@@ -14,15 +14,15 @@ import (
 	"sentia/internal/store"
 )
 
-// emptyPollInterval 空轮询间隔：队列无候选任务时的休眠步长（可被 ctx 取消打断）。
+// emptyPollInterval: the sleep step when the queue has no candidate task (interruptible by ctx cancellation).
 const emptyPollInterval = time.Second
 
-// StartConsumer 启动单个消费 goroutine（v1 进程内单消费者）：轮询
-// ClaimNextPerception，认领到任务即调 run，随后 FinishPerception 落终态
-// （run 出错 → failed + 错误信息进 result）。run == nil 时直接返回不启动
-// （未接线守卫）。ctx 取消后 goroutine 退出（在途任务的 run 收到同一 ctx，
-// 收尾仍会执行——终态不悬空）；返回的 done channel 在退出时关闭，供测试
-// 与 Task 9 等待用。
+// StartConsumer starts a single consumer goroutine (v1: one in-process consumer): it polls
+// ClaimNextPerception, invokes run on a claimed task, then FinishPerception persists the terminal state
+// (run error -> failed, the error message goes into result). A nil run returns without starting
+// (unwired guard). On ctx cancellation the goroutine exits (the in-flight task's run receives the same ctx,
+// and finalization still runs — no dangling terminal state); the returned done channel closes on exit, for
+// tests and Task 9 to wait on.
 func StartConsumer(ctx context.Context, st *store.Store, run func(context.Context, *model.PerceptionTask) error) <-chan struct{} {
 	done := make(chan struct{})
 	if run == nil {
@@ -60,8 +60,8 @@ func StartConsumer(ctx context.Context, st *store.Store, run func(context.Contex
 	return done
 }
 
-// runGuarded 包一层 recover（Task-8 评审意见）：run panic 转错误 → 任务
-// failed，而不是击穿消费 goroutine / 进程。
+// runGuarded wraps run with a recover (Task-8 review note): a run panic becomes an error -> task failed,
+// instead of piercing the consumer goroutine / the process.
 func runGuarded(ctx context.Context, task *model.PerceptionTask, run func(context.Context, *model.PerceptionTask) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -71,7 +71,7 @@ func runGuarded(ctx context.Context, task *model.PerceptionTask, run func(contex
 	return run(ctx, task)
 }
 
-// sleepCtx 可被 ctx 取消打断的休眠。
+// sleepCtx: a sleep interruptible by ctx cancellation.
 func sleepCtx(ctx context.Context, d time.Duration) {
 	t := time.NewTimer(d)
 	defer t.Stop()

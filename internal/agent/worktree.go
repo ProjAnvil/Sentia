@@ -14,24 +14,24 @@ import (
 	"time"
 )
 
-// gitCmdTimeout 是单条 git 命令的超时时间。
+// gitCmdTimeout is the timeout of a single git command.
 const gitCmdTimeout = 60 * time.Second
 
-// Worktree 描述一个已创建的 git worktree 工作副本。
+// Worktree describes a created git worktree working copy.
 type Worktree struct {
-	Dir    string // worktree 绝对路径
-	Branch string // 该 worktree 检出的分支名
+	Dir    string // absolute path of the worktree
+	Branch string // branch checked out in this worktree
 }
 
-// FileStat 是单个文件的变化统计(行级增删数)。
+// FileStat is the change stat of a single file (line adds/dels).
 type FileStat struct {
 	Path string
 	Add  int
 	Del  int
 }
 
-// AddWorktree 在已克隆工作副本 repoPath 上创建 worktree,基于 HEAD 新建
-// branch 并检出到 destDir(git worktree add -b <branch> <destDir> HEAD)。
+// AddWorktree creates a worktree on the cloned working copy repoPath, creating a new
+// branch off HEAD and checking it out into destDir (git worktree add -b <branch> <destDir> HEAD).
 func AddWorktree(repoPath, branch, destDir string) (*Worktree, error) {
 	if fi, err := os.Stat(destDir); err == nil && fi.IsDir() {
 		return nil, fmt.Errorf("worktree dest %s already exists", destDir)
@@ -42,12 +42,12 @@ func AddWorktree(repoPath, branch, destDir string) (*Worktree, error) {
 	return &Worktree{Dir: destDir, Branch: branch}, nil
 }
 
-// RemoveWorktree 移除 worktree 目录(dirty 时需 force);分支保留,不删除。
+// RemoveWorktree removes the worktree directory (force needed when dirty); the branch is kept, not deleted.
 func RemoveWorktree(wt *Worktree, force bool) error {
 	if wt == nil || wt.Dir == "" {
 		return nil
 	}
-	// 定位主仓库目录,从主仓库侧执行 remove(避免在待删 worktree 内运行)。
+	// Locate the main repo directory and run remove from the main-repo side (avoid running inside the worktree being deleted).
 	out, err := runGit(wt.Dir, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return fmt.Errorf("locate main repo for worktree %s: %w", wt.Dir, err)
@@ -65,7 +65,7 @@ func RemoveWorktree(wt *Worktree, force bool) error {
 	return nil
 }
 
-// resolveMainRepo 把 rev-parse --git-common-dir 的输出解析为主仓库工作目录。
+// resolveMainRepo parses the output of rev-parse --git-common-dir into the main repository working directory.
 func resolveMainRepo(worktreeDir, commonDir string) string {
 	if commonDir == "" {
 		return worktreeDir
@@ -79,9 +79,9 @@ func resolveMainRepo(worktreeDir, commonDir string) string {
 	return commonDir
 }
 
-// DiffNumstat 返回 worktreeDir 中 HEAD 相对 base 的文件级 diff 统计
-// (git diff --numstat <base>...HEAD,三点)。二进制/重命名行("-\t-\tpath")
-// 容错解析,Add/Del 记 0。
+// DiffNumstat returns file-level diff stats of HEAD versus base in worktreeDir
+// (git diff --numstat <base>...HEAD, three-dot). Binary/renamed rows ("-\t-\tpath")
+// are parsed tolerantly, counting Add/Del as 0.
 func DiffNumstat(worktreeDir, base string) ([]FileStat, error) {
 	if base == "" {
 		return nil, fmt.Errorf("DiffNumstat: base commit is required")
@@ -99,8 +99,8 @@ func DiffNumstat(worktreeDir, base string) ([]FileStat, error) {
 	return stats, nil
 }
 
-// parseNumstatLine 解析一行 "add\tdel\tpath";非法行返回 ok=false,
-// "-"(二进制/重命名)计 0。
+// parseNumstatLine parses one "add\tdel\tpath" line; an invalid line returns ok=false,
+// "-" (binary/renamed) counts as 0.
 func parseNumstatLine(line string) (FileStat, bool) {
 	if line == "" {
 		return FileStat{}, false
@@ -124,10 +124,10 @@ func atoiOrZero(s string) int {
 	return n
 }
 
-// CommitAll 在 worktreeDir 内暂存全部变更并以 sentia-agent 身份提交
-// (git add -A && git commit)。身份经 git -c 命令级注入,不写仓库配置——
-// linked worktree 的 git config 会落到主仓库的 $GIT_COMMON_DIR/config,
-// 写 config 会改写用户仓库的 user.name/user.email。无变更时返回
+// CommitAll stages all changes in worktreeDir and commits as sentia-agent
+// (git add -A && git commit). The identity is injected via git -c at command level, never written to repo config —
+// a linked worktree's git config lands in the main repo's $GIT_COMMON_DIR/config,
+// and writing it would rewrite the user repo's user.name/user.email. With no changes it returns
 // (false, nil)。
 func CommitAll(worktreeDir, msg string) (bool, error) {
 	if _, err := runGit(worktreeDir, "add", "-A"); err != nil {
@@ -148,10 +148,10 @@ func CommitAll(worktreeDir, msg string) (bool, error) {
 	return true, nil
 }
 
-// PushBranch 把 worktreeDir 的 HEAD 推送到 remoteURL 的 refs/heads/<branch>。
-// remoteURL 为空直接返回 nil(本地 repo 跳过推送);token 非空时把 https
-// 远端改写为 https://x-access-token:<token>@… 形式。token 绝不出现在
-// 错误文案中(错误只含 branch 与 host)。
+// PushBranch pushes worktreeDir's HEAD to refs/heads/<branch> on remoteURL.
+// An empty remoteURL returns nil directly (local repo skips the push); a non-empty token rewrites an https
+// remote into the https://x-access-token:<token>@… form. The token never appears in
+// error text (errors carry only branch and host).
 func PushBranch(worktreeDir, remoteURL, token, branch string) error {
 	if remoteURL == "" {
 		return nil
@@ -162,7 +162,7 @@ func PushBranch(worktreeDir, remoteURL, token, branch string) error {
 			pushURL = u
 		}
 	}
-	// 注意:经由 runGitRaw 而非 runGit,避免含 token 的 URL 被拼进错误信息。
+	// Note: via runGitRaw rather than runGit, to keep the token-bearing URL out of error messages.
 	_, stderr, err := runGitRaw(worktreeDir, []string{"push", pushURL, "HEAD:refs/heads/" + branch})
 	if err == nil {
 		return nil
@@ -175,8 +175,8 @@ func PushBranch(worktreeDir, remoteURL, token, branch string) error {
 	return fmt.Errorf("git push branch %s to %s: %s", branch, hostOf(remoteURL), detail)
 }
 
-// withTokenAuth 把 https/http 远端 URL 改写为携带 x-access-token 用户的
-// 形式;非 http(s) 远端(如 ssh、本地路径)不改写,返回 ok=false。
+// withTokenAuth rewrites an https/http remote URL into the form carrying the x-access-token
+// user; non-http(s) remotes (ssh, local paths) are not rewritten, returning ok=false.
 func withTokenAuth(remoteURL, token string) (string, bool) {
 	u, err := url.Parse(remoteURL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -186,7 +186,7 @@ func withTokenAuth(remoteURL, token string) (string, bool) {
 	return u.String(), true
 }
 
-// hostOf 提取远端 URL 的 host(本地路径等无 host 时返回 "local")。
+// hostOf extracts the host of a remote URL (returns "local" when there is none, e.g. a local path).
 func hostOf(remoteURL string) string {
 	if u, err := url.Parse(remoteURL); err == nil && u.Host != "" {
 		return u.Host
@@ -194,14 +194,14 @@ func hostOf(remoteURL string) string {
 	return "local"
 }
 
-// tokenCredRe 匹配输出中可能被回显的 x-access-token 凭证段(含 token 被
-// url.UserPassword 百分号编码后的形态);@ 不会被编码,可作段终止符。
+// tokenCredRe matches the x-access-token credential segment that might be echoed in output (including the
+// percent-encoded form after url.UserPassword); @ is never encoded, usable as a segment terminator.
 var tokenCredRe = regexp.MustCompile(`x-access-token:[^@]*@`)
 
-// scrubToken 把 token 从错误文本中清除:先替换原始 token 与改写后的完整
-// pushURL(后者包含 token 的百分号编码形式,ReplaceAll 原串匹配不到),
-// 再用正则兜底把整个 x-access-token:…@ 凭证段替换为 ****——git 某些
-// 版本/错误路径会把带凭证的 URL 原样回显进 stderr。
+// scrubToken scrubs the token from error text: first replace the raw token and the rewritten full
+// pushURL (the latter contains the percent-encoded token, invisible to a plain ReplaceAll on the
+// original string), then a regex backstop replaces the whole x-access-token:…@ credential segment with **** —
+// some git versions/error paths echo the credentialed URL verbatim into stderr.
 func scrubToken(s, token, pushURL string) string {
 	if token != "" {
 		s = strings.ReplaceAll(s, token, "****")
@@ -212,7 +212,7 @@ func scrubToken(s, token, pushURL string) string {
 	return tokenCredRe.ReplaceAllString(s, "x-access-token:****@")
 }
 
-// HeadOf 返回 dir 所在仓库的 HEAD commit hash。
+// HeadOf returns the HEAD commit hash of the repo at dir.
 func HeadOf(dir string) (string, error) {
 	out, err := runGit(dir, "rev-parse", "HEAD")
 	if err != nil {
@@ -221,8 +221,8 @@ func HeadOf(dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// runGit 执行一条 git 命令,出错时把命令行、stderr(为空则 stdout)
-// 并入错误信息便于排查。
+// runGit runs one git command; on failure it folds the command line and stderr (or stdout if empty)
+// into the error message for easier debugging.
 func runGit(dir string, args ...string) (string, error) {
 	stdout, stderr, err := runGitRaw(dir, args)
 	if err != nil {
@@ -238,9 +238,9 @@ func runGit(dir string, args ...string) (string, error) {
 	return stdout, nil
 }
 
-// runGitRaw 执行一条带 60s 超时与 GIT_TERMINAL_PROMPT=0 的 git 命令,
-// 原样返回 stdout/stderr;错误不携带命令行参数,供需要控制错误文案、
-// 避免泄露敏感参数(如含 token 的 push URL)的调用方使用。
+// runGitRaw runs one git command with a 60s timeout and GIT_TERMINAL_PROMPT=0,
+// returning stdout/stderr verbatim; the error carries no command-line arguments, for callers that
+// control error text and must avoid leaking sensitive parameters (e.g. a token-bearing push URL).
 func runGitRaw(dir string, args []string) (stdout, stderr string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitCmdTimeout)
 	defer cancel()

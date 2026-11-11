@@ -1,7 +1,7 @@
-// runner.go 实现执行层编排核心 Runner（SPEC-AE T7）：轮询认领 queued 流水线，
-// 依次推进 dispatching（repo 解析 + worktree + 快照下发）→ coding（插件物化 +
-// 执行器）→ testing → reporting（diff 统计 + 推送 + 结果回填），全程心跳与
-// pause/cancel 看门狗，事件流经 store.AppendEvent 落库。
+// runner.go implements Runner, the execution-layer orchestration core (SPEC-AE T7): it polls and claims queued pipelines,
+// then advances dispatching (repo resolution + worktree + snapshot dispatch) -> coding (plugin materialization +
+// executor) -> testing -> reporting (diff stats + push + result backfill), with heartbeats and a pause/cancel
+// watchdog throughout; the event stream is persisted via store.AppendEvent.
 package agent
 
 import (
@@ -22,21 +22,21 @@ import (
 	"sentia/internal/store"
 )
 
-// heartbeatInterval 心跳周期；pauseWatchInterval 是 pause/cancel 看门狗的
-// 轮询周期。
+// heartbeatInterval is the heartbeat period; pauseWatchInterval is the pause/cancel watchdog
+// polling period.
 const (
 	heartbeatInterval   = 15 * time.Second
 	pauseWatchInterval  = 2 * time.Second
 	defaultPollInterval = 5 * time.Second
 
-	// runnerID P0 单执行器的认领者标识（暂不落列，SPEC-AE §4.1）。
+	// runnerID identifies the claimer for the P0 single executor (not persisted yet, SPEC-AE §4.1).
 	runnerID = "sentia-runner-1"
 )
 
-// RunStore 收窄 runner 对 store 的依赖为实际消费的方法集：生产装配传
-// *store.Store（下方编译期断言保证方法集吻合）；测试传假实现——store.Open
-// 在测试二进制里因 vec0 迁移不可用，且 Store 字段不可导出、无法直接构造带
-// 测试库的实例，接口化是唯一可控注入点（设计说明见任务报告）。
+// RunStore narrows the runner's store dependency to the methods it actually consumes: production wiring passes
+// *store.Store (the compile-time assertion below guarantees the method set fits); tests pass a fake — store.Open
+// is unusable in test binaries due to the vec0 migration, and Store fields are unexported so an instance over a
+// test database cannot be built directly; the interface is the only controllable injection point (see the task report for design notes).
 type RunStore interface {
 	ClaimPipeline(runnerID string) (*model.AgentPipeline, error)
 	GetPipeline(id int64) (*model.AgentPipeline, error)
@@ -50,20 +50,20 @@ type RunStore interface {
 	UpdateRepoLocalPath(id int64, localPath string) error
 }
 
-// 编译期校验生产 store 满足 runner 依赖。
+// Compile-time check that the production store satisfies the runner dependency.
 var _ RunStore = (*store.Store)(nil)
 
-// Runner 是执行层编排核心：v1 单执行器，串行消费 queued 流水线（同管道的
-// 插件物化也依赖该串行性，见 plugins.go 前提注释）。
+// Runner is the execution-layer orchestration core: a v1 single executor consuming queued pipelines serially
+// (plugin materialization of a pipeline also relies on that seriality — see the premise comment in plugins.go).
 type Runner struct {
-	St       RunStore        // 流水线/事件/repo 持久化依赖
-	Executor Executor        // v1 单执行器
-	Vault    *secrets.Vault  // repo 访问 token 解密；nil = 不带认证克隆/推送
-	DataDir  string          // 数据根目录：<DataDir>/agent/{worktrees,plugins}、<DataDir>/repos/<repoID>
-	Interval time.Duration   // 无任务时的轮询间隔，<=0 取 5s
+	St       RunStore        // pipeline/event/repo persistence dependency
+	Executor Executor        // v1 single executor
+	Vault    *secrets.Vault  // decrypts repo access tokens; nil = clone/push without auth
+	DataDir  string          // data root: <DataDir>/agent/{worktrees,plugins}, <DataDir>/repos/<repoID>
+	Interval time.Duration   // poll interval when idle; <=0 takes 5s
 }
 
-// NewRunner 构造 Runner（vault 传 nil 则克隆/推送不带认证）。
+// NewRunner builds a Runner (nil vault clones/pushes without auth).
 func NewRunner(st RunStore, ex Executor, vault *secrets.Vault, dataDir string) *Runner {
 	return &Runner{
 		St: st, Executor: ex, Vault: vault, DataDir: dataDir,
@@ -71,8 +71,8 @@ func NewRunner(st RunStore, ex Executor, vault *secrets.Vault, dataDir string) *
 	}
 }
 
-// Loop 认领→执行→回报的主循环；每轮 runOne 包 panic recover，单条任务崩溃
-// 不拖垮循环。ctx 取消即退出。
+// Loop is the claim -> execute -> report main loop; each runOne round wraps a panic recover so one crashing task
+// never takes down the loop. Exits when ctx is cancelled.
 func (r *Runner) Loop(ctx context.Context) {
 	interval := r.Interval
 	if interval <= 0 {
@@ -87,7 +87,7 @@ func (r *Runner) Loop(ctx context.Context) {
 			log.Printf("[runner] 认领流水线失败: %v", err)
 		} else if p != nil {
 			r.runClaimed(ctx, p)
-			continue // 立即尝试认领下一条（可能还有排队）
+			continue // try claiming the next one immediately (more may be queued)
 		}
 		select {
 		case <-ctx.Done():
@@ -97,9 +97,9 @@ func (r *Runner) Loop(ctx context.Context) {
 	}
 }
 
-// RunOnce 跑一轮认领即退（cmd `agent --once` 模式，供测试/冒烟）：认领一条
-// queued 流水线，认领到则完整执行（含 panic recover）并返回 true；无任务或
-// 认领失败返回 false。与 Loop 共用 runnerID，同一流水线不会被双进程重复认领。
+// RunOnce runs one claim round and exits (cmd `agent --once` mode, for tests/smoke runs): claims one
+// queued pipeline; when claimed, executes it fully (with panic recover) and returns true; no task or
+// failed claim returns false. Shares runnerID with Loop, so two processes never double-claim one pipeline.
 func (r *Runner) RunOnce(ctx context.Context) bool {
 	p, err := r.St.ClaimPipeline(runnerID)
 	if err != nil {
@@ -113,7 +113,7 @@ func (r *Runner) RunOnce(ctx context.Context) bool {
 	return true
 }
 
-// runClaimed 包一轮执行的 panic recover：panic 落 failed + system 事件。
+// runClaimed wraps one execution round with panic recovery: a panic lands as failed + a system event.
 func (r *Runner) runClaimed(ctx context.Context, p *model.AgentPipeline) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -128,17 +128,17 @@ func (r *Runner) runClaimed(ctx context.Context, p *model.AgentPipeline) {
 	}
 }
 
-// runOne 编排单条流水线的完整执行（测试入口）。任一阶段失败：落 failed +
-// 当前 stage + Error + system 事件，返回错误；pause/cancel 看门狗取消 ctx 时
-// 尊重 API 已写的状态（不覆盖），发 system 事件后返回 nil。
+// runOne orchestrates the full execution of a single pipeline (test entry point). Any stage failure: persist
+// failed + current stage + Error + system event and return the error; when the pause/cancel watchdog cancels ctx,
+// respect the status already written by the API (no overwrite), emit a system event, and return nil.
 func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	stage := "dispatching"
-	// interrupted 处理 ctx 取消后的退出：API 已写的 paused/cancelled 不覆盖，
-	// 只发事件；其余取消（如 runner 停机）按 failed 落库，避免流水线卡在
-	// 运行态无人接管。
+	// interrupted handles the exit after ctx cancellation: paused/cancelled already written by the API are not
+	// overwritten, only an event is emitted; other cancellations (e.g. runner shutdown) persist failed so the pipeline
+	// cannot be stuck running with nobody owning it.
 	interrupted := func(err error) error {
 		if cur, gerr := r.St.GetPipeline(p.ID); gerr == nil &&
 			(cur.Status == "paused" || cur.Status == "cancelled") {
@@ -149,10 +149,10 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		r.emit(p.ID, "system", "runner 中断("+stage+"): "+err.Error(), nil)
 		return fmt.Errorf("pipeline %d stage %s cancelled: %w", p.ID, stage, err)
 	}
-	// yield 在阶段流转与终态写之前复查执行资格：库内已被 API 置
-	// paused/cancelled（不依赖 ctx——pause 可能落在看门狗 2s 轮询窗口内、
-	// 或最后一次 ctx 感知点之后的 reporting 尾部），或 ctx 已取消时
-	// stop=true 并按 interrupted 语义收尾（不覆盖库内状态，发 system 事件）。
+	// yield re-checks execution eligibility before every stage transition and terminal write: if the API already set
+	// paused/cancelled in the DB (not relying on ctx — a pause may land inside the watchdog's 2s polling window,
+	// or in the reporting tail after the last ctx observation point), or ctx is already cancelled,
+	// stop=true and finish with interrupted semantics (never overwrite the stored status; emit a system event).
 	yield := func(cause error) (stop bool, retErr error) {
 		if cur, gerr := r.St.GetPipeline(p.ID); gerr == nil &&
 			(cur.Status == "paused" || cur.Status == "cancelled") {
@@ -167,8 +167,8 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		}
 		return false, nil
 	}
-	// fail 是统一错误出口：failed 写之前先 yield 复查（paused/cancelled 或
-	// ctx 取消时不覆盖、走 interrupted 语义），否则 failed 状态 + system 事件。
+	// fail is the unified error exit: before writing failed, re-check via yield (paused/cancelled or ctx
+	// cancelled -> no overwrite, interrupted semantics), otherwise persist failed + a system event.
 	fail := func(err error) error {
 		if stop, yerr := yield(err); stop {
 			return yerr
@@ -178,7 +178,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		return fmt.Errorf("pipeline %d stage %s failed: %w", p.ID, stage, err)
 	}
 
-	// 心跳 goroutine：周期刷新 heartbeat_at，runOne 返回即停。
+	// heartbeat goroutine: periodically refreshes heartbeat_at; stops when runOne returns.
 	hbStop, hbDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(hbDone)
@@ -195,8 +195,8 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}()
 	defer func() { close(hbStop); <-hbDone }()
 
-	// pause/cancel 看门狗：轮询库内状态，发现 paused/cancelled 即打断执行器
-	// 并取消 ctx（API 侧 PausePipeline/CancelPipeline 已写好状态）。
+	// pause/cancel watchdog: polls the stored status; on paused/cancelled it interrupts the executor
+	// and cancels ctx (the API-side PausePipeline/CancelPipeline has already written the status).
 	wdStop, wdDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(wdDone)
@@ -244,17 +244,17 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if err != nil {
 		return fail(err)
 	}
-	// worktree 目录已存在时复用（paused→resume / failed→retry 的重下发：目录
-	// 与分支按 ADR 0005 语义保留，AddWorktree 对已存在目录直接报错，不复用则
-	// 重下发必炸）；同时跳过基线检出——续跑语义是从暂停/失败现场继续，不回拉
-	// 基线。spec/plan 快照重写 + CommitAll 幂等（内容不变时 no-op）。
+	// Reuse the worktree directory when it exists (re-dispatch of paused->resume / failed->retry: the directory
+	// and branch are kept per ADR 0005 semantics; AddWorktree errors on an existing directory, so re-dispatch
+	// would always explode without reuse); also skip the baseline checkout — resuming means continuing from the
+	// paused/failed scene, not pulling back to the baseline. Spec/plan snapshot rewrites + CommitAll are idempotent (no-op on unchanged content).
 	wtDir := filepath.Join(r.DataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
 	var wt *Worktree
 	reused := false
 	if fi, serr := os.Stat(wtDir); serr == nil && fi.IsDir() {
 		wt, reused = &Worktree{Dir: wtDir, Branch: p.BranchName}, true
 	} else {
-		// 基线分支与当前 HEAD 不一致时先检出基线（worktree 从基线 HEAD 建分支）。
+		// Check out the baseline first when the baseline branch differs from the current HEAD (worktree branches off the baseline HEAD).
 		if p.BaseBranch != "" {
 			cur, berr := gitCurrentBranch(localPath)
 			if berr != nil {
@@ -271,7 +271,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 			return fail(err)
 		}
 	}
-	// 提交身份由 CommitAll 以 git -c 命令级注入（不写共享配置,见 worktree.go）。
+	// Commit identity is injected by CommitAll via git -c at command level (no shared config written, see worktree.go).
 	if err := writeSnapshotFiles(wt.Dir, p); err != nil {
 		return fail(err)
 	}
@@ -308,16 +308,16 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 
 	res, err := r.Executor.Run(ExecInput{
-		Ctx:             WithPipelineID(ctx, p.ID), // Run 前注入,否则 Interrupt no-op
+		Ctx:             WithPipelineID(ctx, p.ID), // injected before Run, otherwise Interrupt is a no-op
 		Worktree:        wt.Dir,
 		SystemPrompt:    buildSystemPrompt(p),
 		UserPrompt:      "按 plan 逐任务实施,完成后提交到当前分支",
 		Plugins:         plugins,
-		BudgetUSD:       p.BudgetUSD, // 0 = 执行器按设置兜底
-		ResumeSessionID: p.SessionID, // 非空 = pause/resume 恢复会话
+		BudgetUSD:       p.BudgetUSD, // 0 = executor falls back to the setting
+		ResumeSessionID: p.SessionID, // non-empty = pause/resume restores the session
 		OnEvent:         func(channel, text string, data map[string]any) { r.emit(p.ID, channel, text, data) },
-		// 会话 ID 一到手就落库（执行中即回调,不等 Run 结束）——
-		// pause-during-coding 后 resume 不丢会话。
+		// Persist the session ID the moment it arrives (callback during execution, not waiting for Run to finish) —
+		// a resume after pause-during-coding must not lose the session.
 		OnSession: func(sessionID string) {
 			if err := r.St.SetPipelineSession(p.ID, sessionID); err != nil {
 				log.Printf("[runner] 流水线 %d 会话即时落库失败: %v", p.ID, err)
@@ -325,7 +325,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		},
 	})
 	if err != nil {
-		return fail(err) // fail 内部先 yield:paused/cancelled/ctx 取消不落 failed
+		return fail(err) // fail yields first: paused/cancelled/ctx-cancelled never land as failed
 	}
 	if res.SessionID != "" {
 		if err := r.St.SetPipelineSession(p.ID, res.SessionID); err != nil {
@@ -349,7 +349,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		r.emit(p.ID, "test", "执行测试: "+cmd, nil)
 		report, err = RunTests(ctx, wt.Dir, func(line string) { r.emit(p.ID, "test", line, nil) })
 		if err != nil {
-			return fail(err) // fail 内部先 yield:paused/cancelled/ctx 取消不落 failed
+			return fail(err) // fail yields first: paused/cancelled/ctx-cancelled never land as failed
 		}
 	}
 
@@ -361,7 +361,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	r.setStage(p, "reporting", "reporting")
 	r.emit(p.ID, "system", "进入 reporting 阶段", nil)
 
-	// agent 未提交的变更兜底入库（已全部提交时 no-op）。
+	// Backstop-commit uncommitted agent changes (no-op when everything is committed).
 	if _, err := CommitAll(wt.Dir, "sentia: agent 变更兜底提交"); err != nil {
 		return fail(err)
 	}
@@ -369,7 +369,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if err != nil {
 		return fail(fmt.Errorf("compute diff stats: %w", err))
 	}
-	// TODO(磁盘治理):worktree 终态统一不删（人工排查),v1 仅保留目录。
+	// TODO(disk governance): terminal worktrees are not deleted (kept for manual inspection); v1 keeps the directory.
 	pushed := false
 	if gitutil.IsRemoteURL(repo.URL) {
 		token, terr := r.repoToken(repo)
@@ -392,8 +392,8 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if err := r.St.SavePipelineResult(p.ID, string(testJSON), string(diffJSON), pushed); err != nil {
 		return fail(fmt.Errorf("backfill exec result: %w", err))
 	}
-	// 终态写之前的最后一次复查:reporting 尾部（CommitAll/diff/push 可达
-	// 秒级）落进的 paused/cancelled 不得被 waiting_review 覆盖。
+	// Final re-check before the terminal write: a paused/cancelled landing in the reporting tail (CommitAll/diff/push
+	// can take seconds) must not be overwritten by waiting_review.
 	if stop, yerr := yield(nil); stop {
 		return yerr
 	}
@@ -410,11 +410,11 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	return nil
 }
 
-// repoLocalPath 解析 repo 的本地工作副本路径（语义对照 server.repoLocalPath，
-// 不反向依赖 server 包）：URL 非远端即本地路径（LocalPath 已有优先）；远端
-// repo 无视 DB LocalPath 始终 CloneOrPull 到 <DataDir>/repos/<repoID> 并回写——
-// 首次克隆回写的 LocalPath 若短路复用，基线将永不更新（每条流水线的下发
-// 都应看到远端最新 HEAD）。
+// repoLocalPath resolves a repo's local working-copy path (semantics mirror server.repoLocalPath without
+// depending back on the server package): a non-remote URL is itself a local path (existing LocalPath wins);
+// a remote repo ignores the DB LocalPath and always CloneOrPulls into <DataDir>/repos/<repoID> then writes back —
+// short-circuiting on the first-cloned LocalPath would freeze the baseline forever (every pipeline dispatch
+// must see the remote's latest HEAD).
 func (r *Runner) repoLocalPath(repo *model.Repo) (string, error) {
 	if !gitutil.IsRemoteURL(repo.URL) {
 		if repo.LocalPath != "" {
@@ -436,8 +436,8 @@ func (r *Runner) repoLocalPath(repo *model.Repo) (string, error) {
 	return dir, nil
 }
 
-// repoToken 解密 repo 的访问 token；Vault 缺失或无密文时返回空串（按无认证
-// 处理），解密失败报错。
+// repoToken decrypts a repo's access token; a missing Vault or ciphertext returns an empty string (treated as
+// unauthenticated); decryption failure is an error.
 func (r *Runner) repoToken(repo *model.Repo) (string, error) {
 	if r.Vault == nil {
 		return "", nil
@@ -456,16 +456,16 @@ func (r *Runner) repoToken(repo *model.Repo) (string, error) {
 	return token, nil
 }
 
-// setStage 推进流水线状态；写库失败仅记日志不阻断（后续步骤会以正式错误暴露
-// 库级故障）。
+// setStage advances the pipeline status; a write failure is only logged, not blocking (subsequent steps will
+// surface DB-level faults as proper errors).
 func (r *Runner) setStage(p *model.AgentPipeline, status, stage string) {
 	if err := r.St.UpdatePipelineStatus(p.ID, status, stage, ""); err != nil {
 		log.Printf("[runner] 流水线 %d 状态推进到 %s/%s 失败: %v", p.ID, status, stage, err)
 	}
 }
 
-// emit 追加一条流水线事件（payload 形如 {"text":...,"data":...}）；事件写入
-// 失败不阻断主流程。
+// emit appends one pipeline event (payload shaped like {"text":...,"data":...}); a failed event write
+// never blocks the main flow.
 func (r *Runner) emit(pipelineID int64, channel, text string, data map[string]any) {
 	if data == nil {
 		data = map[string]any{}
@@ -479,8 +479,8 @@ func (r *Runner) emit(pipelineID int64, channel, text string, data map[string]an
 	}
 }
 
-// writeSnapshotFiles 把冻结的 spec/plan 快照写入 worktree 的 sentia/ 目录
-// （spec-v{N}.md 与 plan.md），供执行器与人工审阅对照。
+// writeSnapshotFiles writes the frozen spec/plan snapshots into the worktree's sentia/ directory
+// (spec-v{N}.md and plan.md) for executor and human review.
 func writeSnapshotFiles(wtDir string, p *model.AgentPipeline) error {
 	dir := filepath.Join(wtDir, "sentia")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -497,7 +497,7 @@ func writeSnapshotFiles(wtDir string, p *model.AgentPipeline) error {
 	return nil
 }
 
-// statusWord 把 paused/cancelled 转成事件文案用词。
+// statusWord turns paused/cancelled into event wording.
 func statusWord(status string) string {
 	if status == "cancelled" {
 		return "取消"
@@ -505,7 +505,7 @@ func statusWord(status string) string {
 	return "暂停"
 }
 
-// gitCurrentBranch 返回 dir 当前 HEAD 的分支名（detached HEAD 报错）。
+// gitCurrentBranch returns the branch name of dir's current HEAD (detached HEAD is an error).
 func gitCurrentBranch(dir string) (string, error) {
 	out, err := runGit(dir, "symbolic-ref", "--short", "HEAD")
 	if err != nil {
@@ -514,9 +514,9 @@ func gitCurrentBranch(dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// snapshotPlugin 是 PluginSnapshot JSON 中的一项。契约（progress.md）：快照为
-// []model.PluginItem 的 JSON，market/git 项的 GitURL（实体侧 json:"-" 不随标准
-// 序列化输出）由 T9 建管道时经 registry 解析后以 git_url 键写入快照。
+// snapshotPlugin is one entry of the PluginSnapshot JSON. Contract (progress.md): the snapshot is the JSON of
+// []model.PluginItem; the GitURL of market/git items (json:"-" on the entity, absent from standard serialization)
+// is written into the snapshot under the git_url key, resolved via the registry by T9 at pipeline creation.
 type snapshotPlugin struct {
 	Name       string `json:"name"`
 	SourceType string `json:"source_type"`
@@ -524,7 +524,7 @@ type snapshotPlugin struct {
 	GitURL     string `json:"git_url"`
 }
 
-// parsePluginSnapshot 解析快照 JSON；空串/null 返回空切片。
+// parsePluginSnapshot parses the snapshot JSON; empty string/null returns an empty slice.
 func parsePluginSnapshot(raw string) ([]model.PluginItem, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" || s == "null" {
@@ -543,14 +543,14 @@ func parsePluginSnapshot(raw string) ([]model.PluginItem, error) {
 	return items, nil
 }
 
-// runnerPreamble 是发给执行器的固定前言：角色 + 安全约束。
+// runnerPreamble is the fixed preamble sent to the executor: role + safety constraints.
 const runnerPreamble = "你是 Sentia 派出的编码 agent,在一个独立的 worktree 分支上完成功能开发任务。" +
 	"约束:仅修改当前分支检出目录内的文件;不要切换分支、不要执行 push、不要改动 git 远端配置;" +
 	"严格按 spec 与 plan 实施;完成后把全部变更提交到当前分支。"
 
-// buildSystemPrompt 拼装执行器 SystemPrompt：前言 + spec 全文 + plan 全文。
-// TODO(P1):注入 repo API 上下文（knotapi.ListAPIsByGroupIDs，feature 关联
-// repo_groups 时）；v1 不接 knotapi，留此占位。
+// buildSystemPrompt assembles the executor SystemPrompt: preamble + full spec + full plan.
+// TODO(P1): inject repo API context (knotapi.ListAPIsByGroupIDs, when the feature is linked to
+// repo_groups); v1 does not wire knotapi, placeholder kept.
 func buildSystemPrompt(p *model.AgentPipeline) string {
 	var b strings.Builder
 	b.WriteString(runnerPreamble)

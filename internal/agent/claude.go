@@ -1,7 +1,7 @@
-// claude.go 实现 Claude CLI 执行器:SDK 选项装配(buildClaudeOptions)、
-// 可用性探测(Available)、CanUseTool 安全策略(canUseToolPolicy)与
-// pipeline 级中断(Interrupt)。Run 的真实执行路径需本机 claude CLI,
-// 不在单测范围(T15 冒烟覆盖)。
+// claude.go implements the Claude CLI executor: SDK option assembly (buildClaudeOptions),
+// availability probing (Available), the CanUseTool safety policy (canUseToolPolicy), and
+// pipeline-level interruption (Interrupt). Run's real execution path needs a local claude CLI,
+// outside unit-test scope (covered by the T15 smoke test).
 package agent
 
 import (
@@ -17,14 +17,14 @@ import (
 	claude "github.com/ProjAnvil/claude-agent-sdk-golang"
 )
 
-// 执行层设置键(T10 注册进 KnownSettings;本文件只定义常量并读取)。
+// Execution-layer settings keys (T10 registers them into KnownSettings; this file only defines constants and reads them).
 const (
-	SettingAgentCLIPath      = "agent.cli_path"       // claude CLI 路径,默认 "claude"
-	SettingAgentModel        = "agent.model"          // 模型名,空 = CLI 默认
-	SettingAgentMaxBudgetUSD = "agent.max_budget_usd" // 单次执行预算上限(USD),默认 "5"
+	SettingAgentCLIPath      = "agent.cli_path"       // claude CLI path; default "claude"
+	SettingAgentModel        = "agent.model"          // model name; empty = CLI default
+	SettingAgentMaxBudgetUSD = "agent.max_budget_usd" // per-execution budget cap (USD); default "5"
 )
 
-// v1 默认值。
+// v1 defaults.
 const (
 	defaultAgentCLIPath      = "claude"
 	defaultAgentMaxBudgetUSD = 5.0
@@ -32,32 +32,32 @@ const (
 	cliProbeTimeout          = 10 * time.Second
 )
 
-// ClaudeExecutor 通过本地 claude CLI(经 claude-agent-sdk 驱动)执行任务。
+// ClaudeExecutor executes tasks through the local claude CLI (driven via claude-agent-sdk).
 type ClaudeExecutor struct {
-	get func(key string) string // 设置读取(store.GetSetting 注入;nil = 全默认)
+	get func(key string) string // settings reader (store.GetSetting injected; nil = all defaults)
 
 	mu      sync.Mutex
-	cancels map[int64]*runCancel // pipelineID → 在途 Run 的取消注册
-	nextTok uint64               // 注册 token 自增序号
+	cancels map[int64]*runCancel // pipelineID -> cancel registration of the in-flight Run
+	nextTok uint64               // monotonically increasing registration token
 }
 
-// runCancel 是一个在途 Run 的取消注册。token 让同 pipelineID 的并发/
-// 续跑注册互不误删:先结束的 Run 注销时只删自己的条目。
+// runCancel is the cancel registration of one in-flight Run. The token keeps concurrent/
+// resumed registrations of the same pipelineID from deleting each other: a Run that ends first only removes its own entry.
 type runCancel struct {
 	token  uint64
 	cancel context.CancelFunc
 }
 
-// NewClaudeExecutor 构造 claude 执行器。get 来自 *store.Store 的
-// GetSetting(测试传 map 闭包);nil 视为全部设置缺省。
+// NewClaudeExecutor builds the claude executor. get comes from *store.Store's
+// GetSetting (tests pass a map closure); nil means all settings default.
 func NewClaudeExecutor(get func(key string) string) *ClaudeExecutor {
 	return &ClaudeExecutor{get: get, cancels: make(map[int64]*runCancel)}
 }
 
-// Name 实现 Executor。
+// Name implements Executor.
 func (e *ClaudeExecutor) Name() string { return "claude" }
 
-// setting 读设置并 TrimSpace;get 未注入时返回空串(走默认)。
+// setting reads a setting and TrimSpaces; without an injected getter it returns an empty string (defaults apply).
 func (e *ClaudeExecutor) setting(key string) string {
 	if e.get == nil {
 		return ""
@@ -65,7 +65,7 @@ func (e *ClaudeExecutor) setting(key string) string {
 	return strings.TrimSpace(e.get(key))
 }
 
-// cliPath 返回 agent.cli_path,空回退 "claude"。
+// cliPath returns agent.cli_path, falling back to "claude" when empty.
 func (e *ClaudeExecutor) cliPath() string {
 	if v := e.setting(SettingAgentCLIPath); v != "" {
 		return v
@@ -73,10 +73,10 @@ func (e *ClaudeExecutor) cliPath() string {
 	return defaultAgentCLIPath
 }
 
-// modelName 返回 agent.model,空 = CLI 默认(返回空串)。
+// modelName returns agent.model; empty = CLI default (returns an empty string).
 func (e *ClaudeExecutor) modelName() string { return e.setting(SettingAgentModel) }
 
-// maxBudgetUSD 解析 agent.max_budget_usd;空/非法/非正数回退 fallback。
+// maxBudgetUSD parses agent.max_budget_usd; empty/invalid/non-positive falls back to fallback.
 func (e *ClaudeExecutor) maxBudgetUSD(fallback float64) float64 {
 	v := e.setting(SettingAgentMaxBudgetUSD)
 	if v == "" {
@@ -89,9 +89,9 @@ func (e *ClaudeExecutor) maxBudgetUSD(fallback float64) float64 {
 	return f
 }
 
-// Available 探测 CLI 可用性:先 exec.LookPath(cliPath),找不到 →
-// (false, "claude CLI 不在位: <cliPath>");再跑 `<cliPath> --version`
-// (10s 超时)验证可执行,非零退出 → (false, 原因)。
+// Available probes CLI availability: first exec.LookPath(cliPath); a miss returns
+// (false, "claude CLI not on PATH: <cliPath>"); then runs `<cliPath> --version`
+// (10s timeout) to verify executability; non-zero exit -> (false, reason).
 func (e *ClaudeExecutor) Available() (bool, string) {
 	cliPath := e.cliPath()
 	if _, err := exec.LookPath(cliPath); err != nil {
@@ -108,7 +108,7 @@ func (e *ClaudeExecutor) Available() (bool, string) {
 		if reason == "" {
 			reason = err.Error()
 		}
-		if r := []rune(reason); len(r) > 200 { // 按 rune 截断,防切断 UTF-8
+		if r := []rune(reason); len(r) > 200 { // truncate by rune to avoid cutting UTF-8 mid-sequence
 			reason = string(r[:200])
 		}
 		return false, fmt.Sprintf("claude CLI 探测失败(%s --version): %s", cliPath, reason)
@@ -116,12 +116,12 @@ func (e *ClaudeExecutor) Available() (bool, string) {
 	return true, ""
 }
 
-// buildClaudeOptions 把 ExecInput 装配成 SDK 选项(纯函数,不读设置、
-// 不做 I/O):CWD=Worktree、Plugins→local PluginConfig、Skills 白名单
+// buildClaudeOptions assembles ExecInput into SDK options (pure function; reads no settings,
+// does no I/O): CWD=Worktree, Plugins->local PluginConfig, Skills whitelist,
 // "all"、StrictMCPConfig、VerbatimPrompts、SettingSources=["project"]、
-// MaxBudgetUSD、MaxTurns(兜底 200)、ResumeSessionID。CLIPath/Model/
-// 预算设置的兜底由 Run 结合设置补齐;CanUseTool 策略需先解析 worktree
-// 的当前分支,也在 Run 内装配。
+// MaxBudgetUSD, MaxTurns (fallback 200), ResumeSessionID. The CLIPath/Model/
+// budget setting fallbacks are completed by Run using settings; the CanUseTool policy needs
+// the worktree's current branch resolved first, also assembled inside Run.
 func buildClaudeOptions(in ExecInput) *claude.ClaudeAgentOptions {
 	opts := claude.DefaultOptions()
 	opts.CWD = in.Worktree
@@ -144,10 +144,10 @@ func buildClaudeOptions(in ExecInput) *claude.ClaudeAgentOptions {
 	return opts
 }
 
-// Run 在 in.Worktree 内经 claude CLI 执行任务,消息流逐条映射 OnEvent
-// (assistant 文本/工具调用 → "agent",system → "system"),结果帧聚合成
-// ExecResult。ctx 携带 WithPipelineID 时注册进 Interrupt 表,Run 结束
-// 注销。真实执行路径需本机 claude CLI,单测不覆盖。
+// Run executes the task inside in.Worktree via the claude CLI; the message stream is mapped item by item to
+// OnEvent (assistant text/tool calls -> "agent", system -> "system"), and result frames aggregate into
+// ExecResult. When ctx carries WithPipelineID it is registered for Interrupt and unregistered when Run ends.
+// The real execution path needs a local claude CLI and is not unit-tested.
 func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 	if in.Ctx == nil {
 		in.Ctx = context.Background()
@@ -186,8 +186,8 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 			in.OnEvent(channel, text, data)
 		}
 	}
-	// notifySession 在消息流中首次拿到 session_id 时回调(不止结尾)——
-	// runner 据此在 Run 结束前落库,pause-during-run 后 resume 不丢会话。
+	// notifySession fires on the first session_id seen in the message stream (not only at the end) —
+	// the runner persists it before Run finishes, so a resume after pause-during-run keeps the session.
 	var sessionNotified bool
 	notifySession := func(id string) {
 		if id == "" || sessionNotified || in.OnSession == nil {
@@ -216,7 +216,7 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 					}
 				}
 				if res.SessionID == "" && m.SessionID != "" {
-					res.SessionID = m.SessionID // 结果帧缺 session 时的兜底
+					res.SessionID = m.SessionID // fallback when the result frame lacks a session id
 				}
 				notifySession(m.SessionID)
 			case *claude.SystemMessage:
@@ -251,8 +251,8 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 	return res, nil
 }
 
-// Interrupt 取消 pipelineID 对应的在途 Run(未注册时 no-op)。同 ID
-// 多个在途注册时取消最新的一个(v1 单 runner 串行,同 ID 并发本身异常)。
+// Interrupt cancels the in-flight Run of a pipelineID (no-op when unregistered). With multiple
+// in-flight registrations of the same ID, cancels the newest (v1 is a single serial runner; same-ID concurrency is itself anomalous).
 func (e *ClaudeExecutor) Interrupt(pipelineID int64) {
 	e.mu.Lock()
 	rc := e.cancels[pipelineID]
@@ -262,7 +262,7 @@ func (e *ClaudeExecutor) Interrupt(pipelineID int64) {
 	}
 }
 
-// registerCancel 注册取消函数并返回唯一 token;Run 结束时凭 token 注销。
+// registerCancel registers a cancel function and returns a unique token; Run unregisters by token when it ends.
 func (e *ClaudeExecutor) registerCancel(pipelineID int64, cancel context.CancelFunc) uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -274,8 +274,8 @@ func (e *ClaudeExecutor) registerCancel(pipelineID int64, cancel context.CancelF
 	return e.nextTok
 }
 
-// unregisterCancel 注销自己的注册:条目 token 不匹配(已被更新的
-// 同 ID 注册覆盖)时不删除,避免误杀后续 Run 的 Interrupt 能力。
+// unregisterCancel removes its own registration: when the entry's token does not match (already
+// superseded by a newer registration of the same ID) it is not deleted, avoiding killing a later Run's Interrupt ability.
 func (e *ClaudeExecutor) unregisterCancel(pipelineID int64, token uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -284,8 +284,8 @@ func (e *ClaudeExecutor) unregisterCancel(pipelineID int64, token uint64) {
 	}
 }
 
-// currentBranch 返回 dir 所在仓库当前检出的分支名(detached HEAD 归一为
-// "HEAD")。策略据此放行"推当前分支"形态的 push。
+// currentBranch returns the currently checked-out branch of the repo at dir (detached HEAD normalizes to
+// "HEAD"). The policy uses it to allow push in the "push current branch" form.
 func currentBranch(dir string) (string, error) {
 	out, err := runGit(dir, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
@@ -298,33 +298,33 @@ func currentBranch(dir string) (string, error) {
 	return b, nil
 }
 
-// ---- CanUseTool 安全策略 v1 ----
+// ---- CanUseTool safety policy v1 ----
 //
-// 只拦 Bash 命令,其余工具放行交 SDK PermissionMode:
-//  1. git push 到非任务分支拒绝:解析 push 参数中的 refspec,目标分支
-//     (去掉 refs/heads/ 前缀后)必须等于任务分支;HEAD/当前分支形态放行;
-//     无 refspec、--all、--mirror、--tags 等无法证明只推任务分支的形态
-//     一律拒绝。
-//  2. curl/wget 访问 169.254.* 与 100.100.*(AWS/阿里云元数据段)拒绝。
+// Only Bash commands are intercepted; other tools pass through to the SDK PermissionMode:
+//  1. git push to a non-task branch is denied: parse the refspec in the push arguments; the destination
+//     branch (after stripping the refs/heads/ prefix) must equal the task branch; HEAD/current-branch
+//     forms are allowed; forms that cannot be proven to push only the task branch — no refspec,
+//     --all, --mirror, --tags — are denied outright.
+//  2. curl/wget reaching 169.254.* or 100.100.* (AWS/Aliyun metadata ranges) is denied.
 //
-// 解析基于空白分词与 ; && || | 换行 分段,不做完整 shell 语法分析:
-// 引号包裹的 token 剥引号后检查;`git "push"` 这类引号变形经归一文本
-// (引号→空格)重查兜底;命令替换 $(git push …) 经分段后的分词也能命中。
-// 误拒可接受(保守),漏拒面尽量小。
+// Parsing is based on whitespace tokenization and segmentation by ; && || | newlines — no full shell
+// grammar analysis: quote-wrapped tokens are checked after unquoting; quote variants like `git "push"`
+// are re-checked via a normalized text (quotes->spaces) as a fallback; command substitution $(git push …)
+// also gets caught by the post-segmentation tokenization. False denials are acceptable (conservative); keep the missed-denial surface minimal.
 
-// commandSegmentSeps 用于把复合命令拆成单条命令段。
+// commandSegmentSeps splits a compound command into single command segments.
 const commandSegmentSeps = ";\n|&"
 
-// gitPushRe 在一段命令文本中定位 "git push"(前界为非标识符字符,
-// 兼顾 "$(git push"、"(git push" 等命令替换/子 shell 形态)。
+// gitPushRe locates "git push" in a command segment (left boundary is a non-identifier character,
+// accommodating command substitution / subshell forms like "$(git push", "(git push").
 var gitPushRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])git\s+push\b`)
 
-// canUseToolPolicy 返回以 taskBranch 为唯一放行推送目标的权限回调。
+// canUseToolPolicy returns the permission callback whose sole allowed push target is taskBranch.
 func canUseToolPolicy(taskBranch string) claude.CanUseToolFunc {
 	task := normalizeBranch(taskBranch)
 	return func(toolName string, input map[string]interface{}, _ claude.ToolPermissionContext) (claude.PermissionResult, error) {
 		if !strings.EqualFold(toolName, "Bash") {
-			return allow(), nil // 非 Bash 工具交 SDK PermissionMode
+			return allow(), nil // non-Bash tools go to the SDK PermissionMode
 		}
 		cmd, _ := input["command"].(string)
 		if strings.TrimSpace(cmd) == "" {
@@ -339,14 +339,14 @@ func canUseToolPolicy(taskBranch string) claude.CanUseToolFunc {
 	}
 }
 
-// inspectSegment 检查单条命令段,返回拒绝原因(空 = 放行)。git push 检查在
-// 原始段文本与引号归一文本上各跑一遍(`git "push" origin main` 这类引号
-// 变形在原始文本上不命中 gitPushRe;归一把 `"`/`'` 替换为空格后重查兜底,
-// 双保险——任一遍给出拒绝原因即拒绝,两遍都放行才放行)。
+// inspectSegment checks one command segment and returns a denial reason (empty = allow). The git push check runs
+// on both the raw segment text and the quote-normalized text (quote variants like `git "push" origin main`
+// miss gitPushRe on the raw text; normalization replaces `"`/`'` with spaces and re-checks —
+// belt and braces: any pass yielding a denial reason denies; only both allowing means allow).
 func inspectSegment(seg string, task string) string {
 	fields := tokenize(seg)
 
-	// curl/wget 元数据段。
+	// curl/wget metadata ranges.
 	for i, tok := range fields {
 		if isCurlLike(tok) {
 			for _, rest := range fields[i+1:] {
@@ -368,8 +368,8 @@ func inspectSegment(seg string, task string) string {
 	return ""
 }
 
-// checkPushSegment 在一段命令文本中定位 "git push" 并校验其后续参数;
-// 未命中返回空串(交由调用方决定是否在归一文本上重查)。
+// checkPushSegment locates "git push" in a command segment and validates the following arguments;
+// a miss returns an empty string (the caller decides whether to re-check on normalized text).
 func checkPushSegment(seg string, task string) string {
 	loc := gitPushRe.FindStringIndex(seg)
 	if loc == nil {
@@ -378,13 +378,13 @@ func checkPushSegment(seg string, task string) string {
 	return checkPushRefspec(tokenize(seg[loc[1]:]), task)
 }
 
-// normalizeQuotes 把段文本中的引号字符替换为空格,用于命令变形兜底:
-// `git "push"` → `git  push `。tokenize 本身按空白分词,归一后 token 不变。
+// normalizeQuotes replaces quote characters in a segment with spaces, as a fallback for command variants:
+// `git "push"` -> `git  push `. Tokenization is whitespace-based; tokens are unchanged after normalization.
 func normalizeQuotes(s string) string {
 	return strings.NewReplacer(`"`, " ", `'`, " ").Replace(s)
 }
 
-// checkPushRefspec 校验 "git push" 之后的参数;返回拒绝原因(空 = 放行)。
+// checkPushRefspec validates the arguments after "git push"; returns a denial reason (empty = allow).
 func checkPushRefspec(args []string, task string) string {
 	var positional []string
 	for _, tok := range args {
@@ -393,7 +393,7 @@ func checkPushRefspec(args []string, task string) string {
 			return "git push --all/--mirror/--tags 无法限定任务分支,拒绝"
 		}
 		if strings.HasPrefix(tok, "-") {
-			continue // 旗帜(含 --repo=… 等)跳过
+			continue // flags (including --repo=…) skipped
 		}
 		positional = append(positional, tok)
 	}
@@ -402,19 +402,19 @@ func checkPushRefspec(args []string, task string) string {
 	}
 	refspecs := positional
 	if len(positional) > 1 {
-		refspecs = positional[1:] // 首个位置参数是 remote
+		refspecs = positional[1:] // first positional argument is the remote
 	}
 	for _, rs := range refspecs {
 		dst := rs
 		if i := strings.Index(rs, ":"); i >= 0 {
 			dst = rs[i+1:]
 			if dst == "" {
-				dst = rs[:i] // "main:" 空 dst = 推到同名分支
+				dst = rs[:i] // "main:" empty dst = push to the same-named branch
 			}
 		}
 		dst = normalizeBranch(dst)
 		if strings.EqualFold(dst, "HEAD") {
-			continue // HEAD(任意大小写)= 当前(任务)分支
+			continue // HEAD (any case) = current (task) branch
 		}
 		if dst != task {
 			return fmt.Sprintf("git push 目标分支 %q 非任务分支 %q,拒绝", dst, task)
@@ -423,22 +423,22 @@ func checkPushRefspec(args []string, task string) string {
 	return ""
 }
 
-// normalizeBranch 统一分支名:剥引号与 refs/heads/ 前缀。git ref 大小写
-// 敏感,不做大小写归一——任务分支 main 时推 MAIN 必须被拒(会在远端
-// 新建 MAIN);HEAD 的"当前分支"语义由调用方 EqualFold 判定。
+// normalizeBranch canonicalizes a branch name: strip quotes and the refs/heads/ prefix. git refs are
+// case-sensitive, no case normalization — pushing MAIN while the task branch is main must be denied (it
+// would create MAIN on the remote); HEAD's "current branch" semantics is decided by the caller's EqualFold.
 func normalizeBranch(b string) string {
 	b = strings.Trim(b, `"'`)
 	return strings.TrimPrefix(b, "refs/heads/")
 }
 
-// splitCommand 把复合命令按 ; && || | 换行 拆段。
+// splitCommand splits a compound command into segments by ; && || | and newlines.
 func splitCommand(cmd string) []string {
 	return strings.FieldsFunc(cmd, func(r rune) bool {
 		return strings.ContainsRune(commandSegmentSeps, r)
 	})
 }
 
-// tokenize 按空白分词并剥首尾引号。
+// tokenize splits on whitespace and strips surrounding quotes.
 func tokenize(s string) []string {
 	raw := strings.Fields(s)
 	out := make([]string, 0, len(raw))
@@ -451,13 +451,13 @@ func tokenize(s string) []string {
 	return out
 }
 
-// isCurlLike 判断 token 是否 curl/wget(兼容绝对路径 /usr/bin/curl)。
+// isCurlLike reports whether a token is curl/wget (absolute paths like /usr/bin/curl accepted).
 func isCurlLike(tok string) bool {
 	name := tokenBasename(tok)
 	return name == "curl" || name == "wget"
 }
 
-// tokenBasename 取 token 最后一个路径段。
+// tokenBasename takes the last path segment of a token.
 func tokenBasename(tok string) string {
 	if i := strings.LastIndex(tok, "/"); i >= 0 {
 		return tok[i+1:]
@@ -465,8 +465,8 @@ func tokenBasename(tok string) string {
 	return tok
 }
 
-// isMetadataHost 判断 token 是否指向 169.254.* / 100.100.*(云元数据段)。
-// 容忍 scheme、userinfo、端口、路径与包裹引号。
+// isMetadataHost reports whether a token points at 169.254.* / 100.100.* (cloud metadata ranges).
+// Tolerates scheme, userinfo, port, path, and wrapping quotes.
 func isMetadataHost(tok string) bool {
 	tok = strings.Trim(tok, `"'`)
 	tok = strings.TrimPrefix(tok, "https://")
@@ -474,10 +474,10 @@ func isMetadataHost(tok string) bool {
 	if i := strings.IndexAny(tok, "/?#"); i >= 0 {
 		tok = tok[:i]
 	}
-	if i := strings.LastIndex(tok, "@"); i >= 0 { // 剥 userinfo
+	if i := strings.LastIndex(tok, "@"); i >= 0 { // strip userinfo
 		tok = tok[i+1:]
 	}
-	if i := strings.Index(tok, ":"); i >= 0 { // 剥端口
+	if i := strings.Index(tok, ":"); i >= 0 { // strip port
 		tok = tok[:i]
 	}
 	return strings.HasPrefix(tok, "169.254.") || strings.HasPrefix(tok, "100.100.")

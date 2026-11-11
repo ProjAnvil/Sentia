@@ -1,4 +1,4 @@
-// migrate.go：旧自研 A3 表（apis）→ Knot 表的一次性数据迁移；demo seed 复用同一映射。
+// migrate.go: one-time data migration from the legacy homegrown A3 table (apis) to Knot tables; the demo seed reuses the same mapping.
 package knotapi
 
 import (
@@ -15,22 +15,22 @@ import (
 	"sentia/internal/model"
 )
 
-// LegacyAPIInput 是旧 A3 接口字段的写入形态（迁移与 demo seed 共用一条映射）。
+// LegacyAPIInput is the write shape of the legacy A3 API fields (migration and demo seed share one mapping).
 type LegacyAPIInput struct {
-	GroupName      string // Knot 分组名（迁移时 = repo 名）
+	GroupName      string // Knot group name (= repo name during migration)
 	Name           string
 	Method         string
 	Endpoint       string
-	Type           string // http | rpc，统一转大写，其余兜底 HTTP
-	GroupPath      string // 旧层级分组（如 "支付/回调"）：Knot 无层级，并入 Note 首行
-	Doc            string // 旧 DocMarkdown → Note 正文
-	RequestSchema  string // JSON Schema 文本 → request 参数树
-	ResponseSchema string // JSON Schema 文本 → response 参数树
-	Example        string // 并入 Note 尾部「示例:」段
+	Type           string // http | rpc, uniformly uppercased; anything else falls back to HTTP
+	GroupPath      string // legacy hierarchical group (e.g. "payments/callbacks"): Knot has no hierarchy, folded into the first Note line
+	Doc            string // legacy DocMarkdown -> Note body
+	RequestSchema  string // JSON Schema text -> request parameter tree
+	ResponseSchema string // JSON Schema text -> response parameter tree
+	Example        string // folded into a trailing "Example:" section of the Note
 	Order          int
 }
 
-// legacyAPI 旧表 apis 的行结构（模型已删除，迁移期只读）。
+// legacyAPI is the row struct of the old apis table (model deleted; read-only during migration).
 type legacyAPI struct {
 	ID             int64 `gorm:"primaryKey"`
 	RepoID         int64
@@ -47,8 +47,8 @@ type legacyAPI struct {
 
 func (legacyAPI) TableName() string { return "apis" }
 
-// ImportLegacyAPI 按统一映射把一条旧接口写入 Knot 表：分组 get-or-create、
-// schema 转参数树（root 名 "body"，Order 递增）、Note 拼分组行/文档/示例段。
+// ImportLegacyAPI writes one legacy API into the Knot tables via the unified mapping: group get-or-create,
+// schema-to-parameter-tree (root name "body", Order incrementing), Note assembling the group line/doc/example sections.
 func ImportLegacyAPI(db *gorm.DB, in LegacyAPIInput) (*knotmodels.API, error) {
 	g, err := GetOrCreateGroup(db, in.GroupName)
 	if err != nil {
@@ -56,7 +56,7 @@ func ImportLegacyAPI(db *gorm.DB, in LegacyAPIInput) (*knotmodels.API, error) {
 	}
 	typ := strings.ToUpper(strings.TrimSpace(in.Type))
 	if typ != "RPC" {
-		typ = "HTTP" // 旧数据默认 http；非法值兜底
+		typ = "HTTP" // legacy data defaults to http; invalid values fall back
 	}
 	a := &knotmodels.API{
 		GroupID:  g.ID,
@@ -79,10 +79,10 @@ func ImportLegacyAPI(db *gorm.DB, in LegacyAPIInput) (*knotmodels.API, error) {
 	return a, nil
 }
 
-// MigrateLegacyAPIs 把旧表 apis 数据迁移到 Knot 表（启动时调用）。幂等：
-//   - 旧表不存在或为空 → 跳过；
-//   - knot_apis 已有数据 → 跳过（避免与 Knot 侧已有数据混写）；
-//   - 失败整体回滚，下次启动重试；旧表保留不删（惰性遗留表，后续人工清理）。
+// MigrateLegacyAPIs migrates the legacy apis table into Knot tables (called at startup). Idempotent:
+//   - legacy table missing or empty -> skip;
+//   - knot_apis already has data -> skip (avoid mixing with existing Knot-side data);
+//   - failure rolls back wholesale and retries next startup; the legacy table is kept (dormant, for later manual cleanup).
 func MigrateLegacyAPIs(db *gorm.DB) error {
 	if !db.Migrator().HasTable("apis") {
 		return nil
@@ -102,7 +102,7 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 		log.Printf("knotapi: Knot 表已有 %d 条接口，跳过旧表 apis 迁移", knotN)
 		return nil
 	}
-	// RepoID → repo 名（分组名）；repo 已删的用 "repo-<id>" 占位，数据不丢。
+	// RepoID -> repo name (group name); deleted repos get a "repo-<id>" placeholder so no data is lost.
 	names := map[int64]string{}
 	if db.Migrator().HasTable("repos") {
 		rows := []struct {
@@ -121,7 +121,7 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 		return fmt.Errorf("read legacy APIs: %w", err)
 	}
 	groups := map[string]bool{}
-	orders := map[string]int{} // 分组内 Order 递增
+	orders := map[string]int{} // per-group incrementing Order
 	err := db.Transaction(func(tx *gorm.DB) error {
 		for _, l := range legacy {
 			gname := names[l.RepoID]
@@ -157,12 +157,12 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 	return nil
 }
 
-// BackfillRepoGroups 一次性回填 repo_groups 关联（ADR 0003：升级前靠「分组名 = repo 名」
-// 弱关联的存量库，关联表初始为空）。对每个 repo 找同名 knot_group，存在则补关联行：
-//   - 幂等：先查已有对，只插缺失行；主键 (repo_id, group_id) 冲突时再兜底忽略；
-//   - 已有显式关联不受影响（只补不删）；
-//   - knot 表未建（首启窗口）或无 repo 时跳过。
-// server.New 在 MigrateLegacyAPIs 之后调用。
+// BackfillRepoGroups: one-time backfill of repo_groups associations (ADR 0003: in databases from before the upgrade relying on the
+// "group name = repo name" weak link, the association table starts empty). For each repo, find the same-named knot_group and add the association row:
+//   - idempotent: query existing pairs first, insert only missing rows; a primary-key (repo_id, group_id) conflict is ignored as a backstop;
+//   - existing explicit associations are untouched (add-only, never delete);
+//   - skip when the knot tables are absent (first-startup window) or there are no repos.
+// server.New calls it after MigrateLegacyAPIs.
 func BackfillRepoGroups(db *gorm.DB) error {
 	if !db.Migrator().HasTable("repos") || !db.Migrator().HasTable(knotmodels.Group{}.TableName()) {
 		return nil
@@ -204,7 +204,7 @@ func BackfillRepoGroups(db *gorm.DB) error {
 	if len(links) == 0 {
 		return nil
 	}
-	// 幂等兜底：并发/异常重复时主键冲突忽略
+	// idempotency backstop: ignore primary-key conflicts on concurrent/anomalous duplicates
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(links, 200).Error; err != nil {
 		return fmt.Errorf("backfill repo-group associations: %w", err)
 	}
@@ -212,7 +212,7 @@ func BackfillRepoGroups(db *gorm.DB) error {
 	return nil
 }
 
-// buildNote 拼 Note：分组行（旧层级分组）+ 文档正文 + 尾部「示例:」段；全空返回 nil。
+// buildNote assembles the Note: group line (legacy hierarchical group) + doc body + trailing "Example:" section; all-empty returns nil.
 func buildNote(groupPath, doc, example string) *string {
 	var b strings.Builder
 	if gp := strings.TrimSpace(groupPath); gp != "" {
@@ -233,7 +233,7 @@ func buildNote(groupPath, doc, example string) *string {
 	return &s
 }
 
-// saveSchemaParams 把 JSON Schema 文本转参数树写入 knot_parameters（含 ParentID 关联）。
+// saveSchemaParams converts JSON Schema text into a parameter tree written to knot_parameters (with ParentID linkage).
 func saveSchemaParams(db *gorm.DB, apiID uint, paramType, schema string) error {
 	nodes := schemaToParamNodes(schema)
 	if len(nodes) == 0 {
@@ -261,8 +261,8 @@ func saveSchemaParams(db *gorm.DB, apiID uint, paramType, schema string) error {
 	return walk(nil, nodes)
 }
 
-// schemaToParamNodes 把 JSON Schema 文本转为参数节点树：根节点名 "body"；
-// 解析失败时整段原文存进根节点 description（不丢数据）；空 / "{}" 返回 nil。
+// schemaToParamNodes converts JSON Schema text into a parameter-node tree: root node named "body";
+// parse failure stores the whole raw text in the root node's description (no data loss); empty / "{}" returns nil.
 func schemaToParamNodes(raw string) []knotmodels.ParamNode {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "{}" {
@@ -276,8 +276,8 @@ func schemaToParamNodes(raw string) []knotmodels.ParamNode {
 	return []knotmodels.ParamNode{schemaNode("body", 0, sch)}
 }
 
-// schemaNode 单个 schema 片段 → ParamNode；object 取 properties、array 取
-// items.properties（或单个 item 元素节点）为子节点。
+// schemaNode: one schema fragment -> ParamNode; objects take properties, arrays take
+// items.properties (or a single item-element node) as children.
 func schemaNode(name string, order int, sch map[string]any) knotmodels.ParamNode {
 	n := knotmodels.ParamNode{
 		Name: name, Type: schemaValueType(sch), Order: order,
@@ -293,7 +293,7 @@ func schemaNode(name string, order int, sch map[string]any) knotmodels.ParamNode
 	case "array":
 		if items, ok := sch["items"].(map[string]any); ok {
 			if _, hasProps := items["properties"]; hasProps {
-				n.Children = schemaProps(items) // 元素为对象：元素字段作子节点
+				n.Children = schemaProps(items) // element is an object: element fields become child nodes
 			} else {
 				n.Children = []knotmodels.ParamNode{schemaNode("item", 0, items)}
 			}
@@ -302,8 +302,8 @@ func schemaNode(name string, order int, sch map[string]any) knotmodels.ParamNode
 	return n
 }
 
-// schemaProps 取 properties 子节点（required 标记来自同级 required 数组；
-// map 无序，按名排序保证迁移结果稳定）。
+// schemaProps takes the properties child nodes (required flags come from the sibling required array;
+// maps are unordered, sorted by name for stable migration results).
 func schemaProps(sch map[string]any) []knotmodels.ParamNode {
 	props, ok := sch["properties"].(map[string]any)
 	if !ok || len(props) == 0 {
@@ -335,7 +335,7 @@ func schemaProps(sch map[string]any) []knotmodels.ParamNode {
 	return children
 }
 
-// schemaValueType JSON Schema type → Knot 参数类型；无 type 时按结构推断，未知兜底 string。
+// schemaValueType: JSON Schema type -> Knot parameter type; infers by structure when type is absent; unknown falls back to string.
 func schemaValueType(sch map[string]any) string {
 	t, _ := sch["type"].(string)
 	switch t {

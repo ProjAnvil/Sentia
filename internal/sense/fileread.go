@@ -1,6 +1,6 @@
-// fileread.go：仓库文件读取器——MCP 工具与 Web 文件 API 共用的唯一文件
-// 内容读取入口。提供路径穿越与符号链接逃逸防护、前 8KB NUL 二进制探测、
-// 10MB 硬上限、1MB 全文截断、行窗口读取与扩展名→语言白名单映射。
+// fileread.go: the repository file reader — the single file-content read entry shared by MCP tools
+// and the Web file API. Provides path-traversal and symlink-escape protection, first-8KB NUL binary
+// detection, a 10MB hard cap, 1MB full-text truncation, windowed line reads, and an extension->language whitelist mapping.
 package sense
 
 import (
@@ -11,23 +11,23 @@ import (
 	"strings"
 )
 
-// 大小与探测阈值（字节）。
+// Size and detection thresholds (bytes).
 const (
-	maxFullBytes     = 1 << 20  // 1MB：全文件模式内容上限，超出截断
-	maxFileBytes     = 10 << 20 // 10MB：硬上限，直接拒绝
-	binaryProbeBytes = 8 << 10  // 8KB：NUL 字节二进制探测窗口
+	maxFullBytes     = 1 << 20  // 1MB: content cap in full-file mode, truncated beyond
+	maxFileBytes     = 10 << 20 // 10MB: hard cap, rejected outright
+	binaryProbeBytes = 8 << 10  // 8KB: NUL-byte binary probe window
 )
 
-// 文件读取哨兵错误：调用方以 errors.Is 判别。
+// File-read sentinel errors: callers discriminate with errors.Is.
 var (
 	ErrTraversal = errors.New("sense: path escapes repository root (traversal or symlink escape)")
 	ErrBinary    = errors.New("sense: binary file")
 	ErrTooLarge  = errors.New("sense: file exceeds 10MB limit")
 )
 
-// FileContent 是一次读取的结果。Size 记录真实文件大小；窗口模式下
-// Offset/Limit 回显请求参数，TotalLines 始终为全文件行数。json 标签供
-// MCP 工具与文件 API 直接序列化（snake_case，面向 AI 客户端）。
+// FileContent is the result of one read. Size records the true file size; in window mode
+// Offset/Limit echo the request parameters, and TotalLines is always the full file's line count. The json tags
+// let MCP tools and the file API serialize directly (snake_case, AI-client facing).
 type FileContent struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
@@ -39,14 +39,14 @@ type FileContent struct {
 	Limit      int    `json:"limit"`
 }
 
-// LineWindow 是行窗口请求：Offset 为 0 基行号，Limit 为行数。
-// 零值（Limit<=0）表示全文件模式。
+// LineWindow is a line-window request: Offset is the 0-based line number, Limit the line count.
+// The zero value (Limit<=0) means full-file mode.
 type LineWindow struct {
 	Offset int
 	Limit  int
 }
 
-// langByExt 是扩展名→语言白名单，白名单之外返回空串；yml 归并为 yaml。
+// langByExt is the extension->language whitelist; anything outside returns an empty string; yml folds into yaml.
 var langByExt = map[string]string{
 	"go": "go", "ts": "ts", "tsx": "tsx", "vue": "vue", "sql": "sql",
 	"yaml": "yaml", "yml": "yaml", "json": "json", "md": "md", "java": "java",
@@ -54,20 +54,20 @@ var langByExt = map[string]string{
 	"html": "html", "xml": "xml", "proto": "proto", "toml": "toml",
 }
 
-// DetectLanguage 将扩展名映射为白名单语言标识；接受带点或不带点、
-// 大小写不敏感的输入，未知扩展名返回空串。
+// DetectLanguage maps an extension to a whitelisted language identifier; accepts dotted or undotted,
+// case-insensitive input; unknown extensions return an empty string.
 func DetectLanguage(ext string) string {
 	return langByExt[strings.ToLower(strings.TrimPrefix(ext, "."))]
 }
 
-// ReadRepoFile 读取 root 仓库内 relPath 指向的文件。
-// 安全防护：绝对路径与 Clean 后越界的相对路径前置拒绝；拼接结果经
-// EvalSymlinks 解析后必须仍位于 root 内（防符号链接逃逸）。
-// 内容策略：先探测前 8KB 是否含 NUL 字节（ErrBinary）；超过 10MB 直接
-// 拒绝（ErrTooLarge）；全文件模式下 1MB–10MB 截断为前 1MB 并置
-// Truncated；行窗口模式（win.Limit>0）Content 仅含窗口行。
+// ReadRepoFile reads the file at relPath inside the root repository.
+// Safety: absolute paths and relative paths that escape after Clean are rejected up front; the joined result
+// must still sit inside root after EvalSymlinks resolution (symlink-escape guard).
+// Content policy: probe the first 8KB for NUL bytes first (ErrBinary); over 10MB is rejected
+// outright (ErrTooLarge); in full-file mode 1MB-10MB is truncated to the first 1MB with
+// Truncated set; in line-window mode (win.Limit>0) Content holds only the window lines.
 func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
-	// 前置拒绝：绝对路径与 Clean 后逃出 root 的相对路径。
+	// Reject up front: absolute paths and relative paths escaping root after Clean.
 	if filepath.IsAbs(relPath) {
 		return FileContent{}, ErrTraversal
 	}
@@ -75,7 +75,7 @@ func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return FileContent{}, ErrTraversal
 	}
-	// 符号链接解析：root 与目标都取真实路径后再做包含校验。
+	// Symlink resolution: take real paths of both root and target before the containment check.
 	rootReal, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return FileContent{}, err
@@ -87,7 +87,7 @@ func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
 	if real != rootReal && !strings.HasPrefix(real, rootReal+string(filepath.Separator)) {
 		return FileContent{}, ErrTraversal
 	}
-	// 大小硬上限与内容读取（此处已保证 ≤10MB）。
+	// Hard size cap and content read (≤10MB guaranteed here).
 	fi, err := os.Stat(real)
 	if err != nil {
 		return FileContent{}, err
@@ -99,7 +99,7 @@ func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
 	if err != nil {
 		return FileContent{}, err
 	}
-	// 前 8KB 探 NUL 判二进制。
+	// Probe the first 8KB for NUL to detect binary.
 	probe := data
 	if len(probe) > binaryProbeBytes {
 		probe = probe[:binaryProbeBytes]
@@ -115,7 +115,7 @@ func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
 		TotalLines: len(lines),
 	}
 	if win.Limit > 0 {
-		// 行窗口模式：仅取窗口行，负 Offset 与越界端点收敛到文件范围。
+		// line-window mode: take only the window lines; negative Offset and out-of-range endpoints clamp to the file range.
 		fc.Offset, fc.Limit = win.Offset, win.Limit
 		start := max(win.Offset, 0)
 		end := len(lines)
@@ -127,7 +127,7 @@ func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
 		}
 		return fc, nil
 	}
-	// 全文件模式：1MB–10MB 截断为前 1MB。
+	// full-file mode: 1MB-10MB truncated to the first 1MB.
 	if len(data) > maxFullBytes {
 		fc.Content = string(data[:maxFullBytes])
 		fc.Truncated = true
@@ -137,7 +137,7 @@ func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
 	return fc, nil
 }
 
-// splitLines 按 \n 切分并去掉末尾换行产生的空尾元素；空文件返回 nil。
+// splitLines splits on \n and drops the empty tail element produced by a trailing newline; an empty file returns nil.
 func splitLines(data []byte) []string {
 	if len(data) == 0 {
 		return nil

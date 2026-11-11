@@ -1,7 +1,7 @@
-// testrun.go 定义测试执行层:DetectTestCmd 按项目特征探测测试命令,
-// RunTests 在指定目录真实执行测试命令并产出 TestReport——`go test -json`
-// 逐行解析(pass/fail/skip 计数与 Cases),非 go 命令(如 npm test)不解析、
-// 整段输出记入 RawTail。T7 runner 的 testing 阶段消费本文件产物。
+// testrun.go defines the test execution layer: DetectTestCmd probes the test command by project traits,
+// RunTests actually runs the detected test command in a directory and produces a TestReport — `go test -json`
+// is parsed line by line (pass/fail/skip counts and Cases); non-go commands (e.g. npm test) are not parsed,
+// the whole output lands in RawTail. The T7 runner's testing stage consumes this file's output.
 package agent
 
 import (
@@ -17,13 +17,13 @@ import (
 	"time"
 )
 
-// testCmdTimeout 是单次测试命令的执行上限(RunTests 内部包裹 ctx)。
+// testCmdTimeout is the execution cap of one test command (RunTests wraps it in a ctx).
 const testCmdTimeout = 10 * time.Minute
 
-// rawTailLimit 是 RawTail 保留的原始输出字节数(取末尾)。
+// rawTailLimit is how many raw output bytes RawTail keeps (from the end).
 const rawTailLimit = 4 * 1024
 
-// TestReport 是一次测试阶段执行的汇总报告(JSON 序列化后随 pipeline 入库)。
+// TestReport is the summary report of one test-stage execution (JSON-serialized and persisted with the pipeline).
 type TestReport struct {
 	Cmd      string     `json:"cmd"`
 	ExitCode int        `json:"exit_code"`
@@ -32,19 +32,19 @@ type TestReport struct {
 	Skipped  int        `json:"skipped"`
 	Duration string     `json:"duration"`
 	Cases    []TestCase `json:"cases"`
-	RawTail  string     `json:"raw_tail"` // 最后 4KB 原始输出
+	RawTail  string     `json:"raw_tail"` // last 4KB of raw output
 }
 
-// TestCase 是单个测试用例的结果,Result 取 pass|fail|skip。
+// TestCase is the result of a single test case; Result is pass|fail|skip.
 type TestCase struct {
 	Name     string `json:"name"`
 	Result   string `json:"result"`
 	Duration string `json:"duration"`
 }
 
-// DetectTestCmd 探测 dir 下项目的测试命令:go.mod 存在 → "go test ./... -json";
-// package.json 的 scripts 含 "test" → "npm test"(输出不解析,仅记录);否则
-// 返回空串(调用方据此跳过测试阶段)。两者皆有 go 优先。
+// DetectTestCmd probes the test command of the project at dir: go.mod present -> "go test ./... -json";
+// package.json scripts containing "test" -> "npm test" (output not parsed, recorded only); otherwise
+// returns an empty string (the caller skips the test stage). When both exist, go wins.
 func DetectTestCmd(dir string) string {
 	if fi, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && !fi.IsDir() {
 		return "go test ./... -json"
@@ -65,10 +65,10 @@ func DetectTestCmd(dir string) string {
 	return ""
 }
 
-// RunTests 在 dir 下执行探测到的测试命令,原始输出逐行喂给 onLine
-// (日志流用,可为 nil)。未探测到命令时返回零值报告与 nil error(跳过
-// 测试阶段)。非零退出码不是 error(报告携带 ExitCode);仅启动失败
-// (context 取消/超时、二进制不存在、工作目录不可用等)返回 error。
+// RunTests executes the detected test command at dir, feeding each raw output line to onLine
+// (for log streaming; may be nil). With no detected command it returns a zero report and nil error (skip
+// the test stage). A non-zero exit code is not an error (the report carries ExitCode); only launch failures
+// (ctx cancellation/timeout, missing binary, unusable working directory) return an error.
 func RunTests(ctx context.Context, dir string, onLine func(string)) (*TestReport, error) {
 	cmdStr := DetectTestCmd(dir)
 	if cmdStr == "" {
@@ -77,9 +77,9 @@ func RunTests(ctx context.Context, dir string, onLine func(string)) (*TestReport
 	return runTestCmd(ctx, dir, cmdStr, strings.Fields(cmdStr), onLine)
 }
 
-// runTestCmd 在 dir 下执行 argv(env 继承 + CI=1,10 分钟上限),display
-// 是报告与错误信息里展示的命令行。命令本身的非零退出产出报告;启动/
-// 中断类失败返回 error(报告为 nil)。
+// runTestCmd executes argv at dir (env inherited + CI=1, 10-minute cap); display
+// is the command line shown in the report and error messages. A non-zero exit of the command itself yields a report;
+// launch/interruption failures return an error (report nil).
 func runTestCmd(ctx context.Context, dir, display string, argv []string, onLine func(string)) (*TestReport, error) {
 	run := newTestRun(display, isGoTestJSON(argv))
 	w := &lineWriter{fn: func(line string) {
@@ -96,7 +96,7 @@ func runTestCmd(ctx context.Context, dir, display string, argv []string, onLine 
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CI=1")
 	cmd.Stdout = w
-	cmd.Stderr = w // 与 Stdout 同一 writer:exec 合用同一管道,输出按序交错不丢行
+	cmd.Stderr = w // same writer as Stdout: exec shares one pipe, output interleaves in order without losing lines
 
 	start := time.Now()
 	runErr := cmd.Run()
@@ -109,7 +109,7 @@ func runTestCmd(ctx context.Context, dir, display string, argv []string, onLine 
 		}
 		var exitErr *exec.ExitError
 		if !errors.As(runErr, &exitErr) {
-			// LookPath 失败、工作目录不存在等启动期错误。
+			// launch-phase errors: LookPath failure, missing working directory, etc.
 			return nil, fmt.Errorf("start test command %q: %w", display, runErr)
 		}
 		return run.report(exitErr.ExitCode(), elapsed), nil
@@ -117,7 +117,7 @@ func runTestCmd(ctx context.Context, dir, display string, argv []string, onLine 
 	return run.report(0, elapsed), nil
 }
 
-// isGoTestJSON 判断 argv 是否为携带 -json 的 go test 命令(决定是否逐行解析)。
+// isGoTestJSON reports whether argv is a go test command with -json (decides line-by-line parsing).
 func isGoTestJSON(argv []string) bool {
 	if len(argv) == 0 || argv[0] != "go" {
 		return false
@@ -130,7 +130,7 @@ func isGoTestJSON(argv []string) bool {
 	return false
 }
 
-// goTestEvent 对应 go test -json 输出的单行事件(仅取关心的字段)。
+// goTestEvent is one line event of go test -json output (only the fields we care about).
 type goTestEvent struct {
 	Action  string  `json:"Action"`
 	Package string  `json:"Package"`
@@ -139,8 +139,8 @@ type goTestEvent struct {
 	Output  string  `json:"Output"`
 }
 
-// parseGoTestEvent 容错解析一行 go test -json 事件:容忍 {} 前后空白;
-// 截断/非法 JSON 解析失败返回 ok=false,由调用方按原始行处理。
+// parseGoTestEvent tolerantly parses one go test -json event line: whitespace around {} tolerated;
+// truncated/invalid JSON fails with ok=false, and the caller handles the raw line.
 func parseGoTestEvent(line string) (goTestEvent, bool) {
 	s := strings.TrimSpace(line)
 	if len(s) == 0 || s[0] != '{' {
@@ -153,7 +153,7 @@ func parseGoTestEvent(line string) (goTestEvent, bool) {
 	return ev, true
 }
 
-// testRun 累计一次测试执行的状态:用例计数、Cases 与原始输出尾部。
+// testRun accumulates the state of one test execution: case counts, Cases, and the raw output tail.
 type testRun struct {
 	display string
 	goJSON  bool
@@ -168,10 +168,10 @@ func newTestRun(display string, goJSON bool) *testRun {
 	return &testRun{display: display, goJSON: goJSON}
 }
 
-// feedLine 消费一行原始输出。go JSON 模式:解析事件,Test 非空的
-// pass/fail/skip 计入用例计数与 Cases(Elapsed 单位秒),非 JSON 行
-// (编译错误、panic 输出)与 output 事件的正文记入尾部;非 go 命令:
-// 整段输出记入尾部。空白行忽略。
+// feedLine consumes one raw output line. In go JSON mode: parse the event; pass/fail/skip with a non-empty
+// Test name go into the case counts and Cases (Elapsed in seconds); non-JSON lines
+// (compile errors, panic output) and the bodies of output events land in the tail; for non-go commands:
+// the whole output lands in the tail. Blank lines are ignored.
 func (r *testRun) feedLine(line string) {
 	if strings.TrimSpace(line) == "" {
 		return
@@ -190,7 +190,7 @@ func (r *testRun) feedLine(line string) {
 		r.tail.WriteString(ev.Output)
 	case "pass", "fail", "skip":
 		if ev.Test == "" {
-			return // 包级事件(package 整体 pass/fail)不计用例
+			return // package-level events (whole-package pass/fail) do not count as cases
 		}
 		r.cases = append(r.cases, TestCase{
 			Name:     ev.Test,
@@ -208,8 +208,8 @@ func (r *testRun) feedLine(line string) {
 	}
 }
 
-// report 汇总当前状态为 TestReport;Duration 按 0.1s 粒度取整
-// (time.Duration.String,如 3m12s/1.2s)。
+// report summarizes the current state into a TestReport; Duration is rounded to 0.1s granularity
+// (time.Duration.String, e.g. 3m12s/1.2s).
 func (r *testRun) report(exitCode int, d time.Duration) *TestReport {
 	cases := r.cases
 	if cases == nil {
@@ -227,8 +227,8 @@ func (r *testRun) report(exitCode int, d time.Duration) *TestReport {
 	}
 }
 
-// lineWriter 把字节流按 \n 拆行喂给 fn(\r\n 兼容,行尾 \r 去除);
-// stdout/stderr 指向同一实例即可合流。
+// lineWriter splits a byte stream on \n and feeds lines to fn (\r\n tolerant, trailing \r stripped);
+// pointing stdout and stderr at the same instance merges the streams.
 type lineWriter struct {
 	fn  func(string)
 	buf []byte
@@ -248,7 +248,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flush 把末尾不足一行的残余字节作为最后一行喂出。
+// flush feeds the trailing partial line (fewer bytes than a full line) as the last line.
 func (w *lineWriter) flush() {
 	if len(w.buf) > 0 {
 		line := strings.TrimSuffix(string(w.buf), "\r")
@@ -257,7 +257,7 @@ func (w *lineWriter) flush() {
 	}
 }
 
-// tailBuf 是只保留末尾 rawTailLimit 字节的滚动缓冲(RawTail 用)。
+// tailBuf is a rolling buffer keeping only the last rawTailLimit bytes (for RawTail).
 type tailBuf struct{ b []byte }
 
 func (t *tailBuf) WriteString(s string) {

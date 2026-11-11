@@ -1,9 +1,9 @@
-// agent.go：Task 9 感知 agent——langchain-golang CreateReactAgent 组装：
-// partners/mcp InProcess 连 server 内嵌的同一 *mcpserver.MCPServer 实例
-// （同一实例双面：工具注册与 HTTP /mcp 面共享），事件 middleware 记模型/
-// 工具调用，设计草稿由模型经 sentia_design_upsert_draft 写工具落库
-// （source=ai，人工确认走 Task 6 REST）。LLM 构造失败 → 任务内立刻报错
-// 不降级（消费者落 failed，handler 不拦截）。
+// agent.go: the Task 9 perception agent — assembled with langchain-golang CreateReactAgent:
+// partners/mcp InProcess connects to the same *mcpserver.MCPServer instance embedded in the server
+// (one instance, two surfaces: tool registrations are shared with the HTTP /mcp surface); the event middleware records model/
+// tool calls; design drafts are persisted by the model via the sentia_design_upsert_draft write tool
+// (source=ai; human confirmation goes through the Task 6 REST). LLM construction failure -> immediate task error,
+// no degradation (the consumer marks failed; the handler does not intercept).
 package perception
 
 import (
@@ -28,32 +28,32 @@ import (
 	"sentia/internal/store"
 )
 
-// mcpServerKey 是 MCPConfig 的 server 键：工具名命名空间 {key}_{tool}
-// （partners/mcp LoadTools 规则）→ sentia_sentia_*。
+// mcpServerKey is the server key of the MCPConfig: tool-name namespace {key}_{tool}
+// (partners/mcp LoadTools rule) -> sentia_sentia_*.
 const mcpServerKey = "sentia"
 
-// defaultRecursionLimit 感知一轮的递归上限缺省（langgraph 同款 25）。
+// defaultRecursionLimit is the default recursion cap of one perception round (25, same as langgraph).
 const defaultRecursionLimit = 25
 
-// Deps 感知 agent 运行依赖（server 启动接线注入；测试注入 scriptedModel）。
+// Deps are the perception agent's runtime dependencies (injected by server startup wiring; tests inject a scriptedModel).
 type Deps struct {
 	St        *store.Store
-	MCPServer *server.MCPServer // Task 2 内嵌实例（经 server.MCPServer() 取同一对象）
-	// Principal 进程内写侧主体（规格 §5.1：写工具要求 entity:write）：
-	// server.Run 接线注入 store.SystemPrincipal()，RunPerception 在 InProcess
-	// 连接点把它塞进 tool ctx；写工具据此放行。nil → 写工具拒绝
-	// （fail-closed，不得在「无主体」时放行）。
+	MCPServer *server.MCPServer // the Task 2 embedded instance (the same object via server.MCPServer())
+	// Principal: the in-process write-side principal (spec §5.1: write tools require entity:write).
+	// server.Run wiring injects store.SystemPrincipal(); RunPerception puts it into the tool ctx at the
+	// InProcess connection point; write tools authorize by it. nil -> write tools deny
+	// (fail-closed — never allow in the "no principal" case).
 	Principal *model.User
-	// NewModel 构造 ChatModel（每次任务现调——设置页改完即生效）；
-	// 返回错误 → 任务 failed（不支持 function calling 亦在此暴露，不降级）。
+	// NewModel builds the ChatModel (called fresh per task — settings-page changes take effect immediately);
+	// an error -> task failed (missing function-calling support also surfaces here, no degradation).
 	NewModel func() (language.ChatModel, error)
-	// RecursionLimit <=0 取 defaultRecursionLimit。
+	// RecursionLimit <=0 takes defaultRecursionLimit.
 	RecursionLimit int
 }
 
-// NewChatModel 从 Settings 构造 langchain-golang 的 OpenAI 兼容 ChatModel
-// （Chat Completions API；llm.base/llm.model 直读，llm.key 走 GetSetting 的
-// vault 解密）。llm.base 未配置 → 明确报错（感知任务随即 failed）。
+// NewChatModel builds a langchain-golang OpenAI-compatible ChatModel from Settings
+// (Chat Completions API; llm.base/llm.model read directly, llm.key goes through GetSetting's
+// vault decryption). llm.base unconfigured -> explicit error (the perception task immediately fails).
 func NewChatModel(st *store.Store) (language.ChatModel, error) {
 	base := strings.TrimRight(st.GetSetting("llm.base"), "/")
 	if base == "" {
@@ -61,21 +61,21 @@ func NewChatModel(st *store.Store) (language.ChatModel, error) {
 	}
 	name := st.GetSetting("llm.model")
 	if name == "" {
-		name = "gpt-4o-mini" // 与 internal/llm Dynamic 缺省一致
+		name = "gpt-4o-mini" // consistent with the internal/llm Dynamic default
 	}
 	return openai.NewChatModel(
 		modelconfig.WithBaseURL(base),
 		modelconfig.WithAPIKey(st.GetSetting("llm.key")),
 		modelconfig.WithModel(name),
-		modelconfig.WithTimeout(120*time.Second), // 与自研 openAI client 超时一致
+		modelconfig.WithTimeout(120*time.Second), // timeout consistent with the homegrown openAI client
 	).WithChatCompletions(), nil
 }
 
-// RunPerception 组装并跑一轮感知 agent：InProcess 连同一 MCP 实例发现工具、
-// 模板中心 Kind=perception 默认模板（缺 seed 兜底）+ 运行时块作 system
-// prompt、事件 middleware 记调用。错误由消费者（StartConsumer）落任务
-// failed + result。deps.Principal 非 nil 时在连接点注入 tool ctx——写工具
-// （entity:write）据它判定；不注入则写工具拒绝（fail-closed）。
+// RunPerception assembles and runs one perception-agent round: discover tools over InProcess against the same MCP instance,
+// template-center Kind=perception default template (built-in fallback when unseeded) + runtime blocks as the system
+// prompt; the event middleware records calls. Errors are persisted by the consumer (StartConsumer) as task
+// failed + result. When deps.Principal is non-nil it is injected into the tool ctx at the connection point —
+// write tools (entity:write) decide by it; without injection they deny (fail-closed).
 func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) error {
 	if deps.NewModel == nil {
 		return errors.New("perception: NewModel not injected")
@@ -127,9 +127,9 @@ func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) e
 	return nil
 }
 
-// systemPrompt 组装 system 提示：模板中心 Kind=perception 默认模板（未 seed
-// 时用内置兜底）+ 运行时块（repo、目标 kinds、实际可用工具清单——含命名空间
-// 前缀的真实调用名）。
+// systemPrompt assembles the system prompt: the template center's Kind=perception default template (built-in
+// fallback when unseeded) + runtime blocks (repo, target kinds, the actually available tool inventory — real
+// call names including namespace prefixes).
 func systemPrompt(st *store.Store, task *model.PerceptionTask, tools []coretools.Tool) string {
 	body := store.SDDPerceptionTemplate
 	if _, content, _, err := st.DefaultTemplate("perception"); err == nil && content != "" {

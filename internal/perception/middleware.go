@@ -1,8 +1,8 @@
-// middleware.go：Task 9 事件记录 middleware——实现 agents 的
-// AfterModelHook / WrapToolCallHook（WithAgentMiddleware 鸭子类型收集），
-// 把每次模型调用与工具调用写审计事件表（entity_type=perception，
+// middleware.go: the Task 9 event-recording middleware — implements the agents
+// AfterModelHook / WrapToolCallHook (collected duck-typed via WithAgentMiddleware),
+// writing every model call and tool call to the audit event table (entity_type=perception,
 // action=perception.model_call / perception.tool_call / perception.done，
-// detail 载 payload 摘要）。调用计数供收尾摘要（RunPerception 写 done 事件）。
+// detail carries a payload digest). Call counts feed the closing summary (RunPerception writes the done event).
 package perception
 
 import (
@@ -17,14 +17,14 @@ import (
 	"sentia/internal/store"
 )
 
-// 事件 action 常量（kind 维度写入 audit_logs.action）。
+// Event action constants (written to audit_logs.action, keyed by kind).
 const (
 	EventModelCall = "perception.model_call"
 	EventToolCall  = "perception.tool_call"
 	EventDone      = "perception.done"
 )
 
-// eventRecorder 事件 middleware（AfterModel + WrapToolCall 双钩子）。
+// eventRecorder: the event middleware (AfterModel + WrapToolCall hooks).
 type eventRecorder struct {
 	st     *store.Store
 	taskID int64
@@ -38,7 +38,7 @@ func newEventRecorder(st *store.Store, taskID int64) *eventRecorder {
 	return &eventRecorder{st: st, taskID: taskID}
 }
 
-// AfterModel 每次模型调用后记一条事件：末条 AI 消息的 tool_calls 数与内容摘要。
+// AfterModel records one event per model call: tool_calls count of the last AI message plus a content digest.
 func (r *eventRecorder) AfterModel(_ context.Context, state map[string]any) (map[string]any, error) {
 	r.mu.Lock()
 	r.modelCalls++
@@ -54,7 +54,7 @@ func (r *eventRecorder) AfterModel(_ context.Context, state map[string]any) (map
 	return nil, nil
 }
 
-// WrapToolCall 每次工具调用前记一条事件（工具名 + 参数摘要），透传 handler。
+// WrapToolCall records one event before each tool call (tool name + argument digest), passing the handler through.
 func (r *eventRecorder) WrapToolCall(ctx context.Context, request middleware.ToolCallRequest, handler middleware.ToolHandler) (messages.Message, error) {
 	args, _ := json.Marshal(request.ToolCall.Args)
 	r.st.Audit(0, "perception", EventToolCall, "perception", r.taskID,
@@ -65,14 +65,14 @@ func (r *eventRecorder) WrapToolCall(ctx context.Context, request middleware.Too
 	return handler(ctx, request)
 }
 
-// snapshot 返回调用计数（收尾 done 事件摘要用）。
+// snapshot returns the call counts (for the closing done-event summary).
 func (r *eventRecorder) snapshot() (modelCalls, toolCalls int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.modelCalls, r.toolCalls
 }
 
-// truncateRunes 按 rune 截断（中文安全）。
+// truncateRunes truncates by rune (Chinese-safe).
 func truncateRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {

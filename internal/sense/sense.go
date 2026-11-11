@@ -1,6 +1,6 @@
-// Package sense 是 Sentia 原生感知引擎（M1，Go 原生零依赖）：
-// 对代码库文件索引产出结构分析文档（KB 四件套：README / SUMMARY / ARCHITECTURE / FILE_INDEX，
-// 格式参考 SCV 产物）。向量索引由 store.IndexEntity 一并生成。
+// Package sense is the Sentia native perception engine (M1, dependency-free Go):
+// it produces structured analysis documents from the repository file index (the four KB artifacts: README / SUMMARY / ARCHITECTURE / FILE_INDEX,
+// format following SCV outputs). The vector index is generated alongside via store.IndexEntity.
 package sense
 
 import (
@@ -12,7 +12,7 @@ import (
 	"sentia/internal/model"
 )
 
-// KBDocs 是感知产出的四件套。
+// KBDocs is the four-piece set produced by perception.
 func KBDocs(repo *model.Repo, files []model.RepoFile) map[string]string {
 	return map[string]string{
 		"README":       readme(repo, files),

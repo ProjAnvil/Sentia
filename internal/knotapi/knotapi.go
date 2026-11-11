@@ -1,4 +1,4 @@
-// Package knotapi 装配嵌入的 Knot API 管理引擎（github.com/ProjAnvil/knot/backend）。
+// Package knotapi wires up the embedded Knot API management engine (github.com/ProjAnvil/knot/backend).
 package knotapi
 
 import (
@@ -7,19 +7,19 @@ import (
 	"gorm.io/gorm"
 )
 
-// TablePrefix 是 Knot 表前缀，与路由前缀 /api/knot 一样属于宿主部署约定。
+// TablePrefix is the Knot table prefix — like the route prefix /api/knot, a host deployment convention.
 const TablePrefix = "knot_"
 
-// 表前缀是 knot models 的进程级全局（SetTablePrefix 契约：首次用库前设置）。
-// 包初始化即设置，保证任何时点（含 knot.New 之前）经本包访问 knot models
-// 都解析到 knot_ 前缀表，避免误读宿主旧表 apis。
+// The table prefix is process-global for knot models (SetTablePrefix contract: set before first DB use).
+// Set at package init so that access through this package at any time (including before knot.New)
+// resolves to knot_-prefixed tables, avoiding misreads of the host's legacy apis table.
 func init() { knotmodels.SetTablePrefix(TablePrefix) }
 
-// New 基于宿主 DB 构建 Knot 引擎（内部完成 knot_ 前缀设置与建表迁移）。
-// 约束：
-//   - 每进程只创建一个实例：models.SetTablePrefix 是进程级全局，重复 New 会重复迁移；
-//   - 认证与 RBAC 由 server 层负责，引擎自身不鉴权；
-//   - Knot backend 为 v0，宿主 API 未稳定，升级版本需回归验证本包与挂载行为。
+// New builds the Knot engine over the host DB (internally sets the knot_ prefix and runs table migrations).
+// Constraints:
+//   - one instance per process: models.SetTablePrefix is process-global; repeated New re-runs migrations;
+//   - auth and RBAC belong to the server layer; the engine itself does not authenticate;
+//   - the Knot backend is v0 and its host API is unstable; upgrading requires regression-testing this package and the mounting behavior.
 func New(db *gorm.DB) (*knot.Knot, error) {
 	return knot.New(knot.Config{
 		DB:          db,
