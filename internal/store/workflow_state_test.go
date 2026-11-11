@@ -245,7 +245,7 @@ func TestListPendingGateNodes(t *testing.T) {
 	}
 	g := rows[0]
 	if g.RunID != run.ID || g.NodeID != "B4" || g.FeatureID != f.ID ||
-		g.FeatureTitle != "gate-feature" || g.GateRole != "架构" {
+		g.FeatureTitle != "gate-feature" || g.GateRole != "architect" {
 		t.Fatalf("聚合行字段不符: %+v", g)
 	}
 

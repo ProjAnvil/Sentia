@@ -142,3 +142,21 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 		t.Fatalf("arch 菜单不符（应见审计/不见大模型插件）: %+v", archMenus)
 	}
 }
+
+// TestSeedDevReadonlyByDefault 新库 seed 后开发组对 PRD/用例只读（含 i18n 英文键
+// 路径：backfill 需同时收敛中文旧键与 development 新键）。
+func TestSeedDevReadonlyByDefault(t *testing.T) {
+	s := openRbacStore(t)
+	if err := s.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"prd:write", "testcase:write"} {
+		var e model.RoleMatrixEntry
+		if err := s.DB().Where("role = ? AND action = ?", "development", action).First(&e).Error; err != nil {
+			t.Fatalf("缺行 %s: %v", action, err)
+		}
+		if e.Allowed {
+			t.Fatalf("development %s 应为 false", action)
+		}
+	}
+}
