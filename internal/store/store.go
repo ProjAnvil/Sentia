@@ -158,18 +158,24 @@ type AuditFilter struct {
 	EntityType string
 	EntityID   int64
 	Limit      int
+	// BeforeID keyset 分页（渐进增强）：>0 时只取 id 更早的批次；
+	// 0 = 不限制（无参调用行为不变）。
+	BeforeID int64
 }
 
 func (s *Store) ListAudit(f AuditFilter) ([]model.AuditLog, error) {
 	q := s.db.Order("id DESC").Limit(200)
 	if f.Limit > 0 && f.Limit <= 500 {
-		q = s.db.Order("id DESC").Limit(f.Limit)
+		q = q.Order("id DESC").Limit(f.Limit)
 	}
 	if f.EntityType != "" {
 		q = q.Where("entity_type = ?", f.EntityType)
 	}
 	if f.EntityID > 0 {
 		q = q.Where("entity_id = ?", f.EntityID)
+	}
+	if f.BeforeID > 0 {
+		q = q.Where("id < ?", f.BeforeID)
 	}
 	out := []model.AuditLog{}
 	return out, q.Find(&out).Error

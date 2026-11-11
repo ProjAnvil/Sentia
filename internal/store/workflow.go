@@ -2,12 +2,57 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"sentia/internal/model"
 )
+
+// templateKinds run 记录模板版本 pin 的四个 kind（A6-4）。
+var templateKinds = []string{"spec", "plan", "testcase", "release"}
+
+// defaultTemplatePins 各 kind 当前生效的默认模板 pin（无可用模板的 kind 省略）。
+func (s *Store) defaultTemplatePins() map[string]model.TplPin {
+	pins := map[string]model.TplPin{}
+	for _, kind := range templateKinds {
+		name, _, ver, err := s.DefaultTemplate(kind)
+		if err != nil {
+			continue
+		}
+		pins[kind] = model.TplPin{Name: name, Version: ver}
+	}
+	return pins
+}
+
+// RunTemplatePins 解析 run 冻结的模板版本 pin（A6-4）；无记录/解析失败返回空
+// map（调用方回退 DefaultTemplate，与老数据行为一致）。
+func (s *Store) RunTemplatePins(runID int64) map[string]model.TplPin {
+	run, err := s.GetRun(runID)
+	if err != nil || run.TemplateVersions == "" {
+		return map[string]model.TplPin{}
+	}
+	pins := map[string]model.TplPin{}
+	if err := json.Unmarshal([]byte(run.TemplateVersions), &pins); err != nil {
+		return map[string]model.TplPin{}
+	}
+	return pins
+}
+
+// SetRunTemplatePins 覆盖 run 的模板版本 pin（start run 时显式指定版本用）。
+func (s *Store) SetRunTemplatePins(runID int64, pins map[string]model.TplPin) error {
+	if pins == nil {
+		pins = map[string]model.TplPin{}
+	}
+	b, err := json.Marshal(pins)
+	if err != nil {
+		return err
+	}
+	return s.db.Model(&model.WorkflowRun{}).Where("id = ?", runID).
+		Updates(map[string]any{"template_versions": string(b), "updated_at": Now()}).Error
+}
 
 // CreateRun 创建 workflow 主干或从 gate 分叉的分支。
 func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*model.WorkflowRun, error) {
@@ -32,6 +77,20 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 			if err := tx.Model(run).Update("current_node", cur).Error; err != nil {
 				return err
 			}
+		}
+		// A6-4：run 创建即冻结所用模板版本（可回溯"当时用了哪个版本"）；
+		// 分支 run 继承父 run 的 pin（分叉沿用同一套模板基线）。
+		tv := ""
+		if branchOf > 0 {
+			tx.Raw(`SELECT template_versions FROM workflow_runs WHERE id = ?`, branchOf).Scan(&tv)
+		} else if b, err := json.Marshal(s.defaultTemplatePins()); err == nil {
+			tv = string(b)
+		}
+		if tv != "" {
+			if err := tx.Exec(`UPDATE workflow_runs SET template_versions=? WHERE id=?`, tv, run.ID).Error; err != nil {
+				return err
+			}
+			run.TemplateVersions = tv
 		}
 		for _, def := range model.WorkflowSteps {
 			node := model.WorkflowNode{
@@ -115,6 +174,52 @@ func (s *Store) SetNodeInput(runID int64, nodeID, inputJSON string) error {
 func (s *Store) SetRunStatus(runID int64, status, currentNode string) error {
 	return s.db.Model(&model.WorkflowRun{}).Where("id = ?", runID).
 		Updates(map[string]any{"status": status, "current_node": currentNode, "updated_at": Now()}).Error
+}
+
+// PauseRun 主动暂停（B-12，与 POST /runs/:id/resume 对称）：仅
+// running/waiting_gate 可暂停，前置校验并入 UPDATE 的 WHERE（条件更新原子化）。
+// 节点状态不动——恢复后从原 gate/断点继续。终态/已暂停 → 明确报错。
+func (s *Store) PauseRun(runID int64) error {
+	res := s.db.Model(&model.WorkflowRun{}).
+		Where("id = ? AND status IN ?", runID, []string{"running", "waiting_gate"}).
+		Updates(map[string]any{"status": "paused", "updated_at": Now()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		run, err := s.GetRun(runID)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("run %d 状态为 %s，仅 running/waiting_gate 可暂停", runID, run.Status)
+	}
+	return nil
+}
+
+// PendingGateRow 是 GET /gates/pending 的聚合行（Dashboard 待办）。
+type PendingGateRow struct {
+	RunID        int64     `gorm:"column:run_id"`
+	NodeID       string    `gorm:"column:node_id"`
+	Step         int       `gorm:"column:step"`
+	Title        string    `gorm:"column:title"`
+	GateRole     string    `gorm:"column:gate_role"`
+	FeatureID    int64     `gorm:"column:feature_id"`
+	FeatureTitle string    `gorm:"column:feature_title"`
+	UpdatedAt    time.Time `gorm:"column:updated_at"`
+}
+
+// ListPendingGateNodes 聚合全部等待中的 gate：节点 status=waiting_gate 且 run
+// 处于 waiting_gate（用户主动暂停的 run 不进待办）；按等待时长降序（最久
+// 等待在前）。repo 挂靠与等待时长由调用方（handler）补充。
+func (s *Store) ListPendingGateNodes() ([]PendingGateRow, error) {
+	out := []PendingGateRow{}
+	err := s.db.Table("workflow_nodes AS n").
+		Select("n.run_id, n.node_id, n.step, n.title, n.gate_role, n.updated_at, w.feature_id, f.title AS feature_title").
+		Joins("JOIN workflow_runs w ON w.id = n.run_id").
+		Joins("JOIN features f ON f.id = w.feature_id").
+		Where("n.status = ? AND w.status = ?", "waiting_gate", "waiting_gate").
+		Order("n.updated_at ASC").Scan(&out).Error
+	return out, err
 }
 
 // DecideGate 处理 gate 确认/驳回。

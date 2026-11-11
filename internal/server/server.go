@@ -262,6 +262,8 @@ func (s *Server) Handler() *fiber.App {
 	// A6 模板
 	api.Get("/templates", s.handleTemplates)
 	api.Post("/templates", s.handleCreateTemplate)
+	api.Get("/templates/:id", s.handleGetTemplate)
+	api.Put("/templates/:id", s.handleUpdateTemplate)
 
 	// A8 周期
 	api.Get("/sprints", s.handleSprints)
@@ -305,7 +307,9 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/runs/:id/nodes/:node/approve", s.handleGateApprove)
 	api.Post("/runs/:id/nodes/:node/reject", s.handleGateReject)
 	api.Post("/runs/:id/nodes/:node/branch", s.handleBranch)
+	api.Post("/runs/:id/pause", s.handlePause)
 	api.Post("/runs/:id/resume", s.handleResume)
+	api.Get("/gates/pending", s.handleGatesPending)
 	api.Post("/runs/:id/nodes/:node/rerun", s.handleRerunNode)
 	api.Get("/features/:id/artifacts", s.handleArtifacts)
 
@@ -758,6 +762,15 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.create", "repo", body.Repo.ID, body.Repo.Name)
+	// A2-2 注册后自动感知：异步触发一次（复用手动 scan 的 SenseRepo 逻辑；
+	// 克隆大仓可达分钟级，不拖长注册响应）。失败仅记日志，可手动 scan 补。
+	go func(repoID int64) {
+		if _, err := s.SenseRepo(repoID, false); err != nil {
+			log.Printf("repo %d 注册后自动感知失败（可手动 scan 重试）: %v", repoID, err)
+			return
+		}
+		s.touchGraph()
+	}(body.Repo.ID)
 	return c.JSON(body.Repo)
 }
 
@@ -892,6 +905,12 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 	return dir, nil
 }
 
+// repoSenseSkip 判定本轮感知是否可跳过（A2-2 HEAD 增量）：远端 HEAD 与本地
+// 记录一致且已有文件索引时无需重建；force 恒不跳过。纯函数，便于单测。
+func repoSenseSkip(force bool, head, lastHead string, indexedFiles int) bool {
+	return !force && head != "" && head == lastHead && indexedFiles > 0
+}
+
 // SenseRepo 感知一个代码库：确保本地副本 → 文件索引（内容哈希）→ KB 四件套 → HEAD 记录 → 向量索引。
 // HEAD 未变化且已有索引时可跳过（增量）。返回统计信息。
 func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
@@ -907,11 +926,8 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 		return nil, errors.New("repo 路径为空")
 	}
 	head, _ := gitutil.HeadHash(root)
-	if !force && head != "" && repo.LastHead == head {
-		files, _ := s.St.ListRepoFiles(repoID)
-		if len(files) > 0 {
-			return map[string]any{"files": len(files), "head": head, "incremental": true, "skipped": true}, nil
-		}
+	if files, _ := s.St.ListRepoFiles(repoID); repoSenseSkip(force, head, repo.LastHead, len(files)) {
+		return map[string]any{"files": len(files), "head": head, "incremental": true, "skipped": true}, nil
 	}
 	files := []model.RepoFile{}
 	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
@@ -1290,6 +1306,59 @@ func (s *Server) handleCreateTemplate(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
+// handleGetTemplate 单个模板版本查询（A6-2 版本化：按 id 精确取历史版本）。
+func (s *Server) handleGetTemplate(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	t, err := s.St.GetTemplate(id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "模板不存在"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(t)
+}
+
+// handleUpdateTemplate 更新模板（A6-2，PUT）：内容变更产生新版本（历史版本
+// 不可变，保留可回溯）；内容不变仅更新元数据（name/is_default/rollout，请求
+// 未携带的元数据保持现值）。响应回显生效行（内容变更时含新版本号）。
+func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	// is_default/rollout 用指针区分「未携带」与「显式 false/0」（0=停用灰度是合法值）。
+	var body struct {
+		Name      string `json:"name"`
+		Content   string `json:"content"`
+		IsDefault *bool  `json:"is_default"`
+		Rollout   *int   `json:"rollout"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	t, err := s.St.UpdateTemplate(id, body.Name, body.Content, body.IsDefault, body.Rollout)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "模板不存在"})
+		}
+		return bodyErr(c, err)
+	}
+	detail := fmt.Sprintf("%s(%s) v%d", t.Name, t.Kind, t.Version)
+	if body.Content != "" {
+		detail += " 内容变更→新版本"
+	}
+	s.St.Audit(u.ID, u.Name, "template.update", "template", t.ID, detail)
+	return c.JSON(t)
+}
+
 // ---------- A8 周期 ----------
 
 func (s *Server) handleSprints(c *fiber.Ctx) error {
@@ -1658,6 +1727,10 @@ func (s *Server) handleStartRun(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
 	var body struct {
 		PRDText string `json:"prd_text"`
+		// TemplateVersions 显式指定各 kind 用的模板版本（A6-4 workflow 指定版本，
+		// 形如 {"spec":{"name":"spec-默认","version":1}}）；未指定的 kind 沿用
+		// CreateRun 冻结的当前默认 pin。版本必须真实存在。
+		TemplateVersions map[string]model.TplPin `json:"template_versions"`
 	}
 	_ = c.BodyParser(&body)
 	run, err := s.St.CreateRun(fid, 0, u.Name)
@@ -1668,7 +1741,33 @@ func (s *Server) handleStartRun(c *fiber.Ctx) error {
 		b, _ := json.Marshal(map[string]string{"prd_text": body.PRDText})
 		_ = s.St.SetNodeInput(run.ID, "B1", string(b))
 	}
-	s.St.Audit(u.ID, u.Name, "workflow.start", "workflow_run", run.ID, fmt.Sprintf("feature=%d", fid))
+	if len(body.TemplateVersions) > 0 {
+		pins := s.St.RunTemplatePins(run.ID) // CreateRun 已冻结默认 pin，此处覆盖指定项
+		for kind, pin := range body.TemplateVersions {
+			switch kind {
+			case "spec", "plan", "testcase", "release":
+			default:
+				return bodyErr(c, fmt.Errorf("template_versions 的 kind %q 非法（须为 spec|plan|testcase|release）", kind))
+			}
+			if strings.TrimSpace(pin.Name) == "" || pin.Version <= 0 {
+				return bodyErr(c, fmt.Errorf("kind %s 的 pin 须含 name 与正整数 version", kind))
+			}
+			if _, terr := s.St.TemplateByNameVersion(pin.Name, pin.Version); terr != nil {
+				return bodyErr(c, fmt.Errorf("模板 %s@v%d 不存在（run 已创建，默认 pin 生效）", pin.Name, pin.Version))
+			}
+			pins[kind] = pin
+		}
+		if terr := s.St.SetRunTemplatePins(run.ID, pins); terr != nil {
+			return bodyErr(c, terr)
+		}
+	}
+	pinDetail := ""
+	if len(body.TemplateVersions) > 0 {
+		b, _ := json.Marshal(body.TemplateVersions)
+		pinDetail = " template_versions=" + string(b)
+	}
+	s.St.Audit(u.ID, u.Name, "workflow.start", "workflow_run", run.ID,
+		fmt.Sprintf("feature=%d%s", fid, pinDetail))
 	s.touchGraph()
 	if err := s.Engine.Resume(context.Background(), run.ID); err != nil {
 		return c.JSON(fiber.Map{"run_id": run.ID, "warning": err.Error()})
@@ -1796,6 +1895,63 @@ func (s *Server) handleResume(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
+// handlePause 主动暂停 workflow run（B-12，与 /resume 对称）：仅
+// running/waiting_gate 可暂停（store 条件更新守卫，状态不符 400）；节点状态
+// 不动，resume 从原 gate/断点继续。前端接「暂停」按钮。
+func (s *Server) handlePause(c *fiber.Ctx) error {
+	u, err := s.require(c, "feature:write")
+	if err != nil {
+		return err
+	}
+	rid, _ := idParam(c, "id")
+	if err := s.St.PauseRun(rid); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "run 不存在"})
+		}
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "workflow.pause", "workflow_run", rid, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleGatesPending 待办 gate 聚合（Dashboard）：全部 status=waiting_gate 的
+// 节点 + feature / 挂靠 repo / 等待时长。可见范围按现有权限模型过滤：只展示
+// 当前用户所属组可确认的 gate（gate_role 匹配 BuiltinGroups，admin 全见）；
+// run 被主动暂停的 gate 不进待办（store 侧过滤）。
+func (s *Server) handleGatesPending(c *fiber.Ctx) error {
+	u := userOf(c)
+	rows, err := s.St.ListPendingGateNodes()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	repoNames := map[int64][]string{} // feature_id → 挂靠 repo 名（同 feature 多 gate 只查一次）
+	out := make([]fiber.Map, 0, len(rows))
+	for _, g := range rows {
+		if u == nil || !s.gateRoleAllowed(u, g.GateRole) {
+			continue
+		}
+		names, ok := repoNames[g.FeatureID]
+		if !ok {
+			ids, _ := s.St.FeatureRepoIDs(g.FeatureID)
+			names = make([]string, 0, len(ids))
+			for _, rid := range ids {
+				if r, rerr := s.St.GetRepo(rid); rerr == nil {
+					names = append(names, r.Name)
+				}
+			}
+			repoNames[g.FeatureID] = names
+		}
+		out = append(out, fiber.Map{
+			"run_id": g.RunID, "node_id": g.NodeID, "step": g.Step, "title": g.Title,
+			"gate_role":      g.GateRole,
+			"feature_id":     g.FeatureID, "feature_title": g.FeatureTitle,
+			"repos":          names,
+			"waiting_seconds": int64(time.Since(g.UpdatedAt).Seconds()),
+		})
+	}
+	return c.JSON(out)
+}
+
 func (s *Server) handleRerunNode(c *fiber.Ctx) error {
 	u, err := s.require(c, "feature:write")
 	if err != nil {
@@ -1910,11 +2066,18 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 // ---------- 审计 ----------
 
 func (s *Server) handleAudit(c *fiber.Ctx) error {
-	var eid int64
+	var eid, beforeID int64
 	if v := c.Query("entity_id"); v != "" {
 		eid, _ = strconv.ParseInt(v, 10, 64)
 	}
-	list, err := s.St.ListAudit(store.AuditFilter{EntityType: c.Query("entity_type"), EntityID: eid, Limit: 300})
+	// before_id keyset 分页（渐进增强）：取 id 更早的批次，配合前端 300 条
+	// cap 客户端分页向后翻页；不传时行为与原端点完全一致。
+	if v := c.Query("before_id"); v != "" {
+		beforeID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	list, err := s.St.ListAudit(store.AuditFilter{
+		EntityType: c.Query("entity_type"), EntityID: eid, BeforeID: beforeID, Limit: 300,
+	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}

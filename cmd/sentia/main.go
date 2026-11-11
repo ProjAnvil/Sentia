@@ -148,10 +148,12 @@ func serve() {
 	}
 	// Knot 建表与旧接口迁移完成后重建图谱（首启时 graph.New 早于引擎建表/迁移）。
 	g.Refresh()
-	// 调度器：每日探测环境（A11）；每 10 分钟检查远程 repo HEAD 变化并增量感知（A2）。
+	// 调度器：每日探测环境（A11）；周期检查 repo HEAD 变化并增量感知（A2-2，
+	// 间隔可配 repo.sense_interval / SENTIA_REPO_SENSE_INTERVAL，默认 10m；
+	// SenseRepo 对 HEAD 未变的 repo 自动跳过，无变化不重建索引）。
 	go func() {
 		probeTicker := time.NewTicker(24 * time.Hour)
-		repoTicker := time.NewTicker(10 * time.Minute)
+		defer probeTicker.Stop()
 		for {
 			select {
 			case <-probeTicker.C:
@@ -160,7 +162,7 @@ func serve() {
 						log.Println("定时探测失败: ", err)
 					}
 				}
-			case <-repoTicker.C:
+			case <-time.After(repoSenseInterval(st)):
 				repos, err := st.ListRepos()
 				if err != nil {
 					continue
@@ -209,4 +211,24 @@ func srvProbeDisabled(st *store.Store) []string {
 		return nil
 	}
 	return strings.Split(v, ",")
+}
+
+// repoSenseInterval A2-2 后台增量感知间隔：设置 repo.sense_interval 优先
+// （设置页可配，duration 形如 5m/30s），环境变量 SENTIA_REPO_SENSE_INTERVAL
+// 兜底，默认 10m；空/非法/非正值一律回退默认。
+func repoSenseInterval(st *store.Store) time.Duration {
+	const def = 10 * time.Minute
+	v := st.GetSetting("repo.sense_interval")
+	if v == "" {
+		v = os.Getenv("SENTIA_REPO_SENSE_INTERVAL")
+	}
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("非法 repo 感知间隔 %q，回退默认 %s", v, def)
+		return def
+	}
+	return d
 }

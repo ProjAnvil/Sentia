@@ -337,6 +337,76 @@ func (s *Store) DefaultTemplate(kind string) (name, content string, version int,
 	return t.Name, t.Content, t.Version, err
 }
 
+// GetTemplate 按 id 取单个模板版本（版本查询端点）。
+func (s *Store) GetTemplate(id int64) (*model.Template, error) {
+	var t model.Template
+	if err := s.db.First(&t, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &t, nil
+}
+
+// TemplateByNameVersion 按 name+version 取模板（历史版本不可变，run pin 回放用）。
+func (s *Store) TemplateByNameVersion(name string, version int) (*model.Template, error) {
+	var t model.Template
+	if err := s.db.Where("name = ? AND version = ?", name, version).First(&t).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &t, nil
+}
+
+// UpdateTemplate 更新模板（A6-2，PUT 端点）：内容变更产生新版本（历史版本
+// 不可变，同 name 取 max(version)+1）；内容不变仅原位更新元数据（name /
+// is_default / rollout，nil 指针保持现值）。返回生效的模板行（可能是新版本）。
+func (s *Store) UpdateTemplate(id int64, name, content string, isDefault *bool, rollout *int) (*model.Template, error) {
+	var cur model.Template
+	if err := s.db.First(&cur, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if rollout != nil && (*rollout < 0 || *rollout > 100) {
+		return nil, fmt.Errorf("灰度比例必须在 0-100 之间")
+	}
+	if name == "" {
+		name = cur.Name
+	}
+	def, ro := cur.IsDefault, cur.Rollout
+	if isDefault != nil {
+		def = *isDefault
+	}
+	if rollout != nil {
+		ro = *rollout
+	}
+	if content != "" && content != cur.Content {
+		// 内容变更 → 新版本：旧行原样保留（不可变），版本号沿用 name 维度递增。
+		var maxVer int
+		s.db.Model(&model.Template{}).Where("name = ?", name).
+			Select("COALESCE(MAX(version), 0)").Scan(&maxVer)
+		next := &model.Template{
+			Name: name, Kind: cur.Kind, Content: content, Version: maxVer + 1,
+			IsDefault: def, Rollout: ro, CreatedAt: Now(),
+		}
+		if err := s.db.Create(next).Error; err != nil {
+			return nil, err
+		}
+		return next, nil
+	}
+	if err := s.db.Model(&model.Template{}).Where("id = ?", id).
+		Updates(map[string]any{"name": name, "is_default": def, "rollout": ro}).Error; err != nil {
+		return nil, err
+	}
+	cur.Name, cur.IsDefault, cur.Rollout = name, def, ro
+	return &cur, nil
+}
+
 // ---------- feature（A9）+ 状态机 ----------
 
 func (s *Store) CreateFeature(f *model.Feature) error {

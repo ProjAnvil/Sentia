@@ -39,7 +39,28 @@ func (e *Engine) Resume(ctx context.Context, runID int64) error {
 	if _, err := e.St.ResetRejectedToTarget(runID); err != nil {
 		return err
 	}
+	// B-12：主动暂停的 run 恢复时，把状态还原到暂停前的等效位置（当前节点
+	// 在 gate 等待 → waiting_gate，否则 running），再继续图执行——否则 run
+	// 停留在 paused，看板会误判仍在暂停。
+	if run, err := e.St.GetRun(runID); err == nil && run.Status == "paused" {
+		restore := "running"
+		if node, nerr := e.St.GetNode(runID, run.CurrentNode); nerr == nil && node.Status == "waiting_gate" {
+			restore = "waiting_gate"
+		}
+		_ = e.St.SetRunStatus(runID, restore, run.CurrentNode)
+	}
 	return e.invoke(ctx, runID)
+}
+
+// templateFor 取 kind 的执行模板（A6-4）：优先 run 创建时冻结的版本 pin
+//（回溯"当时用了哪个版本"；pin 已被删时回退当前默认），无 pin 走 DefaultTemplate。
+func (e *Engine) templateFor(runID int64, kind string) (name, content string, version int, err error) {
+	if pin, ok := e.St.RunTemplatePins(runID)[kind]; ok {
+		if t, terr := e.St.TemplateByNameVersion(pin.Name, pin.Version); terr == nil {
+			return t.Name, t.Content, t.Version, nil
+		}
+	}
+	return e.St.DefaultTemplate(kind)
 }
 
 // invoke 构建 LangGraph 图并执行；节点进入 gate 等待时返回 nil（人工介入点）。
@@ -166,11 +187,11 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 	case "B3":
 		out, err = e.b3Explore(ctx, featureID)
 	case "B4":
-		out, err = e.b4Spec(ctx, featureID)
+		out, err = e.b4Spec(ctx, featureID, runID)
 	case "B5":
-		out, err = e.b5Plan(ctx, featureID)
+		out, err = e.b5Plan(ctx, featureID, runID)
 	case "B6":
-		out, err = e.b6TestCases(ctx, featureID)
+		out, err = e.b6TestCases(ctx, featureID, runID)
 	case "B7":
 		out, err = e.b7Acceptance(ctx, featureID)
 	case "B8":
@@ -532,14 +553,14 @@ func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any
 
 // ---------- B4 生成 spec（SDD：User Stories + FR 编号 + SC，对齐 Spec Kit spec-template） ----------
 
-func (e *Engine) b4Spec(ctx context.Context, featureID int64) (map[string]any, error) {
+func (e *Engine) b4Spec(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
 		return nil, err
 	}
 	report, _ := e.St.LatestExplorationReport(featureID)
 	reqs, _ := e.St.ListRequirements(featureID)
-	tplName, tplContent, tplVer, _ := e.St.DefaultTemplate("spec")
+	tplName, tplContent, tplVer, _ := e.templateFor(runID, "spec")
 
 	vars := map[string]string{
 		"feature_title":      feat.Title,
@@ -696,14 +717,14 @@ func firstLine(s, def string) string {
 
 // ---------- B5 生成 plan（SDD tasks-template：Phase 组织 + T 编号 + US 追溯） ----------
 
-func (e *Engine) b5Plan(ctx context.Context, featureID int64) (map[string]any, error) {
+func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
 		return nil, err
 	}
 	spec, specVer, _, _ := e.St.LatestSpec(featureID)
 	reqs, _ := e.St.ListRequirements(featureID)
-	_, tplContent, _, _ := e.St.DefaultTemplate("plan")
+	tplName, tplContent, tplVer, _ := e.templateFor(runID, "plan")
 	repoIDs, _ := e.St.FeatureRepoIDs(featureID)
 	repos, _ := e.St.ListRepos()
 	repoNames := []string{}
@@ -781,20 +802,20 @@ func (e *Engine) b5Plan(ctx context.Context, featureID int64) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"plan_version": ver}, nil
+	return map[string]any{"plan_version": ver, "template": tplName, "template_version": tplVer}, nil
 }
 
 // ---------- B6 生成测试用例（入 A5） ----------
 
-func (e *Engine) b6TestCases(ctx context.Context, featureID int64) (map[string]any, error) {
+func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	reqs, err := e.St.ListRequirements(featureID)
 	if err != nil {
 		return nil, err
 	}
 	env := e.St.ProbeSummary()
 	created := []int64{}
-	// B6 规则降级时优先用 testcase 模板渲染（A6：模板接线）。
-	_, testcaseTpl, _, tplErr := e.St.DefaultTemplate("testcase")
+	// B6 规则降级时优先用 testcase 模板渲染（A6：模板接线，版本取 run pin）。
+	tplName, testcaseTpl, tplVer, tplErr := e.templateFor(runID, "testcase")
 	kinds := []struct{ title, given, when, expected, priority string }{
 		{"Happy Path", "前置条件已满足，环境与依赖可用", "执行主流程的标准输入", "返回成功，数据落库正确", "P1"},
 		{"Boundary", "构造临界值输入（空/最大/最小/并发）", "触发边界条件", "系统行为符合边界预期，无异常", "P2"},
@@ -842,7 +863,7 @@ func (e *Engine) b6TestCases(ctx context.Context, featureID int64) (map[string]a
 				Title: "用例: " + c.Title, Text: c.Preconditions + "\n" + c.Steps + "\n" + c.Expected})
 		}
 	}
-	return map[string]any{"case_count": len(created)}, nil
+	return map[string]any{"case_count": len(created), "template": tplName, "template_version": tplVer}, nil
 }
 
 func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]model.TestCase, error) {
@@ -952,7 +973,7 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	trace.WriteString("- 物料图谱：feature 节点双向关联可回放\n")
 	note := fmt.Sprintf("Feature: %s\n用例执行：通过 %d，失败 %d，共 %d。",
 		feat.Title, pass, fail, len(cases))
-	_, tplContent, _, _ := e.St.DefaultTemplate("release")
+	tplName, tplContent, tplVer, _ := e.templateFor(runID, "release")
 	version := fmt.Sprintf("v0.1.%d", time.Now().Unix()%100000)
 	payload := map[string]any{"run_id": runID, "feature_id": featureID, "cases_pass": pass, "cases_fail": fail}
 	rel := &model.Release{
@@ -982,7 +1003,8 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	}
 	e.St.IndexEntity(store.ChunkSource{EntityType: "release", EntityID: rel.ID,
 		Title: "发布单 " + version, Text: rel.ReleaseNote + "\n" + rel.RollbackNote})
-	return map[string]any{"release_id": rel.ID, "version": version}, nil
+	return map[string]any{"release_id": rel.ID, "version": version,
+		"template": tplName, "template_version": tplVer}, nil
 }
 
 // ---------- 工具 ----------

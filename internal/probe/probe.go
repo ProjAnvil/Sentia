@@ -1,5 +1,5 @@
 // Package probe 实现机器环境感知（A11）。
-// 只读探测：uv、python3（含 conda/venv）、JAVA_HOME/JDK。
+// 只读探测：uv、python3（含 conda/venv）、JAVA_HOME/JDK、agent CLI（claude/codex）。
 // 探测注册表可扩展：Register 追加新的探测项。
 package probe
 
@@ -25,6 +25,9 @@ func init() {
 	Register("uv", detectUV)
 	Register("python3", detectPython)
 	Register("java", detectJava)
+	// A11 探测项扩展（SPEC-AE Phase 0）：agent 执行器依赖的 CLI 在位与版本。
+	Register("claude", detectCLITool("claude"))
+	Register("codex", detectCLITool("codex"))
 }
 
 // RunAll 执行全部注册探测。disabled 中的名字被跳过。
@@ -132,4 +135,23 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// detectCLITool 通用 CLI 在位探测（A11 扩展）：LookPath 在位检测 + `--version`
+// 版本解析（如 `claude --version` / `codex --version`）。不在位返回空切片
+// （与其他探测项同口径：缺席不算错误）；版本输出可能带多行，取首行。
+func detectCLITool(name string) Detector {
+	return func() []model.ProbeResult {
+		out := []model.ProbeResult{}
+		p, err := exec.LookPath(name)
+		if err != nil {
+			return out
+		}
+		ver, _ := run(p, "--version")
+		detail, _ := json.Marshal(map[string]any{"cli": true})
+		return append(out, model.ProbeResult{
+			Kind: "toolchain", Name: name, Path: p,
+			Version: firstLine(ver), DetailJSON: string(detail),
+		})
+	}
 }

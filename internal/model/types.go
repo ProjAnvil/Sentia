@@ -220,6 +220,12 @@ type Template struct {
 
 func (Template) TableName() string { return "templates" }
 
+// TplPin 模板版本 pin（A6-4：workflow run 指定/回溯"当时用的哪个版本"）。
+type TplPin struct {
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+}
+
 // Feature 状态机（A9）：draft → specified → planned → in_test → accepted → released → archived
 type Feature struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -315,6 +321,11 @@ type WorkflowRun struct {
 	CreatedBy   string    `json:"created_by" gorm:"size:255"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+
+	// TemplateVersions 是 run 创建时冻结的各 kind 模板版本 pin（A6-4，JSON
+	// {kind:{name,version}}，如 {"spec":{"name":"spec-默认","version":2}}）。
+	// 空 = 未记录（老数据，生成时回退当前默认模板）。分支 run 继承父 run 的 pin。
+	TemplateVersions string `json:"template_versions" gorm:"type:text;column:template_versions"`
 }
 
 func (WorkflowRun) TableName() string { return "workflow_runs" }
