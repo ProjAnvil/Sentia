@@ -294,9 +294,10 @@ func TestFakeExecutor(t *testing.T) {
 		t.Error("FakeExecutor 默认应可用")
 	}
 
-	// 可配置错误与不可用。
-	fkErr := &FakeExecutor{Err: errors.New("boom")}
-	if _, err := fkErr.Run(ExecInput{Ctx: context.Background()}); err == nil || err.Error() != "boom" {
+	// 可配置错误与不可用（断码化 §6.3：errors.Is 替代 err.Error() 文本相等）。
+	boom := errors.New("boom")
+	fkErr := &FakeExecutor{Err: boom}
+	if _, err := fkErr.Run(ExecInput{Ctx: context.Background()}); err == nil || !errors.Is(err, boom) {
 		t.Errorf("配置错误应透传,得到 %v", err)
 	}
 	fkUn := &FakeExecutor{UnavailReason: "CLI 不在位"}

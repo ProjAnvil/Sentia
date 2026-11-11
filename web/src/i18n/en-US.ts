@@ -33,6 +33,8 @@ export default {
   // with interpolation placeholders ({err}/{action}…) are reduced to their
   // static wording — a parameterless t() drops placeholders, which would render
   // dangling punctuation. Keep in sync with zh-CN.ts.
+  // T8 full coverage: all 48 registry codes (internal/errcode/codes.go);
+  // both locale files share the exact same err.* key set.
   err: {
     AUTH_UNAUTHENTICATED: 'authentication required or session expired',
     AUTH_INVALID_CREDENTIALS: 'invalid email or password',
@@ -50,6 +52,38 @@ export default {
     DESIGN_NOT_FOUND: 'design not found',
     DESIGN_DUPLICATE_KEY: 'design with same key exists in repo',
     GATE_ROLE_REQUIRED: 'gate requires role to confirm',
+    CONFLICT: 'conflict',
+    RATE_LIMITED: 'rate limited',
+    FEATURE_STATE_INVALID: 'feature state does not allow this transition',
+    REPO_FILE_NOT_FOUND: 'file not found',
+    REPO_FILE_PATH_TRAVERSAL: 'path escapes repository root',
+    REPO_FILE_BINARY: 'binary file not supported',
+    REPO_FILE_TOO_LARGE: 'file exceeds 10MB limit',
+    PIPELINE_ALREADY_RUNNING: 'repo already has a running pipeline',
+    PIPELINE_STATE_INVALID: 'pipeline status does not match the expected state',
+    PIPELINE_STAGE_ADVANCE_FAILED: 'pipeline advanced but feature stage failed',
+    PERCEPTION_NOT_FOUND: 'no perception task for repo',
+    KB_NOT_FOUND: 'no knowledge base docs for repo (run perception first)',
+    TEMPLATE_NOT_FOUND: 'template not found',
+    SPRINT_NOT_FOUND: 'sprint not found',
+    SYSREQ_NOT_FOUND: 'system requirement not found',
+    SPEC_VERSION_NOT_FOUND: 'spec version not found',
+    SPEC_NOT_FROZEN: 'shard has no frozen spec',
+    ARTIFACT_REPORT_MISSING: 'stage report missing',
+    ARTIFACT_SPEC_MISSING: 'spec artifact missing',
+    ARTIFACT_PLAN_MISSING: 'plan artifact missing',
+    RUN_NOT_FOUND: 'run/gate node not found',
+    RUN_STATE_INVALID: 'run status not pausable',
+    GATE_NOT_WAITING: 'node not in gate-waiting state',
+    GATE_REASON_REQUIRED: 'rejection reason required',
+    SNAPSHOT_NOT_FOUND: 'snapshot not found',
+    PRD_NOT_FOUND: 'PRD not found',
+    PLUGIN_REGISTRY_NOT_FOUND: 'plugin registry not found',
+    PLUGIN_NOT_FOUND: 'plugin not found',
+    PLUGIN_MARKETPLACE_INVALID: 'marketplace.json invalid',
+    GROUP_NOT_FOUND: 'group not found',
+    SETTING_UNKNOWN_KEY: 'unknown setting key',
+    GRAY_PERCENT_INVALID: 'gray percent must be 0-100',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

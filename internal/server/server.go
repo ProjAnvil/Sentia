@@ -2793,8 +2793,12 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 		Comment      string `json:"comment"`
 		RejectTarget string `json:"reject_target"`
 	}
-	if err := c.BodyParser(&body); err != nil || body.Comment == "" {
-		return bodyErr(c, errors.New("rejection reason required"))
+	// Empty comment is NOT prechecked here (T8 rider, T7 review): it must flow
+	// into RejectGate so the store.ErrGateReasonRequired sentinel path produces
+	// the coded 400 (GATE_REASON_REQUIRED) below — a handler-level precheck
+	// made that branch unreachable.
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
 	}
 	// 目标步校验：必须是 B1-B8 中步序早于被驳回节点的节点。分片驳回用扩展
 	// 编码（"B4:SR123"，规格 §9.4 c：B4 驳回指定系统需求分片重跑），旧编码

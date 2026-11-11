@@ -17,6 +17,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"sentia/internal/errcode"
 	"sentia/internal/model"
 )
 
@@ -105,8 +106,8 @@ func TestHandleRepoFileTraversal404(t *testing.T) {
 		if code != fiber.StatusNotFound {
 			t.Errorf("path=%q status = %d, want 404", p, code)
 		}
-		if body.Code != "REPO_FILE_PATH_TRAVERSAL" {
-			t.Errorf("path=%q code = %q, want REPO_FILE_PATH_TRAVERSAL", p, body.Code)
+		if body.Code != string(errcode.REPO_FILE_PATH_TRAVERSAL) {
+			t.Errorf("path=%q code = %q, want %s", p, body.Code, errcode.REPO_FILE_PATH_TRAVERSAL)
 		}
 	}
 }

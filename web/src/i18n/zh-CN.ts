@@ -33,6 +33,7 @@ export default {
   // 的「邮箱或密码错误」为 e2e auth.spec 断言基准，勿改）。en-US 同步收录。
   // 带参数模板（{err}/{action} 等）取其静态语义：vue-i18n 无参调用会丢弃
   // 插值占位符，逐字模板会渲染出悬空标点。
+  // T8 全量：注册表 48 码（internal/errcode/codes.go）逐码收录，两文件键集一致。
   err: {
     AUTH_UNAUTHENTICATED: '未登录或会话过期',
     AUTH_INVALID_CREDENTIALS: '邮箱或密码错误',
@@ -50,6 +51,38 @@ export default {
     DESIGN_NOT_FOUND: '设计不存在',
     DESIGN_DUPLICATE_KEY: '同代码库下已存在同键设计',
     GATE_ROLE_REQUIRED: 'gate 节点需要指定角色组确认',
+    CONFLICT: '资源冲突',
+    RATE_LIMITED: '请求过于频繁',
+    FEATURE_STATE_INVALID: '功能当前状态不允许该流转',
+    REPO_FILE_NOT_FOUND: '文件不存在',
+    REPO_FILE_PATH_TRAVERSAL: '路径超出代码库根目录',
+    REPO_FILE_BINARY: '不支持读取二进制文件',
+    REPO_FILE_TOO_LARGE: '文件超过 10MB 限制',
+    PIPELINE_ALREADY_RUNNING: '该代码库已有运行中的流水线',
+    PIPELINE_STATE_INVALID: '流水线当前状态不允许该操作',
+    PIPELINE_STAGE_ADVANCE_FAILED: '流水线已推进，但功能阶段更新失败',
+    PERCEPTION_NOT_FOUND: '该代码库暂无感知任务',
+    KB_NOT_FOUND: '该代码库暂无知识库文档（请先执行感知）',
+    TEMPLATE_NOT_FOUND: '模板不存在',
+    SPRINT_NOT_FOUND: '迭代不存在',
+    SYSREQ_NOT_FOUND: '系统需求不存在',
+    SPEC_VERSION_NOT_FOUND: '规格版本不存在',
+    SPEC_NOT_FROZEN: '分片暂无冻结的规格',
+    ARTIFACT_REPORT_MISSING: '缺少阶段报告',
+    ARTIFACT_SPEC_MISSING: '缺少规格制品',
+    ARTIFACT_PLAN_MISSING: '缺少计划制品',
+    RUN_NOT_FOUND: '运行或 gate 节点不存在',
+    RUN_STATE_INVALID: '运行当前状态不可暂停',
+    GATE_NOT_WAITING: '节点不处于 gate 等待状态',
+    GATE_REASON_REQUIRED: '驳回必须填写原因',
+    SNAPSHOT_NOT_FOUND: '快照不存在',
+    PRD_NOT_FOUND: 'PRD 不存在',
+    PLUGIN_REGISTRY_NOT_FOUND: '插件注册表不存在',
+    PLUGIN_NOT_FOUND: '插件不存在',
+    PLUGIN_MARKETPLACE_INVALID: 'marketplace.json 无效',
+    GROUP_NOT_FOUND: '用户组不存在',
+    SETTING_UNKNOWN_KEY: '未知的设置项',
+    GRAY_PERCENT_INVALID: '灰度百分比必须在 0-100 之间',
   },
   // 代码浏览 drawer（Task 4A：Shiki 高亮 / 文件树 / 截断提示）
   repoBrowser: {

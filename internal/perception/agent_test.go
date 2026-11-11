@@ -261,19 +261,21 @@ func TestRunPerceptionRecursionLimit(t *testing.T) {
 }
 
 // TestRunPerceptionModelUnavailable LLM 未配置/构造失败：任务内立刻报错
-// （不降级），错误信息点明 LLM。
+// （不降级）。断码化（规格 §6.3）：模型构造错误经 RunPerception %w 包裹
+// 透传——errors.Is 校验包裹链，替代 err.Error() 文本断言。
 func TestRunPerceptionModelUnavailable(t *testing.T) {
 	st := openPerceptionStore(t)
 	srv := &server.Server{St: st, DataDir: t.TempDir()}
+	modelErr := errors.New("llm model unavailable")
 	deps := perception.Deps{
 		St:        st,
 		MCPServer: srv.MCPServer(),
 		NewModel: func() (language.ChatModel, error) {
-			return nil, errors.New("LLM 未配置（llm.base 为空），无法执行感知任务")
+			return nil, modelErr
 		},
 	}
 	err := perception.RunPerception(context.Background(), &model.PerceptionTask{ID: 9, RepoID: 42, Kinds: "enum"}, deps)
-	if err == nil || !strings.Contains(err.Error(), "LLM") {
-		t.Fatalf("模型不可用应报错并点明 LLM, got %v", err)
+	if err == nil || !errors.Is(err, modelErr) {
+		t.Fatalf("模型不可用应报错(包裹模型构造错误), got %v", err)
 	}
 }

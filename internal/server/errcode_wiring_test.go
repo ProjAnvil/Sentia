@@ -5,12 +5,17 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+
+	"sentia/internal/errcode"
+	"sentia/internal/model"
+	"sentia/internal/workflow"
 )
 
 // errcodeBody 解析统一错误出口的 {"error","code"} 响应体。
@@ -90,5 +95,43 @@ func TestErrcodeInvalidBody(t *testing.T) {
 	}
 	if !strings.HasPrefix(got.Error, "invalid request body: ") {
 		t.Fatalf("bad body error = %q, want prefix %q", got.Error, "invalid request body: ")
+	}
+}
+
+// TestErrcodeGateRejectReasonRequired T8 rider（T7 评审）：驳回不带原因 →
+// 400 + GATE_REASON_REQUIRED。handler 级空 comment 预检曾使 RejectGate 的
+// ErrGateReasonRequired 分支不可达（提前落 VALIDATION_INVALID_BODY）；
+// 预检移除后由 sentinel 路径产出带码 400。
+func TestErrcodeGateRejectReasonRequired(t *testing.T) {
+	srv, st, app, token := mcpTestApp(t)
+	srv.Engine = workflow.New(st, nil)
+
+	p := &model.Project{Name: "gate-reason-proj"}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	f := &model.Feature{ProjectID: p.ID, Title: "gate reason", Description: "d"}
+	if err := st.CreateFeature(f); err != nil {
+		t.Fatal(err)
+	}
+	run, err := st.CreateRun(f.ID, 0, "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetNodeStatus(run.ID, "B4", "waiting_gate", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(fiber.MethodPost,
+		fmt.Sprintf("/api/runs/%d/nodes/B4/reject", run.ID),
+		strings.NewReader(`{"comment":""}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	got := doErrcode(t, app, req)
+	if got.Status != fiber.StatusBadRequest {
+		t.Fatalf("reject-without-reason status = %d, want 400; body=%+v", got.Status, got)
+	}
+	if got.Code != string(errcode.GATE_REASON_REQUIRED) {
+		t.Fatalf("reject-without-reason code = %q, want %q", got.Code, errcode.GATE_REASON_REQUIRED)
 	}
 }
