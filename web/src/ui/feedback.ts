@@ -5,8 +5,10 @@
 // 逐个显示，保证所有挂起 Promise 都正确 settle。
 //
 // toast 增强（P2-3）：按类型分寿命 + 动作插槽 + 3s 内同文本同类型合并计数
-// （×2）+ 同屏上限 5 条（超出丢弃最旧的非 error）。toast(msg, type) 旧签名
-// 保持兼容，第三个参数可选。
+// （×2）+ 同屏上限 5 条（超出丢弃最旧的非 error）。
+// 第三参双形态：裸字符串 = 错误码（错误码规格 §5.3 toast(msg,type,code)，
+// FeedbackHost 渲染 data-code）；对象 = P2-3 的 duration/action 扩展（可带
+// code）。旧调用两种形态均兼容。
 import { reactive } from 'vue'
 
 export interface ToastAction {
@@ -19,6 +21,7 @@ export interface Toast {
   msg: string
   type: 'info' | 'success' | 'error' | 'warning'
   count: number
+  code?: string
   action?: ToastAction
   leaving?: boolean
   bornAt: number
@@ -71,15 +74,17 @@ function armRemoval(t: Toast, duration: number) {
 export function toast(
   msg: string,
   type: Toast['type'] = 'info',
-  opts?: { duration?: number; action?: ToastAction },
+  opts?: { duration?: number; action?: ToastAction; code?: string } | string,
 ) {
+  const o = typeof opts === 'object' ? opts : undefined
+  const code = typeof opts === 'string' ? opts : o?.code
   const now = Date.now()
   // 去重：3s 内同文本同类型合并，计数 ×2 并重置寿命
   const existing = toasts.find((t) => t.msg === msg && t.type === type && !t.leaving && now - t.bornAt < DEDUP_WINDOW)
   if (existing) {
     existing.count++
     existing.bornAt = now
-    armRemoval(existing, opts?.duration ?? TOAST_DURATION[type])
+    armRemoval(existing, o?.duration ?? TOAST_DURATION[type])
     return
   }
   // 上限：同屏 5 条，超出丢弃最旧的非 error；全是 error 时丢弃新 toast
@@ -88,9 +93,9 @@ export function toast(
     if (idx < 0) return
     dismiss(toasts[idx].id, true)
   }
-  const t: Toast = { id: ++seq, msg, type, count: 1, action: opts?.action, bornAt: now }
+  const t: Toast = { id: ++seq, msg, type, count: 1, code, action: o?.action, bornAt: now }
   toasts.push(t)
-  armRemoval(t, opts?.duration ?? TOAST_DURATION[type])
+  armRemoval(t, o?.duration ?? TOAST_DURATION[type])
 }
 
 export interface ConfirmItem {

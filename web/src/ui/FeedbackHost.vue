@@ -7,6 +7,7 @@
       class="toast-item alert text-sm py-2"
       :class="[alertClass(t.type), { 'toast-item-leave': t.leaving }]"
       :role="t.type === 'error' ? 'alert' : 'status'"
+      :data-code="t.code || undefined"
     >
       <span class="whitespace-pre-wrap">{{ t.msg }}</span>
       <span v-if="t.count > 1" class="badge badge-sm badge-ghost font-mono">×{{ t.count }}</span>

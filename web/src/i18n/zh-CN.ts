@@ -26,6 +26,30 @@ export default {
     allProjects: '全部项目', manageProjects: '管理项目 →', projectScope: '全局项目范围',
     settingsSections: '设置分区', noSections: '当前角色无可访问的设置分区，如需配置请联系系统管理员。',
     language: '语言', openNav: '打开导航',
+    requestFailed: '请求失败',
+  },
+  // 错误码命名空间（错误码规格 §5.2）：键 = 后端 errcode 注册表码原样；
+  // zh 值 = Task 2 之前各站点硬编码中文或准确翻译（AUTH_INVALID_CREDENTIALS
+  // 的「邮箱或密码错误」为 e2e auth.spec 断言基准，勿改）。en-US 同步收录。
+  // 带参数模板（{err}/{action} 等）取其静态语义：vue-i18n 无参调用会丢弃
+  // 插值占位符，逐字模板会渲染出悬空标点。
+  err: {
+    AUTH_UNAUTHENTICATED: '未登录或会话过期',
+    AUTH_INVALID_CREDENTIALS: '邮箱或密码错误',
+    PERM_DENIED: '无权限执行该操作',
+    VALIDATION_INVALID_BODY: '请求体格式错误',
+    VALIDATION_MISSING_PARAM: '缺少必填参数',
+    VALIDATION_INVALID_PARAM: '参数不合法',
+    NOT_FOUND: '资源不存在',
+    INTERNAL_ERROR: '服务器内部错误',
+    UPSTREAM_UNAVAILABLE: '上游服务不可用',
+    FEATURE_NOT_FOUND: '功能不存在',
+    REPO_NOT_FOUND: '代码库不存在',
+    PIPELINE_NOT_FOUND: '流水线不存在',
+    PERCEPTION_RUNNING: '该仓库已有感知任务排队或执行中',
+    DESIGN_NOT_FOUND: '设计不存在',
+    DESIGN_DUPLICATE_KEY: '同代码库下已存在同键设计',
+    GATE_ROLE_REQUIRED: 'gate 节点需要指定角色组确认',
   },
   // 代码浏览 drawer（Task 4A：Shiki 高亮 / 文件树 / 截断提示）
   repoBrowser: {

@@ -26,6 +26,30 @@ export default {
     allProjects: 'All projects', manageProjects: 'Manage projects →', projectScope: 'Global project scope',
     settingsSections: 'Sections', noSections: 'No settings sections available for your role. Contact an administrator.',
     language: 'Language', openNav: 'Open navigation',
+    requestFailed: 'Request failed',
+  },
+  // Error-code namespace (error-code spec §5.2): keys verbatim from the backend
+  // errcode registry; values mirror the registered English templates. Templates
+  // with interpolation placeholders ({err}/{action}…) are reduced to their
+  // static wording — a parameterless t() drops placeholders, which would render
+  // dangling punctuation. Keep in sync with zh-CN.ts.
+  err: {
+    AUTH_UNAUTHENTICATED: 'authentication required or session expired',
+    AUTH_INVALID_CREDENTIALS: 'invalid email or password',
+    PERM_DENIED: 'permission denied',
+    VALIDATION_INVALID_BODY: 'invalid request body',
+    VALIDATION_MISSING_PARAM: 'missing required parameter',
+    VALIDATION_INVALID_PARAM: 'invalid parameter',
+    NOT_FOUND: 'resource not found',
+    INTERNAL_ERROR: 'internal error',
+    UPSTREAM_UNAVAILABLE: 'upstream service error',
+    FEATURE_NOT_FOUND: 'feature not found',
+    REPO_NOT_FOUND: 'repo not found',
+    PIPELINE_NOT_FOUND: 'pipeline not found',
+    PERCEPTION_RUNNING: 'perception already queued or running for repo',
+    DESIGN_NOT_FOUND: 'design not found',
+    DESIGN_DUPLICATE_KEY: 'design with same key exists in repo',
+    GATE_ROLE_REQUIRED: 'gate requires role to confirm',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

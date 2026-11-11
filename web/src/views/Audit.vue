@@ -79,7 +79,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { api } from '../api/http'
+import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
@@ -119,7 +119,9 @@ async function loadOlder() {
     older.value = [...rows.filter((r) => !seen.has(r.id)), ...older.value]
     if (rows.length < 300) reachedEnd.value = true
   } catch (e) {
-    toast(e?.response?.data?.error || e?.message || '加载更早记录失败', 'error')
+    // errMsg（错误码规格 §5.1）：_silent 请求拦截器不 toast，此处走 errText
+    // 回退链（err.<CODE> 词条 → 后端英文原文 → axios message → 通用文案）。
+    toast(errMsg(e), 'error')
   } finally {
     loadingOlder.value = false
   }

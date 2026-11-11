@@ -23,6 +23,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
 import { toast } from '../ui/feedback'
+import { errMsg } from '../api/http'
 
 const email = ref('')
 const password = ref('')
@@ -37,7 +38,9 @@ async function submit() {
     await auth.login(email.value, password.value)
     router.push('/')
   } catch (e: any) {
-    toast(e?.response?.data?.error || t('common.login') + ' ✗', 'error')
+    // errMsg（错误码规格 §5.1）：401 时拦截器不 toast，此处经 errText 回退链
+    // 渲染 err.AUTH_INVALID_CREDENTIALS 等词条。
+    toast(errMsg(e), 'error')
   } finally {
     loading.value = false
   }
