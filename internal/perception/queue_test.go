@@ -206,6 +206,68 @@ func TestFinish(t *testing.T) {
 	}
 }
 
+// TestFailStalePerceptions 启动清扫（崩溃恢复）：queued 与 running 残留全部
+// 置 failed（result 固定「进程重启中断」、finished_at 置位），done 终态不动；
+// 二次清扫 0 行（幂等）。对应 server.Run 在 StartConsumer 前的接线。
+func TestFailStalePerceptions(t *testing.T) {
+	s := openQueueStore(t)
+	// repo1：先走完 done（清扫不应触碰）。
+	if _, err := s.EnqueuePerception(1, []string{"enum"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.ClaimNextPerception()
+	if err != nil || first == nil {
+		t.Fatalf("认领 #1: task=%v err=%v", first, err)
+	}
+	if err := s.FinishPerception(first.ID, "ok", false); err != nil {
+		t.Fatal(err)
+	}
+	// repo2 → running 残留（认领后不收尾 = 硬崩溃现场）；repo3 → queued 残留。
+	if _, err := s.EnqueuePerception(2, []string{"enum"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueuePerception(3, []string{"redis_key"}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimNextPerception() // 队头是 repo2 → running
+	if err != nil || claimed == nil || claimed.RepoID != 2 {
+		t.Fatalf("认领 #2: task=%v err=%v（应认领 repo2）", claimed, err)
+	}
+
+	n, err := s.FailStalePerceptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("清扫应影响 2 行（running+queued）, got %d", n)
+	}
+	for _, repo := range []int64{2, 3} {
+		got, err := s.LatestPerception(repo)
+		if err != nil {
+			t.Fatalf("LatestPerception(%d): %v", repo, err)
+		}
+		if got.Status != "failed" || got.Result != "进程重启中断" || got.FinishedAt.IsZero() {
+			t.Fatalf("repo %d 残留应置 failed（进程重启中断）: status=%q result=%q finished_at=%v",
+				repo, got.Status, got.Result, got.FinishedAt)
+		}
+	}
+	done, err := s.LatestPerception(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != "done" || done.Result != "ok" {
+		t.Fatalf("done 行不应被清扫: status=%q result=%q", done.Status, done.Result)
+	}
+	// 幂等：无残留时 0 行。
+	if n, err := s.FailStalePerceptions(); err != nil || n != 0 {
+		t.Fatalf("二次清扫应 0 行, got n=%d err=%v", n, err)
+	}
+	// 清扫后同 repo 可重新入队（409 封锁解除）。
+	if _, err := s.EnqueuePerception(2, []string{"enum"}); err != nil {
+		t.Fatalf("清扫后 repo2 重新入队应放行: %v", err)
+	}
+}
+
 // TestStartConsumer 消费 goroutine 全链路（fake run）：认领 → run →
 // FinishPerception（成功 done / 出错 failed + 错误信息）；ctx 取消后退出。
 func TestStartConsumer(t *testing.T) {

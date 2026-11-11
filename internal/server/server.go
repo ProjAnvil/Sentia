@@ -1310,8 +1310,7 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 
 // handlePerceiveRepo 入队一次 AI 感知（Task 8）：kinds 非空且为
 // enum/database/redis_key 子集（去重），同 repo 已有 queued/running → 409，
-// 成功 202 {task_id}。任务由 Task 9 接线的 perception 消费者执行
-// （StartConsumer 当前未在启动路径挂载）。
+// 成功 202 {task_id}。任务由 Task 9 接线的 perception 消费者执行。
 func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
@@ -3013,15 +3012,25 @@ func (s *Server) handleAudit(c *fiber.Ctx) error {
 // ---------- 启动 ----------
 
 func (s *Server) Run() error {
+	// 启动清扫（崩溃恢复）：上一进程硬崩溃残留的 queued/running 感知任务
+	// 置 failed——否则 running 行永不收尾，EnqueuePerception 的防重入
+	// NOT EXISTS 会 409 封死该 repo。先于消费者启动。
+	if n, err := s.St.FailStalePerceptions(); err != nil {
+		log.Printf("perception: 启动清扫失败: %v", err)
+	} else if n > 0 {
+		log.Printf("perception: 启动清扫——%d 条崩溃残留任务已置 failed（进程重启中断）", n)
+	}
 	// Task 9：接线感知消费者——run = RunPerception（InProcess 连同一 MCP
 	// 实例；LLM 未配置/构造失败 → 任务内立刻 failed，不降级）。ctx 随进程
-	// 生命周期；模型每任务现构造，设置页改完即生效。
+	// 生命周期；模型每任务现构造，设置页改完即生效。Principal 注入系统
+	// 主体：写工具（entity:write，规格 §5.1）在 tool ctx 里据此放行。
 	consumerCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) error {
 		return perception.RunPerception(ctx, task, perception.Deps{
 			St:        s.St,
 			MCPServer: s.MCPServer(),
+			Principal: store.SystemPrincipal(),
 			NewModel: func() (language.ChatModel, error) {
 				return perception.NewChatModel(s.St)
 			},

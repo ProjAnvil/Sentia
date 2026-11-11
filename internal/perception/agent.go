@@ -39,6 +39,11 @@ const defaultRecursionLimit = 25
 type Deps struct {
 	St        *store.Store
 	MCPServer *server.MCPServer // Task 2 内嵌实例（经 server.MCPServer() 取同一对象）
+	// Principal 进程内写侧主体（规格 §5.1：写工具要求 entity:write）：
+	// server.Run 接线注入 store.SystemPrincipal()，RunPerception 在 InProcess
+	// 连接点把它塞进 tool ctx；写工具据此放行。nil → 写工具拒绝
+	// （fail-closed，不得在「无主体」时放行）。
+	Principal *model.User
 	// NewModel 构造 ChatModel（每次任务现调——设置页改完即生效）；
 	// 返回错误 → 任务 failed（不支持 function calling 亦在此暴露，不降级）。
 	NewModel func() (language.ChatModel, error)
@@ -69,7 +74,8 @@ func NewChatModel(st *store.Store) (language.ChatModel, error) {
 // RunPerception 组装并跑一轮感知 agent：InProcess 连同一 MCP 实例发现工具、
 // 模板中心 Kind=perception 默认模板（缺 seed 兜底）+ 运行时块作 system
 // prompt、事件 middleware 记调用。错误由消费者（StartConsumer）落任务
-// failed + result。
+// failed + result。deps.Principal 非 nil 时在连接点注入 tool ctx——写工具
+// （entity:write）据它判定；不注入则写工具拒绝（fail-closed）。
 func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) error {
 	if deps.NewModel == nil {
 		return errors.New("perception: NewModel 未注入")
@@ -77,6 +83,9 @@ func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) e
 	chatModel, err := deps.NewModel()
 	if err != nil {
 		return fmt.Errorf("感知任务 %d 无法启动: %w", task.ID, err)
+	}
+	if deps.Principal != nil {
+		ctx = store.WithMCPPrincipal(ctx, deps.Principal)
 	}
 	adapter, err := langchainmcp.New(ctx, langchainmcp.MCPConfig{
 		Servers: map[string]langchainmcp.Server{

@@ -354,6 +354,38 @@ func TestDesignPutRejectsRepoMove(t *testing.T) {
 	}
 }
 
+// TestGraphRedisKeyConfirmedEdges redis_key 入图确认态门（规格 §5.3，与
+// enum/database 同款）：draft 行不入图（无 USES/REFERENCES/DEFINES 边）；
+// confirm 后 DEFINES(repo→redis_key) 落边且 legacy USES(repo→redis_key) 保留。
+func TestGraphRedisKeyConfirmedEdges(t *testing.T) {
+	s, st, _, _ := designTestApp(t)
+	repoID := designRepo(t, st)
+
+	draft := &model.RedisKeyDesign{RepoID: repoID, KeyPattern: "order:{id}:status", Source: "ai"}
+	action, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft)
+	if err != nil || action != store.UpsertActionCreated {
+		t.Fatalf("UpsertDesignDraft = %q, %v（期望 created）", action, err)
+	}
+	s.G.Refresh()
+	if graphHasDesign(s, repoID, draft.ID, "redis_key") {
+		t.Fatal("draft 阶段 redis_key 不应入图（无任何边）")
+	}
+
+	if err := st.ConfirmDesign(store.DesignKindRedisKey, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.G.Refresh()
+	if !graphHasDesign(s, repoID, draft.ID, "redis_key") {
+		t.Fatal("confirm 后 redis_key 应入图")
+	}
+	if !s.G.HasEdge(graph.Key("repo", repoID), graph.Key("redis_key", draft.ID), graph.LDefines) {
+		t.Fatal("confirm 后应有 DEFINES(repo→redis_key) 边（规格 §5.3）")
+	}
+	if !s.G.HasEdge(graph.Key("repo", repoID), graph.Key("redis_key", draft.ID), graph.LUses) {
+		t.Fatal("legacy USES(repo→redis_key) 边应保留")
+	}
+}
+
 // TestDesignMenusSeeded 菜单/矩阵 seed：enum-designs / database-designs 在
 // registry（英文 label、main 组、启用），Seed 幂等；写侧矩阵与 redis_keys
 // 完全同款（development/admin 允许、product/testing 拒绝）。

@@ -32,7 +32,7 @@ const (
 	LReleaseOf  = "RELEASE_OF"  // release -> feature
 	LInSprint   = "IN_SPRINT"   // feature -> sprint
 	LReferences = "REFERENCES"  // api -> redis_key（文档提及 key 模式）
-	LDefines    = "DEFINES"     // repo -> enum_design / database_design（确认态）
+	LDefines    = "DEFINES"     // repo -> enum_design / database_design / redis_key（确认态）
 )
 
 // Graph 是 Sentia 物料图谱。
@@ -125,9 +125,18 @@ func build(st *store.Store) (*vectra.Graph, error) {
 		}
 		keys, _ := st.ListRedisKeys(0)
 		for _, k := range keys {
+			// 设计物料 v2（规格 §5.3）：redis_key 与 enum/database 同款确认态
+			// 门——draft 不入图（无 USES/REFERENCES/DEFINES 边，节点也不建）；
+			// confirm 后随全量重建落边。
+			if k.Status != store.DesignStatusConfirmed {
+				continue
+			}
 			kk := Key("redis_key", k.ID)
 			add(kk, "redis_key", k.KeyPattern)
 			_, _ = g.AddEdge(Key("repo", k.RepoID), kk, LUses, nil)
+			// 确认态 → DEFINES(repo -> redis_key)（规格 §5.3；legacy USES 保留）。
+			_, _ = g.AddEdge(Key("repo", k.RepoID), kk, LDefines,
+				map[string]any{"kind": string(store.DesignKindRedisKey)})
 			// api Note（旧 DocMarkdown）提及 key 模式 → REFERENCES（api 与 key 挂同一 repo，经关联表判定）
 			for _, a := range apis {
 				if groupRepos[a.GroupID][k.RepoID] && a.Note != nil && contains(*a.Note, k.KeyPattern) {
@@ -136,7 +145,8 @@ func build(st *store.Store) (*vectra.Graph, error) {
 			}
 		}
 		// 设计物料 v2（Task 6）：确认态设计 → repo DEFINES design（attr kind）。
-		// draft 不入图；confirm 落边、reject/delete 删行后随全量重建自然移除。
+		// draft 不入图；confirm 落边、reject/delete 删行后随全量重建自然移除
+		// （redis_key 的确认态门在上方 keys 循环，同款语义）。
 		designs, _ := st.ListDesigns(store.DesignKindEnum, 0)
 		if rows, ok := designs.([]model.EnumDesign); ok {
 			for _, e := range rows {
@@ -312,6 +322,26 @@ func (gr *Graph) Impact(entityType string, id int64, depth int) ([]ImpactItem, e
 		}
 	}
 	return items, nil
+}
+
+// HasEdge 报告 from --label--> to 是否存在（1 跳、按 label 过滤的精确
+// 匹配；测试断言 DEFINES/USES 等具体边用）。
+func (gr *Graph) HasEdge(fromKey, toKey, label string) bool {
+	gr.mu.Lock()
+	g := gr.g
+	gr.mu.Unlock()
+	res, err := g.Query().From(fromKey).Out(label).MaxDepth(1).Run()
+	if err != nil {
+		return false
+	}
+	for _, ids := range res.Layers {
+		for _, nid := range ids {
+			if n, ok := g.NodeByID(nid); ok && n.Key == toKey {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Stats 返回图规模。

@@ -96,17 +96,33 @@ func openPerceptionStore(t *testing.T) *store.Store {
 }
 
 // newDeps 组装 Deps：MCP server 取 server.Server 内嵌实例（与 HTTP /mcp
-// 面同一对象），模型注入 scriptedModel。
+// 面同一对象），模型注入 scriptedModel，Principal 注入系统主体（进程内
+// 写侧 entity:write 判定，规格 §5.1——server.Run 接线同款）。
 func newDeps(t *testing.T, st *store.Store, m language.ChatModel) perception.Deps {
 	t.Helper()
 	srv := &server.Server{St: st, DataDir: t.TempDir()}
 	return perception.Deps{
 		St:        st,
 		MCPServer: srv.MCPServer(),
+		Principal: store.SystemPrincipal(),
 		NewModel: func() (language.ChatModel, error) {
 			return m, nil
 		},
 	}
+}
+
+// perceptionRepo 建项目 + repo（写侧工具校验 repo 存在与项目叠加，须真实行）。
+func perceptionRepo(t *testing.T, st *store.Store) int64 {
+	t.Helper()
+	p := &model.Project{Name: "perception-proj"}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	r := &model.Repo{ProjectID: p.ID, Name: "perception-svc", URL: t.TempDir()}
+	if err := st.CreateRepo(r, ""); err != nil {
+		t.Fatal(err)
+	}
+	return r.ID
 }
 
 // countAuditEvents 数 entity_type=perception + 指定 action 的审计事件。
@@ -128,15 +144,17 @@ func countAuditEvents(t *testing.T, st *store.Store, taskID int64, action string
 // TestRunPerceptionDraftAndEvents 全链：脚本 [list_files] → [read_file] →
 // [design_upsert_draft] → [finish]。断言草稿入库（status=draft source=ai）、
 // 3 次工具调用事件 + ≥3 次模型调用事件 + 1 次 done 事件、写工具经同一 MCP
-// 实例留下 mcp.tool 审计。
+// 实例留下 mcp.tool 审计。Deps 注入系统主体（server.Run 接线同款）——写
+// 工具 entity:write 判定经 InProcess ctx 透传放行。
 func TestRunPerceptionDraftAndEvents(t *testing.T) {
 	st := openPerceptionStore(t)
+	repoID := perceptionRepo(t, st)
 	m := &scriptedModel{responses: []messages.Message{
-		scriptToolCall("c1", "sentia_sentia_repo_list_files", map[string]any{"repo_id": 42}),
-		scriptToolCall("c2", "sentia_sentia_repo_read_file", map[string]any{"repo_id": 42, "path": "main.go"}),
+		scriptToolCall("c1", "sentia_sentia_repo_list_files", map[string]any{"repo_id": repoID}),
+		scriptToolCall("c2", "sentia_sentia_repo_read_file", map[string]any{"repo_id": repoID, "path": "main.go"}),
 		scriptToolCall("c3", "sentia_sentia_design_upsert_draft", map[string]any{
 			"kind":        "enum",
-			"repo_id":     42,
+			"repo_id":     repoID,
 			"code":        "OrderStatus",
 			"name":        "订单状态",
 			"description": "订单状态枚举",
@@ -144,14 +162,14 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 		}),
 		messages.AI("感知完成：产出 1 个枚举设计草稿（OrderStatus）。"),
 	}}
-	task := &model.PerceptionTask{ID: 7, RepoID: 42, Kinds: "enum"}
+	task := &model.PerceptionTask{ID: 7, RepoID: repoID, Kinds: "enum"}
 
 	if err := perception.RunPerception(context.Background(), task, newDeps(t, st, m)); err != nil {
 		t.Fatalf("RunPerception: %v", err)
 	}
 
 	// 草稿入库：status=draft、source=ai、内容来自工具参数。
-	list, err := st.ListDesigns(store.DesignKindEnum, 42)
+	list, err := st.ListDesigns(store.DesignKindEnum, repoID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +197,7 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 	}
 
 	// 同一 MCP 实例双面：写工具调用也落 mcp.tool 审计（HTTP 面同款路径）。
-	mcpLogs, err := st.ListAudit(store.AuditFilter{EntityType: "repo", EntityID: 42})
+	mcpLogs, err := st.ListAudit(store.AuditFilter{EntityType: "repo", EntityID: repoID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +209,33 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("写工具应经 MCP 实例留下 mcp.tool 审计: %+v", mcpLogs)
+	}
+}
+
+// TestRunPerceptionWriteRequiresPrincipal fail-closed：Deps 未注入 Principal
+// （= 无显式授权主体）时写工具拒绝（工具级错误，任务本身不失败——模型收
+// 到错误结果继续收尾），草稿不落库。
+func TestRunPerceptionWriteRequiresPrincipal(t *testing.T) {
+	st := openPerceptionStore(t)
+	repoID := perceptionRepo(t, st)
+	m := &scriptedModel{responses: []messages.Message{
+		scriptToolCall("c1", "sentia_sentia_design_upsert_draft", map[string]any{
+			"kind":    "enum",
+			"repo_id": repoID,
+			"code":    "NoPrincipal",
+			"name":    "无主体枚举",
+		}),
+		messages.AI("写工具被拒，感知结束。"),
+	}}
+	task := &model.PerceptionTask{ID: 11, RepoID: repoID, Kinds: "enum"}
+
+	deps := newDeps(t, st, m)
+	deps.Principal = nil
+	if err := perception.RunPerception(context.Background(), task, deps); err != nil {
+		t.Fatalf("无主体时任务不应失败（写工具拒绝≠任务失败）: %v", err)
+	}
+	if list, err := st.ListDesigns(store.DesignKindEnum, repoID); err == nil && len(list.([]model.EnumDesign)) != 0 {
+		t.Fatalf("无主体时不应落草稿: %+v", list)
 	}
 }
 

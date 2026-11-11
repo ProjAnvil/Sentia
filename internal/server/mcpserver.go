@@ -31,9 +31,6 @@ const (
 	mcpReadMaxLimit     = 2000
 )
 
-// mcpUserKey 是 HTTP 面注入 tool handler ctx 的当前用户键。
-type mcpUserKey struct{}
-
 // mcpRequireRepoID 解析 repo_id 参数（mcp RequireInt 返回 int，store 侧为 int64）。
 func mcpRequireRepoID(req mcp.CallToolRequest) (int64, error) {
 	v, err := req.RequireInt("repo_id")
@@ -125,7 +122,8 @@ func (s *Server) mountMCP(app *fiber.App) {
 	app.All("/mcp", s.authMiddleware, adaptor.HTTPHandler(httpFace))
 }
 
-// mcpUserFromRequest 把会话用户注入 MCP tool handler 的 ctx。adaptor 不透传
+// mcpUserFromRequest 把会话用户注入 MCP tool handler 的 ctx（键在 store 层：
+// 进程内感知 agent 注入 Deps.Principal 走同一 key，双面共用）。adaptor 不透传
 // fiber Locals，故从 Bearer（回退 cookie，与 authMiddleware 同一判定）重解析；
 // authMiddleware 已在 fiber 层拦截无效会话，此处解析失败仅降级为匿名。
 func (s *Server) mcpUserFromRequest(ctx context.Context, r *http.Request) context.Context {
@@ -142,15 +140,15 @@ func (s *Server) mcpUserFromRequest(ctx context.Context, r *http.Request) contex
 	if err != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, mcpUserKey{}, u)
+	return store.WithMCPPrincipal(ctx, u)
 }
 
 // mcpAudit 记一次 tools/call（action=mcp.tool，detail 含工具名与参数摘要）。
-// 用户取 HTTP 面注入的 ctx；进程内直连（Task 9）无用户时记 system。
+// 用户取 HTTP 面注入的 ctx；进程内直连（Task 9）无主体时记 system。
 func (s *Server) mcpAudit(ctx context.Context, tool string, repoID int64, args string) {
 	var uid int64
 	uname := "system"
-	if u, ok := ctx.Value(mcpUserKey{}).(*model.User); ok && u != nil {
+	if u := store.MCPPrincipal(ctx); u != nil {
 		uid, uname = u.ID, u.Name
 	}
 	detail := "tool=" + tool
@@ -300,6 +298,8 @@ func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest
 // mcpDesignUpsertDraft（Task 9 写侧）：按 kind 组装行后走 store.
 // UpsertDesignDraft（created / replaced / skipped_confirmed），source 固定
 // ai——人工确认走 Web 界面（Task 6 REST），MCP 面只产草稿。
+// 写侧 RBAC（规格 §5.1：写工具要求 entity:write，含项目叠加限定）：
+// mcpRequireDesignWrite 先拒绝无主体/无权限/不存在 repo，再放行落库。
 func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	kind, err := req.RequireString("kind")
 	if err != nil {
@@ -308,6 +308,9 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 	repoID, err := mcpRequireRepoID(req)
 	if err != nil {
 		return mcp.NewToolResultErrorf("repo_id 参数无效: %v", err), nil
+	}
+	if denied := s.mcpRequireDesignWrite(ctx, repoID); denied != nil {
+		return denied, nil
 	}
 	s.mcpAudit(ctx, "sentia_design_upsert_draft", repoID, "kind="+kind)
 
@@ -355,6 +358,29 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 	default:
 		return mcp.NewToolResultErrorf("kind 须为 enum|database|redis_key, got %q", kind), nil
 	}
+}
+
+// mcpRequireDesignWrite 写工具授权（规格 §5.1）：主体缺失（HTTP 面匿名 /
+// 进程内未注入 Principal）拒绝；repo 必须存在（草稿不得指向不存在的
+// repo_id）；判定 AllowedWithProject(主体, entity:write, repo.ProjectID)。
+// 拒绝返回工具级错误结果（MCP StreamableHTTP 传输不把工具错误映射为 HTTP
+// 状态码——denial 走 JSON-RPC envelope 内 isError，消息携带 403 语义），
+// 并与 Web 面 requireProject 同款落 rbac.denied 审计；放行返回 nil。
+func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.CallToolResult {
+	u := store.MCPPrincipal(ctx)
+	if u == nil {
+		return mcp.NewToolResultErrorf("403 主体缺失：写工具需要会话用户（HTTP 面）或系统主体（进程内感知）")
+	}
+	repo, err := s.St.GetRepo(repoID)
+	if err != nil {
+		return mcp.NewToolResultErrorf("repo 不存在: %v", err)
+	}
+	if !s.St.AllowedWithProject(u, "entity:write", repo.ProjectID) {
+		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
+			fmt.Sprintf("entity:write mcp sentia_design_upsert_draft repo=%d project=%d", repoID, repo.ProjectID))
+		return mcp.NewToolResultErrorf("403 无权限执行 entity:write")
+	}
+	return nil
 }
 
 // mcpUpsertResult 统一把 store upsert 结果转为工具返回。

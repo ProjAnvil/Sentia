@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -298,6 +299,33 @@ func (s *Store) MemberProjectIDs(userID int64) []int64 {
 	s.db.Model(&model.ProjectMember{}).Where("user_id = ?", userID).
 		Order("project_id").Pluck("project_id", &ids)
 	return ids
+}
+
+// ---------- MCP tool ctx 主体传递（Task 9 双面） ----------
+
+// mcpPrincipalKey MCP tool handler ctx 的当前主体键。HTTP /mcp 面由
+// server.mcpUserFromRequest 注入会话用户；进程内感知 agent 由 RunPerception
+// 注入 Deps.Principal。key 落在 store 层是因为 perception 不能 import
+// server（server→perception 消费接线环），而双面必须共用同一 key。
+type mcpPrincipalKey struct{}
+
+// WithMCPPrincipal 把主体注入 ctx（HTTP 面会话用户 / 进程内系统主体）。
+func WithMCPPrincipal(ctx context.Context, u *model.User) context.Context {
+	return context.WithValue(ctx, mcpPrincipalKey{}, u)
+}
+
+// MCPPrincipal 取 ctx 主体；未注入返回 nil（写侧工具须显式拒绝，不得
+// 在「无主体」时放行）。
+func MCPPrincipal(ctx context.Context) *model.User {
+	u, _ := ctx.Value(mcpPrincipalKey{}).(*model.User)
+	return u
+}
+
+// SystemPrincipal 进程内系统主体：is_admin（Allowed 全通，含 entity:write）。
+// 感知 agent 写设计草稿（sentia_design_upsert_draft 写工具）经 server.Run
+// 接线注入；审计 uname=system 与之对应。不落库——无会话、无登录面。
+func SystemPrincipal() *model.User {
+	return &model.User{Name: "system", IsAdmin: true}
 }
 
 // VisibleMenus 返回 enabled 菜单中用户可见的项。判定按 scope 分支（DR1/DR8）：

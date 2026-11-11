@@ -100,6 +100,21 @@ func (s *Store) FinishPerception(id int64, result string, failed bool) error {
 		}).Error
 }
 
+// FailStalePerceptions 启动清扫（崩溃恢复）：queued/running 全部置 failed
+// （result 固定「进程重启中断」，finished_at=Now）。进程硬崩溃后 running 行
+// 永不收尾，EnqueuePerception 的防重入 NOT EXISTS 会 409 封死该 repo——
+// server.Run 在 StartConsumer 之前调用。返回影响行数（0 = 无残留，幂等）。
+func (s *Store) FailStalePerceptions() (int64, error) {
+	res := s.db.Model(&model.PerceptionTask{}).
+		Where("status IN ?", []string{perceptionStatusQueued, perceptionStatusRunning}).
+		Updates(map[string]any{
+			"status":      perceptionStatusFailed,
+			"result":      "进程重启中断",
+			"finished_at": Now(),
+		})
+	return res.RowsAffected, res.Error
+}
+
 // LatestPerception 取 repo 最近一次感知任务（id 倒序第一条）；无任务返回
 // ErrNotFound。Task 10 UI 轮询用（路由归属 Task 9）。
 func (s *Store) LatestPerception(repoID int64) (*model.PerceptionTask, error) {
