@@ -79,10 +79,7 @@
               <span v-if="scanningId === row.id" class="loading loading-spinner loading-xs"></span>感知索引
             </button>
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
-              <!-- tooltip 包触发器（dropdown 开合走 :focus-within，嵌套不影响） -->
-              <div class="tooltip tooltip-left" data-tip="更多操作">
-                <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
-              </div>
+              <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
                 <!-- AI 感知设计（Task 10）：entity:write 门禁；派遣 → 2s 轮询 latest；done 后菜单项转「查看草稿」 -->
                 <li>

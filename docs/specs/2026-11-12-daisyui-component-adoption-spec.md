@@ -54,12 +54,12 @@
 | 视图/位置 | 现状 | 组件 | 期 |
 | --- | --- | --- | --- |
 | Dashboard 统计区 ×15 | 手写卡 | `stats`+`stat`/`stat-title`/`stat-value`/`stat-desc`(+`stat-figure`) | **P0** |
-| Pipelines 统计区 ×4 | 手写卡 | `stats stats-vertical sm:stats-horizontal shadow` | **P0** |
+| Pipelines 统计区 ×4 | 手写卡 | `grid` + 独立 `stat` 卡（responsive grid 保留） | **P0** |
 | 全站状态点 | 手写 span | `status status-success/error/warning`（映射并入 labels.ts） | **P0** |
 | 状态列徽标 | outline/ghost 混用 | `badge badge-soft badge-sm` 统一（labels.ts 收口） | **P0** |
 | PageSkeleton cards variant | 与 stat 结构不匹配 | stats 骨架镜像 | **P0** |
 | Layout 侧栏 | 固定 aside | `drawer`+`navbar`（<lg hamburger），menu 结构与 aria-label 不变 | **P0** |
-| 行操作 icon 按钮（Repos/APIs/TestCases 等） | 裸 ghost btn | 包 `tooltip`（内容复用 aria-label/按钮文本） | P1 |
+| 行操作 icon 按钮（仅 Repos（裁定 E2：文本按钮不加）） | 裸 ghost btn | 包 `tooltip`（内容复用 aria-label/按钮文本） | P1 |
 | FeatureDetail/PipelineDetail 顶部 | 散落返回按钮 | `breadcrumbs breadcrumbs-text-sm` | P1 |
 | PipelineDetail 执行历史 | 手拼列表 | `timeline timeline-vertical timeline-compact` | P2（降级：无阶段时间戳数据，裁定 E1） |
 | DataTable | 各页手写 overflow、空态文案不一 | 内置 `overflow-x-auto` 包裹 + empty slot（删各页副本） | P1 |
@@ -82,7 +82,7 @@
 ## 5. 分期验收
 
 **P0（1 迭代，改动面：Dashboard.vue、Pipelines.vue、Layout.vue、labels.ts、PageSkeleton.vue）**
-- 验收：18 例 e2e 全绿且**零选择器改写**（仅加 class 不动 DOM 结构）；stat 新文案（stat-title/desc）走 vue-i18n 双语；明暗双主题下 stats/status 对比度抽查过关；删除 19 处手写卡 div。
+- 验收：e2e 全绿（dashboard.spec 两处定位器经 E3 授权同步改写）；stat 新文案（stat-title/desc）走 vue-i18n 双语；明暗双主题下 stats/status 对比度抽查过关；资源/过程两卡按 E3 保留，其余手写统计卡删除。
 - 回滚：按组件粒度独立 commit。
 
 **P1（1 迭代：tooltip、breadcrumbs、DataTable slot；PipelineDetail timeline 已降级 P2）**

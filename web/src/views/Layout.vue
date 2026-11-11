@@ -9,7 +9,7 @@
       <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
         <!-- shrink-0：<lg 右簇控件极多，左簇不加保护会被压到 0 宽，☰ 开关被盖住不可点 -->
         <div class="flex items-center gap-3 min-w-0 shrink-0">
-          <label for="nav-drawer" class="btn btn-ghost btn-sm lg:hidden" :aria-label="t('common.openNav')">☰</label>
+          <label for="nav-drawer" class="btn btn-ghost btn-sm lg:hidden"><span aria-hidden="true">☰</span><span class="sr-only">{{ t('common.openNav') }}</span></label>
           <span class="font-semibold truncate">{{ title }}</span>
         </div>
         <div class="flex items-center gap-3">
@@ -83,6 +83,7 @@
               :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
               :aria-disabled="item.denied || undefined"
               :title="item.denied || undefined"
+              @click="drawerOpen = false"
             >{{ item.name }}</router-link>
           </li>
         </nav>
