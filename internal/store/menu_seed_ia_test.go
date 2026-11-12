@@ -24,15 +24,17 @@ type wantMenuRow struct {
 // iaMenuWant is the authoritative registry (sidebar IA spec §2, S6 state): groups, in-group sorts,
 // scopes and required actions. Labels stay the DB English baseline (zh names live in the frontend dictionary).
 var iaMenuWant = map[string]wantMenuRow{
-	// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → releases → chat.
+	// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → defects → releases → chat.
 	// S6: system-requirements lands at sort 3; pipelines disables (its list page redirects, spec §4).
+	// T9 (spec §11): defects land at sort 5; releases/pipelines/chat shift to 6/7/8.
 	"sprints":             {"main.flow", "project", "feature:read", 1, true},
 	"features":            {"main.flow", "project", "feature:read", 2, true},
 	"system-requirements": {"main.flow", "project", "feature:read", 3, true},
 	"test-cases":          {"main.flow", "project", "feature:read", 4, true},
-	"releases":            {"main.flow", "project", "feature:read", 5, true},
-	"pipelines":           {"main.flow", "project", "feature:read", 6, false},
-	"chat":                {"main.flow", "project", "chat:use", 7, true},
+	"defects":             {"main.flow", "project", "feature:read", 5, true},
+	"releases":            {"main.flow", "project", "feature:read", 6, true},
+	"pipelines":           {"main.flow", "project", "feature:read", 7, false},
+	"chat":                {"main.flow", "project", "chat:use", 8, true},
 	"apis":             {"main.design", "project", "feature:read", 1, true},
 	"redis-keys":       {"main.design", "project", "feature:read", 2, true},
 	"database-designs": {"main.design", "project", "feature:read", 3, true},

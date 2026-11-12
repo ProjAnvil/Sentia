@@ -63,6 +63,15 @@ func (s *Server) projectOfTestCase(id int64) int64 {
 	return s.projectOfFeature(tc.FeatureID)
 }
 
+// projectOfDefect: defect -> feature -> project.
+func (s *Server) projectOfDefect(id int64) int64 {
+	var d model.Defect
+	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&d).Error; err != nil || d.ID == 0 {
+		return 0
+	}
+	return s.projectOfFeature(d.FeatureID)
+}
+
 // projectOfRelease: release record -> project via its feature.
 func (s *Server) projectOfRelease(id int64) int64 {
 	var rel model.Release

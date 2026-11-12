@@ -40,9 +40,8 @@ export default {
   // with interpolation placeholders ({err}/{action}…) are reduced to their
   // static wording — a parameterless t() drops placeholders, which would render
   // dangling punctuation. Keep in sync with zh-CN.ts.
-  // T8 full coverage: all 48 registry codes (internal/errcode/codes.go);
+  // T8 full coverage: all 50 registry codes (internal/errcode/codes.go);
   // both locale files share the exact same err.* key set.
-  // Sidebar IA S4 pre-lands DEFECT_NOT_FOUND/DEFECT_STATE_INVALID — their errcode registry entries land with S9.
   err: {
     AUTH_UNAUTHENTICATED: 'authentication required or session expired',
     AUTH_INVALID_CREDENTIALS: 'invalid email or password',

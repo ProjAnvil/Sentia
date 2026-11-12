@@ -40,8 +40,7 @@ export default {
   // the zh value of AUTH_INVALID_CREDENTIALS is the e2e auth.spec assertion baseline — do not change. en-US covers the same set.
   // Parameterized templates ({err}/{action} etc.) are recorded with their static semantics: a no-arg vue-i18n call drops
   // interpolation placeholders, and a verbatim template would render dangling punctuation.
-  // T8 full coverage: all 48 registry codes (internal/errcode/codes.go) recorded one by one; the two files share the same key set.
-  // Sidebar IA S4 pre-lands DEFECT_NOT_FOUND/DEFECT_STATE_INVALID — their errcode registry entries land with S9.
+  // T8 full coverage: all 50 registry codes (internal/errcode/codes.go) recorded one by one; the two files share the same key set.
   err: {
     AUTH_UNAUTHENTICATED: '未登录或会话过期',
     AUTH_INVALID_CREDENTIALS: '邮箱或密码错误',

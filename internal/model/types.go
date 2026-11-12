@@ -291,6 +291,48 @@ type TestCase struct {
 
 func (TestCase) TableName() string { return "test_cases" }
 
+// Defect: a quality defect tracked through its own state machine (sidebar IA spec §11).
+// MVP rows are filed manually by testers/developers (Source=manual); the P1 pipeline
+// auto-creation on test failure is out of scope here, but the trace columns
+// (PipelineRunID/TestCaseID, 0 = none) already exist so it lands without a migration.
+// Status: open | in_progress | fixed | verified | wont_fix (see DefectStatuses).
+type Defect struct {
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Title         string    `json:"title" gorm:"size:255"`
+	Severity      string    `json:"severity" gorm:"size:16"`             // blocker | major | minor
+	Status        string    `json:"status" gorm:"size:16;default:open"`  // open | in_progress | fixed | verified | wont_fix
+	Source        string    `json:"source" gorm:"size:16"`               // manual (P1 adds pipeline)
+	FeatureID     int64     `json:"feature_id" gorm:"index"`
+	RepoID        int64     `json:"repo_id"`                             // optional anchor, 0 = none
+	Description   string    `json:"description" gorm:"type:text"`        // fields aligned with TestCase (spec §11 MVP)
+	Preconditions string    `json:"preconditions" gorm:"type:text"`
+	Steps         string    `json:"steps" gorm:"type:text"`
+	Expected      string    `json:"expected" gorm:"type:text"`
+	PipelineRunID int64     `json:"pipeline_run_id"` // P1 dedup key part, 0 = manual
+	TestCaseID    int64     `json:"test_case_id"`    // P1 dedup key part, 0 = none
+	CreatedBy     string    `json:"created_by" gorm:"size:255"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+
+	FeatureTitle string `json:"feature_title" gorm:"-"`
+	RepoName     string `json:"repo_name" gorm:"-"`
+}
+
+func (Defect) TableName() string { return "defects" }
+
+// DefectEvent: one applied status transition of a defect (sidebar IA spec §11) —
+// the detail page's status-history list (GET /defects/:id/events) renders these rows.
+type DefectEvent struct {
+	ID         int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	DefectID   int64     `json:"defect_id" gorm:"index"`
+	FromStatus string    `json:"from_status" gorm:"size:16"`
+	ToStatus   string    `json:"to_status" gorm:"size:16"`
+	Actor      string    `json:"actor" gorm:"size:255"`
+	At         time.Time `json:"at"`
+}
+
+func (DefectEvent) TableName() string { return "defect_events" }
+
 // Template: generation template (A6), versioned.
 type Template struct {
 	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -550,11 +592,50 @@ func CanTransition(from, to string) bool {
 // stateIndex returns the index of a status in FeatureStates, -1 when unknown.
 func stateIndex(s string) int {
 	for i, v := range FeatureStates {
-		if v == s {
+		if s == v {
 			return i
 		}
 	}
 	return -1
+}
+
+// DefectStatuses: the legal defect statuses (sidebar IA spec §11).
+var DefectStatuses = []string{"open", "in_progress", "fixed", "verified", "wont_fix"}
+
+// DefectSeverities: the legal defect severity levels (sidebar IA spec §11).
+var DefectSeverities = []string{"blocker", "major", "minor"}
+
+// defectTransitions: the legal-edge set of the defect state machine (sidebar IA spec §11):
+// open -> in_progress -> fixed -> verified is the happy path, fixed -> open is the send-back,
+// any -> wont_fix is terminal, plus the admin-gated reopen wont_fix -> open (modeled as a
+// legal edge; the admin check itself is a permission decision living in the HTTP layer).
+var defectTransitions = map[string][]string{
+	"open":        {"in_progress", "wont_fix"},
+	"in_progress": {"fixed", "wont_fix"},
+	"fixed":       {"verified", "open", "wont_fix"},
+	"verified":    {"wont_fix"},
+	"wont_fix":    {"open"}, // admin only (guarded in the transition handler)
+}
+
+// CanTransitionDefect reports whether from -> to is a legal defect transition.
+// Unknown statuses (either side) are illegal.
+func CanTransitionDefect(from, to string) bool {
+	for _, t := range defectTransitions[from] {
+		if t == to {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidDefectSeverity reports whether s is a legal defect severity.
+func ValidDefectSeverity(s string) bool {
+	for _, v := range DefectSeverities {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // NextState returns the status after from.

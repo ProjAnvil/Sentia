@@ -96,6 +96,9 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	errcode.RegisterSentinel(store.ErrGateNotWaiting, errcode.GATE_NOT_WAITING)
 	errcode.RegisterSentinel(store.ErrGateReasonRequired, errcode.GATE_REASON_REQUIRED)
 	errcode.RegisterSentinel(store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID)
+	// T9 defect state-machine guard sentinel (sidebar IA spec §11, store/defects.go):
+	// illegal defect transitions surface as coded 409 exits.
+	errcode.RegisterSentinel(store.ErrDefectStateInvalid, errcode.DEFECT_STATE_INVALID)
 	// Gate-wait notifications: audit + CI webhook (the confirmer receives them via a subscribed bot).
 	e.OnGateWait = func(featureID int64, nodeID, title string) {
 		s.St.Audit(0, "system", "gate.pending", "workflow", featureID, fmt.Sprintf("%s %s 等待确认", nodeID, title))
@@ -379,6 +382,15 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/features/:id/system-requirements/generate-defaults", s.handleGenerateDefaultSysReqs)
 	api.Put("/system-requirements/:id", s.handleUpdateSystemRequirement)
 	api.Delete("/system-requirements/:id", s.handleDeleteSystemRequirement)
+
+	// Defect management (sidebar IA spec §11): CRUD + state machine + status history.
+	// Reads ride the group feature:read gate; writes are defect:write (testing/development/admin).
+	api.Get("/defects", s.handleDefects)
+	api.Post("/defects", s.handleCreateDefect)
+	api.Get("/defects/:id", s.handleGetDefect)
+	api.Put("/defects/:id", s.handleUpdateDefect)
+	api.Post("/defects/:id/transition", s.handleTransitionDefect)
+	api.Get("/defects/:id/events", s.handleDefectEvents)
 
 	// G1 Material graph
 	api.Get("/graph/impact", s.handleGraphImpact)

@@ -9,8 +9,10 @@ package errcode
 // (§3.2) = 48 codes total. The closing note under the §3.2 table mentions
 // "29 families, 38 domain codes, 49 total", but its own table lists only 37
 // domain rows and no 38th domain code (nor 49th code overall) appears anywhere
-// in the spec. The tables are the designated source of truth, so 48 codes are
-// registered here.
+// in the spec. The tables are the designated source of truth, so the 48 table
+// codes are registered here. Sidebar IA spec §11 (2026-11-12) appends the
+// defect domain beyond the error-code tables (DEFECT_NOT_FOUND/
+// DEFECT_STATE_INVALID): 48 + 2 = 50 codes registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -77,6 +79,10 @@ const (
 	GROUP_NOT_FOUND               Code = "GROUP_NOT_FOUND"
 	SETTING_UNKNOWN_KEY           Code = "SETTING_UNKNOWN_KEY"
 	GRAY_PERCENT_INVALID          Code = "GRAY_PERCENT_INVALID"
+	// Sidebar IA spec §11 (2026-11-12) appends the defect domain beyond the
+	// error-code spec tables: 48 table codes + 2 defect codes = 50 registered.
+	DEFECT_NOT_FOUND     Code = "DEFECT_NOT_FOUND"
+	DEFECT_STATE_INVALID Code = "DEFECT_STATE_INVALID"
 )
 
 func init() {
@@ -245,4 +251,11 @@ func init() {
 
 	// store/entities.go:366,418.
 	Register(GRAY_PERCENT_INVALID, 400, "gray percent must be 0-100")
+
+	// server/defects.go: GET/PUT /defects/:id, transition and events call sites
+	// (sidebar IA spec §11; store misses decode to this code like FEATURE_NOT_FOUND).
+	Register(DEFECT_NOT_FOUND, 404, "defect not found")
+
+	// store/defects.go TransitionDefect guard (sentinel ErrDefectStateInvalid binding).
+	Register(DEFECT_STATE_INVALID, 409, "defect state {from} does not allow {to}")
 }

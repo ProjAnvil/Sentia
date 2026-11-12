@@ -20,7 +20,8 @@ import (
 // Count note: the §3 tables enumerate 11 generic + 37 domain = 48 codes. The
 // closing note under the §3.2 table claims "38 domain / 49 total", but its own
 // table lists only 37 domain rows and no extra code exists anywhere in the
-// spec. The tables are the designated source of truth, hence 48 entries here.
+// spec. The tables are the designated source of truth, hence 48 table entries;
+// Sidebar IA spec §11 appends 2 defect-domain codes, so 50 entries total here.
 var specTable = []struct {
 	code     Code
 	status   int
@@ -38,7 +39,7 @@ var specTable = []struct {
 	{"NOT_FOUND", 404, "resource not found"},
 	{"CONFLICT", 409, "conflict"},
 	{"RATE_LIMITED", 429, "rate limited"},
-	// §3.2 domain codes (37).
+	// §3.2 domain codes (37) + Sidebar IA spec §11 defect rows (2).
 	{"FEATURE_NOT_FOUND", 404, "feature not found"},
 	{"FEATURE_STATE_INVALID", 409, "feature state {from} does not allow {to}"},
 	{"REPO_NOT_FOUND", 404, "repo not found"},
@@ -76,14 +77,17 @@ var specTable = []struct {
 	{"GROUP_NOT_FOUND", 404, "group not found: {name}"},
 	{"SETTING_UNKNOWN_KEY", 400, "unknown setting key: {key}"},
 	{"GRAY_PERCENT_INVALID", 400, "gray percent must be 0-100"},
+	// Sidebar IA spec §11 additions (2): defect domain beyond the error-code tables.
+	{"DEFECT_NOT_FOUND", 404, "defect not found"},
+	{"DEFECT_STATE_INVALID", 409, "defect state {from} does not allow {to}"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 48 codes, each with the spec's HTTP status and
-// verbatim message template, and well-formed placeholders.
+// spec list: exactly the 50 codes (48 spec-table + 2 sidebar-IA §11 defect rows),
+// each with the spec's HTTP status and verbatim message template, and well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 48 {
-		t.Fatalf("hardcoded spec table must hold 48 codes, got %d", len(specTable))
+	if len(specTable) != 50 {
+		t.Fatalf("hardcoded spec table must hold 50 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

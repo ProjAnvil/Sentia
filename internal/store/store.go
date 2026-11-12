@@ -131,6 +131,7 @@ func (s *Store) migrateBase() error {
 		&model.TestCase{}, &model.Template{}, &model.Feature{}, &model.Sprint{},
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // material linkage v2 (spec §9.2/§9.3)
+		&model.Defect{}, &model.DefectEvent{}, // defect domain (sidebar IA spec §11)
 		&model.WorkflowRun{}, &model.WorkflowNode{},
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
@@ -298,6 +299,10 @@ func (s *Store) Seed() error {
 		{"admin", "material:write", true}, {"project_admin", "material:write", true},
 		{"product", "material:write", false}, {"development", "material:write", false},
 		{"testing", "material:write", false}, {"operations", "material:write", false}, {"architect", "material:write", false},
+		// Defect domain (sidebar IA spec §11): testers and developers file and work defects; admin too.
+		// Other roles stay absent (= denied by default).
+		{"testing", "defect:write", true}, {"development", "defect:write", true},
+		{"admin", "defect:write", true},
 	}
 	for _, m := range matrix {
 		entry := model.RoleMatrixEntry{Role: m.role, Action: m.action, Allowed: m.allow}
@@ -416,20 +421,21 @@ func (s *Store) SeedGroupsOnly() error {
 // (legacy main/settings rows keep rendering). Rows upsert on the key: an existing database converges to the
 // built-in groups/sorts/enabled on restart (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
-// The defects row is seeded by its owning task (T9), not here.
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
-		// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → releases → chat.
+		// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → defects → releases → chat.
 		{Key: "sprints", Label: "Sprints", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "features", Label: "Features", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		// S6 (spec §3/§5): the new system-requirements page lands between features and test-cases.
 		{Key: "system-requirements", Label: "System Requirements", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
 		{Key: "test-cases", Label: "Test Cases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
-		{Key: "releases", Label: "Releases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: true},
+		// T9 (spec §11): defects land between test-cases and releases; flow sorts after them shift by one.
+		{Key: "defects", Label: "Defects", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: true},
+		{Key: "releases", Label: "Releases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 6, Enabled: true},
 		// S6 (spec §4): the /pipelines list page redirects to /system-requirements?view=executions, so the
 		// menu row disables (routes /pipelines/new and /pipelines/:id stay; the row itself is kept for rollback).
-		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 6, Enabled: false},
-		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 7, Enabled: true},
+		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 7, Enabled: false},
+		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 8, Enabled: true},
 		// main.design 设计管理: apis → redis-keys → database-designs → enum-designs.
 		// Design materials v2 (Task 6) keep feature:read visibility; the write side stays on entity:write.
 		{Key: "apis", Label: "APIs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
