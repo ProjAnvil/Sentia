@@ -6,14 +6,14 @@
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
-      >接入代码库</button>
+      >{{ t('repo.add') }}</button>
       <!-- Scan import (RepoScan P0): batch registration via directory probing -->
       <button
         class="btn btn-sm"
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="scanDlg = true"
-      >扫描接入</button>
+      >{{ t('repo.scanBtn') }}</button>
     </div>
 
     <DataTable
@@ -24,11 +24,11 @@
       :error="error"
       :columns="8"
       :highlight-id="highlightId"
-      :searchable="{ placeholder: '搜索名称 / 项目 / 地址', predicate: matchRepo }"
+      :searchable="{ placeholder: t('repo.searchPh'), predicate: matchRepo }"
       @retry="reload"
     >
       <template #columns>
-        <th>名称</th><th>项目</th><th>地址 / 路径</th><th>文件</th><th>API 分组</th><th>接口</th><th>数据库</th><th></th>
+        <th>{{ t('repo.colName') }}</th><th>{{ t('repo.colProject') }}</th><th>{{ t('repo.colUrl') }}</th><th>{{ t('repo.colFiles') }}</th><th>{{ t('repo.colApiGroups') }}</th><th>{{ t('repo.colApis') }}</th><th>{{ t('repo.colDatabases') }}</th><th></th>
       </template>
       <template #row="{ row, highlighted }">
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
@@ -41,7 +41,7 @@
                 v-if="isAllProjects"
                 class="badge badge-ghost badge-sm text-base-content/50 hover:badge-warning"
                 :class="{ 'btn-disabled': !canWrite }"
-                :title="canWrite ? '未关联项目，点击补挂' : deniedText"
+                :title="canWrite ? t('repo.unlinkedTitle') : deniedText"
                 @click="openAttachProject(row)"
               >{{ unlinkedProjectLabel }}</button>
               <span v-else class="text-xs text-base-content/40">—</span>
@@ -59,7 +59,7 @@
                 v-for="g in groupsOf(row.id)"
                 :key="g.id"
                 class="badge badge-ghost badge-sm hover:badge-primary"
-                :title="`在 API 接口页管理「${g.name}」的挂靠`"
+                :title="t('repo.manageAttachTitle', { name: g.name })"
                 @click="router.push({ path: '/apis', query: { group: String(g.id) } })"
               >{{ g.name }}</button>
               <span v-if="!groupsOf(row.id).length" class="text-xs text-base-content/30">—</span>
@@ -76,10 +76,10 @@
               :disabled="scanningId === row.id"
               @click="scan(row)"
             >
-              <span v-if="scanningId === row.id" class="loading loading-spinner loading-xs"></span>感知索引
+              <span v-if="scanningId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('repo.perceptionIndex') }}
             </button>
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
-              <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" aria-label="更多操作">更多 ▾</button>
+              <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" :aria-label="t('repo.moreAria')">{{ t('repo.more') }}</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
                 <!-- AI perception design (Task 10): entity:write gate; dispatch → 2s latest polling; done turns the menu item into "view draft" -->
                 <li>
@@ -95,16 +95,16 @@
                 </li>
                 <!-- Browse-code drawer (Task 4A): read-only action, no canWrite gate (same as "file/KB") -->
                 <li><button style="min-height: 36px" @click="openCodeBrowser(row)">{{ t('repoBrowser.browse') }}</button></li>
-                <li><button style="min-height: 36px" @click="showFiles(row)">文件</button></li>
+                <li><button style="min-height: 36px" @click="showFiles(row)">{{ t('repo.filesBtn') }}</button></li>
                 <li><button style="min-height: 36px" @click="showKB(row)">KB</button></li>
-                <li><button style="min-height: 36px" :class="{ 'text-primary': canWrite }" :disabled="!canWrite" @click="openEdit(row)">编辑</button></li>
-                <li class="border-t border-base-200"><button class="text-error" style="min-height: 36px" :disabled="!canWrite" @click="del(row)">删除</button></li>
+                <li><button style="min-height: 36px" :class="{ 'text-primary': canWrite }" :disabled="!canWrite" @click="openEdit(row)">{{ t('repo.edit') }}</button></li>
+                <li class="border-t border-base-200"><button class="text-error" style="min-height: 36px" :disabled="!canWrite" @click="del(row)">{{ t('repo.del') }}</button></li>
               </ul>
             </div>
             <!-- A5: perception-index progress bar (4px, indeterminate) -->
             <div v-if="scanningId === row.id" class="w-full">
-              <p class="text-xs text-base-content/50 mt-0.5">{{ scanHint || '感知索引中…' }}</p>
-              <p v-if="scanSlow" class="text-xs text-base-content/40">任务较大，可能需要 1–2 分钟，可先处理其他页面</p>
+              <p class="text-xs text-base-content/50 mt-0.5">{{ scanHint || t('repo.perceptionRunning') }}</p>
+              <p v-if="scanSlow" class="text-xs text-base-content/40">{{ t('repo.slowHint') }}</p>
               <progress class="progress progress-info w-full h-1" :aria-hidden="true"></progress>
             </div>
             <!-- AI perception status (Task 10): running=indeterminate while polling; failed=backend Result copy visible inline -->
@@ -118,27 +118,27 @@
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          还没有代码库——<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">接入代码库</button>
-          或<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="scanDlg = true">扫描接入</button>
+          {{ t('repo.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('repo.add') }}</button>
+          {{ t('repo.or') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="scanDlg = true">{{ t('repo.scanBtn') }}</button>
         </template>
         <template v-else>
-          没有匹配的代码库，可能已被删除 <button class="btn btn-xs" @click="keyword = ''">清除搜索</button>
+          {{ t('repo.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('repo.clearSearch') }}</button>
         </template>
       </template>
     </DataTable>
 
     <!-- Register / edit (AppModal + useForm, A3) -->
-    <AppModal :open="dlg" :title="form.id ? '编辑代码库' : '接入代码库'" max-w="max-w-xl" @close="dlg = false">
+    <AppModal :open="dlg" :title="form.id ? t('repo.editTitle') : t('repo.add')" max-w="max-w-xl" @close="dlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('repo.requiredHint') }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">项目</legend>
+          <legend class="fieldset-legend">{{ t('repo.colProject') }}</legend>
           <select v-model="form.project_id" class="select select-bordered w-full">
             <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">名称<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('repo.colName') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.name"
             class="input input-bordered w-full"
@@ -146,45 +146,45 @@
             :aria-invalid="!!errors.name"
             :aria-describedby="errors.name ? 'err-name' : undefined"
           />
-          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ errors.name }}</p>
+          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('repo.errName') }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">地址 / 本地路径<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('repo.urlLegend') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <div class="join w-full">
             <input
               v-model="form.url"
               class="input input-bordered join-item w-full"
-              placeholder="git 地址或本地目录路径"
+              :placeholder="t('repo.urlPh')"
               :class="{ 'input-error': errors.url }"
               :aria-invalid="!!errors.url"
               :aria-describedby="errors.url ? 'err-url' : undefined"
             />
             <!-- Browse: raises the server-side directory browser for local-path cases (git remote URLs need no browsing) -->
-            <button class="btn join-item" type="button" title="浏览本地目录" @click="browseDlg = true">浏览</button>
+            <button class="btn join-item" type="button" :title="t('repo.browseTitle')" @click="browseDlg = true">{{ t('scan.browse') }}</button>
           </div>
-          <p v-if="errors.url" id="err-url" class="text-xs text-error mt-1" role="alert">{{ errors.url }}</p>
+          <p v-if="errors.url" id="err-url" class="text-xs text-error mt-1" role="alert">{{ t(errors.url) }}</p>
         </fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">访问 Token</legend><input v-model="form.token" type="password" class="input input-bordered w-full" placeholder="落库前加密" /></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('repo.tokenLegend') }}</legend><input v-model="form.token" type="password" class="input input-bordered w-full" :placeholder="t('repo.tokenPh')" /></fieldset>
         <div class="grid grid-cols-2 gap-3">
-          <fieldset class="fieldset"><legend class="fieldset-legend">分支策略</legend><input v-model="form.branch_strategy" class="input input-bordered w-full" placeholder="trunk-based / gitflow" /></fieldset>
-          <fieldset class="fieldset"><legend class="fieldset-legend">默认分支</legend><input v-model="form.default_branch" class="input input-bordered w-full" placeholder="main" /></fieldset>
+          <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('repo.branchLegend') }}</legend><input v-model="form.branch_strategy" class="input input-bordered w-full" placeholder="trunk-based / gitflow" /></fieldset>
+          <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('repo.defaultBranchLegend') }}</legend><input v-model="form.default_branch" class="input input-bordered w-full" placeholder="main" /></fieldset>
         </div>
-        <fieldset class="fieldset"><legend class="fieldset-legend">描述</legend><textarea v-model="form.description" class="textarea textarea-bordered w-full"></textarea></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('repo.descLegend') }}</legend><textarea v-model="form.description" class="textarea textarea-bordered w-full"></textarea></fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">取消</button>
+        <button class="btn" @click="dlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="savingForm" @click="save">
-          <span v-if="savingForm" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="savingForm" class="loading loading-spinner loading-sm"></span>{{ t('repo.save') }}
         </button>
       </div>
       <FolderPicker :open="browseDlg" :initial="form.url" @close="browseDlg = false" @pick="form.url = $event" />
     </AppModal>
 
     <!-- Attach project (§4.2 inline quick entry: the convergence point for unlinked repos) -->
-    <AppModal :open="attachDlg" title="补挂项目" @close="attachDlg = false">
-      <p class="text-xs text-base-content/50 mb-3">「{{ attachRepo?.name }}」尚未关联项目，选择归属后保存。</p>
+    <AppModal :open="attachDlg" :title="t('repo.attachProjectTitle')" @close="attachDlg = false">
+      <p class="text-xs text-base-content/50 mb-3">{{ t('repo.attachProjectHint', { name: attachRepo?.name }) }}</p>
       <fieldset class="fieldset">
-        <legend class="fieldset-legend">项目<span class="text-error" aria-hidden="true">*</span></legend>
+        <legend class="fieldset-legend">{{ t('repo.colProject') }}<span class="text-error" aria-hidden="true">*</span></legend>
         <select
           v-model="attachProjectId"
           class="select select-bordered w-full"
@@ -192,40 +192,40 @@
           :aria-invalid="!!attachErr"
           :aria-describedby="attachErr ? 'err-attach-project' : undefined"
         >
-          <option disabled :value="0">选择项目</option>
+          <option disabled :value="0">{{ t('repo.pickProject') }}</option>
           <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
-        <p v-if="attachErr" id="err-attach-project" class="text-xs text-error mt-1" role="alert">{{ attachErr }}</p>
+        <p v-if="attachErr" id="err-attach-project" class="text-xs text-error mt-1" role="alert">{{ t('repo.errPickProject') }}</p>
       </fieldset>
       <div class="modal-action">
-        <button class="btn" @click="attachDlg = false">取消</button>
+        <button class="btn" @click="attachDlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="attaching" @click="saveAttachProject">
-          <span v-if="attaching" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="attaching" class="loading loading-spinner loading-sm"></span>{{ t('repo.save') }}
         </button>
       </div>
     </AppModal>
 
-    <AppModal :open="fileDlg" :title="`文件索引 · ${current?.name || ''}`" max-w="max-w-2xl" @close="fileDlg = false">
+    <AppModal :open="fileDlg" :title="t('repo.filesTitle', { name: current?.name || '' })" max-w="max-w-2xl" @close="fileDlg = false">
       <div class="max-h-[60vh] overflow-y-auto">
         <table class="table table-zebra table-sm">
-          <thead><tr><th>路径</th><th>大小</th><th>哈希</th></tr></thead>
+          <thead><tr><th>{{ t('repo.colPath') }}</th><th>{{ t('repo.colSize') }}</th><th>{{ t('repo.colHash') }}</th></tr></thead>
           <tbody>
             <tr v-for="f in files" :key="f.path"><td class="text-xs">{{ f.path }}</td><td>{{ f.size }}</td><td class="text-xs">{{ f.content_hash }}</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="modal-action"><button class="btn" @click="fileDlg = false">关闭</button></div>
+      <div class="modal-action"><button class="btn" @click="fileDlg = false">{{ t('repo.close') }}</button></div>
     </AppModal>
 
-    <AppModal :open="kbDlg" :title="`感知 KB · ${current?.name || ''}`" max-w="max-w-3xl" @close="kbDlg = false">
-      <div v-if="!kbDocs.length" class="text-sm text-base-content/40 py-6 text-center">尚未感知，点击「感知索引」生成</div>
+    <AppModal :open="kbDlg" :title="t('repo.kbTitle', { name: current?.name || '' })" max-w="max-w-3xl" @close="kbDlg = false">
+      <div v-if="!kbDocs.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('repo.kbEmpty') }}</div>
       <div v-else>
         <div class="tabs tabs-bordered mb-2">
           <button v-for="k in kbDocs" :key="k.kind" class="tab" :class="{ 'tab-active': kbTab === k.kind }" @click="kbTab = k.kind">{{ k.kind }}</button>
         </div>
         <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-[55vh] overflow-auto">{{ kbDocs.find((k) => k.kind === kbTab)?.content }}</pre>
       </div>
-      <div class="modal-action"><button class="btn" @click="kbDlg = false">关闭</button></div>
+      <div class="modal-action"><button class="btn" @click="kbDlg = false">{{ t('repo.close') }}</button></div>
     </AppModal>
 
     <!-- Scan import (RepoScan P0): directory probe → preview checkboxes → batch registration -->
@@ -325,12 +325,15 @@ const matchRepo = (row: any, kw: string) =>
 
 // ---------- Register / edit form (useForm, A3: name required, URL required + pattern) ----------
 const dlg = ref(false)
+// msgs are markers; display copy comes from t('repo.err*') in the template (locale-safe).
+// The url field has two rules (required + pattern), so its msgs carry t-keys and the
+// template renders t(errors.url) to keep the which-rule distinction locale-safe.
 const { form, errors, submitting: savingForm, run, reset } = useForm(
   {
-    name: [{ type: 'required', msg: '请输入名称' }],
+    name: [{ type: 'required', msg: 'name' }],
     url: [
-      { type: 'required', msg: '请输入地址或本地路径' },
-      { type: 'pattern', value: /^(https?:\/\/|\/|\w)/, msg: 'git 地址或本地目录路径' },
+      { type: 'required', msg: 'repo.errUrl' },
+      { type: 'pattern', value: /^(https?:\/\/|\/|\w)/, msg: 'repo.urlPh' },
     ],
   },
   { id: null as number | null, project_id: null as number | null, name: '', url: '', token: '', branch_strategy: '', default_branch: 'main', description: '' },
@@ -361,9 +364,9 @@ async function save() {
 const scanningId = ref<number | null>(null)
 const { run: runScan, hint: scanHint, slow: scanSlow } = useLongTask(async (row: any) => {
   const { data } = await api.post(`/repos/${row.id}/scan`, { force: true })
-  toast(`已感知 ${data.files} 个文件${data.head ? '，HEAD ' + data.head.slice(0, 8) : ''}`, 'success')
+  toast(data.head ? t('repo.scannedToastHead', { n: data.files, head: data.head.slice(0, 8) }) : t('repo.scannedToast', { n: data.files }), 'success')
   load()
-}, { label: '感知索引' })
+}, { label: t('repo.perceptionIndex') })
 
 async function scan(row: any) {
   if (!canWrite.value || scanningId.value) return
@@ -515,7 +518,7 @@ function openAttachProject(row: any) {
 
 async function saveAttachProject() {
   if (!attachProjectId.value) {
-    attachErr.value = '请选择项目'
+    attachErr.value = 'project' // truthy marker; display copy via t('repo.errPickProject') in the template
     return
   }
   attaching.value = true
@@ -523,7 +526,7 @@ async function saveAttachProject() {
     // Full body (same path as the edit form): an empty token keeps the original ciphertext
     await api.put(`/repos/${attachRepo.value.id}`, { ...attachRepo.value, project_id: attachProjectId.value })
     attachDlg.value = false
-    toast(`已补挂到 ${projects.value.find((p) => p.id === attachProjectId.value)?.name || ''}`, 'success')
+    toast(t('repo.attachedToast', { name: projects.value.find((p) => p.id === attachProjectId.value)?.name || '' }), 'success')
     load()
   } catch (e) {
     toast(errMsg(e), 'error')
@@ -556,7 +559,7 @@ async function showKB(row: any) {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除代码库 ${row.name}？`))) return
+  if (!(await confirmDialog(t('repo.deleteConfirm', { name: row.name })))) return
   try {
     await api.delete(`/repos/${row.id}`)
     load()

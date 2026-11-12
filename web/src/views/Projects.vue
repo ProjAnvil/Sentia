@@ -6,13 +6,13 @@
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
-      >新建项目</button>
+      >{{ t('proj.create') }}</button>
     </div>
     <div class="card bg-base-100 shadow-sm">
       <table class="table table-zebra">
-        <thead><tr><th>ID</th><th>名称</th><th>归属组</th><th>功能数</th><th>代码库数</th><th></th></tr></thead>
+        <thead><tr><th>ID</th><th>{{ t('proj.colName') }}</th><th>{{ t('proj.colGroup') }}</th><th>{{ t('proj.colFeatureCount') }}</th><th>{{ t('proj.colRepoCount') }}</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="!list.length"><td colspan="6" class="text-center text-base-content/40 py-8">还没有项目——<button class="btn btn-xs btn-ghost text-primary" @click="openCreate">新建项目</button></td></tr>
+          <tr v-if="!list.length"><td colspan="6" class="text-center text-base-content/40 py-8">{{ t('proj.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" @click="openCreate">{{ t('proj.create') }}</button></td></tr>
           <tr
             v-for="row in list"
             :key="row.id"
@@ -25,23 +25,23 @@
             <td>{{ row.feature_count }}</td>
             <td>
               <!-- Repo count is clickable: jumps to Repos with ?project= (the Layout syncer adopts it as the global scope, §4.2) -->
-              <button class="link link-hover" :title="`查看「${row.name}」的代码库`" @click="goRepos(row)">{{ row.repo_count }}</button>
+              <button class="link link-hover" :title="t('proj.viewRepos', { name: row.name })" @click="goRepos(row)">{{ row.repo_count }}</button>
             </td>
             <td class="text-right whitespace-nowrap">
-              <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">编辑</button>
-              <button class="btn btn-xs btn-ghost text-primary" @click="openMembers(row)">成员</button>
-              <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">删除</button>
+              <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('proj.edit') }}</button>
+              <button class="btn btn-xs btn-ghost text-primary" @click="openMembers(row)">{{ t('proj.members') }}</button>
+              <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('proj.del') }}</button>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
 
-    <AppModal :open="dlg" :title="form.id ? '编辑项目' : '新建项目'" @close="dlg = false">
+    <AppModal :open="dlg" :title="form.id ? t('proj.editTitle') : t('proj.create')" @close="dlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('proj.requiredHint') }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">名称<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('proj.colName') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.name"
             class="input input-bordered w-full"
@@ -49,20 +49,20 @@
             :aria-invalid="!!errors.name"
             :aria-describedby="errors.name ? 'err-name' : undefined"
           />
-          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ errors.name }}</p>
+          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('proj.errName') }}</p>
         </fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">描述</legend><textarea v-model="form.description" class="textarea textarea-bordered w-full"></textarea></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('proj.descLegend') }}</legend><textarea v-model="form.description" class="textarea textarea-bordered w-full"></textarea></fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">归属组</legend>
+          <legend class="fieldset-legend">{{ t('proj.colGroup') }}</legend>
           <select v-model="form.group_name" class="select select-bordered w-full">
             <option v-for="g in groups" :key="g.name" :value="g.name">{{ g.name }}</option>
           </select>
         </fieldset>
         <!-- P2-5: native date inputs + end ≥ start validation -->
         <div class="grid grid-cols-2 gap-3">
-          <fieldset class="fieldset"><legend class="fieldset-legend">开始</legend><input v-model="form.start_date" type="date" class="input input-bordered w-full" /></fieldset>
+          <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('proj.start') }}</legend><input v-model="form.start_date" type="date" class="input input-bordered w-full" /></fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">结束</legend>
+            <legend class="fieldset-legend">{{ t('proj.end') }}</legend>
             <input
               v-model="form.end_date" type="date"
               class="input input-bordered w-full"
@@ -70,51 +70,51 @@
               :aria-invalid="!!errors.end_date"
               :aria-describedby="errors.end_date ? 'err-end_date' : undefined"
             />
-            <p v-if="errors.end_date" id="err-end_date" class="text-xs text-error mt-1" role="alert">{{ errors.end_date }}</p>
+            <p v-if="errors.end_date" id="err-end_date" class="text-xs text-error mt-1" role="alert">{{ t('proj.errDateOrder') }}</p>
           </fieldset>
         </div>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">取消</button>
+        <button class="btn" @click="dlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
-          <span v-if="saving" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('proj.save') }}
         </button>
       </div>
     </AppModal>
 
-    <AppModal :open="memberDlg" :title="`项目成员${memberProject ? ` · ${memberProject.name}` : ''}`" @close="memberDlg = false">
+    <AppModal :open="memberDlg" :title="memberProject ? t('proj.membersTitle', { name: memberProject.name }) : t('proj.membersLabel')" @close="memberDlg = false">
       <div class="overflow-x-auto">
         <table class="table table-zebra table-sm">
-          <thead><tr><th>姓名</th><th>角色</th><th></th></tr></thead>
+          <thead><tr><th>{{ t('proj.colUserName') }}</th><th>{{ t('proj.colRole') }}</th><th></th></tr></thead>
           <tbody>
             <tr v-for="m in members" :key="m.user_id">
               <td>{{ m.user?.name || `#${m.user_id}` }}</td>
               <td><span class="badge badge-sm badge-ghost">{{ m.role }}</span></td>
               <td class="text-right">
-                <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="removeMember(m)">移除</button>
+                <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="removeMember(m)">{{ t('proj.removeBtn') }}</button>
               </td>
             </tr>
-            <tr v-if="!members.length"><td colspan="3" class="text-center opacity-50">暂无成员</td></tr>
+            <tr v-if="!members.length"><td colspan="3" class="text-center opacity-50">{{ t('proj.noMembers') }}</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="divider text-xs my-2">添加成员</div>
+      <div class="divider text-xs my-2">{{ t('proj.addMember') }}</div>
       <div class="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">用户</legend>
+          <legend class="fieldset-legend">{{ t('proj.userLegend') }}</legend>
           <select v-model="memberForm.user_id" class="select select-bordered w-full">
-            <option disabled value="">选择用户</option>
+            <option disabled value="">{{ t('proj.pickUser') }}</option>
             <option v-for="u in candidateUsers" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
           </select>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">角色</legend>
+          <legend class="fieldset-legend">{{ t('proj.colRole') }}</legend>
           <input v-model="memberForm.role" class="input input-bordered w-full" placeholder="owner/member" />
         </fieldset>
-        <button class="btn btn-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="addMember">添加</button>
+        <button class="btn btn-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="addMember">{{ t('proj.addBtn') }}</button>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="memberDlg = false">关闭</button>
+        <button class="btn" @click="memberDlg = false">{{ t('proj.close') }}</button>
       </div>
     </AppModal>
   </div>
@@ -123,6 +123,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
@@ -131,6 +132,7 @@ import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 
+const { t } = useI18n()
 const auth = useAuth()
 const projectStore = useProject()
 const route = useRoute()
@@ -175,17 +177,19 @@ const candidateUsers = computed(() =>
 )
 
 // A3: name required; end ≥ start (custom)
+// msgs are truthy markers; display copy comes from t('proj.err*') in the template (locale-safe)
 const { form, errors, run, reset } = useForm(
   {
-    name: [{ type: 'required', msg: '请输入名称' }],
+    name: [{ type: 'required', msg: 'name' }],
     end_date: [
       {
         type: 'custom',
-        msg: '结束日期不能早于开始日期',
+        msg: 'date-order',
         check: (_v: string, f: any) => !f.start_date || !f.end_date || f.end_date >= f.start_date,
       },
     ],
   },
+  // '开发' is the DB group-name seed value (matches GET /groups rows), not display copy — left verbatim like the Org.vue ruling
   { id: null as number | null, name: '', description: '', group_name: '开发', start_date: '', end_date: '' },
 )
 
@@ -203,6 +207,7 @@ function goRepos(row: any) {
 }
 function openCreate() {
   if (!canWrite.value) return
+  // '开发' fallback matches the DB group-name seed (see the useForm initial-state ruling)
   reset({ group_name: groups.value[0]?.name || '开发' })
   dlg.value = true
 }
@@ -225,7 +230,7 @@ async function save() {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除项目 ${row.name}？`))) return
+  if (!(await confirmDialog(t('proj.deleteConfirm', { name: row.name })))) return
   await api.delete(`/projects/${row.id}`)
   load()
 }
@@ -251,7 +256,7 @@ async function loadMembers() {
 }
 async function addMember() {
   if (!canWrite.value) return
-  if (!memberForm.value.user_id) { toast('请选择用户', 'warning'); return }
+  if (!memberForm.value.user_id) { toast(t('proj.errPickUser'), 'warning'); return }
   try {
     await api.post(`/projects/${memberProject.value.id}/members`, {
       user_id: memberForm.value.user_id,
@@ -264,7 +269,7 @@ async function addMember() {
 async function removeMember(m: any) {
   if (!canWrite.value) return
   const name = m.user?.name || `#${m.user_id}`
-  if (!(await confirmDialog(`移除成员 ${name}？`))) return
+  if (!(await confirmDialog(t('proj.removeConfirm', { name })))) return
   try {
     await api.delete(`/projects/${memberProject.value.id}/members/${m.user_id}`)
     loadMembers()

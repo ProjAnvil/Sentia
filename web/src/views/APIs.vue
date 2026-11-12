@@ -2,22 +2,22 @@
   <div>
     <!-- Four-state contract: first-load skeleton / error retry / content (empty-group guide + main layout) -->
     <PageSkeleton v-if="loading" variant="table" />
-    <ErrorState v-else-if="error" :error="error" title="列表加载失败" @retry="reload" />
+    <ErrorState v-else-if="error" :error="error" :title="t('apis.loadFailed')" @retry="reload" />
 
     <template v-else>
       <!-- No groups: empty-state guide to create one first -->
       <div v-if="!groups.length" class="card bg-base-100 shadow-sm py-16 text-center">
-        <h3 class="font-bold text-lg mb-2">还没有 API 分组</h3>
-        <p class="text-sm text-base-content/60 mb-4">Knot 引擎按「分组 → 接口」两级管理 API。先创建一个分组（可对应原代码库 / 服务名），再往里添加接口。</p>
-        <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup">新建分组</button>
+        <h3 class="font-bold text-lg mb-2">{{ t('apis.emptyGroupsTitle') }}</h3>
+        <p class="text-sm text-base-content/60 mb-4">{{ t('apis.emptyGroupsDesc') }}</p>
+        <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup">{{ t('apis.createGroup') }}</button>
       </div>
 
       <div v-else class="flex flex-col lg:flex-row gap-4 items-stretch">
       <!-- Left: group list -->
       <aside class="card bg-base-100 shadow-sm w-full lg:w-56 shrink-0 flex flex-col">
         <div class="flex items-center justify-between px-4 pt-4 pb-1">
-          <span class="text-sm font-semibold">分组</span>
-          <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup">新建</button>
+          <span class="text-sm font-semibold">{{ t('apis.groups') }}</span>
+          <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup">{{ t('apis.newBtn') }}</button>
         </div>
         <ul ref="sidebarEl" class="p-2">
           <li
@@ -38,14 +38,14 @@
                 <span v-if="repoNamesOf(g.id).length > 2" class="badge badge-ghost badge-xs">+{{ repoNamesOf(g.id).length - 2 }}</span>
               </div>
               <div v-else class="mt-0.5">
-                <span class="badge badge-xs" :class="flashOrphans ? 'badge-error' : 'badge-warning'">未挂靠</span>
+                <span class="badge badge-xs" :class="flashOrphans ? 'badge-error' : 'badge-warning'">{{ t('apis.orphanBadge') }}</span>
               </div>
             </div>
             <!-- P1-2: the single entry point for attach editing (hover action group) -->
             <span class="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-              <button class="btn btn-xs btn-ghost px-1" title="挂靠代码库" :class="{ 'btn-disabled': !canWrite }" @click.stop="openAttach(g)">挂靠</button>
-              <button class="btn btn-xs btn-ghost px-1" title="重命名" :class="{ 'btn-disabled': !canWrite }" @click.stop="renameGroup(g)">重命名</button>
-              <button class="btn btn-xs btn-ghost px-1 text-error" title="删除分组" :class="{ 'btn-disabled': !canWrite }" @click.stop="delGroup(g)">删除</button>
+              <button class="btn btn-xs btn-ghost px-1" :title="t('apis.attachTitle')" :class="{ 'btn-disabled': !canWrite }" @click.stop="openAttach(g)">{{ t('apis.attachBtn') }}</button>
+              <button class="btn btn-xs btn-ghost px-1" :title="t('apis.rename')" :class="{ 'btn-disabled': !canWrite }" @click.stop="renameGroup(g)">{{ t('apis.rename') }}</button>
+              <button class="btn btn-xs btn-ghost px-1 text-error" :title="t('apis.delGroupTitle')" :class="{ 'btn-disabled': !canWrite }" @click.stop="delGroup(g)">{{ t('apis.del') }}</button>
             </span>
           </li>
         </ul>
@@ -55,7 +55,7 @@
           class="m-2 mt-auto rounded-lg border border-warning/40 bg-warning/10 p-2 text-left text-warning text-xs leading-relaxed"
           @click="flashOrphanBadges"
         >
-          {{ orphanGroups.length }} 个分组未挂靠代码库，不进图谱与 B3 探索
+          {{ t('apis.orphanSummary', { n: orphanGroups.length }) }}
         </button>
       </aside>
 
@@ -63,20 +63,20 @@
       <div class="flex-1 min-w-0 w-full">
         <div class="flex gap-2 mb-3 flex-wrap items-center">
           <div class="join">
-            <input v-model.trim="keyword" class="input input-bordered input-sm join-item w-64" placeholder="搜索名称 / 路径（全部分组）" />
+            <input v-model.trim="keyword" class="input input-bordered input-sm join-item w-64" :placeholder="t('apis.searchPh')" />
             <span v-if="searching" class="btn btn-sm btn-ghost pointer-events-none join-item"><span class="loading loading-spinner loading-xs"></span></span>
           </div>
           <!-- Entry-point group (apis-entry redesign): create API / create group / import as peer entries, export de-emphasized last.
                Create API no longer requires a selected group — the modal picks the group explicitly. -->
-          <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openCreate"><Icon name="plus" :size="16" />新建接口</button>
-          <button class="btn btn-outline btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup"><Icon name="folder-plus" :size="16" />新建分组</button>
-          <button class="btn btn-outline btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openImport"><Icon name="upload" :size="16" />导入</button>
-          <button class="btn btn-ghost btn-sm" :disabled="!apis.length" @click="openExport">导出</button>
+          <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openCreate"><Icon name="plus" :size="16" />{{ t('apis.createApi') }}</button>
+          <button class="btn btn-outline btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup"><Icon name="folder-plus" :size="16" />{{ t('apis.createGroup') }}</button>
+          <button class="btn btn-outline btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openImport"><Icon name="upload" :size="16" />{{ t('apis.importBtn') }}</button>
+          <button class="btn btn-ghost btn-sm" :disabled="!apis.length" @click="openExport">{{ t('apis.exportBtn') }}</button>
         </div>
 
         <!-- Cross-group server search result notice (empty keyword returns to the current-group view) -->
         <p v-if="searchMode" class="text-xs text-base-content/50 mb-1">
-          搜索「{{ keyword }}」共 {{ searchTotal }} 条<template v-if="truncated">，仅显示前 {{ searchRows.length }} 条，可细化关键词</template>；点击分组名可跳转到该分组
+          {{ t('apis.searchNotice', { kw: keyword, total: searchTotal }) }}<template v-if="truncated">{{ t('apis.searchTruncated', { shown: searchRows.length }) }}</template>{{ t('apis.searchJump') }}
         </p>
 
         <div class="card bg-base-100 shadow-sm">
@@ -86,7 +86,7 @@
                 <th class="w-8">
                   <input type="checkbox" class="checkbox checkbox-xs" :checked="allChecked" :disabled="!rows.length" @change="toggleAll" />
                 </th>
-                <th>名称</th><th>类型</th><th>方法 / 路径</th><th v-if="searchMode">分组</th><th>备注</th><th></th>
+                <th>{{ t('apis.colName') }}</th><th>{{ t('apis.colType') }}</th><th>{{ t('apis.colMethodPath') }}</th><th v-if="searchMode">{{ t('apis.groups') }}</th><th>{{ t('apis.colNote') }}</th><th></th>
               </tr>
             </thead>
             <tbody>
@@ -96,19 +96,19 @@
                 <td><span class="badge badge-xs badge-ghost">{{ row.type }}</span></td>
                 <td><code class="text-xs">{{ row.method ? row.method + ' ' : '' }}{{ row.endpoint }}</code></td>
                 <td v-if="searchMode">
-                  <button v-if="row.group" class="btn btn-xs btn-ghost text-primary px-1" :title="`跳转到分组「${row.group.name}」`" @click="jumpToGroup(row.group.id)">{{ row.group.name }}</button>
+                  <button v-if="row.group" class="btn btn-xs btn-ghost text-primary px-1" :title="t('apis.jumpGroupTitle', { name: row.group.name })" @click="jumpToGroup(row.group.id)">{{ row.group.name }}</button>
                   <span v-else class="text-xs text-base-content/40">—</span>
                 </td>
                 <td class="max-w-[16rem]"><span v-if="row.note" class="text-xs text-base-content/60 line-clamp-1" :title="row.note">{{ row.note }}</span></td>
                 <td class="text-right whitespace-nowrap">
-                  <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">编辑</button>
-                  <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="dup(row)">复制</button>
-                  <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">删除</button>
+                  <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('apis.edit') }}</button>
+                  <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="dup(row)">{{ t('apis.dup') }}</button>
+                  <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('apis.del') }}</button>
                 </td>
               </tr>
               <tr v-if="!rows.length">
                 <td :colspan="searchMode ? 7 : 6" class="text-center text-sm text-base-content/40 py-8">
-                  {{ keyword ? '没有匹配的接口，可能已被删除' : '该分组还没有接口，点击右上角「新建接口」添加' }}
+                  {{ keyword ? t('apis.emptyFiltered') : t('apis.emptyGroup') }}
                 </td>
               </tr>
             </tbody>
@@ -119,12 +119,12 @@
     </template>
 
     <!-- Create / edit API (AppModal + useForm, A3: group/name/path required, Schema JSON field-level validation) -->
-    <AppModal :open="dlg" :title="form.id ? '编辑接口' : '新建接口'" max-w="max-w-2xl" @close="dlg = false">
+    <AppModal :open="dlg" :title="form.id ? t('apis.editTitle') : t('apis.createApi')" max-w="max-w-2xl" @close="dlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('apis.requiredHint') }}</p>
         <div class="grid grid-cols-2 gap-3">
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">分组<span class="text-error" aria-hidden="true">*</span></legend>
+            <legend class="fieldset-legend">{{ t('apis.groups') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <!-- Create: explicit group pick (default = currently selected group; the disabled placeholder mirrors the defect-feature pattern) -->
             <select
               v-if="!form.id"
@@ -134,39 +134,39 @@
               :aria-invalid="!!errors.groupId"
               :aria-describedby="errors.groupId ? 'err-groupId' : undefined"
             >
-              <option :value="null" disabled>选择分组…</option>
+              <option :value="null" disabled>{{ t('apis.pickGroup') }}</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
             <!-- Edit: group locked (same readonly copy pattern as the template kind lock); groupId is still submitted as the original value -->
-            <p v-else class="text-sm py-2">{{ groupNameOf(form.groupId) }}<span class="text-xs text-base-content/40 ml-1">（不可更改）</span></p>
-            <p v-if="errors.groupId" id="err-groupId" class="text-xs text-error mt-1" role="alert">{{ errors.groupId }}</p>
+            <p v-else class="text-sm py-2">{{ groupNameOf(form.groupId) }}<span class="text-xs text-base-content/40 ml-1">{{ t('apis.locked') }}</span></p>
+            <p v-if="errors.groupId" id="err-groupId" class="text-xs text-error mt-1" role="alert">{{ t('apis.errGroup') }}</p>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">名称<span class="text-error" aria-hidden="true">*</span></legend>
+            <legend class="fieldset-legend">{{ t('apis.colName') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <input
               v-model="form.name"
               class="input input-bordered w-full"
-              placeholder="创建订单"
+              :placeholder="t('apis.namePh')"
               :class="{ 'input-error': errors.name }"
               :aria-invalid="!!errors.name"
               :aria-describedby="errors.name ? 'err-name' : undefined"
             />
-            <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ errors.name }}</p>
+            <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('apis.errName') }}</p>
           </fieldset>
         </div>
         <div class="grid grid-cols-3 gap-3">
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">类型</legend>
+            <legend class="fieldset-legend">{{ t('apis.colType') }}</legend>
             <select v-model="form.type" class="select select-bordered w-full"><option value="HTTP">HTTP</option><option value="RPC">RPC</option></select>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">方法</legend>
+            <legend class="fieldset-legend">{{ t('apis.method') }}</legend>
             <select v-model="form.method" class="select select-bordered w-full" :disabled="form.type === 'RPC'">
               <option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :value="m">{{ m }}</option>
             </select>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">路径<span class="text-error" aria-hidden="true">*</span></legend>
+            <legend class="fieldset-legend">{{ t('apis.colPath') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <input
               v-model="form.endpoint"
               class="input input-bordered w-full"
@@ -175,12 +175,12 @@
               :aria-invalid="!!errors.endpoint"
               :aria-describedby="errors.endpoint ? 'err-endpoint' : undefined"
             />
-            <p v-if="errors.endpoint" id="err-endpoint" class="text-xs text-error mt-1" role="alert">{{ errors.endpoint }}</p>
+            <p v-if="errors.endpoint" id="err-endpoint" class="text-xs text-error mt-1" role="alert">{{ t('apis.errEndpoint') }}</p>
           </fieldset>
         </div>
-        <fieldset class="fieldset"><legend class="fieldset-legend">备注（Markdown）</legend><textarea v-model="form.note" class="textarea textarea-bordered w-full" rows="2"></textarea></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('apis.noteLegend') }}</legend><textarea v-model="form.note" class="textarea textarea-bordered w-full" rows="2"></textarea></fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">请求参数（JSON Schema）</legend>
+          <legend class="fieldset-legend">{{ t('apis.reqLegend') }}</legend>
           <textarea
             v-model="form.reqSchema"
             class="textarea textarea-bordered w-full font-mono text-xs"
@@ -188,12 +188,12 @@
             rows="4"
             :aria-invalid="!!errors.reqSchema"
             :aria-describedby="errors.reqSchema ? 'err-reqSchema' : undefined"
-            placeholder='{"type":"object","properties":{"id":{"type":"integer","description":"订单 ID"}},"required":["id"]}'
+            :placeholder="t('apis.reqPh')"
           ></textarea>
-          <p v-if="errors.reqSchema" id="err-reqSchema" class="text-xs text-error mt-1" role="alert">{{ errors.reqSchema }}</p>
+          <p v-if="errors.reqSchema" id="err-reqSchema" class="text-xs text-error mt-1" role="alert">{{ t('apis.errReqSchema') }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">响应参数（JSON Schema）</legend>
+          <legend class="fieldset-legend">{{ t('apis.respLegend') }}</legend>
           <textarea
             v-model="form.respSchema"
             class="textarea textarea-bordered w-full font-mono text-xs"
@@ -203,20 +203,20 @@
             :aria-describedby="errors.respSchema ? 'err-respSchema' : undefined"
             placeholder='{"type":"object","properties":{"ok":{"type":"boolean"}}}'
           ></textarea>
-          <p v-if="errors.respSchema" id="err-respSchema" class="text-xs text-error mt-1" role="alert">{{ errors.respSchema }}</p>
+          <p v-if="errors.respSchema" id="err-respSchema" class="text-xs text-error mt-1" role="alert">{{ t('apis.errRespSchema') }}</p>
         </fieldset>
-        <p class="text-xs text-base-content/40">留空表示不修改已存参数；填 {} 可清空对应参数。integer 会按 Knot 语义存为 number。</p>
+        <p class="text-xs text-base-content/40">{{ t('apis.schemaHint') }}</p>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">取消</button>
+        <button class="btn" @click="dlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
-          <span v-if="saving" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('apis.save') }}
         </button>
       </div>
     </AppModal>
 
     <!-- Import (file upload, supports dryRun preview) -->
-    <AppModal :open="importDlg" title="导入 API 文档" @close="importDlg = false">
+    <AppModal :open="importDlg" :title="t('apis.importTitle')" @close="importDlg = false">
       <div class="space-y-3">
         <!-- apis-entry: the three Knot-supported formats as chips + a one-line hint; detection stays server-side -->
         <div>
@@ -225,19 +225,19 @@
             <span class="badge badge-ghost badge-sm">Postman v2.x</span>
             <span class="badge badge-ghost badge-sm">Knot JSON</span>
           </div>
-          <p class="text-sm text-base-content/60 mt-1.5">上传 JSON 文件，格式自动识别</p>
+          <p class="text-sm text-base-content/60 mt-1.5">{{ t('apis.importHint') }}</p>
         </div>
         <input type="file" accept=".json,application/json" class="file-input file-input-bordered w-full" @change="onImportFile" />
         <div v-if="importPreview" class="bg-base-200 rounded p-3 text-sm space-y-2">
           <div class="flex items-center gap-2">
             <span class="badge badge-primary badge-sm">{{ importPreview.format }}</span>
-            <span>预览（未落库）</span>
+            <span>{{ t('apis.previewNote') }}</span>
           </div>
           <div class="grid grid-cols-2 gap-1">
-            <span>新建分组：{{ importPreview.groupsCreated }}</span>
-            <span>并入分组：{{ importPreview.groupsMerged }}</span>
-            <span>导入接口：{{ importPreview.apisImported }}</span>
-            <span>导入参数：{{ importPreview.parametersImported }}</span>
+            <span>{{ t('apis.previewGroups', { n: importPreview.groupsCreated }) }}</span>
+            <span>{{ t('apis.previewMerged', { n: importPreview.groupsMerged }) }}</span>
+            <span>{{ t('apis.previewApis', { n: importPreview.apisImported }) }}</span>
+            <span>{{ t('apis.previewParams', { n: importPreview.parametersImported }) }}</span>
           </div>
           <ul v-if="importPreview.warnings?.length" class="text-xs text-warning list-disc list-inside">
             <li v-for="(w, i) in importPreview.warnings" :key="i">{{ w }}</li>
@@ -245,98 +245,98 @@
         </div>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="importDlg = false">取消</button>
-        <button class="btn" :disabled="!importFile || importing" @click="doImport(true)">预览</button>
+        <button class="btn" @click="importDlg = false">{{ t('common.cancel') }}</button>
+        <button class="btn" :disabled="!importFile || importing" @click="doImport(true)">{{ t('apis.previewBtn') }}</button>
         <button class="btn btn-primary" :disabled="!importFile || importing" @click="doImport(false)">
-          <span v-if="importing" class="loading loading-spinner loading-sm"></span>导入
+          <span v-if="importing" class="loading loading-spinner loading-sm"></span>{{ t('apis.importBtn') }}
         </button>
       </div>
     </AppModal>
 
     <!-- Export -->
-    <AppModal :open="exportDlg" title="导出 API" @close="exportDlg = false">
+    <AppModal :open="exportDlg" :title="t('apis.exportTitle')" @close="exportDlg = false">
       <div class="space-y-3">
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">范围</legend>
+          <legend class="fieldset-legend">{{ t('apis.scopeLegend') }}</legend>
           <div class="flex flex-col gap-1">
             <label class="label cursor-pointer justify-start gap-2">
               <input v-model="exportScope" type="radio" value="group" class="radio radio-sm" />
-              <span class="label-text">当前分组全部（{{ apis.length }} 个）</span>
+              <span class="label-text">{{ t('apis.exportGroupScope', { n: apis.length }) }}</span>
             </label>
             <label class="label cursor-pointer justify-start gap-2" :class="{ 'opacity-50': !checkedIds.length }">
               <input v-model="exportScope" type="radio" value="selected" class="radio radio-sm" :disabled="!checkedIds.length" />
-              <span class="label-text">勾选的接口（{{ checkedIds.length }} 个）</span>
+              <span class="label-text">{{ t('apis.exportSelectedScope', { n: checkedIds.length }) }}</span>
             </label>
           </div>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">格式</legend>
+          <legend class="fieldset-legend">{{ t('apis.formatLegend') }}</legend>
           <select v-model="exportFormat" class="select select-bordered w-full">
             <option value="openapi">OpenAPI 3.0</option>
-            <option value="html">HTML 文档</option>
+            <option value="html">{{ t('apis.exportHtml') }}</option>
             <option value="postman">Postman Collection</option>
-            <option value="json">Knot JSON 备份</option>
+            <option value="json">{{ t('apis.exportKnot') }}</option>
           </select>
         </fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="exportDlg = false">取消</button>
-        <button class="btn btn-primary" :disabled="!exportIds.length" @click="doExport">下载</button>
+        <button class="btn" @click="exportDlg = false">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" :disabled="!exportIds.length" @click="doExport">{{ t('apis.downloadBtn') }}</button>
       </div>
     </AppModal>
 
     <!-- Create / rename group (ADR 0003 light entry: name + repo attach multiselect, useForm field-level validation) -->
-    <AppModal :open="groupDlg" :title="groupEdit ? '重命名分组' : '新建分组'" @close="groupDlg = false">
+    <AppModal :open="groupDlg" :title="groupEdit ? t('apis.renameTitle') : t('apis.createGroup')" @close="groupDlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('apis.requiredHint') }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">分组名称<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('apis.groupNameLegend') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model.trim="gForm.name"
             class="input input-bordered w-full"
-            placeholder="如：订单服务"
+            :placeholder="t('apis.groupNamePh')"
             :class="{ 'input-error': groupErrors.name }"
             :aria-invalid="!!groupErrors.name"
             :aria-describedby="groupErrors.name ? 'err-gname' : undefined"
           />
-          <p v-if="groupErrors.name" id="err-gname" class="text-xs text-error mt-1" role="alert">{{ groupErrors.name }}</p>
+          <p v-if="groupErrors.name" id="err-gname" class="text-xs text-error mt-1" role="alert">{{ t('apis.errName') }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">挂靠代码库（repo）</legend>
-          <p class="text-xs text-base-content/40 -mt-1 mb-1">不挂靠也可创建，之后可在分组侧栏「挂靠」补挂</p>
+          <legend class="fieldset-legend">{{ t('apis.attachLegend') }}</legend>
+          <p class="text-xs text-base-content/40 -mt-1 mb-1">{{ t('apis.attachOptionalHint') }}</p>
           <div v-if="repos.length" class="flex flex-col max-h-48 overflow-y-auto rounded border border-base-200 divide-y divide-base-200">
             <label v-for="r in repos" :key="r.id" class="label cursor-pointer justify-start gap-2 px-3 py-1">
               <input v-model="groupRepoIds" type="checkbox" class="checkbox checkbox-xs" :value="r.id" />
               <span class="label-text text-sm truncate">{{ r.name }}</span>
             </label>
           </div>
-          <p v-else class="text-xs text-base-content/40">还没有代码库，可先在 设置→服务与代码库 添加</p>
+          <p v-else class="text-xs text-base-content/40">{{ t('apis.noReposHint') }}</p>
         </fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" :disabled="groupSaving" @click="groupDlg = false">取消</button>
+        <button class="btn" :disabled="groupSaving" @click="groupDlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="groupSaving" @click="saveGroup">
-          <span v-if="groupSaving" class="loading loading-spinner loading-sm"></span>{{ groupEdit ? '保存' : '创建' }}
+          <span v-if="groupSaving" class="loading loading-spinner loading-sm"></span>{{ groupEdit ? t('apis.save') : t('apis.createBtn') }}
         </button>
       </div>
     </AppModal>
 
     <!-- Attach editing (P1-2 single main entry): check repos, symmetric-difference write-back -->
-    <AppModal :open="attachDlg" :title="`挂靠代码库 · ${attachGroup?.name || ''}`" max-w="max-w-xl" @close="attachDlg = false">
+    <AppModal :open="attachDlg" :title="t('apis.attachModalTitle', { name: attachGroup?.name || '' })" max-w="max-w-xl" @close="attachDlg = false">
       <div class="max-h-[45vh] overflow-y-auto flex flex-col gap-1">
         <label v-for="r in repos" :key="r.id" class="label cursor-pointer justify-start gap-2 py-1">
           <input v-model="attachIds" type="checkbox" class="checkbox checkbox-sm checkbox-primary" :value="r.id" />
           <span class="label-text">{{ r.name }}</span>
         </label>
-        <div v-if="!repos.length" class="text-sm text-base-content/40 py-4 text-center">还没有代码库，可先在 设置→服务与代码库 添加</div>
+        <div v-if="!repos.length" class="text-sm text-base-content/40 py-4 text-center">{{ t('apis.noReposHint') }}</div>
       </div>
       <!-- Save progress (symmetric-difference PUT per repo): attaching n/total… -->
-      <p v-if="attachProgress" class="mt-3 text-xs text-info">正在挂靠 {{ attachProgress.done }}/{{ attachProgress.total }}…</p>
-      <p class="mt-3 text-xs text-base-content/50">保存后将重建图谱边，并影响 B3 探索的接口范围与接口计数</p>
+      <p v-if="attachProgress" class="mt-3 text-xs text-info">{{ t('apis.attachProgress', { done: attachProgress.done, total: attachProgress.total }) }}</p>
+      <p class="mt-3 text-xs text-base-content/50">{{ t('apis.attachSideEffect') }}</p>
       <div class="modal-action">
-        <button class="btn" :disabled="attachSaving" @click="attachDlg = false">取消</button>
+        <button class="btn" :disabled="attachSaving" @click="attachDlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="attachSaving" @click="saveAttach">
-          <span v-if="attachSaving" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="attachSaving" class="loading loading-spinner loading-sm"></span>{{ t('apis.save') }}
         </button>
       </div>
     </AppModal>
@@ -346,6 +346,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -365,6 +366,7 @@ interface ParamRow { id: number; parentId: number | null; name: string; type: st
 interface ParamNode { name: string; type: string; required: boolean; description: string; children: ParamNode[] }
 interface RepoItem { id: number; name: string }
 
+const { t } = useI18n()
 const auth = useAuth()
 const canWrite = computed(() => auth.can('entity:write'))
 const deniedText = rbacDeniedText(['entity:write'])
@@ -394,13 +396,14 @@ const searching = search.searching
 // ---------- API form (useForm: group/name/path required; invalid Schema JSON reports at field level) ----------
 const dlg = ref(false)
 const saving = ref(false)
+// msgs are truthy markers; display copy comes from t('apis.err*') in the template (locale-safe)
 const { form, errors, run: runSave, reset: resetForm } = useForm(
   {
-    groupId: [{ type: 'required', msg: '请选择分组' }],
-    name: [{ type: 'required', msg: '名称必填' }],
-    endpoint: [{ type: 'required', msg: '路径必填' }],
-    reqSchema: [{ type: 'custom', msg: '请求参数不是合法 JSON', check: (v: string) => isJsonOrEmpty(v) }],
-    respSchema: [{ type: 'custom', msg: '响应参数不是合法 JSON', check: (v: string) => isJsonOrEmpty(v) }],
+    groupId: [{ type: 'required', msg: 'groupId' }],
+    name: [{ type: 'required', msg: 'name' }],
+    endpoint: [{ type: 'required', msg: 'endpoint' }],
+    reqSchema: [{ type: 'custom', msg: 'reqSchema', check: (v: string) => isJsonOrEmpty(v) }],
+    respSchema: [{ type: 'custom', msg: 'respSchema', check: (v: string) => isJsonOrEmpty(v) }],
   },
   { id: null as number | null, groupId: null as number | null, name: '', type: 'HTTP', method: 'GET', endpoint: '', note: '', reqSchema: '', respSchema: '' },
 )
@@ -454,7 +457,7 @@ const groupEdit = ref<ApiGroup | null>(null)
 const groupRepoIds = ref<number[]>([])
 const groupSaving = ref(false)
 const { form: gForm, errors: groupErrors, run: runGroupSave, reset: resetGroup } = useForm(
-  { name: [{ type: 'required', msg: '名称必填' }] },
+  { name: [{ type: 'required', msg: 'name' }] },
   { name: '' },
 )
 
@@ -481,7 +484,7 @@ function selectGroup(id: number) {
 
 // Group name for the locked (edit-mode) display of the create/edit API modal
 function groupNameOf(gid: number | null): string {
-  return groups.value.find((g) => g.id === gid)?.name ?? '未知分组'
+  return groups.value.find((g) => g.id === gid)?.name ?? t('apis.unknownGroup')
 }
 
 // In search view, checked rows may cross groups: clear the selection whenever the keyword changes
@@ -558,7 +561,7 @@ async function saveGroup() {
         groupDlg.value = false
         currentId.value = gid
         if (done !== null) {
-          toast(done ? `分组已创建并挂靠 ${done} 个代码库` : '未挂靠任何代码库，可在分组侧栏「挂靠」补挂', done ? 'success' : 'warning')
+          toast(done ? t('apis.groupCreatedAttached', { n: done }) : t('apis.groupCreatedUnattached'), done ? 'success' : 'warning')
         }
       }
     } catch {
@@ -572,10 +575,10 @@ async function saveGroup() {
 }
 async function delGroup(g: ApiGroup) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除分组「${g.name}」？组内 ${g.apis.length} 个接口将一并删除。`, '删除分组'))) return
+  if (!(await confirmDialog(t('apis.delGroupConfirm', { name: g.name, n: g.apis.length }), t('apis.delGroupTitle')))) return
   try {
     await api.delete(`/knot/groups/${g.id}`)
-    toast('分组已删除', 'success')
+    toast(t('apis.groupDeletedToast'), 'success')
     refresh()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -603,10 +606,10 @@ async function saveAttach() {
     if (res.ok) {
       attachDlg.value = false
       attachProgress.value = null
-      toast('挂靠已保存，图谱将重建', 'success')
+      toast(t('apis.attachSavedToast'), 'success')
     } else {
       // Mid-way failure: the modal stays open so it can resume; the first failure toast comes from the interceptor, contextual copy is added here
-      toast(`第 ${res.done + 1} 个代码库挂靠失败，已停止。列表已刷新为最新状态，可直接重试剩余项`, 'warning')
+      toast(t('apis.attachFailedToast', { n: res.done + 1 }), 'warning')
     }
   } catch {
     // Initial mapping fetch failed: the interceptor toasts; the modal stays open for retry
@@ -621,7 +624,7 @@ async function saveAttach() {
 // current group but the group select is an explicit required pick (apis-entry).
 function openCreate() {
   if (!canWrite.value) return
-  if (!groups.value.length) return toast('请先创建分组', 'error')
+  if (!groups.value.length) return toast(t('apis.needGroupFirst'), 'error')
   resetForm({ id: null, groupId: currentId.value, name: '', type: 'HTTP', method: 'GET', endpoint: '', note: '', reqSchema: '', respSchema: '' })
   dlg.value = true
 }
@@ -663,7 +666,7 @@ async function save() {
 }
 async function del(row: ApiItem) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除接口 ${row.name}？`))) return
+  if (!(await confirmDialog(t('apis.delApiConfirm', { name: row.name })))) return
   await api.delete(`/knot/apis/${row.id}`)
   refresh()
 }
@@ -671,7 +674,7 @@ async function dup(row: ApiItem) {
   if (!canWrite.value) return
   try {
     await api.post(`/knot/apis/${row.id}/duplicate`)
-    toast('已复制', 'success')
+    toast(t('apis.dupToast'), 'success')
     refresh()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -767,7 +770,7 @@ async function doImport(dryRun: boolean) {
     if (dryRun) {
       importPreview.value = data.data
     } else {
-      toast(`已导入 ${data.data.apisImported} 个接口`, 'success')
+      toast(t('apis.importedToast', { n: data.data.apisImported }), 'success')
       importDlg.value = false
       refresh()
     }
