@@ -4,7 +4,7 @@
          static fallback when /menus is unavailable (show all; missing write permissions grayed out) -->
     <aside class="w-56 shrink-0 bg-base-100 border border-base-300 rounded-lg shadow-sm py-2">
       <div class="px-4 pt-2 pb-1 text-xs font-semibold text-base-content/50">{{ t('common.settingsSections') }}</div>
-      <nav class="menu px-2 gap-1" aria-label="设置分区">
+      <nav class="menu px-2 gap-1" :aria-label="t('common.settingsSections')">
         <li v-for="item in menu" :key="item.path">
           <router-link
             :to="item.path"

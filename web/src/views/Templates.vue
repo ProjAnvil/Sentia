@@ -177,7 +177,7 @@ import { useForm } from '../ui/useForm'
 import { tplKindName, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const auth = useAuth()
 const canWrite = computed(() => auth.can('entity:write'))
 const deniedText = rbacDeniedText(['entity:write'])
@@ -221,8 +221,8 @@ const matchTemplate = (row: any, kw: string) =>
 const rendered = computed(() => renderMarkdown(form.content))
 const variables = computed(() => extractVariables(form.content))
 // Literal placeholder syntax for the content legend, passed as a param so the braces are never
-// compiled (neither by the Vue mustache nor by the vue-i18n message compiler)
-const varSyntax = computed(() => (locale.value === 'zh-CN' ? '{{变量}}' : '{{variable}}'))
+// compiled by the Vue mustache (the tpl.varSyntax dictionary value escapes the literal braces)
+const varSyntax = computed(() => t('tpl.varSyntax'))
 // Diff baseline: previous version when it exists; otherwise the content at modal-open time
 const diffBase = computed(() => prevVersion.value?.content ?? original.value?.content ?? '')
 const diffLines = computed(() => lineDiff(diffBase.value, form.content))

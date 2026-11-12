@@ -1,11 +1,11 @@
 <template>
   <!-- With total===0 the whole bar is not rendered; with a single page only the summary text renders, no buttons -->
   <div v-if="total > 0" class="flex flex-wrap items-center justify-between gap-2 mt-3">
-    <nav v-if="totalPages > 1" aria-label="分页" class="join">
+    <nav v-if="totalPages > 1" :aria-label="t('pager.aria')" class="join">
       <button
         class="join-item btn btn-sm"
         :disabled="page <= 1"
-        aria-label="上一页"
+        :aria-label="t('pager.prev')"
         @click="$emit('update:page', page - 1)"
       >«</button>
       <template v-for="(p, i) in pages" :key="`${p}-${i}`">
@@ -21,20 +21,20 @@
       <button
         class="join-item btn btn-sm"
         :disabled="page >= totalPages"
-        aria-label="下一页"
+        :aria-label="t('pager.next')"
         @click="$emit('update:page', page + 1)"
       >»</button>
     </nav>
     <div v-else></div>
     <div class="flex items-center gap-2">
-      <span class="text-xs text-base-content/60">第 {{ first }}–{{ last }} 条 / 共 {{ total }} 条</span>
+      <span class="text-xs text-base-content/60">{{ t('pager.summary', { first, last, total }) }}</span>
       <select
         class="select select-bordered select-xs"
         :value="pageSize"
-        aria-label="每页条数"
+        :aria-label="t('pager.sizeAria')"
         @change="onSizeChange"
       >
-        <option v-for="s in sizes" :key="s" :value="s">{{ s }} 条/页</option>
+        <option v-for="s in sizes" :key="s" :value="s">{{ t('pager.perPage', { n: s }) }}</option>
       </select>
     </div>
   </div>
@@ -42,6 +42,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{

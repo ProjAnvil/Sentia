@@ -4,6 +4,7 @@
 // "This task is large and may take 1–2 minutes; feel free to work on other pages in the meantime" (hint/slow as two outlets).
 // Deliberately not wired to usePolling: these endpoints are synchronous awaits with no progress stream to poll.
 import { computed, onUnmounted, ref } from 'vue'
+import { i18n } from '../i18n'
 
 export function useLongTask<A extends any[]>(
   fn: (...args: A) => Promise<any>,
@@ -37,7 +38,8 @@ export function useLongTask<A extends any[]>(
 
   const hint = computed(() => {
     if (!running.value || elapsed.value < 1) return ''
-    return `${opts.label}中… 已 ${elapsed.value} 秒`
+    // common.longTaskHint ('{label}中… 已 {n} 秒'): label comes from the caller's t() key (scan.taskLabel etc.)
+    return i18n.global.t('common.longTaskHint', { label: opts.label, n: elapsed.value })
   })
   const slow = computed(() => running.value && elapsed.value > 10)
 

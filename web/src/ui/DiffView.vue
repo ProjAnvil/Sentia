@@ -1,6 +1,6 @@
 <template>
   <!-- Line-level diff rendering (P1-3 §A2): oldNo | newNo | text; monospace, scrollable, long CJK lines wrap -->
-  <p v-if="!lines.length" class="text-sm text-base-content/40 py-6 text-center">{{ emptyText }}</p>
+  <p v-if="!lines.length" class="text-sm text-base-content/40 py-6 text-center">{{ emptyText ?? t('common.diffEmpty') }}</p>
   <div
     v-else
     class="max-h-[28rem] overflow-auto rounded border border-base-200 bg-base-100 font-mono text-xs leading-5"
@@ -21,8 +21,12 @@
 
 <script setup lang="ts">
 import type { DiffLine } from './diff'
+import { useI18n } from 'vue-i18n'
 
-withDefaults(defineProps<{ lines: DiffLine[]; emptyText?: string }>(), { emptyText: '两个版本内容相同' })
+const { t } = useI18n()
+
+// no emptyText default: the template falls back to t('common.diffEmpty') so a locale switch stays live
+defineProps<{ lines: DiffLine[]; emptyText?: string }>()
 
 // Line coloring (§0.4): added bg-success/10 text-success, removed bg-error/10 text-error, context default
 function rowClass(l: DiffLine): string {

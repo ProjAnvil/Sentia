@@ -2,8 +2,8 @@
   <div>
     <!-- Table-level tri-state: first-load skeleton / error retry / not found -->
     <PageSkeleton v-if="loading" variant="table" :count="6" />
-    <ErrorState v-else-if="error" :error="error" title="列表加载失败" @retry="$emit('retry')" />
-    <NotFoundState v-else-if="notFound" title="找不到该内容" desc="内容可能已被删除，或链接不正确。" />
+    <ErrorState v-else-if="error" :error="error" :title="t('table.loadFailed')" @retry="$emit('retry')" />
+    <NotFoundState v-else-if="notFound" :title="t('table.notFoundTitle')" :desc="t('table.notFoundDesc')" />
 
     <template v-else>
       <!-- Search row (rendered when searchable is on; right side is a toolbar extension slot) -->
@@ -40,7 +40,7 @@
                     :keyword="kw"
                     :source-total="rows.length"
                     :filtered-total="displayRows.length"
-                  >{{ emptyText }}</slot>
+                  >{{ emptyText ?? t('table.empty') }}</slot>
                 </td>
               </tr>
             </tbody>
@@ -61,11 +61,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import PageSkeleton from './PageSkeleton.vue'
 import ErrorState from './ErrorState.vue'
 import NotFoundState from './NotFoundState.vue'
 import PaginationBar from './PaginationBar.vue'
 import { useDebouncedSearch } from './useDebouncedSearch'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -92,7 +95,7 @@ const props = withDefaults(
     loading: false,
     error: null,
     notFound: false,
-    emptyText: '暂无数据',
+    // no emptyText default: the template falls back to t('table.empty') so a locale switch stays live
     searchable: false,
     paginated: true,
     pageSize: 20,
@@ -110,7 +113,7 @@ const emit = defineEmits<{ 'update:page': [n: number]; 'update:keyword': [v: str
 // ---------- Search (useDebouncedSearch local mode) ----------
 const searchCfg = computed(() =>
   props.searchable === true
-    ? { placeholder: '搜索', predicate: (row: any, kw: string) => JSON.stringify(row).toLowerCase().includes(kw.toLowerCase()) }
+    ? { placeholder: t('table.search'), predicate: (row: any, kw: string) => JSON.stringify(row).toLowerCase().includes(kw.toLowerCase()) }
     : props.searchable || null,
 )
 const innerKeyword = ref('')
@@ -130,7 +133,7 @@ const search = useDebouncedSearch({
 })
 const kw = search.keyword
 const searching = search.searching
-const searchPlaceholder = computed(() => searchCfg.value?.placeholder || '搜索')
+const searchPlaceholder = computed(() => searchCfg.value?.placeholder || t('table.search'))
 
 // After the data source refreshes (reload swapped the array reference), re-filter with the current keyword if a search is active
 watch(

@@ -1,36 +1,36 @@
 <template>
   <!-- Scan import (RepoScan P0): phase A enter a directory path → phase B preview with checkboxes → each entry reuses
        POST /repos to register (post-registration auto perception runs asynchronously on the backend). Two light phases, no step indicator. -->
-  <AppModal :open="open" title="扫描接入代码库" max-w="max-w-3xl" @close="$emit('close')">
+  <AppModal :open="open" :title="t('scan.title')" max-w="max-w-3xl" @close="$emit('close')">
     <!-- Phase A: path input + owning project -->
     <div v-if="stage === 'input'" class="space-y-3">
       <p class="text-xs text-base-content/40 -mt-2">
-        给定本地目录，探查目录本身或其一级子目录中的 git 仓库，勾选后批量接入。路径以 Sentia 服务端视角为准，支持 ~。
+        {{ t('scan.desc') }}
       </p>
       <fieldset class="fieldset">
-        <legend class="fieldset-legend">目录路径<span class="text-error" aria-hidden="true">*</span></legend>
+        <legend class="fieldset-legend">{{ t('scan.pathLabel') }}<span class="text-error" aria-hidden="true">*</span></legend>
         <div class="join w-full">
           <input
             v-model="path"
             class="input input-bordered join-item w-full"
-            placeholder="如 ~/projects 或 /Users/you/code"
+            :placeholder="t('scan.pathPh')"
             :class="{ 'input-error': pathErr }"
             :aria-invalid="!!pathErr"
             :aria-describedby="pathErr ? 'err-scan-path' : undefined"
             @keydown.enter="scan"
           />
-          <button class="btn join-item" :disabled="scanRunning" @click="browseDlg = true">浏览</button>
+          <button class="btn join-item" :disabled="scanRunning" @click="browseDlg = true">{{ t('scan.browse') }}</button>
         </div>
         <p v-if="pathErr" id="err-scan-path" class="text-xs text-error mt-1" role="alert">{{ pathErr }}</p>
         <label class="label cursor-pointer justify-start gap-2 py-1">
           <input v-model="recursive" type="checkbox" class="checkbox checkbox-sm" :disabled="scanRunning" />
-          <span class="text-sm">包含子目录（递归，最多 3 层；已识别的项目不再下钻，跳过 node_modules 等）</span>
+          <span class="text-sm">{{ t('scan.recursive') }}</span>
         </label>
       </fieldset>
       <fieldset class="fieldset">
-        <legend class="fieldset-legend">归属项目</legend>
+        <legend class="fieldset-legend">{{ t('scan.project') }}</legend>
         <select v-model="projectId" class="select select-bordered w-full">
-          <option :value="0">暂不关联（接入后补挂）</option>
+          <option :value="0">{{ t('scan.noProject') }}</option>
           <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
       </fieldset>
@@ -39,19 +39,19 @@
     <!-- Phase B: results preview -->
     <div v-else>
       <p class="text-xs text-base-content/50 mb-2">
-        {{ root }} · 发现 {{ items.length }} 个仓库，已选 {{ selectedCount }} 个可接入
+        {{ t('scan.summary', { root, found: items.length, selected: selectedCount }) }}
         <span v-if="scanHint" class="ml-2 text-base-content/40">{{ scanHint }}</span>
       </p>
-      <div v-if="!items.length" class="text-sm text-base-content/40 py-6 text-center">该目录下未发现 git 仓库，请确认路径</div>
+      <div v-if="!items.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('scan.empty') }}</div>
       <div v-else class="max-h-[55vh] overflow-y-auto">
         <table class="table table-zebra table-sm">
           <thead>
             <tr>
               <th class="w-8"></th>
-              <th>名称</th>
-              <th>远程 / 路径</th>
-              <th>分支 · HEAD</th>
-              <th>状态</th>
+              <th>{{ t('scan.colName') }}</th>
+              <th>{{ t('scan.colRemote') }}</th>
+              <th>{{ t('scan.colBranch') }}</th>
+              <th>{{ t('scan.colStatus') }}</th>
               <th v-if="hasResult"></th>
             </tr>
           </thead>
@@ -63,7 +63,7 @@
                   class="checkbox checkbox-sm"
                   :checked="picked[i]"
                   :disabled="it.registered || it.duplicate || it._done || importing"
-                  :title="it.registered ? '已在代码库列表中' : undefined"
+                  :title="it.registered ? t('scan.registeredTitle') : undefined"
                   @change="toggle(i)"
                 />
               </td>
@@ -73,7 +73,7 @@
                   v-model="it.name"
                   class="input input-bordered input-sm w-36"
                   :class="{ 'input-warning': it.name_conflict }"
-                  :title="it.name_conflict ? '与已注册代码库同名，可修改名称后接入' : '接入名称，可直接修改'"
+                  :title="it.name_conflict ? t('scan.nameConflictTitle') : t('scan.nameTitle')"
                 />
                 <template v-else>{{ it.name }}</template>
               </td>
@@ -91,17 +91,17 @@
                 <span
                   v-if="!it.has_git && !it.registered && !it.duplicate"
                   class="badge badge-warning badge-sm ml-1"
-                  title="凭构建标志识别（非 git 仓库）：可接入做物料感知，agent 流水线（worktree/推送）不可用"
+                  :title="t('scan.noGitTitle')"
                 >{{ scanRowStatusNames.noGit }}</span>
                 <span
                   v-else-if="!it.remote_url && !it.registered && !it.duplicate"
                   class="badge badge-warning badge-sm ml-1"
-                  title="无远程地址：按本地路径接入，agent 执行不推送远端"
+                  :title="t('scan.noRemoteTitle')"
                 >{{ scanRowStatusNames.noRemote }}</span>
               </td>
               <td v-if="hasResult" class="text-xs whitespace-nowrap">
-                <span v-if="it._done" class="text-success">已接入</span>
-                <span v-else-if="it._err" class="text-error" :title="it._err">失败</span>
+                <span v-if="it._done" class="text-success">{{ t('scan.done') }}</span>
+                <span v-else-if="it._err" class="text-error" :title="it._err">{{ t('scan.failed') }}</span>
               </td>
             </tr>
           </tbody>
@@ -114,17 +114,17 @@
 
     <div class="modal-action">
       <template v-if="stage === 'input'">
-        <button class="btn" @click="$emit('close')">取消</button>
+        <button class="btn" @click="$emit('close')">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="scanRunning || !path.trim()" @click="scan">
-          <span v-if="scanRunning" class="loading loading-spinner loading-sm"></span>开始扫描
+          <span v-if="scanRunning" class="loading loading-spinner loading-sm"></span>{{ t('scan.start') }}
         </button>
       </template>
       <template v-else>
-        <button class="btn" :disabled="importing" @click="stage = 'input'">返回</button>
-        <button class="btn" :disabled="importing" @click="toggleAll">全选新发现</button>
+        <button class="btn" :disabled="importing" @click="stage = 'input'">{{ t('scan.back') }}</button>
+        <button class="btn" :disabled="importing" @click="toggleAll">{{ t('scan.selectAll') }}</button>
         <button class="btn btn-primary" :disabled="importing || selectedCount === 0" @click="importSelected">
           <span v-if="importing" class="loading loading-spinner loading-sm"></span>
-          {{ importing ? `接入中（${progress}/${selectedTotalAtStart}）` : `接入所选（${selectedCount}）` }}
+          {{ importing ? t('scan.importingBtn', { done: progress, total: selectedTotalAtStart }) : t('scan.importBtn', { count: selectedCount }) }}
         </button>
       </template>
     </div>
@@ -133,12 +133,15 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from './feedback'
 import AppModal from './AppModal.vue'
 import FolderPicker from './FolderPicker.vue'
 import { useLongTask } from './useLongTask'
 import { scanRowStatusNames } from './labels'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   open: boolean
@@ -177,7 +180,7 @@ const { run: runScan, running: scanRunning, hint: scanHint } = useLongTask(async
   } catch (e) {
     pathErr.value = errMsg(e)
   }
-}, { label: '扫描' })
+}, { label: t('scan.taskLabel') })
 
 async function scan() {
   if (!path.value.trim() || scanRunning.value) return
@@ -221,7 +224,7 @@ async function importSelected() {
   }
   importing.value = false
   if (ok) {
-    toast(`已接入 ${ok} 个代码库，感知索引后台进行中`, 'success')
+    toast(t('scan.toast', { count: ok }), 'success')
     emit('imported', ok)
   }
   if (!items.value.some((it) => it._err)) emit('close')

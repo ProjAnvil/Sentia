@@ -43,6 +43,11 @@ export default {
     language: 'Language', openNav: 'Open navigation', activeGroup: 'Active group',
     collapseSidebar: 'Collapse sidebar', expandSidebar: 'Expand sidebar',
     requestFailed: 'Request failed',
+    // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
+    cancel: 'Cancel', ok: 'OK',
+    loading: 'Loading, please wait', diffEmpty: 'No differences between the two versions',
+    tagline: 'R&D asset perception & delivery platform', defaultAdmin: "Default admin: admin{'@'}sentia.local / sentia-admin",
+    longTaskHint: '{label} in progress… {n}s elapsed',
   },
   // Error-code namespace (error-code spec §5.2): keys verbatim from the backend
   // errcode registry; values mirror the registered English templates. Templates
@@ -143,6 +148,8 @@ export default {
   // System-requirements page + Feature executions tab (sidebar IA S6, spec §4/§5)
   sysreq: {
     filterAll: 'All', filterRunning: 'Running',
+    filterAria: 'Status filter',
+    viewFeature: 'View system requirements of feature #{id}',
     colFeature: 'Feature', colRepo: 'Repo', colTitle: 'SR Title', colSource: 'Source',
     colVersions: 'Spec Versions', colRunning: 'Running',
     searchPh: 'Search feature / repo / title',
@@ -259,5 +266,65 @@ export default {
     toastNewVer: 'Template {name} saved as new version v{version}',
     toastMeta: 'Template settings updated (version unchanged v{version})',
     toastCreated: 'Template created',
+    // i18n P1 Task 1: variable-placeholder syntax chip (literal {{ }} escaped per vue-i18n special-char syntax)
+    varSyntax: "{'{'}{'{'}variable{'}'}{'}'}",
+  },
+  // Scan-import dialog (i18n P1 Task 1): Repos scan-disk two-phase flow
+  scan: {
+    title: 'Scan & Import Repositories',
+    desc: 'Given a local directory, detect git repositories in it or its first-level subdirectories and import the checked ones in batch. Paths are resolved from the Sentia server perspective; ~ supported.',
+    pathLabel: 'Directory path', pathPh: 'e.g. ~/projects or /Users/you/code',
+    browse: 'Browse',
+    recursive: 'Include subdirectories (recursive, up to 3 levels; identified projects are not descended further; skips node_modules etc.)',
+    project: 'Project', noProject: 'Not linked (attach later)',
+    summary: '{root} · {found} repos found, {selected} selected to import',
+    empty: 'No git repositories found in this directory; check the path',
+    colName: 'Name', colRemote: 'Remote / Path', colBranch: 'Branch · HEAD', colStatus: 'Status',
+    registeredTitle: 'Already in the repository list',
+    nameConflictTitle: 'Same name as a registered repo; rename before importing', nameTitle: 'Import name (editable)',
+    noGitTitle: 'Detected via build markers (not a git repo): can be imported for asset perception, but agent pipelines (worktree/push) are unavailable',
+    noRemoteTitle: 'No remote URL: imported by local path; agent runs will not push',
+    done: 'Imported', failed: 'Failed',
+    start: 'Start Scan', back: 'Back', selectAll: 'Select All New',
+    importingBtn: 'Importing ({done}/{total})', importBtn: 'Import Selected ({count})',
+    taskLabel: 'Scan',
+    toast: '{count} repositories imported; perception indexing continues in the background',
+  },
+  // Test-case create/edit dialog (i18n P1 Task 1): shared by TestCases list and FeatureDetail cases tab
+  tcdialog: {
+    createTitle: 'New Test Case', editTitle: 'Edit Test Case',
+    requiredHint: '* Required',
+    feature: 'Feature', pickFeature: 'Select a feature…',
+    requirement: 'Requirement', noRequirement: '(no requirement)',
+    noReqHint: 'Cases without a requirement are excluded from the B7 coverage matrix',
+    title: 'Title', preconditions: 'Preconditions', steps: 'Steps', expected: 'Expected Result',
+    env: 'Execution environment (annotated at B6 generation)',
+    save: 'Save', create: 'Create',
+    errFeature: 'Select a feature', errTitle: 'Title is required',
+    savedToast: 'Test case saved', createdToast: 'Test case created',
+  },
+  // Directory picker modal (i18n P1 Task 1): Browse button inside ScanImportDialog
+  picker: {
+    title: 'Select Directory', upTitle: 'Parent directory', up: '↑ Up',
+    collapse: 'Collapse', expand: 'Expand', pickThis: 'Pick',
+    noSubdirs: 'No subdirectories', hint: 'Click a row to select, arrows expand subdirectories',
+    choose: 'Select',
+    unreadable: 'Directory unreadable; try a favorite on the left or go up one level', unavailable: 'Directory service unavailable',
+  },
+  // Pagination bar (i18n P1 Task 1): shared by DataTable
+  pager: {
+    aria: 'Pagination', prev: 'Previous page', next: 'Next page',
+    summary: '{first}–{last} of {total}',
+    sizeAria: 'Page size', perPage: '{n} / page',
+  },
+  // Data table tri-state defaults (i18n P1 Task 1): error/not-found/empty/search
+  table: {
+    loadFailed: 'Failed to load the list',
+    notFoundTitle: 'Content not found', notFoundDesc: 'It may have been deleted, or the link is incorrect.',
+    empty: 'No data', search: 'Search',
+  },
+  // Error state card (i18n P1 Task 1): default title / network hint / retry
+  errstate: {
+    title: 'Load failed', hint: '{msg}. Check your network connection and try again.', retry: 'Retry',
   },
 }

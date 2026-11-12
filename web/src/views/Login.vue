@@ -3,7 +3,7 @@
     <div class="card bg-base-100 w-96 shadow-xl">
       <div class="card-body">
         <h2 class="card-title text-2xl">Sentia</h2>
-        <p class="text-sm text-base-content/60 -mt-1">研发物料感知与交付平台</p>
+        <p class="text-sm text-base-content/60 -mt-1">{{ t('common.tagline') }}</p>
         <form class="mt-4 space-y-3" @submit.prevent="submit">
           <input v-model="email" class="input input-bordered w-full" :placeholder="t('common.email')" />
           <input v-model="password" type="password" class="input input-bordered w-full" :placeholder="t('common.password')" />
@@ -11,7 +11,7 @@
             <span v-if="loading" class="loading loading-spinner loading-sm"></span>{{ t('common.login') }}
           </button>
         </form>
-        <p class="text-xs text-base-content/50 mt-4">默认管理员：admin@sentia.local / sentia-admin</p>
+        <p class="text-xs text-base-content/50 mt-4">{{ t('common.defaultAdmin') }}</p>
       </div>
     </div>
   </div>

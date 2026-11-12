@@ -16,7 +16,7 @@
         <select
           v-model="view"
           class="select select-bordered select-sm w-36"
-          aria-label="状态过滤"
+          :aria-label="t('sysreq.filterAria')"
           data-testid="sysreq-view"
         >
           <option value="all">{{ t('sysreq.filterAll') }}</option>
@@ -36,8 +36,8 @@
         <tr
           class="cursor-pointer hover:bg-base-200"
           tabindex="0"
-          :aria-label="`查看功能 #${row.feature_id} 系统需求`"
-          :title="`查看功能 #${row.feature_id} 系统需求`"
+          :aria-label="t('sysreq.viewFeature', { id: row.feature_id })"
+          :title="t('sysreq.viewFeature', { id: row.feature_id })"
           @click="goFeature(row)"
           @keydown.enter="goFeature(row)"
         >

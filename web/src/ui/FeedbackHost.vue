@@ -53,8 +53,8 @@
         />
       </fieldset>
       <div class="modal-action">
-        <button class="btn" :disabled="settlingPrompt" @click="doPrompt(null)">取消</button>
-        <button class="btn btn-primary" :disabled="settlingPrompt" @click="okPrompt">确定</button>
+        <button class="btn" :disabled="settlingPrompt" @click="doPrompt(null)">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" :disabled="settlingPrompt" @click="okPrompt">{{ t('common.ok') }}</button>
       </div>
     </div>
   </dialog>
@@ -62,7 +62,10 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { toasts, confirmQueue, settleConfirm, promptQueue, settlePrompt, type Toast } from './feedback'
+
+const { t } = useI18n()
 
 function alertClass(type: string) {
   return { success: 'alert-success', error: 'alert-error', warning: 'alert-warning', info: 'alert-info' }[type] || 'alert-info'

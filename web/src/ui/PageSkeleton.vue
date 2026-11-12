@@ -1,5 +1,5 @@
 <template>
-  <div role="status" aria-live="polite" aria-label="正在加载，请稍候">
+  <div role="status" aria-live="polite" :aria-label="t('common.loading')">
     <!-- cards: mirrors the Dashboard stat-card grid -->
     <div v-if="variant === 'cards'" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
       <div v-for="i in count" :key="i" class="stat place-items-center bg-base-100 shadow-sm">
@@ -43,6 +43,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   variant: 'cards' | 'table' | 'detail'

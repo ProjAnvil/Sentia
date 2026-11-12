@@ -1,7 +1,7 @@
 <template>
   <!-- Directory picker (Browse, Finder layout): left sidebar holds favorite quick roots, the right side is a list view
        showing the selected directory's contents; entering expands one level by default, row arrows expand further (lazy-loading subdirectories). -->
-  <AppModal :open="open" title="选择目录" max-w="max-w-2xl" @close="$emit('close')">
+  <AppModal :open="open" :title="t('picker.title')" max-w="max-w-2xl" @close="$emit('close')">
     <div class="flex gap-2 min-h-[320px]">
       <!-- sidebar: quick-root favorites (returned by fs/browse when no path is given) -->
       <ul class="menu w-36 shrink-0 bg-base-200 rounded-box p-1 self-start gap-0.5">
@@ -19,7 +19,7 @@
       <div class="flex-1 min-w-0 flex flex-col gap-1">
         <div class="flex items-center gap-2 text-xs text-base-content/50">
           <span class="truncate flex-1" :title="root">{{ root }}</span>
-          <button class="btn btn-xs" :disabled="!parent || rootLoading" title="上一级" @click="jump(parent!)">↑ 上级</button>
+          <button class="btn btn-xs" :disabled="!parent || rootLoading" :title="t('picker.upTitle')" @click="jump(parent!)">{{ t('picker.up') }}</button>
         </div>
         <div v-if="listErr" class="text-sm text-error py-6 text-center">{{ listErr }}</div>
         <div v-else class="flex-1 max-h-[52vh] overflow-y-auto rounded-box bg-base-200 p-1">
@@ -34,7 +34,7 @@
               >
                 <button
                   class="btn btn-ghost btn-xs w-6 min-h-0 px-0"
-                  :aria-label="n.open ? '收起' : '展开'"
+                  :aria-label="n.open ? t('picker.collapse') : t('picker.expand')"
                   @click.stop="toggle(n)"
                 >
                   <span v-if="n.loading" class="loading loading-spinner loading-xs"></span>
@@ -44,29 +44,32 @@
                 <span
                   class="text-xs opacity-50 hover:opacity-100 hover:text-primary shrink-0"
                   @click.stop="pick(n.path)"
-                >选它</span>
+                >{{ t('picker.pickThis') }}</span>
               </div>
             </li>
           </ul>
-          <div v-else class="text-sm text-base-content/40 py-6 text-center">没有子目录</div>
+          <div v-else class="text-sm text-base-content/40 py-6 text-center">{{ t('picker.noSubdirs') }}</div>
         </div>
       </div>
     </div>
 
     <div class="modal-action items-center">
       <span class="text-xs text-base-content/50 truncate flex-1 mr-2 text-left" :title="selected">
-        {{ selected || '点击目录行选中，箭头展开子目录' }}
+        {{ selected || t('picker.hint') }}
       </span>
-      <button class="btn" @click="$emit('close')">取消</button>
-      <button class="btn btn-primary" :disabled="!selected" @click="pick(selected)">选择</button>
+      <button class="btn" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="btn btn-primary" :disabled="!selected" @click="pick(selected)">{{ t('picker.choose') }}</button>
     </div>
   </AppModal>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import AppModal from './AppModal.vue'
+
+const { t } = useI18n()
 
 const props = defineProps<{ open: boolean; initial?: string }>()
 const emit = defineEmits<{ close: []; pick: [path: string] }>()
@@ -80,6 +83,7 @@ interface Node {
   loaded: boolean
 }
 
+// '主目录' matches the root Name returned by GET /fs/browse (server data, not display copy) — keep verbatim
 const ROOT_ICONS: Record<string, string> = { 主目录: '🏠', Desktop: '🖥', Documents: '📄', Downloads: '⬇' }
 const rootIcon = (name: string) => ROOT_ICONS[name] || '📁'
 
@@ -121,7 +125,7 @@ async function load(p: string) {
     if (n) n.loaded = true
     return true
   } catch {
-    listErr.value = '目录不可读取，可点左侧收藏或上级切换'
+    listErr.value = t('picker.unreadable')
     return false
   } finally {
     if (n) n.loading = false
@@ -176,7 +180,7 @@ watch(
       roots.value = data.roots || []
       home = data.home || data.path
     } catch {
-      listErr.value = '目录服务不可用'
+      listErr.value = t('picker.unavailable')
       return
     }
     const start = props.initial && props.initial.startsWith('/') && !props.initial.includes('://') ? props.initial : home

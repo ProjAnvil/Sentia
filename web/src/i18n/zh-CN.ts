@@ -43,6 +43,11 @@ export default {
     language: '语言', openNav: '打开导航', activeGroup: '当前用户组',
     collapseSidebar: '收起侧栏', expandSidebar: '展开侧栏',
     requestFailed: '请求失败',
+    // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
+    cancel: '取消', ok: '确定',
+    loading: '正在加载，请稍候', diffEmpty: '两个版本内容相同',
+    tagline: '研发物料感知与交付平台', defaultAdmin: "默认管理员：admin{'@'}sentia.local / sentia-admin",
+    longTaskHint: '{label}中… 已 {n} 秒',
   },
   // Error-code namespace (error-code spec §5.2): keys = backend errcode registry codes verbatim;
   // zh values = the Chinese hardcodes each site used before Task 2, or accurate translations (the
@@ -142,6 +147,8 @@ export default {
   // System requirements page + Feature executions tab (sidebar IA S6, spec §4/§5): list columns/filters/empty states/executions view
   sysreq: {
     filterAll: '全部', filterRunning: '执行中',
+    filterAria: '状态过滤',
+    viewFeature: '查看功能 #{id} 系统需求',
     colFeature: 'Feature', colRepo: 'Repo', colTitle: 'SR 标题', colSource: '来源',
     colVersions: '分片版本数', colRunning: '在跑数',
     searchPh: '搜索 Feature / Repo / 标题',
@@ -257,5 +264,65 @@ export default {
     toastNewVer: '模板 {name} 已保存为新版本 v{version}',
     toastMeta: '模板设置已更新（版本不变 v{version}）',
     toastCreated: '模板已创建',
+    // i18n P1 Task 1: variable-placeholder syntax chip (literal {{ }} escaped per vue-i18n special-char syntax)
+    varSyntax: "{'{'}{'{'}变量{'}'}{'}'}",
+  },
+  // Scan-import dialog (i18n P1 Task 1): Repos scan-disk two-phase flow
+  scan: {
+    title: '扫描接入代码库',
+    desc: '给定本地目录，探查目录本身或其一级子目录中的 git 仓库，勾选后批量接入。路径以 Sentia 服务端视角为准，支持 ~。',
+    pathLabel: '目录路径', pathPh: '如 ~/projects 或 /Users/you/code',
+    browse: '浏览',
+    recursive: '包含子目录（递归，最多 3 层；已识别的项目不再下钻，跳过 node_modules 等）',
+    project: '归属项目', noProject: '暂不关联（接入后补挂）',
+    summary: '{root} · 发现 {found} 个仓库，已选 {selected} 个可接入',
+    empty: '该目录下未发现 git 仓库，请确认路径',
+    colName: '名称', colRemote: '远程 / 路径', colBranch: '分支 · HEAD', colStatus: '状态',
+    registeredTitle: '已在代码库列表中',
+    nameConflictTitle: '与已注册代码库同名，可修改名称后接入', nameTitle: '接入名称，可直接修改',
+    noGitTitle: '凭构建标志识别（非 git 仓库）：可接入做物料感知，agent 流水线（worktree/推送）不可用',
+    noRemoteTitle: '无远程地址：按本地路径接入，agent 执行不推送远端',
+    done: '已接入', failed: '失败',
+    start: '开始扫描', back: '返回', selectAll: '全选新发现',
+    importingBtn: '接入中（{done}/{total}）', importBtn: '接入所选（{count}）',
+    taskLabel: '扫描',
+    toast: '已接入 {count} 个代码库，感知索引后台进行中',
+  },
+  // Test-case create/edit dialog (i18n P1 Task 1): shared by TestCases list and FeatureDetail cases tab
+  tcdialog: {
+    createTitle: '新建用例', editTitle: '编辑用例',
+    requiredHint: '* 为必填',
+    feature: '所属功能', pickFeature: '选择 Feature…',
+    requirement: '需求条目', noRequirement: '（不挂需求条目）',
+    noReqHint: '不挂需求条目的用例不计入 B7 覆盖矩阵',
+    title: '标题', preconditions: '前置条件', steps: '步骤', expected: '预期结果',
+    env: '执行环境（B6 生成时标注）',
+    save: '保存', create: '创建',
+    errFeature: '请选择 Feature', errTitle: '请输入标题',
+    savedToast: '用例已保存', createdToast: '用例已创建',
+  },
+  // Directory picker modal (i18n P1 Task 1): Browse button inside ScanImportDialog
+  picker: {
+    title: '选择目录', upTitle: '上一级', up: '↑ 上级',
+    collapse: '收起', expand: '展开', pickThis: '选它',
+    noSubdirs: '没有子目录', hint: '点击目录行选中，箭头展开子目录',
+    choose: '选择',
+    unreadable: '目录不可读取，可点左侧收藏或上级切换', unavailable: '目录服务不可用',
+  },
+  // Pagination bar (i18n P1 Task 1): shared by DataTable
+  pager: {
+    aria: '分页', prev: '上一页', next: '下一页',
+    summary: '第 {first}–{last} 条 / 共 {total} 条',
+    sizeAria: '每页条数', perPage: '{n} 条/页',
+  },
+  // Data table tri-state defaults (i18n P1 Task 1): error/not-found/empty/search
+  table: {
+    loadFailed: '列表加载失败',
+    notFoundTitle: '找不到该内容', notFoundDesc: '内容可能已被删除，或链接不正确。',
+    empty: '暂无数据', search: '搜索',
+  },
+  // Error state card (i18n P1 Task 1): default title / network hint / retry
+  errstate: {
+    title: '加载失败', hint: '{msg}。请检查网络连接后重试。', retry: '重试',
   },
 }
