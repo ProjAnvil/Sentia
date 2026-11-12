@@ -17,10 +17,10 @@ declare module 'axios' {
 export const api = axios.create({ baseURL: '/api' })
 
 // Global project switcher (materials-to-specs §4.1/§9.5): when a specific project is selected, uniformly inject the
-// project_id query into six list endpoints (0/omitted = all); pages don't hand-write it per call. Exact list-path matches only —
+// project_id query into the list endpoints (0/omitted = all); pages don't hand-write it per call. Exact list-path matches only —
 // detail/sub-resource endpoints (/features/:id, /features/:id/requirements etc.) are unaffected;
 // an explicitly supplied project_id from the caller is not overridden.
-const PROJECT_SCOPED_LISTS = new Set(['/features', '/sprints', '/repos', '/releases', '/test-cases', '/pipelines', '/system-requirements'])
+const PROJECT_SCOPED_LISTS = new Set(['/features', '/sprints', '/repos', '/releases', '/test-cases', '/pipelines', '/system-requirements', '/kb'])
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('sentia_token')

@@ -308,6 +308,9 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/repos/:id/file", s.handleRepoFile)
 	api.Get("/repos/:id/kb", s.handleKBDocs)
 	api.Post("/repos/:id/kb", s.handleGenKB)
+	// Knowledge-base aggregate (sidebar IA spec §5): repos × kb_docs grouped for the /knowledge-base
+	// page — one round trip instead of a frontend fan-out over /repos + N× /repos/:id/kb.
+	api.Get("/kb", s.handleKBAggregate)
 	// repo <-> Knot group associations (ADR 0003, maintained by Sentia). NOTE: deliberately still entity:write
 	// (+ project overlay) — the sidebar IA task S1 switched only the projects/repos/databases CRUD guards to
 	// material:write (spec §3/D4); this association surface keeps its historical overlay-writable behavior.
@@ -1443,6 +1446,29 @@ func (s *Server) handleRepoFile(c *fiber.Ctx) error {
 func (s *Server) handleKBDocs(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	list, err := s.St.ListKBDocs(id)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(list)
+}
+
+// handleKBAggregate serves GET /kb (sidebar IA spec §5): repo-grouped KB docs for the
+// /knowledge-base page. ?project_id= narrows with /repos-list semantics (scopeProjectList:
+// sysadmins keep 0=all, regular users narrow to their member projects, non-members get an
+// empty list). Read side: the uniform feature:read GET gate of the /api group covers
+// authorization, same as /repos/:id/kb.
+func (s *Server) handleKBAggregate(c *fiber.Ctx) error {
+	raw := c.Query("project_id")
+	var q int64
+	if raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 0 {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id")
+		}
+		q = v
+	}
+	ids, all := s.scopeProjectList(c, q)
+	list, err := s.St.ListKBAggregate(ids, all, q)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}

@@ -125,6 +125,20 @@
             </details>
           </li>
 
+          <!-- 知识库 (sidebar IA §2): standalone top-level item between the two accordions —
+               the main.kb registry bucket renders as one link (same shape as Chat, minus the grayed state) -->
+          <li v-if="nav.kb">
+            <router-link
+              :to="nav.kb.path"
+              :class="linkClass(nav.kb)"
+              :data-tip="isRail ? nav.kb.name : undefined"
+              @click="drawerOpen = false"
+            >
+              <Icon :name="nav.kb.icon" :size="18" class="shrink-0" />
+              <span :class="{ 'sr-only': isRail }">{{ nav.kb.name }}</span>
+            </router-link>
+          </li>
+
           <!-- 物料管理 accordion (v-if: hidden entirely when the role sees no material rows) -->
           <li v-if="nav.materials.length">
             <details :open="isGroupOpen('materials')" @toggle="onGroupToggle('materials', $event)">
@@ -270,18 +284,18 @@ watch(
 // ---------- menu registry → grouped nav (sidebar IA §2) ----------
 // Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend).
 // pipelines keeps its mapping only for the disabled registry row's potential rollback — its route redirects.
-// No knowledge-base / defects keys yet — their pages land in T7/T9 (adding keys without routes would dead-link).
+// No defects key yet — its page lands in T9 (adding a key without a route would dead-link).
 const MENU_PATHS: Record<string, string> = {
   features: '/features', 'system-requirements': '/system-requirements', pipelines: '/pipelines', apis: '/apis',
   'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
   'test-cases': '/test-cases', sprints: '/sprints',
-  releases: '/releases', chat: '/chat',
+  releases: '/releases', chat: '/chat', 'knowledge-base': '/knowledge-base',
   projects: '/materials/projects', repos: '/materials/repos', databases: '/materials/databases',
 }
 // Icon per menu key (spec §2 lucide map; Icon.vue falls back to a placeholder circle for unknown names)
 const MENU_ICONS: Record<string, string> = {
   sprints: 'milestone', features: 'clipboard-list', 'system-requirements': 'layers', 'test-cases': 'flask-conical',
-  releases: 'rocket', pipelines: 'workflow', chat: 'message-square',
+  releases: 'rocket', pipelines: 'workflow', chat: 'message-square', 'knowledge-base': 'book-open',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
 }
@@ -298,6 +312,8 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'redis-keys', label: '缓存设计', group: 'main.design', sort: 2 },
   { key: 'database-designs', label: '数据库设计', group: 'main.design', sort: 3 },
   { key: 'enum-designs', label: '枚举设计', group: 'main.design', sort: 4 },
+  // S7: 知识库 feature:read（degraded 路径用户同样可见，页面自身有四态兜底）
+  { key: 'knowledge-base', label: '知识库', group: 'main.kb', sort: 1 },
   { key: 'chat', label: 'Chatbot', group: 'main.flow', sort: 7 },
 ]
 
@@ -326,13 +342,15 @@ function toItems(rows: { key: string; label?: string; path: string }[]): NavItem
   }))
 }
 
-// Grouped nav: flow items (chat detached — it renders last per the S1 sort), the two accordion groups, chat last
+// Grouped nav: flow items (chat detached — it renders last per the S1 sort), the two accordion groups,
+// the standalone 知识库 link (main.kb, spec §2 positions it between the accordions), chat last
 const nav = computed(() => {
   const bySort = (a: { sort: number }, b: { sort: number }) => a.sort - b.sort
   return {
     flow: toItems(menuRows.value.filter((r) => r.group === 'main.flow' && r.key !== 'chat').sort(bySort)),
     design: toItems(menuRows.value.filter((r) => r.group === 'main.design').sort(bySort)),
     materials: toItems(menuRows.value.filter((r) => r.group === 'main.materials').sort(bySort)),
+    kb: toItems(menuRows.value.filter((r) => r.group === 'main.kb'))[0],
     chat: toItems(menuRows.value.filter((r) => r.key === 'chat'))[0],
   }
 })
@@ -345,7 +363,9 @@ const isActive = (path: string) => (path === '/' ? route.path === '/' : route.pa
 // '/' keeps its Dashboard title (D2 removed the menu item, not the home page), so post-login header stays 仪表盘.
 const title = computed(() => {
   const flat: { path: string; name: string }[] = [{ path: '/', name: menuLabel('dashboard', 'Dashboard') }]
-  flat.push(...nav.value.flow, ...nav.value.design, ...nav.value.materials)
+  flat.push(...nav.value.flow, ...nav.value.design)
+  if (nav.value.kb) flat.push(nav.value.kb)
+  flat.push(...nav.value.materials)
   if (nav.value.chat) flat.push(nav.value.chat)
   if (hasSettings.value) flat.push({ path: '/settings', name: t('common.settings') })
   return flat.find((m) => isActive(m.path))?.name || 'Sentia'

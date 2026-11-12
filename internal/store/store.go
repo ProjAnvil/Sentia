@@ -416,7 +416,7 @@ func (s *Store) SeedGroupsOnly() error {
 // (legacy main/settings rows keep rendering). Rows upsert on the key: an existing database converges to the
 // built-in groups/sorts/enabled on restart (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
-// knowledge-base/defects rows are seeded by their owning tasks (T7/T9), not here.
+// The defects row is seeded by its owning task (T9), not here.
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
 		// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → releases → chat.
@@ -436,6 +436,10 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "redis-keys", Label: "Cache Design", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		{Key: "database-designs", Label: "Database Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
 		{Key: "enum-designs", Label: "Enum Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		// S7 (spec §2/§5): 知识库 is its own top-level item after 设计管理 and before 物料管理 —
+		// the dedicated main.kb group value renders as a single-link bucket there (Layout bucket order),
+		// no sort interplay with the flow/design/materials groups.
+		{Key: "knowledge-base", Label: "Knowledge Base", Group: "main.kb", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		// main.materials 物料管理 (spec §3/D4): global scope, material:write — admin + project_admin only.
 		{Key: "projects", Label: "Projects", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 1, Enabled: true},
 		{Key: "repos", Label: "Services & Repos", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 2, Enabled: true},

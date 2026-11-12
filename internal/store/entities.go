@@ -982,6 +982,63 @@ func (s *Store) ListKBDocs(repoID int64) ([]model.KBDoc, error) {
 	return out, s.db.Where("repo_id = ?", repoID).Order("kind").Find(&out).Error
 }
 
+// KBDocItem is the page projection of one document: the /knowledge-base page renders
+// kind+content only; IDs/timestamps stay server-side (sidebar IA spec §5).
+type KBDocItem struct {
+	Kind    string `json:"kind"`
+	Content string `json:"content"`
+}
+
+// KBRepoDocs is one repo's slice of the GET /kb aggregate (sidebar IA spec §5): the page
+// gets the repo list with each repo's four-piece docs in a single round trip.
+type KBRepoDocs struct {
+	RepoID   int64       `json:"repo_id"`
+	RepoName string      `json:"repo_name"`
+	Docs     []KBDocItem `json:"docs"`
+}
+
+// ListKBAggregate joins repos×kb_docs for the /knowledge-base page: only repos having docs,
+// each with its docs sorted by kind. Project scoping mirrors ListRepos/handleRepos semantics —
+// all: optional projectID filter (0 = every repo, unlinked included); otherwise the member-project
+// union (an empty ID set short-circuits to an empty list, not 403, to avoid project probing).
+func (s *Store) ListKBAggregate(projectIDs []int64, all bool, projectID int64) ([]KBRepoDocs, error) {
+	q := s.db.Table("repos AS r").
+		Select("r.id AS repo_id, r.name AS repo_name, k.kind AS kind, k.content AS content").
+		Joins("JOIN kb_docs k ON k.repo_id = r.id")
+	if all {
+		if projectID > 0 {
+			q = q.Where("r.project_id = ?", projectID)
+		}
+	} else {
+		if len(projectIDs) == 0 {
+			return []KBRepoDocs{}, nil
+		}
+		q = q.Where("r.project_id IN ?", projectIDs)
+	}
+	// flattened scan target: one row per (repo, doc); the loop below regroups under the repo
+	rows := []struct {
+		RepoID   int64
+		RepoName string
+		Kind     string
+		Content  string
+	}{}
+	if err := q.Order("r.name, k.kind").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := []KBRepoDocs{}
+	idx := map[int64]int{}
+	for _, r := range rows { // regroup flattened rows under their repo (ordered by r.name)
+		i, ok := idx[r.RepoID]
+		if !ok {
+			out = append(out, KBRepoDocs{RepoID: r.RepoID, RepoName: r.RepoName, Docs: []KBDocItem{}})
+			i = len(out) - 1
+			idx[r.RepoID] = i
+		}
+		out[i].Docs = append(out[i].Docs, KBDocItem{Kind: r.Kind, Content: r.Content})
+	}
+	return out, nil
+}
+
 // UpdateRepoHead records the HEAD at index time (A2: incremental updates after HEAD changes).
 func (s *Store) UpdateRepoHead(id int64, head string) error {
 	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("last_head", head).Error

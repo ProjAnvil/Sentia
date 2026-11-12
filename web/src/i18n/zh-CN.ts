@@ -146,6 +146,14 @@ export default {
     execEmpty: '该功能还没有执行流水线——把定稿 spec 派发给 Agent，自动完成编码、测试与报告。',
     execLoadFailed: '执行列表加载失败', retry: '重试',
   },
+  // 知识库页（sidebar IA §5，S7）
+  kb: {
+    emptyGuide: '还没有知识库文档——在代码库页对代码库执行感知索引，生成 README / SUMMARY / ARCHITECTURE / FILE_INDEX 四件套。',
+    goRepos: '去代码库',
+    repoList: '代码库列表',
+    docTabs: '文档类型',
+    docUnit: '篇',
+  },
   // Defects 域（sidebar IA S6-S10）：严重度/状态/来源徽章 + 流转按钮文案（S10 页面消费，词条先落）
   defect: {
     severity: { blocker: '阻塞', major: '严重', minor: '一般' },

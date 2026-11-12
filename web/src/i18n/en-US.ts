@@ -147,6 +147,14 @@ export default {
     execEmpty: 'No pipelines for this feature yet — dispatch the frozen spec to an agent for coding, tests and report.',
     execLoadFailed: 'Failed to load pipelines', retry: 'Retry',
   },
+  // Knowledge Base page (sidebar IA §5, S7)
+  kb: {
+    emptyGuide: 'No KB documents yet — run perception indexing on a repo to generate the README / SUMMARY / ARCHITECTURE / FILE_INDEX set.',
+    goRepos: 'Go to Repos',
+    repoList: 'Repositories',
+    docTabs: 'Document kind',
+    docUnit: 'docs',
+  },
   // Defects domain (sidebar IA S6-S10): severity/status/source badges + flow action copy (consumed by S10 pages, keys pre-landed)
   defect: {
     severity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },

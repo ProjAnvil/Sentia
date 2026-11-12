@@ -143,7 +143,7 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 	if has(devMenus, "dashboard") || has(devMenus, "pipelines") {
 		t.Fatalf("dashboard/pipelines 已下线（enabled=false, spec D2/§4）: %+v", devMenus)
 	}
-	for _, k := range []string{"sprints", "features", "system-requirements", "test-cases", "releases", "chat", "apis", "templates", "probes"} {
+	for _, k := range []string{"sprints", "features", "system-requirements", "test-cases", "releases", "chat", "apis", "templates", "probes", "knowledge-base"} {
 		if !has(devMenus, k) {
 			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
 		}

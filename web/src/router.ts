@@ -25,6 +25,8 @@ const routes = [
       { path: 'sprints', component: () => import('./views/Sprints.vue') },
       { path: 'releases', component: () => import('./views/Releases.vue') },
       { path: 'chat', component: () => import('./views/Chat.vue') },
+      // 知识库页 (sidebar IA §5): repo 分组四件套浏览（GET /kb 聚合）
+      { path: 'knowledge-base', component: () => import('./views/KnowledgeBase.vue') },
       // Materials domain (sidebar IA §2): projects/repos/databases leave the settings
       // area and become top-level /materials/* pages reusing the same view components.
       { path: 'materials/projects', component: () => import('./views/Projects.vue') },

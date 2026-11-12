@@ -1,7 +1,7 @@
 // menu_seed_ia_test.go: sidebar IA spec (2026-11-12) §2/§3 seed convergence tests.
 // (a) SeedMenuRegistryOnly is idempotent and lands the regrouped value domain
 //
-//	(main.flow|main.design|main.materials|settings.ai|settings.env, dashboard disabled);
+//	(main.flow|main.design|main.kb|main.materials|settings.ai|settings.env, dashboard disabled);
 //
 // (b) an existing database holding legacy main/settings-shaped rows converges on restart.
 package store
@@ -37,6 +37,8 @@ var iaMenuWant = map[string]wantMenuRow{
 	"redis-keys":       {"main.design", "project", "feature:read", 2, true},
 	"database-designs": {"main.design", "project", "feature:read", 3, true},
 	"enum-designs":     {"main.design", "project", "feature:read", 4, true},
+	// S7 (spec §2/§5): 知识库 standalone top-level item between 设计管理 and 物料管理 (own main.kb group)
+	"knowledge-base": {"main.kb", "project", "feature:read", 1, true},
 	// main.materials (spec §3/D4): global scope + material:write (admin + project_admin)
 	"projects":  {"main.materials", "global", "material:write", 1, true},
 	"repos":     {"main.materials", "global", "material:write", 2, true},
