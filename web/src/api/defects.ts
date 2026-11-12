@@ -1,0 +1,61 @@
+// Defect-domain api (sidebar IA spec §11, backend Task S9): response bodies pass through
+// backend snake_case as-is (same convention as pipelines.ts). Reads ride feature:read;
+// writes (create/update/transition) require defect:write.
+import { api } from './http'
+
+export interface Defect {
+  id: number
+  title: string
+  severity: string // blocker | major | minor
+  status: string // open | in_progress | fixed | verified | wont_fix
+  source: string // manual (pipeline lands in P1)
+  feature_id: number // 0 = unlinked
+  repo_id: number // 0 = none
+  description: string
+  preconditions: string
+  steps: string
+  expected: string
+  pipeline_run_id: number // P1 dedup key part, 0 = none
+  test_case_id: number // P1 dedup key part, 0 = none
+  created_by: string
+  created_at: string
+  updated_at: string
+  // list projections (gorm:"-")
+  feature_title?: string
+  repo_name?: string
+}
+
+export interface DefectEvent {
+  id: number
+  defect_id: number
+  from_status: string
+  to_status: string
+  actor: string
+  at: string
+}
+
+export interface DefectFilters {
+  status?: string
+  severity?: string
+  feature_id?: number
+}
+
+export const listDefects = (filters: DefectFilters = {}) =>
+  api.get('/defects', { params: { ...filters }, _silent: true })
+
+// silent=true serves the detail page fetcher (useAsyncPage surfaces failures via ErrorState, no toast)
+export const getDefect = (id: number | string, silent = false) =>
+  api.get(`/defects/${id}`, silent ? { _silent: true } : undefined)
+
+export const createDefect = (b: Partial<Defect>) => api.post('/defects', b)
+
+// Full-replace of editable fields (severity re-validated server-side; status never changes here)
+export const updateDefect = (id: number | string, b: Partial<Defect>) => api.put(`/defects/${id}`, b)
+
+// State-machine move (body {"to"}): illegal edges → 409 DEFECT_STATE_INVALID;
+// wont_fix reopen is admin-only server-side (403 PERM_DENIED for non-admins)
+export const transitionDefect = (id: number | string, to: string) =>
+  api.post(`/defects/${id}/transition`, { to })
+
+export const listDefectEvents = (id: number | string, silent = true) =>
+  api.get(`/defects/${id}/events`, silent ? { _silent: true } : undefined)

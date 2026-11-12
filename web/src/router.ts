@@ -22,6 +22,9 @@ const routes = [
       { path: 'enum-designs', component: () => import('./views/EnumDesigns.vue') },
       { path: 'database-designs', component: () => import('./views/DatabaseDesigns.vue') },
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
+      // 缺陷管理 (sidebar IA §11): list + detail; menu sits between test-cases and releases
+      { path: 'defects', component: () => import('./views/Defects.vue') },
+      { path: 'defects/:id', component: () => import('./views/DefectDetail.vue') },
       { path: 'sprints', component: () => import('./views/Sprints.vue') },
       { path: 'releases', component: () => import('./views/Releases.vue') },
       { path: 'chat', component: () => import('./views/Chat.vue') },

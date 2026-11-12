@@ -20,6 +20,8 @@ export default {
     'entity:write': '管理物料配置', 'gate:confirm': '审批 gate', 'testcase:write': '管理用例',
     'org:write': '管理人员', 'matrix:write': '调整权限矩阵', 'chat:use': '使用问答',
     'llm:write': '配置大模型', 'plugin:write': '管理插件中心', 'audit:read': '查看审计日志',
+    // sidebar IA §11：缺陷写动作（S9 seed 授予 testing/development/admin；rbacDeniedText 按钮 tooltip 消费）
+    'defect:write': '管理缺陷',
   },
   setting: {
     'llm.base': 'LLM 端点地址', 'llm.key': 'LLM API Key', 'llm.model': 'LLM 模型',
@@ -153,11 +155,12 @@ export default {
     docTabs: '文档类型',
     docUnit: '篇',
   },
-  // Defects 域（sidebar IA S6-S10）：严重度/状态/来源徽章 + 流转按钮文案（S10 页面消费，词条先落）
+  // Defects 域（sidebar IA S6-S10）：来源/流转按钮文案由 S10 页面消费；严重度/状态徽章文案走 labels.ts（单一显示源）。
+  // flow.wont_fix 与 status.wont_fix 键名对齐（均带下划线，与状态值一致）。
   defect: {
     severity: { blocker: '阻塞', major: '严重', minor: '一般' },
     status: { open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复' },
     source: { manual: '手动', pipeline: '流水线' },
-    flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wontfix: '不予修复' },
+    flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wont_fix: '不予修复' },
   },
 }

@@ -20,6 +20,8 @@ export default {
     'entity:write': 'Manage assets', 'gate:confirm': 'Approve gates', 'testcase:write': 'Manage test cases',
     'org:write': 'Manage members', 'matrix:write': 'Adjust permission matrix', 'chat:use': 'Use chatbot',
     'llm:write': 'Configure LLM', 'plugin:write': 'Manage plugins', 'audit:read': 'View audit log',
+    // sidebar IA §11: defect write action (S9 seed grants testing/development/admin; rbacDeniedText tooltips)
+    'defect:write': 'Manage defects',
   },
   setting: {
     'llm.base': 'LLM Base URL', 'llm.key': 'LLM API Key', 'llm.model': 'LLM Model',
@@ -154,11 +156,13 @@ export default {
     docTabs: 'Document kind',
     docUnit: 'docs',
   },
-  // Defects domain (sidebar IA S6-S10): severity/status/source badges + flow action copy (consumed by S10 pages, keys pre-landed)
+  // Defects domain (sidebar IA S6-S10): source/flow action copy consumed by the S10 pages;
+  // severity/status badge copy lives in labels.ts (single display source).
+  // flow.wont_fix aligns with status.wont_fix (underscored, matching the status value).
   defect: {
     severity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },
     status: { open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix" },
     source: { manual: 'Manual', pipeline: 'Pipeline' },
-    flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wontfix: "Won't Fix" },
+    flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wont_fix: "Won't Fix" },
   },
 }

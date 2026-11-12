@@ -7,6 +7,8 @@ export const PM = { email: 'pm@jiade.demo', password: 'demo123', name: '产品�
 export const DEV = { email: 'dev@jiade.demo', password: 'demo123', name: '开发组长' }
 // sidebar IA §3/D4：project_admin 组持 material:write——物料管理组唯一非 admin 可见角色（dev 现不可见）
 export const PADMIN = { email: 'padmin@jiade.demo', password: 'demo123', name: '项目管理' }
+// sidebar IA §11/S9 seed：testing 组持 defect:write（与 development/admin 并列）——缺陷写路径用户
+export const QA = { email: 'qa@jiade.demo', password: 'demo123', name: '测试工程师' }
 // 系统管理员（cmd/sentia demo/serve 首启创建）：唯一同时见研发/设计/知识库/物料全部分组的用户
 export const ADMIN = { email: 'admin@sentia.local', password: 'sentia-admin', name: '系统管理员' }
 

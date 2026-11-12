@@ -284,18 +284,17 @@ watch(
 // ---------- menu registry → grouped nav (sidebar IA §2) ----------
 // Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend).
 // pipelines keeps its mapping only for the disabled registry row's potential rollback — its route redirects.
-// No defects key yet — its page lands in T9 (adding a key without a route would dead-link).
 const MENU_PATHS: Record<string, string> = {
   features: '/features', 'system-requirements': '/system-requirements', pipelines: '/pipelines', apis: '/apis',
   'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
-  'test-cases': '/test-cases', sprints: '/sprints',
+  'test-cases': '/test-cases', defects: '/defects', sprints: '/sprints',
   releases: '/releases', chat: '/chat', 'knowledge-base': '/knowledge-base',
   projects: '/materials/projects', repos: '/materials/repos', databases: '/materials/databases',
 }
 // Icon per menu key (spec §2 lucide map; Icon.vue falls back to a placeholder circle for unknown names)
 const MENU_ICONS: Record<string, string> = {
   sprints: 'milestone', features: 'clipboard-list', 'system-requirements': 'layers', 'test-cases': 'flask-conical',
-  releases: 'rocket', pipelines: 'workflow', chat: 'message-square', 'knowledge-base': 'book-open',
+  defects: 'bug', releases: 'rocket', pipelines: 'workflow', chat: 'message-square', 'knowledge-base': 'book-open',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
 }
@@ -307,7 +306,8 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'features', label: '业务需求', group: 'main.flow', sort: 2 },
   { key: 'system-requirements', label: '系统需求', group: 'main.flow', sort: 3 },
   { key: 'test-cases', label: '测试用例', group: 'main.flow', sort: 4 },
-  { key: 'releases', label: '发布记录', group: 'main.flow', sort: 5 },
+  { key: 'defects', label: '缺陷管理', group: 'main.flow', sort: 5 },
+  { key: 'releases', label: '发布记录', group: 'main.flow', sort: 6 },
   { key: 'apis', label: 'API 接口', group: 'main.design', sort: 1 },
   { key: 'redis-keys', label: '缓存设计', group: 'main.design', sort: 2 },
   { key: 'database-designs', label: '数据库设计', group: 'main.design', sort: 3 },

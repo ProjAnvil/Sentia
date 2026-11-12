@@ -130,6 +130,51 @@ export function testResultBadgeClass(r: string | null | undefined): string {
   return testResultClass[r || ''] || 'badge-soft'
 }
 
+// ---------- defect severities / statuses (sidebar IA spec §11) ----------
+const defectSeverityNames = { blocker: '阻塞', major: '严重', minor: '一般' }
+const defectSeverityNamesEn = { blocker: 'Blocker', major: 'Major', minor: 'Minor' }
+
+export function defectSeverityName(s: string): string {
+  return pick(defectSeverityNames, defectSeverityNamesEn, s, s)
+}
+
+export const defectSeverityClass: Record<string, string> = {
+  blocker: 'badge-soft badge-error',
+  major: 'badge-soft badge-warning',
+  minor: 'badge-soft badge-info',
+}
+
+export function defectSeverityBadgeClass(s: string): string {
+  return defectSeverityClass[s] || 'badge-soft'
+}
+
+const defectStatusNames = {
+  open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复',
+}
+const defectStatusNamesEn = {
+  open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix",
+}
+
+export function defectStatusName(s: string): string {
+  return pick(defectStatusNames, defectStatusNamesEn, s, s)
+}
+
+export const defectStatusClass: Record<string, string> = {
+  open: 'badge-soft',
+  in_progress: 'badge-soft badge-info',
+  fixed: 'badge-soft badge-warning',
+  verified: 'badge-soft badge-success',
+  wont_fix: 'badge-soft badge-neutral',
+}
+
+export function defectStatusBadgeClass(s: string): string {
+  return defectStatusClass[s] || 'badge-soft'
+}
+
+// Value domains mirrored from model.DefectStatuses / DefectSeverities (filter options, flow buttons)
+export const DEFECT_STATUSES = ['open', 'in_progress', 'fixed', 'verified', 'wont_fix'] as const
+export const DEFECT_SEVERITIES = ['blocker', 'major', 'minor'] as const
+
 // ---------- template types ----------
 const tplKindNames = { spec: 'spec 模板', plan: 'plan 模板', testcase: '用例模板', release: '发布模板' }
 const tplKindNamesEn = { spec: 'Spec template', plan: 'Plan template', testcase: 'Test case template', release: 'Release template' }
