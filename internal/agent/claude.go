@@ -118,7 +118,7 @@ func (e *ClaudeExecutor) Available() (bool, string) {
 
 // buildClaudeOptions assembles ExecInput into SDK options (pure function; reads no settings,
 // does no I/O): CWD=Worktree, Plugins->local PluginConfig, Skills whitelist,
-// "all"、StrictMCPConfig、VerbatimPrompts、SettingSources=["project"]、
+// "all", StrictMCPConfig, VerbatimPrompts, SettingSources=["project"],
 // MaxBudgetUSD, MaxTurns (fallback 200), ResumeSessionID. The CLIPath/Model/
 // budget setting fallbacks are completed by Run using settings; the CanUseTool policy needs
 // the worktree's current branch resolved first, also assembled inside Run.

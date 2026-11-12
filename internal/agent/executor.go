@@ -13,7 +13,7 @@ import (
 // ExecInput is the complete input of one agent execution. Ctx carries the cancellation signal and the pipeline
 // identity (WithPipelineID — the executor registers its Interrupt cancel function by it); OnEvent bridges the
 // in-flight message stream out: assistant text/tool calls -> "agent", system messages ->
-// "system"。
+// "system".
 type ExecInput struct {
 	Ctx             context.Context
 	Worktree        string // CWD (the task worktree, task branch already checked out)

@@ -2,7 +2,7 @@
 // detail/logs/diff, review gate and actions, executor availability, plugin and registry management.
 // Routes are mounted by mountAgentRoutes (called from Handler()); response conventions match
 // server.go: entities returned unwrapped, writes return fiber.Map{"ok":true}, errors via bodyErr /
-// fiber.NewError(404/409/502)。
+// fiber.NewError(404/409/502).
 package server
 
 import (

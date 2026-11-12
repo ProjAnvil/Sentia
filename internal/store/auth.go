@@ -187,7 +187,7 @@ func (s *Store) CheckPassword(u *model.User, password string) error {
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password))
 }
 
-// ---------- RBAC（A7/C2） ----------
+// ---------- RBAC (A7/C2) ----------
 
 // Allowed reports whether the user is authorized for an action. admin passes everything; otherwise the role x action matrix decides.
 func (s *Store) Allowed(u *model.User, action string) bool {

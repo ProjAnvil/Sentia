@@ -18,7 +18,7 @@ func (s *Server) projectOfFeature(id int64) int64 {
 	return f.ProjectID
 }
 
-// projectOfRequirement requirement → feature → project。
+// projectOfRequirement requirement → feature → project.
 func (s *Server) projectOfRequirement(id int64) int64 {
 	var r model.Requirement
 	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&r).Error; err != nil || r.ID == 0 {
@@ -27,7 +27,7 @@ func (s *Server) projectOfRequirement(id int64) int64 {
 	return s.projectOfFeature(r.FeatureID)
 }
 
-// projectOfSystemRequirement sysreq → feature → project。
+// projectOfSystemRequirement sysreq → feature → project.
 func (s *Server) projectOfSystemRequirement(id int64) int64 {
 	var sr model.SystemRequirement
 	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&sr).Error; err != nil || sr.ID == 0 {
@@ -36,7 +36,7 @@ func (s *Server) projectOfSystemRequirement(id int64) int64 {
 	return s.projectOfFeature(sr.FeatureID)
 }
 
-// projectOfRepo repo → project。
+// projectOfRepo repo → project.
 func (s *Server) projectOfRepo(id int64) int64 {
 	r, err := s.St.GetRepo(id)
 	if err != nil {
@@ -45,7 +45,7 @@ func (s *Server) projectOfRepo(id int64) int64 {
 	return r.ProjectID
 }
 
-// projectOfSprint sprint → project。
+// projectOfSprint sprint → project.
 func (s *Server) projectOfSprint(id int64) int64 {
 	var sp model.Sprint
 	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&sp).Error; err != nil || sp.ID == 0 {

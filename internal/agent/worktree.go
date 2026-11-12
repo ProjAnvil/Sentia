@@ -128,7 +128,7 @@ func atoiOrZero(s string) int {
 // (git add -A && git commit). The identity is injected via git -c at command level, never written to repo config —
 // a linked worktree's git config lands in the main repo's $GIT_COMMON_DIR/config,
 // and writing it would rewrite the user repo's user.name/user.email. With no changes it returns
-// (false, nil)。
+// (false, nil).
 func CommitAll(worktreeDir, msg string) (bool, error) {
 	if _, err := runGit(worktreeDir, "add", "-A"); err != nil {
 		return false, fmt.Errorf("git add -A in %s: %w", worktreeDir, err)

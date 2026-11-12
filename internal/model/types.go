@@ -84,7 +84,7 @@ func (RoleMatrixEntry) TableName() string { return "role_matrix" }
 
 // ProjectRoleMatrix: in-project role x action overlay (RBAC v2 spec §1/DR2): widen-only —
 // global matrix denies, project overlay allows -> pass; global allow always passes. project_role takes
-// project_members.role（owner|maintainer|member）。
+// project_members.role (owner|maintainer|member).
 type ProjectRoleMatrix struct {
 	ProjectRole string `json:"project_role" gorm:"primaryKey;size:64"`
 	Action      string `json:"action" gorm:"primaryKey;size:64"`

@@ -32,7 +32,7 @@ type MaterializedPlugin struct {
 //   - market/git items: target <pluginsDir>/<name>@<rev>; if the target exists with plugin.json
 //     in place, the clone is skipped (idempotent); otherwise CloneOrPull (shallow; no auth when the token
 //     is empty; the URL is resolved by the caller from RegistryID and passed via PluginItem.GitURL) -> write a local
-//     git identity → shell git checkout rev。
+//     git identity → shell git checkout rev.
 //   - local items: not copied; the local directory pointed to by GitURL is validated directly.
 //
 // Any plugin failing fails the whole call (the error carries the plugin name). The materializer queries no DB;

@@ -1,7 +1,7 @@
 // middleware.go: the Task 9 event-recording middleware — implements the agents
 // AfterModelHook / WrapToolCallHook (collected duck-typed via WithAgentMiddleware),
 // writing every model call and tool call to the audit event table (entity_type=perception,
-// action=perception.model_call / perception.tool_call / perception.done，
+// action=perception.model_call / perception.tool_call / perception.done,
 // detail carries a payload digest). Call counts feed the closing summary (RunPerception writes the done event).
 package perception
 
