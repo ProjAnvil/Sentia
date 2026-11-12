@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test deps lint-error-codes
+.PHONY: help build start stop restart demo serve dev web clean reset test cover deps lint-error-codes
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -69,6 +69,12 @@ test: ## 编译检查全部包 + 错误码门禁
 	go build ./...
 	go vet ./...
 	@$(MAKE) --no-print-directory lint-error-codes
+
+cover: ## 语句覆盖率基线：写 coverage.out（已 gitignore），输出各包百分比+总计
+	go test -count=1 -coverprofile=coverage.out ./...
+	@echo "---- statement coverage by package ----"
+	@awk 'NR>1 { split($$1, loc, ":"); n=split(loc[1], seg, "/"); pkg=seg[1]; for (i=2;i<n;i++) pkg=pkg "/" seg[i]; tot[pkg]+=$$2; if ($$3>0) cov[pkg]+=$$2 } END { for (p in tot) printf "%-42s %6.1f%%\n", p, 100*cov[p]/tot[p] }' coverage.out | sort
+	@awk 'NR>1 { t+=$$2; if ($$3>0) c+=$$2 } END { printf "%-42s %6.1f%%\n", "TOTAL", 100*c/t }' coverage.out
 
 # ---- 错误码门禁（docs/specs/2026-11-12-error-code-system-spec.md §8/§9） ----
 # 四项检查全部要求零命中，任一命中即非零退出。余量（有意保留、非零白名单）：
