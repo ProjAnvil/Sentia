@@ -7,7 +7,8 @@ test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page 
   await login(page, PM)
   await page.goto('/')
   // 语言选择器 aria-label 随 locale 变化（zh=语言/en=Language），用稳定 class 定位
-  const lang = page.locator('header select.w-20')
+  // （S3 起选择器在侧栏底部区 aside 内，classes/aria-label 保持不变）
+  const lang = page.locator('aside select.w-20')
   await lang.selectOption('en-US')
   // 侧栏菜单变英文（menu_registry key 字典）
   await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Features' })).toBeVisible()
@@ -16,9 +17,9 @@ test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page 
   // 刷新保持
   await page.reload()
   await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Features' })).toBeVisible()
-  // 切回中文
-  await page.locator('header select[aria-label="Language"]').selectOption('zh-CN')
-  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: '功能' })).toBeVisible()
+  // 切回中文（S3 起 features zh 名为「业务需求」）
+  await page.locator('aside select[aria-label="Language"]').selectOption('zh-CN')
+  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: '业务需求' })).toBeVisible()
 })
 
 test('DB 英文基准：menu label 为英文、组名为英文键', async ({ page }) => {

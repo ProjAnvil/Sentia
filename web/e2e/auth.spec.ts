@@ -4,8 +4,8 @@ import { login, PM } from './helpers'
 test.describe('登录', () => {
   test('正确凭据登录成功并进入仪表盘', async ({ page }) => {
     await login(page, PM)
-    // 顶栏显示当前用户，侧栏主导航可见
-    await expect(page.locator('header')).toContainText(PM.name)
+    // 侧栏底部用户行显示当前用户（S3 迁至 aside 底部区），侧栏主导航可见
+    await expect(page.locator('aside')).toContainText(PM.name)
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
     // token 已写入（后续 API 请求的凭据来源）
     const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
