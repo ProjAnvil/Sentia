@@ -6,7 +6,7 @@
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
-      >录入 Key 设计</button>
+      >{{ t('rk.create') }}</button>
     </div>
 
     <DataTable
@@ -17,11 +17,11 @@
       :error="error"
       :columns="8"
       :highlight-id="highlightId"
-      :searchable="{ placeholder: '搜索 Key / 场景', predicate: matchKey }"
+      :searchable="{ placeholder: t('rk.searchPh'), predicate: matchKey }"
       @retry="reload"
     >
       <template #columns>
-        <th>Key 模式</th><th>TTL</th><th>Value 结构</th><th>序列化</th><th>使用场景</th><th>代码库</th><th>关联功能</th><th></th>
+        <th>{{ t('rk.colKey') }}</th><th>TTL</th><th>{{ t('rk.colValueStruct') }}</th><th>{{ t('rk.colSerialization') }}</th><th>{{ t('rk.colScenario') }}</th><th>{{ t('rk.colRepo') }}</th><th>{{ t('rk.colFeature') }}</th><th></th>
       </template>
       <template #row="{ row, highlighted }">
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
@@ -33,39 +33,39 @@
           <td>{{ row.repo_name }}</td>
           <td>{{ features.find(f => f.id === row.feature_id)?.title || '—' }}</td>
           <td class="text-right">
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">删除</button>
+            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('rk.del') }}</button>
           </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          还没有缓存设计——<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">注册</button>
+          {{ t('rk.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('rk.register') }}</button>
         </template>
         <template v-else>
-          没有匹配的缓存设计，可能已被删除 <button class="btn btn-xs" @click="keyword = ''">清除搜索</button>
+          {{ t('rk.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('rk.clearSearch') }}</button>
         </template>
       </template>
     </DataTable>
 
     <!-- Entry (AppModal + useForm: key, purpose required) -->
-    <AppModal :open="dlg" title="录入 Redis Key 设计" @close="dlg = false">
+    <AppModal :open="dlg" :title="t('rk.entryTitle')" @close="dlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('rk.requiredHint') }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">代码库</legend>
+          <legend class="fieldset-legend">{{ t('rk.colRepo') }}</legend>
           <select v-model="form.repo_id" class="select select-bordered w-full">
             <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
           </select>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">关联功能（可选）</legend>
+          <legend class="fieldset-legend">{{ t('rk.featureOptional') }}</legend>
           <select v-model="form.feature_id" class="select select-bordered w-full">
-            <option :value="0">不关联</option>
+            <option :value="0">{{ t('rk.noFeature') }}</option>
             <option v-for="f in features" :key="f.id" :value="f.id">{{ f.title }}</option>
           </select>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">Key 模式<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('rk.colKey') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.key_pattern"
             class="input input-bordered w-full"
@@ -74,15 +74,15 @@
             :aria-invalid="!!errors.key_pattern"
             :aria-describedby="errors.key_pattern ? 'err-key_pattern' : undefined"
           />
-          <p v-if="errors.key_pattern" id="err-key_pattern" class="text-xs text-error mt-1" role="alert">{{ errors.key_pattern }}</p>
+          <p v-if="errors.key_pattern" id="err-key_pattern" class="text-xs text-error mt-1" role="alert">{{ t('rk.errKey') }}</p>
         </fieldset>
         <div class="grid grid-cols-3 gap-3">
           <fieldset class="fieldset"><legend class="fieldset-legend">TTL</legend><input v-model="form.ttl" class="input input-bordered w-full" placeholder="300s" /></fieldset>
-          <fieldset class="fieldset"><legend class="fieldset-legend">Value 结构</legend><input v-model="form.value_struct" class="input input-bordered w-full" placeholder="string / hash" /></fieldset>
-          <fieldset class="fieldset"><legend class="fieldset-legend">序列化</legend><input v-model="form.serialization" class="input input-bordered w-full" placeholder="json / protobuf" /></fieldset>
+          <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('rk.colValueStruct') }}</legend><input v-model="form.value_struct" class="input input-bordered w-full" placeholder="string / hash" /></fieldset>
+          <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('rk.colSerialization') }}</legend><input v-model="form.serialization" class="input input-bordered w-full" placeholder="json / protobuf" /></fieldset>
         </div>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">使用场景<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('rk.colScenario') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <textarea
             v-model="form.scenario"
             class="textarea textarea-bordered w-full"
@@ -90,13 +90,13 @@
             :aria-invalid="!!errors.scenario"
             :aria-describedby="errors.scenario ? 'err-scenario' : undefined"
           ></textarea>
-          <p v-if="errors.scenario" id="err-scenario" class="text-xs text-error mt-1" role="alert">{{ errors.scenario }}</p>
+          <p v-if="errors.scenario" id="err-scenario" class="text-xs text-error mt-1" role="alert">{{ t('rk.errScenario') }}</p>
         </fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">取消</button>
+        <button class="btn" @click="dlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
-          <span v-if="saving" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('rk.save') }}
         </button>
       </div>
     </AppModal>
@@ -106,6 +106,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -115,6 +116,7 @@ import { useForm } from '../ui/useForm'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
+const { t } = useI18n()
 const auth = useAuth()
 const canWrite = computed(() => auth.can('entity:write'))
 const deniedText = rbacDeniedText(['entity:write'])
@@ -138,8 +140,9 @@ onMounted(() => {
 
 const { form, errors, run, reset } = useForm(
   {
-    key_pattern: [{ type: 'required', msg: '请输入 Key 模式' }],
-    scenario: [{ type: 'required', msg: '请输入使用场景' }],
+    // msgs are truthy markers; display copy comes from t('rk.err*') in the template (locale-safe)
+    key_pattern: [{ type: 'required', msg: 'key_pattern' }],
+    scenario: [{ type: 'required', msg: 'scenario' }],
   },
   { repo_id: null as number | null, feature_id: 0, key_pattern: '', ttl: '', value_struct: '', serialization: '', scenario: '' },
 )
@@ -177,7 +180,7 @@ async function save() {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除 ${row.key_pattern}？`))) return
+  if (!(await confirmDialog(t('rk.deleteConfirm', { key: row.key_pattern })))) return
   try {
     await api.delete(`/redis-keys/${row.id}`)
     reload()

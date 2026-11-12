@@ -6,7 +6,7 @@
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
-      >新建用例</button>
+      >{{ t('tc.create') }}</button>
     </div>
 
     <DataTable
@@ -17,11 +17,11 @@
       :error="error"
       :columns="5"
       :highlight-id="highlightId"
-      :searchable="{ placeholder: '搜索标题 / 关联功能', predicate: matchCase }"
+      :searchable="{ placeholder: t('tc.searchPh'), predicate: matchCase }"
       @retry="reload"
     >
       <template #columns>
-        <th>标题</th><th>关联需求</th><th>结果</th><th>执行环境</th><th></th>
+        <th>{{ t('tc.colTitle') }}</th><th>{{ t('tc.colRequirement') }}</th><th>{{ t('tc.colResult') }}</th><th>{{ t('tc.colEnv') }}</th><th></th>
       </template>
       <template #row="{ row, highlighted }">
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
@@ -30,15 +30,15 @@
           <td><span class="badge badge-sm" :class="testResultBadgeClass(row.result)">{{ testResultName(row.result) }}</span></td>
           <td class="max-w-56 truncate text-xs" :title="row.env_runtime">{{ row.env_runtime }}</td>
           <td class="text-right whitespace-nowrap">
-            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">编辑</button>
-            <button class="btn btn-xs btn-ghost text-success" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'pass')">通过</button>
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'fail')">失败</button>
+            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('tc.edit') }}</button>
+            <button class="btn btn-xs btn-ghost text-success" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'pass')">{{ t('tc.pass') }}</button>
+            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'fail')">{{ t('tc.fail') }}</button>
             <!-- Inline actions "always 2 + more▾" (P2-8): delete goes into the dropdown -->
             <div v-if="canWrite" class="dropdown dropdown-end inline-block">
-              <button class="btn btn-xs btn-ghost" tabindex="0" aria-label="更多操作">更多 ▾</button>
+              <button class="btn btn-xs btn-ghost" tabindex="0" :aria-label="t('tc.moreAria')">{{ t('tc.more') }}</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
-                <li class="menu-title text-xs">操作</li>
-                <li><button class="text-error" style="min-height: 36px" @click="del(row)">删除</button></li>
+                <li class="menu-title text-xs">{{ t('tc.actions') }}</li>
+                <li><button class="text-error" style="min-height: 36px" @click="del(row)">{{ t('tc.del') }}</button></li>
               </ul>
             </div>
           </td>
@@ -46,10 +46,10 @@
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          还没有测试用例——workflow B6 会自动生成，也可 <button class="btn btn-xs btn-ghost text-primary" @click="openCreate">新建用例</button>
+          {{ t('tc.emptyGuide') }} <button class="btn btn-xs btn-ghost text-primary" @click="openCreate">{{ t('tc.create') }}</button>
         </template>
         <template v-else>
-          没有匹配的用例，可能已被删除 <button class="btn btn-xs" @click="keyword = ''">清除搜索</button>
+          {{ t('tc.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('tc.clearSearch') }}</button>
         </template>
       </template>
     </DataTable>
@@ -62,6 +62,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -70,6 +71,7 @@ import TestCaseDialog from '../ui/TestCaseDialog.vue'
 import { testResultName, testResultBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
+const { t } = useI18n()
 const auth = useAuth()
 const canWrite = computed(() => auth.can('testcase:write'))
 const deniedText = rbacDeniedText(['testcase:write'])
@@ -122,7 +124,7 @@ async function setResult(row: any, result: string) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 async function del(row: any) {
-  if (!(await confirmDialog(`删除用例 ${row.title}？`))) return
+  if (!(await confirmDialog(t('tc.deleteConfirm', { title: row.title })))) return
   try {
     await api.delete(`/test-cases/${row.id}`)
     reload()

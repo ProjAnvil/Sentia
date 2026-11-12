@@ -6,13 +6,13 @@
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openKickoff"
-      >上传 PRD 开工</button>
+      >{{ t('feat.kickoff') }}</button>
       <button
         class="btn btn-primary btn-sm"
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
-      >新建功能</button>
+      >{{ t('feat.create') }}</button>
     </div>
 
     <DataTable
@@ -21,18 +21,18 @@
       :loading="loading"
       :error="error"
       :columns="6"
-      :searchable="{ placeholder: '搜索标题 / 项目', predicate: matchFeature }"
+      :searchable="{ placeholder: t('feat.searchPh'), predicate: matchFeature }"
       @retry="reload"
     >
       <template #columns>
-        <th>ID</th><th>标题</th><th>项目</th><th>状态</th><th>迭代</th><th>创建人</th>
+        <th>ID</th><th>{{ t('feat.colTitle') }}</th><th>{{ t('feat.colProject') }}</th><th>{{ t('feat.colState') }}</th><th>{{ t('feat.colSprint') }}</th><th>{{ t('feat.colCreator') }}</th>
       </template>
       <template #row="{ row }">
         <!-- B1: keyboard path for clickable rows (tabindex + enter + aria-label) -->
         <tr
           class="hover cursor-pointer"
           tabindex="0"
-          :aria-label="`查看功能 #${row.id} ${row.title}`"
+          :aria-label="t('feat.viewFeature', { id: row.id, title: row.title })"
           @click="$router.push(`/features/${row.id}`)"
           @keydown.enter="$router.push(`/features/${row.id}`)"
         >
@@ -46,15 +46,15 @@
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          还没有功能——<button class="btn btn-xs btn-ghost text-secondary" @click="openKickoff">上传 PRD 开工</button> 或 <button class="btn btn-xs btn-ghost text-primary" @click="openCreate">新建功能</button>
+          {{ t('feat.emptyGuide') }}<button class="btn btn-xs btn-ghost text-secondary" @click="openKickoff">{{ t('feat.kickoff') }}</button> {{ t('feat.or') }} <button class="btn btn-xs btn-ghost text-primary" @click="openCreate">{{ t('feat.create') }}</button>
         </template>
-        <template v-else>没有匹配的功能</template>
+        <template v-else>{{ t('feat.emptyFiltered') }}</template>
       </template>
     </DataTable>
 
     <!-- Upload PRD to start (AppModal) -->
-    <AppModal :open="kickoffDlg" title="上传 PRD 开工" @close="closeKickoff">
-      <p class="text-xs text-base-content/50 mb-3">解析 PRD → 创建 feature → 自动执行 B1 解析需求条目</p>
+    <AppModal :open="kickoffDlg" :title="t('feat.kickoff')" @close="closeKickoff">
+      <p class="text-xs text-base-content/50 mb-3">{{ t('feat.kickoffDesc') }}</p>
 
       <!-- Three-step stepper: failures stop at the failed step; retries resume from it (reusing the feature created this session) -->
       <ul class="steps steps-horizontal w-full mb-4">
@@ -69,15 +69,15 @@
 
       <div class="space-y-3">
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">项目</legend>
+          <legend class="fieldset-legend">{{ t('feat.colProject') }}</legend>
           <select v-model="kickoff.project_id" class="select select-bordered w-full" :disabled="kickBusy || !!createdId">
             <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
         </fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">标题</legend><input v-model="kickoff.title" class="input input-bordered w-full" placeholder="留空取文件名" :disabled="kickBusy || !!createdId" /></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('feat.colTitle') }}</legend><input v-model="kickoff.title" class="input input-bordered w-full" :placeholder="t('feat.titlePh')" :disabled="kickBusy || !!createdId" /></fieldset>
         <input ref="kickoffFile" type="file" accept=".pdf,.txt,.md" class="file-input file-input-bordered w-full" :disabled="kickBusy" />
-        <div class="divider text-xs">或</div>
-        <input v-model="kickoff.url" class="input input-bordered w-full" placeholder="PRD 链接（http/https）" :disabled="kickBusy || !!createdId" />
+        <div class="divider text-xs">{{ t('feat.or') }}</div>
+        <input v-model="kickoff.url" class="input input-bordered w-full" :placeholder="t('feat.urlPh')" :disabled="kickBusy || !!createdId" />
       </div>
 
       <!-- In-place failure notice: same view as the stepper; retry doesn't repeat succeeded steps -->
@@ -86,9 +86,9 @@
       </div>
 
       <div class="modal-action">
-        <button class="btn" @click="closeKickoff">取消</button>
+        <button class="btn" @click="closeKickoff">{{ t('common.cancel') }}</button>
         <button v-if="kickFailed" class="btn btn-sm btn-outline" @click="kickoffStart">{{ retryText }}</button>
-        <button v-if="kickFailed && createdId" class="btn btn-sm btn-ghost" @click="goFeaturePage">去功能页补传</button>
+        <button v-if="kickFailed && createdId" class="btn btn-sm btn-ghost" @click="goFeaturePage">{{ t('feat.goFeatureUpload') }}</button>
         <button v-if="!kickFailed" class="btn btn-secondary" :disabled="kickBusy" @click="kickoffStart">
           <span v-if="kickBusy" class="loading loading-spinner loading-sm"></span>{{ kickBusyText }}
         </button>
@@ -96,11 +96,11 @@
     </AppModal>
 
     <!-- Create feature (AppModal + useForm: project, title required) -->
-    <AppModal :open="dlg" title="新建功能" max-w="max-w-xl" @close="dlg = false">
+    <AppModal :open="dlg" :title="t('feat.create')" max-w="max-w-xl" @close="dlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('feat.requiredHint') }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">项目<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('feat.colProject') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <select
             v-model="form.project_id"
             class="select select-bordered w-full"
@@ -110,10 +110,10 @@
           >
             <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
-          <p v-if="errors.project_id" id="err-project_id" class="text-xs text-error mt-1" role="alert">{{ errors.project_id }}</p>
+          <p v-if="errors.project_id" id="err-project_id" class="text-xs text-error mt-1" role="alert">{{ t('feat.errProject') }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">标题<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('feat.colTitle') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.title"
             class="input input-bordered w-full"
@@ -121,21 +121,21 @@
             :aria-invalid="!!errors.title"
             :aria-describedby="errors.title ? 'err-title' : undefined"
           />
-          <p v-if="errors.title" id="err-title" class="text-xs text-error mt-1" role="alert">{{ errors.title }}</p>
+          <p v-if="errors.title" id="err-title" class="text-xs text-error mt-1" role="alert">{{ t('feat.errTitle') }}</p>
         </fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">PRD 描述</legend><textarea v-model="form.description" class="textarea textarea-bordered w-full" rows="6"></textarea></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('feat.description') }}</legend><textarea v-model="form.description" class="textarea textarea-bordered w-full" rows="6"></textarea></fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">迭代</legend>
+          <legend class="fieldset-legend">{{ t('feat.colSprint') }}</legend>
           <select v-model="form.iteration_id" class="select select-bordered w-full">
-            <option :value="null">（不挂迭代）</option>
+            <option :value="null">{{ t('feat.noSprint') }}</option>
             <option v-for="sp in sprints" :key="sp.id" :value="sp.id">{{ sp.name }}</option>
           </select>
         </fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">取消</button>
+        <button class="btn" @click="dlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="creating" @click="create">
-          <span v-if="creating" class="loading loading-spinner loading-sm"></span>创建
+          <span v-if="creating" class="loading loading-spinner loading-sm"></span>{{ t('feat.createBtn') }}
         </button>
       </div>
     </AppModal>
@@ -145,6 +145,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -154,6 +155,7 @@ import { useForm } from '../ui/useForm'
 import { featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
+const { t } = useI18n()
 const auth = useAuth()
 const canWrite = computed(() => auth.can('feature:write'))
 const deniedText = rbacDeniedText(['feature:write'])
@@ -166,8 +168,9 @@ const router = useRouter()
 
 const { form, errors, run, reset } = useForm(
   {
-    project_id: [{ type: 'required', msg: '请选择项目' }],
-    title: [{ type: 'required', msg: '请输入标题' }],
+    // msgs are truthy markers; display copy comes from t('feat.err*') in the template (locale-safe)
+    project_id: [{ type: 'required', msg: 'project' }],
+    title: [{ type: 'required', msg: 'title' }],
   },
   { project_id: null as number | null, title: '', description: '', iteration_id: null as number | null },
 )
@@ -198,7 +201,7 @@ async function create() {
     try {
       const { data } = await api.post('/features', form)
       dlg.value = false
-      toast('已创建', 'success')
+      toast(t('feat.createdToast'), 'success')
       router.push(`/features/${data.id}`)
     } catch (e) {
       toast(errMsg(e), 'error')
@@ -223,17 +226,19 @@ const kickErr = ref('')
 const createdId = ref<number | null>(null)
 const createdTitle = ref('')
 const prdChars = ref(0)
-const kickSteps = ['创建功能', '解析 PRD', '启动 Workflow']
+const kickSteps = computed(() => [t('feat.stepCreate'), t('feat.stepParse'), t('feat.stepRun')])
 
 const kickBusyText = computed(() =>
-  ({ 1: '创建功能中…', 2: '解析 PRD 中…', 3: '启动 Workflow 中…' } as any)[kickStep.value] || '开工',
+  ({ 1: t('feat.busyCreate'), 2: t('feat.busyParse'), 3: t('feat.busyRun') } as any)[kickStep.value] || t('feat.kickoffBtn'),
 )
-const retryText = computed(() => ({ 1: '重试', 2: '重试解析', 3: '重试启动' } as any)[kickFailed.value] || '重试')
+const retryText = computed(() =>
+  ({ 1: t('feat.retry'), 2: t('feat.retryParse'), 3: t('feat.retryRun') } as any)[kickFailed.value] || t('feat.retry'),
+)
 const kickErrorText = computed(() => {
   const msg = kickErr.value
-  if (kickFailed.value === 1) return `创建功能失败：${msg}。请检查网络后重试。`
-  if (kickFailed.value === 2) return `功能「${createdTitle.value}」（#${createdId.value}）已创建。PRD 解析失败：${msg}。`
-  if (kickFailed.value === 3) return `PRD 已解析（${prdChars.value} 字）。启动 Workflow 失败：${msg}。`
+  if (kickFailed.value === 1) return t('feat.errStep1', { msg })
+  if (kickFailed.value === 2) return t('feat.errStep2', { title: createdTitle.value, id: createdId.value, msg })
+  if (kickFailed.value === 3) return t('feat.errStep3', { chars: prdChars.value, msg })
   return ''
 })
 
@@ -264,8 +269,8 @@ function openKickoff() {
 // Closing the dialog in a failed state: feature kept → toast (with a "go upload" action, P2-3 action slot); silent when step 1 failed (no entity)
 function closeKickoff() {
   if (kickFailed.value && createdId.value) {
-    toast(`功能「${createdTitle.value}」（#${createdId.value}）已保留在功能列表，可随时补传 PRD`, 'info', {
-      action: { label: '去补传', onClick: goFeaturePage },
+    toast(t('feat.keptToast', { title: createdTitle.value, id: createdId.value }), 'info', {
+      action: { label: t('feat.goUpload'), onClick: goFeaturePage },
     })
   }
   kickoffDlg.value = false
@@ -282,7 +287,7 @@ async function kickoffStart() {
   if (!createdId.value) {
     const file = kickoffFile.value?.files?.[0]
     if (!file && !kickoff.value.url) {
-      toast('请选择文件或填写链接', 'warning')
+      toast(t('feat.errNoFile'), 'warning')
       return
     }
   }
@@ -296,7 +301,7 @@ async function kickoffStart() {
       const file = kickoffFile.value?.files?.[0]
       const { data: feat } = await api.post('/features', {
         project_id: kickoff.value.project_id,
-        title: kickoff.value.title || file?.name?.replace(/\.(pdf|txt|md)$/i, '') || '新 PRD',
+        title: kickoff.value.title || file?.name?.replace(/\.(pdf|txt|md)$/i, '') || t('feat.untitledPrd'),
         description: '',
       })
       createdId.value = feat.id
@@ -319,7 +324,7 @@ async function kickoffStart() {
     await api.post(`/features/${createdId.value}/runs`, {})
 
     kickStep.value = 4
-    toast(`已解析 PRD（${prd.chars} 字），Workflow 已启动`, 'success')
+    toast(t('feat.kickoffDoneToast', { chars: prd.chars }), 'success')
     kickoffDlg.value = false
     router.push(`/features/${createdId.value}`)
   } catch (e) {

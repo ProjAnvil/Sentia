@@ -8,34 +8,34 @@
         @click="loadOlder"
       >
         <span v-if="loadingOlder" class="loading loading-spinner loading-sm"></span>
-        {{ reachedEnd ? '已加载全部记录' : loadingOlder ? '加载中…' : '加载更早的记录' }}
+        {{ reachedEnd ? t('audit.allLoaded') : loadingOlder ? t('audit.loadingMore') : t('audit.loadOlder') }}
       </button>
-      <span class="text-xs text-base-content/40">筛选作用于已加载的 {{ combined.length }} 条</span>
+      <span class="text-xs text-base-content/40">{{ t('audit.filterScope', { n: combined.length }) }}</span>
     </div>
 
     <!-- Client-side filter bar (applies to loaded records; no network requests, no debounce needed) -->
     <div class="flex flex-wrap items-center gap-2 mb-3">
       <label class="flex items-center gap-1">
-        <span class="text-xs text-base-content/60">操作人</span>
+        <span class="text-xs text-base-content/60">{{ t('audit.user') }}</span>
         <select v-model="fUser" class="select select-bordered select-sm w-36">
-          <option value="">全部</option>
+          <option value="">{{ t('audit.all') }}</option>
           <option v-for="u in userOptions" :key="u" :value="u">{{ u }}</option>
         </select>
       </label>
       <label class="flex items-center gap-1">
-        <span class="text-xs text-base-content/60">动作类型</span>
+        <span class="text-xs text-base-content/60">{{ t('audit.actionType') }}</span>
         <select v-model="fAction" class="select select-bordered select-sm w-40">
-          <option value="">全部</option>
+          <option value="">{{ t('audit.all') }}</option>
           <option v-for="a in actionOptions" :key="a" :value="a">{{ a }}</option>
         </select>
       </label>
       <label class="flex items-center gap-1">
-        <span class="text-xs text-base-content/60">时间范围</span>
+        <span class="text-xs text-base-content/60">{{ t('audit.timeRange') }}</span>
         <select v-model="fRange" class="select select-bordered select-sm w-32">
-          <option value="all">全部</option>
-          <option value="today">今天</option>
-          <option value="7d">近 7 天</option>
-          <option value="30d">近 30 天</option>
+          <option value="all">{{ t('audit.all') }}</option>
+          <option value="today">{{ t('audit.today') }}</option>
+          <option value="7d">{{ t('audit.last7d') }}</option>
+          <option value="30d">{{ t('audit.last30d') }}</option>
         </select>
       </label>
     </div>
@@ -49,11 +49,11 @@
       :columns="7"
       size="sm"
       :page-size="50"
-      :searchable="{ placeholder: '搜索动作 / 详情 / 物料', predicate: matchAudit }"
+      :searchable="{ placeholder: t('audit.searchPh'), predicate: matchAudit }"
       @retry="reloadAll"
     >
       <template #columns>
-        <th>ID</th><th>时间</th><th>操作人</th><th>动作</th><th>物料类型</th><th>物料 ID</th><th>详情</th>
+        <th>ID</th><th>{{ t('audit.colTime') }}</th><th>{{ t('audit.user') }}</th><th>{{ t('audit.colAction') }}</th><th>{{ t('audit.colEntityType') }}</th><th>{{ t('audit.colEntityId') }}</th><th>{{ t('audit.colDetail') }}</th>
       </template>
       <template #row="{ row }">
         <tr>
@@ -67,10 +67,10 @@
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
-        <template v-if="sourceTotal === 0">暂无审计记录</template>
+        <template v-if="sourceTotal === 0">{{ t('audit.empty') }}</template>
         <span v-else class="inline-flex items-center gap-2">
-          没有符合当前筛选条件的记录
-          <button class="btn btn-xs" @click="clearFilters">清除筛选</button>
+          {{ t('audit.emptyFiltered') }}
+          <button class="btn btn-xs" @click="clearFilters">{{ t('audit.clearFilters') }}</button>
         </span>
       </template>
     </DataTable>
@@ -79,10 +79,13 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
+
+const { t } = useI18n()
 
 // E5: data keeps the first 300 rows; older is a keyset-appended batch (unshifted onto the head of the displayed list).
 // before_id always takes "the smallest id in the current list" (including older).

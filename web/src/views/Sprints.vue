@@ -6,7 +6,7 @@
         :class="{ 'btn-disabled': !canWrite }"
         :title="canWrite ? undefined : deniedText"
         @click="openCreate"
-      >新建迭代</button>
+      >{{ t('sprint.create') }}</button>
     </div>
 
     <DataTable
@@ -17,11 +17,11 @@
       :error="error"
       :columns="5"
       :highlight-id="highlightId"
-      :searchable="{ placeholder: '搜索名称', predicate: matchSprint }"
+      :searchable="{ placeholder: t('sprint.searchPh'), predicate: matchSprint }"
       @retry="reload"
     >
       <template #columns>
-        <th>名称</th><th>开始</th><th>结束</th><th>功能数</th><th></th>
+        <th>{{ t('sprint.colName') }}</th><th>{{ t('sprint.colStart') }}</th><th>{{ t('sprint.colEnd') }}</th><th>{{ t('sprint.colFeatures') }}</th><th></th>
       </template>
       <template #row="{ row, highlighted }">
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
@@ -34,14 +34,14 @@
           <td>{{ fmtDate(row.end_date) }}</td>
           <td>{{ row.feature_count }}</td>
           <td class="text-right whitespace-nowrap">
-            <button class="btn btn-xs btn-ghost" @click="exportCSV(row)">导出 CSV</button>
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">删除</button>
+            <button class="btn btn-xs btn-ghost" @click="exportCSV(row)">{{ t('sprint.exportCsv') }}</button>
+            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('sprint.del') }}</button>
           </td>
         </tr>
         <tr v-if="expanded[row.id]">
           <td colspan="5" class="bg-base-200/40">
             <table v-if="(sprintFeatures[row.id] || []).length" class="table table-sm">
-              <thead><tr><th>ID</th><th>标题</th><th>状态</th></tr></thead>
+              <thead><tr><th>ID</th><th>{{ t('sprint.colTitle') }}</th><th>{{ t('sprint.colState') }}</th></tr></thead>
               <tbody>
                 <tr v-for="f in sprintFeatures[row.id]" :key="f.id">
                   <td>{{ f.id }}</td>
@@ -50,19 +50,19 @@
                 </tr>
               </tbody>
             </table>
-            <p v-else class="text-xs text-base-content/40">（该迭代下暂无功能）</p>
+            <p v-else class="text-xs text-base-content/40">{{ t('sprint.emptyFeatures') }}</p>
 
             <!-- Microservices section (§4.8/§9.1 inference aggregation, the only official scheme): GET /sprints/:id/services -->
             <h5
               class="text-xs font-semibold text-base-content/60 mt-3 mb-1"
-              title="由本迭代 PRD 的需求条目挂靠（B2 requirement_repos）推导；PRD 级声明（feature_repos）并入"
-            >微服务（推导）</h5>
+              :title="t('sprint.servicesHint')"
+            >{{ t('sprint.servicesTitle') }}</h5>
             <table v-if="(sprintServices[row.id] || []).length" class="table table-sm">
-              <thead><tr><th>微服务</th><th>关联功能</th><th class="w-20">条目数</th><th class="w-20">发布</th></tr></thead>
+              <thead><tr><th>{{ t('sprint.colService') }}</th><th>{{ t('sprint.colLinked') }}</th><th class="w-20">{{ t('sprint.colItems') }}</th><th class="w-20">{{ t('sprint.colReleases') }}</th></tr></thead>
               <tbody>
                 <tr v-for="s in sprintServices[row.id]" :key="s.repo_id">
                   <td>
-                    <button class="link link-hover" :title="`查看微服务 ${s.repo_name}`" @click="jumpEntity(router, 'repo', s.repo_id, s.repo_name)">{{ s.repo_name }}</button>
+                    <button class="link link-hover" :title="t('sprint.viewService', { name: s.repo_name })" @click="jumpEntity(router, 'repo', s.repo_id, s.repo_name)">{{ s.repo_name }}</button>
                   </td>
                   <td class="text-xs max-w-64 truncate" :title="(s.feature_titles || []).join('、')">
                     {{ (s.feature_titles || []).join('、') || '—' }}（{{ s.feature_count }}）
@@ -73,29 +73,29 @@
               </tbody>
             </table>
             <!-- Empty-state policy (§8.5/§9.8): empty = unattached; copy guides back to B2, no silent heuristic filling -->
-            <p v-else class="text-xs text-base-content/40">（暂无微服务——需先在 B2 确认需求条目的服务挂靠）</p>
+            <p v-else class="text-xs text-base-content/40">{{ t('sprint.emptyServices') }}</p>
           </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          还没有迭代——<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">新建迭代</button>
+          {{ t('sprint.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('sprint.create') }}</button>
         </template>
-        <template v-else>没有匹配的迭代</template>
+        <template v-else>{{ t('sprint.emptyFiltered') }}</template>
       </template>
     </DataTable>
 
-    <AppModal :open="dlg" title="新建迭代" @close="dlg = false">
+    <AppModal :open="dlg" :title="t('sprint.create')" @close="dlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('sprint.requiredHint') }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">项目</legend>
+          <legend class="fieldset-legend">{{ t('sprint.project') }}</legend>
           <select v-model="form.project_id" class="select select-bordered w-full">
             <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">名称<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('sprint.colName') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.name"
             class="input input-bordered w-full"
@@ -103,12 +103,12 @@
             :aria-invalid="!!errors.name"
             :aria-describedby="errors.name ? 'err-name' : undefined"
           />
-          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ errors.name }}</p>
+          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('sprint.errName') }}</p>
         </fieldset>
-        <!-- P2-5: native date inputs (keyboard and localization for free); end ≥ start field-level validation -->
+        <!-- P2-5: native date inputs (keyboard and localization for free); end >= start field-level validation -->
         <div class="grid grid-cols-2 gap-3">
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">开始</legend>
+            <legend class="fieldset-legend">{{ t('sprint.colStart') }}</legend>
             <input
               v-model="form.start_date" type="date"
               class="input input-bordered w-full"
@@ -119,7 +119,7 @@
             <p v-if="errors.start_date" id="err-start_date" class="text-xs text-error mt-1" role="alert">{{ errors.start_date }}</p>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">结束</legend>
+            <legend class="fieldset-legend">{{ t('sprint.colEnd') }}</legend>
             <input
               v-model="form.end_date" type="date"
               class="input input-bordered w-full"
@@ -127,14 +127,14 @@
               :aria-invalid="!!errors.end_date"
               :aria-describedby="errors.end_date ? 'err-end_date' : undefined"
             />
-            <p v-if="errors.end_date" id="err-end_date" class="text-xs text-error mt-1" role="alert">{{ errors.end_date }}</p>
+            <p v-if="errors.end_date" id="err-end_date" class="text-xs text-error mt-1" role="alert">{{ t('sprint.errDateOrder') }}</p>
           </fieldset>
         </div>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">取消</button>
+        <button class="btn" @click="dlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
-          <span v-if="saving" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('sprint.save') }}
         </button>
       </div>
     </AppModal>
@@ -144,6 +144,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -156,6 +157,7 @@ import { featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 
+const { t } = useI18n()
 const auth = useAuth()
 const canWrite = computed(() => auth.can('feature:write'))
 const deniedText = rbacDeniedText(['feature:write'])
@@ -174,14 +176,15 @@ const sprintServices = ref<Record<number, any[]>>({})
 // P1-7 jump targeting (sprint entity target page, from the FeatureDetail iteration chip): highlight + auto-expand
 const highlightId = ref<number | null>(null)
 
-// A3: name required; end ≥ start (custom, attached to the end_date field)
+// A3: name required; end >= start (custom, attached to the end_date field);
+// msgs are truthy markers; display copy comes from t('sprint.err*') in the template (locale-safe)
 const { form, errors, run, reset } = useForm(
   {
-    name: [{ type: 'required', msg: '请输入名称' }],
+    name: [{ type: 'required', msg: 'name' }],
     end_date: [
       {
         type: 'custom',
-        msg: '结束日期不能早于开始日期',
+        msg: 'date-order',
         check: (_v: string, f: any) => !f.start_date || !f.end_date || f.end_date >= f.start_date,
       },
     ],
@@ -249,7 +252,7 @@ async function save() {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除迭代 ${row.name}？`))) return
+  if (!(await confirmDialog(t('sprint.deleteConfirm', { name: row.name })))) return
   try {
     await api.delete(`/sprints/${row.id}`)
     reload()
