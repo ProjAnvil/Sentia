@@ -35,7 +35,9 @@
 
     <!-- Side nav: drawer below <lg (auto-collapses on route change), persistent ≥lg with a w-56 ⇄ w-16 collapse rail.
          Items from GET /menus (RBAC v2 single source of truth), grouped per the sidebar IA spec §2; static array as fallback -->
-    <div class="drawer-side z-40">
+    <!-- rail 态临时 lg:overflow-visible（§14.1）：daisyUI 在 ≥lg 给 drawer-side overflow-y:auto（连带裁剪 x 轴），
+         会剪掉 rail flyout 面板；rail 只有 ~10 个图标不依赖该滚动，非 rail 保持默认滚动行为不变 -->
+    <div class="drawer-side z-40" :class="isRail ? 'lg:overflow-visible' : ''">
       <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
       <aside
         :class="isRail ? 'w-16' : 'w-56'"
@@ -79,8 +81,13 @@
           </button>
         </div>
 
-        <!-- Grouped two-level nav (sidebar IA §2): group labels are li.menu-title non-links; design/materials groups are accordions -->
-        <nav class="menu px-2 py-2 gap-1 overflow-y-auto flex-1 min-h-0" aria-label="主导航">
+        <!-- Grouped two-level nav (sidebar IA §2): group labels are li.menu-title non-links; design/materials groups
+             are accordions in full mode, dropdown flyouts in rail mode (§14.1) — overflow must not clip the flyout there -->
+        <nav
+          class="menu px-2 py-2 gap-1 flex-1 min-h-0"
+          :class="isRail ? 'overflow-visible' : 'overflow-y-auto'"
+          aria-label="主导航"
+        >
           <li v-if="nav.flow.length" class="menu-title" :class="{ 'sr-only': isRail }">{{ t('menu.group.flow') }}</li>
           <li v-for="item in nav.flow" :key="item.path">
             <router-link
@@ -96,16 +103,41 @@
             </router-link>
           </li>
 
-          <!-- Design management accordion (native details: daisyUI menu renders the chevron + nested ul indent) -->
-          <li v-if="nav.design.length">
-            <details :open="isGroupOpen('design')" @toggle="onGroupToggle('design', $event)">
-              <summary
-                :class="{ 'tooltip tooltip-right': isRail }"
-                :data-tip="isRail ? t('menu.design') : undefined"
-                @click.capture="onAccordionHeadClick($event, 'design')"
-              >
+          <!-- Design management group — two shapes (§14.1): rail = daisyUI dropdown flyout (pure CSS hover/focus-within,
+               no JS open state; dropdown-end+dropdown-right opens the panel to the icon's right, bottom-aligned),
+               full sidebar = native details accordion (daisyUI menu renders chevron + nested ul indent) unchanged -->
+          <li
+            v-if="nav.design.length"
+            :class="isRail ? 'dropdown dropdown-hover dropdown-end dropdown-right' : undefined"
+            @keydown.esc="onFlyoutEsc"
+          >
+            <template v-if="isRail">
+              <!-- [tabindex]:first-child 触发器是 daisyUI dropdown 焦点规则的既定形状（同顶部项目切换器）；
+                   组名不用 tooltip——面板本身带 menu-title 表头，避免 tooltip 与面板重叠 -->
+              <div tabindex="0" role="button" aria-haspopup="true" :aria-label="t('menu.design')">
                 <Icon name="drafting-compass" :size="18" class="shrink-0" />
-                <span :class="{ 'sr-only': isRail }">{{ t('menu.design') }}</span>
+                <span class="sr-only">{{ t('menu.design') }}</span>
+              </div>
+              <ul class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48">
+                <li class="menu-title">{{ t('menu.design') }}</li>
+                <li v-for="item in nav.design" :key="item.path">
+                  <router-link
+                    :to="item.path"
+                    :class="flyoutLinkClass(item)"
+                    :aria-disabled="item.denied || undefined"
+                    :title="item.denied || undefined"
+                    @click="onFlyoutChildClick"
+                  >
+                    <Icon :name="item.icon" :size="18" class="shrink-0" />
+                    <span>{{ item.name }}</span>
+                  </router-link>
+                </li>
+              </ul>
+            </template>
+            <details v-else :open="isGroupOpen('design')" @toggle="onGroupToggle('design', $event)">
+              <summary>
+                <Icon name="drafting-compass" :size="18" class="shrink-0" />
+                <span>{{ t('menu.design') }}</span>
               </summary>
               <ul>
                 <li v-for="item in nav.design" :key="item.path">
@@ -113,12 +145,11 @@
                     :to="item.path"
                     :class="linkClass(item)"
                     :aria-disabled="item.denied || undefined"
-                    :title="isRail ? undefined : item.denied || undefined"
-                    :data-tip="isRail ? item.name : undefined"
+                    :title="item.denied || undefined"
                     @click="drawerOpen = false"
                   >
                     <Icon :name="item.icon" :size="18" class="shrink-0" />
-                    <span :class="{ 'sr-only': isRail }">{{ item.name }}</span>
+                    <span>{{ item.name }}</span>
                   </router-link>
                 </li>
               </ul>
@@ -139,16 +170,37 @@
             </router-link>
           </li>
 
-          <!-- Materials accordion (v-if: hidden entirely when the role sees no material rows) -->
-          <li v-if="nav.materials.length">
-            <details :open="isGroupOpen('materials')" @toggle="onGroupToggle('materials', $event)">
-              <summary
-                :class="{ 'tooltip tooltip-right': isRail }"
-                :data-tip="isRail ? t('menu.materials') : undefined"
-                @click.capture="onAccordionHeadClick($event, 'materials')"
-              >
+          <!-- Materials group (v-if: hidden entirely when the role sees no material rows) — same two shapes as design (§14.1) -->
+          <li
+            v-if="nav.materials.length"
+            :class="isRail ? 'dropdown dropdown-hover dropdown-end dropdown-right' : undefined"
+            @keydown.esc="onFlyoutEsc"
+          >
+            <template v-if="isRail">
+              <div tabindex="0" role="button" aria-haspopup="true" :aria-label="t('menu.materials')">
                 <Icon name="boxes" :size="18" class="shrink-0" />
-                <span :class="{ 'sr-only': isRail }">{{ t('menu.materials') }}</span>
+                <span class="sr-only">{{ t('menu.materials') }}</span>
+              </div>
+              <ul class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48">
+                <li class="menu-title">{{ t('menu.materials') }}</li>
+                <li v-for="item in nav.materials" :key="item.path">
+                  <router-link
+                    :to="item.path"
+                    :class="flyoutLinkClass(item)"
+                    :aria-disabled="item.denied || undefined"
+                    :title="item.denied || undefined"
+                    @click="onFlyoutChildClick"
+                  >
+                    <Icon :name="item.icon" :size="18" class="shrink-0" />
+                    <span>{{ item.name }}</span>
+                  </router-link>
+                </li>
+              </ul>
+            </template>
+            <details v-else :open="isGroupOpen('materials')" @toggle="onGroupToggle('materials', $event)">
+              <summary>
+                <Icon name="boxes" :size="18" class="shrink-0" />
+                <span>{{ t('menu.materials') }}</span>
               </summary>
               <ul>
                 <li v-for="item in nav.materials" :key="item.path">
@@ -156,12 +208,11 @@
                     :to="item.path"
                     :class="linkClass(item)"
                     :aria-disabled="item.denied || undefined"
-                    :title="isRail ? undefined : item.denied || undefined"
-                    :data-tip="isRail ? item.name : undefined"
+                    :title="item.denied || undefined"
                     @click="drawerOpen = false"
                   >
                     <Icon :name="item.icon" :size="18" class="shrink-0" />
-                    <span :class="{ 'sr-only': isRail }">{{ item.name }}</span>
+                    <span>{{ item.name }}</span>
                   </router-link>
                 </li>
               </ul>
@@ -440,14 +491,20 @@ const isGroupOpen = (key: 'design' | 'materials') => {
 function onGroupToggle(key: 'design' | 'materials', e: Event) {
   setOpen(key, (e.target as HTMLDetailsElement).open)
 }
-// P0 rail simplification (hover flyout is P2): clicking an accordion head in rail mode expands
-// the full sidebar and opens that group instead of toggling a 16px-wide submenu
-function onAccordionHeadClick(e: MouseEvent, key: 'design' | 'materials') {
-  if (!isRail.value) return
-  e.preventDefault()
-  e.stopPropagation()
-  railPref.value = false
-  setOpen(key, true)
+
+// ---------- rail flyout (§14.1): the panel itself is pure CSS (hover / focus-within) — JS only helps it close ----------
+// 面板内文本可见：无需 tooltip；menu-active/禁用降透明与全宽列表一致
+function flyoutLinkClass(item: NavItem) {
+  return { 'menu-active': isActive(item.path), 'opacity-50': item.denied }
+}
+// 子项点击后 blur：键盘路径随即失去 :focus-within → 面板收起（鼠标路径由 :hover 维持、移开即收，仍是纯 CSS）
+function onFlyoutChildClick(e: MouseEvent) {
+  drawerOpen.value = false
+  ;(e.currentTarget as HTMLElement | null)?.blur()
+}
+// Esc：blur 当前焦点元素 → :focus-within 失效 → 面板收起（键盘可达性；鼠标悬停时按 Esc 不强收，属 hover 菜单惯例）
+function onFlyoutEsc() {
+  ;(document.activeElement as HTMLElement | null)?.blur()
 }
 
 const currentProjectName = computed(

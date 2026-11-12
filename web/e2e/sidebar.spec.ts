@@ -2,8 +2,10 @@
 // 1) collapse rail：≥lg 点收起按钮 → aside w-16 图标态（tooltip/sr-only 文本）→ reload 持久 → Ctrl+B 展开；
 // 2) 物料管理组可见性：dev（无 material:write）整组不渲染，project_admin 可见三子项链至 /materials/*；
 //    S6 rider：padmin 走 /materials/projects 页面照常渲染（/api/groups 读门 OR 分支放行）；
-// 3) 旧深链 /settings/repos → /materials/repos（路由级 redirect，页面照常渲染）。
-// 注意：rail 态手风琴无 hover flyout（P0 简化：点组头直接展开全侧栏），不做 flyout 断言。
+// 3) 旧深链 /settings/repos → /materials/repos（路由级 redirect，页面照常渲染）；
+// 4) rail 态 flyout（§14.1 升级，替代 P0「点组头展开全栏」）：hover 设计管理组图标 → 面板弹出
+//    （API 接口/缓存设计 子项）→ 点击子项导航、面板收起；键盘 Tab 聚焦组图标（focus-within 弹出）
+//    → Tab 进子项 → Enter 导航。
 import { test, expect } from '@playwright/test'
 import { login, PM, DEV, PADMIN } from './helpers'
 
@@ -75,4 +77,58 @@ test('旧深链 /settings/repos 重定向 /materials/repos（sidebar IA §3）',
   await expect(page).toHaveURL(/\/materials\/repos$/)
   // 页面照常渲染（demo 预置 wealth 等桩库；读路径不限 material:write）
   await expect(page.getByRole('cell', { name: 'wealth' }).first()).toBeVisible()
+})
+
+test.describe('rail 态手风琴 flyout（spec §14.1：hover/focus 弹出子菜单面板）', () => {
+  test('hover 设计管理图标 → 面板弹出子项 → 点击导航并收起', async ({ page }) => {
+    await login(page, PM)
+    const aside = page.locator('aside')
+    await page.getByRole('button', { name: '收起侧栏' }).click()
+    await expect(aside).toHaveClass(/\bw-16\b/)
+
+    // rail 态组图标渲染为 dropdown 触发器（sr-only 文本命名），面板初始隐藏
+    const trigger = page.getByRole('button', { name: '设计管理' })
+    const panel = page.getByRole('navigation', { name: '主导航' }).locator('.dropdown-content')
+    await expect(trigger).toBeVisible()
+    await expect(panel).toBeHidden()
+
+    // hover → 纯 CSS(:hover) 弹出：子项可见，且侧栏保持 w-16（不再退出 rail 展开全栏）
+    await trigger.hover()
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('link', { name: 'API 接口' })).toBeVisible()
+    await expect(panel.getByRole('link', { name: '缓存设计' })).toBeVisible()
+    await expect(aside).toHaveClass(/\bw-16\b/)
+
+    // 点击子项 → 导航 /redis-keys；点击处理即 blur（focus-within 收起），鼠标移开 :hover 解除 → 面板收起
+    await panel.getByRole('link', { name: '缓存设计' }).click()
+    await expect(page).toHaveURL(/\/redis-keys$/)
+    await page.mouse.move(1, 1)
+    await expect(panel).toBeHidden()
+  })
+
+  test('键盘：聚焦组图标 → focus-within 弹出 → Tab 进子项 → Enter 导航', async ({ page }) => {
+    await login(page, PM)
+    await page.getByRole('button', { name: '收起侧栏' }).click()
+    await expect(page.locator('aside')).toHaveClass(/\bw-16\b/)
+
+    // 真实 Tab 序列推进到组触发器（保证 :focus-visible——daisyUI 对非 focus-visible 的聚焦不弹面板；
+    // 逐个 Tab 并探测 activeElement，避免对菜单项数量的脆弱计数）
+    const trigger = page.getByRole('button', { name: '设计管理' })
+    const panel = page.getByRole('navigation', { name: '主导航' }).locator('.dropdown-content')
+    for (let i = 0; i < 15 && !(await trigger.evaluate((el) => el === document.activeElement)); i++) {
+      await page.keyboard.press('Tab')
+    }
+    await expect(trigger).toBeFocused()
+
+    // :focus-within → 面板弹出；Tab 进入首个子项（DOM 序紧跟触发器）
+    await expect(panel).toBeVisible()
+    await page.keyboard.press('Tab')
+    const child = panel.getByRole('link', { name: 'API 接口' })
+    await expect(child).toBeFocused()
+
+    // Enter → 导航 /apis；点击处理 blur 掉焦点 → 无 hover 时面板随即收起
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/\/apis$/)
+    await expect(panel).toBeHidden()
+  })
 })
