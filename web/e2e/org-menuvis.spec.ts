@@ -128,8 +128,16 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     await page.request.put('/api/menu-visibility', { headers: h, data: { role: 'testing', menu_key: 'sprints', hidden: true } })
     const before = await page.request.get('/api/menu-visibility', { headers: h }).then((r) => r.json())
     expect(before.overrides.length).toBe(2)
-    expect((await page.request.post('/api/menu-visibility/reset', { headers: h })).ok()).toBeTruthy()
-    const after = await page.request.get('/api/menu-visibility', { headers: h }).then((r) => r.json())
+
+    // 隐藏先行可见于 dev 侧栏（业务需求 = features 的 zh 文案）
+    await login(page, DEV)
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    await expect(nav.getByRole('link', { name: '业务需求' })).toHaveCount(0)
+
+    await login(page, ADMIN)
+    const admin = await authHeaders(page)
+    expect((await page.request.post('/api/menu-visibility/reset', { headers: admin })).ok()).toBeTruthy()
+    const after = await page.request.get('/api/menu-visibility', { headers: admin }).then((r) => r.json())
     expect(after.overrides).toEqual([])
 
     await login(page, DEV)
@@ -139,6 +147,10 @@ test.describe('菜单可见性（deny-only overlay）', () => {
       .then((r) => r.json())
       .then((ms: any[]) => ms.map((m) => m.key))
     expect(keys).toContain('features')
+    // reset 后重登：侧栏 UI 同步恢复（链接可见且指向 /features）
+    const link = nav.getByRole('link', { name: '业务需求' })
+    await expect(link).toBeVisible()
+    await expect(link).toHaveAttribute('href', '/features')
   })
 
   test('写路径防呆：admin 角色拒 400、未知菜单 404、非 matrix:write 403', async ({ page }) => {
