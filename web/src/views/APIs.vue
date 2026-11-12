@@ -481,7 +481,7 @@ function selectGroup(id: number) {
 
 // Group name for the locked (edit-mode) display of the create/edit API modal
 function groupNameOf(gid: number | null): string {
-  return groups.value.find((g) => g.id === gid)?.name ?? ''
+  return groups.value.find((g) => g.id === gid)?.name ?? '未知分组'
 }
 
 // In search view, checked rows may cross groups: clear the selection whenever the keyword changes
