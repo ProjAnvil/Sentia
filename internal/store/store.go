@@ -423,7 +423,7 @@ func (s *Store) SeedGroupsOnly() error {
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
-		// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → defects → releases → chat.
+		// main.flow — delivery flow (spec §2 order): sprints → features → system-requirements → test-cases → defects → releases → chat.
 		{Key: "sprints", Label: "Sprints", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "features", Label: "Features", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		// S6 (spec §3/§5): the new system-requirements page lands between features and test-cases.
@@ -436,17 +436,17 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// menu row disables (routes /pipelines/new and /pipelines/:id stay; the row itself is kept for rollback).
 		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 7, Enabled: false},
 		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 8, Enabled: true},
-		// main.design 设计管理: apis → redis-keys → database-designs → enum-designs.
+		// main.design — design management: apis → redis-keys → database-designs → enum-designs.
 		// Design materials v2 (Task 6) keep feature:read visibility; the write side stays on entity:write.
 		{Key: "apis", Label: "APIs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "redis-keys", Label: "Cache Design", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		{Key: "database-designs", Label: "Database Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
 		{Key: "enum-designs", Label: "Enum Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
-		// S7 (spec §2/§5): 知识库 is its own top-level item after 设计管理 and before 物料管理 —
+		// S7 (spec §2/§5): knowledge base is its own top-level item after design management and before materials —
 		// the dedicated main.kb group value renders as a single-link bucket there (Layout bucket order),
 		// no sort interplay with the flow/design/materials groups.
 		{Key: "knowledge-base", Label: "Knowledge Base", Group: "main.kb", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		// main.materials 物料管理 (spec §3/D4): global scope, material:write — admin + project_admin only.
+		// main.materials — materials management (spec §3/D4): global scope, material:write — admin + project_admin only.
 		{Key: "projects", Label: "Projects", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 1, Enabled: true},
 		{Key: "repos", Label: "Services & Repos", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 2, Enabled: true},
 		{Key: "databases", Label: "Databases", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 3, Enabled: true},
@@ -454,7 +454,7 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "llm", Label: "Model Settings", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 1, Enabled: true},
 		{Key: "plugins", Label: "Plugins", Group: "settings.ai", Scope: "global", RequiredAction: "plugin:write", Sort: 2, Enabled: true},
 		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "entity:write", Sort: 3, Enabled: true},
-		// settings.env 组织与环境: probes → org → audit.
+		// settings.env — organization & environment: probes → org → audit.
 		{Key: "probes", Label: "Probes", Group: "settings.env", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
 		{Key: "org", Label: "Organization & Roles", Group: "settings.env", Scope: "global", RequiredAction: "org:write", Sort: 2, Enabled: true},
 		{Key: "audit", Label: "Audit Log", Group: "settings.env", Scope: "global", RequiredAction: "audit:read", Sort: 3, Enabled: true},

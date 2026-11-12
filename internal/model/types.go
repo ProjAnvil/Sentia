@@ -33,7 +33,7 @@ type Group struct {
 var GroupDisplayMap = map[string]string{
 	"product": "产品", "development": "开发", "testing": "测试", "operations": "运维", "architect": "架构",
 	// project_admin (sidebar IA spec §3/D4): owns the materials domain (material:write) — projects/repos/databases.
-	// English display per the DB-English-baseline rule; the zh name 项目管理 comes from the frontend dictionary (Task S4).
+	// English display per the DB-English-baseline rule; the zh label (project admin) comes from the frontend dictionary (Task S4).
 	"project_admin": "Project Admin",
 }
 

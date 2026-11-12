@@ -253,9 +253,9 @@ func (s *Server) Handler() *fiber.App {
 		// decides the rows), and the materials list pages read the projects/repos/databases collections.
 		// The materials-only project_admin role (material:write, no feature:read) must pass the read gate
 		// on exactly these paths — otherwise its whole domain 403s, menus included, and the sidebar
-		// silently falls back to the static array without the 物料管理 group.
+		// silently falls back to the static array without the materials group.
 		// /api/groups joins the OR-pattern (S6 rider from the S5 review): Projects.vue loads it together
-		// with /api/projects for the 归属组 dropdown — without it padmin's /materials/projects 403s
+		// with /api/projects for the owning-group dropdown — without it padmin's /materials/projects 403s
 		// mid-page and the project list never renders.
 		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" || p == "/api/groups" {
 			if s.St.Allowed(u, "feature:read") || s.St.Allowed(u, "material:write") {
@@ -768,8 +768,9 @@ func (s *Server) handleMenuVisibility(c *fiber.Ctx) error {
 }
 
 // handleSetMenuVisibility upserts one deny-only cell (PUT /menu-visibility {role, menu_key, hidden}).
-// 防呆 (spec §12): role=admin is rejected — is_admin bypasses the overlay entirely, so admin rows are dead
-// data and the org menu stays manageable (anti-lockout); unknown menu keys are rejected to avoid dead rows.
+// Guard clauses (spec §12): role=admin is rejected — is_admin bypasses the overlay entirely, so admin rows are dead
+// data and the org menu stays manageable (anti-lockout); unknown roles and unknown menu keys are rejected to avoid
+// dead rows (S11 review main: role must exist in the builtin+groups_+matrix universe).
 // hidden=false clears the cell, keeping the table strictly deny-only.
 func (s *Server) handleSetMenuVisibility(c *fiber.Ctx) error {
 	u, err := s.require(c, "matrix:write")
@@ -785,6 +786,9 @@ func (s *Server) handleSetMenuVisibility(c *fiber.Ctx) error {
 	}
 	if body.Role == "admin" {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Errorf("admin is exempt from menu hiding"))
+	}
+	if !s.St.RoleExists(body.Role) {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Errorf("unknown role %q", body.Role))
 	}
 	if !s.St.MenuKeyExists(body.MenuKey) {
 		// NOT_FOUND's template carries no placeholder, so no interpolated arg is passed.
@@ -820,7 +824,7 @@ func (s *Server) handleClearMenuVisibility(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleResetMenuVisibility wipes the whole overlay table (「恢复全部默认」, spec §12).
+// handleResetMenuVisibility wipes the whole overlay table (the "restore all defaults" action, spec §12).
 func (s *Server) handleResetMenuVisibility(c *fiber.Ctx) error {
 	u, err := s.require(c, "matrix:write")
 	if err != nil {

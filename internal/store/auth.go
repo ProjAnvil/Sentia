@@ -401,7 +401,7 @@ func (s *Store) hiddenMenuKeysFor(userID int64) (map[string]bool, error) {
 }
 
 // IsMenuHidden reports whether an overlay row hides menuKey for the single role. Pure predicate: no admin
-// exemption inside — VisibleMenus applies the is_admin bypass at its call site (spec §12 admin 豁免).
+// exemption inside — VisibleMenus applies the is_admin bypass at its call site (spec §12 admin exemption).
 func (s *Store) IsMenuHidden(role, menuKey string) bool {
 	var n int64
 	s.db.Model(&model.MenuVisibility{}).
@@ -426,7 +426,7 @@ func (s *Store) ClearMenuHidden(role, menuKey string) error {
 	return s.db.Where("role = ? AND menu_key = ?", role, menuKey).Delete(&model.MenuVisibility{}).Error
 }
 
-// ClearAllMenuVisibility wipes the overlay table (「恢复全部默认」).
+// ClearAllMenuVisibility wipes the overlay table (the "restore all defaults" action).
 func (s *Store) ClearAllMenuVisibility() error {
 	return s.db.Where("1 = 1").Delete(&model.MenuVisibility{}).Error
 }
@@ -436,6 +436,25 @@ func (s *Store) ClearAllMenuVisibility() error {
 func (s *Store) MenuKeyExists(key string) bool {
 	var n int64
 	s.db.Model(&model.MenuRegistry{}).Where("`key` = ?", key).Count(&n)
+	return n > 0
+}
+
+// RoleExists: role names a real column of the visibility matrix — a built-in group, a groups_ row
+// (custom groups), or any role present in role_matrix (e.g. 'admin'). Same universe
+// MenuVisibilityMatrix derives its columns from; PUT /menu-visibility uses it to reject dead rows
+// for roles no user can ever hold (S11 review main finding).
+func (s *Store) RoleExists(role string) bool {
+	for _, g := range model.BuiltinGroups {
+		if g == role {
+			return true
+		}
+	}
+	var n int64
+	s.db.Model(&model.Group{}).Where("name = ?", role).Count(&n)
+	if n > 0 {
+		return true
+	}
+	s.db.Model(&model.RoleMatrixEntry{}).Where("role = ?", role).Count(&n)
 	return n > 0
 }
 
@@ -451,7 +470,7 @@ type MenuVisibilitySnapshot struct {
 
 // MenuVisibilityMatrix composes the snapshot. Column universe (documented choice, task S11): the builtin
 // groups in their seed order plus every distinct role_matrix role (e.g. 'admin') plus any custom group
-// holding matrix rows — the same role universe the 角色×动作矩阵 tab addresses, extended with groups
+// holding matrix rows — the same role universe the role-action matrix tab addresses, extended with groups
 // that have no matrix rows yet so a fresh group can be narrowed before any action is granted.
 func (s *Store) MenuVisibilityMatrix() (*MenuVisibilitySnapshot, error) {
 	menus := []model.MenuRegistry{}

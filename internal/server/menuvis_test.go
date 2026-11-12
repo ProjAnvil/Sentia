@@ -36,6 +36,18 @@ func TestMenuVisibilityGuards(t *testing.T) {
 	if code != fiber.StatusBadRequest {
 		t.Errorf("role=admin 应 400, got %d", code)
 	}
+	// 防呆 (S11 review main): unknown role — not a builtin group, no groups_ row, no matrix rows → 400, nothing written.
+	for _, r := range []string{"no-such-role", ""} {
+		code, _ = designReq(t, app, admin, "PUT", "/api/menu-visibility",
+			map[string]any{"role": r, "menu_key": "features", "hidden": true})
+		if code != fiber.StatusBadRequest {
+			t.Errorf("未知 role %q 应 400, got %d", r, code)
+		}
+	}
+	// RoleExists accepts every universe member: builtin group, groups_ custom group, matrix-only role ('admin').
+	if !st.RoleExists("development") || !st.RoleExists("admin") {
+		t.Error("RoleExists 应认 builtin/matrix 角色")
+	}
 	// 防呆: unknown menu key → 404, nothing written.
 	code, _ = designReq(t, app, admin, "PUT", "/api/menu-visibility",
 		map[string]any{"role": "development", "menu_key": "no-such-menu", "hidden": true})

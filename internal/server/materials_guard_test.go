@@ -157,8 +157,8 @@ func TestMaterialsReadGate(t *testing.T) {
 		}
 	}
 
-	// Outside the four whitelisted paths the gate is unchanged: no feature:read → 403.
+	// Outside the five whitelisted paths (/api/menus + the four list GETs above) the gate is unchanged: no feature:read → 403.
 	if code, raw = designReq(t, app, padmin, "GET", "/api/features", nil); code != fiber.StatusForbidden {
-		t.Errorf("project_admin GET /api/features = %d %s（期望 403, 读门仅物料四路径放宽）", code, raw)
+		t.Errorf("project_admin GET /api/features = %d %s（期望 403, 读门仅物料五路径放宽）", code, raw)
 	}
 }
