@@ -3,7 +3,7 @@
 | 项 | 值 |
 | --- | --- |
 | 日期 | 2026-11-12 |
-| 状态 | Implemented (P0+P1) 2026-11-12（S1-S12 全任务落地+顺修清偿；实施偏差与遗留见 §14） |
+| 状态 | Fully Implemented 2026-11-12（P0+P1+P2+测试补强；§9 P2 勾稽与 §14 销项已于收口任务 T9 写回） |
 | 关联 | RBAC v2（菜单注册表/项目叠加）、i18n spec（menu.* 键）、物料关联体系 v2（系统需求实体）、daisyUI 采用 spec（drawer 已建）、错误码体系（新端点须注册码） |
 | 诉求来源 | 用户 9 点：设计归组/去仪表盘菜单/主菜单重排+图标+抽屉缩进/流水线入系统需求/物料管理提升+新角色/AI 设置/业界 sidebar 调研/i18n/项目与语言切换器移位 |
 | 调研来源 | PM（IA 映射/角色/缺口/分期，实读路由+menu_registry+role_matrix）× UIUX（GitLab/shadcn 等业界模式/图标库选型/红线核查） |
@@ -94,6 +94,7 @@ Templates.vue 左右分栏：左 md 源码编辑、右实时预览；保存即�
 - **P1（新页面）**：系统需求页+全局端点、Feature 执行 tab+/pipelines redirect、知识库页、模板编辑器、缺陷管理（§11）、菜单可见性管理（§12）。验收：SR 列表与 FeatureDetail sysreq 数据一致；执行 tab 与 PipelineDetail 行为等价；kb 两态；defect e2e 五例；菜单可见性默认零变更；错误码注册。
   - 验收对照（2026-11-12 收口实测，全落）：SR 列表/空态引导/执行中筛选/行点击 → `?tab=sysreq` 深链（web/e2e/system-requirements.spec.ts）；执行 tab 复用 PipelineDetail 的 stage 语义与 5s 轮询契约（web/src/ui/pipelineStage.ts 原样抽出）+ fid watch 同组件换 feature 即时重取；知识库空态/数据态两态（web/e2e/knowledge-base.spec.ts）；defect e2e 五例（web/e2e/defect.spec.ts：创建/流转/NotFound 深链/无 defect:write 禁用+403/menus 含 defects）；菜单可见性默认零变更（rbac.spec 空覆盖表全过）+ 防呆拒 admin/未知 key/未知角色（menuvis_test.go）；错误码 DEFECT_NOT_FOUND/DEFECT_STATE_INVALID 已注册（48→50，词典/门禁同步）。
 - **P2**：知识库搜索/跨库聚合、Chat 归属评估、主页承载项目概览改版。
+  - P2 勾稽（2026-11-12 收口写回）：**知识库搜索/跨库聚合=已实现（客户端方案）**——KnowledgeBase.vue 对 GET /kb 聚合做仓库名/doc kind/doc 内容三路 case-insensitive 过滤（useDebouncedSearch 防抖+竞态守卫；空关键词即全量跨库视图），e2e knowledge-base.spec 覆盖两态+搜索。**Chat 归属=评估结论：维持主菜单独立入口**——问答是独立心智（对话式取用全库上下文，非浏览式查档），并入知识库 tab 化收益低；chat:use 不足的置灰策略已表达权限语义，不再改版。**主页改版=不另立项**——现 Dashboard 已承载项目/北极星指标概览，深度改版随 M2 gate 待办区随行评估。
 
 ## 11. 缺陷管理（D10，P1）
 
@@ -126,15 +127,16 @@ Templates.vue 左右分栏：左 md 源码编辑、右实时预览；保存即�
 
 落地与 §1-§12 的偏差（均为实现裁定或有意降级，非功能缺失）：
 
-1. **rail 态手风琴交互**：点组名展开为全栏（退出 rail），非 D7 原文的「rail 态子菜单临时 flyout」——flyout 降级为 P2。
+1. **rail 态子菜单 flyout（已按 D7 原案实现，原「降级 P2」注记作废）**：rail 态设计管理/物料管理组为 daisyUI `dropdown dropdown-hover dropdown-end dropdown-right` 纯 CSS flyout（hover/focus-within 开合；Esc/子项点击经 blur 收起；面板带 menu-title 头、`max-h-72 overflow-y-auto` 对齐项目切换器）；触发器带 `aria-expanded`/`aria-controls`（T9 收口——JS 仅镜像 hover/focus 态供 ARIA 读取，开合本体仍纯 CSS）。全栏态保持 details 手风琴（§6）。
 2. **Pipelines.vue 删除**：列表页组件整体删除（非仅下线入口），`/pipelines` redirect `/system-requirements?view=executions`；stage-dot/状态着色帮助函数原样抽出 `web/src/ui/pipelineStage.ts` 供两处复用。`/pipelines/new`、`/pipelines/:id` 深链保留。
 3. **pipelines 菜单行 enabled=false**：menu_registry 行保留但停用（回滚=翻回 enabled），未按 §3 迁为 system-requirements 附属行。
 4. **running 计数收敛后端语义**：「在跑数」由后端 SQL 子查询产出（`running_pipelines` 计数字段），`view=executions` 亦服务端过滤（只留 running>0 分片），前端不拼装。
-5. **feature_id=0 的缺陷项目不可见**（follow-up）：缺陷列表按项目作用域过滤依赖 feature 归属，未挂 feature（feature_id=0）的缺陷对项目作用域用户不可见；admin 全量可见。
-6. **孤儿策略 follow-up（test_cases+defects）**：feature/repo 删除时其下 test_cases 与 defects 的级联清理/保留策略未定，暂随宿主存留。
-7. **Templates 页 i18n 债**：模板编辑器页 zh 文案硬编码，随 i18n P1 批次统一偿还（非本 spec 范围）。
+5. **feature_id=0 的缺陷项目不可见（已清偿）**：创建端已强制 `feature_id > 0`（VALIDATION_INVALID_PARAM 拒绝，defects.go「a defect must be born attached to a real feature」），存量孤儿随级联（见 6）出清——feature_id=0 路径不复存在。
+6. **孤儿策略（已裁定并落地）**：feature 删除级联清理其 defects+defect_events（events 经 defect-id 子查询先删；缺陷无宿主 feature 即无存立价值）；**test_cases 有意保留**——历史执行证据的存续价值高于宿主 feature（entities.go DeleteFeature 注释为 ledger 裁定原文）。
+7. **Templates 页 i18n 债（已偿，T3）**：模板编辑器页已接入 vue-i18n（useI18n+t()，键入 tpl.* 词典），非本 spec 范围的遗留不再存在。
 8. **main.kb 新组值**：知识库非 §2 图中的「组间平级独立项」渲染，而是新 group 值 `main.kb`（registry 单行 bucket），Layout 按桶序渲染为单链接项—— avoids 与 flow/design 组 sort 互相干扰。
 9. **GET /menu-visibility 读门=登录即可**（与 GET /matrix 一致）：§12 未写读门，落地取「读开放、写 matrix:write」，与矩阵页同约定；前端 tab 仍以 matrix:write 控操作面。
-10. **知识库 pre 白文本展示**：§5 原文「md 渲染（复用 Shiki/或轻量 md）」——P1 落地为与 Repos KB modal 同款 `pre` 白文本（零新依赖）；md 渲染增强随 P2 搜索/跨库聚合一并评估。
-11. **缺陷自动联动另办**：§11「P1 流水线测试 fail 自动建缺陷」不在本 plan 实施（随工作流 HITL 主线另立）；表结构已预留 pipeline_run_id/test_case_id 两列。
+10. **知识库文档渲染（已实现，T5）**：§5「md 渲染（复用 Shiki/或轻量 md）」落地为自研 `web/src/ui/markdown.ts` renderMarkdown（escape-first XSS-safe，零新依赖，代码围栏转 pre/code 白空格保留）+ `.md-body` 全局排版；P2 搜索/跨库聚合同步落地（客户端过滤，见 §9 P2 勾稽）——原「pre 白文本暂代+md 随 P2 评估」注记作废。
+11. **缺陷自动联动（已实现，T1）**：§11「P1 流水线测试 fail 自动建缺陷」已落地——`UpsertAutoDefect` 按 `(pipeline_run_id, test_case_id)` 去重 upsert（open/in_progress/fixed 吸收重复 fail；verified 遇同 case 新 fail 自动重开；wont_fix 终态不受机器流转），defaults major，defects_auto_test 全语义覆盖。
 12. **弃 Layout 全局深链守卫**：菜单可见性为导航级可见性而非页面访问控制（B2 只读浏览策略）——深链重定向沿用 Settings.vue 既有机制，不加全局路由守卫。
+13. **T9 收口顺修（2026-11-12）**：i18n settingLabel 点号键修复（两字典 setting 节点号键改嵌套对象，`tKey('setting','llm.base')` 的 vue-i18n 点分路径可达，labels.spec 锚定改为修复后行为）；flyout 触发器与项目切换器补 `aria-expanded`/`aria-controls`；KnowledgeBase `watch(repos)→search.refresh()` 对齐 DataTable 数据源刷新再过滤模式（均已并入上文对应条目）。
