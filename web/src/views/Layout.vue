@@ -79,7 +79,7 @@
           </button>
         </div>
 
-        <!-- Grouped two-level nav (sidebar IA §2): group labels are li.menu-title non-links; 设计管理/物料管理 are accordions -->
+        <!-- Grouped two-level nav (sidebar IA §2): group labels are li.menu-title non-links; design/materials groups are accordions -->
         <nav class="menu px-2 py-2 gap-1 overflow-y-auto flex-1 min-h-0" aria-label="主导航">
           <li v-if="nav.flow.length" class="menu-title" :class="{ 'sr-only': isRail }">{{ t('menu.group.flow') }}</li>
           <li v-for="item in nav.flow" :key="item.path">
@@ -96,7 +96,7 @@
             </router-link>
           </li>
 
-          <!-- 设计管理 accordion (native details: daisyUI menu renders the chevron + nested ul indent) -->
+          <!-- Design management accordion (native details: daisyUI menu renders the chevron + nested ul indent) -->
           <li v-if="nav.design.length">
             <details :open="isGroupOpen('design')" @toggle="onGroupToggle('design', $event)">
               <summary
@@ -125,7 +125,7 @@
             </details>
           </li>
 
-          <!-- 知识库 (sidebar IA §2): standalone top-level item between the two accordions —
+          <!-- Knowledge base (sidebar IA §2): standalone top-level item between the two accordions —
                the main.kb registry bucket renders as one link (same shape as Chat, minus the grayed state) -->
           <li v-if="nav.kb">
             <router-link
@@ -139,7 +139,7 @@
             </router-link>
           </li>
 
-          <!-- 物料管理 accordion (v-if: hidden entirely when the role sees no material rows) -->
+          <!-- Materials accordion (v-if: hidden entirely when the role sees no material rows) -->
           <li v-if="nav.materials.length">
             <details :open="isGroupOpen('materials')" @toggle="onGroupToggle('materials', $event)">
               <summary
@@ -312,7 +312,7 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'redis-keys', label: '缓存设计', group: 'main.design', sort: 2 },
   { key: 'database-designs', label: '数据库设计', group: 'main.design', sort: 3 },
   { key: 'enum-designs', label: '枚举设计', group: 'main.design', sort: 4 },
-  // S7: 知识库 feature:read（degraded 路径用户同样可见，页面自身有四态兜底）
+  // S7: knowledge base requires feature:read (degraded-path users still see it; the page has its own four-state fallback)
   { key: 'knowledge-base', label: '知识库', group: 'main.kb', sort: 1 },
   { key: 'chat', label: 'Chatbot', group: 'main.flow', sort: 7 },
 ]
@@ -343,7 +343,7 @@ function toItems(rows: { key: string; label?: string; path: string }[]): NavItem
 }
 
 // Grouped nav: flow items (chat detached — it renders last per the S1 sort), the two accordion groups,
-// the standalone 知识库 link (main.kb, spec §2 positions it between the accordions), chat last
+// the standalone knowledge-base link (main.kb, spec §2 positions it between the accordions), chat last
 const nav = computed(() => {
   const bySort = (a: { sort: number }, b: { sort: number }) => a.sort - b.sort
   return {
@@ -360,7 +360,7 @@ const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.l
 
 const isActive = (path: string) => (path === '/' ? route.path === '/' : route.path.startsWith(path))
 // Page title derives from the active nav item — flat scan covers accordion children (/materials/*, design items) too.
-// '/' keeps its Dashboard title (D2 removed the menu item, not the home page), so post-login header stays 仪表盘.
+// '/' keeps its Dashboard title (D2 removed the menu item, not the home page), so the post-login header stays on the Dashboard title.
 const title = computed(() => {
   const flat: { path: string; name: string }[] = [{ path: '/', name: menuLabel('dashboard', 'Dashboard') }]
   flat.push(...nav.value.flow, ...nav.value.design)

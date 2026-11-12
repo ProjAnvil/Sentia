@@ -3,7 +3,7 @@
     <PageSkeleton v-if="loading" variant="table" />
     <ErrorState v-else-if="error" :error="error" @retry="reload" />
 
-    <!-- 空态引导（spec §5）：没有任何 repo 产出四件套——去代码库执行感知索引 -->
+    <!-- Empty-state guide (spec §5): no repo has produced the four-doc set — run perception indexing on the repos page -->
     <div v-else-if="!repos.length" class="card bg-base-100 shadow-sm">
       <div class="card-body items-center text-center gap-3 py-16">
         <Icon name="book-open" :size="36" class="opacity-30" />
@@ -14,8 +14,8 @@
       </div>
     </div>
 
-    <!-- 数据态：左 repo 列表 + 右四件套文档（P0 范围：md 源文 pre 白文本展示，与 Repos KB modal 同款；
-         md→html 渲染增强是 P2，不引新依赖） -->
+    <!-- Data state: left repo list + right four-doc pane (P0 scope: plain-text md source in a pre, same as the Repos KB modal;
+         md→html rendering is P2, no new dependencies) -->
     <div v-else class="grid grid-cols-1 lg:grid-cols-[15rem_1fr] gap-4 items-start">
       <nav class="card bg-base-100 shadow-sm py-2" :aria-label="t('kb.repoList')">
         <ul class="menu w-full gap-0.5 px-1">
@@ -51,7 +51,7 @@
               @click="activeKind = d.kind"
             >{{ d.kind }}</button>
           </div>
-          <!-- 与 Repos KB modal 同款：whitespace-pre-wrap + max-h 滚动，保留 md 源文版式 -->
+          <!-- Same as the Repos KB modal: whitespace-pre-wrap + max-h scroll, preserving md source layout -->
           <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-[55vh] overflow-auto">{{ activeDoc?.content }}</pre>
         </div>
       </section>
@@ -82,15 +82,16 @@ interface KBRepoDocs {
 const { t } = useI18n()
 const router = useRouter()
 
-// 四态（E2 契约）：一次 GET /kb 聚合拿到 repo 分组四件套（project_id 由全局拦截器按当前
-// 项目注入，切换项目时 Layout 以 :key 重挂本页自动重载）。_silent：失败经 ErrorState 呈现，不走统一 toast。
+// Four states (E2 contract): one GET /kb aggregate returns the repo-grouped four-doc set (project_id is
+// injected by the global interceptor for the current project; switching projects remounts this page via
+// Layout's :key for an automatic reload). _silent: failures surface through ErrorState, not the global toast.
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const { data } = await api.get('/kb', { _silent: true })
   return (data || []) as KBRepoDocs[]
 })
 const repos = computed(() => data.value || [])
 
-// 选中 repo：数据到达默认取第一项；重载后当前项消失（repo 删除）则回退第一项
+// Selected repo: default to the first entry when data arrives; if the current one disappears after reload (repo deleted), fall back to the first
 const activeRepoId = ref(0)
 watch(
   repos,
@@ -105,7 +106,7 @@ watch(
 )
 const activeRepo = computed(() => repos.value.find((r) => r.repo_id === activeRepoId.value))
 
-// 四件套规范顺序（spec §5）：README → SUMMARY → ARCHITECTURE → FILE_INDEX；后端按 kind 字母序返回，未知 kind 附后
+// Canonical four-doc order (spec §5): README → SUMMARY → ARCHITECTURE → FILE_INDEX; backend returns kinds alphabetically, unknown kinds appended
 const KIND_ORDER = ['README', 'SUMMARY', 'ARCHITECTURE', 'FILE_INDEX']
 const kindRank = (k: string) => {
   const i = KIND_ORDER.indexOf(k)
@@ -115,7 +116,7 @@ const activeDocs = computed(() =>
   [...(activeRepo.value?.docs || [])].sort((a, b) => kindRank(a.kind) - kindRank(b.kind) || a.kind.localeCompare(b.kind)),
 )
 
-// 四件套 tab：切 repo 时保留同名 kind（README 常开），缺失则回退该 repo 第一个 doc
+// Four-doc tabs: keep the same kind when switching repos (README stays open); fall back to the repo's first doc when missing
 const activeKind = ref('')
 watch(
   activeDocs,

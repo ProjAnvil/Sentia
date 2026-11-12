@@ -7,11 +7,11 @@ export default {
     chat: '问答', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织与权限',
     projects: '项目管理', audit: '审计日志',
-    // sidebar IA（2026-11-12）新增可见文案：logo aria-label、分组标签、手风琴父级
+    // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
     home: 'Sentia 首页',
     design: '设计管理', materials: '物料管理',
     group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境' },
-    // S6-S10 页面词条预落：routes 在各自任务接入（Layout 以 MENU_PATHS 过滤，无 route 的键不会死链）
+    // S6-S10 page strings pre-landed: routes wire up in their own tasks (Layout filters via MENU_PATHS; keys without routes never dead-link)
     'system-requirements': '系统需求', 'knowledge-base': '知识库', defects: '缺陷管理',
   },
   group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构', project_admin: '项目管理' },
@@ -20,7 +20,7 @@ export default {
     'entity:write': '管理物料配置', 'gate:confirm': '审批 gate', 'testcase:write': '管理用例',
     'org:write': '管理人员', 'matrix:write': '调整权限矩阵', 'chat:use': '使用问答',
     'llm:write': '配置大模型', 'plugin:write': '管理插件中心', 'audit:read': '查看审计日志',
-    // sidebar IA §11：缺陷写动作（S9 seed 授予 testing/development/admin；rbacDeniedText 按钮 tooltip 消费）
+    // sidebar IA §11: defect write action (S9 seed grants it to testing/development/admin; consumed by the rbacDeniedText button tooltip)
     'defect:write': '管理缺陷',
   },
   setting: {
@@ -132,7 +132,7 @@ export default {
     featureTotal: '功能总数', running: '运行中', waitingReview: '等审核',
     failedToday: '今日失败', doneToday: '今日完成',
   },
-  // 系统需求页 + Feature 执行 tab（sidebar IA S6，spec §4/§5）：列表列/筛选/空态/执行视图
+  // System requirements page + Feature executions tab (sidebar IA S6, spec §4/§5): list columns/filters/empty states/executions view
   sysreq: {
     filterAll: '全部', filterRunning: '执行中',
     colFeature: 'Feature', colRepo: 'Repo', colTitle: 'SR 标题', colSource: '来源',
@@ -147,7 +147,7 @@ export default {
     execEmpty: '该功能还没有执行流水线——把定稿 spec 派发给 Agent，自动完成编码、测试与报告。',
     execLoadFailed: '执行列表加载失败', retry: '重试',
   },
-  // 知识库页（sidebar IA §5，S7）
+  // Knowledge base page (sidebar IA §5, S7)
   kb: {
     emptyGuide: '还没有知识库文档——在代码库页对代码库执行感知索引，生成 README / SUMMARY / ARCHITECTURE / FILE_INDEX 四件套。',
     goRepos: '去代码库',
@@ -155,8 +155,8 @@ export default {
     docTabs: '文档类型',
     docUnit: '篇',
   },
-  // Defects 域（sidebar IA S6-S10）：来源/流转按钮文案由 S10 页面消费；严重度/状态徽章文案走 labels.ts（单一显示源）。
-  // flow.wont_fix 与 status.wont_fix 键名对齐（均带下划线，与状态值一致）。
+  // Defects domain (sidebar IA S6-S10): source/transition button strings are consumed by the S10 page; severity/status badge strings live in labels.ts (single display source).
+  // flow.wont_fix and status.wont_fix key names aligned (both underscored, matching the status values).
   defect: {
     severity: { blocker: '阻塞', major: '严重', minor: '一般' },
     status: { open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复' },

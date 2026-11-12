@@ -1,4 +1,4 @@
-// Minimal markdown renderer (S8 模板编辑器): zero-dependency, XSS-safe by construction —
+// Minimal markdown renderer (S8 template editor): zero-dependency, XSS-safe by construction —
 // the ENTIRE source is HTML-escaped first; every later transform only wraps already-escaped
 // text, and link hrefs are restricted to http(s) URLs, so no user input can inject markup.
 // Supported: #~###### headings, **bold**, *italic*, `inline code`, ``` fenced blocks,

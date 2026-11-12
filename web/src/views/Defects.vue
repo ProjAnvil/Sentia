@@ -11,6 +11,12 @@
       @retry="reload"
     >
       <template #toolbar>
+        <!-- Feature filter (S10 review gap): same /features option list the create modal uses,
+             wired to the server-side ?feature_id= param; 0 = no filter -->
+        <select v-model="featureId" class="select select-bordered select-sm w-40" aria-label="功能筛选">
+          <option :value="0">全部功能</option>
+          <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
+        </select>
         <select v-model="severity" class="select select-bordered select-sm w-28" aria-label="严重度筛选">
           <option value="">全部严重度</option>
           <option v-for="s in DEFECT_SEVERITIES" :key="s" :value="s">{{ defectSeverityName(s) }}</option>
@@ -137,7 +143,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
@@ -168,21 +174,23 @@ const deniedText = rbacDeniedText(['defect:write'])
 const page = ref(1)
 const keyword = ref('')
 const dlg = ref(false)
-// Server-side filters (?status=/?severity=); empty string = no filter
+// Server-side filters (?status=/?severity=/?feature_id=); empty string / 0 = no filter
 const status = ref('')
 const severity = ref('')
+const featureId = ref(0)
 
 const { data, loading, error, reload } = useAsyncPage(async () => {
   const { data } = await listDefects({
     status: status.value || undefined,
     severity: severity.value || undefined,
+    feature_id: featureId.value || undefined,
   })
   return (data || []) as Defect[]
 })
 const list = computed(() => data.value || [])
 
 // Filter change reloads server-side and resets pagination (a shrunk list may leave the page out of range)
-watch([status, severity], () => {
+watch([status, severity, featureId], () => {
   page.value = 1
   reload()
 })
@@ -190,9 +198,29 @@ watch([status, severity], () => {
 const matchDefect = (row: Defect, kw: string) =>
   `${row.title} ${row.feature_title || ''} ${row.repo_name || ''}`.toLowerCase().includes(kw.toLowerCase())
 
-// ---------- create dialog ----------
+// ---------- shared option lists (toolbar feature filter + create dialog) ----------
+// Full lists (_skipProject bypasses the project injection) loaded once on mount; both the
+// toolbar feature filter and the create-dialog selects consume this single cache.
 const features = ref<any[]>([])
 const repos = ref<any[]>([])
+const optionsLoaded = ref(false)
+async function loadOptions() {
+  if (optionsLoaded.value) return
+  try {
+    const [f, r] = await Promise.all([
+      api.get('/features', { _silent: true, _skipProject: true }),
+      api.get('/repos', { _silent: true, _skipProject: true }),
+    ])
+    features.value = f.data || []
+    repos.value = r.data || []
+    optionsLoaded.value = true
+  } catch {
+    // Failures toast via the interceptor; selects simply stay empty and can be retried on reopen
+  }
+}
+onMounted(loadOptions)
+
+// ---------- create dialog ----------
 
 const { form, errors, submitting, run, reset } = useForm(
   {
@@ -206,25 +234,8 @@ function openCreate() {
   if (!canWrite.value) return
   reset()
   dlg.value = true
+  loadOptions()
 }
-
-// Option lists load once on first open (full lists: _skipProject bypasses the project injection)
-watch(
-  () => dlg.value,
-  async (open) => {
-    if (!open || features.value.length) return
-    try {
-      const [f, r] = await Promise.all([
-        api.get('/features', { _silent: true, _skipProject: true }),
-        api.get('/repos', { _silent: true, _skipProject: true }),
-      ])
-      features.value = f.data || []
-      repos.value = r.data || []
-    } catch {
-      // Failures toast via the interceptor; selects simply stay empty and can be retried on reopen
-    }
-  },
-)
 
 async function save() {
   await run(async () => {

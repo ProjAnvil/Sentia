@@ -9,11 +9,11 @@ const routes = [
       { path: '', component: () => import('./views/Dashboard.vue') },
       { path: 'features', component: () => import('./views/Features.vue') },
       { path: 'features/:id', component: () => import('./views/FeatureDetail.vue') },
-      // 系统需求页 (sidebar IA §5): feature×repo 需求单元全局列表; ?view=executions = 执行中视图
+      // System requirements page (sidebar IA §5): global list of feature×repo requirement units; ?view=executions = running view
       { path: 'system-requirements', component: () => import('./views/SystemRequirements.vue') },
       // sidebar IA §4: the global /pipelines list migrates into system-requirements' executions
       // view; the route redirects (old addresses/bookmarks keep working). /pipelines/new and
-      // /pipelines/:id stay real routes (deep links + the FeatureDetail 执行 tab entries).
+      // /pipelines/:id stay real routes (deep links + the FeatureDetail executions-tab entries).
       { path: 'pipelines', redirect: { path: '/system-requirements', query: { view: 'executions' } } },
       { path: 'pipelines/new', component: () => import('./views/PipelinesNew.vue') },
       { path: 'pipelines/:id', component: () => import('./views/PipelineDetail.vue') },
@@ -22,13 +22,13 @@ const routes = [
       { path: 'enum-designs', component: () => import('./views/EnumDesigns.vue') },
       { path: 'database-designs', component: () => import('./views/DatabaseDesigns.vue') },
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
-      // 缺陷管理 (sidebar IA §11): list + detail; menu sits between test-cases and releases
+      // Defects (sidebar IA §11): list + detail; menu sits between test-cases and releases
       { path: 'defects', component: () => import('./views/Defects.vue') },
       { path: 'defects/:id', component: () => import('./views/DefectDetail.vue') },
       { path: 'sprints', component: () => import('./views/Sprints.vue') },
       { path: 'releases', component: () => import('./views/Releases.vue') },
       { path: 'chat', component: () => import('./views/Chat.vue') },
-      // 知识库页 (sidebar IA §5): repo 分组四件套浏览（GET /kb 聚合）
+      // Knowledge base page (sidebar IA §5): repo-grouped doc browsing (GET /kb aggregate)
       { path: 'knowledge-base', component: () => import('./views/KnowledgeBase.vue') },
       // Materials domain (sidebar IA §2): projects/repos/databases leave the settings
       // area and become top-level /materials/* pages reusing the same view components.

@@ -109,9 +109,9 @@
   }
 }
 
-/* ---------- .md-body：S8 模板 md 编辑器实时预览（web/src/ui/markdown.ts 渲染产物的排版） ----------
- * 渲染器输出的是白名单元素（h1~h6/p/ul/ol/li/pre/code/a/strong/em + badge 变量高亮），
- * v-html 内容无法使用 scoped 样式，故在此全局声明；颜色走 daisyUI 主题变量，暗色自动跟随。 */
+/* ---------- .md-body: S8 template-editor live preview (typography for web/src/ui/markdown.ts render output) ----------
+ * The renderer emits a whitelist of elements (h1~h6/p/ul/ol/li/pre/code/a/strong/em + badge variable highlight);
+ * v-html content cannot use scoped styles, so this is declared globally; colors use daisyUI theme variables and follow dark mode automatically. */
 .md-body {
   font-size: 0.875rem;
   line-height: 1.7;

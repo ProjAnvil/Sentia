@@ -1,8 +1,8 @@
 <template>
   <div>
-    <!-- 系统需求全局列表（sidebar IA spec §3/§5）：feature × repo 需求单元的分片视图。
-         四态走 DataTable（skeleton/ErrorState/空态/数据）；「执行中」筛选 = view=executions（服务端
-         只留 running_pipelines>0 的分片，/pipelines 旧地址重定向至此）。 -->
+    <!-- Global system requirements list (sidebar IA spec §3/§5): shard view of feature × repo requirement units.
+         Four states via DataTable (skeleton/ErrorState/empty/data); the "running" filter = view=executions
+         (server keeps only shards with running_pipelines>0; the old /pipelines address redirects here). -->
     <DataTable
       v-model:page="page"
       :rows="list"
@@ -118,7 +118,7 @@ watch(
 )
 
 function goFeature(row: any) {
-  // FeatureDetail consumes ?tab= (§9.4 deep link) — preselects its 系统需求 tab.
+  // FeatureDetail consumes ?tab= (§9.4 deep link) — preselects its sysreq tab.
   router.push(`/features/${row.feature_id}?tab=sysreq`)
 }
 

@@ -884,7 +884,7 @@ const tabs = [
   { key: 'plan', name: 'Plan' }, { key: 'exploration', name: '探索报告' },
   { key: 'acceptance', name: '验收报告' }, { key: 'cases', name: '用例' },
   { key: 'releases', name: '发布单' },
-  // sidebar IA §4: 执行 tab — this feature's agent pipelines (global list lives at /system-requirements)
+  // sidebar IA §4: executions tab — this feature's agent pipelines (global list lives at /system-requirements)
   { key: 'exec', name: '执行', i18nKey: 'sysreq.execTab' },
 ]
 // Tab label: legacy tabs keep their zh baseline; the S6 tab carries an i18n key (zh+en dictionaries).
@@ -1009,6 +1009,14 @@ watch(
   },
   { immediate: true },
 )
+// Same-component param change (/features/A → /features/B) never remounts the page, so watching
+// tab alone would keep feature A's rows on screen until the next poll tick: reset and refetch on
+// fid change (S6 review minor). fetchExecPipelines reads fid at call time, so it filters by the new id.
+watch(fid, () => {
+  execPipelines.value = []
+  execError.value = null
+  if (tab.value === 'exec') fetchExecPipelines()
+})
 
 // ---------- Link chain (§4.5/§9.2/§9.3) ----------
 // Sprint re-attach dropdown (PUT /features/:id with the full body updates iteration_id)

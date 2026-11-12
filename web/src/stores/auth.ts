@@ -10,7 +10,7 @@ interface RoleMatrixEntry {
 
 // Menu-registry rows (GET /menus, RBAC v2 DR1): the key ↔ route mapping lives in the frontend; the server only sends
 // key/label/group/scope — the single source of truth for menu visibility is the backend's matrix-derived result.
-// Group value domain (sidebar IA §2/§3, S1): main.flow | main.design | main.materials for the sidebar and
+// Group value domain (sidebar IA §2/§3, S1): main.flow | main.design | main.materials | main.kb for the sidebar and
 // settings.ai | settings.env for settings sections. Legacy flat main/settings rows are count-compatible only
 // (mainMenus/settingMenus still tally them so totals stay stable) — Layout bucket-filters match main.*/settings.*
 // subgroups exactly, so flat rows render in no bucket; menu rows must carry main.* grouping.

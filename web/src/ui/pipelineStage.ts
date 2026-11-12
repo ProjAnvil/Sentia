@@ -1,5 +1,5 @@
 // pipelineStage.ts: stage-dot helpers for pipeline lists (sidebar IA S6): the 4-stage order,
-// zh stage names, and the daisyUI status-component coloring shared by FeatureDetail's 执行 tab.
+// zh stage names, and the daisyUI status-component coloring shared by FeatureDetail's executions tab.
 // Lifted verbatim from the retired Pipelines.vue list (semantics identical to PipelineDetail.stageClass).
 
 // Stage order matches the backend stage field semantics (stage is kept after entering a terminal state,
