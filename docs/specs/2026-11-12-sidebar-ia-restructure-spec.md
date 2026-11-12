@@ -135,3 +135,6 @@ Templates.vue 左右分栏：左 md 源码编辑、右实时预览；保存即�
 7. **Templates 页 i18n 债**：模板编辑器页 zh 文案硬编码，随 i18n P1 批次统一偿还（非本 spec 范围）。
 8. **main.kb 新组值**：知识库非 §2 图中的「组间平级独立项」渲染，而是新 group 值 `main.kb`（registry 单行 bucket），Layout 按桶序渲染为单链接项—— avoids 与 flow/design 组 sort 互相干扰。
 9. **GET /menu-visibility 读门=登录即可**（与 GET /matrix 一致）：§12 未写读门，落地取「读开放、写 matrix:write」，与矩阵页同约定；前端 tab 仍以 matrix:write 控操作面。
+10. **知识库 pre 白文本展示**：§5 原文「md 渲染（复用 Shiki/或轻量 md）」——P1 落地为与 Repos KB modal 同款 `pre` 白文本（零新依赖）；md 渲染增强随 P2 搜索/跨库聚合一并评估。
+11. **缺陷自动联动另办**：§11「P1 流水线测试 fail 自动建缺陷」不在本 plan 实施（随工作流 HITL 主线另立）；表结构已预留 pipeline_run_id/test_case_id 两列。
+12. **弃 Layout 全局深链守卫**：菜单可见性为导航级可见性而非页面访问控制（B2 只读浏览策略）——深链重定向沿用 Settings.vue 既有机制，不加全局路由守卫。
