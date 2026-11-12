@@ -867,12 +867,9 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// An explicit project must be a member project (overlay path); project_id=0 stays unattached and is globally creatable
-	if body.Repo.ProjectID > 0 && !s.St.Allowed(u, "entity:write") {
-		if _, err := s.requireProject(c, "entity:write", body.Repo.ProjectID); err != nil {
-			return err
-		}
-	}
+	// (Overlay fallback removed with the material:write switch, same as handleCreateDatabase — spec §3/D4:
+	// the materials domain is one global decision; owner/maintainer overlays carry no material:write rows,
+	// so a project_admin registering a repo attached to a project must not be re-checked against entity:write.)
 	tokenEnc, err := s.Vault.Encrypt(body.Token)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
@@ -1122,7 +1119,9 @@ func (s *Server) handleRepoGroups(c *fiber.Ctx) error {
 }
 
 // handleSetRepoGroups fully replaces the group associations of a repo (body {groupIds:[...]}; empty array clears;
-// groups are validated to exist; permission same as repo update: entity:write).
+// groups are validated to exist). Deliberately still entity:write + project overlay — repo CRUD moved to
+// material:write with the sidebar IA task S1 (spec §3/D4), but this Knot-association surface keeps its
+// historical overlay-writable behavior (same note as the route comment in Handler()).
 func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {

@@ -41,6 +41,9 @@ func TestMaterialsWriteGuards(t *testing.T) {
 	// development: denied on every materials write surface.
 	// POST /repos and POST /databases were entity:write (dev=true before) — spec D4 narrowing;
 	// PUT/DELETE /projects were feature:write (dev=true before) — same domain, same narrowing.
+	// The 403s are structural, not incidental to a bad body: in every handler below the material:write
+	// guard is the first statement, running before BodyParser validation and any store access — a dev
+	// request would 403 even with a perfectly valid payload (positive paths prove the store side works).
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/api/projects"},
 		{"PUT", "/api/projects/1"},
@@ -82,6 +85,28 @@ func TestMaterialsWriteGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := strconv.FormatInt(int64(created["id"].(float64)), 10)
+
+	// project_admin repo + datasource creation through the real handler path (regression for the S1 review fix:
+	// handleCreateRepo's residual entity:write overlay block would 403 exactly here — a project_admin without
+	// entity:write attaching a repo to an existing project). Empty token/DSN keeps the nil test Vault on its
+	// Encrypt("") short-circuit; the URL deliberately does not exist so the async auto-perception fails fast.
+	code, raw = designReq(t, app, padmin, "POST", "/api/repos", map[string]any{
+		"project_id": created["id"], "name": "PA Repo", "url": t.TempDir() + "/no-such-repo",
+	})
+	if code != fiber.StatusOK {
+		t.Fatalf("project_admin POST /api/repos (project_id=%v) = %d %s（期望 200, D4 物料域全局判定）", created["id"], code, raw)
+	}
+	repo := map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &repo); err != nil {
+		t.Fatal(err)
+	}
+	code, raw = designReq(t, app, padmin, "POST", "/api/databases", map[string]any{
+		"repo_id": repo["id"], "name": "PA DB", "db_type": "mysql",
+	})
+	if code != fiber.StatusOK {
+		t.Fatalf("project_admin POST /api/databases = %d %s（期望 200）", code, raw)
+	}
+
 	if code, raw = designReq(t, app, padmin, "PUT", "/api/projects/"+id, map[string]any{"name": "PA Proj 2"}); code != fiber.StatusOK {
 		t.Fatalf("project_admin PUT /api/projects/%s = %d %s", id, code, raw)
 	}
