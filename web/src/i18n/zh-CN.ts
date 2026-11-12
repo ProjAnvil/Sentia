@@ -23,11 +23,18 @@ export default {
     // sidebar IA §11: defect write action (S9 seed grants it to testing/development/admin; consumed by the rbacDeniedText button tooltip)
     'defect:write': '管理缺陷',
   },
+  // Setting-item keys are dotted DB keys (llm.base …); nested objects make tKey('setting','llm.base')
+  // resolve — vue-i18n's t() always splits on dots, so literal 'llm.base' entries were unreachable (T9 fix).
   setting: {
-    'llm.base': 'LLM 端点地址', 'llm.key': 'LLM API Key', 'llm.model': 'LLM 模型',
-    'llm.mask': 'LLM 出站脱敏（每行一条正则）', 'ci.webhook': 'CI Webhook 地址',
-    'probe.disabled': '关闭的探测项', 'agent.cli_path': 'Claude CLI 路径',
-    'agent.model': '执行模型', 'agent.max_budget_usd': '单次执行预算 USD',
+    llm: {
+      base: 'LLM 端点地址', key: 'LLM API Key', model: 'LLM 模型',
+      mask: 'LLM 出站脱敏（每行一条正则）',
+    },
+    ci: { webhook: 'CI Webhook 地址' },
+    probe: { disabled: '关闭的探测项' },
+    agent: {
+      cli_path: 'Claude CLI 路径', model: '执行模型', max_budget_usd: '单次执行预算 USD',
+    },
   },
   common: {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',

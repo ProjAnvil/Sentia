@@ -23,11 +23,18 @@ export default {
     // sidebar IA §11: defect write action (S9 seed grants testing/development/admin; rbacDeniedText tooltips)
     'defect:write': 'Manage defects',
   },
+  // Setting-item keys are dotted DB keys (llm.base …); nested objects make tKey('setting','llm.base')
+  // resolve — vue-i18n's t() always splits on dots, so literal 'llm.base' entries were unreachable (T9 fix).
   setting: {
-    'llm.base': 'LLM Base URL', 'llm.key': 'LLM API Key', 'llm.model': 'LLM Model',
-    'llm.mask': 'LLM egress mask (regex per line)', 'ci.webhook': 'CI Webhook URL',
-    'probe.disabled': 'Disabled probes', 'agent.cli_path': 'Claude CLI path',
-    'agent.model': 'Agent model', 'agent.max_budget_usd': 'Budget per run (USD)',
+    llm: {
+      base: 'LLM Base URL', key: 'LLM API Key', model: 'LLM Model',
+      mask: 'LLM egress mask (regex per line)',
+    },
+    ci: { webhook: 'CI Webhook URL' },
+    probe: { disabled: 'Disabled probes' },
+    agent: {
+      cli_path: 'Claude CLI path', model: 'Agent model', max_budget_usd: 'Budget per run (USD)',
+    },
   },
   common: {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',

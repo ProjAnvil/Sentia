@@ -199,10 +199,15 @@ describe('group / menu / setting display lookups (tKey-based)', () => {
     expect(menuLabel('no_such_key', '')).toBe('no_such_key') // empty fallback → key itself
   })
 
-  it('settingLabel falls back: dotted keys (llm.base) are unreachable via tKey dot-path lookup', () => {
-    // Current truth: vue-i18n resolves 'setting.llm.base' by splitting on dots, so the
-    // literal 'llm.base' dictionary entry is never hit — callers get their fallback.
-    expect(settingLabel('llm.base', 'LLM 端点地址')).toBe('LLM 端点地址')
+  it('settingLabel resolves dotted setting keys (llm.base) via nested dictionary entries', () => {
+    // T9 fix: the setting section stores dotted DB keys as nested objects (llm: { base }),
+    // so tKey('setting','llm.base') now resolves — the dictionary wins over the caller fallback.
+    expect(settingLabel('llm.base', 'FB')).toBe('LLM 端点地址')
+    expect(settingLabel('agent.max_budget_usd', 'FB')).toBe('单次执行预算 USD')
+    i18n.global.locale.value = 'en-US'
+    expect(settingLabel('llm.base', 'FB')).toBe('LLM Base URL')
+    i18n.global.locale.value = 'zh-CN'
     expect(settingLabel('no_such_key', 'Fallback')).toBe('Fallback')
+    expect(settingLabel('no_such_key', '')).toBe('no_such_key')
   })
 })

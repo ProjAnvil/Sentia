@@ -54,12 +54,25 @@
             <Icon name="hexagon" :size="22" />
           </router-link>
           <!-- Global project switcher (materials-to-specs §4.1): the global working context, not a page-level filter -->
-          <div v-if="!isRail" class="dropdown flex-1 min-w-0">
-            <div tabindex="0" role="button" class="btn btn-xs btn-outline gap-1.5 w-full justify-between" :aria-label="t('common.projectScope')">
+          <div
+            v-if="!isRail"
+            class="dropdown flex-1 min-w-0"
+            @focusin="switcherOpen = true"
+            @focusout="onSwitcherFocusout"
+          >
+            <div
+              tabindex="0"
+              role="button"
+              class="btn btn-xs btn-outline gap-1.5 w-full justify-between"
+              :aria-label="t('common.projectScope')"
+              aria-haspopup="true"
+              :aria-expanded="switcherOpen"
+              aria-controls="nav-project-menu"
+            >
               <span class="truncate">{{ currentProjectName }}</span>
               <span class="text-xs opacity-60">▾</span>
             </div>
-            <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
+            <ul id="nav-project-menu" tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
               <li>
                 <button :class="{ active: project.projectId === 0 }" @click="pickProject(0)">{{ t('common.allProjects') }}</button>
               </li>
@@ -110,15 +123,29 @@
             v-if="nav.design.length"
             :class="isRail ? 'dropdown dropdown-hover dropdown-end dropdown-right' : undefined"
             @keydown.esc="onFlyoutEsc"
+            @mouseenter="isRail && setFlyoutOpen('design', true)"
+            @mouseleave="isRail && setFlyoutOpen('design', false)"
+            @focusin="isRail && setFlyoutOpen('design', true)"
+            @focusout="isRail && onFlyoutFocusout('design', $event)"
           >
             <template v-if="isRail">
               <!-- The [tabindex]:first-child trigger is the established daisyUI dropdown focus shape (same as the top project switcher);
                    no tooltip on the group name — the panel itself carries the menu-title header, avoiding tooltip/panel overlap -->
-              <div tabindex="0" role="button" aria-haspopup="true" :aria-label="t('menu.design')">
+              <div
+                tabindex="0"
+                role="button"
+                aria-haspopup="true"
+                :aria-expanded="flyoutOpen.design"
+                aria-controls="flyout-design"
+                :aria-label="t('menu.design')"
+              >
                 <Icon name="drafting-compass" :size="18" class="shrink-0" />
                 <span class="sr-only">{{ t('menu.design') }}</span>
               </div>
-              <ul class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48">
+              <ul
+                id="flyout-design"
+                class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48 max-h-72 overflow-y-auto"
+              >
                 <li class="menu-title">{{ t('menu.design') }}</li>
                 <li v-for="item in nav.design" :key="item.path">
                   <router-link
@@ -175,13 +202,27 @@
             v-if="nav.materials.length"
             :class="isRail ? 'dropdown dropdown-hover dropdown-end dropdown-right' : undefined"
             @keydown.esc="onFlyoutEsc"
+            @mouseenter="isRail && setFlyoutOpen('materials', true)"
+            @mouseleave="isRail && setFlyoutOpen('materials', false)"
+            @focusin="isRail && setFlyoutOpen('materials', true)"
+            @focusout="isRail && onFlyoutFocusout('materials', $event)"
           >
             <template v-if="isRail">
-              <div tabindex="0" role="button" aria-haspopup="true" :aria-label="t('menu.materials')">
+              <div
+                tabindex="0"
+                role="button"
+                aria-haspopup="true"
+                :aria-expanded="flyoutOpen.materials"
+                aria-controls="flyout-materials"
+                :aria-label="t('menu.materials')"
+              >
                 <Icon name="boxes" :size="18" class="shrink-0" />
                 <span class="sr-only">{{ t('menu.materials') }}</span>
               </div>
-              <ul class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48">
+              <ul
+                id="flyout-materials"
+                class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48 max-h-72 overflow-y-auto"
+              >
                 <li class="menu-title">{{ t('menu.materials') }}</li>
                 <li v-for="item in nav.materials" :key="item.path">
                   <router-link
@@ -308,7 +349,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { setLocale } from '../i18n'
@@ -490,6 +531,24 @@ const isGroupOpen = (key: 'design' | 'materials') => {
 // details @toggle: sync user toggles back into the persisted state
 function onGroupToggle(key: 'design' | 'materials', e: Event) {
   setOpen(key, (e.target as HTMLDetailsElement).open)
+}
+
+// ---------- aria-expanded/aria-controls for the pure-CSS dropdowns (T9 rider) ----------
+// The panels open/close purely via CSS (:hover / :focus-within), so there is no JS "open" state to bind.
+// The bindings below mirror exactly those CSS conditions: mouseenter/mouseleave track :hover,
+// focusin/focusout (with a relatedTarget containment check) track :focus-within — the reflected
+// aria-expanded stays truthful, the panel mechanics remain CSS-only.
+const flyoutOpen = reactive({ design: false, materials: false })
+function setFlyoutOpen(key: 'design' | 'materials', open: boolean) {
+  flyoutOpen[key] = open
+}
+function onFlyoutFocusout(key: 'design' | 'materials', e: FocusEvent) {
+  if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) flyoutOpen[key] = false
+}
+// Project switcher is a focus-only dropdown (no hover): track :focus-within on the wrapper
+const switcherOpen = ref(false)
+function onSwitcherFocusout(e: FocusEvent) {
+  if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) switcherOpen.value = false
 }
 
 // ---------- rail flyout (§14.1): the panel itself is pure CSS (hover / focus-within) — JS only helps it close ----------

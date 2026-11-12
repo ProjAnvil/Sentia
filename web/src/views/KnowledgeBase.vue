@@ -135,13 +135,16 @@ const docMatches = (d: KBDocItem, kw: string) =>
 const repoMatches = (r: KBRepoDocs, kw: string) =>
   norm(r.repo_name).includes(norm(kw)) || r.docs.some((d) => docMatches(d, kw))
 
-const { keyword, results, searching } = useDebouncedSearch({
+const { keyword, results, searching, refresh: refreshSearch } = useDebouncedSearch({
   mode: 'local',
   local: {
     source: () => repos.value,
     predicate: (r, kw) => repoMatches(r as KBRepoDocs, kw),
   },
 })
+// After the aggregate reloads (reload swapped the array reference), re-filter with the active
+// keyword — same pattern as DataTable's watch(rows) → search.refresh()
+watch(repos, () => refreshSearch())
 // Debounced: results only hold a subset while a term is active; clearing resets to the full aggregate
 const visibleRepos = computed(() => (keyword.value ? (results.value as KBRepoDocs[]) : repos.value))
 
