@@ -242,8 +242,19 @@ func (s *Server) Handler() *fiber.App {
 			return c.Next()
 		}
 		// Paths like /apis accidentally caught by the group prefix match have no user injected; let them through to the SPA.
-		if userOf(c) == nil {
+		u := userOf(c)
+		if u == nil {
 			return c.Next()
+		}
+		// Sidebar IA §3/D4: /api/menus is per-user permission-filtered navigation metadata (VisibleMenus
+		// decides the rows), and the materials list pages read the projects/repos/databases collections.
+		// The materials-only project_admin role (material:write, no feature:read) must pass the read gate
+		// on exactly these four paths — otherwise its whole domain 403s, menus included, and the sidebar
+		// silently falls back to the static array without the 物料管理 group.
+		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" {
+			if s.St.Allowed(u, "feature:read") || s.St.Allowed(u, "material:write") {
+				return c.Next()
+			}
 		}
 		_, err := s.require(c, "feature:read")
 		if err != nil {

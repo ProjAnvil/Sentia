@@ -14,7 +14,7 @@ test.describe('功能详情', () => {
     // 返回列表：跳转 /features，列表页展示 demo 功能
     await notFound.getByRole('link', { name: '返回功能列表' }).click()
     await expect(page).toHaveURL(/\/features$/)
-    await expect(page.locator('header span.font-semibold')).toHaveText('功能')
+    await expect(page.locator('header span.font-semibold')).toHaveText('业务需求')
     await expect(page.getByText('对公账户余额查询')).toBeVisible()
   })
 
@@ -27,10 +27,10 @@ test.describe('功能详情', () => {
 
     // daisyUI breadcrumbs：首项「功能」链接 + 当前项 li（#id 标题）aria-current="page"
     const crumbs = page.locator('.breadcrumbs')
-    await expect(crumbs.getByRole('link', { name: '功能', exact: true })).toBeVisible()
+    await expect(crumbs.getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
     await expect(crumbs.locator('li[aria-current="page"]')).toContainText(/对公账户余额查询/)
 
-    await crumbs.getByRole('link', { name: '功能', exact: true }).click()
+    await crumbs.getByRole('link', { name: '业务需求', exact: true }).click()
     await expect(page).toHaveURL(/\/features$/)
   })
 })

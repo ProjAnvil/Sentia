@@ -114,3 +114,47 @@ func TestMaterialsWriteGuards(t *testing.T) {
 		t.Fatalf("project_admin DELETE /api/projects/%s = %d %s", id, code, raw)
 	}
 }
+
+// TestMaterialsReadGate: sidebar IA §3/D4 — the read-side feature:read middleware must let the
+// materials-only project_admin role through on exactly /api/menus and the three materials list
+// GETs (its whole domain), while a non-feature:read principal still 403s elsewhere. Without this
+// branch padmin's /api/menus 403s and the sidebar silently falls back to the static array with
+// no 物料管理 group (caught by the S5 e2e gate).
+func TestMaterialsReadGate(t *testing.T) {
+	_, st, app, _ := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	padmin := materialsUser(t, st, "padmin-read@test.local", "project_admin")
+
+	// /api/menus: 200 and carries the three materials rows (VisibleMenus material:write branch).
+	code, raw := designReq(t, app, padmin, "GET", "/api/menus", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("project_admin GET /api/menus = %d %s（期望 200）", code, raw)
+	}
+	menus := []map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &menus); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	for _, m := range menus {
+		keys[m["key"].(string)] = true
+	}
+	for _, k := range []string{"projects", "repos", "databases"} {
+		if !keys[k] {
+			t.Errorf("project_admin /api/menus 缺物料键 %s: %v", k, keys)
+		}
+	}
+
+	// Materials list GETs pass for project_admin (feature:read OR material:write).
+	for _, p := range []string{"/api/projects", "/api/repos", "/api/databases"} {
+		if code, raw = designReq(t, app, padmin, "GET", p, nil); code != fiber.StatusOK {
+			t.Errorf("project_admin GET %s = %d %s（期望 200）", p, code, raw)
+		}
+	}
+
+	// Outside the four whitelisted paths the gate is unchanged: no feature:read → 403.
+	if code, raw = designReq(t, app, padmin, "GET", "/api/features", nil); code != fiber.StatusForbidden {
+		t.Errorf("project_admin GET /api/features = %d %s（期望 403, 读门仅物料四路径放宽）", code, raw)
+	}
+}

@@ -4,6 +4,8 @@ import { login, PM, tableRows } from './helpers'
 test.describe('API 接口页', () => {
   test('搜索框输入过滤列表（防抖后行数变化，清空恢复）', async ({ page }) => {
     await login(page, PM)
+    // sidebar IA：API 接口为「设计管理」手风琴子项——先展开分组再点子链接
+    await page.getByRole('navigation', { name: '主导航' }).locator('summary', { hasText: '设计管理' }).click()
     await page.getByRole('link', { name: 'API 接口' }).click()
     await expect(page).toHaveURL(/\/apis$/)
 

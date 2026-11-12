@@ -102,6 +102,9 @@ var users = []struct {
 	{"qa@jiade.demo", "测试工程师", "demo123", "testing"},
 	{"ops@jiade.demo", "运维工程师", "demo123", "operations"},
 	{"arch@jiade.demo", "架构师", "demo123", "architect"},
+	// sidebar IA §3/D4：project_admin 组（项目管理）持有 material:write——
+	// 物料管理组（projects/repos/databases 菜单+CRUD）唯一非 admin 可见角色，e2e 物料可见性断言依赖此用户。
+	{"padmin@jiade.demo", "项目管理", "demo123", "project_admin"},
 }
 
 const prd = `# 对公账户余额查询（PRD 示例）

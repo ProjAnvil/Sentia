@@ -1,7 +1,9 @@
-// RBAC v2（规格 2026-11-11-rbac-menus-project-scope）：菜单按角色显隐、
+// RBAC v2（规格 2026-11-11-rbac-menus-project-scope + sidebar IA §3/D4）：菜单按角色显隐、
 // 开发组 PRD/用例只读 403、非成员项目列表收敛为空。
+// S1 起 projects/repos/databases 三菜单 required_action=material:write（scope=global）：
+// 仅 admin/project_admin 组可见——owner/maintainer 项目叠加不再放行（D4 收窄，全局判定不吃叠加）。
 import { test, expect } from '@playwright/test'
-import { login, PM, DEV, ARCH, authHeaders } from './helpers'
+import { login, PM, DEV, ARCH, PADMIN, authHeaders } from './helpers'
 
 test.describe('RBAC v2', () => {
   test('dev：PRD 上传与用例编辑 403（prd:write/testcase:write=false）', async ({ page }) => {
@@ -16,20 +18,22 @@ test.describe('RBAC v2', () => {
     expect(tc.status()).toBe(403)
   })
 
-  test('dev：不见系统级设置页，项目实体页在', async ({ page }) => {
+  test('dev：不见系统级设置页，项目实体页在、物料三菜单不在', async ({ page }) => {
     await login(page, DEV)
     const h = await authHeaders(page)
     const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
     const keys = menus.map((m: any) => m.key)
     for (const k of ['llm', 'plugins', 'org', 'audit']) expect(keys).not.toContain(k)
-    for (const k of ['features', 'repos', 'templates', 'projects']) expect(keys).toContain(k)
+    for (const k of ['features', 'templates']) expect(keys).toContain(k)
+    // 物料域 material:write（spec D4）：dev 曾经 entity:write 可见 repos/projects，现收窄不可见
+    for (const k of ['projects', 'repos', 'databases']) expect(keys).not.toContain(k)
     // 深链兜底：大模型设置不可见 → 重定向到第一个可见分区
     await page.goto('/settings/integrations')
     await page.waitForTimeout(600)
     expect(page.url()).not.toContain('/settings/integrations')
   })
 
-  test('pm：业务区在、系统级设置不在', async ({ page }) => {
+  test('pm：业务区在、系统级设置不在、物料三菜单不在（D4 收窄）', async ({ page }) => {
     await login(page, PM)
     const h = await authHeaders(page)
     const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
@@ -37,8 +41,19 @@ test.describe('RBAC v2', () => {
     expect(keys).not.toContain('llm')
     expect(keys).not.toContain('plugins')
     expect(keys).toContain('features')
-    // pm 是 owner（叠加 org:write）→ 项目管理（本项目成员）可见
-    expect(keys).toContain('projects')
+    // pm 是 owner（叠加 org:write/entity:write）但物料菜单 scope=global 纯全局判定：
+    // material:write 无叠加行 → 项目管理/服务与代码库/数据库三菜单不可见（S1 起）
+    for (const k of ['projects', 'repos', 'databases']) expect(keys).not.toContain(k)
+  })
+
+  test('project_admin：物料三菜单可见（material:write 唯一非 admin 持有组）', async ({ page }) => {
+    await login(page, PADMIN)
+    const h = await authHeaders(page)
+    const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
+    const keys = menus.map((m: any) => m.key)
+    for (const k of ['projects', 'repos', 'databases']) expect(keys).toContain(k)
+    // project_admin 无 feature:read → 研发流程/设计管理菜单均不可见（物料域专属角色）
+    for (const k of ['features', 'sprints', 'apis']) expect(keys).not.toContain(k)
   })
 
   test('arch：非成员项目列表收敛为空、菜单含审计不含大模型', async ({ page }) => {
@@ -51,18 +66,18 @@ test.describe('RBAC v2', () => {
     const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
     const keys = menus.map((m: any) => m.key)
     expect(keys).toContain('audit') // 架构全局 audit:read
-    expect(keys).toContain('repos') // owner 叠加 entity:write
+    expect(keys).not.toContain('repos') // S1 起 repos 为 material:write 全局判定，owner 叠加不再放行
     expect(keys).not.toContain('llm')
   })
 
-  test('项目切换器在顶栏右侧可切换', async ({ page }) => {
+  test('项目切换器在侧栏顶部可切换', async ({ page }) => {
     await login(page, PM)
     await page.goto('/')
-    const header = page.locator('header')
-    const switcher = header.locator('[role="button"][aria-label="全局项目范围"]')
+    const aside = page.locator('aside')
+    const switcher = aside.locator('[role="button"][aria-label="全局项目范围"]')
     await expect(switcher).toBeVisible()
     await switcher.click()
-    await page.locator('header .dropdown ul').getByText('Jiade 银行微缩系统').click()
+    await page.locator('aside .dropdown ul').getByText('Jiade 银行微缩系统').click()
     await expect(page).toHaveURL(/project=/)
   })
 })

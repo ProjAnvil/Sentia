@@ -5,6 +5,8 @@ import { expect, type Page } from '@playwright/test'
 // dev=开发组（额外 entity:write ✓，用于模板/接口写路径）
 export const PM = { email: 'pm@jiade.demo', password: 'demo123', name: '产品经理' }
 export const DEV = { email: 'dev@jiade.demo', password: 'demo123', name: '开发组长' }
+// sidebar IA §3/D4：project_admin 组持 material:write——物料管理组唯一非 admin 可见角色（dev 现不可见）
+export const PADMIN = { email: 'padmin@jiade.demo', password: 'demo123', name: '项目管理' }
 
 // 真实 UI 登录流程：/login 表单 → 提交 → 跳转仪表盘（顶栏标题出现即 Layout 挂载完成）
 export async function login(page: Page, user: { email: string; password: string } = PM) {

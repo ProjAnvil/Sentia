@@ -65,8 +65,9 @@ test.describe('代码浏览 drawer（Shiki）', () => {
     expect(color).toMatch(/^rgb\(/)
 
     // ---- 截断提示：>1MB 桩文件（根级） ----
+    // 1.2MB 载荷在全量套件负载下偶发超默认 10s 断言窗口（S5 全量跑观察到 1/5 次），放宽至 30s
     await drawer.getByRole('button', { name: 'e2e-big.ts', exact: true }).click()
-    await expect(drawer.getByText('仅显示前 1MB')).toBeVisible()
-    await expect(drawer.locator('.shiki')).toBeVisible()
+    await expect(drawer.getByText('仅显示前 1MB')).toBeVisible({ timeout: 30_000 })
+    await expect(drawer.locator('.shiki')).toBeVisible({ timeout: 30_000 })
   })
 })
