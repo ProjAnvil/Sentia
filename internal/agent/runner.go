@@ -44,6 +44,7 @@ type RunStore interface {
 	SetPipelineSession(id int64, sessionID string) error
 	TouchPipelineHeartbeat(id int64) error
 	SavePipelineResult(id int64, testReport, diffStat string, pushed bool) error
+	UpsertAutoDefect(runID, caseID int64, title, description, preconditions, steps, expected string) error
 	AppendEvent(pipelineID int64, channel, payload string) (int64, error)
 	GetRepo(id int64) (*model.Repo, error)
 	RepoTokenEnc(id int64) (string, error)
@@ -353,6 +354,10 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		}
 	}
 
+	// P1 auto-linkage (sidebar IA spec §11): every failing case of this run dedup-upserts a defect.
+	// Hooked right after the report is final so a later reporting-stage failure cannot lose the linkage.
+	r.linkAutoDefects(p, report)
+
 	// ---------- reporting ----------
 	if stop, yerr := yield(nil); stop {
 		return yerr
@@ -476,6 +481,34 @@ func (r *Runner) emit(pipelineID int64, channel, text string, data map[string]an
 	}
 	if _, err := r.St.AppendEvent(pipelineID, channel, string(payload)); err != nil {
 		log.Printf("[runner] pipeline %d write %s event failed: %v", pipelineID, channel, err)
+	}
+}
+
+// linkAutoDefects upserts one defect per failing case of the run's test report (P1 auto-linkage,
+// sidebar IA spec §11): dedup key (pipeline_run_id, test_case_id) with create / verified-reopen /
+// no-op semantics implemented by Store.UpsertAutoDefect. Runtime go-test cases carry no test_cases
+// row, so caseID=0 and the deterministic title built from the case name discriminates them within
+// the run. Best-effort: a linkage error is logged and never fails the pipeline; a nil store/report
+// guard keeps the path safe for reduced wiring. No reproduction fields exist on a parsed test case,
+// so the three reproduction segments stay empty (the run context goes into the description).
+func (r *Runner) linkAutoDefects(p *model.AgentPipeline, report *TestReport) {
+	if r.St == nil || report == nil {
+		return
+	}
+	fails := 0
+	for _, c := range report.Cases {
+		if c.Result != "fail" {
+			continue
+		}
+		fails++
+		title := "[自动] 用例 " + c.Name + " 失败"
+		desc := fmt.Sprintf("流水线 #%d 测试阶段用例失败(耗时 %s)", p.ID, c.Duration)
+		if err := r.St.UpsertAutoDefect(p.ID, 0, title, desc, "", "", ""); err != nil {
+			log.Printf("[runner] pipeline %d auto defect %q failed: %v", p.ID, c.Name, err)
+		}
+	}
+	if fails > 0 {
+		r.emit(p.ID, "test", fmt.Sprintf("失败用例 %d 个,已自动联动缺陷", fails), nil)
 	}
 }
 

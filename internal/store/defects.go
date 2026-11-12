@@ -1,7 +1,6 @@
 // defects.go: defect entities (sidebar IA spec §11) — manual CRUD plus the state machine with
-// a per-transition event log. The P1 pipeline-failure auto-creation (dedup upsert on
-// pipeline_run_id + test_case_id) is deliberately out of scope; the trace columns already
-// exist on the model so it lands later without a migration.
+// a per-transition event log, and the P1 pipeline-failure auto-linkage (dedup upsert keyed on
+// pipeline_run_id + test_case_id, see UpsertAutoDefect).
 package store
 
 import (
@@ -16,6 +15,10 @@ import (
 // ErrDefectStateInvalid is the defect state-machine guard sentinel, bound to
 // errcode.DEFECT_STATE_INVALID at server startup (same shape as ErrFeatureStateInvalid).
 var ErrDefectStateInvalid = errors.New("illegal defect state transition")
+
+// systemActor is the actor stamped on auto-linkage rows/events: it matches SystemPrincipal().Name
+// (the uname=system audit precedent) — the auto linkage has no human operator.
+const systemActor = "system"
 
 // CreateDefect inserts a manually filed defect: status starts at open and source is manual
 // (the only MVP source; P1 pipelines will create their own rows with source=pipeline).
@@ -139,4 +142,72 @@ func (s *Store) ListDefectEvents(defectID int64) ([]model.DefectEvent, error) {
 	out := []model.DefectEvent{}
 	err := s.db.Where("defect_id = ?", defectID).Order("id").Find(&out).Error
 	return out, err
+}
+
+// UpsertAutoDefect is the P1 pipeline-failure auto-linkage (sidebar IA spec §11): a failing test case
+// of a pipeline run dedup-upserts a defect keyed on (pipeline_run_id, test_case_id). caseID>0 references
+// a test_cases row; runtime-discovered cases (parsed go-test names, no test_cases row) pass caseID=0 and
+// dedup on the deterministic title instead — several distinct cases may fail within one run, so (run, 0)
+// alone could not tell them apart. Rules:
+//   - not found -> create (Source=pipeline, Severity=major default, Status=open, Feature/Repo from the
+//     pipeline row, CreatedBy=system) plus a creation event ("" -> open, actor=system);
+//   - found & verified -> reopen to open plus an event (actor=system): the case was believed fixed but
+//     fails again. This is the spec §11 P1 auto-retrigger rule — deliberately NOT routed through
+//     TransitionDefect, whose manual state machine has no verified -> open edge;
+//   - found & open/in_progress/fixed -> no-op (dedup: the existing row already carries this failure);
+//   - found & wont_fix -> no-op: wont_fix is a human terminal decision and is never auto-reopened.
+//     Unlike verified ("thought fixed, failing again"), reopening it would override a human call.
+//
+// Idempotent on same-run replay: once the row exists in a non-verified status, replaying the run's
+// results simply finds it and no-ops — no duplicate defects, no duplicate events. A replay that lands
+// while the row is verified reopens it (one extra event); the replay right after that finds open and
+// no-ops. Errors are returned to the caller (the runner logs them best-effort; linkage never fails a run).
+func (s *Store) UpsertAutoDefect(runID, caseID int64, title, description, preconditions, steps, expected string) error {
+	q := s.db.Model(&model.Defect{}).Where("pipeline_run_id = ?", runID)
+	if caseID > 0 {
+		q = q.Where("test_case_id = ?", caseID)
+	} else {
+		q = q.Where("test_case_id = 0 AND title = ?", title)
+	}
+	var existing model.Defect
+	err := q.First(&existing).Error
+	switch {
+	case err == nil:
+		if existing.Status != "verified" {
+			// Dedup (open/in_progress/fixed) and the wont_fix human-terminal rule: leave the row untouched.
+			return nil
+		}
+		return s.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&model.Defect{}).Where("id = ?", existing.ID).
+				Updates(map[string]any{"status": "open", "updated_at": Now()}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.DefectEvent{
+				DefectID: existing.ID, FromStatus: "verified", ToStatus: "open",
+				Actor: systemActor, At: Now(),
+			}).Error
+		})
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		p, perr := s.GetPipeline(runID)
+		if perr != nil {
+			return fmt.Errorf("auto defect run %d case %d: %w", runID, caseID, perr)
+		}
+		d := &model.Defect{
+			Title: title, Severity: "major", Status: "open", Source: "pipeline",
+			FeatureID: p.FeatureID, RepoID: p.RepoID,
+			Description: description, Preconditions: preconditions, Steps: steps, Expected: expected,
+			PipelineRunID: runID, TestCaseID: caseID, CreatedBy: systemActor,
+			CreatedAt: Now(), UpdatedAt: Now(),
+		}
+		return s.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(d).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.DefectEvent{
+				DefectID: d.ID, FromStatus: "", ToStatus: "open", Actor: systemActor, At: Now(),
+			}).Error
+		})
+	default:
+		return fmt.Errorf("auto defect lookup run %d case %d: %w", runID, caseID, err)
+	}
 }

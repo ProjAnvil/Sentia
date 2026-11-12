@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -64,7 +65,8 @@ func openRunnerStore(t *testing.T) *fakeRunStore {
 		sqlDB.SetMaxOpenConns(4)
 	}
 	if err := db.AutoMigrate(&model.Repo{}, &model.AgentPipeline{}, &model.AgentPipelineTask{},
-		&model.AgentPipelineEvent{}, &model.PluginItem{}, &model.PluginRegistry{}); err != nil {
+		&model.AgentPipelineEvent{}, &model.PluginItem{}, &model.PluginRegistry{},
+		&model.Defect{}, &model.DefectEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	return &fakeRunStore{db: db}
@@ -157,6 +159,57 @@ func (f *fakeRunStore) SavePipelineResult(id int64, testReport, diffStat string,
 		Updates(map[string]any{
 			"test_report": testReport, "diff_stat": diffStat, "pushed": pushed,
 		}).Error
+}
+
+// UpsertAutoDefect mirrors the production store semantics (dedup key, create/verified-reopen/no-op rules)
+// so runner-level linkage assertions run against the same behavior; see store.UpsertAutoDefect for the rules.
+func (f *fakeRunStore) UpsertAutoDefect(runID, caseID int64, title, description, preconditions, steps, expected string) error {
+	now := time.Now().UTC()
+	q := f.db.Model(&model.Defect{}).Where("pipeline_run_id = ?", runID)
+	if caseID > 0 {
+		q = q.Where("test_case_id = ?", caseID)
+	} else {
+		q = q.Where("test_case_id = 0 AND title = ?", title)
+	}
+	var existing model.Defect
+	err := q.First(&existing).Error
+	switch {
+	case err == nil:
+		if existing.Status != "verified" {
+			return nil
+		}
+		return f.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&model.Defect{}).Where("id = ?", existing.ID).
+				Updates(map[string]any{"status": "open", "updated_at": now}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.DefectEvent{
+				DefectID: existing.ID, FromStatus: "verified", ToStatus: "open", Actor: "system", At: now,
+			}).Error
+		})
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		var p model.AgentPipeline
+		if err := f.db.First(&p, runID).Error; err != nil {
+			return err
+		}
+		d := &model.Defect{
+			Title: title, Severity: "major", Status: "open", Source: "pipeline",
+			FeatureID: p.FeatureID, RepoID: p.RepoID,
+			Description: description, Preconditions: preconditions, Steps: steps, Expected: expected,
+			PipelineRunID: runID, TestCaseID: caseID, CreatedBy: "system",
+			CreatedAt: now, UpdatedAt: now,
+		}
+		return f.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(d).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.DefectEvent{
+				DefectID: d.ID, FromStatus: "", ToStatus: "open", Actor: "system", At: now,
+			}).Error
+		})
+	default:
+		return err
+	}
 }
 
 func (f *fakeRunStore) AppendEvent(pipelineID int64, channel, payload string) (int64, error) {
@@ -871,4 +924,80 @@ func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 	}
 	// The bare remote has received the task branch (the re-run's push path works).
 	runTestGit(t, e.fx.remote, "rev-parse", "--verify", "refs/heads/"+p.BranchName)
+}
+
+// TestLinkAutoDefects: the testing-stage linkage hook upserts one defect per failing case (pass/skip
+// ignored), dedups on same-run replay, reopens a verified defect, and never panics on a nil report —
+// asserted through the fake store's defects/defect_events rows (production semantics mirrored there).
+func TestLinkAutoDefects(t *testing.T) {
+	st := openRunnerStore(t)
+	p := &model.AgentPipeline{
+		FeatureID: 42, RepoID: 7, SpecVersion: 1, SpecSnapshot: "s", PlanSnapshot: "p",
+		PluginSnapshot: "[]", BaseBranch: "main", BranchName: "b", Executor: "fake",
+		Status: "testing", Stage: "testing", CreatedBy: "tester",
+	}
+	if err := st.db.Create(p).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{St: st}
+	report := &TestReport{Cmd: "go test ./... -json", Cases: []TestCase{
+		{Name: "TestA", Result: "fail", Duration: "1s"},
+		{Name: "TestB", Result: "pass", Duration: "0.1s"},
+		{Name: "TestC", Result: "skip", Duration: "0s"},
+		{Name: "TestD", Result: "fail", Duration: "2s"},
+	}}
+
+	r.linkAutoDefects(p, report)
+	defects := []model.Defect{}
+	if err := st.db.Order("id").Find(&defects).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(defects) != 2 {
+		t.Fatalf("2 个失败用例应各建 1 条缺陷, got %d", len(defects))
+	}
+	for _, d := range defects {
+		if d.Source != "pipeline" || d.Severity != "major" || d.Status != "open" || d.CreatedBy != "system" {
+			t.Fatalf("自动缺陷默认字段错误: %+v", d)
+		}
+		if d.FeatureID != 42 || d.RepoID != 7 || d.PipelineRunID != p.ID {
+			t.Fatalf("feature/repo/run 投影错误: %+v", d)
+		}
+	}
+	if defects[0].Title != "[自动] 用例 TestA 失败" || defects[1].Title != "[自动] 用例 TestD 失败" {
+		t.Fatalf("标题应取自用例名: %q / %q", defects[0].Title, defects[1].Title)
+	}
+
+	// Same-run replay: no new rows, no new events.
+	r.linkAutoDefects(p, report)
+	var n int64
+	if err := st.db.Model(&model.Defect{}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("同 run 重放不应新建缺陷, got %d", n)
+	}
+
+	// A verified defect of the same case is reopened by the next fail.
+	if err := st.db.Model(&model.Defect{}).Where("id = ?", defects[0].ID).
+		Update("status", "verified").Error; err != nil {
+		t.Fatal(err)
+	}
+	r.linkAutoDefects(p, report)
+	var reopened model.Defect
+	if err := st.db.First(&reopened, defects[0].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Status != "open" {
+		t.Fatalf("verified 重开失败: %q", reopened.Status)
+	}
+	evs := []model.DefectEvent{}
+	if err := st.db.Where("defect_id = ?", defects[0].ID).Order("id").Find(&evs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(evs) != 2 || evs[1].FromStatus != "verified" || evs[1].ToStatus != "open" || evs[1].Actor != "system" {
+		t.Fatalf("重开事件错误: %+v", evs)
+	}
+
+	// Nil report (no test command path handled upstream) must not panic.
+	r.linkAutoDefects(p, nil)
 }
