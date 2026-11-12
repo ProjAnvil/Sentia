@@ -9,7 +9,7 @@ export interface Defect {
   severity: string // blocker | major | minor
   status: string // open | in_progress | fixed | verified | wont_fix
   source: string // manual (pipeline lands in P1)
-  feature_id: number // 0 = unlinked
+  feature_id: number // required > 0 on create/update (§14.5); legacy rows may still read 0
   repo_id: number // 0 = none
   description: string
   preconditions: string

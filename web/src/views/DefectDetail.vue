@@ -134,7 +134,7 @@
         </div>
       </div>
 
-      <!-- Edit dialog (defect:write): full-replace PUT; status never changes here (transition endpoint owns it) -->
+      <!-- Edit dialog (defect:write): full-replace PUT (feature required, §14.5); status never changes here (transition endpoint owns it) -->
       <AppModal :open="editDlg" title="编辑缺陷" max-w="max-w-2xl" @close="editDlg = false">
         <div class="space-y-3">
           <p class="text-xs text-base-content/40 -mt-1">* 为必填</p>
@@ -155,12 +155,21 @@
               <option v-for="s in DEFECT_SEVERITIES" :key="s" :value="s">{{ defectSeverityName(s) }}</option>
             </select>
           </fieldset>
+          <!-- Feature is required (§14.5: backend rejects feature_id<=0 on the full-replace PUT); a
+               legacy orphan row (feature_id=0) presets to the disabled placeholder and must be re-linked to save -->
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">关联功能</legend>
-            <select v-model="form.feature_id" class="select select-bordered w-full">
-              <option :value="0">（不关联功能）</option>
+            <legend class="fieldset-legend">关联功能<span class="text-error" aria-hidden="true">*</span></legend>
+            <select
+              v-model="form.feature_id"
+              class="select select-bordered w-full"
+              :class="{ 'select-error': errors.feature_id }"
+              :aria-invalid="!!errors.feature_id"
+              :aria-describedby="errors.feature_id ? 'err-dd-feature' : undefined"
+            >
+              <option :value="0" disabled>选择关联功能…</option>
               <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
             </select>
+            <p v-if="errors.feature_id" id="err-dd-feature" class="text-xs text-error mt-1" role="alert">{{ errors.feature_id }}</p>
           </fieldset>
           <fieldset class="fieldset">
             <legend class="fieldset-legend">代码库</legend>
@@ -300,7 +309,11 @@ const features = ref<any[]>([])
 const repos = ref<any[]>([])
 
 const { form, errors, submitting, run, reset } = useForm(
-  { title: [{ type: 'required', msg: '请输入标题' }] },
+  {
+    title: [{ type: 'required', msg: '请输入标题' }],
+    // min 1: 0 is the disabled placeholder (backend §14.5 requires feature_id > 0 on the full-replace PUT)
+    feature_id: [{ type: 'min', value: 1, msg: '请选择关联功能' }],
+  },
   { title: '', severity: 'minor', feature_id: 0, repo_id: 0, description: '', preconditions: '', steps: '', expected: '' },
 )
 
@@ -309,7 +322,7 @@ function openEdit() {
   reset({
     title: defect.value.title,
     severity: defect.value.severity,
-    feature_id: defect.value.feature_id || 0,
+    feature_id: defect.value.feature_id || 0, // legacy orphan (0) falls to the placeholder: must re-link to save
     repo_id: defect.value.repo_id || 0,
     description: defect.value.description || '',
     preconditions: defect.value.preconditions || '',
@@ -343,7 +356,7 @@ async function save() {
       await updateDefect(id.value, {
         title: form.title,
         severity: form.severity,
-        feature_id: form.feature_id || 0,
+        feature_id: form.feature_id,
         repo_id: form.repo_id || 0,
         description: form.description,
         preconditions: form.preconditions,

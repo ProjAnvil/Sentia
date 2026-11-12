@@ -63,7 +63,7 @@
       </template>
     </DataTable>
 
-    <!-- Create dialog (spec §11 MVP): title + severity required; status/source are server-set (open/manual) -->
+    <!-- Create dialog (spec §11 MVP): title + severity + feature required; status/source are server-set (open/manual) -->
     <AppModal :open="dlg" title="新建缺陷" max-w="max-w-2xl" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-1">* 为必填</p>
@@ -96,12 +96,21 @@
           <p v-if="errors.severity" id="err-d-severity" class="text-xs text-error mt-1" role="alert">{{ errors.severity }}</p>
         </fieldset>
 
+        <!-- Feature is required (§14.5: backend rejects feature_id<=0 with 400 VALIDATION_INVALID_PARAM);
+             the disabled placeholder mirrors the severity pattern — no "unlinked" option exists anymore -->
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">关联功能</legend>
-          <select v-model="form.feature_id" class="select select-bordered w-full">
-            <option :value="0">（不关联功能）</option>
+          <legend class="fieldset-legend">关联功能<span class="text-error" aria-hidden="true">*</span></legend>
+          <select
+            v-model="form.feature_id"
+            class="select select-bordered w-full"
+            :class="{ 'select-error': errors.feature_id }"
+            :aria-invalid="!!errors.feature_id"
+            :aria-describedby="errors.feature_id ? 'err-d-feature' : undefined"
+          >
+            <option :value="0" disabled>选择关联功能…</option>
             <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
           </select>
+          <p v-if="errors.feature_id" id="err-d-feature" class="text-xs text-error mt-1" role="alert">{{ errors.feature_id }}</p>
         </fieldset>
 
         <fieldset class="fieldset">
@@ -226,6 +235,8 @@ const { form, errors, submitting, run, reset } = useForm(
   {
     title: [{ type: 'required', msg: '请输入标题' }],
     severity: [{ type: 'required', msg: '请选择严重度' }],
+    // min 1: 0 is the disabled placeholder (backend §14.5 requires feature_id > 0 on create)
+    feature_id: [{ type: 'min', value: 1, msg: '请选择关联功能' }],
   },
   { title: '', severity: '', feature_id: 0, repo_id: 0, description: '', preconditions: '', steps: '', expected: '' },
 )
@@ -243,7 +254,7 @@ async function save() {
       await createDefect({
         title: form.title,
         severity: form.severity,
-        feature_id: form.feature_id || 0,
+        feature_id: form.feature_id,
         repo_id: form.repo_id || 0,
         description: form.description,
         preconditions: form.preconditions,
