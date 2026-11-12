@@ -312,7 +312,7 @@ en-US.ts 同步（值 = 英文消息，与注册表模板一致）。zh 缺词�
 1. **占位模板 i18n 参数化**：`err.<CODE>` 词条无参数通道，带参 message（如 `PIPELINE_ALREADY_RUNNING` 的 `#{id}`）在 zh-CN 下只能整句英文直出；需评估 code+params 契约（响应加 `params` 字段 vs 词条模板插值）。
 2. **产品中文串决策**：CLI banner/用法文本（cmd/sentia/main.go）、admin 初始显示名「系统管理员」等为产品文案性质中文，保留待产品裁定，不默认英文化。
 3. **11 处无码测试断言留存**：见 §6.3 补录——错误源（worktree push、插件市场 clone、shard 一致性等）无逐项域码，先补后端码再断码化。
-4. ~~**全角标点残留 ~12 行注释**~~ 已收敛（终审顺修）：、。「」等（U+3000/U+FF00 段）终审实测 12 行 / 17 处、9 个文件（rbac_helpers.go、claude.go、model/types.go 等），已全部替换为对应半角；门禁检查 [4] 随之从表意区间 `[\x{4E00}-\x{9FFF}]` 收紧为 `[\p{Han}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]`。
+4. ~~**全角标点残留 ~12 行注释**~~ 已收敛（终审顺修）：、。「」等（U+3000/U+FF00 段）终审实测 12 行 / 18 处、9 个文件（rbac_helpers.go、claude.go、model/types.go 等），已全部替换为对应半角；门禁检查 [4] 随之从表意区间 `[\x{4E00}-\x{9FFF}]` 收紧为 `[\p{Han}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]`。
 5. **源码类型盲区**：注释清点历次只扫 .vue/.ts，style.css 17 行全漏（T12 补译）；后续新增源码类型（.scss/.html 等）需同步扩门禁 [4b] 的 find 范围。
 6. **GetRepo 任意 DB 错误归 404**：server.go:1112/1138（handleRepoGroups / handleSetRepoGroups 前置存在性检查）对 `s.St.GetRepo(id)` 返回的任意错误一律 `FailWrap` 为 `REPO_NOT_FOUND`(404)——非 record-not-found 的 DB 故障同样被归 404；改判需按 `errors.Is` 分流（not-found→404、其余→500），属行为变更另办（本规格 §10.2 status 冻结红线内不动）。
 7. **web/src/ui/ 共享组件产品文案**：~110 行中文（DataTable、RepoBrowser、ScanImportDialog 等）为用户可见产品文案，归 i18n 规格 P1 管辖（DR8 边界补记：views/*.vue 之外，web/src/ui/ 共享组件的 UI 文案同样不在本规格英文化范围）。
