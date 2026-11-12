@@ -2,15 +2,15 @@
   <div>
     <!-- Four-state contract: skeleton / error (retry + go back) / not found (go back) / content -->
     <PageSkeleton v-if="loading" variant="detail" />
-    <ErrorState v-else-if="error" :error="error" title="缺陷详情加载失败">
-      <button class="btn btn-sm btn-outline" @click="reload">重试</button>
-      <button class="btn btn-sm" @click="router.push('/defects')">返回缺陷列表</button>
+    <ErrorState v-else-if="error" :error="error" :title="t('defect.loadFailed')">
+      <button class="btn btn-sm btn-outline" @click="reload">{{ t('defect.retry') }}</button>
+      <button class="btn btn-sm" @click="router.push('/defects')">{{ t('defect.backToList') }}</button>
     </ErrorState>
     <NotFoundState
       v-else-if="notFound"
-      title="找不到该缺陷"
-      desc="该缺陷可能已被删除，或链接不正确。"
-      :back-to="{ text: '返回缺陷列表', to: '/defects' }"
+      :title="t('defect.notFoundTitle')"
+      :desc="t('defect.notFoundDesc')"
+      :back-to="{ text: t('defect.backToList'), to: '/defects' }"
     />
 
     <template v-else>
@@ -52,28 +52,28 @@
             <button
               v-if="defect.feature_id"
               class="badge badge-ghost badge-sm hover:badge-primary"
-              title="查看关联功能"
+              :title="t('defect.viewFeature')"
               @click="jumpEntity(router, 'feature', defect.feature_id, defect.feature_title)"
             >{{ defect.feature_title || `#${defect.feature_id}` }}</button>
             <button
               v-if="defect.repo_id"
               class="badge badge-ghost badge-sm hover:badge-primary"
-              title="查看代码库"
+              :title="t('defect.viewRepo')"
               @click="jumpEntity(router, 'repo', defect.repo_id, defect.repo_name)"
             >{{ defect.repo_name || `#${defect.repo_id}` }}</button>
             <router-link
               v-if="defect.pipeline_run_id"
               :to="`/pipelines/${defect.pipeline_run_id}`"
               class="badge badge-ghost badge-sm hover:badge-primary"
-              title="查看流水线运行"
-            >流水线 #{{ defect.pipeline_run_id }}</router-link>
+              :title="t('defect.viewPipeline')"
+            >{{ t('defect.pipelineChip', { id: defect.pipeline_run_id }) }}</router-link>
             <button
               v-if="defect.test_case_id"
               class="badge badge-ghost badge-sm hover:badge-primary"
-              title="查看测试用例"
+              :title="t('defect.viewCase')"
               @click="jumpEntity(router, 'testcase', defect.test_case_id)"
-            >用例 #{{ defect.test_case_id }}</button>
-            <span class="text-xs text-base-content/50">来源：{{ sourceName(defect.source) }} · 提交人：{{ defect.created_by }} · 创建于 {{ fmtTime(defect.created_at) }} · 更新于 {{ fmtTime(defect.updated_at) }}</span>
+            >{{ t('defect.caseChip', { id: defect.test_case_id }) }}</button>
+            <span class="text-xs text-base-content/50">{{ t('defect.metaLine', { source: sourceName(defect.source), by: defect.created_by, created: fmtTime(defect.created_at), updated: fmtTime(defect.updated_at) }) }}</span>
           </div>
         </div>
       </div>
@@ -83,29 +83,29 @@
         <div class="card bg-base-100 shadow-sm">
           <div class="card-body p-5">
             <div class="flex items-center justify-between mb-1">
-              <h4 class="font-semibold">缺陷详情</h4>
+              <h4 class="font-semibold">{{ t('defect.detailsTitle') }}</h4>
               <button
                 class="btn btn-xs btn-ghost"
                 :class="{ 'btn-disabled': !canWrite }"
                 :title="canWrite ? undefined : deniedText"
                 @click="openEdit"
-              >编辑</button>
+              >{{ t('defect.edit') }}</button>
             </div>
             <dl class="text-sm space-y-3">
               <div>
-                <dt class="text-xs text-base-content/50 mb-1">问题描述</dt>
+                <dt class="text-xs text-base-content/50 mb-1">{{ t('defect.description') }}</dt>
                 <dd class="whitespace-pre-wrap bg-base-200 rounded p-3">{{ defect.description || '—' }}</dd>
               </div>
               <div>
-                <dt class="text-xs text-base-content/50 mb-1">前置条件</dt>
+                <dt class="text-xs text-base-content/50 mb-1">{{ t('defect.preconditions') }}</dt>
                 <dd class="whitespace-pre-wrap bg-base-200 rounded p-3">{{ defect.preconditions || '—' }}</dd>
               </div>
               <div>
-                <dt class="text-xs text-base-content/50 mb-1">复现步骤</dt>
+                <dt class="text-xs text-base-content/50 mb-1">{{ t('defect.steps') }}</dt>
                 <dd class="whitespace-pre-wrap bg-base-200 rounded p-3">{{ defect.steps || '—' }}</dd>
               </div>
               <div>
-                <dt class="text-xs text-base-content/50 mb-1">预期结果</dt>
+                <dt class="text-xs text-base-content/50 mb-1">{{ t('defect.expected') }}</dt>
                 <dd class="whitespace-pre-wrap bg-base-200 rounded p-3">{{ defect.expected || '—' }}</dd>
               </div>
             </dl>
@@ -115,7 +115,7 @@
         <!-- Status history: simple list (badge + actor + time, spec §11 says no timeline) -->
         <div class="card bg-base-100 shadow-sm self-start">
           <div class="card-body p-5">
-            <h4 class="font-semibold mb-1">状态历史</h4>
+            <h4 class="font-semibold mb-1">{{ t('defect.historyTitle') }}</h4>
             <ul v-if="events.length" class="text-sm">
               <li
                 v-for="e in events"
@@ -129,17 +129,17 @@
                 <span class="text-xs text-base-content/40 ms-auto">{{ fmtTime(e.at) }}</span>
               </li>
             </ul>
-            <p v-else class="text-sm text-base-content/40 py-2">暂无流转记录——推进状态后这里会记录每一步变化。</p>
+            <p v-else class="text-sm text-base-content/40 py-2">{{ t('defect.historyEmpty') }}</p>
           </div>
         </div>
       </div>
 
       <!-- Edit dialog (defect:write): full-replace PUT (feature required, §14.5); status never changes here (transition endpoint owns it) -->
-      <AppModal :open="editDlg" title="编辑缺陷" max-w="max-w-2xl" @close="editDlg = false">
+      <AppModal :open="editDlg" :title="t('defect.editTitle')" max-w="max-w-2xl" @close="editDlg = false">
         <div class="space-y-3">
-          <p class="text-xs text-base-content/40 -mt-1">* 为必填</p>
+          <p class="text-xs text-base-content/40 -mt-1">{{ t('defect.requiredHint') }}</p>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">标题<span class="text-error" aria-hidden="true">*</span></legend>
+            <legend class="fieldset-legend">{{ t('defect.colTitle') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <input
               v-model="form.title"
               class="input input-bordered w-full"
@@ -147,10 +147,10 @@
               :aria-invalid="!!errors.title"
               :aria-describedby="errors.title ? 'err-dd-title' : undefined"
             />
-            <p v-if="errors.title" id="err-dd-title" class="text-xs text-error mt-1" role="alert">{{ errors.title }}</p>
+            <p v-if="errors.title" id="err-dd-title" class="text-xs text-error mt-1" role="alert">{{ t('defect.errTitle') }}</p>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">严重度<span class="text-error" aria-hidden="true">*</span></legend>
+            <legend class="fieldset-legend">{{ t('defect.colSeverity') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <select v-model="form.severity" class="select select-bordered w-full">
               <option v-for="s in DEFECT_SEVERITIES" :key="s" :value="s">{{ defectSeverityName(s) }}</option>
             </select>
@@ -158,7 +158,7 @@
           <!-- Feature is required (§14.5: backend rejects feature_id<=0 on the full-replace PUT); a
                legacy orphan row (feature_id=0) presets to the disabled placeholder and must be re-linked to save -->
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">关联功能<span class="text-error" aria-hidden="true">*</span></legend>
+            <legend class="fieldset-legend">{{ t('defect.colFeature') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <select
               v-model="form.feature_id"
               class="select select-bordered w-full"
@@ -166,40 +166,40 @@
               :aria-invalid="!!errors.feature_id"
               :aria-describedby="errors.feature_id ? 'err-dd-feature' : undefined"
             >
-              <option :value="0" disabled>选择关联功能…</option>
+              <option :value="0" disabled>{{ t('defect.pickFeature') }}</option>
               <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
             </select>
-            <p v-if="errors.feature_id" id="err-dd-feature" class="text-xs text-error mt-1" role="alert">{{ errors.feature_id }}</p>
+            <p v-if="errors.feature_id" id="err-dd-feature" class="text-xs text-error mt-1" role="alert">{{ t('defect.errFeature') }}</p>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">代码库</legend>
+            <legend class="fieldset-legend">{{ t('defect.colRepo') }}</legend>
             <select v-model="form.repo_id" class="select select-bordered w-full">
-              <option :value="0">（不关联代码库）</option>
+              <option :value="0">{{ t('defect.noRepo') }}</option>
               <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
             </select>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">问题描述</legend>
+            <legend class="fieldset-legend">{{ t('defect.description') }}</legend>
             <textarea v-model="form.description" class="textarea textarea-bordered w-full" rows="3"></textarea>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">前置条件</legend>
+            <legend class="fieldset-legend">{{ t('defect.preconditions') }}</legend>
             <textarea v-model="form.preconditions" class="textarea textarea-bordered w-full" rows="2"></textarea>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">复现步骤</legend>
+            <legend class="fieldset-legend">{{ t('defect.steps') }}</legend>
             <textarea v-model="form.steps" class="textarea textarea-bordered w-full" rows="3"></textarea>
           </fieldset>
           <fieldset class="fieldset">
-            <legend class="fieldset-legend">预期结果</legend>
+            <legend class="fieldset-legend">{{ t('defect.expected') }}</legend>
             <textarea v-model="form.expected" class="textarea textarea-bordered w-full" rows="2"></textarea>
           </fieldset>
         </div>
         <div class="modal-action">
-          <button class="btn" @click="editDlg = false">取消</button>
+          <button class="btn" @click="editDlg = false">{{ t('defect.cancel') }}</button>
           <button class="btn btn-primary" :disabled="submitting" @click="save">
             <span v-if="submitting" class="loading loading-spinner loading-sm"></span>
-            保存
+            {{ t('defect.save') }}
           </button>
         </div>
       </AppModal>
@@ -294,7 +294,7 @@ async function transition(to: string) {
   transitioning.value = to
   try {
     await transitionDefect(id.value, to)
-    toast(`已流转到「${defectStatusName(to)}」`, 'success')
+    toast(t('defect.transitionToast', { status: defectStatusName(to) }), 'success')
     await reload()
   } catch {
     // 409 DEFECT_STATE_INVALID / 403 PERM_DENIED toast via the http.ts interceptor
@@ -310,9 +310,10 @@ const repos = ref<any[]>([])
 
 const { form, errors, submitting, run, reset } = useForm(
   {
-    title: [{ type: 'required', msg: '请输入标题' }],
+    // msgs are truthy markers; display copy comes from t('defect.err*') in the template (locale-safe)
+    title: [{ type: 'required', msg: 'title' }],
     // min 1: 0 is the disabled placeholder (backend §14.5 requires feature_id > 0 on the full-replace PUT)
-    feature_id: [{ type: 'min', value: 1, msg: '请选择关联功能' }],
+    feature_id: [{ type: 'min', value: 1, msg: 'feature' }],
   },
   { title: '', severity: 'minor', feature_id: 0, repo_id: 0, description: '', preconditions: '', steps: '', expected: '' },
 )
@@ -363,7 +364,7 @@ async function save() {
         steps: form.steps,
         expected: form.expected,
       })
-      toast('缺陷已保存', 'success')
+      toast(t('defect.savedToast'), 'success')
       editDlg.value = false
       await reload()
     } catch {

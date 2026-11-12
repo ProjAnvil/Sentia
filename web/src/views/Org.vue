@@ -1,8 +1,8 @@
 <template>
   <div>
     <div class="tabs tabs-bordered mb-4">
-      <button class="tab" :class="{ 'tab-active': tab === 'users' }" @click="tab = 'users'">人员</button>
-      <button class="tab" :class="{ 'tab-active': tab === 'matrix' }" @click="tab = 'matrix'">角色 × 动作矩阵</button>
+      <button class="tab" :class="{ 'tab-active': tab === 'users' }" @click="tab = 'users'">{{ t('org.usersTab') }}</button>
+      <button class="tab" :class="{ 'tab-active': tab === 'matrix' }" @click="tab = 'matrix'">{{ t('org.matrixTab') }}</button>
       <button class="tab" :class="{ 'tab-active': tab === 'menuvis' }" @click="openMenuVis()">{{ t('org.menuVisTab') }}</button>
     </div>
 
@@ -13,11 +13,11 @@
           :class="{ 'btn-disabled': !canOrg }"
           :title="canOrg ? undefined : orgDeniedText"
           @click="openCreate"
-        >邀请人员</button>
+        >{{ t('org.invite') }}</button>
       </div>
       <div class="card bg-base-100 shadow-sm">
         <table class="table table-zebra">
-          <thead><tr><th>姓名</th><th>邮箱</th><th>组</th><th>激活组</th><th>管理员</th><th></th></tr></thead>
+          <thead><tr><th>{{ t('org.name') }}</th><th>{{ t('org.email') }}</th><th>{{ t('org.groups') }}</th><th>{{ t('org.activeGroup') }}</th><th>{{ t('org.admin') }}</th><th></th></tr></thead>
           <tbody>
             <tr v-for="row in users" :key="row.id">
               <td>{{ row.name }}</td>
@@ -28,9 +28,9 @@
               <td>{{ row.active_group }}</td>
               <td><span v-if="row.is_admin" class="badge badge-xs badge-error">admin</span></td>
               <td class="text-right whitespace-nowrap">
-                <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="editGroups(row)">编辑组</button>
-                <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="resetPwd(row)">重置密码</button>
-                <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="del(row)">删除</button>
+                <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="editGroups(row)">{{ t('org.editGroups') }}</button>
+                <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="resetPwd(row)">{{ t('org.resetPwd') }}</button>
+                <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="del(row)">{{ t('org.del') }}</button>
               </td>
             </tr>
           </tbody>
@@ -40,7 +40,7 @@
 
     <div v-else-if="tab === 'matrix'" class="card bg-base-100 shadow-sm">
       <table class="table table-zebra table-sm">
-        <thead><tr><th>动作</th><th v-for="g in roles" :key="g" class="text-center">{{ groupName(g) }}</th></tr></thead>
+        <thead><tr><th>{{ t('org.action') }}</th><th v-for="g in roles" :key="g" class="text-center">{{ groupName(g) }}</th></tr></thead>
         <tbody>
           <tr v-for="action in actions" :key="action">
             <td class="font-mono text-xs">{{ action }}<span class="text-xs text-base-content/50 ml-1">{{ actionName(action) }}</span></td>
@@ -67,11 +67,11 @@
           :class="{ 'btn-disabled': !canMatrix }"
           :title="canMatrix ? undefined : matrixDeniedText"
           @click="resetMenuVis"
-        >恢复全部默认</button>
+        >{{ t('org.resetAll') }}</button>
       </div>
       <div class="overflow-x-auto">
         <table class="table table-zebra table-sm">
-          <thead><tr><th>菜单</th><th v-for="r in mvRoles" :key="r" class="text-center">{{ groupName(r) }}</th></tr></thead>
+          <thead><tr><th>{{ t('org.menu') }}</th><th v-for="r in mvRoles" :key="r" class="text-center">{{ groupName(r) }}</th></tr></thead>
           <tbody>
             <template v-for="g in mvGroups" :key="g.name">
               <tr class="bg-base-200/50">
@@ -100,11 +100,11 @@
     </div>
 
     <!-- Invite member (AppModal + useForm: email/name/initial password required) -->
-    <AppModal :open="dlg" title="邀请人员" @close="dlg = false">
+    <AppModal :open="dlg" :title="t('org.invite')" @close="dlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('org.requiredHint') }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">邮箱<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('org.email') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.email"
             class="input input-bordered w-full"
@@ -112,10 +112,10 @@
             :aria-invalid="!!errors.email"
             :aria-describedby="errors.email ? 'err-email' : undefined"
           />
-          <p v-if="errors.email" id="err-email" class="text-xs text-error mt-1" role="alert">{{ errors.email }}</p>
+          <p v-if="errors.email" id="err-email" class="text-xs text-error mt-1" role="alert">{{ t('org.errEmail') }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">姓名<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('org.name') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.name"
             class="input input-bordered w-full"
@@ -123,10 +123,10 @@
             :aria-invalid="!!errors.name"
             :aria-describedby="errors.name ? 'err-name' : undefined"
           />
-          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ errors.name }}</p>
+          <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('org.errName') }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">初始密码<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('org.initialPassword') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="form.password"
             class="input input-bordered w-full"
@@ -134,10 +134,10 @@
             :aria-invalid="!!errors.password"
             :aria-describedby="errors.password ? 'err-password' : undefined"
           />
-          <p v-if="errors.password" id="err-password" class="text-xs text-error mt-1" role="alert">{{ errors.password }}</p>
+          <p v-if="errors.password" id="err-password" class="text-xs text-error mt-1" role="alert">{{ t('org.errPassword') }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">组</legend>
+          <legend class="fieldset-legend">{{ t('org.groups') }}</legend>
           <div class="flex gap-3 flex-wrap">
             <label v-for="g in groupNames" :key="g" class="label cursor-pointer gap-1">
               <input v-model="form.groups" type="checkbox" class="checkbox checkbox-sm" :value="g" />
@@ -147,9 +147,9 @@
         </fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">取消</button>
+        <button class="btn" @click="dlg = false">{{ t('org.cancel') }}</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
-          <span v-if="saving" class="loading loading-spinner loading-sm"></span>创建
+          <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('org.create') }}
         </button>
       </div>
     </AppModal>
@@ -182,10 +182,12 @@ const saving = ref(false)
 
 const { form, errors, run, reset } = useForm(
   {
-    email: [{ type: 'required', msg: '请输入邮箱' }],
-    name: [{ type: 'required', msg: '请输入姓名' }],
-    password: [{ type: 'required', msg: '请输入初始密码' }],
+    // msgs are truthy markers; display copy comes from t('org.err*') in the template (locale-safe)
+    email: [{ type: 'required', msg: 'email' }],
+    name: [{ type: 'required', msg: 'name' }],
+    password: [{ type: 'required', msg: 'password' }],
   },
+  // '开发' is a DB group name (demo seed), not UI copy — it must reference the group by its stored name
   { email: '', name: '', password: '', groups: ['开发'] },
 )
 
@@ -226,12 +228,17 @@ const mvGroups = computed(() => {
   }
   return out
 })
-// Group header labels (sidebar IA §2 groups; zh copy follows the sidebar's i18n menu.group.* keys).
-const MENU_GROUP_TITLES: Record<string, string> = {
-  'main.flow': '研发流程', 'main.design': '设计管理', 'main.kb': '知识库', 'main.materials': '物料管理',
-  'settings.ai': 'AI 设置', 'settings.env': '组织与环境', main: '主页', settings: '设置',
+// Group header labels (sidebar IA §2 groups) ride the org.menuGroup.* dictionary keys
+const MENU_GROUP_KEYS: Record<string, string> = {
+  'main.flow': 'org.menuGroup.flow', 'main.design': 'org.menuGroup.design',
+  'main.kb': 'org.menuGroup.kb', 'main.materials': 'org.menuGroup.materials',
+  'settings.ai': 'org.menuGroup.ai', 'settings.env': 'org.menuGroup.env',
+  main: 'org.menuGroup.home', settings: 'org.menuGroup.settings',
 }
-const menuGroupTitle = (g: string) => MENU_GROUP_TITLES[g] || g
+const menuGroupTitle = (g: string) => {
+  const key = MENU_GROUP_KEYS[g]
+  return key ? t(key) : g
+}
 
 const mvDerived = (role: string, key: string) =>
   (mv.value?.derived || []).some((d: any) => d.role === role && d.menu_key === key && d.visible)
@@ -242,12 +249,12 @@ const mvOverride = (role: string, key: string) =>
 // derived-visible + override hidden → unchecked but toggleable back (DELETE); otherwise checked
 // toggleable (PUT hidden). The admin column is locked — is_admin bypasses the overlay entirely.
 const mvCell = (role: string, m: any): { checked: boolean; disabled: boolean; title?: string } => {
-  if (role === 'admin') return { checked: true, disabled: true, title: 'admin 始终可见全部菜单（豁免隐藏）' }
+  if (role === 'admin') return { checked: true, disabled: true, title: t('org.mvAdminTitle') }
   if (!mvDerived(role, m.key)) {
     return {
       checked: false,
       disabled: true,
-      title: `派生不可见：需「${actionName(m.required_action)}」权限，请到「角色 × 动作矩阵」授权`,
+      title: t('org.mvDerivedHidden', { action: actionName(m.required_action) }),
     }
   }
   return { checked: !mvOverride(role, m.key), disabled: !canMatrix.value }
@@ -278,10 +285,10 @@ async function toggleMenuVis(role: string, key: string, checked: boolean) {
 
 async function resetMenuVis() {
   if (!canMatrix.value) return
-  if (!(await confirmDialog('恢复全部菜单为默认可见？将清除所有隐藏设置。', '恢复全部默认'))) return
+  if (!(await confirmDialog(t('org.mvResetConfirm'), t('org.resetAll')))) return
   try {
     await api.post('/menu-visibility/reset')
-    toast('已恢复全部默认', 'success')
+    toast(t('org.mvResetDone'), 'success')
     await loadMenuVis()
   } catch (e) {
     toast(errMsg(e), 'error')
@@ -289,6 +296,7 @@ async function resetMenuVis() {
 }
 function openCreate() {
   if (!canOrg.value) return
+  // '开发' again references the DB group name, not copy
   reset({ groups: ['开发'] })
   dlg.value = true
 }
@@ -305,7 +313,7 @@ async function save() {
 }
 async function editGroups(row: any) {
   if (!canOrg.value) return
-  const value = await promptDialog('组（用 | 分隔）', `编辑 ${row.name} 的组`, row.groups || '')
+  const value = await promptDialog(t('org.editGroupsLabel', { sep: '|' }), t('org.editGroupsTitle', { name: row.name }), row.groups || '')
   if (value === null) return
   const wanted = value.split('|').filter(Boolean)
   const current = (row.groups || '').split('|').filter(Boolean)
@@ -318,14 +326,14 @@ async function editGroups(row: any) {
 }
 async function resetPwd(row: any) {
   if (!canOrg.value) return
-  const value = await promptDialog('新密码', `重置 ${row.name} 的密码`)
+  const value = await promptDialog(t('org.newPassword'), t('org.resetPwdTitle', { name: row.name }))
   if (value === null) return
   await api.post(`/users/${row.id}/password`, { password: value })
-  toast('已重置', 'success')
+  toast(t('org.resetDone'), 'success')
 }
 async function del(row: any) {
   if (!canOrg.value) return
-  if (!(await confirmDialog(`删除用户 ${row.name}？`))) return
+  if (!(await confirmDialog(t('org.deleteConfirm', { name: row.name })))) return
   await api.delete(`/users/${row.id}`)
   load()
 }
