@@ -66,9 +66,12 @@
             <input v-model.trim="keyword" class="input input-bordered input-sm join-item w-64" placeholder="搜索名称 / 路径（全部分组）" />
             <span v-if="searching" class="btn btn-sm btn-ghost pointer-events-none join-item"><span class="loading loading-spinner loading-xs"></span></span>
           </div>
-          <button class="btn btn-primary btn-sm" :disabled="!currentId" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openCreate">新建接口</button>
-          <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openImport">导入</button>
-          <button class="btn btn-sm" :disabled="!apis.length" @click="openExport">导出</button>
+          <!-- Entry-point group (apis-entry redesign): create API / create group / import as peer entries, export de-emphasized last.
+               Create API no longer requires a selected group — the modal picks the group explicitly. -->
+          <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openCreate"><Icon name="plus" :size="16" />新建接口</button>
+          <button class="btn btn-outline btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup"><Icon name="folder-plus" :size="16" />新建分组</button>
+          <button class="btn btn-outline btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openImport"><Icon name="upload" :size="16" />导入</button>
+          <button class="btn btn-ghost btn-sm" :disabled="!apis.length" @click="openExport">导出</button>
         </div>
 
         <!-- Cross-group server search result notice (empty keyword returns to the current-group view) -->
@@ -122,18 +125,21 @@
         <div class="grid grid-cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">分组<span class="text-error" aria-hidden="true">*</span></legend>
-            <!-- Since Knot backend v0.1.1 PATCH /knot/apis/:id accepts groupId; changing the group on edit moves the API (order preserved) -->
+            <!-- Create: explicit group pick (default = currently selected group; the disabled placeholder mirrors the defect-feature pattern) -->
             <select
+              v-if="!form.id"
               v-model="form.groupId"
               class="select select-bordered w-full"
               :class="{ 'select-error': errors.groupId }"
               :aria-invalid="!!errors.groupId"
               :aria-describedby="errors.groupId ? 'err-groupId' : undefined"
             >
+              <option :value="null" disabled>选择分组…</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
+            <!-- Edit: group locked (same readonly copy pattern as the template kind lock); groupId is still submitted as the original value -->
+            <p v-else class="text-sm py-2">{{ groupNameOf(form.groupId) }}<span class="text-xs text-base-content/40 ml-1">（不可更改）</span></p>
             <p v-if="errors.groupId" id="err-groupId" class="text-xs text-error mt-1" role="alert">{{ errors.groupId }}</p>
-            <p v-if="form.id" class="text-xs text-base-content/40 mt-0.5">更换分组将把接口移动到所选分组</p>
           </fieldset>
           <fieldset class="fieldset">
             <legend class="fieldset-legend">名称<span class="text-error" aria-hidden="true">*</span></legend>
@@ -212,7 +218,15 @@
     <!-- Import (file upload, supports dryRun preview) -->
     <AppModal :open="importDlg" title="导入 API 文档" @close="importDlg = false">
       <div class="space-y-3">
-        <p class="text-sm text-base-content/60">支持 OpenAPI 3.x / Postman Collection v2.x / Knot JSON 备份，格式自动识别。</p>
+        <!-- apis-entry: the three Knot-supported formats as chips + a one-line hint; detection stays server-side -->
+        <div>
+          <div class="flex flex-wrap gap-1.5">
+            <span class="badge badge-ghost badge-sm">OpenAPI 3.x</span>
+            <span class="badge badge-ghost badge-sm">Postman v2.x</span>
+            <span class="badge badge-ghost badge-sm">Knot JSON</span>
+          </div>
+          <p class="text-sm text-base-content/60 mt-1.5">上传 JSON 文件，格式自动识别</p>
+        </div>
         <input type="file" accept=".json,application/json" class="file-input file-input-bordered w-full" @change="onImportFile" />
         <div v-if="importPreview" class="bg-base-200 rounded p-3 text-sm space-y-2">
           <div class="flex items-center gap-2">
@@ -341,6 +355,7 @@ import { saveGroupAttach, attachNewGroup } from '../ui/useGroupAttach'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import AppModal from '../ui/AppModal.vue'
+import Icon from '../ui/Icon.vue'
 import { useAuth } from '../stores/auth'
 import { rbacDeniedText } from '../ui/labels'
 
@@ -462,6 +477,11 @@ const exportIds = computed(() => (exportScope.value === 'selected' ? checkedIds.
 function selectGroup(id: number) {
   currentId.value = id
   checkedIds.value = []
+}
+
+// Group name for the locked (edit-mode) display of the create/edit API modal
+function groupNameOf(gid: number | null): string {
+  return groups.value.find((g) => g.id === gid)?.name ?? ''
 }
 
 // In search view, checked rows may cross groups: clear the selection whenever the keyword changes
@@ -597,6 +617,8 @@ async function saveAttach() {
 }
 
 // ---------- APIs ----------
+// Create no longer requires a selected group up front: the modal defaults to the
+// current group but the group select is an explicit required pick (apis-entry).
 function openCreate() {
   if (!canWrite.value) return
   if (!groups.value.length) return toast('请先创建分组', 'error')
@@ -622,7 +644,7 @@ async function save() {
   if (saving.value) return
   await runSave(async () => {
     const f = { ...form }
-    // groupId is always submitted with the body: required on create; on edit, same-as-original keeps the group, different moves it
+    // groupId is always submitted with the body: required on create; on edit the field is locked in the UI, so the value is the original group
     const base = { groupId: f.groupId, name: f.name.trim(), endpoint: f.endpoint.trim(), method: f.type === 'HTTP' ? f.method : '', type: f.type, note: f.note || '' }
     const req = f.reqSchema.trim() ? JSON.parse(f.reqSchema) : undefined
     const resp = f.respSchema.trim() ? JSON.parse(f.respSchema) : undefined

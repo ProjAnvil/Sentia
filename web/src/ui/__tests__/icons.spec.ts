@@ -2,19 +2,21 @@
 import { describe, it, expect } from 'vitest'
 import { icons, getIconBody } from '../icons'
 
-// Sidebar-IA spec §2/D5: the hand-picked lucide subset the rail/flyout relies on.
+// Sidebar-IA spec §2/D5: the hand-picked lucide subset the rail/flyout relies on,
+// plus folder-plus/upload for the APIs-page toolbar entries (apis-entry redesign).
 const EXPECTED_NAMES = [
   'book-open', 'bot', 'boxes', 'bug', 'chevrons-up-down', 'circle-user-round',
   'clipboard-list', 'database', 'database-zap', 'drafting-compass', 'flask-conical',
-  'folder-kanban', 'git-branch', 'hexagon', 'languages', 'layers', 'list-tree',
-  'log-out', 'message-square', 'milestone', 'panel-left-close', 'panel-left-open',
-  'plus', 'rocket', 'server', 'settings', 'workflow', 'braces',
+  'folder-kanban', 'folder-plus', 'git-branch', 'hexagon', 'languages', 'layers',
+  'list-tree', 'log-out', 'message-square', 'milestone', 'panel-left-close',
+  'panel-left-open', 'plus', 'rocket', 'server', 'settings', 'upload', 'workflow',
+  'braces',
 ]
 
 describe('icons registry', () => {
-  it('contains exactly the 28 expected icon names', () => {
+  it('contains exactly the 30 expected icon names', () => {
     expect(Object.keys(icons).sort()).toEqual([...EXPECTED_NAMES].sort())
-    expect(Object.keys(icons)).toHaveLength(28)
+    expect(Object.keys(icons)).toHaveLength(30)
   })
 
   it('every entry is non-empty inner SVG markup', () => {

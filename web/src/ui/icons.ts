@@ -68,6 +68,11 @@ export const icons = {
   bot:
     '<path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />',
   plus: '<path d="M5 12h14" /><path d="M12 5v14" />',
+  // APIs-page toolbar entries (apis-entry redesign): folder-plus for create-group, upload for import
+  'folder-plus':
+    '<path d="M12 10v6" /><path d="M9 13h6" /><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />',
+  upload:
+    '<path d="M12 3v12" /><path d="m17 8-5-5-5 5" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />',
 } satisfies Record<string, string>
 
 export type IconName = keyof typeof icons
