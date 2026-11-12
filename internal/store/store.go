@@ -123,7 +123,7 @@ func (s *Store) migrateBase() error {
 	err := s.db.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.UserGroup{}, &model.Session{},
 		&model.Project{}, &model.ProjectMember{}, &model.RoleMatrixEntry{},
-		&model.ProjectRoleMatrix{}, &model.MenuRegistry{},
+		&model.ProjectRoleMatrix{}, &model.MenuRegistry{}, &model.MenuVisibility{},
 		&model.Repo{}, &model.RepoFile{}, &model.RepoGroup{}, &model.Database{},
 		&model.KBDoc{}, &model.RepoCall{}, &Setting{},
 		&model.SchemaSnapshot{}, &model.SchemaDiff{}, &model.RedisKeyDesign{},

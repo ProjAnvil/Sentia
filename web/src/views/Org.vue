@@ -3,6 +3,7 @@
     <div class="tabs tabs-bordered mb-4">
       <button class="tab" :class="{ 'tab-active': tab === 'users' }" @click="tab = 'users'">人员</button>
       <button class="tab" :class="{ 'tab-active': tab === 'matrix' }" @click="tab = 'matrix'">角色 × 动作矩阵</button>
+      <button class="tab" :class="{ 'tab-active': tab === 'menuvis' }" @click="openMenuVis()">菜单可见性</button>
     </div>
 
     <div v-if="tab === 'users'">
@@ -37,7 +38,7 @@
       </div>
     </div>
 
-    <div v-else class="card bg-base-100 shadow-sm">
+    <div v-else-if="tab === 'matrix'" class="card bg-base-100 shadow-sm">
       <table class="table table-zebra table-sm">
         <thead><tr><th>动作</th><th v-for="g in roles" :key="g" class="text-center">{{ groupName(g) }}</th></tr></thead>
         <tbody>
@@ -55,6 +56,47 @@
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- Menu visibility (sidebar IA spec §12/D11): deny-only checkbox matrix — rows are registry menus
+         grouped with separator header rows, columns the role universe; three-state cells per spec. -->
+    <div v-else class="card bg-base-100 shadow-sm">
+      <div class="flex justify-end mb-3 px-2 pt-2">
+        <button
+          class="btn btn-sm"
+          :class="{ 'btn-disabled': !canMatrix }"
+          :title="canMatrix ? undefined : matrixDeniedText"
+          @click="resetMenuVis"
+        >恢复全部默认</button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="table table-zebra table-sm">
+          <thead><tr><th>菜单</th><th v-for="r in mvRoles" :key="r" class="text-center">{{ groupName(r) }}</th></tr></thead>
+          <tbody>
+            <template v-for="g in mvGroups" :key="g.name">
+              <tr class="bg-base-200/50">
+                <td :colspan="mvRoles.length + 1" class="font-semibold text-sm py-1.5">{{ menuGroupTitle(g.name) }}</td>
+              </tr>
+              <tr v-for="m in g.menus" :key="m.key">
+                <td class="whitespace-nowrap">
+                  <span class="ml-4">{{ menuLabel(m.key, m.label) }}</span>
+                  <span class="text-xs text-base-content/40 ml-1 font-mono">{{ m.key }}</span>
+                </td>
+                <td v-for="r in mvRoles" :key="r" class="text-center">
+                  <input
+                    type="checkbox"
+                    class="checkbox checkbox-sm"
+                    :checked="mvCell(r, m).checked"
+                    :disabled="mvCell(r, m).disabled"
+                    :title="mvCell(r, m).title"
+                    @change="(ev: Event) => toggleMenuVis(r, m.key, (ev.target as HTMLInputElement).checked)"
+                  />
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Invite member (AppModal + useForm: email/name/initial password required) -->
@@ -120,18 +162,19 @@ import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import { useForm } from '../ui/useForm'
-import { actionName, rbacDeniedText, groupName } from '../ui/labels'
+import { actionName, rbacDeniedText, groupName, menuLabel } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()
 const canOrg = computed(() => auth.can('org:write'))
 const canMatrix = computed(() => auth.can('matrix:write'))
 const orgDeniedText = rbacDeniedText(['org:write'])
+const matrixDeniedText = rbacDeniedText(['matrix:write'])
 
 const users = ref<any[]>([])
 const matrix = ref<any[]>([])
 const groups = ref<any[]>([])
-const tab = ref<'users' | 'matrix'>('users')
+const tab = ref<'users' | 'matrix' | 'menuvis'>('users')
 const dlg = ref(false)
 const saving = ref(false)
 
@@ -164,6 +207,83 @@ async function toggle(role: string, action: string, allowed: boolean) {
   if (!canMatrix.value) return
   try { await api.put('/matrix', { role, action, allowed }); load() }
   catch (e) { toast(errMsg(e), 'error') }
+}
+
+// ---------- Menu visibility tab (sidebar IA spec §12/D11, deny-only overlay) ----------
+// Snapshot from GET /menu-visibility: menus (enabled registry rows), roles (column universe),
+// overrides (deny-only rows), derived (pre-overlay visibility per cell — server mirrors VisibleMenus).
+const mv = ref<any>(null)
+const mvRoles = computed<string[]>(() => mv.value?.roles || [])
+// Registry rows arrive ordered by (group, sort); bucket them into group segments for separator rows.
+const mvGroups = computed(() => {
+  const out: { name: string; menus: any[] }[] = []
+  for (const m of mv.value?.menus || []) {
+    const last = out[out.length - 1]
+    if (last && last.name === m.group) last.menus.push(m)
+    else out.push({ name: m.group, menus: [m] })
+  }
+  return out
+})
+// Group header labels (sidebar IA §2 groups; zh copy follows the sidebar's i18n menu.group.* keys).
+const MENU_GROUP_TITLES: Record<string, string> = {
+  'main.flow': '研发流程', 'main.design': '设计管理', 'main.kb': '知识库', 'main.materials': '物料管理',
+  'settings.ai': 'AI 设置', 'settings.env': '组织与环境', main: '主页', settings: '设置',
+}
+const menuGroupTitle = (g: string) => MENU_GROUP_TITLES[g] || g
+
+const mvDerived = (role: string, key: string) =>
+  (mv.value?.derived || []).some((d: any) => d.role === role && d.menu_key === key && d.visible)
+const mvOverride = (role: string, key: string) =>
+  (mv.value?.overrides || []).some((o: any) => o.role === role && o.menu_key === key && o.hidden)
+
+// Three-state semantics (spec §12): derived-invisible → disabled with guidance to the matrix tab;
+// derived-visible + override hidden → unchecked but toggleable back (DELETE); otherwise checked
+// toggleable (PUT hidden). The admin column is locked — is_admin bypasses the overlay entirely.
+const mvCell = (role: string, m: any): { checked: boolean; disabled: boolean; title?: string } => {
+  if (role === 'admin') return { checked: true, disabled: true, title: 'admin 始终可见全部菜单（豁免隐藏）' }
+  if (!mvDerived(role, m.key)) {
+    return {
+      checked: false,
+      disabled: true,
+      title: `派生不可见：需「${actionName(m.required_action)}」权限，请到「角色 × 动作矩阵」授权`,
+    }
+  }
+  return { checked: !mvOverride(role, m.key), disabled: !canMatrix.value }
+}
+
+async function loadMenuVis() {
+  const { data } = await api.get('/menu-visibility')
+  mv.value = data
+}
+function openMenuVis() {
+  tab.value = 'menuvis'
+  if (!mv.value) loadMenuVis().catch((e) => toast(errMsg(e), 'error'))
+}
+
+// Per-cell dirty save (spec §12): checked→unchecked PUTs a hidden row, unchecked(overridden)→checked
+// DELETEs it; a failed write toasts and the snapshot reload rolls the checkbox back to server truth.
+async function toggleMenuVis(role: string, key: string, checked: boolean) {
+  if (!canMatrix.value) return
+  try {
+    if (checked) await api.delete(`/menu-visibility/${role}/${key}`)
+    else await api.put('/menu-visibility', { role, menu_key: key, hidden: true })
+    await loadMenuVis()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+    await loadMenuVis()
+  }
+}
+
+async function resetMenuVis() {
+  if (!canMatrix.value) return
+  if (!(await confirmDialog('恢复全部菜单为默认可见？将清除所有隐藏设置。', '恢复全部默认'))) return
+  try {
+    await api.post('/menu-visibility/reset')
+    toast('已恢复全部默认', 'success')
+    await loadMenuVis()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  }
 }
 function openCreate() {
   if (!canOrg.value) return

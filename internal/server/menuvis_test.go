@@ -1,0 +1,152 @@
+// menuvis_test.go: HTTP-surface tests for the menu-visibility overlay endpoints (sidebar IA spec §12):
+// matrix:write guard (403 + rbac.denied audit), 防呆 rejections (role=admin, unknown menu key), the
+// PUT/DELETE/reset round trip, and the menuvis.* audit trail.
+package server
+
+import (
+	"testing"
+
+	"github.com/gofiber/fiber/v2"
+
+	"sentia/internal/store"
+)
+
+func TestMenuVisibilityGuards(t *testing.T) {
+	_, st, app, admin := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	dev := materialsUser(t, st, "dev-menuvis@test.local", "development")
+
+	// Non-matrix:write role: 403 on every write surface (the structural guard runs before body parsing).
+	for _, tc := range []struct{ method, path string }{
+		{"PUT", "/api/menu-visibility"},
+		{"DELETE", "/api/menu-visibility/development/features"},
+		{"POST", "/api/menu-visibility/reset"},
+	} {
+		code, _ := designReq(t, app, dev, tc.method, tc.path, map[string]any{"role": "development", "menu_key": "features", "hidden": true})
+		if code != fiber.StatusForbidden {
+			t.Errorf("dev %s %s = %d（期望 403, matrix:write）", tc.method, tc.path, code)
+		}
+	}
+
+	// 防呆: admin role is exempt from hiding (dead data + anti-lockout) → 400, nothing written.
+	code, _ := designReq(t, app, admin, "PUT", "/api/menu-visibility",
+		map[string]any{"role": "admin", "menu_key": "org", "hidden": true})
+	if code != fiber.StatusBadRequest {
+		t.Errorf("role=admin 应 400, got %d", code)
+	}
+	// 防呆: unknown menu key → 404, nothing written.
+	code, _ = designReq(t, app, admin, "PUT", "/api/menu-visibility",
+		map[string]any{"role": "development", "menu_key": "no-such-menu", "hidden": true})
+	if code != fiber.StatusNotFound {
+		t.Errorf("未知 menu_key 应 404, got %d", code)
+	}
+	if rows, _ := st.ListMenuVisibility(); len(rows) != 0 {
+		t.Fatalf("被拒请求不得落库: %v", rows)
+	}
+}
+
+func TestMenuVisibilityRoundTrip(t *testing.T) {
+	_, st, app, admin := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	devU, err := st.CreateUser("dev-roundtrip@test.local", "dev", "pass123", false, []string{"development"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// GET snapshot: empty overlay baseline with the documented shape.
+	code, raw := designReq(t, app, admin, "GET", "/api/menu-visibility", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("GET = %d %s", code, raw)
+	}
+	snap, err := st.MenuVisibilityMatrix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Menus) == 0 || len(snap.Roles) == 0 || len(snap.Overrides) != 0 || len(snap.Derived) == 0 {
+		t.Fatalf("快照结构不完整: %+v", snap)
+	}
+
+	// PUT hide → the dev user's VisibleMenus loses exactly that item.
+	if code, raw := designReq(t, app, admin, "PUT", "/api/menu-visibility",
+		map[string]any{"role": "development", "menu_key": "features", "hidden": true}); code != fiber.StatusOK {
+		t.Fatalf("PUT = %d %s", code, raw)
+	}
+	devMenus, err := st.VisibleMenus(devU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range devMenus {
+		if m.Key == "features" {
+			t.Fatal("PUT 后 dev 不应再见 features")
+		}
+	}
+	if !st.IsMenuHidden("development", "features") {
+		t.Fatal("覆盖行应已落库")
+	}
+
+	// DELETE (path params, the PUT /matrix per-cell style counterpart) → derived state restored.
+	if code, raw := designReq(t, app, admin, "DELETE", "/api/menu-visibility/development/features", nil); code != fiber.StatusOK {
+		t.Fatalf("DELETE = %d %s", code, raw)
+	}
+	if st.IsMenuHidden("development", "features") {
+		t.Fatal("DELETE 后应恢复默认")
+	}
+
+	// PUT two rows → reset wipes all.
+	for _, row := range []map[string]any{
+		{"role": "development", "menu_key": "features", "hidden": true},
+		{"role": "testing", "menu_key": "sprints", "hidden": true},
+	} {
+		if code, raw := designReq(t, app, admin, "PUT", "/api/menu-visibility", row); code != fiber.StatusOK {
+			t.Fatalf("PUT %+v = %d %s", row, code, raw)
+		}
+	}
+	if code, raw := designReq(t, app, admin, "POST", "/api/menu-visibility/reset", nil); code != fiber.StatusOK {
+		t.Fatalf("reset = %d %s", code, raw)
+	}
+	if rows, _ := st.ListMenuVisibility(); len(rows) != 0 {
+		t.Fatalf("reset 后应无覆盖行: %v", rows)
+	}
+
+	// Audit trail: menuvis.update per write + one menuvis.reset.
+	logs, err := st.ListAudit(store.AuditFilter{EntityType: "menu_visibility"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates, resets := 0, 0
+	for _, l := range logs {
+		switch l.Action {
+		case "menuvis.update":
+			updates++
+		case "menuvis.reset":
+			resets++
+		}
+	}
+	if updates < 3 || resets != 1 {
+		t.Fatalf("审计缺失: updates=%d resets=%d logs=%+v", updates, resets, logs)
+	}
+}
+
+// TestMenuVisibilitySnapshotFullCrossProduct: the derived cells cover the full roles×menus cross
+// product — the Org.vue tab classifies every cell from this payload alone.
+func TestMenuVisibilitySnapshotFullCrossProduct(t *testing.T) {
+	_, st, app, admin := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	code, _ := designReq(t, app, admin, "GET", "/api/menu-visibility", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("GET = %d", code)
+	}
+	snap, err := st.MenuVisibilityMatrix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Derived) != len(snap.Roles)*len(snap.Menus) {
+		t.Fatalf("derived 应为 roles×menus 全积: %d×%d≠%d", len(snap.Roles), len(snap.Menus), len(snap.Derived))
+	}
+}

@@ -331,10 +331,20 @@ func SystemPrincipal() *model.User {
 // VisibleMenus returns the enabled-menu entries visible to a user. Decision branches on scope (DR1/DR8):
 // scope=global (system-level pages) is judged by the global matrix only, untouched by project overlays; scope=project
 // (project-entity pages) allows project-overlay widening (a maintainer sees this project's datasources/member management).
+// A final deny-only gate applies the menu_visibility overlay (sidebar IA spec §12): permission-derived
+// visibility minus the menus hidden for the user's groups. is_admin is exempt at this call site — admin
+// always sees everything — so IsMenuHidden itself stays a pure single-role predicate.
 func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
 	all := []model.MenuRegistry{}
 	if err := s.db.Where("enabled = 1").Order("`group`, sort").Find(&all).Error; err != nil {
 		return nil, err
+	}
+	hidden := map[string]bool{}
+	if !u.IsAdmin {
+		var err error
+		if hidden, err = s.hiddenMenuKeysFor(u.ID); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]model.MenuRegistry, 0, len(all))
 	for _, m := range all {
@@ -342,7 +352,7 @@ func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
 		if m.Scope == "project" && !ok {
 			ok = s.AllowedAnyProject(u, m.RequiredAction)
 		}
-		if ok {
+		if ok && !hidden[m.Key] {
 			out = append(out, m)
 		}
 	}
@@ -363,6 +373,146 @@ func (s *Store) ListMatrix() ([]model.RoleMatrixEntry, error) {
 func (s *Store) SetMatrix(role, action string, allowed bool) error {
 	entry := model.RoleMatrixEntry{Role: role, Action: action, Allowed: allowed}
 	return s.db.Where(model.RoleMatrixEntry{Role: role, Action: action}).Assign(entry).FirstOrCreate(&entry).Error
+}
+
+// ---------- Menu-visibility deny-only overlay (sidebar IA spec §12/D11) ----------
+
+// hiddenMenuKeysFor loads the menu keys hidden for any of the user's groups in one query. The role source
+// is GroupsOf — the same one Allowed consults — and deny wins across a multi-group user's roles: any
+// owning group hiding the menu hides it for the user (overlay is deny-only, never widening).
+func (s *Store) hiddenMenuKeysFor(userID int64) (map[string]bool, error) {
+	groups, err := s.GroupsOf(userID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	if len(groups) == 0 {
+		return out, nil
+	}
+	var keys []string
+	if err := s.db.Model(&model.MenuVisibility{}).
+		Where("role IN ? AND hidden = 1", groups).Pluck("menu_key", &keys).Error; err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		out[k] = true
+	}
+	return out, nil
+}
+
+// IsMenuHidden reports whether an overlay row hides menuKey for the single role. Pure predicate: no admin
+// exemption inside — VisibleMenus applies the is_admin bypass at its call site (spec §12 admin 豁免).
+func (s *Store) IsMenuHidden(role, menuKey string) bool {
+	var n int64
+	s.db.Model(&model.MenuVisibility{}).
+		Where("role = ? AND menu_key = ? AND hidden = 1", role, menuKey).Count(&n)
+	return n > 0
+}
+
+// ListMenuVisibility: every overlay row (admin UI + tests).
+func (s *Store) ListMenuVisibility() ([]model.MenuVisibility, error) {
+	out := []model.MenuVisibility{}
+	return out, s.db.Order("role, menu_key").Find(&out).Error
+}
+
+// SetMenuHidden upserts the deny-only overlay row (role, menu_key) -> hidden.
+func (s *Store) SetMenuHidden(role, menuKey string, hidden bool) error {
+	row := model.MenuVisibility{Role: role, MenuKey: menuKey, Hidden: hidden, UpdatedAt: Now()}
+	return s.db.Where(model.MenuVisibility{Role: role, MenuKey: menuKey}).Assign(row).FirstOrCreate(&row).Error
+}
+
+// ClearMenuHidden removes the overlay row — the role reverts to its derived (matrix) visibility.
+func (s *Store) ClearMenuHidden(role, menuKey string) error {
+	return s.db.Where("role = ? AND menu_key = ?", role, menuKey).Delete(&model.MenuVisibility{}).Error
+}
+
+// ClearAllMenuVisibility wipes the overlay table (「恢复全部默认」).
+func (s *Store) ClearAllMenuVisibility() error {
+	return s.db.Where("1 = 1").Delete(&model.MenuVisibility{}).Error
+}
+
+// MenuKeyExists: the key is present in menu_registry (enabled or not — a disabled row may re-enable
+// later and its overlay should keep applying).
+func (s *Store) MenuKeyExists(key string) bool {
+	var n int64
+	s.db.Model(&model.MenuRegistry{}).Where("`key` = ?", key).Count(&n)
+	return n > 0
+}
+
+// MenuVisibilitySnapshot is the GET /menu-visibility payload for the Org.vue third tab (spec §12):
+// registry rows for the matrix, the role-universe columns, current overrides, and per-cell derived
+// (pre-overlay) visibility driving the three-state checkbox semantics.
+type MenuVisibilitySnapshot struct {
+	Menus     []model.MenuRegistry    `json:"menus"`
+	Roles     []string                `json:"roles"`
+	Overrides []model.MenuVisibility  `json:"overrides"`
+	Derived   []model.RoleMenuVisible `json:"derived"`
+}
+
+// MenuVisibilityMatrix composes the snapshot. Column universe (documented choice, task S11): the builtin
+// groups in their seed order plus every distinct role_matrix role (e.g. 'admin') plus any custom group
+// holding matrix rows — the same role universe the 角色×动作矩阵 tab addresses, extended with groups
+// that have no matrix rows yet so a fresh group can be narrowed before any action is granted.
+func (s *Store) MenuVisibilityMatrix() (*MenuVisibilitySnapshot, error) {
+	menus := []model.MenuRegistry{}
+	if err := s.db.Where("enabled = 1").Order("`group`, sort").Find(&menus).Error; err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	roles := append([]string{}, model.BuiltinGroups...)
+	for _, g := range model.BuiltinGroups {
+		seen[g] = true
+	}
+	var matrixRoles []string
+	if err := s.db.Model(&model.RoleMatrixEntry{}).Distinct().Order("role").
+		Pluck("role", &matrixRoles).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range matrixRoles {
+		if !seen[r] {
+			seen[r] = true
+			roles = append(roles, r)
+		}
+	}
+
+	// Derived visibility mirrors VisibleMenus for a synthetic single-group user of the role: global
+	// matrix allows required_action, or (scope=project) some project-role overlay widens it. Both
+	// matrices load once and cells compute in memory — a roles×menus cross product of two small tables.
+	allowed := map[string]bool{}
+	var entries []model.RoleMatrixEntry
+	if err := s.db.Find(&entries).Error; err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.Allowed {
+			allowed[e.Role+"\x00"+e.Action] = true
+		}
+	}
+	overlayActions := map[string]bool{}
+	var overlays []model.ProjectRoleMatrix
+	if err := s.db.Find(&overlays).Error; err != nil {
+		return nil, err
+	}
+	for _, o := range overlays {
+		if o.Allowed {
+			overlayActions[o.Action] = true
+		}
+	}
+	derived := make([]model.RoleMenuVisible, 0, len(roles)*len(menus))
+	for _, r := range roles {
+		for _, m := range menus {
+			vis := allowed[r+"\x00"+m.RequiredAction]
+			if !vis && m.Scope == "project" {
+				vis = overlayActions[m.RequiredAction]
+			}
+			derived = append(derived, model.RoleMenuVisible{Role: r, MenuKey: m.Key, Visible: vis})
+		}
+	}
+	overrides, err := s.ListMenuVisibility()
+	if err != nil {
+		return nil, err
+	}
+	return &MenuVisibilitySnapshot{Menus: menus, Roles: roles, Overrides: overrides, Derived: derived}, nil
 }
 
 // ---------- Project members (C3) ----------

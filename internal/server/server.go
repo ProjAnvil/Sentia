@@ -283,6 +283,12 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/groups/:name/members", s.handleGroupMembers)
 	api.Get("/matrix", s.handleMatrix)
 	api.Put("/matrix", s.handleSetMatrix)
+	// Menu-visibility deny-only overlay (sidebar IA spec §12): Org.vue third tab. Reads mirror GET /matrix
+	// (open to logged-in users; the tab still gates affordances on matrix:write), writes require matrix:write.
+	api.Get("/menu-visibility", s.handleMenuVisibility)
+	api.Put("/menu-visibility", s.handleSetMenuVisibility)
+	api.Delete("/menu-visibility/:role/:menu_key", s.handleClearMenuVisibility)
+	api.Post("/menu-visibility/reset", s.handleResetMenuVisibility)
 
 	// A1 Projects
 	api.Get("/projects", s.handleProjects)
@@ -747,6 +753,83 @@ func (s *Server) handleSetMatrix(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "matrix.update", "role_matrix", 0, fmt.Sprintf("%s %s=%v", body.Role, body.Action, body.Allowed))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleMenuVisibility returns the Org.vue third-tab snapshot (spec §12): enabled registry rows (the
+// client groups them into separator rows), the role-universe columns, deny-only overrides, and derived
+// per-cell visibility for the three-state checkbox semantics.
+func (s *Server) handleMenuVisibility(c *fiber.Ctx) error {
+	snap, err := s.St.MenuVisibilityMatrix()
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(snap)
+}
+
+// handleSetMenuVisibility upserts one deny-only cell (PUT /menu-visibility {role, menu_key, hidden}).
+// 防呆 (spec §12): role=admin is rejected — is_admin bypasses the overlay entirely, so admin rows are dead
+// data and the org menu stays manageable (anti-lockout); unknown menu keys are rejected to avoid dead rows.
+// hidden=false clears the cell, keeping the table strictly deny-only.
+func (s *Server) handleSetMenuVisibility(c *fiber.Ctx) error {
+	u, err := s.require(c, "matrix:write")
+	if err != nil {
+		return err
+	}
+	var body model.MenuVisibility
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.Role == "" || body.MenuKey == "" {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Errorf("role and menu_key are required"))
+	}
+	if body.Role == "admin" {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Errorf("admin is exempt from menu hiding"))
+	}
+	if !s.St.MenuKeyExists(body.MenuKey) {
+		// NOT_FOUND's template carries no placeholder, so no interpolated arg is passed.
+		return errcode.Fail(c, errcode.NOT_FOUND)
+	}
+	if body.Hidden {
+		err = s.St.SetMenuHidden(body.Role, body.MenuKey, true)
+	} else {
+		err = s.St.ClearMenuHidden(body.Role, body.MenuKey)
+	}
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "menuvis.update", "menu_visibility", 0,
+		fmt.Sprintf("%s %s hidden=%v", body.Role, body.MenuKey, body.Hidden))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleClearMenuVisibility removes one cell's override (un-hide → derived visibility again).
+func (s *Server) handleClearMenuVisibility(c *fiber.Ctx) error {
+	u, err := s.require(c, "matrix:write")
+	if err != nil {
+		return err
+	}
+	role, key := c.Params("role"), c.Params("menu_key")
+	if role == "" || key == "" {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Errorf("role and menu_key are required"))
+	}
+	if err := s.St.ClearMenuHidden(role, key); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "menuvis.update", "menu_visibility", 0, fmt.Sprintf("%s %s cleared", role, key))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleResetMenuVisibility wipes the whole overlay table (「恢复全部默认」, spec §12).
+func (s *Server) handleResetMenuVisibility(c *fiber.Ctx) error {
+	u, err := s.require(c, "matrix:write")
+	if err != nil {
+		return err
+	}
+	if err := s.St.ClearAllMenuVisibility(); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "menuvis.reset", "menu_visibility", 0, "all")
 	return c.JSON(fiber.Map{"ok": true})
 }
 

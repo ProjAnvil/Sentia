@@ -25,7 +25,7 @@ func openRbacStore(t *testing.T) *Store {
 	}
 	if err := db.AutoMigrate(&model.User{}, &model.Group{}, &model.UserGroup{}, &model.Session{},
 		&model.Project{}, &model.ProjectMember{}, &model.RoleMatrixEntry{},
-		&model.ProjectRoleMatrix{}, &model.MenuRegistry{}, &model.Template{}, &Setting{}); err != nil {
+		&model.ProjectRoleMatrix{}, &model.MenuRegistry{}, &model.MenuVisibility{}, &model.Template{}, &Setting{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{db: db}

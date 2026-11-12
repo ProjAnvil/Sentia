@@ -114,6 +114,27 @@ type MenuRegistry struct {
 
 func (MenuRegistry) TableName() string { return "menu_registry" }
 
+// MenuVisibility: deny-only menu-visibility overlay (sidebar IA spec §12/D11) — a row exists only when an
+// admin has explicitly hidden a menu for a role; absence inherits the derived (matrix) visibility. It is a
+// separate table on purpose (RBAC v2 DR1 red-line: MenuRegistry carries no allowed/hidden field) and is
+// consulted only by VisibleMenus, so an empty table is 100% behavior-compatible with the pre-overlay build.
+type MenuVisibility struct {
+	Role      string    `json:"role" gorm:"primaryKey;size:64"`     // groups_.name value (matrix role universe)
+	MenuKey   string    `json:"menu_key" gorm:"primaryKey;size:64"` // menu_registry.key
+	Hidden    bool      `json:"hidden"`                             // deny-only: rows are meaningfully written with true only
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (MenuVisibility) TableName() string { return "menu_visibility" }
+
+// RoleMenuVisible: derived (pre-overlay) visibility of one menu for a standalone role — the GET
+// /menu-visibility payload cell consumed by the Org.vue checkbox matrix for its three-state semantics.
+type RoleMenuVisible struct {
+	Role    string `json:"role"`
+	MenuKey string `json:"menu_key"`
+	Visible bool   `json:"visible"`
+}
+
 // ---------- A. Material layer ----------
 
 type Repo struct {
