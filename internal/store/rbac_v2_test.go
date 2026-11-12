@@ -127,19 +127,97 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 		return false
 	}
 	// dev: global entity:write → project entity pages visible; system-level pages (LLM/plugins/organization/audit) hidden;
-	// projects(org:write) visible via the maintainer overlay
+	// projects no longer visible — the maintainer org:write overlay stopped applying when projects/repos/databases
+	// moved to the materials domain (sidebar IA spec §3: scope=global + material:write; dev denied per spec D4).
 	if has(devMenus, "llm") || has(devMenus, "plugins") || has(devMenus, "org") || has(devMenus, "audit") {
 		t.Fatalf("dev 不应见系统级设置页: %+v", devMenus)
 	}
-	for _, k := range []string{"dashboard", "features", "repos", "templates", "projects"} {
+	// sidebar IA spec D4: dev is denied material:write → all three materials menus hidden (scope=global, no overlay widening)
+	for _, k := range []string{"projects", "repos", "databases"} {
+		if has(devMenus, k) {
+			t.Fatalf("dev 不应见物料菜单 %s（material:write 收窄, spec D4）: %+v", k, devMenus)
+		}
+	}
+	// sidebar IA spec D2: dashboard disabled in the registry → invisible to everyone
+	if has(devMenus, "dashboard") {
+		t.Fatalf("dashboard 已下线（enabled=false, spec D2）: %+v", devMenus)
+	}
+	for _, k := range []string{"sprints", "features", "test-cases", "releases", "pipelines", "chat", "apis", "templates", "probes"} {
 		if !has(devMenus, k) {
 			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
 		}
 	}
-	// arch: audit:read global ✓; llm/plugins hidden; repos via owner overlay ✓
+	// main.flow in-group ordering (spec §2: sprints → features → test-cases → releases → pipelines → chat)
+	flowOrder := []string{"sprints", "features", "test-cases", "releases", "pipelines", "chat"}
+	last := -1
+	for _, k := range flowOrder {
+		for _, m := range devMenus {
+			if m.Key == k && m.Group == "main.flow" {
+				if m.Sort <= last {
+					t.Fatalf("main.flow 顺序不符: %s sort=%d (prev=%d)", k, m.Sort, last)
+				}
+				last = m.Sort
+			}
+		}
+	}
+	// arch: audit:read global ✓; llm/plugins hidden; repos no longer overlay-visible (materials domain is global, spec §3)
 	archMenus, _ := s.VisibleMenus(arch)
 	if !has(archMenus, "audit") || has(archMenus, "llm") || has(archMenus, "plugins") {
 		t.Fatalf("arch 菜单不符（应见审计/不见大模型插件）: %+v", archMenus)
+	}
+	if has(archMenus, "repos") {
+		t.Fatalf("arch 经 owner 叠加不应再见 repos（物料域 global 判定, spec §3）: %+v", archMenus)
+	}
+}
+
+// TestMaterialWriteDomain: the materials domain action (sidebar IA spec §3/D4) —
+// project_admin allowed, development denied (the D4 narrowing), admin allowed by bypass;
+// the project_admin builtin group is seeded with the English display baseline.
+func TestMaterialWriteDomain(t *testing.T) {
+	s := openRbacStore(t)
+	if err := s.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	padmin, err := s.CreateUser("padmin@x", "padmin", "p", false, []string{"project_admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, _ := s.CreateUser("dev2@x", "dev2", "p", false, []string{"development"})
+	admin, _ := s.CreateUser("root@x", "root", "p", true, nil)
+
+	if !s.Allowed(padmin, "material:write") {
+		t.Fatal("project_admin 应允许 material:write")
+	}
+	if s.Allowed(dev, "material:write") {
+		t.Fatal("development 应拒绝 material:write（spec D4 有意收窄）")
+	}
+	if !s.Allowed(admin, "material:write") {
+		t.Fatal("admin bypass 应允许 material:write")
+	}
+	// project_admin is a plain materials owner: it does not inherit the sysadmin-level actions
+	if s.Allowed(padmin, "org:write") || s.Allowed(padmin, "matrix:write") {
+		t.Fatal("project_admin 不应获得 org/matrix 系统级动作")
+	}
+	// builtin group seeded (English display baseline; zh name 项目管理 comes from the frontend dictionary, Task S4)
+	var g model.Group
+	if err := s.DB().Where("name = ?", "project_admin").First(&g).Error; err != nil {
+		t.Fatalf("groups_ 缺 project_admin: %v", err)
+	}
+	if g.Display != "Project Admin" {
+		t.Fatalf("project_admin display = %q, want %q", g.Display, "Project Admin")
+	}
+	// materials menus visible to project_admin, hidden from dev
+	pMenus, _ := s.VisibleMenus(padmin)
+	for _, k := range []string{"projects", "repos", "databases"} {
+		found := false
+		for _, m := range pMenus {
+			if m.Key == k {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("project_admin 应见物料菜单 %s: %+v", k, pMenus)
+		}
 	}
 }
 

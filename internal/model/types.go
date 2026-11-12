@@ -32,6 +32,9 @@ type Group struct {
 // GroupDisplayMap: built-in group English key -> localized name (i18n spec DR3: English baseline in the DB, translation at the presentation layer).
 var GroupDisplayMap = map[string]string{
 	"product": "产品", "development": "开发", "testing": "测试", "operations": "运维", "architect": "架构",
+	// project_admin (sidebar IA spec §3/D4): owns the materials domain (material:write) — projects/repos/databases.
+	// English display per the DB-English-baseline rule; the zh name 项目管理 comes from the frontend dictionary (Task S4).
+	"project_admin": "Project Admin",
 }
 
 func (Group) TableName() string { return "groups_" }
@@ -98,7 +101,11 @@ func (ProjectRoleMatrix) TableName() string { return "project_role_matrix" }
 type MenuRegistry struct {
 	Key            string `json:"key" gorm:"primaryKey;size:64"`
 	Label          string `json:"label" gorm:"size:64"`
-	Group          string `json:"group" gorm:"size:16"`  // main | settings
+	// Group value domain (sidebar IA spec §2/§3): main.flow | main.design | main.materials | settings.ai | settings.env,
+	// plus legacy main | settings kept working (dashboard stays main). SQLite ignores VARCHAR sizes entirely — the
+	// longest new value main.materials (14 chars) fits the old width too, so widening size:16→32 is documentation
+	// for other dialects and requires no SQLite data migration; only the value domain governs.
+	Group          string `json:"group" gorm:"size:32"`
 	Scope          string `json:"scope" gorm:"size:16"`  // global | project
 	RequiredAction string `json:"required_action" gorm:"size:64"`
 	Sort           int    `json:"sort"`
@@ -560,8 +567,8 @@ func NextState(from string) string {
 	return from
 }
 
-// BuiltinGroups: the five built-in groups (C4).
-var BuiltinGroups = []string{"product", "development", "testing", "operations", "architect"}
+// BuiltinGroups: the five built-in groups (C4) + project_admin (sidebar IA spec §3: materials-domain owner, material:write).
+var BuiltinGroups = []string{"product", "development", "testing", "operations", "architect", "project_admin"}
 
 // WorkflowStepDef: the eight step definitions of the main workflow (B1-B8).
 type WorkflowStepDef struct {

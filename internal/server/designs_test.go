@@ -387,7 +387,7 @@ func TestGraphRedisKeyConfirmedEdges(t *testing.T) {
 }
 
 // TestDesignMenusSeeded menu/matrix seed: enum-designs / database-designs are present in the
-// registry (English label, main group, enabled), Seed is idempotent; the write-side matrix is
+// registry (English label, main.design group, enabled), Seed is idempotent; the write-side matrix is
 // exactly the same as redis_keys (development/admin allowed, product/testing denied).
 func TestDesignMenusSeeded(t *testing.T) {
 	dir := t.TempDir()
@@ -406,8 +406,9 @@ func TestDesignMenusSeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]struct{ Label, Group string }{
-		"enum-designs":     {"Enum Designs", "main"},
-		"database-designs": {"Database Designs", "main"},
+		// sidebar IA spec §2: design pages regrouped main → main.design (apis/redis-keys/database-designs/enum-designs)
+		"enum-designs":     {"Enum Designs", "main.design"},
+		"database-designs": {"Database Designs", "main.design"},
 	}
 	counts := map[string]int{}
 	for _, m := range menus {

@@ -294,7 +294,9 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/repos/:id/file", s.handleRepoFile)
 	api.Get("/repos/:id/kb", s.handleKBDocs)
 	api.Post("/repos/:id/kb", s.handleGenKB)
-	// repo <-> Knot group associations (ADR 0003, maintained by Sentia; write permission same as repo update)
+	// repo <-> Knot group associations (ADR 0003, maintained by Sentia). NOTE: deliberately still entity:write
+	// (+ project overlay) — the sidebar IA task S1 switched only the projects/repos/databases CRUD guards to
+	// material:write (spec §3/D4); this association surface keeps its historical overlay-writable behavior.
 	api.Get("/repos/:id/groups", s.handleRepoGroups)
 	api.Put("/repos/:id/groups", s.handleSetRepoGroups)
 	// Full attachment mapping (read side): settings page resolves groupId->repos
@@ -728,7 +730,9 @@ func (s *Server) handleProjects(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleCreateProject(c *fiber.Ctx) error {
-	u, err := s.require(c, "org:write") // DR10: project management is org-level configuration
+	// Materials domain (sidebar IA spec §3/D4): project CRUD guards moved org:write/feature:write -> material:write
+	// (admin + project_admin; development loses this write path by design, spec D4).
+	u, err := s.require(c, "material:write")
 	if err != nil {
 		return err
 	}
@@ -749,7 +753,7 @@ func (s *Server) handleCreateProject(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was feature:write
 	if err != nil {
 		return err
 	}
@@ -767,7 +771,7 @@ func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteProject(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was feature:write
 	if err != nil {
 		return err
 	}
@@ -850,7 +854,9 @@ func (s *Server) handleRepos(c *fiber.Ctx) error {
 var senseSem = make(chan struct{}, 3)
 
 func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
-	u, err := s.requireAnyProject(c, "entity:write")
+	// Materials domain (sidebar IA spec §3/D4): repo CRUD was entity:write (+project overlay) — now
+	// material:write, global decision (admin + project_admin); the development narrowing is intentional (spec D4).
+	u, err := s.require(c, "material:write")
 	if err != nil {
 		return err
 	}
@@ -1063,7 +1069,7 @@ func (s *Server) markScanItems(found []gitutil.DiscoveredRepo) ([]scanDiskItem, 
 
 func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
-	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
+	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was entity:write via project overlay
 	if err != nil {
 		return err
 	}
@@ -1091,7 +1097,7 @@ func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
 
 func (s *Server) handleDeleteRepo(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
-	u, err := s.requireProject(c, "entity:write", s.projectOfRepo(id))
+	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was entity:write via project overlay
 	if err != nil {
 		return err
 	}
@@ -1454,7 +1460,10 @@ func (s *Server) handleDatabases(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	// Materials domain (sidebar IA spec §3/D4): datasource CRUD was entity:write (+ project-overlay fallback for
+	// repo-attached datasources) — now material:write, one global decision (admin + project_admin). The overlay
+	// fallback is gone with the action: owner/maintainer overlays carry no material:write rows (spec D4 narrowing).
+	u, err := s.require(c, "material:write")
 	if err != nil {
 		return err
 	}
@@ -1464,12 +1473,6 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
-	}
-	// Datasource attached to a repo: overlay-granted writes are scoped to the repo's project
-	if !s.St.Allowed(u, "entity:write") {
-		if _, err := s.requireProject(c, "entity:write", s.projectOfRepo(body.RepoID)); err != nil {
-			return err
-		}
 	}
 	if strings.TrimSpace(body.Name) == "" {
 		return bodyErr(c, errors.New("database name must not be empty"))
@@ -1498,7 +1501,7 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 
 func (s *Server) handleDeleteDatabase(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
-	u, err := s.requireProject(c, "entity:write", s.projectOfDatabase(id))
+	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was entity:write via project overlay
 	if err != nil {
 		return err
 	}

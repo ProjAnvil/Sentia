@@ -293,6 +293,11 @@ func (s *Store) Seed() error {
 		{"testing", "plugin:write", false}, {"operations", "plugin:write", false}, {"architect", "plugin:write", false},
 		{"admin", "audit:read", true}, {"architect", "audit:read", true}, {"product", "audit:read", false},
 		{"development", "audit:read", false}, {"testing", "audit:read", false}, {"operations", "audit:read", false},
+		// Materials domain (sidebar IA spec §3/D4): projects/repos/databases CRUD moves to material:write.
+		// Narrowing is intentional — development previously wrote repos/databases via entity:write and now does not (spec D4).
+		{"admin", "material:write", true}, {"project_admin", "material:write", true},
+		{"product", "material:write", false}, {"development", "material:write", false},
+		{"testing", "material:write", false}, {"operations", "material:write", false}, {"architect", "material:write", false},
 	}
 	for _, m := range matrix {
 		entry := model.RoleMatrixEntry{Role: m.role, Action: m.action, Allowed: m.allow}
@@ -407,36 +412,56 @@ func (s *Store) SeedGroupsOnly() error {
 }
 
 // SeedMenuRegistryOnly: menu registry only (lightweight test entry).
+// Sidebar IA spec §2/§3 regrouping — value domain main.flow|main.design|main.materials|settings.ai|settings.env
+// (legacy main/settings rows keep rendering). Rows upsert on the key: an existing database converges to the
+// built-in groups/sorts/enabled on restart (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
+// Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
+// system-requirements/knowledge-base/defects rows are seeded by their owning tasks, not here.
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
-		{Key: "dashboard", Label: "Dashboard", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 1},
-		{Key: "features", Label: "Features", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 2},
-		{Key: "pipelines", Label: "Pipelines", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 3},
-		{Key: "apis", Label: "APIs", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 4},
-		{Key: "redis-keys", Label: "Cache Design", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 5},
-		// Design materials v2 (Task 6): visibility matches redis-keys (feature:read, readable by all);
-		// the write side reuses the entity:write matrix row — no new permission source.
-		{Key: "enum-designs", Label: "Enum Designs", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 6},
-		{Key: "database-designs", Label: "Database Designs", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 7},
-		{Key: "test-cases", Label: "Test Cases", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 8},
-		{Key: "sprints", Label: "Sprints", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 9},
-		{Key: "releases", Label: "Releases", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 10},
-		{Key: "chat", Label: "Chat", Group: "main", Scope: "project", RequiredAction: "chat:use", Sort: 11},
-		{Key: "llm", Label: "Model Settings", Group: "settings", Scope: "global", RequiredAction: "llm:write", Sort: 1},
-		{Key: "repos", Label: "Services & Repos", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 2},
-		{Key: "databases", Label: "Databases", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 3},
-		{Key: "probes", Label: "Probes", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 4},
-		{Key: "templates", Label: "Templates", Group: "settings", Scope: "project", RequiredAction: "entity:write", Sort: 5},
-		{Key: "plugins", Label: "Plugins", Group: "settings", Scope: "global", RequiredAction: "plugin:write", Sort: 6},
-		{Key: "org", Label: "Organization & Roles", Group: "settings", Scope: "global", RequiredAction: "org:write", Sort: 7},
-		{Key: "projects", Label: "Projects", Group: "settings", Scope: "project", RequiredAction: "org:write", Sort: 8},
-		{Key: "audit", Label: "Audit Log", Group: "settings", Scope: "global", RequiredAction: "audit:read", Sort: 9},
+		// main.flow 研发流程: sprints → features → test-cases → releases → pipelines → chat (chat last).
+		{Key: "sprints", Label: "Sprints", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		{Key: "features", Label: "Features", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		{Key: "test-cases", Label: "Test Cases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
+		{Key: "releases", Label: "Releases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		// pipelines stays a main.flow entry in P0 (spec §3: it moves under system-requirements in P1).
+		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: true},
+		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 6, Enabled: true},
+		// main.design 设计管理: apis → redis-keys → database-designs → enum-designs.
+		// Design materials v2 (Task 6) keep feature:read visibility; the write side stays on entity:write.
+		{Key: "apis", Label: "APIs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		{Key: "redis-keys", Label: "Cache Design", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		{Key: "database-designs", Label: "Database Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
+		{Key: "enum-designs", Label: "Enum Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		// main.materials 物料管理 (spec §3/D4): global scope, material:write — admin + project_admin only.
+		{Key: "projects", Label: "Projects", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 1, Enabled: true},
+		{Key: "repos", Label: "Services & Repos", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 2, Enabled: true},
+		{Key: "databases", Label: "Databases", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 3, Enabled: true},
+		// settings.ai: llm → plugins → templates.
+		{Key: "llm", Label: "Model Settings", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 1, Enabled: true},
+		{Key: "plugins", Label: "Plugins", Group: "settings.ai", Scope: "global", RequiredAction: "plugin:write", Sort: 2, Enabled: true},
+		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "entity:write", Sort: 3, Enabled: true},
+		// settings.env 组织与环境: probes → org → audit.
+		{Key: "probes", Label: "Probes", Group: "settings.env", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
+		{Key: "org", Label: "Organization & Roles", Group: "settings.env", Scope: "global", RequiredAction: "org:write", Sort: 2, Enabled: true},
+		{Key: "audit", Label: "Audit Log", Group: "settings.env", Scope: "global", RequiredAction: "audit:read", Sort: 3, Enabled: true},
+		// dashboard disabled (spec D2): / stays as the home page, just no nav entry. Row kept (legacy main group)
+		// so an upgrade rollback is a flip back to enabled.
+		{Key: "dashboard", Label: "Dashboard", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: false},
 	}
 	for i := range menus {
-		menus[i].Enabled = true
-		if err := s.db.Where(model.MenuRegistry{Key: menus[i].Key}).
-			FirstOrCreate(&menus[i]).Error; err != nil {
-			return err
+		// Raw upsert on the primary key: GORM's Create path force-substitutes the column default (true) into
+		// zero-valued `enabled` fields carrying the default tag, so dashboard's Enabled=false can never be
+		// bound through the ORM. A plain ON CONFLICT statement is deterministic here and converges legacy
+		// rows (old main/settings groups, enabled dashboard) on restart; repeated runs change nothing.
+		if err := s.db.Exec(`INSERT INTO menu_registry ("key", label, "group", scope, required_action, sort, enabled)
+			  VALUES (?, ?, ?, ?, ?, ?, ?)
+			  ON CONFLICT("key") DO UPDATE SET
+			    label = excluded.label, "group" = excluded."group", scope = excluded.scope,
+			    required_action = excluded.required_action, sort = excluded.sort, enabled = excluded.enabled`,
+			menus[i].Key, menus[i].Label, menus[i].Group, menus[i].Scope, menus[i].RequiredAction, menus[i].Sort, menus[i].Enabled,
+		).Error; err != nil {
+			return fmt.Errorf("menu registry upsert %s: %w", menus[i].Key, err)
 		}
 	}
 	return nil
