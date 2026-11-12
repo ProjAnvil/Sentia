@@ -1,17 +1,19 @@
 @import "tailwindcss";
 @plugin "daisyui" {
   themes: light --default, dark --prefersdark;
-  /* join 组件自托管（见下方）：其 @scope(&) 相对选择器被 tailwind v4 hoisting
-     丢弃（tailwindcss#20668 / daisyui#4851），每构建必报 Invalid empty selector */
+  /* Self-host the join component (see below): its @scope(&) relative selectors
+     get dropped by tailwind v4 hoisting (tailwindcss#20668 / daisyui#4851),
+     logging "Invalid empty selector" on every build */
   exclude: "join";
 }
 
-/* ---------- join 自托管（daisyUI 5.7.50 等价改写，去 @scope） ----------
- * 原组件在 @scope(&) 内用 `> :where(...)` 相对选择器；tailwind v4 把 @scope
- * 提升到顶层后 Lightning CSS 解析不了，规则被静默丢弃且报
- * "Invalid empty selector"（tailwindcss#20668，官方 workaround 即手写普通选择器）。
- * @scope(.join){>X} 对直接子元素等价于 .join>X，改写后语义不变。
- * 仅保留基础断点（响应式 sm:/md: 等变体未使用）。 */
+/* ---------- join self-host (daisyUI 5.7.50 equivalent rewrite, @scope removed) ----------
+ * The original component uses `> :where(...)` relative selectors inside @scope(&);
+ * once tailwind v4 hoists @scope to the top level, Lightning CSS cannot parse it,
+ * the rules are silently dropped and "Invalid empty selector" is reported
+ * (tailwindcss#20668; the official workaround is hand-written plain selectors).
+ * @scope(.join){>X} is equivalent to .join>X for direct children, so semantics are unchanged.
+ * Only base breakpoints are kept (responsive sm:/md: variants are unused). */
 @layer utilities {
   .join {
     --join-ss: 0; --join-se: 0; --join-es: 0; --join-ee: 0;
@@ -59,9 +61,9 @@
   .join-horizontal { --join-v: 0; --join-h: 1; flex-direction: row; }
 }
 
-/* ---------- P1/P2 全局微调（§0.4） ---------- */
+/* ---------- P1/P2 global tweaks (§0.4) ---------- */
 
-/* toast 进出 150ms（P2-3） */
+/* toast enter/exit 150ms (P2-3) */
 .toast-item {
   animation: toast-in 150ms ease-out;
 }
@@ -77,7 +79,7 @@
   to { opacity: 0; }
 }
 
-/* 触控设备（hover:none）：行内 btn-xs 热区扩展至 ≥44×44px，不改变视觉尺寸（§0.4） */
+/* Touch devices (hover:none): expand the inline btn-xs hit area to >=44x44px without changing visual size (§0.4) */
 @media (hover: none) {
   .table .btn-xs {
     position: relative;
@@ -89,7 +91,7 @@
   }
 }
 
-/* 减少动态（§0.4）：关闭脉冲/弹跳与过渡，骨架屏改静态灰块 */
+/* Reduced motion (§0.4): disable pulse/bounce and transitions, skeletons become static gray blocks */
 @media (prefers-reduced-motion: reduce) {
   .animate-pulse,
   .animate-bounce,
@@ -107,11 +109,12 @@
   }
 }
 
-/* ---------- Shiki 双主题（Task 4A CodeViewer） ----------
- * codeToHtml 以 defaultColor:false 输出 --shiki-light / --shiki-dark CSS 变量，
- * 此处只做变量选择，明暗切换零重渲染。跟随 daisyUI 主题声明（顶部
- * light --default / dark --prefersdark）：默认 github-light，系统深色偏好或
- * data-theme=dark（若未来引入手动切换）时切 github-dark。 */
+/* ---------- Shiki dual themes (Task 4A CodeViewer) ----------
+ * codeToHtml with defaultColor:false emits --shiki-light / --shiki-dark CSS variables;
+ * this block only selects between the variables, so light/dark switching needs zero
+ * re-render. It follows the daisyUI theme declarations at the top
+ * (light --default / dark --prefersdark): github-light by default, github-dark under
+ * the system dark preference or data-theme=dark (if manual switching lands later). */
 .shiki-wrap .shiki,
 .shiki-wrap .shiki span {
   color: var(--shiki-light);

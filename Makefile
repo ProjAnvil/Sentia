@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test deps
+.PHONY: help build start stop restart demo serve dev web clean reset test deps lint-error-codes
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -65,9 +65,38 @@ clean: ## 清理构建产物与数据目录（先停后台进程）
 reset: clean ## 清空数据并重新生成演示数据
 	$(MAKE) demo
 
-test: ## 编译检查全部包
+test: ## 编译检查全部包 + 错误码门禁
 	go build ./...
 	go vet ./...
+	@$(MAKE) --no-print-directory lint-error-codes
+
+# ---- 错误码门禁（docs/specs/2026-11-12-error-code-system-spec.md §8/§9） ----
+# 四项检查全部要求零命中，任一命中即非零退出。余量（有意保留、非零白名单）：
+#  [3] *_test.go 中 err.Error() 仅允许：11 处英文子串断言（agent_shard/agent/
+#      plugins/executor_test——错误源无逐项域码，先留英文断言，见 spec §6.3/§11）、
+#      worktree_test.go:233 token 泄漏安全检查、executor/perception_test 各 1 处注释提及。
+#  [4] 注释扫描用 CJK 表意文字区间 [\x{4E00}-\x{9FFF}]：\p{Han} 会把全角标点
+#      （、。「」等 U+3000 段属 Han script）也算命中，而现有 ~12 行注释仅含全角
+#      标点（spec §11 follow-up 待收敛）。字符串字面量先剥离再判注释，故
+#      templates_sdd.go 模板体、chatbot intent 清单、CLI banner 等中文串天然豁免；
+#      internal/demo 业务样例数据整体排除。
+lint-error-codes: ## 错误码门禁：裸出口/中文错误串/中文断言/中文注释 四查零容忍
+	@fail=0; \
+	echo "[1/4] exit-raw fiber.Map{\"error\"} sites in internal/ (expect 0; internal/errcode Respond itself exempt)"; \
+	hits=$$(grep -rn 'fiber.Map{"error"' internal/ --include='*.go' | grep -v '^internal/errcode/'); \
+	if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; echo "FAIL [1/4]"; fail=1; else echo "PASS [1/4]"; fi; \
+	echo "[2/4] Chinese error sources in internal/ non-test (expect 0; internal/demo exempt)"; \
+	hits=$$(grep -rn 'fmt\.Errorf\|errors\.New' internal/ --include='*.go' | grep -v _test | grep -v internal/demo | perl -CSD -ne 'print if /\p{Han}/'); \
+	if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; echo "FAIL [2/4]"; fail=1; else echo "PASS [2/4]"; fi; \
+	echo "[3/4] Chinese text in err.Error() test lines (expect 0; 11 EN-substring stays + 1 leak-check + 2 comment mentions)"; \
+	hits=$$(grep -rn 'err\.Error()' internal/ --include='*_test.go' | perl -CSD -ne 'print if /[\x{4E00}-\x{9FFF}]/'); \
+	if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; echo "FAIL [3/4]"; fail=1; else echo "PASS [3/4]"; fi; \
+	echo "[4/4] Han ideographs in comments, Go non-test + web/src (expect 0)"; \
+	hits=$$(find internal cmd -name '*.go' ! -name '*_test.go' ! -path 'internal/demo/*' -print | perl -CSD -ne 'chomp; open my $$fh, "<", $$_ or next; my $$src = do { local $$/; <$$fh> }; $$src =~ s/`[^`]*`/ /gs; $$src =~ s/"(?:\\.|[^"\\])*"/ /g; $$src =~ s/\x27(?:\\.|[^\x27\\])\x27/ /g; print "$$_\n" if $$src =~ /[\x{4E00}-\x{9FFF}]/;'); \
+	if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; echo "FAIL [4a Go]"; fail=1; else echo "PASS [4a Go]"; fi; \
+	hits=$$(find web/src \( -name '*.vue' -o -name '*.ts' -o -name '*.css' \) -print | perl -CSD -ne 'chomp; open my $$fh, "<", $$_ or next; my $$c = do { local $$/; <$$fh> }; $$c =~ s/`[^`]*`/ /gs; $$c =~ s/"(?:\\.|[^"\\])*"/ /g; $$c =~ s/\x27(?:\\.|[^\x27\\\n])*\x27/ /g; my $$cm = ""; $$cm .= $$1 while $$c =~ /<!--(.*?)-->/gs; $$cm .= $$1 while $$c =~ m{/\*(.*?)\*/}gs; $$cm .= $$1 while $$c =~ m{((?<!:)//[^\n]*)}gs; print "$$_\n" if $$cm =~ /[\x{4E00}-\x{9FFF}]/;'); \
+	if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; echo "FAIL [4b web]"; fail=1; else echo "PASS [4b web]"; fi; \
+	if [ $$fail -ne 0 ]; then echo "lint-error-codes: FAIL"; exit 1; else echo "lint-error-codes: PASS (4/4)"; fi
 
 deps: ## 下载 Go 与前端依赖
 	go mod tidy
