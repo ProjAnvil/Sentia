@@ -1,13 +1,27 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { login, PM, authHeaders, tableRows } from './helpers'
 
 // 系统需求页（sidebar IA spec §3/§5，S6）：全局 feature×repo 需求单元列表 + 执行中筛选视图。
 // demo seed 不预置 system_requirements（workflow 只跑到 B1 gate）——首用例断言空态引导文案；
 // 第二用例经 API 造一条真实分片，覆盖行渲染/行点击跳转/筛选行为/Feature 执行 tab（用例间串行，
 // 造数用例必须排在空态用例之后）。
+// 单文件重跑安全（S6 review minor）：reuseExistingServer 复用存活后端时旧分片会残留——
+// 造数标题带 Date.now 后缀避免 strict-mode 多行命中，且每个用例开头按前缀清掉历史残留。
+const SR_PREFIX = 'e2e 余额查询分片'
+async function cleanupE2eShards(page: Page) {
+  const h = await authHeaders(page)
+  const list = (await page.request.get('/api/system-requirements', { headers: h }).then((r) => r.json())) as any[]
+  for (const sr of Array.isArray(list) ? list : []) {
+    if (String(sr.title || '').startsWith(SR_PREFIX)) {
+      await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
+    }
+  }
+}
+
 test.describe('系统需求页', () => {
   test('侧栏菜单 → /system-requirements；demo 无数据空态引导', async ({ page }) => {
     await login(page, PM)
+    await cleanupE2eShards(page)
     const nav = page.getByRole('navigation', { name: '主导航' })
 
     // 研发流程组新成员：业务需求之后、测试用例之前（spec §2 顺序）
@@ -29,6 +43,8 @@ test.describe('系统需求页', () => {
   test('API 造数：列表行渲染、执行中筛选、行点击 → FeatureDetail 系统需求 tab', async ({ page }) => {
     await login(page, PM)
     const h = await authHeaders(page)
+    // 单文件重跑安全：Date.now 后缀保证标题唯一，避免同名多行触发 strict-mode
+    const title = `${SR_PREFIX} ${Date.now()}`
 
     // demo：feature「对公账户余额查询」（PM 为项目 owner，prd:write 过项目门）+ repo core-banking
     const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
@@ -39,14 +55,14 @@ test.describe('系统需求页', () => {
     const created = await page.request
       .post(`/api/features/${feature.id}/system-requirements`, {
         headers: h,
-        data: { repo_id: repo.id, title: 'e2e 余额查询分片' },
+        data: { repo_id: repo.id, title },
       })
       .then((r) => r.json())
     expect(created.id).toBeTruthy()
 
     // 全部视图：行带 Feature/Repo/SR 标题投影与计数字段
     await page.goto('/system-requirements')
-    const row = page.locator('table tbody tr', { hasText: 'e2e 余额查询分片' })
+    const row = page.locator('table tbody tr', { hasText: title })
     await expect(row).toBeVisible()
     await expect(row).toContainText('对公账户余额查询')
     await expect(row).toContainText('core-banking')
