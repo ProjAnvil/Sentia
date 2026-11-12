@@ -18,13 +18,13 @@ export function jumpEntity(router: Router, type: string, id: number | string, na
       router.push({ path: `/features/${id}`, query: { tab: 'spec', ...extra } })
       break
     case 'repo':
-      router.push({ path: '/settings/repos', query: { focus: String(id), keyword: kw } })
+      router.push({ path: '/materials/repos', query: { focus: String(id), keyword: kw } })
       break
     case 'api':
       router.push({ path: '/apis', query: { keyword: kw } })
       break
     case 'database':
-      router.push({ path: '/settings/databases', query: { focus: String(id), keyword: kw } })
+      router.push({ path: '/materials/databases', query: { focus: String(id), keyword: kw } })
       break
     case 'redis_key':
       router.push({ path: '/redis-keys', query: { focus: String(id), keyword: kw } })
@@ -40,7 +40,7 @@ export function jumpEntity(router: Router, type: string, id: number | string, na
       router.push({ path: '/sprints', query: { focus: String(id), keyword: kw } })
       break
     case 'project':
-      router.push({ path: '/settings/projects', query: { focus: String(id), keyword: kw } })
+      router.push({ path: '/materials/projects', query: { focus: String(id), keyword: kw } })
       break
     default:
       break

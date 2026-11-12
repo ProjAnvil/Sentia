@@ -37,27 +37,23 @@ const router = useRouter()
 const auth = useAuth()
 
 // Menu key ↔ section path and display name (RBAC v2: label comes from menu_registry; renames
-// like platform-integration → LLM settings land via seed while the path stays fixed to keep deep links)
+// like platform-integration → LLM settings land via seed while the path stays fixed to keep deep links).
+// Sidebar IA §3: projects/repos/databases left the settings area for /materials/* (menu group
+// main.materials) — the keys are gone here and old deep links redirect at the router level.
 const SECTION_PATHS: Record<string, string> = {
   llm: '/settings/integrations',
-  repos: '/settings/repos',
-  databases: '/settings/databases',
   probes: '/settings/probes',
   templates: '/settings/templates',
   plugins: '/settings/plugins',
   org: '/settings/org',
-  projects: '/settings/projects',
   audit: '/settings/audit',
 }
 const FALLBACK = [
   { key: 'llm', denied: ['llm:write'] },
-  { key: 'repos', denied: ['entity:write'] },
-  { key: 'databases', denied: ['entity:write'] },
   { key: 'probes', denied: ['entity:write'] },
   { key: 'templates', denied: ['entity:write'] },
   { key: 'plugins', denied: ['plugin:write'] },
   { key: 'org', denied: ['org:write', 'matrix:write'] },
-  { key: 'projects', denied: ['org:write'] },
   { key: 'audit', denied: [] as string[] },
 ]
 

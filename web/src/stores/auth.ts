@@ -10,10 +10,12 @@ interface RoleMatrixEntry {
 
 // Menu-registry rows (GET /menus, RBAC v2 DR1): the key ↔ route mapping lives in the frontend; the server only sends
 // key/label/group/scope — the single source of truth for menu visibility is the backend's matrix-derived result.
+// Group value domain (sidebar IA §2/§3, S1): main.flow | main.design | main.materials for the sidebar and
+// settings.ai | settings.env for settings sections; legacy flat values main | settings keep working.
 export interface MenuRow {
   key: string
   label: string
-  group: 'main' | 'settings'
+  group: string
   scope: 'global' | 'project'
   required_action: string
   sort: number
@@ -40,11 +42,13 @@ export const useAuth = defineStore('auth', {
         )
       }
     },
+    // Sidebar rows: the flat `main` group plus every main.* subgroup (flow/design/materials).
     mainMenus(state): MenuRow[] {
-      return state.menus.filter((m) => m.group === 'main')
+      return state.menus.filter((m) => m.group === 'main' || m.group.startsWith('main.'))
     },
+    // Settings-section rows: flat `settings` plus settings.ai / settings.env subgroups.
     settingMenus(state): MenuRow[] {
-      return state.menus.filter((m) => m.group === 'settings')
+      return state.menus.filter((m) => m.group === 'settings' || m.group.startsWith('settings.'))
     },
   },
   actions: {

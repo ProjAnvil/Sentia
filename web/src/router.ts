@@ -20,30 +20,36 @@ const routes = [
       { path: 'sprints', component: () => import('./views/Sprints.vue') },
       { path: 'releases', component: () => import('./views/Releases.vue') },
       { path: 'chat', component: () => import('./views/Chat.vue') },
+      // Materials domain (sidebar IA §2): projects/repos/databases leave the settings
+      // area and become top-level /materials/* pages reusing the same view components.
+      { path: 'materials/projects', component: () => import('./views/Projects.vue') },
+      { path: 'materials/repos', component: () => import('./views/Repos.vue') },
+      { path: 'materials/databases', component: () => import('./views/Databases.vue') },
       {
         path: 'settings',
         component: () => import('./views/Settings.vue'),
         redirect: '/settings/integrations',
         children: [
           { path: 'integrations', component: () => import('./views/settings/Integrations.vue') },
-          { path: 'repos', component: () => import('./views/Repos.vue') },
-          { path: 'databases', component: () => import('./views/Databases.vue') },
+          // the three material sections moved to /materials/* — old deep links keep working via redirect
+          { path: 'repos', redirect: '/materials/repos' },
+          { path: 'databases', redirect: '/materials/databases' },
           { path: 'probes', component: () => import('./views/Probes.vue') },
           { path: 'templates', component: () => import('./views/Templates.vue') },
           { path: 'plugins', component: () => import('./views/settings/Plugins.vue') },
           { path: 'org', component: () => import('./views/Org.vue') },
-          { path: 'projects', component: () => import('./views/Projects.vue') },
+          { path: 'projects', redirect: '/materials/projects' },
           { path: 'audit', component: () => import('./views/Audit.vue') },
         ],
       },
-      // legacy paths redirect into the /settings sections
-      { path: 'repos', redirect: '/settings/repos' },
-      { path: 'databases', redirect: '/settings/databases' },
+      // legacy paths redirect into the /settings sections (materials three → /materials/*)
+      { path: 'repos', redirect: '/materials/repos' },
+      { path: 'databases', redirect: '/materials/databases' },
       { path: 'templates', redirect: '/settings/templates' },
       { path: 'probes', redirect: '/settings/probes' },
       { path: 'org', redirect: '/settings/org' },
       { path: 'audit', redirect: '/settings/audit' },
-      { path: 'projects', redirect: '/settings/projects' },
+      { path: 'projects', redirect: '/materials/projects' },
     ],
   },
 ]

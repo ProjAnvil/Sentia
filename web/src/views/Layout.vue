@@ -5,32 +5,14 @@
       <!-- Skip to main content (P2-1 skip link) -->
       <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">跳到主内容</a>
 
-      <!-- Top bar: title on the left; right side = project switcher (requirement 1) → LLM badge → group switch → user -->
+      <!-- Slim header (sidebar IA §2/D6): ☰ + page title + LLM badge only — project/language/user moved into the aside -->
       <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
-        <!-- shrink-0: below lg the right cluster has many controls; without protection the left cluster collapses to 0 width and the ☰ toggle gets covered and unclickable -->
+        <!-- shrink-0: below lg the ☰ toggle must never be squeezed away by a long title -->
         <div class="flex items-center gap-3 min-w-0 shrink-0">
           <label for="nav-drawer" class="btn btn-ghost btn-sm lg:hidden"><span aria-hidden="true">☰</span><span class="sr-only">{{ t('common.openNav') }}</span></label>
           <span class="font-semibold truncate">{{ title }}</span>
         </div>
         <div class="flex items-center gap-3">
-          <!-- Global project switcher (materials-to-specs §4.1): the global working context, not a page-level filter -->
-          <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-xs btn-outline gap-1.5 max-w-56" :aria-label="t('common.projectScope')">
-              <span class="truncate">{{ currentProjectName }}</span>
-              <span class="text-xs opacity-60">▾</span>
-            </div>
-            <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
-              <li>
-                <button :class="{ active: project.projectId === 0 }" @click="pickProject(0)">{{ t('common.allProjects') }}</button>
-              </li>
-              <li v-for="p in project.projects" :key="p.id">
-                <button :class="{ active: project.projectId === p.id }" @click="pickProject(p.id)">{{ p.name }}</button>
-              </li>
-              <li class="border-t border-base-200 mt-1">
-                <button class="text-primary" @click="router.push('/settings/projects')">{{ t('common.manageProjects') }}</button>
-              </li>
-            </ul>
-          </div>
           <!-- LLM badge noise reduction (P2-4): visible and clickable only to configurators (llm:write / admin) -->
           <button
             v-if="canConfigureLlm"
@@ -42,26 +24,6 @@
             <span class="status" :class="auth.llmAvailable ? 'status-success' : 'status-warning'"></span>
             LLM
           </button>
-          <select
-            v-if="auth.groups.length"
-            class="select select-bordered select-xs w-28"
-            :value="auth.user?.active_group"
-            @change="(e: Event) => auth.switchGroup((e.target as HTMLSelectElement).value)"
-          >
-            <option v-for="g in auth.groups" :key="g" :value="g">{{ groupName(g) }}</option>
-          </select>
-          <!-- Language switch (i18n spec): zh-CN default; en-US takes effect immediately and persists -->
-          <select
-            class="select select-bordered select-xs w-20"
-            :aria-label="t('common.language')"
-            :value="locale"
-            @change="(e: Event) => setLocale((e.target as HTMLSelectElement).value as 'zh-CN' | 'en-US')"
-          >
-            <option value="zh-CN">中文</option>
-            <option value="en-US">English</option>
-          </select>
-          <span class="text-sm">{{ auth.user?.name }}</span>
-          <button class="btn btn-ghost btn-xs" @click="logout">{{ t('common.logout') }}</button>
         </div>
       </header>
 
@@ -71,35 +33,224 @@
       </main>
     </div>
 
-    <!-- Side nav: drawer below <lg (auto-collapses on route change), persistent ≥lg; items from GET /menus (RBAC v2 single source of truth), static array as fallback -->
+    <!-- Side nav: drawer below <lg (auto-collapses on route change), persistent ≥lg with a w-56 ⇄ w-16 collapse rail.
+         Items from GET /menus (RBAC v2 single source of truth), grouped per the sidebar IA spec §2; static array as fallback -->
     <div class="drawer-side z-40">
       <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
-      <aside class="w-56 shrink-0 bg-base-100 border-r border-base-300 flex flex-col">
-        <div class="h-14 flex items-center px-5 text-xl font-bold text-primary">Sentia</div>
-        <nav class="menu px-2 gap-1 overflow-y-auto" aria-label="主导航">
-          <li v-for="item in navItems" :key="item.path">
+      <aside
+        :class="isRail ? 'w-16' : 'w-56'"
+        class="shrink-0 bg-base-100 border-r border-base-300 flex flex-col transition-[width] duration-200 motion-reduce:transition-none"
+      >
+        <!-- Top area (h-14): logo → home, global project switcher, collapse toggle (≥lg only) -->
+        <div class="h-14 shrink-0 flex items-center gap-1 px-2 border-b border-base-300">
+          <router-link
+            to="/"
+            class="btn btn-ghost btn-sm btn-square text-primary shrink-0"
+            :aria-label="t('menu.home')"
+            @click="drawerOpen = false"
+          >
+            <Icon name="hexagon" :size="22" />
+          </router-link>
+          <!-- Global project switcher (materials-to-specs §4.1): the global working context, not a page-level filter -->
+          <div v-if="!isRail" class="dropdown flex-1 min-w-0">
+            <div tabindex="0" role="button" class="btn btn-xs btn-outline gap-1.5 w-full justify-between" :aria-label="t('common.projectScope')">
+              <span class="truncate">{{ currentProjectName }}</span>
+              <span class="text-xs opacity-60">▾</span>
+            </div>
+            <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
+              <li>
+                <button :class="{ active: project.projectId === 0 }" @click="pickProject(0)">{{ t('common.allProjects') }}</button>
+              </li>
+              <li v-for="p in project.projects" :key="p.id">
+                <button :class="{ active: project.projectId === p.id }" @click="pickProject(p.id)">{{ p.name }}</button>
+              </li>
+              <li class="border-t border-base-200 mt-1">
+                <button class="text-primary" @click="router.push('/materials/projects')">{{ t('common.manageProjects') }}</button>
+              </li>
+            </ul>
+          </div>
+          <button
+            class="ms-auto hidden lg:inline-flex btn btn-ghost btn-xs btn-square shrink-0"
+            :aria-label="isRail ? t('common.expandSidebar') : t('common.collapseSidebar')"
+            :title="isRail ? t('common.expandSidebar') : t('common.collapseSidebar')"
+            @click="toggleRail"
+          >
+            <Icon :name="isRail ? 'panel-left-open' : 'panel-left-close'" :size="18" />
+          </button>
+        </div>
+
+        <!-- Grouped two-level nav (sidebar IA §2): group labels are li.menu-title non-links; 设计管理/物料管理 are accordions -->
+        <nav class="menu px-2 py-2 gap-1 overflow-y-auto flex-1 min-h-0" aria-label="主导航">
+          <li v-if="nav.flow.length" class="menu-title" :class="{ 'sr-only': isRail }">{{ t('menu.group.flow') }}</li>
+          <li v-for="item in nav.flow" :key="item.path">
             <router-link
               :to="item.path"
-              :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
+              :class="linkClass(item)"
               :aria-disabled="item.denied || undefined"
-              :title="item.denied || undefined"
+              :title="isRail ? undefined : item.denied || undefined"
+              :data-tip="isRail ? item.name : undefined"
               @click="drawerOpen = false"
-            >{{ item.name }}</router-link>
+            >
+              <Icon :name="item.icon" :size="18" class="shrink-0" />
+              <span :class="{ 'sr-only': isRail }">{{ item.name }}</span>
+            </router-link>
+          </li>
+
+          <!-- 设计管理 accordion (native details: daisyUI menu renders the chevron + nested ul indent) -->
+          <li v-if="nav.design.length">
+            <details :open="isGroupOpen('design')" @toggle="onGroupToggle('design', $event)">
+              <summary
+                :class="{ 'tooltip tooltip-right': isRail }"
+                :data-tip="isRail ? t('menu.design') : undefined"
+                @click.capture="onAccordionHeadClick($event, 'design')"
+              >
+                <Icon name="drafting-compass" :size="18" class="shrink-0" />
+                <span :class="{ 'sr-only': isRail }">{{ t('menu.design') }}</span>
+              </summary>
+              <ul>
+                <li v-for="item in nav.design" :key="item.path">
+                  <router-link
+                    :to="item.path"
+                    :class="linkClass(item)"
+                    :aria-disabled="item.denied || undefined"
+                    :title="isRail ? undefined : item.denied || undefined"
+                    :data-tip="isRail ? item.name : undefined"
+                    @click="drawerOpen = false"
+                  >
+                    <Icon :name="item.icon" :size="18" class="shrink-0" />
+                    <span :class="{ 'sr-only': isRail }">{{ item.name }}</span>
+                  </router-link>
+                </li>
+              </ul>
+            </details>
+          </li>
+
+          <!-- 物料管理 accordion (v-if: hidden entirely when the role sees no material rows) -->
+          <li v-if="nav.materials.length">
+            <details :open="isGroupOpen('materials')" @toggle="onGroupToggle('materials', $event)">
+              <summary
+                :class="{ 'tooltip tooltip-right': isRail }"
+                :data-tip="isRail ? t('menu.materials') : undefined"
+                @click.capture="onAccordionHeadClick($event, 'materials')"
+              >
+                <Icon name="boxes" :size="18" class="shrink-0" />
+                <span :class="{ 'sr-only': isRail }">{{ t('menu.materials') }}</span>
+              </summary>
+              <ul>
+                <li v-for="item in nav.materials" :key="item.path">
+                  <router-link
+                    :to="item.path"
+                    :class="linkClass(item)"
+                    :aria-disabled="item.denied || undefined"
+                    :title="isRail ? undefined : item.denied || undefined"
+                    :data-tip="isRail ? item.name : undefined"
+                    @click="drawerOpen = false"
+                  >
+                    <Icon :name="item.icon" :size="18" class="shrink-0" />
+                    <span :class="{ 'sr-only': isRail }">{{ item.name }}</span>
+                  </router-link>
+                </li>
+              </ul>
+            </details>
+          </li>
+
+          <!-- Chat: last main-nav item (main.flow sort 6 per S1 seed); grayed without chat:use -->
+          <li v-if="nav.chat">
+            <router-link
+              :to="nav.chat.path"
+              :class="linkClass(nav.chat)"
+              :aria-disabled="nav.chat.denied || undefined"
+              :title="isRail ? undefined : nav.chat.denied || undefined"
+              :data-tip="isRail ? nav.chat.name : undefined"
+              @click="drawerOpen = false"
+            >
+              <Icon :name="nav.chat.icon" :size="18" class="shrink-0" />
+              <span :class="{ 'sr-only': isRail }">{{ nav.chat.name }}</span>
+            </router-link>
           </li>
         </nav>
+
+        <!-- Footer (sidebar IA §2/D6/D8): settings link · language + group selects · user row with logout -->
+        <div class="border-t border-base-300 shrink-0 p-2 flex flex-col gap-1">
+          <template v-if="!isRail">
+            <router-link
+              v-if="hasSettings"
+              to="/settings"
+              class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm hover:bg-base-200"
+              :class="{ 'bg-base-200/70': isActive('/settings') }"
+              @click="drawerOpen = false"
+            >
+              <Icon name="settings" :size="18" class="shrink-0" />
+              <span>{{ t('common.settings') }}</span>
+            </router-link>
+            <!-- Language switch (i18n spec): zh-CN default; en-US takes effect immediately and persists.
+                 Same classes/aria-label as the old header select (select.w-20 shape preserved for e2e) -->
+            <div class="flex items-center gap-2">
+              <select
+                class="select select-bordered select-xs w-20"
+                :aria-label="t('common.language')"
+                :value="locale"
+                @change="(e: Event) => setLocale((e.target as HTMLSelectElement).value as 'zh-CN' | 'en-US')"
+              >
+                <option value="zh-CN">中文</option>
+                <option value="en-US">English</option>
+              </select>
+              <select
+                v-if="auth.groups.length"
+                class="select select-bordered select-xs flex-1 min-w-0"
+                :aria-label="t('common.activeGroup')"
+                :value="auth.user?.active_group"
+                @change="(e: Event) => auth.switchGroup((e.target as HTMLSelectElement).value)"
+              >
+                <option v-for="g in auth.groups" :key="g" :value="g">{{ groupName(g) }}</option>
+              </select>
+            </div>
+            <div class="flex items-center gap-2 px-1 pt-1 min-w-0">
+              <Icon name="circle-user-round" :size="18" class="shrink-0 opacity-70" />
+              <span class="text-sm truncate flex-1 min-w-0">{{ auth.user?.name }}</span>
+              <button class="btn btn-ghost btn-xs shrink-0" @click="logout">{{ t('common.logout') }}</button>
+            </div>
+          </template>
+          <template v-else>
+            <!-- Rail footer: icon-only squares with tooltips; selects hidden until expanded -->
+            <router-link
+              v-if="hasSettings"
+              to="/settings"
+              class="btn btn-ghost btn-sm btn-square tooltip tooltip-right mx-auto"
+              :class="{ 'text-primary': isActive('/settings') }"
+              :data-tip="t('common.settings')"
+              @click="drawerOpen = false"
+            >
+              <Icon name="settings" :size="18" />
+            </router-link>
+            <span class="inline-flex justify-center py-1.5 tooltip tooltip-right mx-auto" :data-tip="auth.user?.name">
+              <Icon name="circle-user-round" :size="18" class="opacity-70" />
+              <span class="sr-only">{{ auth.user?.name }}</span>
+            </span>
+            <button
+              class="btn btn-ghost btn-xs btn-square tooltip tooltip-right mx-auto"
+              :aria-label="t('common.logout')"
+              :data-tip="t('common.logout')"
+              @click="logout"
+            >
+              <Icon name="log-out" :size="16" />
+            </button>
+          </template>
+        </div>
       </aside>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { setLocale } from '../i18n'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 import { rbacDeniedText, menuLabel, groupName } from '../ui/labels'
+import Icon from '../ui/Icon.vue'
 
 const { t, locale } = useI18n()
 const auth = useAuth()
@@ -107,8 +258,7 @@ const project = useProject()
 const route = useRoute()
 const router = useRouter()
 
-// Drawer nav below <lg (daisyUI drawer): open/close driven by the #nav-drawer checkbox; collapses on route change
-// (on mobile, picking a menu auto-closes; ≥lg lg:drawer-open keeps the sidebar persistent, checkbox uninvolved)
+// ---------- <lg drawer (daisyUI): unchanged behavior — checkbox-driven, closes on route change ----------
 const drawerOpen = ref(false)
 watch(
   () => route.fullPath,
@@ -117,43 +267,162 @@ watch(
   },
 )
 
-// Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend)
+// ---------- menu registry → grouped nav (sidebar IA §2) ----------
+// Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend).
+// No knowledge-base / system-requirements / defects keys yet — their pages land in P1 (adding keys without routes would dead-link).
 const MENU_PATHS: Record<string, string> = {
-  dashboard: '/', features: '/features', pipelines: '/pipelines', apis: '/apis',
+  features: '/features', pipelines: '/pipelines', apis: '/apis',
   'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
   'test-cases': '/test-cases', sprints: '/sprints',
   releases: '/releases', chat: '/chat',
+  projects: '/materials/projects', repos: '/materials/repos', databases: '/materials/databases',
 }
-// Static fallback (when /menus is unavailable): everyone gets business sections + Q&A grayed out (B2 policy)
-const FALLBACK = [
-  { key: 'dashboard', label: '仪表盘' }, { key: 'features', label: '功能(Feature)' },
-  { key: 'pipelines', label: '执行流水线' }, { key: 'apis', label: 'API 接口' },
-  { key: 'redis-keys', label: '缓存设计' }, { key: 'enum-designs', label: '枚举设计' },
-  { key: 'database-designs', label: '数据库设计' }, { key: 'test-cases', label: '测试用例' },
-  { key: 'sprints', label: '迭代' }, { key: 'releases', label: '发布记录' },
-  { key: 'chat', label: 'Chatbot' },
+// Icon per menu key (spec §2 lucide map; Icon.vue falls back to a placeholder circle for unknown names)
+const MENU_ICONS: Record<string, string> = {
+  sprints: 'milestone', features: 'clipboard-list', 'test-cases': 'flask-conical',
+  releases: 'rocket', pipelines: 'workflow', chat: 'message-square',
+  apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
+  projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
+}
+// Static fallback (when /menus is unavailable): business sections + chat grayed (B2 policy).
+// Mirrors the S1 seed minus the disabled dashboard; materials rows omitted — they are material:write
+// (admin/project_admin only) and the degraded path has no matrix to gate them with.
+const FALLBACK: { key: string; label: string; group: string; sort: number }[] = [
+  { key: 'sprints', label: '版本规划', group: 'main.flow', sort: 1 },
+  { key: 'features', label: '业务需求', group: 'main.flow', sort: 2 },
+  { key: 'test-cases', label: '测试用例', group: 'main.flow', sort: 3 },
+  { key: 'releases', label: '发布记录', group: 'main.flow', sort: 4 },
+  { key: 'pipelines', label: '执行流水线', group: 'main.flow', sort: 5 },
+  { key: 'apis', label: 'API 接口', group: 'main.design', sort: 1 },
+  { key: 'redis-keys', label: '缓存设计', group: 'main.design', sort: 2 },
+  { key: 'database-designs', label: '数据库设计', group: 'main.design', sort: 3 },
+  { key: 'enum-designs', label: '枚举设计', group: 'main.design', sort: 4 },
+  { key: 'chat', label: 'Chatbot', group: 'main.flow', sort: 6 },
 ]
 
-const mainMenu = computed(() => {
-  const rows = auth.mainMenus.length
-    ? auth.mainMenus.map((m) => ({ key: m.key, name: menuLabel(m.key, m.label) }))
+interface NavItem {
+  key: string
+  path: string
+  name: string
+  icon: string
+  denied?: string
+}
+
+const menuRows = computed(() => {
+  const rows: { key: string; label?: string; group: string; sort: number }[] = auth.mainMenus.length
+    ? auth.mainMenus.map((m) => ({ key: m.key, label: m.label, group: m.group, sort: m.sort }))
     : FALLBACK
-  return rows.filter((m) => MENU_PATHS[m.key]).map((m) => ({ ...m, path: MENU_PATHS[m.key] }))
-})
-// Settings entry: visible if any settings section is (the main menu has no settings item; sections render inside the Settings page)
-const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.length)
-const navItems = computed(() => {
-  const items = mainMenu.value.map((m) => ({
-    path: m.path,
-    name: m.key === 'chat' ? menuLabel('chat', 'Chat') : m.name,
-    denied: m.key === 'chat' && !auth.can('chat:use') ? rbacDeniedText(['chat:use']) : undefined,
-  }))
-  if (hasSettings.value) items.push({ path: '/settings', name: t('common.settings'), denied: undefined })
-  return items
+  return rows.filter((r) => MENU_PATHS[r.key]).map((r) => ({ ...r, path: MENU_PATHS[r.key] }))
 })
 
+function toItems(rows: { key: string; label?: string; path: string }[]): NavItem[] {
+  return rows.map((r) => ({
+    key: r.key,
+    path: r.path,
+    name: menuLabel(r.key, r.label ?? r.key),
+    icon: MENU_ICONS[r.key] ?? '',
+    denied: r.key === 'chat' && !auth.can('chat:use') ? rbacDeniedText(['chat:use']) : undefined,
+  }))
+}
+
+// Grouped nav: flow items (chat detached — it renders last per the S1 sort), the two accordion groups, chat last
+const nav = computed(() => {
+  const bySort = (a: { sort: number }, b: { sort: number }) => a.sort - b.sort
+  return {
+    flow: toItems(menuRows.value.filter((r) => r.group === 'main.flow' && r.key !== 'chat').sort(bySort)),
+    design: toItems(menuRows.value.filter((r) => r.group === 'main.design').sort(bySort)),
+    materials: toItems(menuRows.value.filter((r) => r.group === 'main.materials').sort(bySort)),
+    chat: toItems(menuRows.value.filter((r) => r.key === 'chat'))[0],
+  }
+})
+
+// Settings entry: visible if any settings section is (sections render inside the Settings page)
+const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.length)
+
 const isActive = (path: string) => (path === '/' ? route.path === '/' : route.path.startsWith(path))
-const title = computed(() => navItems.value.find((m) => isActive(m.path))?.name || 'Sentia')
+// Page title derives from the active nav item — flat scan covers accordion children (/materials/*, design items) too.
+// '/' keeps its Dashboard title (D2 removed the menu item, not the home page), so post-login header stays 仪表盘.
+const title = computed(() => {
+  const flat: { path: string; name: string }[] = [{ path: '/', name: menuLabel('dashboard', 'Dashboard') }]
+  flat.push(...nav.value.flow, ...nav.value.design, ...nav.value.materials)
+  if (nav.value.chat) flat.push(nav.value.chat)
+  if (hasSettings.value) flat.push({ path: '/settings', name: t('common.settings') })
+  return flat.find((m) => isActive(m.path))?.name || 'Sentia'
+})
+
+// Rail-mode link classes: daisyUI 5 menu-active for the current item, tooltip-right reveals the sr-only label on hover
+function linkClass(item: NavItem) {
+  return {
+    'menu-active': isActive(item.path),
+    'opacity-50': item.denied,
+    'rounded-lg': true,
+    'tooltip tooltip-right': isRail.value,
+  }
+}
+
+// ---------- collapse rail (≥lg only, spec §6): w-56 ⇄ w-16, persisted + Ctrl/Cmd+B ----------
+const RAIL_KEY = 'sentia_sidebar_collapsed'
+const railPref = ref(localStorage.getItem(RAIL_KEY) === '1')
+watch(railPref, (v) => localStorage.setItem(RAIL_KEY, v ? '1' : '0'))
+
+// The rail exists only ≥lg (daisyUI lg = 64rem); below that the overlay drawer mechanism is untouched (§13)
+const isDesktop = ref(true)
+let mq: MediaQueryList | null = null
+const isRail = computed(() => railPref.value && isDesktop.value)
+
+function toggleRail() {
+  railPref.value = !railPref.value
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'b') return
+  // Don't hijack Ctrl/Cmd+B while typing in form fields (spec §6)
+  const el = e.target as HTMLElement | null
+  const tag = el?.tagName?.toLowerCase() ?? ''
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || el?.isContentEditable) return
+  e.preventDefault()
+  if (isDesktop.value) toggleRail()
+}
+
+// ---------- accordion open state: persisted set + auto-expand on active child ----------
+const MENU_OPEN_KEY = 'sentia_menu_open'
+function loadOpenGroups(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(MENU_OPEN_KEY) || '[]')
+    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+const openGroups = ref<string[]>(loadOpenGroups())
+watch(openGroups, (v) => localStorage.setItem(MENU_OPEN_KEY, JSON.stringify(v)))
+
+function setOpen(key: string, open: boolean) {
+  openGroups.value = open
+    ? [...new Set([...openGroups.value, key])]
+    : openGroups.value.filter((k) => k !== key)
+}
+// Effective open = user-persisted state ∪ groups with an active child (auto-expand, §6)
+const isGroupOpen = (key: 'design' | 'materials') => {
+  const active =
+    key === 'design'
+      ? nav.value.design.some((i) => isActive(i.path))
+      : nav.value.materials.some((i) => isActive(i.path))
+  return openGroups.value.includes(key) || active
+}
+// details @toggle: sync user toggles back into the persisted state
+function onGroupToggle(key: 'design' | 'materials', e: Event) {
+  setOpen(key, (e.target as HTMLDetailsElement).open)
+}
+// P0 rail simplification (hover flyout is P2): clicking an accordion head in rail mode expands
+// the full sidebar and opens that group instead of toggling a 16px-wide submenu
+function onAccordionHeadClick(e: MouseEvent, key: 'design' | 'materials') {
+  if (!isRail.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  railPref.value = false
+  setOpen(key, true)
+}
 
 const currentProjectName = computed(
   () => project.projects.find((p) => p.id === project.projectId)?.name || t('common.allProjects'),
@@ -170,7 +439,12 @@ const canConfigureLlm = computed(() => auth.can('llm:write'))
 onMounted(() => {
   if (!auth.user) auth.fetchMe().catch(() => {})
   project.ensureLoaded()
+  mq = window.matchMedia('(min-width: 64rem)')
+  isDesktop.value = mq.matches
+  mq.addEventListener('change', (e) => (isDesktop.value = e.matches))
+  window.addEventListener('keydown', onKeydown)
 })
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 // ---------- ?project= two-way sync (§4.1/§9.5) ----------
 function queryProjectId(): number {

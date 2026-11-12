@@ -199,7 +199,7 @@ async function load() {
 
 // Jump to that project's repo list: ?project= is adopted by the Layout syncer as the globally selected project (§4.2)
 function goRepos(row: any) {
-  router.push({ path: '/settings/repos', query: { project: String(row.id) } })
+  router.push({ path: '/materials/repos', query: { project: String(row.id) } })
 }
 function openCreate() {
   if (!canWrite.value) return

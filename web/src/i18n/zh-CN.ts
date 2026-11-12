@@ -1,12 +1,16 @@
 // zh-CN dictionary (i18n spec 2026-11-11-i18n): display-layer Chinese translations keyed off the English DB baseline.
 export default {
   menu: {
-    dashboard: '仪表盘', features: '功能', pipelines: '执行流水线', apis: 'API 接口',
+    dashboard: '仪表盘', features: '业务需求', pipelines: '执行流水线', apis: 'API 接口',
     'redis-keys': '缓存设计', 'enum-designs': '枚举设计', 'database-designs': '数据库设计',
-    'test-cases': '测试用例', sprints: '迭代', releases: '发布记录',
+    'test-cases': '测试用例', sprints: '版本规划', releases: '发布记录',
     chat: '问答', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织与权限',
     projects: '项目管理', audit: '审计日志',
+    // sidebar IA（2026-11-12）新增可见文案：logo aria-label、分组标签、手风琴父级
+    home: 'Sentia 首页',
+    design: '设计管理', materials: '物料管理',
+    group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境' },
   },
   group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构' },
   action: {
@@ -25,7 +29,8 @@ export default {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',
     allProjects: '全部项目', manageProjects: '管理项目 →', projectScope: '全局项目范围',
     settingsSections: '设置分区', noSections: '当前角色无可访问的设置分区，如需配置请联系系统管理员。',
-    language: '语言', openNav: '打开导航',
+    language: '语言', openNav: '打开导航', activeGroup: '当前用户组',
+    collapseSidebar: '收起侧栏', expandSidebar: '展开侧栏',
     requestFailed: '请求失败',
   },
   // Error-code namespace (error-code spec §5.2): keys = backend errcode registry codes verbatim;

@@ -7,6 +7,10 @@ export default {
     chat: 'Chat', llm: 'Model Settings', repos: 'Services & Repos', databases: 'Databases',
     probes: 'Probes', templates: 'Templates', plugins: 'Plugins', org: 'Organization & Roles',
     projects: 'Projects', audit: 'Audit Log',
+    // sidebar IA (2026-11-12) new visible copy: logo aria-label, group labels, accordion parents
+    home: 'Sentia Home',
+    design: 'Design', materials: 'Materials',
+    group: { flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment' },
   },
   group: { product: 'Product', development: 'Development', testing: 'Testing', operations: 'Operations', architect: 'Architect' },
   action: {
@@ -25,7 +29,8 @@ export default {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',
     allProjects: 'All projects', manageProjects: 'Manage projects →', projectScope: 'Global project scope',
     settingsSections: 'Sections', noSections: 'No settings sections available for your role. Contact an administrator.',
-    language: 'Language', openNav: 'Open navigation',
+    language: 'Language', openNav: 'Open navigation', activeGroup: 'Active group',
+    collapseSidebar: 'Collapse sidebar', expandSidebar: 'Expand sidebar',
     requestFailed: 'Request failed',
   },
   // Error-code namespace (error-code spec §5.2): keys verbatim from the backend
