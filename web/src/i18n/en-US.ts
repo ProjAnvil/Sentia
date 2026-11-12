@@ -155,6 +155,12 @@ export default {
     repoList: 'Repositories',
     docTabs: 'Document kind',
     docUnit: 'docs',
+    // Cross-repo search (sidebar IA §14.10): client-side filter over repo name / doc kind / content
+    searchLabel: 'Search knowledge base',
+    searchPlaceholder: 'Search repos / doc kinds / content',
+    matchCount: '{matched} of {total} repos match',
+    emptyFiltered: 'No knowledge base content matches your search',
+    clearSearch: 'Clear search',
   },
   // Defects domain (sidebar IA S6-S10): source/flow action copy consumed by the S10 pages;
   // severity/status badge copy lives in labels.ts (single display source).

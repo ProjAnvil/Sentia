@@ -154,6 +154,12 @@ export default {
     repoList: '代码库列表',
     docTabs: '文档类型',
     docUnit: '篇',
+    // 跨库搜索（sidebar IA §14.10）：client-side 过滤 repo 名/文档类型/内容
+    searchLabel: '搜索知识库',
+    searchPlaceholder: '搜索代码库 / 文档类型 / 内容',
+    matchCount: '命中 {matched} / {total} 个代码库',
+    emptyFiltered: '没有匹配的知识库内容',
+    clearSearch: '清除搜索',
   },
   // Defects domain (sidebar IA S6-S10): source/transition button strings are consumed by the S10 page; severity/status badge strings live in labels.ts (single display source).
   // flow.wont_fix and status.wont_fix key names aligned (both underscored, matching the status values).
