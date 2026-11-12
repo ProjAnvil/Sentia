@@ -470,13 +470,26 @@ func (s *Store) UpdateFeature(f *model.Feature) error {
 	}).Error
 }
 
-// DeleteFeature deletes a feature and cascades cleanup of PRD-level declarations and system requirements (spec §9.2/§9.3).
+// DeleteFeature deletes a feature and cascades cleanup of PRD-level declarations, system
+// requirements (spec §9.2/§9.3) and the feature's defects with their defect_events rows
+// (sidebar IA §14.5 orphan rule: a defect without its feature must not linger in lists —
+// defects carry no standalone value outside the feature lifecycle). defect_events are
+// removed through a defect-id subselect BEFORE the defects themselves (events have no
+// feature_id column); test_cases are deliberately NOT cascaded (ledger ruling: historical
+// execution evidence outlives its feature).
 func (s *Store) DeleteFeature(id int64) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("feature_id = ?", id).Delete(&model.FeatureRepo{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("feature_id = ?", id).Delete(&model.SystemRequirement{}).Error; err != nil {
+			return err
+		}
+		defectIDs := tx.Model(&model.Defect{}).Select("id").Where("feature_id = ?", id)
+		if err := tx.Where("defect_id IN (?)", defectIDs).Delete(&model.DefectEvent{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("feature_id = ?", id).Delete(&model.Defect{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&model.Feature{}, id).Error

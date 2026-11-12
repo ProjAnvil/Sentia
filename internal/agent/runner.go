@@ -491,24 +491,28 @@ func (r *Runner) emit(pipelineID int64, channel, text string, data map[string]an
 // the run. Best-effort: a linkage error is logged and never fails the pipeline; a nil store/report
 // guard keeps the path safe for reduced wiring. No reproduction fields exist on a parsed test case,
 // so the three reproduction segments stay empty (the run context goes into the description).
+// The summary event counts only upserts that returned nil (a dedup no-op also counts: the failure
+// was absorbed by an existing row) — attempted-but-failed linkages are excluded so the event never
+// overstates what actually landed.
 func (r *Runner) linkAutoDefects(p *model.AgentPipeline, report *TestReport) {
 	if r.St == nil || report == nil {
 		return
 	}
-	fails := 0
+	linked := 0
 	for _, c := range report.Cases {
 		if c.Result != "fail" {
 			continue
 		}
-		fails++
 		title := "[自动] 用例 " + c.Name + " 失败"
 		desc := fmt.Sprintf("流水线 #%d 测试阶段用例失败(耗时 %s)", p.ID, c.Duration)
 		if err := r.St.UpsertAutoDefect(p.ID, 0, title, desc, "", "", ""); err != nil {
 			log.Printf("[runner] pipeline %d auto defect %q failed: %v", p.ID, c.Name, err)
+			continue
 		}
+		linked++
 	}
-	if fails > 0 {
-		r.emit(p.ID, "test", fmt.Sprintf("失败用例 %d 个,已自动联动缺陷", fails), nil)
+	if linked > 0 {
+		r.emit(p.ID, "test", fmt.Sprintf("已自动联动缺陷 %d 条", linked), nil)
 	}
 }
 

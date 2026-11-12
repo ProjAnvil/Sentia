@@ -29,7 +29,8 @@ func openMaterialStore(t *testing.T) *Store {
 		&model.Repo{}, &model.RepoFile{}, &model.RepoGroup{}, &model.Database{},
 		&model.Requirement{}, &model.RequirementRepo{},
 		&model.FeatureRepo{}, &model.SystemRequirement{},
-		&model.Release{}, &model.TestCase{}, &model.AgentPipeline{}); err != nil {
+		&model.Release{}, &model.TestCase{}, &model.AgentPipeline{},
+		&model.Defect{}, &model.DefectEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{db: db}
@@ -219,6 +220,84 @@ func TestDeleteFeatureAndRepoCascade(t *testing.T) {
 	list, err = s.ListSystemRequirements(f2.ID)
 	if err != nil || len(list) != 1 || list[0].RepoID != r2.ID {
 		t.Fatalf("删 repo 后系统需求应只留 r2 侧: %+v %v", list, err)
+	}
+}
+
+// TestDeleteFeatureDefectCascade sidebar IA §14.5 orphan rule: deleting a feature removes its
+// defects and their defect_events (events go through a defect-id subselect — they carry no
+// feature_id), while the feature's test_cases REMAIN (ledger ruling: execution evidence outlives
+// the feature) and another feature's defects/events stay untouched.
+func TestDeleteFeatureDefectCascade(t *testing.T) {
+	s := openMaterialStore(t)
+	p := matProject(t, s, "proj")
+	f1, f2 := matFeature(t, s, p, "F1", 0), matFeature(t, s, p, "F2", 0)
+
+	d1 := &model.Defect{Title: "F1 defect", Severity: "major", FeatureID: f1.ID}
+	if err := s.CreateDefect(d1); err != nil {
+		t.Fatal(err)
+	}
+	d2 := &model.Defect{Title: "F2 defect", Severity: "minor", FeatureID: f2.ID}
+	if err := s.CreateDefect(d2); err != nil {
+		t.Fatal(err)
+	}
+	// Event rows are inserted directly (TransitionDefect would also write audits, a table
+	// this fixture does not migrate).
+	for _, d := range []*model.Defect{d1, d2} {
+		if err := s.DB().Create(&model.DefectEvent{
+			DefectID: d.ID, FromStatus: "open", ToStatus: "in_progress", Actor: "t", At: Now(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	tc := &model.TestCase{FeatureID: f1.ID, Title: "F1 case", CreatedAt: Now()}
+	if err := s.DB().Create(tc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteFeature(f1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	var n int64
+	if err := s.DB().Model(&model.Defect{}).Where("feature_id = ?", f1.ID).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("删 feature 后缺陷应级联删除, got %d", n)
+	}
+	if err := s.DB().Model(&model.DefectEvent{}).Where("defect_id = ?", d1.ID).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("删 feature 后缺陷事件应随缺陷删除, got %d", n)
+	}
+	if err := s.DB().Model(&model.Feature{}).Where("id = ?", f1.ID).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("feature 本体应删除, got %d", n)
+	}
+
+	// Ledger ruling: the deleted feature's test cases REMAIN.
+	if err := s.DB().Model(&model.TestCase{}).Where("id = ?", tc.ID).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("test_cases 不级联(台账裁决), got %d", n)
+	}
+
+	// Isolation: the other feature's defect + event survive.
+	if err := s.DB().Model(&model.Defect{}).Where("id = ?", d2.ID).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("他 feature 的缺陷不应误删, got %d", n)
+	}
+	if err := s.DB().Model(&model.DefectEvent{}).Where("defect_id = ?", d2.ID).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("他 feature 的缺陷事件不应误删, got %d", n)
 	}
 }
 

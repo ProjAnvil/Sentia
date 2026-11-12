@@ -967,6 +967,17 @@ func TestLinkAutoDefects(t *testing.T) {
 		t.Fatalf("标题应取自用例名: %q / %q", defects[0].Title, defects[1].Title)
 	}
 
+	// Summary event counts only successful upserts: both failing cases linked -> exactly one
+	// test-channel event carrying the count.
+	sumEvs := []model.AgentPipelineEvent{}
+	if err := st.db.Where("pipeline_id = ? AND channel = ?", p.ID, "test").
+		Order("seq").Find(&sumEvs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(sumEvs) != 1 || !strings.Contains(sumEvs[0].Payload, "已自动联动缺陷 2 条") {
+		t.Fatalf("联动汇总事件应恰一条且计数为成功数: %+v", sumEvs)
+	}
+
 	// Same-run replay: no new rows, no new events.
 	r.linkAutoDefects(p, report)
 	var n int64
@@ -1000,4 +1011,42 @@ func TestLinkAutoDefects(t *testing.T) {
 
 	// Nil report (no test command path handled upstream) must not panic.
 	r.linkAutoDefects(p, nil)
+}
+
+// TestLinkAutoDefectsFailureNoSummaryEvent: the summary event counts only successful upserts —
+// when every linkage errors (here: the pipeline row is gone, so UpsertAutoDefect's create path
+// cannot resolve the run), no defects land and no test-channel event is emitted.
+func TestLinkAutoDefectsFailureNoSummaryEvent(t *testing.T) {
+	st := openRunnerStore(t)
+	p := &model.AgentPipeline{
+		FeatureID: 42, RepoID: 7, SpecVersion: 1, SpecSnapshot: "s", PlanSnapshot: "p",
+		PluginSnapshot: "[]", BaseBranch: "main", BranchName: "b", Executor: "fake",
+		Status: "testing", Stage: "testing", CreatedBy: "tester",
+	}
+	if err := st.db.Create(p).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Remove the run row: every UpsertAutoDefect now fails its pipeline lookup.
+	if err := st.db.Delete(&model.AgentPipeline{}, p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{St: st}
+	r.linkAutoDefects(p, &TestReport{Cmd: "go test ./... -json", Cases: []TestCase{
+		{Name: "TestX", Result: "fail", Duration: "1s"},
+		{Name: "TestY", Result: "fail", Duration: "1s"},
+	}})
+	var n int64
+	if err := st.db.Model(&model.Defect{}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("联动全部失败不应落数据, got %d", n)
+	}
+	if err := st.db.Model(&model.AgentPipelineEvent{}).
+		Where("pipeline_id = ? AND channel = ?", p.ID, "test").Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("零成功联动不应发汇总事件, got %d", n)
+	}
 }

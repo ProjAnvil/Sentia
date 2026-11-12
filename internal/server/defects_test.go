@@ -352,11 +352,34 @@ func TestDefectValidation(t *testing.T) {
 	if code != fiber.StatusBadRequest || defectErrBody(t, raw).Code != "VALIDATION_INVALID_PARAM" {
 		t.Errorf("bad severity = %d %s, want 400 VALIDATION_INVALID_PARAM", code, raw)
 	}
+	// feature_id must reference a real feature (§14.5): zero (absent) or negative -> 400
+	// VALIDATION_INVALID_PARAM on both create and the full-replace update.
+	for _, fid := range []any{0, -1} {
+		code, raw = designReq(t, app, token, "POST", "/api/defects", map[string]any{
+			"title": "x", "severity": "major", "feature_id": fid,
+		})
+		if code != fiber.StatusBadRequest || defectErrBody(t, raw).Code != "VALIDATION_INVALID_PARAM" {
+			t.Errorf("POST feature_id=%v = %d %s, want 400 VALIDATION_INVALID_PARAM", fid, code, raw)
+		}
+	}
+	code, raw = designReq(t, app, token, "POST", "/api/defects", map[string]any{
+		"title": "x", "severity": "major", // feature_id entirely absent
+	})
+	if code != fiber.StatusBadRequest || defectErrBody(t, raw).Code != "VALIDATION_INVALID_PARAM" {
+		t.Errorf("POST without feature_id = %d %s, want 400 VALIDATION_INVALID_PARAM", code, raw)
+	}
+	// Valid create with a real feature_id is unchanged (happy path also covers this shape).
 	id := defectCreate(t, app, token, f, "valid", "minor")
 	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/defects/%d", id), map[string]any{
 		"title": "x", "severity": "critical", "feature_id": f.ID,
 	})
 	if code != fiber.StatusBadRequest || defectErrBody(t, raw).Code != "VALIDATION_INVALID_PARAM" {
 		t.Errorf("PUT bad severity = %d %s, want 400 VALIDATION_INVALID_PARAM", code, raw)
+	}
+	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/defects/%d", id), map[string]any{
+		"title": "x", "severity": "major", "feature_id": 0,
+	})
+	if code != fiber.StatusBadRequest || defectErrBody(t, raw).Code != "VALIDATION_INVALID_PARAM" {
+		t.Errorf("PUT feature_id=0 = %d %s, want 400 VALIDATION_INVALID_PARAM (update must not orphan the defect)", code, raw)
 	}
 }

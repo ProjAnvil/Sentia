@@ -44,8 +44,10 @@ func (s *Server) handleDefects(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// handleCreateDefect files a new defect (MVP: manual source only). Title and severity are
-// required; status/source are server-set (open/manual), never client-chosen.
+// handleCreateDefect files a new defect (MVP: manual source only). Title, severity and a
+// feature_id > 0 are required (§14.5: a defect must be born attached to a real feature —
+// feature_id=0 would render it invisible in feature-scoped views); status/source are
+// server-set (open/manual), never client-chosen.
 func (s *Server) handleCreateDefect(c *fiber.Ctx) error {
 	u, err := s.require(c, "defect:write")
 	if err != nil {
@@ -61,6 +63,10 @@ func (s *Server) handleCreateDefect(c *fiber.Ctx) error {
 	if !model.ValidDefectSeverity(d.Severity) {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
 			fmt.Sprintf("severity must be one of blocker|major|minor, got %q", d.Severity))
+	}
+	if d.FeatureID <= 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"feature_id must reference an existing feature (> 0)")
 	}
 	// Project ownership check: without global authorization (via overlay), creation is
 	// limited to one's own member projects (same shape as test-case creation).
@@ -87,8 +93,10 @@ func (s *Server) handleGetDefect(c *fiber.Ctx) error {
 	return c.JSON(d)
 }
 
-// handleUpdateDefect replaces the editable fields (severity re-validated; status changes
-// go through the transition endpoint).
+// handleUpdateDefect replaces the editable fields (severity re-validated; feature_id must
+// stay a positive id — the update is full-replace, so an absent/zero feature_id would
+// detach the defect from its feature and orphan it; status changes go through the
+// transition endpoint).
 func (s *Server) handleUpdateDefect(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "defect:write", s.projectOfDefect(id))
@@ -105,6 +113,10 @@ func (s *Server) handleUpdateDefect(c *fiber.Ctx) error {
 	if !model.ValidDefectSeverity(d.Severity) {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
 			fmt.Sprintf("severity must be one of blocker|major|minor, got %q", d.Severity))
+	}
+	if d.FeatureID <= 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"feature_id must reference an existing feature (> 0)")
 	}
 	d.ID = id
 	if err := s.St.UpdateDefect(&d); err != nil {
