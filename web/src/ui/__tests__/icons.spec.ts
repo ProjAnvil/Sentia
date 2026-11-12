@@ -1,0 +1,45 @@
+// icons.ts — registry completeness + fallback (task 6).
+import { describe, it, expect } from 'vitest'
+import { icons, getIconBody } from '../icons'
+
+// Sidebar-IA spec §2/D5: the hand-picked lucide subset the rail/flyout relies on.
+const EXPECTED_NAMES = [
+  'book-open', 'bot', 'boxes', 'bug', 'chevrons-up-down', 'circle-user-round',
+  'clipboard-list', 'database', 'database-zap', 'drafting-compass', 'flask-conical',
+  'folder-kanban', 'git-branch', 'hexagon', 'languages', 'layers', 'list-tree',
+  'log-out', 'message-square', 'milestone', 'panel-left-close', 'panel-left-open',
+  'plus', 'rocket', 'server', 'settings', 'workflow', 'braces',
+]
+
+describe('icons registry', () => {
+  it('contains exactly the 28 expected icon names', () => {
+    expect(Object.keys(icons).sort()).toEqual([...EXPECTED_NAMES].sort())
+    expect(Object.keys(icons)).toHaveLength(28)
+  })
+
+  it('every entry is non-empty inner SVG markup', () => {
+    for (const [name, body] of Object.entries(icons)) {
+      expect(body.length, name).toBeGreaterThan(0)
+      expect(body.startsWith('<'), name).toBe(true)
+      expect(body, name).toMatch(/\/>|><\//)
+    }
+  })
+
+  it('entries carry no stroke-width overrides (attrs live on the <svg> root)', () => {
+    for (const [name, body] of Object.entries(icons)) {
+      expect(body, name).not.toMatch(/stroke-width/)
+    }
+  })
+})
+
+describe('getIconBody', () => {
+  it('returns the registry body for known names', () => {
+    expect(getIconBody('hexagon')).toBe(icons.hexagon)
+    expect(getIconBody('panel-left-close')).toBe(icons['panel-left-close'])
+  })
+
+  it('returns undefined for unknown names (caller renders fallback)', () => {
+    expect(getIconBody('no-such-icon')).toBeUndefined()
+    expect(getIconBody('')).toBeUndefined()
+  })
+})
