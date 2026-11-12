@@ -1,6 +1,7 @@
 // Sidebar IA 新增覆盖（spec §2/§6/D4，2026-11-12）：
 // 1) collapse rail：≥lg 点收起按钮 → aside w-16 图标态（tooltip/sr-only 文本）→ reload 持久 → Ctrl+B 展开；
 // 2) 物料管理组可见性：dev（无 material:write）整组不渲染，project_admin 可见三子项链至 /materials/*；
+//    S6 rider：padmin 走 /materials/projects 页面照常渲染（/api/groups 读门 OR 分支放行）；
 // 3) 旧深链 /settings/repos → /materials/repos（路由级 redirect，页面照常渲染）。
 // 注意：rail 态手风琴无 hover flyout（P0 简化：点组头直接展开全侧栏），不做 flyout 断言。
 import { test, expect } from '@playwright/test'
@@ -58,6 +59,13 @@ test.describe('物料管理组可见性（spec D4：material:write → admin/pro
     // 子项可跳转
     await nav.locator('a[href="/materials/repos"]').click()
     await expect(page).toHaveURL(/\/materials\/repos$/)
+
+    // S6 rider（S5 review）：/materials/projects 同时读 /api/projects+/api/groups（归属组下拉），
+    // 读门 OR 分支放行 /api/groups 后 padmin 页面照常渲染（无 ErrorState/错误 toast，项目行可见）
+    await page.goto('/materials/projects')
+    await expect(page).toHaveURL(/\/materials\/projects$/)
+    await expect(page.getByRole('cell', { name: 'Jiade 银行微缩系统' })).toBeVisible()
+    await expect(page.locator('[role="alert"]')).toHaveCount(0)
   })
 })
 

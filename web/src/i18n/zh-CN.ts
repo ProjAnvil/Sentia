@@ -131,6 +131,21 @@ export default {
     featureTotal: '功能总数', running: '运行中', waitingReview: '等审核',
     failedToday: '今日失败', doneToday: '今日完成',
   },
+  // 系统需求页 + Feature 执行 tab（sidebar IA S6，spec §4/§5）：列表列/筛选/空态/执行视图
+  sysreq: {
+    filterAll: '全部', filterRunning: '执行中',
+    colFeature: 'Feature', colRepo: 'Repo', colTitle: 'SR 标题', colSource: '来源',
+    colVersions: '分片版本数', colRunning: '在跑数',
+    searchPh: '搜索 Feature / Repo / 标题',
+    emptyGuide: '还没有系统需求——在业务需求详情中拆分系统需求（需求条目 × 微服务）。',
+    goFeatures: '去业务需求',
+    emptyFiltered: '当前过滤条件下没有系统需求',
+    execTab: '执行',
+    execNew: '新建流水线',
+    execColPipeline: '流水线', execColStage: '阶段进度', execColStatus: '状态', execColTime: '时间',
+    execEmpty: '该功能还没有执行流水线——把定稿 spec 派发给 Agent，自动完成编码、测试与报告。',
+    execLoadFailed: '执行列表加载失败', retry: '重试',
+  },
   // Defects 域（sidebar IA S6-S10）：严重度/状态/来源徽章 + 流转按钮文案（S10 页面消费，词条先落）
   defect: {
     severity: { blocker: '阻塞', major: '严重', minor: '一般' },

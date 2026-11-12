@@ -5,6 +5,7 @@ package store
 
 import (
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -62,6 +63,63 @@ func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequireme
 		rows[i].SystemRequirement.RequirementTitle = rows[i].RequirementTitle
 		out[i] = rows[i].SystemRequirement
 	}
+	return out, err
+}
+
+// SysReqListItem is one row of the global system-requirements list (sidebar IA spec §3/§5):
+// the shard plus feature/repo projections, spec-version count and running-pipeline count.
+type SysReqListItem struct {
+	ID               int64  `json:"id"`
+	FeatureID        int64  `json:"feature_id"`
+	FeatureTitle     string `json:"feature_title"`
+	RepoID           int64  `json:"repo_id"`
+	RepoName         string `json:"repo_name"`
+	Title            string `json:"title"`
+	RequirementID    int64  `json:"requirement_id"`
+	RequirementTitle string `json:"requirement_title"`
+	SpecVersionCount int64  `json:"spec_version_count"`
+	RunningPipelines int64  `json:"running_pipelines"`
+}
+
+// sysReqRunningStatuses builds the SQL IN-list of running statuses for the running-pipeline
+// count. Single source of truth: pipelineRunningStatuses (agent.go) — the same aggregate the
+// kanban "running" summary uses (queued intentionally excluded: it has not started executing).
+func sysReqRunningStatusSQL() string {
+	quoted := make([]string, len(pipelineRunningStatuses))
+	for i, s := range pipelineRunningStatuses {
+		quoted[i] = "'" + s + "'"
+	}
+	return "(" + strings.Join(quoted, ",") + ")"
+}
+
+// ListSystemRequirementsGlobal lists system requirements across features for the new
+// /system-requirements page (sidebar IA §3/§5): joins features (project filter + title) and
+// repos (name), LEFT JOINs the source requirement (0 = technical requirement, empty title),
+// and carries two correlated subquery counts — shard spec versions and running pipelines
+// (status IN the running set). executionsOnly (view=executions) keeps only shards with
+// running_pipelines > 0. all=false narrows to the given project ids (empty slice = none).
+func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all, executionsOnly bool) ([]SysReqListItem, error) {
+	runningSQL := "SELECT COUNT(*) FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id AND ap.status IN " + sysReqRunningStatusSQL()
+	q := s.db.Table("system_requirements AS sr").
+		Select(`sr.id, sr.feature_id, f.title AS feature_title, sr.repo_id, r.name AS repo_name,
+		  sr.title, sr.requirement_id, COALESCE(q.title, '') AS requirement_title,
+		  (SELECT COUNT(*) FROM specs sp WHERE sp.system_requirement_id = sr.id) AS spec_version_count,
+		  (`+runningSQL+`) AS running_pipelines`).
+		Joins("JOIN features f ON f.id = sr.feature_id").
+		Joins("JOIN repos r ON r.id = sr.repo_id").
+		Joins("LEFT JOIN requirements q ON q.id = sr.requirement_id").
+		Order("sr.feature_id DESC, sr.sort_order, sr.id")
+	if !all {
+		if len(projectIDs) == 0 {
+			return []SysReqListItem{}, nil
+		}
+		q = q.Where("f.project_id IN ?", projectIDs)
+	}
+	if executionsOnly {
+		q = q.Where("("+runningSQL+") > 0")
+	}
+	out := []SysReqListItem{}
+	err := q.Scan(&out).Error
 	return out, err
 }
 

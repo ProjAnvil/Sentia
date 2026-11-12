@@ -138,17 +138,18 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 			t.Fatalf("dev 不应见物料菜单 %s（material:write 收窄, spec D4）: %+v", k, devMenus)
 		}
 	}
-	// sidebar IA spec D2: dashboard disabled in the registry → invisible to everyone
-	if has(devMenus, "dashboard") {
-		t.Fatalf("dashboard 已下线（enabled=false, spec D2）: %+v", devMenus)
+	// sidebar IA spec D2: dashboard disabled in the registry → invisible to everyone.
+	// S6 (spec §4): pipelines joins it — the list page redirects to /system-requirements?view=executions.
+	if has(devMenus, "dashboard") || has(devMenus, "pipelines") {
+		t.Fatalf("dashboard/pipelines 已下线（enabled=false, spec D2/§4）: %+v", devMenus)
 	}
-	for _, k := range []string{"sprints", "features", "test-cases", "releases", "pipelines", "chat", "apis", "templates", "probes"} {
+	for _, k := range []string{"sprints", "features", "system-requirements", "test-cases", "releases", "chat", "apis", "templates", "probes"} {
 		if !has(devMenus, k) {
 			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
 		}
 	}
-	// main.flow in-group ordering (spec §2: sprints → features → test-cases → releases → pipelines → chat)
-	flowOrder := []string{"sprints", "features", "test-cases", "releases", "pipelines", "chat"}
+	// main.flow in-group ordering (spec §2/S6: sprints → features → system-requirements → test-cases → releases → chat)
+	flowOrder := []string{"sprints", "features", "system-requirements", "test-cases", "releases", "chat"}
 	last := -1
 	for _, k := range flowOrder {
 		for _, m := range devMenus {

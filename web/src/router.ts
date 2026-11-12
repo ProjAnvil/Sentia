@@ -9,7 +9,12 @@ const routes = [
       { path: '', component: () => import('./views/Dashboard.vue') },
       { path: 'features', component: () => import('./views/Features.vue') },
       { path: 'features/:id', component: () => import('./views/FeatureDetail.vue') },
-      { path: 'pipelines', component: () => import('./views/Pipelines.vue') },
+      // 系统需求页 (sidebar IA §5): feature×repo 需求单元全局列表; ?view=executions = 执行中视图
+      { path: 'system-requirements', component: () => import('./views/SystemRequirements.vue') },
+      // sidebar IA §4: the global /pipelines list migrates into system-requirements' executions
+      // view; the route redirects (old addresses/bookmarks keep working). /pipelines/new and
+      // /pipelines/:id stay real routes (deep links + the FeatureDetail 执行 tab entries).
+      { path: 'pipelines', redirect: { path: '/system-requirements', query: { view: 'executions' } } },
       { path: 'pipelines/new', component: () => import('./views/PipelinesNew.vue') },
       { path: 'pipelines/:id', component: () => import('./views/PipelineDetail.vue') },
       { path: 'apis', component: () => import('./views/APIs.vue') },

@@ -249,9 +249,12 @@ func (s *Server) Handler() *fiber.App {
 		// Sidebar IA §3/D4: /api/menus is per-user permission-filtered navigation metadata (VisibleMenus
 		// decides the rows), and the materials list pages read the projects/repos/databases collections.
 		// The materials-only project_admin role (material:write, no feature:read) must pass the read gate
-		// on exactly these four paths — otherwise its whole domain 403s, menus included, and the sidebar
+		// on exactly these paths — otherwise its whole domain 403s, menus included, and the sidebar
 		// silently falls back to the static array without the 物料管理 group.
-		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" {
+		// /api/groups joins the OR-pattern (S6 rider from the S5 review): Projects.vue loads it together
+		// with /api/projects for the 归属组 dropdown — without it padmin's /materials/projects 403s
+		// mid-page and the project list never renders.
+		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" || p == "/api/groups" {
 			if s.St.Allowed(u, "feature:read") || s.St.Allowed(u, "material:write") {
 				return c.Next()
 			}
@@ -366,6 +369,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/features/:id/repos", s.handleFeatureRepos)
 	api.Put("/features/:id/repos", s.handleSetFeatureRepos)
 	// System requirement entities (spec §9.3): microservice-level requirement units of feature x repo
+	// Global list (sidebar IA §3/§5): the /system-requirements page reads feature×repo projections.
+	api.Get("/system-requirements", s.handleSystemRequirementsGlobal)
 	api.Get("/features/:id/system-requirements", s.handleSystemRequirements)
 	api.Post("/features/:id/system-requirements", s.handleCreateSystemRequirement)
 	api.Post("/features/:id/system-requirements/generate-defaults", s.handleGenerateDefaultSysReqs)
@@ -2499,6 +2504,33 @@ func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "feature.repos", "feature", id, fmt.Sprintf("repo_ids=%v", uniq))
 	s.touchGraph()
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleSystemRequirementsGlobal lists system requirements across features for the new
+// /system-requirements page (sidebar IA spec §3/§5): ?project_id= narrows like /features
+// (scopeProjectList: sysadmins keep 0=all; regular users narrow to their member projects),
+// ?view=executions keeps only shards with running pipelines. Read side: the uniform
+// feature:read GET gate of the /api group covers authorization.
+func (s *Server) handleSystemRequirementsGlobal(c *fiber.Ctx) error {
+	raw := c.Query("project_id")
+	var q int64
+	if raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 0 {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id")
+		}
+		q = v
+	}
+	view := c.Query("view")
+	if view != "" && view != "all" && view != "executions" {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "view")
+	}
+	ids, all := s.scopeProjectList(c, q)
+	list, err := s.St.ListSystemRequirementsGlobal(ids, all, view == "executions")
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(list)
 }
 
 // handleSystemRequirements lists the system requirements of a feature (with repo-name/item-title projections).

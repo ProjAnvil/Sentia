@@ -20,7 +20,7 @@ export const api = axios.create({ baseURL: '/api' })
 // project_id query into six list endpoints (0/omitted = all); pages don't hand-write it per call. Exact list-path matches only —
 // detail/sub-resource endpoints (/features/:id, /features/:id/requirements etc.) are unaffected;
 // an explicitly supplied project_id from the caller is not overridden.
-const PROJECT_SCOPED_LISTS = new Set(['/features', '/sprints', '/repos', '/releases', '/test-cases', '/pipelines'])
+const PROJECT_SCOPED_LISTS = new Set(['/features', '/sprints', '/repos', '/releases', '/test-cases', '/pipelines', '/system-requirements'])
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('sentia_token')

@@ -1,0 +1,85 @@
+import { test, expect } from '@playwright/test'
+import { login, PM, authHeaders, tableRows } from './helpers'
+
+// 系统需求页（sidebar IA spec §3/§5，S6）：全局 feature×repo 需求单元列表 + 执行中筛选视图。
+// demo seed 不预置 system_requirements（workflow 只跑到 B1 gate）——首用例断言空态引导文案；
+// 第二用例经 API 造一条真实分片，覆盖行渲染/行点击跳转/筛选行为/Feature 执行 tab（用例间串行，
+// 造数用例必须排在空态用例之后）。
+test.describe('系统需求页', () => {
+  test('侧栏菜单 → /system-requirements；demo 无数据空态引导', async ({ page }) => {
+    await login(page, PM)
+    const nav = page.getByRole('navigation', { name: '主导航' })
+
+    // 研发流程组新成员：业务需求之后、测试用例之前（spec §2 顺序）
+    await nav.getByRole('link', { name: '系统需求', exact: true }).click()
+    await expect(page).toHaveURL(/\/system-requirements$/)
+    await expect(page.locator('header span.font-semibold')).toHaveText('系统需求')
+    const flowTexts = await nav.locator('li:not([class*="menu-title"]) a').allInnerTexts()
+    const flow = flowTexts.filter((t) => ['版本规划', '业务需求', '系统需求', '测试用例', '发布记录'].includes(t))
+    expect(flow).toEqual(['版本规划', '业务需求', '系统需求', '测试用例', '发布记录'])
+
+    // demo 无系统需求 → spec §5 空态引导「在业务需求详情中拆分系统需求」+ 去业务需求入口
+    await expect(tableRows(page)).toHaveCount(0)
+    const empty = page.locator('table tbody td[colspan="6"]')
+    await expect(empty).toContainText('还没有系统需求——在业务需求详情中拆分系统需求')
+    await empty.getByRole('button', { name: '去业务需求' }).click()
+    await expect(page).toHaveURL(/\/features$/)
+  })
+
+  test('API 造数：列表行渲染、执行中筛选、行点击 → FeatureDetail 系统需求 tab', async ({ page }) => {
+    await login(page, PM)
+    const h = await authHeaders(page)
+
+    // demo：feature「对公账户余额查询」（PM 为项目 owner，prd:write 过项目门）+ repo core-banking
+    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feature = feats.find((f: any) => f.title === '对公账户余额查询')
+    expect(feature).toBeTruthy()
+    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repo = repos.find((r: any) => r.name === 'core-banking')
+    const created = await page.request
+      .post(`/api/features/${feature.id}/system-requirements`, {
+        headers: h,
+        data: { repo_id: repo.id, title: 'e2e 余额查询分片' },
+      })
+      .then((r) => r.json())
+    expect(created.id).toBeTruthy()
+
+    // 全部视图：行带 Feature/Repo/SR 标题投影与计数字段
+    await page.goto('/system-requirements')
+    const row = page.locator('table tbody tr', { hasText: 'e2e 余额查询分片' })
+    await expect(row).toBeVisible()
+    await expect(row).toContainText('对公账户余额查询')
+    await expect(row).toContainText('core-banking')
+    await expect(row).toContainText('0') // spec 版本数 / 在跑数均为 0
+
+    // 执行中筛选（view=executions）：无在跑 pipeline → 分片被过滤，走「当前过滤条件下」空态
+    await page.getByTestId('sysreq-view').selectOption('executions')
+    await expect(page).toHaveURL(/\/system-requirements\?view=executions$/)
+    await expect(row).toHaveCount(0)
+    await expect(page.locator('table tbody td[colspan="6"]')).toContainText('当前过滤条件下没有系统需求')
+    // 切回全部：行恢复
+    await page.getByTestId('sysreq-view').selectOption('all')
+    await expect(row).toBeVisible()
+
+    // 行点击 → /features/:id?tab=sysreq，FeatureDetail 预选「系统需求」tab（查询参数消费后移除）
+    await row.click()
+    await expect(page).toHaveURL(new RegExp(`/features/${feature.id}(\\?tab=sysreq)?$`))
+    await expect(page.getByRole('tab', { name: '系统需求' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('FeatureDetail 执行 tab：空态文案 + 新建入口预选 feature', async ({ page }) => {
+    await login(page, PM)
+    await page.goto('/features')
+    await page.getByRole('row', { name: /对公账户余额查询/ }).click()
+    await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
+
+    // sidebar IA §4：新增「执行」tab（demo 无流水线 → 空态 + 新建入口）
+    await page.getByRole('tab', { name: '执行' }).click()
+    await expect(page.getByText(/该功能还没有执行流水线/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '新建流水线' }).first()).toBeVisible()
+
+    // 新建入口带 ?feature= 预选（PipelinesNew onMounted 消费该查询）
+    await page.getByRole('button', { name: '新建流水线' }).first().click()
+    await expect(page).toHaveURL(/\/pipelines\/new\?feature=\d+$/)
+  })
+})

@@ -10,9 +10,9 @@ test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page 
   // （S3 起选择器在侧栏底部区 aside 内，classes/aria-label 保持不变）
   const lang = page.locator('aside select.w-20')
   await lang.selectOption('en-US')
-  // 侧栏菜单变英文（menu_registry key 字典）
+  // 侧栏菜单变英文（menu_registry key 字典）；S6 起 pipelines 菜单行停用，系统需求行上线
   await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Features' })).toBeVisible()
-  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Pipelines' })).toBeVisible()
+  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'System Requirements' })).toBeVisible()
   await expect(page.locator('nav[aria-label="主导航"] a', { hasText: '执行流水线' })).toHaveCount(0)
   // 刷新保持
   await page.reload()

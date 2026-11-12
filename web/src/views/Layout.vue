@@ -154,7 +154,7 @@
             </details>
           </li>
 
-          <!-- Chat: last main-nav item (main.flow sort 6 per S1 seed); grayed without chat:use -->
+          <!-- Chat: last main-nav item (main.flow sort 7 per S6 seed); grayed without chat:use -->
           <li v-if="nav.chat">
             <router-link
               :to="nav.chat.path"
@@ -269,9 +269,10 @@ watch(
 
 // ---------- menu registry → grouped nav (sidebar IA §2) ----------
 // Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend).
-// No knowledge-base / system-requirements / defects keys yet — their pages land in P1 (adding keys without routes would dead-link).
+// pipelines keeps its mapping only for the disabled registry row's potential rollback — its route redirects.
+// No knowledge-base / defects keys yet — their pages land in T7/T9 (adding keys without routes would dead-link).
 const MENU_PATHS: Record<string, string> = {
-  features: '/features', pipelines: '/pipelines', apis: '/apis',
+  features: '/features', 'system-requirements': '/system-requirements', pipelines: '/pipelines', apis: '/apis',
   'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
   'test-cases': '/test-cases', sprints: '/sprints',
   releases: '/releases', chat: '/chat',
@@ -279,25 +280,25 @@ const MENU_PATHS: Record<string, string> = {
 }
 // Icon per menu key (spec §2 lucide map; Icon.vue falls back to a placeholder circle for unknown names)
 const MENU_ICONS: Record<string, string> = {
-  sprints: 'milestone', features: 'clipboard-list', 'test-cases': 'flask-conical',
+  sprints: 'milestone', features: 'clipboard-list', 'system-requirements': 'layers', 'test-cases': 'flask-conical',
   releases: 'rocket', pipelines: 'workflow', chat: 'message-square',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
 }
 // Static fallback (when /menus is unavailable): business sections + chat grayed (B2 policy).
-// Mirrors the S1 seed minus the disabled dashboard; materials rows omitted — they are material:write
-// (admin/project_admin only) and the degraded path has no matrix to gate them with.
+// Mirrors the S6 seed minus the disabled dashboard/pipelines rows; materials rows omitted — they are
+// material:write (admin/project_admin only) and the degraded path has no matrix to gate them with.
 const FALLBACK: { key: string; label: string; group: string; sort: number }[] = [
   { key: 'sprints', label: '版本规划', group: 'main.flow', sort: 1 },
   { key: 'features', label: '业务需求', group: 'main.flow', sort: 2 },
-  { key: 'test-cases', label: '测试用例', group: 'main.flow', sort: 3 },
-  { key: 'releases', label: '发布记录', group: 'main.flow', sort: 4 },
-  { key: 'pipelines', label: '执行流水线', group: 'main.flow', sort: 5 },
+  { key: 'system-requirements', label: '系统需求', group: 'main.flow', sort: 3 },
+  { key: 'test-cases', label: '测试用例', group: 'main.flow', sort: 4 },
+  { key: 'releases', label: '发布记录', group: 'main.flow', sort: 5 },
   { key: 'apis', label: 'API 接口', group: 'main.design', sort: 1 },
   { key: 'redis-keys', label: '缓存设计', group: 'main.design', sort: 2 },
   { key: 'database-designs', label: '数据库设计', group: 'main.design', sort: 3 },
   { key: 'enum-designs', label: '枚举设计', group: 'main.design', sort: 4 },
-  { key: 'chat', label: 'Chatbot', group: 'main.flow', sort: 6 },
+  { key: 'chat', label: 'Chatbot', group: 'main.flow', sort: 7 },
 ]
 
 interface NavItem {

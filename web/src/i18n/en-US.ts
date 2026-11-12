@@ -132,6 +132,21 @@ export default {
     featureTotal: 'Total features', running: 'Running', waitingReview: 'Awaiting review',
     failedToday: 'Failed today', doneToday: 'Done today',
   },
+  // System-requirements page + Feature executions tab (sidebar IA S6, spec §4/§5)
+  sysreq: {
+    filterAll: 'All', filterRunning: 'Running',
+    colFeature: 'Feature', colRepo: 'Repo', colTitle: 'SR Title', colSource: 'Source',
+    colVersions: 'Spec Versions', colRunning: 'Running',
+    searchPh: 'Search feature / repo / title',
+    emptyGuide: 'No system requirements yet — split them in a feature detail page (requirement items × microservices).',
+    goFeatures: 'Go to Features',
+    emptyFiltered: 'No system requirements under the current filter',
+    execTab: 'Executions',
+    execNew: 'New Pipeline',
+    execColPipeline: 'Pipeline', execColStage: 'Stage', execColStatus: 'Status', execColTime: 'Time',
+    execEmpty: 'No pipelines for this feature yet — dispatch the frozen spec to an agent for coding, tests and report.',
+    execLoadFailed: 'Failed to load pipelines', retry: 'Retry',
+  },
   // Defects domain (sidebar IA S6-S10): severity/status/source badges + flow action copy (consumed by S10 pages, keys pre-landed)
   defect: {
     severity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },

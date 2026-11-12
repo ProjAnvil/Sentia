@@ -228,14 +228,14 @@
                 <!-- B1: tabs role=tablist + arrow-key switching -->
                 <div ref="tablistEl" role="tablist" class="tabs tabs-bordered" @keydown="onTablistKeydown">
                   <button
-                    v-for="t in tabs"
-                    :key="t.key"
+                    v-for="tb in tabs"
+                    :key="tb.key"
                     role="tab"
                     class="tab"
-                    :aria-selected="tab === t.key"
-                    :class="{ 'tab-active': tab === t.key }"
-                    @click="tab = t.key"
-                  >{{ t.name }}</button>
+                    :aria-selected="tab === tb.key"
+                    :class="{ 'tab-active': tab === tb.key }"
+                    @click="tab = tb.key"
+                  >{{ tabLabel(tb) }}</button>
                 </div>
                 <div class="ml-auto flex items-center gap-1 flex-wrap">
                   <template v-if="tab === 'spec'">
@@ -298,6 +298,13 @@
                     :title="canTestCase ? undefined : caseDeniedText"
                     @click="openCaseCreate"
                   >新建用例</button>
+                  <!-- sidebar IA §4: executions tab header — new pipeline preselects this feature (PipelinesNew ?feature=) -->
+                  <button
+                    v-if="tab === 'exec'"
+                    class="btn btn-xs btn-primary"
+                    :title="`为本功能新建执行流水线（预选 Feature #${fid}）`"
+                    @click="router.push(`/pipelines/new?feature=${fid}`)"
+                  >{{ t('sysreq.execNew') }}</button>
                 </div>
               </div>
 
@@ -589,6 +596,65 @@
                 </div>
                 <p v-if="!(artifacts.releases || []).length" class="text-xs text-base-content/40">（暂无）</p>
               </div>
+
+              <!-- Executions tab (sidebar IA §4): this feature's agent pipelines — #id/branch,
+                   stage dots (daisyUI status), status badge, time; row click → PipelineDetail;
+                   5s polling while the tab is active (same contract as PipelineDetail) -->
+              <div v-if="tab === 'exec'">
+                <div v-if="execLoading && !execPipelines.length" class="py-10 text-center">
+                  <span class="loading loading-spinner loading-md"></span>
+                </div>
+                <p v-else-if="execError" class="text-sm text-error py-6 text-center">
+                  {{ t('sysreq.execLoadFailed') }}
+                  <button class="btn btn-xs btn-ghost text-primary" @click="loadExecPipelines()">{{ t('sysreq.retry') }}</button>
+                </p>
+                <template v-else>
+                  <table class="table table-zebra table-sm">
+                    <thead>
+                      <tr>
+                        <th>{{ t('sysreq.execColPipeline') }}</th>
+                        <th>{{ t('sysreq.execColStage') }}</th>
+                        <th>{{ t('sysreq.execColStatus') }}</th>
+                        <th>{{ t('sysreq.execColTime') }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="p in execPipelines"
+                        :key="p.id"
+                        class="cursor-pointer hover:bg-base-200"
+                        tabindex="0"
+                        :aria-label="`查看流水线 #${p.id}`"
+                        :title="`查看流水线 #${p.id}`"
+                        @click="router.push(`/pipelines/${p.id}`)"
+                        @keydown.enter="router.push(`/pipelines/${p.id}`)"
+                      >
+                        <td>
+                          <div class="font-mono text-xs">#{{ p.id }}</div>
+                          <div class="text-xs text-base-content/60 truncate max-w-48" :title="p.branch_name">{{ p.branch_name }}</div>
+                        </td>
+                        <td>
+                          <div class="flex items-center gap-1.5">
+                            <span
+                              v-for="(st, i) in PIPELINE_STAGES"
+                              :key="st"
+                              class="status"
+                              :class="stageDotClass(p, i)"
+                              :title="PIPELINE_STAGE_NAMES[st]"
+                            ></span>
+                          </div>
+                        </td>
+                        <td><span class="badge badge-sm" :class="pipelineStatusBadgeClass(p.status)">{{ pipelineStatusName(p.status) }}</span></td>
+                        <td class="text-xs">{{ fmtDate(p.created_at) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <p v-if="!execPipelines.length" class="text-sm text-base-content/40 py-6 text-center">
+                    {{ t('sysreq.execEmpty') }}
+                    <button class="btn btn-xs btn-ghost text-primary" @click="router.push(`/pipelines/new?feature=${fid}`)">{{ t('sysreq.execNew') }}</button>
+                  </p>
+                </template>
+              </div>
               <span v-if="tab === 'spec' && artifacts.spec_frozen" class="badge badge-sm badge-info ml-2">spec 已冻结</span>
             </div>
           </div>
@@ -782,7 +848,10 @@ import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
   testResultName, releaseStatusName, releaseStatusBadgeClass, rbacDeniedText, repoSourceName,
   requirementLayerName, REJECT_SHARD_NONE, SPEC_LEGACY_GROUP_LABEL, groupName,
+  pipelineStatusName, pipelineStatusBadgeClass,
 } from '../ui/labels'
+import { fmtDate } from '../ui/format'
+import { PIPELINE_STAGES, PIPELINE_STAGE_NAMES, stageDotClass } from '../ui/pipelineStage'
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()
@@ -815,7 +884,13 @@ const tabs = [
   { key: 'plan', name: 'Plan' }, { key: 'exploration', name: '探索报告' },
   { key: 'acceptance', name: '验收报告' }, { key: 'cases', name: '用例' },
   { key: 'releases', name: '发布单' },
+  // sidebar IA §4: 执行 tab — this feature's agent pipelines (global list lives at /system-requirements)
+  { key: 'exec', name: '执行', i18nKey: 'sysreq.execTab' },
 ]
+// Tab label: legacy tabs keep their zh baseline; the S6 tab carries an i18n key (zh+en dictionaries).
+function tabLabel(tb: { key: string; name: string; i18nKey?: string }): string {
+  return tb.i18nKey ? t(tb.i18nKey) : tb.name
+}
 const allStates = ['draft', 'specified', 'planned', 'in_test', 'accepted', 'released', 'archived']
 const allRepos = ref<any[]>([])
 
@@ -898,6 +973,43 @@ const archiving = ref<number | null>(null)
 const caseDlg = ref(false)
 const editingCaseId = ref<number | null>(null)
 
+// ---------- Executions tab (sidebar IA §4): this feature's agent pipelines ----------
+// Data: the existing GET /pipelines list filtered client-side by feature_id (zero backend change;
+// _skipProject keeps the filter independent of the global project switcher). While the tab is
+// active it polls every 5s (usePolling, same visibility/backoff contract as PipelineDetail).
+const execPipelines = ref<any[]>([])
+const execLoading = ref(false)
+const execError = ref<any>(null)
+const execPolling = usePolling(async () => {
+  await fetchExecPipelines(true)
+})
+async function fetchExecPipelines(silent = false) {
+  if (!silent) {
+    execLoading.value = true
+    execError.value = null
+  }
+  try {
+    const { data } = await api.get('/pipelines', { _silent: true, _skipProject: true })
+    execPipelines.value = (data.pipelines || []).filter((p: any) => p.feature_id === Number(fid.value))
+  } catch (e: any) {
+    if (!silent) execError.value = e
+  } finally {
+    if (!silent) execLoading.value = false
+  }
+}
+watch(
+  tab,
+  (tb) => {
+    if (tb === 'exec') {
+      if (!execPipelines.value.length) fetchExecPipelines()
+      execPolling.start()
+    } else {
+      execPolling.stop()
+    }
+  },
+  { immediate: true },
+)
+
 // ---------- Link chain (§4.5/§9.2/§9.3) ----------
 // Sprint re-attach dropdown (PUT /features/:id with the full body updates iteration_id)
 const sprints = ref<any[]>([])
@@ -948,7 +1060,7 @@ const { data: pageData, loading, error, notFound, reload: load } = useAsyncPage(
   // _skipProject: exempt from the global project switcher's filter, so cross-project PRDs can still see declarable microservices).
   // The two new endpoints are non-fatal (catch resolves to empty): a 404 on the feature itself still goes to NotFound, the link area degrades to empty,
   // never escalating new-endpoint errors into a whole-page failure.
-  const [{ data: f }, { data: rs }, { data: reqs }, { data: art }, { data: sv }, fr, srs, { data: ars }] = await Promise.all([
+  const [{ data: f }, { data: rs }, { data: reqs }, { data: art }, { data: sv }, { data: fr }, { data: srs }, { data: ars }] = await Promise.all([
     api.get(`/features/${id}`, { _silent: true }),
     api.get(`/features/${id}/runs`, { _silent: true }),
     api.get(`/features/${id}/requirements`, { _silent: true }),

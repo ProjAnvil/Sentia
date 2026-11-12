@@ -116,10 +116,11 @@ func TestMaterialsWriteGuards(t *testing.T) {
 }
 
 // TestMaterialsReadGate: sidebar IA §3/D4 — the read-side feature:read middleware must let the
-// materials-only project_admin role through on exactly /api/menus and the three materials list
-// GETs (its whole domain), while a non-feature:read principal still 403s elsewhere. Without this
-// branch padmin's /api/menus 403s and the sidebar silently falls back to the static array with
-// no 物料管理 group (caught by the S5 e2e gate).
+// materials-only project_admin role through on exactly /api/menus and the materials list GETs
+// (/api/projects|repos|databases + /api/groups for the projects page's group dropdown), while a
+// non-feature:read principal still 403s elsewhere. Without this branch padmin's /api/menus 403s
+// and the sidebar silently falls back to the static array with no 物料管理 group (caught by the
+// S5 e2e gate).
 func TestMaterialsReadGate(t *testing.T) {
 	_, st, app, _ := designTestApp(t)
 	if err := st.Seed(); err != nil {
@@ -147,7 +148,10 @@ func TestMaterialsReadGate(t *testing.T) {
 	}
 
 	// Materials list GETs pass for project_admin (feature:read OR material:write).
-	for _, p := range []string{"/api/projects", "/api/repos", "/api/databases"} {
+	// /api/groups joins the whitelist (S6 rider from the S5 review): Projects.vue loads it together
+	// with /api/projects for the 归属组 dropdown — without the branch padmin's /materials/projects
+	// 403s mid-page and the project list never renders.
+	for _, p := range []string{"/api/projects", "/api/repos", "/api/databases", "/api/groups"} {
 		if code, raw = designReq(t, app, padmin, "GET", p, nil); code != fiber.StatusOK {
 			t.Errorf("project_admin GET %s = %d %s（期望 200）", p, code, raw)
 		}

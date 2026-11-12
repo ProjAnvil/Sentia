@@ -416,17 +416,20 @@ func (s *Store) SeedGroupsOnly() error {
 // (legacy main/settings rows keep rendering). Rows upsert on the key: an existing database converges to the
 // built-in groups/sorts/enabled on restart (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
-// system-requirements/knowledge-base/defects rows are seeded by their owning tasks, not here.
+// knowledge-base/defects rows are seeded by their owning tasks (T7/T9), not here.
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
-		// main.flow 研发流程: sprints → features → test-cases → releases → pipelines → chat (chat last).
+		// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → releases → chat.
 		{Key: "sprints", Label: "Sprints", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "features", Label: "Features", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
-		{Key: "test-cases", Label: "Test Cases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
-		{Key: "releases", Label: "Releases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
-		// pipelines stays a main.flow entry in P0 (spec §3: it moves under system-requirements in P1).
-		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: true},
-		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 6, Enabled: true},
+		// S6 (spec §3/§5): the new system-requirements page lands between features and test-cases.
+		{Key: "system-requirements", Label: "System Requirements", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
+		{Key: "test-cases", Label: "Test Cases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		{Key: "releases", Label: "Releases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: true},
+		// S6 (spec §4): the /pipelines list page redirects to /system-requirements?view=executions, so the
+		// menu row disables (routes /pipelines/new and /pipelines/:id stay; the row itself is kept for rollback).
+		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 6, Enabled: false},
+		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 7, Enabled: true},
 		// main.design 设计管理: apis → redis-keys → database-designs → enum-designs.
 		// Design materials v2 (Task 6) keep feature:read visibility; the write side stays on entity:write.
 		{Key: "apis", Label: "APIs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
