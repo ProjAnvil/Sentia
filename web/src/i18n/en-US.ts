@@ -11,8 +11,10 @@ export default {
     home: 'Sentia Home',
     design: 'Design', materials: 'Materials',
     group: { flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment' },
+    // Pre-landed for S6-S10 pages: routes arrive in their own tasks (Layout filters by MENU_PATHS, so keyless routes never dead-link)
+    'system-requirements': 'System Requirements', 'knowledge-base': 'Knowledge Base', defects: 'Defects',
   },
-  group: { product: 'Product', development: 'Development', testing: 'Testing', operations: 'Operations', architect: 'Architect' },
+  group: { product: 'Product', development: 'Development', testing: 'Testing', operations: 'Operations', architect: 'Architect', project_admin: 'Project Admin' },
   action: {
     'feature:read': 'View features', 'feature:write': 'Edit features & workflow', 'prd:write': 'Edit PRD & specs',
     'entity:write': 'Manage assets', 'gate:confirm': 'Approve gates', 'testcase:write': 'Manage test cases',
@@ -40,6 +42,7 @@ export default {
   // dangling punctuation. Keep in sync with zh-CN.ts.
   // T8 full coverage: all 48 registry codes (internal/errcode/codes.go);
   // both locale files share the exact same err.* key set.
+  // Sidebar IA S4 pre-lands DEFECT_NOT_FOUND/DEFECT_STATE_INVALID — their errcode registry entries land with S9.
   err: {
     AUTH_UNAUTHENTICATED: 'authentication required or session expired',
     AUTH_INVALID_CREDENTIALS: 'invalid email or password',
@@ -56,6 +59,7 @@ export default {
     PERCEPTION_RUNNING: 'perception already queued or running for repo',
     DESIGN_NOT_FOUND: 'design not found',
     DESIGN_DUPLICATE_KEY: 'design with same key exists in repo',
+    DEFECT_NOT_FOUND: 'defect not found', DEFECT_STATE_INVALID: 'defect state does not allow this transition',
     GATE_ROLE_REQUIRED: 'gate requires role to confirm',
     CONFLICT: 'conflict',
     RATE_LIMITED: 'rate limited',
@@ -127,5 +131,12 @@ export default {
   stats: {
     featureTotal: 'Total features', running: 'Running', waitingReview: 'Awaiting review',
     failedToday: 'Failed today', doneToday: 'Done today',
+  },
+  // Defects domain (sidebar IA S6-S10): severity/status/source badges + flow action copy (consumed by S10 pages, keys pre-landed)
+  defect: {
+    severity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },
+    status: { open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix" },
+    source: { manual: 'Manual', pipeline: 'Pipeline' },
+    flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wontfix: "Won't Fix" },
   },
 }

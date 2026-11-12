@@ -11,8 +11,10 @@ export default {
     home: 'Sentia 首页',
     design: '设计管理', materials: '物料管理',
     group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境' },
+    // S6-S10 页面词条预落：routes 在各自任务接入（Layout 以 MENU_PATHS 过滤，无 route 的键不会死链）
+    'system-requirements': '系统需求', 'knowledge-base': '知识库', defects: '缺陷管理',
   },
-  group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构' },
+  group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构', project_admin: '项目管理' },
   action: {
     'feature:read': '查看功能', 'feature:write': '编辑功能与流程', 'prd:write': '编辑 PRD 与规格',
     'entity:write': '管理物料配置', 'gate:confirm': '审批 gate', 'testcase:write': '管理用例',
@@ -39,6 +41,7 @@ export default {
   // Parameterized templates ({err}/{action} etc.) are recorded with their static semantics: a no-arg vue-i18n call drops
   // interpolation placeholders, and a verbatim template would render dangling punctuation.
   // T8 full coverage: all 48 registry codes (internal/errcode/codes.go) recorded one by one; the two files share the same key set.
+  // Sidebar IA S4 pre-lands DEFECT_NOT_FOUND/DEFECT_STATE_INVALID — their errcode registry entries land with S9.
   err: {
     AUTH_UNAUTHENTICATED: '未登录或会话过期',
     AUTH_INVALID_CREDENTIALS: '邮箱或密码错误',
@@ -55,6 +58,7 @@ export default {
     PERCEPTION_RUNNING: '该仓库已有感知任务排队或执行中',
     DESIGN_NOT_FOUND: '设计不存在',
     DESIGN_DUPLICATE_KEY: '同代码库下已存在同键设计',
+    DEFECT_NOT_FOUND: '未找到该缺陷', DEFECT_STATE_INVALID: '缺陷状态不允许该操作',
     GATE_ROLE_REQUIRED: 'gate 节点需要指定角色组确认',
     CONFLICT: '资源冲突',
     RATE_LIMITED: '请求过于频繁',
@@ -126,5 +130,12 @@ export default {
   stats: {
     featureTotal: '功能总数', running: '运行中', waitingReview: '等审核',
     failedToday: '今日失败', doneToday: '今日完成',
+  },
+  // Defects 域（sidebar IA S6-S10）：严重度/状态/来源徽章 + 流转按钮文案（S10 页面消费，词条先落）
+  defect: {
+    severity: { blocker: '阻塞', major: '严重', minor: '一般' },
+    status: { open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复' },
+    source: { manual: '手动', pipeline: '流水线' },
+    flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wontfix: '不予修复' },
   },
 }

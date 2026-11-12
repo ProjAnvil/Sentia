@@ -384,6 +384,11 @@ function onKeydown(e: KeyboardEvent) {
   if (isDesktop.value) toggleRail()
 }
 
+// Named so both lifecycle hooks share one reference — the change listener must be detached like keydown (S3 review)
+function onMqChange(e: MediaQueryListEvent) {
+  isDesktop.value = e.matches
+}
+
 // ---------- accordion open state: persisted set + auto-expand on active child ----------
 const MENU_OPEN_KEY = 'sentia_menu_open'
 function loadOpenGroups(): string[] {
@@ -441,10 +446,13 @@ onMounted(() => {
   project.ensureLoaded()
   mq = window.matchMedia('(min-width: 64rem)')
   isDesktop.value = mq.matches
-  mq.addEventListener('change', (e) => (isDesktop.value = e.matches))
+  mq.addEventListener('change', onMqChange)
   window.addEventListener('keydown', onKeydown)
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  mq?.removeEventListener('change', onMqChange)
+  window.removeEventListener('keydown', onKeydown)
+})
 
 // ---------- ?project= two-way sync (§4.1/§9.5) ----------
 function queryProjectId(): number {
