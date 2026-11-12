@@ -174,6 +174,31 @@ func TestMenuVisibilityCRUD(t *testing.T) {
 	if s.IsMenuHidden("operations", "apis") {
 		t.Fatal("hidden=false 行不算隐藏")
 	}
+	// Strong-write flip (task-7 fix round): hidden=true -> false on an existing row must persist
+	// (gorm Assign used to skip the zero-value false), leaving exactly one hidden=false row —
+	// unlike ClearMenuHidden's delete, the row survives.
+	if err := s.SetMenuHidden("development", "features", false); err != nil {
+		t.Fatal(err)
+	}
+	if s.IsMenuHidden("development", "features") {
+		t.Fatal("翻转后 hidden=false 不应再隐藏")
+	}
+	rows, err = s.ListMenuVisibility()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flipped := 0
+	for _, r := range rows {
+		if r.Role == "development" && r.MenuKey == "features" {
+			flipped++
+			if r.Hidden {
+				t.Fatalf("行应翻转为 hidden=false: %+v", r)
+			}
+		}
+	}
+	if flipped != 1 {
+		t.Fatalf("翻转应保留单行, got %d (%v)", flipped, rows)
+	}
 	if err := s.ClearMenuHidden("development", "features"); err != nil {
 		t.Fatal(err)
 	}

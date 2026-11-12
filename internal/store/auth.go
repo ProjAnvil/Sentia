@@ -370,9 +370,22 @@ func (s *Store) ListMatrix() ([]model.RoleMatrixEntry, error) {
 	return out, s.db.Order("action, role").Find(&out).Error
 }
 
+// SetMatrix upserts one role-action cell with a strong write: the UPDATE always persists the
+// allowed column — including false, which gorm's Assign/Updates silently skip as a zero value
+// (the true→false deny flip was a live no-op through PUT /matrix until the task-7 fix round) —
+// and a cell that does not exist yet is created. (role, action) is the composite primary key,
+// so the create fallback cannot duplicate a row.
 func (s *Store) SetMatrix(role, action string, allowed bool) error {
-	entry := model.RoleMatrixEntry{Role: role, Action: action, Allowed: allowed}
-	return s.db.Where(model.RoleMatrixEntry{Role: role, Action: action}).Assign(entry).FirstOrCreate(&entry).Error
+	res := s.db.Model(&model.RoleMatrixEntry{}).
+		Where("role = ? AND action = ?", role, action).
+		Update("allowed", allowed)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return s.db.Create(&model.RoleMatrixEntry{Role: role, Action: action, Allowed: allowed}).Error
+	}
+	return nil
 }
 
 // ---------- Menu-visibility deny-only overlay (sidebar IA spec §12/D11) ----------
@@ -415,10 +428,21 @@ func (s *Store) ListMenuVisibility() ([]model.MenuVisibility, error) {
 	return out, s.db.Order("role, menu_key").Find(&out).Error
 }
 
-// SetMenuHidden upserts the deny-only overlay row (role, menu_key) -> hidden.
+// SetMenuHidden upserts the deny-only overlay row (role, menu_key) -> hidden. Same strong-write
+// shape as SetMatrix: hidden=false must persist rather than being skipped as a zero value. The
+// HTTP layer routes PUT hidden=false to ClearMenuHidden (delete = derived state), so false rows
+// only arise from direct store use — the strong write keeps the store function itself honest.
 func (s *Store) SetMenuHidden(role, menuKey string, hidden bool) error {
-	row := model.MenuVisibility{Role: role, MenuKey: menuKey, Hidden: hidden, UpdatedAt: Now()}
-	return s.db.Where(model.MenuVisibility{Role: role, MenuKey: menuKey}).Assign(row).FirstOrCreate(&row).Error
+	res := s.db.Model(&model.MenuVisibility{}).
+		Where("role = ? AND menu_key = ?", role, menuKey).
+		Updates(map[string]any{"hidden": hidden, "updated_at": Now()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return s.db.Create(&model.MenuVisibility{Role: role, MenuKey: menuKey, Hidden: hidden, UpdatedAt: Now()}).Error
+	}
+	return nil
 }
 
 // ClearMenuHidden removes the overlay row — the role reverts to its derived (matrix) visibility.

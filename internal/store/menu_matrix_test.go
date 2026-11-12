@@ -103,8 +103,60 @@ func TestMatrixListUpsert(t *testing.T) {
 	if len(cells) != 1 || cells[0].Allowed {
 		t.Fatalf("denied cell = %+v, want single denied row", cells)
 	}
-	// NOTE (defect found by this suite, see task-7 report): flipping an existing allowed=true
-	// cell to false via SetMatrix is a silent no-op — gorm's Assign skips zero-value fields, so
-	// RoleMatrixEntry.Allowed=false never reaches the UPDATE. The true→false deny path of
-	// PUT /matrix depends on it; deliberately NOT asserted here until the fix lands.
+}
+
+// TestSetMatrixFlipToDenied: the deny flip regression (defect found by this suite in the task-7
+// round and fixed there): gorm's Assign skips zero-value fields, so SetMatrix(..., false) on an
+// existing allowed=true cell used to be a silent no-op — permission narrowing never landed.
+// The flip must persist, stay a single row, and be reflected by ListMatrix.
+func TestSetMatrixFlipToDenied(t *testing.T) {
+	s := openRbacStore(t)
+	rbacFixture(t, s)
+
+	cell := func(t *testing.T) (bool, bool) {
+		t.Helper()
+		rows, err := s.ListMatrix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		allowed := false
+		for _, r := range rows {
+			if r.Role == "testing" && r.Action == "kb:read" {
+				found, allowed = true, r.Allowed
+			}
+		}
+		return found, allowed
+	}
+
+	if err := s.SetMatrix("testing", "kb:read", true); err != nil {
+		t.Fatal(err)
+	}
+	if found, allowed := cell(t); !found || !allowed {
+		t.Fatalf("after allow: found=%v allowed=%v", found, allowed)
+	}
+
+	// The deny flip: allowed=true -> false must land (regression: was a silent no-op).
+	if err := s.SetMatrix("testing", "kb:read", false); err != nil {
+		t.Fatal(err)
+	}
+	if found, allowed := cell(t); !found || allowed {
+		t.Fatalf("after deny: found=%v allowed=%v, want present and denied", found, allowed)
+	}
+	var n int64
+	if err := s.DB().Model(&model.RoleMatrixEntry{}).
+		Where("role = ? AND action = ?", "testing", "kb:read").Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("flip must upsert in place, got %d rows", n)
+	}
+
+	// And back: false -> true re-allows (the un-deny direction).
+	if err := s.SetMatrix("testing", "kb:read", true); err != nil {
+		t.Fatal(err)
+	}
+	if found, allowed := cell(t); !found || !allowed {
+		t.Fatalf("after re-allow: found=%v allowed=%v", found, allowed)
+	}
 }

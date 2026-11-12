@@ -154,7 +154,7 @@ export default {
     repoList: '代码库列表',
     docTabs: '文档类型',
     docUnit: '篇',
-    // 跨库搜索（sidebar IA §14.10）：client-side 过滤 repo 名/文档类型/内容
+    // Cross-repo search (sidebar IA §14.10): client-side filter over repo name / doc kind / content
     searchLabel: '搜索知识库',
     searchPlaceholder: '搜索代码库 / 文档类型 / 内容',
     matchCount: '命中 {matched} / {total} 个代码库',

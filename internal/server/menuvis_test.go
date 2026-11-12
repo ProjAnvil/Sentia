@@ -167,3 +167,52 @@ func TestMenuVisibilitySnapshotFullCrossProduct(t *testing.T) {
 		t.Fatalf("derived 应为 roles×menus 全积: %d×%d≠%d", len(snap.Roles), len(snap.Menus), len(snap.Derived))
 	}
 }
+
+// TestSetMatrixFlipHTTP: PUT /matrix deny-flip regression (task-7 fix round). The store layer's
+// SetMatrix used to skip allowed=false (gorm Assign zero-value hole), so the admin UI's
+// permission narrowing silently never landed. End to end the flip must persist as a single row
+// reflected by ListMatrix, and matrix:write still gates the endpoint.
+func TestSetMatrixFlipHTTP(t *testing.T) {
+	_, st, app, admin := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	dev := materialsUser(t, st, "dev-matrix@test.local", "development")
+
+	// Gate: development holds no matrix:write.
+	code, _ := designReq(t, app, dev, "PUT", "/api/matrix",
+		map[string]any{"role": "testing", "action": "feature:write", "allowed": false})
+	if code != fiber.StatusForbidden {
+		t.Fatalf("dev PUT /matrix = %d, want 403 (matrix:write)", code)
+	}
+
+	// Seeded cell testing x feature:write = true: deny it end to end, then re-allow.
+	cell := func(t *testing.T) (int, bool) {
+		t.Helper()
+		rows, err := st.ListMatrix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, allowed := 0, false
+		for _, r := range rows {
+			if r.Role == "testing" && r.Action == "feature:write" {
+				n++
+				allowed = r.Allowed
+			}
+		}
+		return n, allowed
+	}
+	for _, step := range []struct {
+		allowed bool
+		want    bool
+	}{{false, false}, {true, true}, {false, false}} {
+		body := map[string]any{"role": "testing", "action": "feature:write", "allowed": step.allowed}
+		if code, raw := designReq(t, app, admin, "PUT", "/api/matrix", body); code != fiber.StatusOK {
+			t.Fatalf("PUT allowed=%v = %d %s", step.allowed, code, raw)
+		}
+		n, allowed := cell(t)
+		if n != 1 || allowed != step.want {
+			t.Fatalf("after allowed=%v: rows=%d allowed=%v, want 1 row allowed=%v", step.allowed, n, allowed, step.want)
+		}
+	}
+}

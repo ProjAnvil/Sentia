@@ -35,8 +35,8 @@
 
     <!-- Side nav: drawer below <lg (auto-collapses on route change), persistent ≥lg with a w-56 ⇄ w-16 collapse rail.
          Items from GET /menus (RBAC v2 single source of truth), grouped per the sidebar IA spec §2; static array as fallback -->
-    <!-- rail 态临时 lg:overflow-visible（§14.1）：daisyUI 在 ≥lg 给 drawer-side overflow-y:auto（连带裁剪 x 轴），
-         会剪掉 rail flyout 面板；rail 只有 ~10 个图标不依赖该滚动，非 rail 保持默认滚动行为不变 -->
+    <!-- Rail-mode temporary lg:overflow-visible (§14.1): daisyUI gives drawer-side overflow-y:auto at ≥lg (clipping the x axis too),
+         which would clip the rail flyout panel; the rail holds only ~10 icons and never needs that scroll, non-rail keeps the default scroll behavior -->
     <div class="drawer-side z-40" :class="isRail ? 'lg:overflow-visible' : ''">
       <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
       <aside
@@ -112,8 +112,8 @@
             @keydown.esc="onFlyoutEsc"
           >
             <template v-if="isRail">
-              <!-- [tabindex]:first-child 触发器是 daisyUI dropdown 焦点规则的既定形状（同顶部项目切换器）；
-                   组名不用 tooltip——面板本身带 menu-title 表头，避免 tooltip 与面板重叠 -->
+              <!-- The [tabindex]:first-child trigger is the established daisyUI dropdown focus shape (same as the top project switcher);
+                   no tooltip on the group name — the panel itself carries the menu-title header, avoiding tooltip/panel overlap -->
               <div tabindex="0" role="button" aria-haspopup="true" :aria-label="t('menu.design')">
                 <Icon name="drafting-compass" :size="18" class="shrink-0" />
                 <span class="sr-only">{{ t('menu.design') }}</span>
@@ -493,16 +493,16 @@ function onGroupToggle(key: 'design' | 'materials', e: Event) {
 }
 
 // ---------- rail flyout (§14.1): the panel itself is pure CSS (hover / focus-within) — JS only helps it close ----------
-// 面板内文本可见：无需 tooltip；menu-active/禁用降透明与全宽列表一致
+// Panel text is visible: no tooltip needed; menu-active / denied-dimming matches the full-width list
 function flyoutLinkClass(item: NavItem) {
   return { 'menu-active': isActive(item.path), 'opacity-50': item.denied }
 }
-// 子项点击后 blur：键盘路径随即失去 :focus-within → 面板收起（鼠标路径由 :hover 维持、移开即收，仍是纯 CSS）
+// Blur after a child click: the keyboard path immediately loses :focus-within → the panel collapses (the pointer path is held by :hover and closes on leave — still pure CSS)
 function onFlyoutChildClick(e: MouseEvent) {
   drawerOpen.value = false
   ;(e.currentTarget as HTMLElement | null)?.blur()
 }
-// Esc：blur 当前焦点元素 → :focus-within 失效 → 面板收起（键盘可达性；鼠标悬停时按 Esc 不强收，属 hover 菜单惯例）
+// Esc: blur the focused element → :focus-within drops → the panel collapses (keyboard accessibility; while hovering, Esc does not force-close — hover-menu convention)
 function onFlyoutEsc() {
   ;(document.activeElement as HTMLElement | null)?.blur()
 }
