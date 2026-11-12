@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"sentia/internal/model"
 	"sentia/internal/store"
 )
 
@@ -45,8 +46,12 @@ func TestMenuVisibilityGuards(t *testing.T) {
 		}
 	}
 	// RoleExists accepts every universe member: builtin group, groups_ custom group, matrix-only role ('admin').
-	if !st.RoleExists("development") || !st.RoleExists("admin") {
-		t.Error("RoleExists 应认 builtin/matrix 角色")
+	// Final-review fix: actually seed a groups_ row (name outside builtin+matrix, so only the groups_ branch can match).
+	if err := st.DB().Create(&model.Group{Name: "menuvis-custom", Display: "Menuvis Custom"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !st.RoleExists("development") || !st.RoleExists("admin") || !st.RoleExists("menuvis-custom") {
+		t.Error("RoleExists 应认 builtin/groups_/matrix 角色")
 	}
 	// 防呆: unknown menu key → 404, nothing written.
 	code, _ = designReq(t, app, admin, "PUT", "/api/menu-visibility",

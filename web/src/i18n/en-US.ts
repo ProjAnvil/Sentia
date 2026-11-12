@@ -165,4 +165,9 @@ export default {
     source: { manual: 'Manual', pipeline: 'Pipeline' },
     flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wont_fix: "Won't Fix" },
   },
+  // Org page (sidebar IA §12): the menuvis tab is new code and i18n'd from day one;
+  // the two pre-existing tab labels stay hardcoded per §14.7 i18n debt batch.
+  org: {
+    menuVisTab: 'Menu Visibility',
+  },
 }

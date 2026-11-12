@@ -163,4 +163,9 @@ export default {
     source: { manual: '手动', pipeline: '流水线' },
     flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wont_fix: '不予修复' },
   },
+  // Org page (sidebar IA §12): the menuvis tab is new code and i18n'd from day one;
+  // the two pre-existing tab labels (人员/角色 × 动作矩阵) stay hardcoded per §14.7 i18n debt batch.
+  org: {
+    menuVisTab: '菜单可见性',
+  },
 }

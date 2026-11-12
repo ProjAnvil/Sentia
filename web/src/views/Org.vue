@@ -3,7 +3,7 @@
     <div class="tabs tabs-bordered mb-4">
       <button class="tab" :class="{ 'tab-active': tab === 'users' }" @click="tab = 'users'">人员</button>
       <button class="tab" :class="{ 'tab-active': tab === 'matrix' }" @click="tab = 'matrix'">角色 × 动作矩阵</button>
-      <button class="tab" :class="{ 'tab-active': tab === 'menuvis' }" @click="openMenuVis()">菜单可见性</button>
+      <button class="tab" :class="{ 'tab-active': tab === 'menuvis' }" @click="openMenuVis()">{{ t('org.menuVisTab') }}</button>
     </div>
 
     <div v-if="tab === 'users'">
@@ -158,6 +158,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
@@ -165,6 +166,7 @@ import { useForm } from '../ui/useForm'
 import { actionName, rbacDeniedText, groupName, menuLabel } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
+const { t } = useI18n()
 const auth = useAuth()
 const canOrg = computed(() => auth.can('org:write'))
 const canMatrix = computed(() => auth.can('matrix:write'))
