@@ -45,7 +45,10 @@ export default {
     requestFailed: 'Request failed',
     // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
     cancel: 'Cancel', ok: 'OK',
+    // i18n P1 Task 6: confirmDialog defaults (ui/feedback.ts) + diff.ts collapse row
+    confirmTitle: 'Confirm',
     loading: 'Loading, please wait', diffEmpty: 'No differences between the two versions',
+    diffFolded: '⋯ middle {n} lines folded (long content) ⋯',
     tagline: 'R&D asset perception & delivery platform', defaultAdmin: "Default admin: admin{'@'}sentia.local / sentia-admin",
     longTaskHint: '{label} in progress… {n}s elapsed',
   },

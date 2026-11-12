@@ -30,3 +30,29 @@ test('DB 英文基准：menu label 为英文、组名为英文键', async ({ pag
   const llm = menus.find((m: any) => m.key === 'features')
   expect(llm.label).toBe('Features')
 })
+
+// P1 验收（plan Task 6）：切 en 后抽查三个页面（Dashboard / Repos / Defects）的页面本体文案——
+// 超出 P0 框架层（菜单/顶栏）的业务页整页英文达成证明；断言值与 en-US 词典逐字一致。
+test('EN 整页抽查：Dashboard / Repos / Defects 页面本体文案为英文', async ({ page }) => {
+  await login(page, PM)
+  await page.locator('aside select.w-20').selectOption('en-US')
+
+  // Dashboard：过程度量区块标题（dash.processTitle）+ 北极星指标行（dash.releasedCount）
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Process Metrics' })).toBeVisible()
+  await expect(page.getByText(/Released features: \d+/)).toBeVisible()
+
+  // Repos：工具栏扫描导入按钮（repo.scanBtn）+ 表格列头（repo.colName）
+  await page.goto('/repos')
+  await expect(page.getByRole('button', { name: 'Scan & Import' })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: 'Name', exact: true })).toBeVisible()
+
+  // Defects：新建按钮（defect.create）+ 搜索 placeholder（defect.searchPh）
+  await page.goto('/defects')
+  await expect(page.getByRole('button', { name: 'New Defect' })).toBeVisible()
+  await expect(page.getByPlaceholder('Search title / feature / repo')).toBeVisible()
+
+  // 切回中文：默认体验不受 P1 影响（defect.create zh 基线）
+  await page.locator('aside select[aria-label="Language"]').selectOption('zh-CN')
+  await expect(page.getByRole('button', { name: '新建缺陷' })).toBeVisible()
+})

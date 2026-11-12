@@ -641,7 +641,7 @@
                               :key="st"
                               class="status"
                               :class="stageDotClass(p, i)"
-                              :title="PIPELINE_STAGE_NAMES[st]"
+                              :title="pipelineStageName(st)"
                             ></span>
                           </div>
                         </td>
@@ -852,7 +852,7 @@ import {
   pipelineStatusName, pipelineStatusBadgeClass,
 } from '../ui/labels'
 import { fmtDate } from '../ui/format'
-import { PIPELINE_STAGES, PIPELINE_STAGE_NAMES, stageDotClass } from '../ui/pipelineStage'
+import { PIPELINE_STAGES, pipelineStageName, stageDotClass } from '../ui/pipelineStage'
 import { useAuth } from '../stores/auth'
 
 const auth = useAuth()

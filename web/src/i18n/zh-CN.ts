@@ -45,7 +45,11 @@ export default {
     requestFailed: '请求失败',
     // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
     cancel: '取消', ok: '确定',
+    // i18n P1 Task 6: confirmDialog defaults (ui/feedback.ts — zh bytes identical to the retired hardcodes)
+    confirmTitle: '确认',
+    // i18n P1 Task 6: diff.ts >3000-line collapse row (zh byte-identical; named-arg {n})
     loading: '正在加载，请稍候', diffEmpty: '两个版本内容相同',
+    diffFolded: '⋯ 中段 {n} 行已折叠（内容较长）⋯',
     tagline: '研发物料感知与交付平台', defaultAdmin: "默认管理员：admin{'@'}sentia.local / sentia-admin",
     longTaskHint: '{label}中… 已 {n} 秒',
   },

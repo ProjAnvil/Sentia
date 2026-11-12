@@ -1,5 +1,8 @@
 // Line-level LCS diff (P1-3 §A2): pure functions, zero dependencies, unified view.
 // When total lines >3000, degrade with aggregation: diff the first/last 200 lines each + collapse the middle into omission rows.
+// i18n (P1 Task 6): the collapse-row copy lives in common.diffFolded (named-arg {n});
+// zh renders byte-identical to the retired template literal (diff.spec asserts it verbatim).
+import { i18n } from '../i18n'
 export interface DiffLine {
   type: 'ctx' | 'add' | 'del'
   text: string
@@ -46,8 +49,8 @@ function collapsed(a: string[], b: string[]): DiffLine[] {
   const midOld = Math.max(0, a.length - EDGE * 2)
   const midNew = Math.max(0, b.length - EDGE * 2)
   const out = lcs(ah, bh)
-  if (midOld > 0) out.push({ type: 'del', text: `⋯ 中段 ${midOld} 行已折叠（内容较长）⋯` })
-  if (midNew > 0) out.push({ type: 'add', text: `⋯ 中段 ${midNew} 行已折叠（内容较长）⋯` })
+  if (midOld > 0) out.push({ type: 'del', text: i18n.global.t('common.diffFolded', { n: midOld }) })
+  if (midNew > 0) out.push({ type: 'add', text: i18n.global.t('common.diffFolded', { n: midNew }) })
   return midOld + midNew > 0 ? out.concat(lcs(at, bt)) : out
 }
 

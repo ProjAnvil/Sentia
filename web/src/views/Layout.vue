@@ -394,22 +394,23 @@ const MENU_ICONS: Record<string, string> = {
 // Static fallback (when /menus is unavailable): business sections + chat grayed (B2 policy).
 // Mirrors the S6 seed minus the disabled dashboard/pipelines rows; materials rows omitted — they are
 // material:write (admin/project_admin only) and the degraded path has no matrix to gate them with.
-// i18n: the zh label values are inert fallback data — toItems resolves names via menuLabel → menu.*
-// dictionary keys, so every label below is superseded at display time.
+// i18n (P1 final): labels carry the English DB baseline (the menu.* dictionary's en values) —
+// toItems resolves names via menuLabel → menu.* dictionary keys, so zh still renders verbatim
+// (every key below has a menu.* entry) and an en locale no longer falls through to zh data.
 const FALLBACK: { key: string; label: string; group: string; sort: number }[] = [
-  { key: 'sprints', label: '版本规划', group: 'main.flow', sort: 1 },
-  { key: 'features', label: '业务需求', group: 'main.flow', sort: 2 },
-  { key: 'system-requirements', label: '系统需求', group: 'main.flow', sort: 3 },
-  { key: 'test-cases', label: '测试用例', group: 'main.flow', sort: 4 },
-  { key: 'defects', label: '缺陷管理', group: 'main.flow', sort: 5 },
-  { key: 'releases', label: '发布记录', group: 'main.flow', sort: 6 },
-  { key: 'apis', label: 'API 接口', group: 'main.design', sort: 1 },
-  { key: 'redis-keys', label: '缓存设计', group: 'main.design', sort: 2 },
-  { key: 'database-designs', label: '数据库设计', group: 'main.design', sort: 3 },
-  { key: 'enum-designs', label: '枚举设计', group: 'main.design', sort: 4 },
+  { key: 'sprints', label: 'Sprints', group: 'main.flow', sort: 1 },
+  { key: 'features', label: 'Features', group: 'main.flow', sort: 2 },
+  { key: 'system-requirements', label: 'System Requirements', group: 'main.flow', sort: 3 },
+  { key: 'test-cases', label: 'Test Cases', group: 'main.flow', sort: 4 },
+  { key: 'defects', label: 'Defects', group: 'main.flow', sort: 5 },
+  { key: 'releases', label: 'Releases', group: 'main.flow', sort: 6 },
+  { key: 'apis', label: 'APIs', group: 'main.design', sort: 1 },
+  { key: 'redis-keys', label: 'Cache Design', group: 'main.design', sort: 2 },
+  { key: 'database-designs', label: 'Database Designs', group: 'main.design', sort: 3 },
+  { key: 'enum-designs', label: 'Enum Designs', group: 'main.design', sort: 4 },
   // S7: knowledge base requires feature:read (degraded-path users still see it; the page has its own four-state fallback)
-  { key: 'knowledge-base', label: '知识库', group: 'main.kb', sort: 1 },
-  { key: 'chat', label: 'Chatbot', group: 'main.flow', sort: 7 },
+  { key: 'knowledge-base', label: 'Knowledge Base', group: 'main.kb', sort: 1 },
+  { key: 'chat', label: 'Chat', group: 'main.flow', sort: 7 },
 ]
 
 interface NavItem {

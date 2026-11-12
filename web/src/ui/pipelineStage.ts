@@ -1,13 +1,17 @@
 // pipelineStage.ts: stage-dot helpers for pipeline lists (sidebar IA S6): the 4-stage order,
-// zh stage names, and the daisyUI status-component coloring shared by FeatureDetail's executions tab.
+// stage-name resolution, and the daisyUI status-component coloring shared by FeatureDetail's executions tab.
 // Lifted verbatim from the retired Pipelines.vue list (semantics identical to PipelineDetail.stageClass).
+// i18n (P1 Task 6): stage display names now resolve through the pd.stage.* dictionary entries —
+// single source with PipelineDetail's progress bar (the retired local zh table had drifted on
+// the reporting stage name). Locale-reactive when called from render contexts.
+import { i18n } from '../i18n'
 
 // Stage order matches the backend stage field semantics (stage is kept after entering a terminal state,
 // never cleared — failed/rejected stops at the failed stage).
 export const PIPELINE_STAGES = ['dispatching', 'coding', 'testing', 'reporting'] as const
 
-export const PIPELINE_STAGE_NAMES: Record<string, string> = {
-  dispatching: '下发', coding: '编码', testing: '测试', reporting: '报告',
+export function pipelineStageName(st: string): string {
+  return i18n.global.t(`pd.stage.${st}`)
 }
 
 // Stage dot coloring: check terminal states first (stage kept, not cleared) —

@@ -1,4 +1,7 @@
 // diff.ts — line LCS diff + large-input collapse degradation (task 6).
+// @vitest-environment jsdom
+// diff.ts resolves the collapse-row copy through the i18n instance, which reads localStorage
+// and touches document.documentElement at module load → needs jsdom (labels.spec precedent).
 import { describe, it, expect } from 'vitest'
 import { lineDiff, diffCollapsed, type DiffLine } from '../diff'
 

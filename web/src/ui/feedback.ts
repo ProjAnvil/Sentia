@@ -10,6 +10,7 @@
 // FeedbackHost renders data-code); an object = the P2-3 duration/action extension (may carry a
 // code). Legacy calls work with either shape.
 import { reactive } from 'vue'
+import { i18n } from '../i18n'
 
 export interface ToastAction {
   label: string
@@ -121,9 +122,12 @@ let confirmSeq = 0
 
 // Public API stays backward compatible: legacy confirmDialog(text, title?) is unchanged;
 // the new opts adds danger copy and button customization.
+// i18n (P1 Task 6): the zh defaults (dialog title + confirm/cancel button fallbacks) moved to
+// common.confirmTitle/ok/cancel — zh values are byte-identical to the retired hardcodes
+// (confirm-dialog.spec asserts the cancel button).
 export function confirmDialog(
   text: string,
-  title = '确认',
+  title: string = i18n.global.t('common.confirmTitle'),
   opts?: { confirmText?: string; cancelText?: string; tone?: 'primary' | 'danger' },
 ): Promise<boolean> {
   return new Promise((resolve) => {
@@ -131,8 +135,8 @@ export function confirmDialog(
       id: ++confirmSeq,
       title,
       text,
-      confirmText: opts?.confirmText || '确定',
-      cancelText: opts?.cancelText || '取消',
+      confirmText: opts?.confirmText || i18n.global.t('common.ok'),
+      cancelText: opts?.cancelText || i18n.global.t('common.cancel'),
       tone: opts?.tone || 'primary',
       resolve,
     })
