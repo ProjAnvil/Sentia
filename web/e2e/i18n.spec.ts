@@ -11,15 +11,16 @@ test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page 
   const lang = page.locator('aside select.w-20')
   await lang.selectOption('en-US')
   // 侧栏菜单变英文（menu_registry key 字典）；S6 起 pipelines 菜单行停用，系统需求行上线
-  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Features' })).toBeVisible()
-  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'System Requirements' })).toBeVisible()
-  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: '执行流水线' })).toHaveCount(0)
+  // （主导航 aria-label 已入词典 layout.mainNav——随 locale 变化，定位改用稳定的 aside nav）
+  await expect(page.locator('aside nav a', { hasText: 'Features' })).toBeVisible()
+  await expect(page.locator('aside nav a', { hasText: 'System Requirements' })).toBeVisible()
+  await expect(page.locator('aside nav a', { hasText: '执行流水线' })).toHaveCount(0)
   // 刷新保持
   await page.reload()
-  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: 'Features' })).toBeVisible()
+  await expect(page.locator('aside nav a', { hasText: 'Features' })).toBeVisible()
   // 切回中文（S3 起 features zh 名为「业务需求」）
   await page.locator('aside select[aria-label="Language"]').selectOption('zh-CN')
-  await expect(page.locator('nav[aria-label="主导航"] a', { hasText: '业务需求' })).toBeVisible()
+  await expect(page.locator('aside nav a', { hasText: '业务需求' })).toBeVisible()
 })
 
 test('DB 英文基准：menu label 为英文、组名为英文键', async ({ page }) => {

@@ -1,13 +1,13 @@
 <template>
   <div class="max-w-4xl">
     <div class="flex items-center gap-3 flex-wrap">
-      <h3 class="text-lg font-bold">新建执行流水线</h3>
-      <span class="text-sm text-base-content/50">定稿 spec 派发给 Agent，自动编码、测试并报告</span>
+      <h3 class="text-lg font-bold">{{ t('pn.title') }}</h3>
+      <span class="text-sm text-base-content/50">{{ t('pn.subtitle') }}</span>
     </div>
 
     <!-- Feature status gate: only planned / implementing can dispatch (same basis as backend validation) -->
     <div v-if="feature && !canDispatch" role="alert" class="alert alert-warning text-sm mt-4">
-      <span>Feature #{{ feature.id }}「{{ feature.title }}」当前状态为 {{ feature.state }}，仅 planned / implementing 可下发执行，请先推进状态。</span>
+      <span>{{ t('pn.stateGate', { id: feature.id, title: feature.title, state: feature.state }) }}</span>
     </div>
 
     <ul class="steps w-full mt-4">
@@ -19,25 +19,25 @@
       <div class="card-body p-5 space-y-4">
         <!-- E2: features fetch failure → inline ErrorState in step 1 (retry refetches only features) -->
         <div v-if="featuresError" role="alert" class="alert alert-error text-sm py-2">
-          <span>Feature 列表加载失败：{{ featuresError }}</span>
-          <button class="btn btn-xs btn-outline" @click="loadFeatures">重试</button>
+          <span>{{ t('pn.featuresLoadFailed', { msg: featuresError }) }}</span>
+          <button class="btn btn-xs btn-outline" @click="loadFeatures">{{ t('pn.retry') }}</button>
         </div>
         <fieldset v-else class="fieldset">
           <legend class="fieldset-legend">Feature</legend>
           <select v-model="featureId" class="select select-bordered w-full" :disabled="loadingFeatures">
-            <option :value="null" disabled>{{ loadingFeatures ? '加载 Feature 中…' : '选择 Feature…' }}</option>
+            <option :value="null" disabled>{{ loadingFeatures ? t('pn.loadingFeatures') : t('pn.pickFeature') }}</option>
             <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}（{{ featureStateName(f.state) }}）</option>
           </select>
-          <p v-if="!features.length && !loadingSpecs && !loadingFeatures" class="text-xs text-base-content/40">暂无 Feature，可先到需求页创建</p>
+          <p v-if="!features.length && !loadingSpecs && !loadingFeatures" class="text-xs text-base-content/40">{{ t('pn.noFeatures') }}</p>
         </fieldset>
 
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">Spec 版本</legend>
+          <legend class="fieldset-legend">{{ t('pn.specVer') }}</legend>
           <div v-if="loadingSpecs" class="text-sm text-base-content/50 py-2 flex items-center gap-2">
-            <span class="loading loading-spinner loading-xs"></span>加载 spec 版本中…
+            <span class="loading loading-spinner loading-xs"></span>{{ t('pn.loadingSpecs') }}
           </div>
           <p v-else-if="featureId && !wizardSpecGroups.length" class="text-sm text-base-content/50 py-2">
-            {{ featureSharded ? '该 Feature 的系统需求分片尚未生成 spec（请先运行 B4 生成分片 spec 并冻结）。' : '该 Feature 暂无 spec 版本，请先在 Feature 详情生成并冻结 spec。' }}
+            {{ featureSharded ? t('pn.noSpecSharded') : t('pn.noSpecLegacy') }}
           </p>
           <!-- §9.4: specs grouped by system-requirement shard; a shard reference may leave spec_version empty (at dispatch
                the backend takes the shard's latest frozen version); when the feature has shards, the legacy full group is not a dispatch baseline -->
@@ -45,21 +45,21 @@
             <div v-for="g in wizardSpecGroups" :key="g.srId" class="rounded border border-base-200">
               <div class="text-xs font-semibold px-3 py-1.5 bg-base-200/50 rounded-t" :title="g.srId > 0 ? `SR${g.srId}` : undefined">{{ specGroupLabel(g) }}</div>
               <div class="flex flex-col divide-y divide-base-200">
-                <label v-if="g.srId > 0" class="label cursor-pointer justify-start gap-2 px-3 py-1.5" title="分片引用可留空 spec_version，下发时后端取该分片最新冻结版">
+                <label v-if="g.srId > 0" class="label cursor-pointer justify-start gap-2 px-3 py-1.5" :title="t('pn.shardRefTitle')">
                   <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:`" />
-                  <span class="label-text text-sm">{{ SPEC_AUTO_LATEST_FROZEN }}</span>
-                  <span class="text-xs text-base-content/40">下发起效时取该分片最新冻结版</span>
+                  <span class="label-text text-sm">{{ t('pn.autoLatestFrozen') }}</span>
+                  <span class="text-xs text-base-content/40">{{ t('pn.shardRefHint') }}</span>
                 </label>
                 <label v-for="v in g.versions" :key="v.version" class="label cursor-pointer justify-start gap-2 px-3 py-1.5">
                   <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:${v.version}`" />
                   <span class="label-text text-sm font-mono">v{{ v.version }}</span>
-                  <span class="badge badge-xs" :class="v.frozen ? 'badge-success' : 'badge-warning'">{{ v.frozen ? '已冻结' : '未冻结' }}</span>
+                  <span class="badge badge-xs" :class="v.frozen ? 'badge-success' : 'badge-warning'">{{ v.frozen ? t('pn.frozen') : t('pn.notFrozen') }}</span>
                   <span class="text-xs text-base-content/40 truncate">{{ snippet(v.content) }}</span>
                 </label>
               </div>
             </div>
           </div>
-          <p v-else class="text-xs text-base-content/40">请先选择 Feature</p>
+          <p v-else class="text-xs text-base-content/40">{{ t('pn.pickFeatureFirst') }}</p>
         </fieldset>
       </div>
     </div>
@@ -68,11 +68,11 @@
     <div v-else-if="step === 2" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-4">
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">目标代码库（单选）</legend>
+          <legend class="fieldset-legend">{{ t('pn.repoLegend') }}</legend>
           <div v-if="loadingRepos" class="text-sm text-base-content/50 py-2 flex items-center gap-2">
-            <span class="loading loading-spinner loading-xs"></span>加载代码库中…
+            <span class="loading loading-spinner loading-xs"></span>{{ t('pn.loadingRepos') }}
           </div>
-          <p v-else-if="!repos.length" class="text-sm text-base-content/50 py-2">暂无代码库，请先到 设置 → 服务与代码库 添加。</p>
+          <p v-else-if="!repos.length" class="text-sm text-base-content/50 py-2">{{ t('pn.noRepos') }}</p>
           <div v-else class="grid sm:grid-cols-2 gap-2">
             <label
               v-for="r in repos" :key="r.id"
@@ -82,13 +82,13 @@
               <input v-model="repoId" type="radio" class="radio radio-xs radio-primary mt-1" :value="r.id" @change="onRepoPick(r)" />
               <div class="min-w-0">
                 <div class="text-sm font-medium truncate">{{ r.name }}</div>
-                <div class="text-xs text-base-content/50 truncate">默认分支 {{ r.default_branch || '—' }}<template v-if="r.description"> · {{ r.description }}</template></div>
+                <div class="text-xs text-base-content/50 truncate">{{ t('pn.defaultBranch', { branch: r.default_branch || '—' }) }}<template v-if="r.description"> · {{ r.description }}</template></div>
               </div>
             </label>
           </div>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">执行基线分支<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('pn.branchLegend') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model.trim="baseBranch"
             class="input input-bordered w-full"
@@ -97,8 +97,8 @@
             :aria-invalid="!!branchErrors.baseBranch"
             :aria-describedby="branchErrors.baseBranch ? 'err-baseBranch' : undefined"
           />
-          <p v-if="branchErrors.baseBranch" id="err-baseBranch" class="text-xs text-error mt-1" role="alert">{{ branchErrors.baseBranch }}</p>
-          <p class="text-xs text-base-content/40">默认取代码库默认分支，可按需修改；agent 将基于该分支创建执行分支。</p>
+          <p v-if="branchErrors.baseBranch" id="err-baseBranch" class="text-xs text-error mt-1" role="alert">{{ t(branchErrors.baseBranch) }}</p>
+          <p class="text-xs text-base-content/40">{{ t('pn.branchHint') }}</p>
         </fieldset>
       </div>
     </div>
@@ -107,11 +107,11 @@
     <div v-else-if="step === 3" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-4">
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">运行器（agent 执行器）</legend>
+          <legend class="fieldset-legend">{{ t('pn.executorLegend') }}</legend>
           <div v-if="loadingExecutors" class="text-sm text-base-content/50 py-2 flex items-center gap-2">
-            <span class="loading loading-spinner loading-xs"></span>探测执行器可用性（CLI 探测最多约 10 秒）…
+            <span class="loading loading-spinner loading-xs"></span>{{ t('pn.probing') }}
           </div>
-          <p v-else-if="!executors.length" class="text-sm text-base-content/50 py-2">暂无已注册执行器。</p>
+          <p v-else-if="!executors.length" class="text-sm text-base-content/50 py-2">{{ t('pn.noExecutors') }}</p>
           <div v-else class="grid sm:grid-cols-2 gap-2">
             <label
               v-for="ex in executors" :key="ex.name"
@@ -124,8 +124,8 @@
               <input v-model="executor" type="radio" class="radio radio-xs radio-primary mt-1" :value="ex.name" :disabled="!ex.available" />
               <div class="min-w-0">
                 <div class="text-sm font-medium">{{ ex.name }}</div>
-                <div v-if="!ex.available" class="text-xs text-error">不可用：{{ ex.reason || '原因未知' }}</div>
-                <div v-else class="text-xs text-base-content/50">可用</div>
+                <div v-if="!ex.available" class="text-xs text-error">{{ t('pn.unavailable', { reason: ex.reason || t('pn.unknownReason') }) }}</div>
+                <div v-else class="text-xs text-base-content/50">{{ t('pn.available') }}</div>
               </div>
             </label>
           </div>
@@ -136,50 +136,50 @@
     <!-- (4) Confirm -->
     <div v-else-if="step === 4" class="card bg-base-100 shadow-sm mt-4">
       <div class="card-body p-5 space-y-3">
-        <h4 class="font-semibold">下发配置汇总</h4>
+        <h4 class="font-semibold">{{ t('pn.summaryTitle') }}</h4>
         <table class="table table-zebra table-sm">
           <tbody>
             <tr><td class="w-32 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
-            <tr v-if="selectedShard"><td class="text-base-content/60">系统需求分片</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
-            <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : SPEC_AUTO_LATEST_FROZEN }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
-            <tr><td class="text-base-content/60">代码库 × 分支</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
-            <tr><td class="text-base-content/60">运行器</td><td class="text-sm">{{ executor }}</td></tr>
+            <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
+            <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFrozen') }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">{{ t('pn.notFrozen') }}</span></td></tr>
+            <tr><td class="text-base-content/60">{{ t('pn.repoBranchRow') }}</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
+            <tr><td class="text-base-content/60">{{ t('pn.executorRow') }}</td><td class="text-sm">{{ executor }}</td></tr>
           </tbody>
         </table>
-        <p class="text-xs text-base-content/50">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
+        <p class="text-xs text-base-content/50">{{ t('pn.dispatchNote') }}</p>
         <div class="card-actions justify-end">
-          <button class="btn btn-primary btn-sm" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="openConfirm">确认下发</button>
+          <button class="btn btn-primary btn-sm" :disabled="!!dispatchBlock" :title="dispatchBlock" @click="openConfirm">{{ t('pn.confirmDispatch') }}</button>
         </div>
       </div>
     </div>
 
     <!-- Bottom navigation -->
     <div class="flex items-center gap-2 mt-4">
-      <button class="btn btn-sm btn-ghost" @click="router.back()">取消</button>
+      <button class="btn btn-sm btn-ghost" @click="router.back()">{{ t('common.cancel') }}</button>
       <div class="ml-auto flex gap-2">
-        <button v-if="step > 1" class="btn btn-sm" @click="step--">上一步</button>
-        <button v-if="step < 4" class="btn btn-primary btn-sm" :disabled="!canNext" :title="nextHint" @click="next">下一步</button>
+        <button v-if="step > 1" class="btn btn-sm" @click="step--">{{ t('pn.prev') }}</button>
+        <button v-if="step < 4" class="btn btn-primary btn-sm" :disabled="!canNext" :title="nextHint" @click="next">{{ t('pn.next') }}</button>
       </div>
     </div>
 
     <!-- Dispatch confirmation modal (AppModal, E2/P2-1) -->
-    <AppModal :open="confirmDlg" title="确认下发执行" @close="confirmDlg = false">
+    <AppModal :open="confirmDlg" :title="t('pn.confirmTitle')" @close="confirmDlg = false">
       <table class="table table-zebra table-sm">
         <tbody>
           <tr><td class="w-28 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
-          <tr v-if="selectedShard"><td class="text-base-content/60">系统需求分片</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
-          <tr><td class="text-base-content/60">Spec 版本</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : SPEC_AUTO_LATEST_FROZEN }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">未冻结</span></td></tr>
-          <tr><td class="text-base-content/60">代码库 × 分支</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
-          <tr><td class="text-base-content/60">运行器</td><td class="text-sm">{{ executor }}</td></tr>
+          <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
+          <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFrozen') }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">{{ t('pn.notFrozen') }}</span></td></tr>
+          <tr><td class="text-base-content/60">{{ t('pn.repoBranchRow') }}</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
+          <tr><td class="text-base-content/60">{{ t('pn.executorRow') }}</td><td class="text-sm">{{ executor }}</td></tr>
         </tbody>
       </table>
-      <p class="text-xs text-base-content/50 mt-3">下发将在上述代码库创建执行分支并写入 agent 配置。</p>
+      <p class="text-xs text-base-content/50 mt-3">{{ t('pn.dispatchNote') }}</p>
       <!-- 409 (e.g. a pipeline already running for the repo) shown inline, modal stays open -->
       <div v-if="submitErr" role="alert" class="alert alert-error text-sm mt-3 py-2">
         <span>{{ submitErr }}</span>
       </div>
       <div class="modal-action">
-        <button class="btn" :disabled="creating" @click="confirmDlg = false">取消</button>
+        <button class="btn" :disabled="creating" @click="confirmDlg = false">{{ t('common.cancel') }}</button>
         <button
           class="btn btn-primary"
           :class="{ 'btn-disabled': !canCreate }"
@@ -187,7 +187,7 @@
           :title="!canCreate ? deniedText : dispatchBlock"
           @click="submit"
         >
-          <span v-if="creating" class="loading loading-spinner loading-sm"></span>确认下发
+          <span v-if="creating" class="loading loading-spinner loading-sm"></span>{{ t('pn.confirmDispatch') }}
         </button>
       </div>
     </AppModal>
@@ -197,12 +197,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { createPipeline, executors as fetchExecutors } from '../api/pipelines'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import { useForm } from '../ui/useForm'
-import { featureStateName, rbacDeniedText, SPEC_AUTO_LATEST_FROZEN } from '../ui/labels'
+import { featureStateName, rbacDeniedText } from '../ui/labels'
 import { groupSpecVersions, specGroupLabel, type SpecGroup, type SpecVerRow } from '../ui/specGroups'
 import { useAuth } from '../stores/auth'
 
@@ -218,8 +219,10 @@ const deniedText = rbacDeniedText(['entity:write'])
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 
-const stepNames = ['选 Spec 版本', '代码库与分支', '选运行器', '确认下发']
+// Step labels resolve per locale (computed, so a live language switch re-renders the steps bar)
+const stepNames = computed(() => [t('pn.stepSpec'), t('pn.stepRepo'), t('pn.stepRunner'), t('pn.stepConfirm')])
 const step = ref(1)
 
 // Selection state
@@ -244,8 +247,9 @@ const loadingFeatures = ref(false)
 const featuresError = ref('')
 
 // E2/A3: baseline-branch field-level validation (nextHint stays as the flow gate)
+// msg carries a t-key (Repos url-rule precedent): the template renders t(errors.baseBranch), keeping the message locale-reactive
 const { form: branchForm, errors: branchErrors, run: runBranch } = useForm(
-  { baseBranch: [{ type: 'required', msg: '请填写执行基线分支' }] },
+  { baseBranch: [{ type: 'required', msg: 'pn.errBranch' }] },
   { baseBranch: '' },
 )
 const baseBranch = computed({
@@ -293,14 +297,14 @@ const repoShards = computed(() => (repoId.value ? sysreqs.value.filter((s) => s.
 // any miss disables step 4 and the confirm modal's "confirm dispatch" + a title explaining why.
 // Shard auto version (spec_version omitted) → backend takes the latest frozen: that shard must have at least one frozen version.
 const dispatchBlock = computed(() => {
-  if (!canDispatch.value) return `feature 状态为 ${feature.value?.state}，不可下发`
-  if (!selSpecSR.value && !selSpecVer.value) return '请选择 spec 版本'
+  if (!canDispatch.value) return t('pn.stateBlocked', { state: feature.value?.state })
+  if (!selSpecSR.value && !selSpecVer.value) return t('pn.errSpec')
   if (selSpecSR.value > 0 && selSpecVer.value == null) {
-    if (!selectedGroup.value?.versions.some((v) => v.frozen)) return '该分片暂无冻结 spec（需先通过 B4 gate 冻结）'
+    if (!selectedGroup.value?.versions.some((v) => v.frozen)) return t('pn.errShardNoFrozen')
   } else if (!selectedSpec.value?.frozen) {
-    return 'spec 未冻结，请先在 Feature 详情冻结后再下发'
+    return t('pn.errSpecNotFrozen')
   }
-  if (!hasPlan.value) return '尚未生成 plan，请先完成 B5 生成 plan'
+  if (!hasPlan.value) return t('pn.errNoPlan')
   return undefined
 })
 
@@ -308,24 +312,22 @@ const dispatchBlock = computed(() => {
 const canNext = computed(() => !nextHint.value)
 const nextHint = computed(() => {
   if (step.value === 1) {
-    if (!featureId.value) return '请选择 Feature'
-    if (!specPick.value) return '请选择 spec 版本'
-    if (!canDispatch.value) return `feature 状态为 ${feature.value?.state}，不可下发`
+    if (!featureId.value) return t('pn.errFeature')
+    if (!specPick.value) return t('pn.errSpec')
+    if (!canDispatch.value) return t('pn.stateBlocked', { state: feature.value?.state })
   } else if (step.value === 2) {
-    if (!repoId.value) return '请选择代码库'
-    if (!baseBranch.value) return '请填写执行基线分支'
+    if (!repoId.value) return t('pn.errRepo')
+    if (!baseBranch.value) return t('pn.errBranch')
     // §9.4 g: repo × shard consistency (same basis as backend resolvePipelineSystemRequirement)
     if (featureSharded.value) {
       const shards = repoShards.value
-      if (!shards.length) return '该代码库在本 feature 下无系统需求分片（请先补系统需求或重跑 B4）'
+      if (!shards.length) return t('pn.errNoShard')
       if (!shards.some((s) => s.id === selSpecSR.value)) {
-        return shards.length > 1
-          ? '该代码库下有多条系统需求分片，请返回第一步选择对应分片'
-          : '所选分片与该代码库不符（repo 一致性校验）'
+        return shards.length > 1 ? t('pn.errMultiShards') : t('pn.errShardMismatch')
       }
     }
   } else if (step.value === 3 && !executor.value) {
-    return '请选择运行器'
+    return t('pn.errExecutor')
   }
   return undefined
 })
@@ -348,10 +350,7 @@ async function next() {
   if (step.value === 1) {
     const cur = selectedSpec.value
     if (cur && !cur.frozen) {
-      const go = await confirmDialog(
-        `Spec v${cur.version} 未冻结。未冻结版本可继续预览后续步骤，但最终无法提交下发；请先在 Feature 详情冻结 spec。`,
-        '未冻结版本警告'
-      )
+      const go = await confirmDialog(t('pn.unfrozenText', { version: cur.version }), t('pn.unfrozenTitle'))
       if (!go) return
     }
   }
@@ -405,7 +404,7 @@ async function submit() {
       body.spec_version = selSpecVer.value!
     }
     const { data } = await createPipeline(body)
-    toast(`流水线 #${data.id} 已创建并进入队列`, 'success')
+    toast(t('pn.createdToast', { id: data.id }), 'success')
     submitErr.value = ''
     confirmDlg.value = false
     router.push(`/pipelines/${data.id}`)

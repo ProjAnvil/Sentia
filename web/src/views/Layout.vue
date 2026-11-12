@@ -3,7 +3,7 @@
     <input id="nav-drawer" type="checkbox" class="drawer-toggle" v-model="drawerOpen" />
     <div class="drawer-content flex flex-col min-h-screen">
       <!-- Skip to main content (P2-1 skip link) -->
-      <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">跳到主内容</a>
+      <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">{{ t('layout.skipToMain') }}</a>
 
       <!-- Slim header (sidebar IA §2/D6): ☰ + page title + LLM badge only — project/language/user moved into the aside -->
       <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
@@ -17,7 +17,7 @@
           <button
             v-if="canConfigureLlm"
             class="btn btn-xs btn-ghost gap-1.5"
-            :title="auth.llmAvailable ? 'LLM 已接入' : 'LLM 未配置（规则降级）'"
+            :title="auth.llmAvailable ? t('layout.llmOk') : t('layout.llmMissing')"
             @click="router.push('/settings/integrations')"
           >
             <!-- status component with an inline ternary: a single boolean, only here, not extracted into labels.ts -->
@@ -99,7 +99,7 @@
         <nav
           class="menu px-2 py-2 gap-1 flex-1 min-h-0"
           :class="isRail ? 'overflow-visible' : 'overflow-y-auto'"
-          aria-label="主导航"
+          :aria-label="t('layout.mainNav')"
         >
           <li v-if="nav.flow.length" class="menu-title" :class="{ 'sr-only': isRail }">{{ t('menu.group.flow') }}</li>
           <li v-for="item in nav.flow" :key="item.path">
@@ -298,6 +298,7 @@
                 :value="locale"
                 @change="(e: Event) => setLocale((e.target as HTMLSelectElement).value as 'zh-CN' | 'en-US')"
               >
+                <!-- Language names stay as endonyms in every locale (each option keeps its native name) -->
                 <option value="zh-CN">中文</option>
                 <option value="en-US">English</option>
               </select>
@@ -393,6 +394,8 @@ const MENU_ICONS: Record<string, string> = {
 // Static fallback (when /menus is unavailable): business sections + chat grayed (B2 policy).
 // Mirrors the S6 seed minus the disabled dashboard/pipelines rows; materials rows omitted — they are
 // material:write (admin/project_admin only) and the degraded path has no matrix to gate them with.
+// i18n: the zh label values are inert fallback data — toItems resolves names via menuLabel → menu.*
+// dictionary keys, so every label below is superseded at display time.
 const FALLBACK: { key: string; label: string; group: string; sort: number }[] = [
   { key: 'sprints', label: '版本规划', group: 'main.flow', sort: 1 },
   { key: 'features', label: '业务需求', group: 'main.flow', sort: 2 },
