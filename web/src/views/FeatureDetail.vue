@@ -2,15 +2,15 @@
   <div>
     <!-- Four-state contract: skeleton / error (retry + go back) / not found (go back) / content -->
     <PageSkeleton v-if="loading" variant="detail" />
-    <ErrorState v-else-if="error" :error="error" title="功能详情加载失败">
-      <button class="btn btn-sm btn-outline" @click="load">重试</button>
-      <button class="btn btn-sm" @click="router.push('/features')">返回功能列表</button>
+    <ErrorState v-else-if="error" :error="error" :title="t('fd.loadFailed')">
+      <button class="btn btn-sm btn-outline" @click="load">{{ t('sysreq.retry') }}</button>
+      <button class="btn btn-sm" @click="router.push('/features')">{{ t('fd.backToList') }}</button>
     </ErrorState>
     <NotFoundState
       v-else-if="notFound"
-      title="找不到该功能"
-      desc="该功能可能已被删除，或链接不正确。"
-      :back-to="{ text: '返回功能列表', to: '/features' }"
+      :title="t('fd.notFoundTitle')"
+      :desc="t('fd.notFoundDesc')"
+      :back-to="{ text: t('fd.backToList'), to: '/features' }"
     />
 
     <template v-else>
@@ -28,52 +28,52 @@
             <!-- Link-chain chips (§4.5/§9.6-4): project / sprint can jump via jump.ts -->
             <button
               class="badge badge-ghost badge-sm hover:badge-primary"
-              title="查看项目"
+              :title="t('fd.viewProject')"
               @click="jumpEntity(router, 'project', feature.project_id, feature.project_name)"
             >{{ feature.project_name }}</button>
             <button
               v-if="feature.sprint_name"
               class="badge badge-ghost badge-sm hover:badge-primary"
-              title="查看迭代（展开该迭代行）"
+              :title="t('fd.viewSprint')"
               @click="jumpEntity(router, 'sprint', feature.iteration_id, feature.sprint_name)"
             >{{ feature.sprint_name }}</button>
-            <span v-else class="badge badge-ghost badge-sm text-base-content/40">未挂迭代</span>
+            <span v-else class="badge badge-ghost badge-sm text-base-content/40">{{ t('fd.noSprint') }}</span>
             <!-- Sprint re-attach (§4.5 gap closed): PUT /features/:id updates iteration_id -->
             <select
               v-model="sprintPick"
               class="select select-bordered select-xs w-36"
               :disabled="!canWrite"
-              :title="canWrite ? '改挂迭代' : deniedText"
-              aria-label="改挂迭代"
+              :title="canWrite ? t('fd.reattachSprint') : deniedText"
+              :aria-label="t('fd.reattachSprint')"
               @change="changeSprint"
             >
-              <option :value="0">（不挂迭代）</option>
+              <option :value="0">{{ t('fd.sprintNone') }}</option>
               <option v-for="sp in sprints" :key="sp.id" :value="sp.id">{{ sp.name }}</option>
             </select>
-            <button class="btn btn-xs btn-ghost ml-auto" @click="showImpact('feature', feature.id)">影响面</button>
+            <button class="btn btn-xs btn-ghost ml-auto" @click="showImpact('feature', feature.id)">{{ t('fd.impact') }}</button>
           </div>
           <pre class="whitespace-pre-wrap text-sm bg-base-200 rounded p-3 mt-2 max-h-64 overflow-auto">{{ feature.description }}</pre>
 
           <!-- Microservice declaration area (§9.2): PRD-level feature_repos declarations ∪ entry-level requirement_repos inference -->
           <div class="flex items-start gap-2 mt-3 flex-wrap">
-            <span class="text-xs text-base-content/50 mt-1.5 shrink-0" title="本 PRD 涉及的微服务（repo）">微服务</span>
+            <span class="text-xs text-base-content/50 mt-1.5 shrink-0" :title="t('fd.microTitle')">{{ t('fd.microservice') }}</span>
             <div class="flex flex-wrap gap-1.5 items-center">
               <span v-for="m in microRepos" :key="m.repo_id" class="flex items-center gap-1">
                 <button
                   class="badge badge-outline badge-sm hover:badge-primary"
-                  :title="`查看微服务 ${m.repo_name}`"
+                  :title="t('fd.viewRepo', { name: m.repo_name })"
                   @click="jumpEntity(router, 'repo', m.repo_id, m.repo_name)"
                 >{{ m.repo_name }}</button>
                 <span v-if="m.declared && m.derived" class="text-[10px] text-base-content/40">{{ repoSourceName('declared') }}+{{ repoSourceName('derived') }}</span>
                 <span v-else class="text-[10px] text-base-content/40">{{ repoSourceName(m.declared ? 'declared' : 'derived') }}</span>
               </span>
-              <span v-if="!microRepos.length" class="text-xs text-base-content/40 py-1">（未声明；B2 挂靠需求条目后自动并入）</span>
+              <span v-if="!microRepos.length" class="text-xs text-base-content/40 py-1">{{ t('fd.microEmpty') }}</span>
               <button
                 class="btn btn-xs btn-ghost"
                 :class="{ 'btn-disabled': !canWrite }"
-                :title="canWrite ? '声明本 PRD 涉及的微服务（feature_repos，PRD 级）' : deniedText"
+                :title="canWrite ? t('fd.declareBtnTitle') : deniedText"
                 @click="openDeclare"
-              >声明</button>
+              >{{ t('fd.declare') }}</button>
             </div>
           </div>
           <div class="flex items-center gap-2 mt-3 flex-wrap">
@@ -83,17 +83,17 @@
               :title="!canWrite ? deniedText : undefined"
               :disabled="runs.some((r: any) => r.status === 'running' || r.status === 'waiting_gate')"
               @click="startRun"
-            >启动 Workflow</button>
-            <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? 'spec 未冻结' : undefined" @click="router.push('/pipelines/new?feature=' + fid)">下发执行</button>
-            <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="prdDlg = true">上传 PRD</button>
+            >{{ t('fd.startWorkflow') }}</button>
+            <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? t('fd.specNotFrozen') : undefined" @click="router.push('/pipelines/new?feature=' + fid)">{{ t('fd.dispatch') }}</button>
+            <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="prdDlg = true">{{ t('fd.uploadPrd') }}</button>
             <!-- Status advancement (two-step): pick the target in the select first, button copy follows, then click and confirm via danger -->
             <select v-model="advanceTo" class="select select-bordered select-sm w-44">
-              <option value="">手动推进状态…</option>
+              <option value="">{{ t('fd.advancePlaceholder') }}</option>
               <option v-for="s in nextStates" :key="s" :value="s">{{ featureStateName(s) }}</option>
             </select>
-            <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="!canWrite ? deniedText : undefined" :disabled="!advanceTo || advancing" @click="advance">
+            <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" :disabled="!advanceTo || advancing" @click="advance">
               <span v-if="advancing" class="loading loading-spinner loading-sm"></span>
-              {{ advanceTo ? `推进到「${featureStateName(advanceTo)}」` : '推进' }}
+              {{ advanceTo ? t('fd.advanceTo', { state: featureStateName(advanceTo) }) : t('fd.advance') }}
             </button>
           </div>
         </div>
@@ -105,13 +105,13 @@
           <div class="card-body p-5">
             <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
               <h4 class="font-semibold flex items-center gap-2">
-                Workflow 运行
+                {{ t('fd.workflowTitle') }}
                 <!-- E4: spec pin of the current run (the full pin sits in the run menu item's title) -->
                 <span v-if="activeSpecPin" class="badge badge-ghost badge-xs font-mono" :title="activePinsTitle">spec@v{{ activeSpecPin }}</span>
               </h4>
               <div class="flex items-center gap-2 ml-auto flex-wrap">
                 <label class="label cursor-pointer gap-1">
-                  <span class="label-text text-xs">{{ autoRefresh ? '自动刷新' : '已暂停' }}</span>
+                  <span class="label-text text-xs">{{ autoRefresh ? t('fd.autoRefreshOn') : t('fd.autoRefreshOff') }}</span>
                   <input v-model="autoRefresh" type="checkbox" class="toggle toggle-xs" />
                 </label>
                 <!-- D: pause/resume action group (reversible actions skip confirmation) -->
@@ -122,7 +122,7 @@
                   :title="!canWrite ? deniedText : undefined"
                   @click="pauseRun"
                 >
-                  <span v-if="acting" class="loading loading-spinner loading-sm"></span>暂停
+                  <span v-if="acting" class="loading loading-spinner loading-sm"></span>{{ t('fd.pause') }}
                 </button>
                 <button
                   v-if="activeRunRow && activeRunRow.status === 'paused'"
@@ -131,15 +131,15 @@
                   :title="!canWrite ? deniedText : undefined"
                   @click="resumeRun"
                 >
-                  <span v-if="acting" class="loading loading-spinner loading-sm"></span>恢复
+                  <span v-if="acting" class="loading loading-spinner loading-sm"></span>{{ t('fd.resume') }}
                 </button>
               </div>
             </div>
             <!-- Polling degraded banner: appears after ≥3 consecutive failures, disappears on recovery -->
             <div v-if="degraded" class="alert alert-warning text-sm mb-2 transition-all duration-200 ease-out">
-              实时刷新暂时不可用（网络异常），正在自动重试…
+              {{ t('fd.degraded') }}
             </div>
-            <div v-if="!runs.length" class="text-sm text-base-content/40 py-6 text-center">尚未启动 workflow</div>
+            <div v-if="!runs.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('fd.noRuns') }}</div>
             <div v-else class="flex gap-4">
               <ul class="menu w-40 shrink-0">
                 <li v-for="r in runs" :key="r.id">
@@ -152,7 +152,7 @@
               <div class="flex-1 max-h-[560px] overflow-y-auto pr-2">
                 <!-- D: the second of three paused presentations — warning bar atop the node panel -->
                 <div v-if="activeRunRow?.status === 'paused'" role="status" class="alert alert-warning text-xs mb-2 py-2">
-                  Run #{{ activeRunRow.id }} 已手动暂停：节点进度保留，恢复后从断点继续。暂停期间不进入任何人的待审批列表。
+                  {{ t('fd.pausedBanner', { id: activeRunRow.id }) }}
                 </div>
                 <ul class="steps steps-vertical w-full">
                   <li v-for="n in nodes[activeRun] || []" :key="n.node_id" class="step" :class="stepClass(n)" data-content="">
@@ -162,30 +162,31 @@
                         <span class="badge badge-ghost badge-xs">{{ groupName(n.gate_role) }}</span>
                         <span class="badge badge-xs" :class="nodeStatusBadgeClass(n.status)">{{ nodeStatusName(n.status) }}</span>
                       </div>
-                      <div v-if="n.gate_comment" class="text-xs text-warning mt-1">意见：{{ n.gate_comment }}</div>
+                      <div v-if="n.gate_comment" class="text-xs text-warning mt-1">{{ t('fd.gateComment', { comment: n.gate_comment }) }}</div>
                       <div v-if="n.error" class="text-xs text-error mt-1">{{ n.error }}</div>
                       <div v-if="n.status === 'waiting_gate'" class="flex gap-2 mt-2 flex-wrap items-center">
-                        <button class="btn btn-success btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, true)">通过</button>
+                        <button class="btn btn-success btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, true)">{{ t('fd.approve') }}</button>
                         <select v-model="rejectTargets[n.node_id]" class="select select-bordered select-xs w-32">
-                          <option value="">重跑本节点</option>
-                          <option v-for="t in nodesBefore(n)" :key="t.node_id" :value="t.node_id">驳回至 {{ t.node_id }}</option>
+                          <option value="">{{ t('fd.rejectNone') }}</option>
+                          <!-- v-for alias `nd`: the i18n `t` must not be shadowed inside this option list -->
+                          <option v-for="nd in nodesBefore(n)" :key="nd.node_id" :value="nd.node_id">{{ t('fd.rejectTo', { node: nd.node_id }) }}</option>
                         </select>
                         <!-- §9.4 c: B4 rejection can target a shard rerun (reject_target extended encoding B4:SR{id}) -->
                         <select
                           v-if="rejectTargets[n.node_id] === 'B4' && sysreqs.length"
                           v-model.number="rejectSRs[n.node_id]"
                           class="select select-bordered select-xs w-48"
-                          title="分片驳回：只重跑所选系统需求的 spec 分片；选「整节点」则全部分片重跑"
-                          aria-label="B4 驳回分片"
+                          :title="t('fd.rejectShardTitle')"
+                          :aria-label="t('fd.rejectShardAria')"
                         >
                           <option :value="0">{{ REJECT_SHARD_NONE }}</option>
                           <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">B4:SR{{ sr.id }} · {{ sr.repo_name }} {{ sr.title }}</option>
                         </select>
-                        <button class="btn btn-error btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, false)">驳回</button>
-                        <button class="btn btn-xs" @click="branch(activeRun!, n.node_id)">分叉</button>
+                        <button class="btn btn-error btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, false)">{{ t('fd.reject') }}</button>
+                        <button class="btn btn-xs" @click="branch(activeRun!, n.node_id)">{{ t('fd.branch') }}</button>
                       </div>
                       <div v-if="n.status === 'failed' || n.status === 'rejected'" class="mt-2">
-                        <button class="btn btn-xs" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="rerun(activeRun!, n.node_id)">重跑此步</button>
+                        <button class="btn btn-xs" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="rerun(activeRun!, n.node_id)">{{ t('fd.rerun') }}</button>
                       </div>
                       <pre v-if="n.output_json && n.output_json !== '{}'" class="text-xs bg-base-200 rounded p-2 mt-1 max-h-28 overflow-auto">{{ pretty(n.output_json) }}</pre>
                     </div>
@@ -200,9 +201,9 @@
         <div class="xl:col-span-2 space-y-4">
           <div class="card bg-base-100 shadow-sm">
             <div class="card-body p-5">
-              <h4 class="font-semibold mb-2">需求条目（B1 产出）</h4>
+              <h4 class="font-semibold mb-2">{{ t('fd.reqTitle') }}</h4>
               <table class="table table-zebra table-sm">
-                <thead><tr><th>标题</th><th>歧义</th><th>挂靠服务</th><th class="w-20">用例</th><th class="w-24"></th></tr></thead>
+                <thead><tr><th>{{ t('fd.colTitle') }}</th><th>{{ t('fd.colAmbiguity') }}</th><th>{{ t('fd.colAttach') }}</th><th class="w-20">{{ t('fd.colCases') }}</th><th class="w-24"></th></tr></thead>
                 <tbody>
                   <tr v-for="r in requirements" :key="r.id">
                     <td class="text-xs">{{ r.title }}</td>
@@ -212,9 +213,9 @@
                     </td>
                     <td>{{ r.case_count }}</td>
                     <td class="whitespace-nowrap text-right">
-                      <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? '调整挂靠（B2 确认）' : deniedText" @click="editRepos(r)">挂靠</button>
-                      <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="editReq(r)">编辑</button>
-                      <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delReq(r)">删除</button>
+                      <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? t('fd.attachHint') : deniedText" @click="editRepos(r)">{{ t('fd.attach') }}</button>
+                      <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="editReq(r)">{{ t('fd.edit') }}</button>
+                      <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delReq(r)">{{ t('fd.del') }}</button>
                     </td>
                   </tr>
                 </tbody>
@@ -244,20 +245,20 @@
                       v-if="specGroups.length > 1"
                       v-model.number="specGroupSR"
                       class="select select-bordered select-xs w-52"
-                      title="系统需求分片分组；legacy = 分片前的 feature 级全量文档（只读保留）"
-                      aria-label="spec 分组（系统需求分片）"
+                      :title="t('fd.specGroupTitle')"
+                      :aria-label="t('fd.specGroupAria')"
                       @change="onSpecGroupChange"
                     >
                       <option v-for="g in specGroups" :key="g.srId" :value="g.srId" :title="g.srId > 0 ? `SR${g.srId}` : undefined">{{ specGroupLabel(g) }}</option>
                     </select>
                     <select v-if="groupVersions.length > 1" v-model.number="specViewVer" class="select select-bordered select-xs w-28" @change="viewSpecVersion">
-                      <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
+                      <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
                     </select>
                     <!-- A2: version-compare toggle (shown only with ≥2 versions in a group) -->
-                    <button v-if="groupVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? '退出对比' : '对比' }}</button>
-                    <span v-if="legacyReadonly" class="text-xs text-base-content/40" title="分片前 feature 级全量文档，只读保留（规格 §9.4 a）；分片 spec 请在对应系统需求分组编辑">legacy 只读</span>
-                    <button v-if="!compareMode && !legacyReadonly" class="btn btn-xs" @click="editSpec">{{ editingSpec ? '取消' : '编辑' }}</button>
-                    <button v-if="!compareMode && !legacyReadonly && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">保存新版本</button>
+                    <button v-if="groupVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? t('fd.exitCompare') : t('fd.compare') }}</button>
+                    <span v-if="legacyReadonly" class="text-xs text-base-content/40" :title="t('fd.legacyReadonlyTitle')">{{ t('fd.legacyReadonly') }}</span>
+                    <button v-if="!compareMode && !legacyReadonly" class="btn btn-xs" @click="editSpec">{{ editingSpec ? t('common.cancel') : t('fd.edit') }}</button>
+                    <button v-if="!compareMode && !legacyReadonly && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">{{ t('fd.saveNewVersion') }}</button>
                   </template>
                   <!-- System requirements tab toolbar (§9.3): default split + create -->
                   <template v-if="tab === 'sysreq'">
@@ -265,15 +266,15 @@
                       class="btn btn-xs"
                       :class="{ 'btn-disabled': !canWrite }"
                       :disabled="generating"
-                      :title="canWrite ? '按「需求条目 × 微服务」1:1 展开补齐缺失组合（幂等）' : deniedText"
+                      :title="canWrite ? t('fd.generateTitle') : deniedText"
                       @click="generateDefaults"
-                    ><span v-if="generating" class="loading loading-spinner loading-xs"></span>一键默认拆分</button>
+                    ><span v-if="generating" class="loading loading-spinner loading-xs"></span>{{ t('fd.generateDefaults') }}</button>
                     <button
                       class="btn btn-xs btn-primary"
                       :class="{ 'btn-disabled': !canWrite }"
                       :title="canWrite ? undefined : deniedText"
                       @click="openSysreq()"
-                    >新建系统需求</button>
+                    >{{ t('fd.sysreqNew') }}</button>
                   </template>
                   <template v-if="tab === 'plan'">
                     <!-- §9.4 g: plans shard symmetrically — pick the shard to write when saving a new version (0 = legacy full) -->
@@ -281,14 +282,14 @@
                       v-if="sysreqs.length"
                       v-model.number="planShardSR"
                       class="select select-bordered select-xs w-52"
-                      title="保存的 plan 写入该系统需求分片（version 分片内递增）；未分片(legacy) = feature 级全量"
-                      aria-label="plan 保存分片"
+                      :title="t('fd.planShardTitle')"
+                      :aria-label="t('fd.planShardAria')"
                     >
-                      <option :value="0">{{ SPEC_LEGACY_GROUP_LABEL }}（feature 全量）</option>
+                      <option :value="0">{{ SPEC_LEGACY_GROUP_LABEL }}{{ t('fd.planLegacyOpt') }}</option>
                       <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">{{ sr.repo_name }} · {{ sr.title }}</option>
                     </select>
-                    <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? '取消' : '编辑' }}</button>
-                    <button v-if="editingPlan" class="btn btn-xs btn-primary" @click="savePlan">保存新版本</button>
+                    <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? t('common.cancel') : t('fd.edit') }}</button>
+                    <button v-if="editingPlan" class="btn btn-xs btn-primary" @click="savePlan">{{ t('fd.saveNewVersion') }}</button>
                   </template>
                   <!-- C2: "new test case" on the cases tab header -->
                   <button
@@ -297,12 +298,12 @@
                     :class="{ 'btn-disabled': !canTestCase }"
                     :title="canTestCase ? undefined : caseDeniedText"
                     @click="openCaseCreate"
-                  >新建用例</button>
+                  >{{ t('tc.create') }}</button>
                   <!-- sidebar IA §4: executions tab header — new pipeline preselects this feature (PipelinesNew ?feature=) -->
                   <button
                     v-if="tab === 'exec'"
                     class="btn btn-xs btn-primary"
-                    :title="`为本功能新建执行流水线（预选 Feature #${fid}）`"
+                    :title="t('fd.execNewTitle', { id: fid })"
                     @click="router.push(`/pipelines/new?feature=${fid}`)"
                   >{{ t('sysreq.execNew') }}</button>
                 </div>
@@ -322,26 +323,26 @@
               <!-- A2: spec compare mode (base→target + ⇄ swap + DiffView), in-group version compare -->
               <template v-if="tab === 'spec' && compareMode">
                 <div class="flex items-center gap-2 flex-wrap text-xs">
-                  <select v-model.number="diffBase" class="select select-bordered select-xs w-28" aria-label="对比基准版本">
-                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
+                  <select v-model.number="diffBase" class="select select-bordered select-xs w-28" :aria-label="t('fd.diffBaseAria')">
+                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
                   </select>
                   <span>→</span>
-                  <select v-model.number="diffTarget" class="select select-bordered select-xs w-28" aria-label="对比目标版本">
-                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? '（冻结）' : '' }}</option>
+                  <select v-model.number="diffTarget" class="select select-bordered select-xs w-28" :aria-label="t('fd.diffTargetAria')">
+                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
                   </select>
-                  <button class="btn btn-xs btn-ghost" title="交换 base 与 target" @click="swapDiff">⇄ 交换</button>
+                  <button class="btn btn-xs btn-ghost" :title="t('fd.swapTitle')" @click="swapDiff">{{ t('fd.swap') }}</button>
                 </div>
-                <p v-if="diffCollapsedHint" class="text-xs text-base-content/50 mt-1">内容较长，仅展示变更区与前后 200 行</p>
+                <p v-if="diffCollapsedHint" class="text-xs text-base-content/50 mt-1">{{ t('fd.diffCollapsedHint') }}</p>
                 <div class="transition-all duration-200 ease-out mt-2">
-                  <DiffView :lines="diffLines" empty-text="两个版本内容相同" />
+                  <DiffView :lines="diffLines" :empty-text="t('common.diffEmpty')" />
                 </div>
               </template>
 
               <textarea v-else-if="tab === 'spec' && editingSpec" v-model="specDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
               <textarea v-else-if="tab === 'plan' && editingPlan" v-model="planDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
               <pre v-else-if="tab === 'spec'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ specView }}</pre>
-              <pre v-else-if="tab === 'plan'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || '（暂无）' }}</pre>
-              <pre v-else-if="tab === 'exploration'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.exploration || '（暂无）' }}</pre>
+              <pre v-else-if="tab === 'plan'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || t('fd.none') }}</pre>
+              <pre v-else-if="tab === 'exploration'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.exploration || t('fd.none') }}</pre>
 
               <!-- C1/§9.4 f: B7 acceptance report = structured matrix (default) + AI conclusion (collapsible).
                    With system requirements → top-level rows = system requirements (grouped by repo) + requirement-entry summary +
@@ -349,27 +350,27 @@
               <div v-else-if="tab === 'acceptance'" class="transition-all duration-200 ease-out">
                 <!-- Stats bar -->
                 <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
-                  <span class="badge badge-sm badge-ghost">{{ matrixSharded ? '系统需求' : '需求' }} {{ matrixSharded ? sysreqs.length : requirements.length }}</span>
-                  <span class="badge badge-sm badge-success">已覆盖 {{ coveredCount }}</span>
-                  <span class="badge badge-sm" :class="uncoveredCount ? 'badge-warning' : 'badge-ghost'">未覆盖 {{ uncoveredCount }}</span>
-                  <span class="badge badge-sm badge-success">通过 {{ resultCount.pass }}</span>
-                  <span class="badge badge-sm" :class="resultCount.fail ? 'badge-error' : 'badge-ghost'">失败 {{ resultCount.fail }}</span>
-                  <span class="badge badge-sm badge-ghost">未执行 {{ resultCount.none }}</span>
+                  <span class="badge badge-sm badge-ghost">{{ matrixSharded ? t('fd.statReqSharded', { n: sysreqs.length }) : t('fd.statReqLegacy', { n: requirements.length }) }}</span>
+                  <span class="badge badge-sm badge-success">{{ t('fd.statCovered', { n: coveredCount }) }}</span>
+                  <span class="badge badge-sm" :class="uncoveredCount ? 'badge-warning' : 'badge-ghost'">{{ t('fd.statUncovered', { n: uncoveredCount }) }}</span>
+                  <span class="badge badge-sm badge-success">{{ t('fd.statPass', { n: resultCount.pass }) }}</span>
+                  <span class="badge badge-sm" :class="resultCount.fail ? 'badge-error' : 'badge-ghost'">{{ t('fd.statFail', { n: resultCount.fail }) }}</span>
+                  <span class="badge badge-sm badge-ghost">{{ t('fd.statNone', { n: resultCount.none }) }}</span>
                 </div>
-                <p v-if="!requirements.length && !sysreqs.length" class="text-sm text-base-content/40 py-6 text-center">B1 尚未产出需求条目</p>
+                <p v-if="!requirements.length && !sysreqs.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('fd.acceptNoReq') }}</p>
                 <!-- Shard matrix: top-level rows = system requirements, grouped by repo -->
                 <div v-else-if="matrixSharded" class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
                   <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
                     <div class="flex items-center gap-2 mb-1">
                       <button
                         class="link link-hover text-xs font-semibold"
-                        :title="`查看微服务 ${g.repoName}`"
+                        :title="t('fd.viewRepo', { name: g.repoName })"
                         @click="jumpEntity(router, 'repo', g.repoId, g.repoName)"
                       >{{ g.repoName }}</button>
-                      <span class="badge badge-xs badge-ghost">{{ g.items.length }} 条</span>
+                      <span class="badge badge-xs badge-ghost">{{ t('fd.countN', { n: g.items.length }) }}</span>
                     </div>
                     <table class="table table-sm">
-                      <thead><tr><th>系统需求</th><th>用例与结果</th><th class="w-20">覆盖状态</th></tr></thead>
+                      <thead><tr><th>{{ t('fd.colSysreq') }}</th><th>{{ t('fd.colCasesResult') }}</th><th class="w-20">{{ t('fd.colCoverage') }}</th></tr></thead>
                       <tbody>
                         <tr
                           v-for="m in shardRows(g)"
@@ -378,24 +379,24 @@
                         >
                           <td class="text-xs align-top">
                             {{ m.sr.title }}
-                            <span v-if="m.sr.requirement_id" class="text-base-content/40" :title="`溯源条目：${m.sr.requirement_title || '#' + m.sr.requirement_id}`">（{{ m.sr.requirement_title || `#${m.sr.requirement_id}` }}）</span>
-                            <span v-if="reqAmbiguity(m.sr.requirement_id)" class="text-warning" :title="`歧义：${reqAmbiguity(m.sr.requirement_id)}`">⚠</span>
+                            <span v-if="m.sr.requirement_id" class="text-base-content/40" :title="t('fd.traceTitle', { title: m.sr.requirement_title || '#' + m.sr.requirement_id })">（{{ m.sr.requirement_title || `#${m.sr.requirement_id}` }}）</span>
+                            <span v-if="reqAmbiguity(m.sr.requirement_id)" class="text-warning" :title="t('fd.ambiguityTitle', { text: reqAmbiguity(m.sr.requirement_id) })">⚠</span>
                           </td>
                           <td class="align-top">
-                            <span v-if="!m.cases.length" class="text-xs text-base-content/40">（无关联用例）</span>
+                            <span v-if="!m.cases.length" class="text-xs text-base-content/40">{{ t('fd.noCases') }}</span>
                             <div v-else class="flex flex-wrap gap-1">
                               <span
                                 v-for="c in m.cases"
                                 :key="c.id"
                                 class="badge badge-sm"
                                 :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
-                                :title="c.env_runtime || '执行环境未标注'"
+                                :title="c.env_runtime || t('fd.envUnmarked')"
                               >{{ c.title }} · {{ testResultName(c.result) }}</span>
                             </div>
                           </td>
                           <td class="align-top">
-                            <span v-if="m.cases.length" class="badge badge-sm badge-success">覆盖</span>
-                            <span v-else class="badge badge-sm badge-warning">未覆盖 ⚠</span>
+                            <span v-if="m.cases.length" class="badge badge-sm badge-success">{{ t('fd.covered') }}</span>
+                            <span v-else class="badge badge-sm badge-warning">{{ t('fd.uncovered') }}</span>
                           </td>
                         </tr>
                       </tbody>
@@ -405,7 +406,7 @@
                 <!-- Matrix (legacy fallback): requirements × test_cases computed frontend-side -->
                 <div v-else class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
                   <table class="table table-sm">
-                    <thead><tr><th>需求条目</th><th>用例与结果</th><th class="w-20">覆盖状态</th></tr></thead>
+                    <thead><tr><th>{{ t('fd.colReq') }}</th><th>{{ t('fd.colCasesResult') }}</th><th class="w-20">{{ t('fd.colCoverage') }}</th></tr></thead>
                     <tbody>
                       <tr
                         v-for="m in matrix"
@@ -417,20 +418,20 @@
                           <span v-if="m.req.ambiguity" class="text-warning" :title="m.req.ambiguity">⚠</span>
                         </td>
                         <td class="align-top">
-                          <span v-if="!m.cases.length" class="text-xs text-base-content/40">（无关联用例）</span>
+                          <span v-if="!m.cases.length" class="text-xs text-base-content/40">{{ t('fd.noCases') }}</span>
                           <div v-else class="flex flex-wrap gap-1">
                             <span
                               v-for="c in m.cases"
                               :key="c.id"
                               class="badge badge-sm"
                               :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
-                              :title="c.env_runtime || '执行环境未标注'"
+                              :title="c.env_runtime || t('fd.envUnmarked')"
                             >{{ c.title }} · {{ testResultName(c.result) }}</span>
                           </div>
                         </td>
                         <td class="align-top">
-                          <span v-if="m.cases.length" class="badge badge-sm badge-success">覆盖</span>
-                          <span v-else class="badge badge-sm badge-warning">未覆盖 ⚠</span>
+                          <span v-if="m.cases.length" class="badge badge-sm badge-success">{{ t('fd.covered') }}</span>
+                          <span v-else class="badge badge-sm badge-warning">{{ t('fd.uncovered') }}</span>
                         </td>
                       </tr>
                     </tbody>
@@ -439,18 +440,18 @@
                 <!-- Requirement-entry summary (one level up from shards) + entry-level legacy test-case section -->
                 <template v-if="matrixSharded">
                   <div class="mt-3">
-                    <h5 class="text-xs font-semibold mb-1">需求条目汇总</h5>
+                    <h5 class="text-xs font-semibold mb-1">{{ t('fd.reqSummaryTitle') }}</h5>
                     <ul class="text-xs space-y-1">
                       <li v-for="s in reqSummary" :key="s.req.id" class="flex items-center gap-1 flex-wrap">
                         <span>{{ s.req.title }}</span>
                         <span v-if="s.req.ambiguity" class="text-warning" :title="s.req.ambiguity">⚠</span>
-                        <span class="text-base-content/50">：{{ s.total ? `系统需求 ${s.total} 条，已覆盖 ${s.covered} 条` : '无系统需求分片' }}</span>
+                        <span class="text-base-content/50">：{{ s.total ? t('fd.reqSummaryLine', { total: s.total, covered: s.covered }) : t('fd.reqSummaryNone') }}</span>
                       </li>
-                      <li v-if="!reqSummary.length" class="text-base-content/40">（B1 尚未产出需求条目）</li>
+                      <li v-if="!reqSummary.length" class="text-base-content/40">{{ t('fd.acceptNoReqParen') }}</li>
                     </ul>
                   </div>
                   <div v-if="legacyMatrix.length" class="mt-3">
-                    <h5 class="text-xs font-semibold mb-1">条目级存量用例（未挂分片）</h5>
+                    <h5 class="text-xs font-semibold mb-1">{{ t('fd.legacyCasesTitle') }}</h5>
                     <table class="table table-sm">
                       <tbody>
                         <tr v-for="m in legacyMatrix" :key="m.req.id" :class="m.hasFail ? 'bg-error/5' : ''">
@@ -462,7 +463,7 @@
                                 :key="c.id"
                                 class="badge badge-sm"
                                 :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
-                                :title="c.env_runtime || '执行环境未标注'"
+                                :title="c.env_runtime || t('fd.envUnmarked')"
                               >{{ c.title }} · {{ testResultName(c.result) }}</span>
                             </div>
                           </td>
@@ -477,20 +478,20 @@
                     class="btn btn-error btn-outline btn-sm"
                     :class="{ 'btn-disabled': !canConfirm }"
                     :disabled="!b7GateRun"
-                    :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? 'B7 未处于等待审批状态' : '驳回后 workflow 将重新生成测试用例（B6）')"
+                    :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? t('fd.b7NotWaiting') : t('fd.rejectB7Title'))"
                     @click="rejectB7"
-                  >驳回至 B6（重新生成用例）</button>
+                  >{{ t('fd.rejectB7Btn') }}</button>
                   <button
                     class="btn btn-success btn-sm"
                     :class="{ 'btn-disabled': !canConfirm }"
                     :disabled="!b7GateRun"
-                    :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? 'B7 未处于等待审批状态' : undefined)"
+                    :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? t('fd.b7NotWaiting') : undefined)"
                     @click="approveB7"
-                  >通过验收（B7 审批）→</button>
+                  >{{ t('fd.approveB7Btn') }}</button>
                 </div>
                 <!-- AI conclusions and risks (collapsible, hidden when absent; no markdown rendering, zero deps) -->
                 <details v-if="artifacts.acceptance" class="collapse collapse-arrow bg-base-200 rounded mt-3">
-                  <summary class="collapse-title text-sm font-medium py-2">AI 结论与风险（LLM 摘要）</summary>
+                  <summary class="collapse-title text-sm font-medium py-2">{{ t('fd.aiSummaryTitle') }}</summary>
                   <div class="collapse-content">
                     <pre class="text-xs whitespace-pre-wrap">{{ artifacts.acceptance }}</pre>
                   </div>
@@ -501,20 +502,20 @@
               <div v-if="tab === 'sysreq'">
                 <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
                   <span class="badge badge-sm badge-ghost">{{ requirementLayerName('system') }} {{ sysreqs.length }}</span>
-                  <span class="badge badge-sm badge-ghost">微服务 {{ sysreqGroups.length }}</span>
+                  <span class="badge badge-sm badge-ghost">{{ t('fd.statRepos', { n: sysreqGroups.length }) }}</span>
                 </div>
                 <div class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
                   <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
                     <div class="flex items-center gap-2 mb-1">
                       <button
                         class="link link-hover text-xs font-semibold"
-                        :title="`查看微服务 ${g.repoName}`"
+                        :title="t('fd.viewRepo', { name: g.repoName })"
                         @click="jumpEntity(router, 'repo', g.repoId, g.repoName)"
                       >{{ g.repoName }}</button>
-                      <span class="badge badge-xs badge-ghost">{{ g.items.length }} 条</span>
+                      <span class="badge badge-xs badge-ghost">{{ t('fd.countN', { n: g.items.length }) }}</span>
                     </div>
                     <table class="table table-sm">
-                      <thead><tr><th>标题</th><th class="w-44">溯源条目</th><th>描述</th><th class="w-24"></th></tr></thead>
+                      <thead><tr><th>{{ t('fd.colTitle') }}</th><th class="w-44">{{ t('fd.colTrace') }}</th><th>{{ t('fd.colDesc') }}</th><th class="w-24"></th></tr></thead>
                       <tbody>
                         <tr v-for="sr in g.items" :key="sr.id">
                           <td class="text-xs">
@@ -524,21 +525,21 @@
                               v-if="shardSpecMap.get(sr.id)"
                               class="badge badge-xs font-mono ml-1 hover:badge-primary"
                               :class="shardSpecMap.get(sr.id)!.frozen ? 'badge-outline' : 'badge-warning'"
-                              :title="`该分片最新 spec v${shardSpecMap.get(sr.id)!.version}${shardSpecMap.get(sr.id)!.frozen ? '（已冻结）' : '（未冻结）'}，点击查看`"
+                              :title="t('fd.shardSpecTitle', { version: shardSpecMap.get(sr.id)!.version, state: shardSpecMap.get(sr.id)!.frozen ? t('fd.specFrozenParen') : t('fd.specNotFrozenParen') })"
                               @click="jumpEntity(router, 'spec', Number(fid), sr.title, { sr: String(sr.id) })"
                             >spec v{{ shardSpecMap.get(sr.id)!.version }}</button>
                           </td>
                           <td class="text-xs">
                             <template v-if="sr.requirement_id">
                               {{ sr.requirement_title || `#${sr.requirement_id}` }}
-                              <span v-if="reqAmbiguity(sr.requirement_id)" class="text-warning" :title="`歧义：${reqAmbiguity(sr.requirement_id)}`">⚠</span>
+                              <span v-if="reqAmbiguity(sr.requirement_id)" class="text-warning" :title="t('fd.ambiguityTitle', { text: reqAmbiguity(sr.requirement_id) })">⚠</span>
                             </template>
-                            <span v-else class="text-base-content/40">—（技术性需求）</span>
+                            <span v-else class="text-base-content/40">{{ t('fd.technicalReq') }}</span>
                           </td>
                           <td class="text-xs max-w-48 truncate" :title="sr.description">{{ sr.description || '—' }}</td>
                           <td class="text-right whitespace-nowrap">
-                            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openSysreq(sr)">编辑</button>
-                            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delSysreq(sr)">删除</button>
+                            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openSysreq(sr)">{{ t('fd.edit') }}</button>
+                            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delSysreq(sr)">{{ t('fd.del') }}</button>
                           </td>
                         </tr>
                       </tbody>
@@ -547,27 +548,27 @@
                 </div>
                 <!-- Empty-state policy (§8.5/§9.8): empty attach = nothing to generate; guide back to B2, no silent heuristic filling -->
                 <p v-if="!sysreqGroups.length" class="text-sm text-base-content/40 py-6 text-center">
-                  暂无系统需求——
+                  {{ t('fd.sysreqEmptyPrefix') }}
                   <button
                     class="btn btn-xs btn-ghost text-primary"
                     :class="{ 'btn-disabled': !canWrite || !hasRequirementRepos }"
-                    :title="!hasRequirementRepos ? '需求条目尚未挂靠微服务，请先在 B2 确认挂靠' : (canWrite ? undefined : deniedText)"
+                    :title="!hasRequirementRepos ? t('fd.noReqReposTitle') : (canWrite ? undefined : deniedText)"
                     @click="generateDefaults"
-                  >按需求条目一键默认拆分</button>
-                  <span v-if="!hasRequirementRepos" class="block mt-1 text-xs">需求条目尚未挂靠微服务，请先在 B2 确认挂靠。</span>
+                  >{{ t('fd.generateDefaultsShort') }}</button>
+                  <span v-if="!hasRequirementRepos" class="block mt-1 text-xs">{{ t('fd.noReqRepos') }}</span>
                 </p>
               </div>
 
                 <!-- cases tab: "edit" on rows; the dialog is TestCaseDialog -->
               <div v-if="tab === 'cases'">
                 <table class="table table-zebra table-sm">
-                  <thead><tr><th>用例</th><th class="w-28">结果</th><th class="w-16"></th></tr></thead>
+                  <thead><tr><th>{{ t('fd.colCase') }}</th><th class="w-28">{{ t('fd.colResult') }}</th><th class="w-16"></th></tr></thead>
                   <tbody>
                     <tr v-for="c in artifacts.test_cases || []" :key="c.id">
                       <td class="text-xs">{{ c.title }}</td>
                       <td>
                         <select v-model="c.result" class="select select-bordered select-xs w-full" :disabled="!canTestCase" @change="saveCaseResult(c)">
-                          <option value="">未执行</option><option value="pass">通过</option><option value="fail">失败</option>
+                          <option value="">{{ testResultName('') }}</option><option value="pass">{{ testResultName('pass') }}</option><option value="fail">{{ testResultName('fail') }}</option>
                         </select>
                       </td>
                       <td class="text-right">
@@ -576,7 +577,7 @@
                           :class="{ 'btn-disabled': !canTestCase }"
                           :title="canTestCase ? undefined : caseDeniedText"
                           @click="editingCaseId = c.id; caseDlg = true"
-                        >编辑</button>
+                        >{{ t('fd.edit') }}</button>
                       </td>
                     </tr>
                   </tbody>
@@ -587,14 +588,14 @@
                   <div class="flex items-center gap-2">
                     <b>{{ rel.version }}</b>
                     <span class="badge badge-xs" :class="releaseStatusBadgeClass(rel.status)">{{ releaseStatusName(rel.status) }}</span>
-                    <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="editRelease(rel)">编辑</button>
+                    <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="editRelease(rel)">{{ t('fd.edit') }}</button>
                     <button v-if="rel.status === 'draft'" class="btn btn-xs btn-ghost text-primary" :disabled="archiving === rel.id" @click="archiveRelease(rel)">
-                      <span v-if="archiving === rel.id" class="loading loading-spinner loading-xs"></span>归档
+                      <span v-if="archiving === rel.id" class="loading loading-spinner loading-xs"></span>{{ t('fd.archive') }}
                     </button>
                   </div>
                   <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-2 mt-1 max-h-40 overflow-auto">{{ rel.release_note }}</pre>
                 </div>
-                <p v-if="!(artifacts.releases || []).length" class="text-xs text-base-content/40">（暂无）</p>
+                <p v-if="!(artifacts.releases || []).length" class="text-xs text-base-content/40">{{ t('fd.none') }}</p>
               </div>
 
               <!-- Executions tab (sidebar IA §4): this feature's agent pipelines — #id/branch,
@@ -624,8 +625,8 @@
                         :key="p.id"
                         class="cursor-pointer hover:bg-base-200"
                         tabindex="0"
-                        :aria-label="`查看流水线 #${p.id}`"
-                        :title="`查看流水线 #${p.id}`"
+                        :aria-label="t('fd.viewPipeline', { id: p.id })"
+                        :title="t('fd.viewPipeline', { id: p.id })"
                         @click="router.push(`/pipelines/${p.id}`)"
                         @keydown.enter="router.push(`/pipelines/${p.id}`)"
                       >
@@ -655,7 +656,7 @@
                   </p>
                 </template>
               </div>
-              <span v-if="tab === 'spec' && artifacts.spec_frozen" class="badge badge-sm badge-info ml-2">spec 已冻结</span>
+              <span v-if="tab === 'spec' && artifacts.spec_frozen" class="badge badge-sm badge-info ml-2">{{ t('fd.specFrozenBadge') }}</span>
             </div>
           </div>
         </div>
@@ -663,39 +664,39 @@
     </template>
 
     <!-- Upload PRD (AppModal; A5 elapsed counter, cancelling doesn't abort the request) -->
-    <AppModal :open="prdDlg" title="上传 PRD" @close="prdDlg = false">
+    <AppModal :open="prdDlg" :title="t('fd.uploadPrd')" @close="prdDlg = false">
       <div class="space-y-3">
         <input ref="prdFile" type="file" accept=".pdf,.txt,.md" class="file-input file-input-bordered w-full" />
-        <div class="divider text-xs">或</div>
-        <input v-model="prdUrl" class="input input-bordered w-full" placeholder="PRD 链接（http/https）" />
+        <div class="divider text-xs">{{ t('fd.or') }}</div>
+        <input v-model="prdUrl" class="input input-bordered w-full" :placeholder="t('fd.prdUrlPh')" />
         <!-- A5: elapsed counter (>10s appends a second-line hint); the sync endpoint can't be aborted, so the copy promises no cancel -->
-        <p v-if="prdTask.running.value" class="text-xs text-base-content/60">{{ prdTask.hint.value || '解析 PRD 中…' }}</p>
-        <p v-if="prdTask.slow.value" class="text-xs text-base-content/40">任务较大，可能需要 1–2 分钟，可先处理其他页面</p>
+        <p v-if="prdTask.running.value" class="text-xs text-base-content/60">{{ prdTask.hint.value || t('fd.prdParsing') }}</p>
+        <p v-if="prdTask.slow.value" class="text-xs text-base-content/40">{{ t('fd.prdSlowHint') }}</p>
       </div>
       <div class="modal-action">
-        <button class="btn" :disabled="prdTask.running.value" @click="prdDlg = false">取消</button>
+        <button class="btn" :disabled="prdTask.running.value" @click="prdDlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="prdTask.running.value" @click="prdTask.run()">
-          <span v-if="prdTask.running.value" class="loading loading-spinner loading-sm"></span>解析并写入
+          <span v-if="prdTask.running.value" class="loading loading-spinner loading-sm"></span>{{ t('fd.prdSubmit') }}
         </button>
       </div>
     </AppModal>
 
     <!-- Requirement editing (AppModal) -->
-    <AppModal :open="reqDlg" title="编辑需求条目" @close="reqDlg = false">
+    <AppModal :open="reqDlg" :title="t('fd.reqEditTitle')" @close="reqDlg = false">
       <div class="space-y-3">
-        <fieldset class="fieldset"><legend class="fieldset-legend">标题</legend><input v-model="reqForm.title" class="input input-bordered w-full" /></fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">描述</legend><textarea v-model="reqForm.description" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">歧义标注</legend><input v-model="reqForm.ambiguity" class="input input-bordered w-full" /></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.title') }}</legend><input v-model="reqForm.title" class="input input-bordered w-full" /></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.desc') }}</legend><textarea v-model="reqForm.description" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.fieldAmbiguity') }}</legend><input v-model="reqForm.ambiguity" class="input input-bordered w-full" /></fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="reqDlg = false">取消</button>
-        <button class="btn btn-primary" @click="saveReq">保存</button>
+        <button class="btn" @click="reqDlg = false">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" @click="saveReq">{{ t('fd.save') }}</button>
       </div>
     </AppModal>
 
     <!-- B2 attach adjustment (AppModal) -->
-    <AppModal :open="repoDlg" title="调整服务挂靠" @close="repoDlg = false">
-      <p class="text-xs text-base-content/50 mb-3">B2 确认：推荐可修改或拒绝（全部取消 = 拒绝挂靠）</p>
+    <AppModal :open="repoDlg" :title="t('fd.repoDlgTitle')" @close="repoDlg = false">
+      <p class="text-xs text-base-content/50 mb-3">{{ t('fd.repoDlgHint') }}</p>
       <div class="space-y-2 max-h-64 overflow-y-auto">
         <label v-for="r in allRepos" :key="r.id" class="flex items-center gap-2">
           <input v-model="repoPick" type="checkbox" class="checkbox checkbox-sm" :value="r.id" />
@@ -703,80 +704,80 @@
           <span class="text-xs text-base-content/50 truncate">{{ r.description }}</span>
         </label>
       </div>
-      <fieldset class="fieldset mt-3"><legend class="fieldset-legend">推荐理由</legend><input v-model="repoReason" class="input input-bordered w-full" placeholder="选填" /></fieldset>
+      <fieldset class="fieldset mt-3"><legend class="fieldset-legend">{{ t('fd.fieldReason') }}</legend><input v-model="repoReason" class="input input-bordered w-full" :placeholder="t('fd.optionalPh')" /></fieldset>
       <div class="modal-action">
-        <button class="btn" @click="repoDlg = false">取消</button>
-        <button class="btn btn-primary" @click="saveRepos">保存</button>
+        <button class="btn" @click="repoDlg = false">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" @click="saveRepos">{{ t('fd.save') }}</button>
       </div>
     </AppModal>
 
     <!-- Release editing (AppModal) -->
-    <AppModal :open="relDlg" :title="`编辑发布单 ${relForm.version || ''}`" @close="relDlg = false">
+    <AppModal :open="relDlg" :title="t('fd.relEditTitle', { version: relForm.version || '' })" @close="relDlg = false">
       <div class="space-y-3">
         <fieldset class="fieldset"><legend class="fieldset-legend">Release Note</legend><textarea v-model="relForm.release_note" class="textarea textarea-bordered w-full" rows="6"></textarea></fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">回滚说明</legend><textarea v-model="relForm.rollback_note" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.fieldRollback') }}</legend><textarea v-model="relForm.rollback_note" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="relDlg = false">取消</button>
-        <button class="btn btn-primary" @click="saveRelease">保存</button>
+        <button class="btn" @click="relDlg = false">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" @click="saveRelease">{{ t('fd.save') }}</button>
       </div>
     </AppModal>
 
     <!-- Impact surface (AppModal; jumps all go through jumpEntity) -->
-    <AppModal :open="impactDlg" :title="`影响面 · ${impactTitle}`" max-w="max-w-2xl" @close="impactDlg = false">
+    <AppModal :open="impactDlg" :title="t('fd.impactDlgTitle', { title: impactTitle })" max-w="max-w-2xl" @close="impactDlg = false">
       <div class="max-h-[60vh] overflow-y-auto">
         <table class="table table-zebra table-sm">
-          <thead><tr><th>物料</th><th>名称</th><th>跳数</th><th>方向</th></tr></thead>
+          <thead><tr><th>{{ t('fd.colMaterial') }}</th><th>{{ t('fd.colName') }}</th><th>{{ t('fd.colDepth') }}</th><th>{{ t('fd.colDir') }}</th></tr></thead>
           <tbody>
             <tr
               v-for="(it, i) in impacts"
               :key="i"
               class="hover cursor-pointer"
               tabindex="0"
-              :aria-label="`跳转到 ${it.type} ${it.name}`"
+              :aria-label="t('fd.jumpToAria', { type: it.type, name: it.name })"
               @click="jumpEntity(router, it.type, it.id, it.name)"
               @keydown.enter="jumpEntity(router, it.type, it.id, it.name)"
             >
               <td><span class="badge badge-xs badge-outline">{{ it.type }}</span></td>
               <td class="text-xs">{{ it.name }}</td>
               <td>{{ it.depth }}</td>
-              <td class="text-xs">{{ it.via === 'out' ? '→ 下游' : '→ 上游' }}</td>
+              <td class="text-xs">{{ it.via === 'out' ? t('fd.downstream') : t('fd.upstream') }}</td>
             </tr>
           </tbody>
         </table>
-        <p v-if="!impacts.length" class="text-sm text-base-content/40 text-center py-6">无关联物料</p>
+        <p v-if="!impacts.length" class="text-sm text-base-content/40 text-center py-6">{{ t('fd.noImpact') }}</p>
       </div>
-      <div class="modal-action"><button class="btn" @click="impactDlg = false">关闭</button></div>
+      <div class="modal-action"><button class="btn" @click="impactDlg = false">{{ t('fd.close') }}</button></div>
     </AppModal>
 
     <!-- Microservice declarations (§9.2): feature_repos full replacement (ADR 0003 style, PUT /features/:id/repos) -->
-    <AppModal :open="declareDlg" title="声明 PRD 微服务范围" @close="declareDlg = false">
+    <AppModal :open="declareDlg" :title="t('fd.declareDlgTitle')" @close="declareDlg = false">
       <p class="text-xs text-base-content/50 mb-3">
-        PRD 级声明只增不减：B2 挂靠新微服务时自动并入；取消勾选并保存即手动移除声明。与条目级挂靠（B2）并存展示。
+        {{ t('fd.declareHint') }}
       </p>
       <div class="space-y-2 max-h-64 overflow-y-auto">
         <label v-for="r in allRepos" :key="r.id" class="flex items-center gap-2">
           <input v-model="declarePick" type="checkbox" class="checkbox checkbox-sm" :value="r.id" />
           <span class="text-sm">{{ r.name }}</span>
-          <span v-if="derivedRepoIds.has(r.id)" class="text-xs text-base-content/40">（条目已挂靠）</span>
+          <span v-if="derivedRepoIds.has(r.id)" class="text-xs text-base-content/40">{{ t('fd.derivedTag') }}</span>
         </label>
-        <p v-if="!allRepos.length" class="text-xs text-base-content/40">（尚无代码库可声明）</p>
+        <p v-if="!allRepos.length" class="text-xs text-base-content/40">{{ t('fd.noReposToDeclare') }}</p>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="declareDlg = false">取消</button>
+        <button class="btn" @click="declareDlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="declaring" @click="saveDeclare">
-          <span v-if="declaring" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="declaring" class="loading loading-spinner loading-sm"></span>{{ t('fd.save') }}
         </button>
       </div>
     </AppModal>
 
     <!-- System requirement create/edit (§9.3): feature required field hidden (it's the current PRD), repo required,
          requirement optional dropdown (ambiguous entries marked with ⚠) -->
-    <AppModal :open="sysreqDlg" :title="sysreqForm.id ? '编辑系统需求' : '新建系统需求'" @close="sysreqDlg = false">
+    <AppModal :open="sysreqDlg" :title="sysreqForm.id ? t('fd.sysreqEdit') : t('fd.sysreqNew')" @close="sysreqDlg = false">
       <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">* 为必填；归属功能：{{ feature?.title }}</p>
+        <p class="text-xs text-base-content/40 -mt-2">{{ t('fd.requiredHint', { title: feature?.title }) }}</p>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">微服务<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('fd.fieldRepo') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <select
             v-model="sysreqForm.repo_id"
             class="select select-bordered w-full"
@@ -784,13 +785,13 @@
             :aria-invalid="!!sysreqErrors.repo_id"
             :aria-describedby="sysreqErrors.repo_id ? 'err-sysreq-repo' : undefined"
           >
-            <option disabled :value="0">选择微服务</option>
+            <option disabled :value="0">{{ t('fd.pickRepo') }}</option>
             <option v-for="r in allRepos" :key="r.id" :value="r.id">{{ r.name }}</option>
           </select>
           <p v-if="sysreqErrors.repo_id" id="err-sysreq-repo" class="text-xs text-error mt-1" role="alert">{{ sysreqErrors.repo_id }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">标题<span class="text-error" aria-hidden="true">*</span></legend>
+          <legend class="fieldset-legend">{{ t('fd.title') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <input
             v-model="sysreqForm.title"
             class="input input-bordered w-full"
@@ -801,21 +802,21 @@
           <p v-if="sysreqErrors.title" id="err-sysreq-title" class="text-xs text-error mt-1" role="alert">{{ sysreqErrors.title }}</p>
         </fieldset>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">溯源需求条目</legend>
-          <select v-model="sysreqForm.requirement_id" class="select select-bordered w-full" aria-label="溯源需求条目（可选）">
-            <option :value="0">（无对应条目）</option>
+          <legend class="fieldset-legend">{{ t('fd.fieldTrace') }}</legend>
+          <select v-model="sysreqForm.requirement_id" class="select select-bordered w-full" :aria-label="t('fd.fieldTraceAria')">
+            <option :value="0">{{ t('fd.noReqOption') }}</option>
             <option v-for="r in requirements" :key="r.id" :value="r.id">
-              {{ r.title }}<template v-if="r.ambiguity">（歧义⚠）</template>
+              {{ r.title }}<template v-if="r.ambiguity">{{ t('fd.ambiguityTag') }}</template>
             </option>
           </select>
-          <p class="text-xs text-base-content/40 mt-1">可选：溯源到本 PRD 的{{ requirementLayerName('business') }}条目；同一（条目 × 微服务）可拆多条。</p>
+          <p class="text-xs text-base-content/40 mt-1">{{ t('fd.traceHint', { layer: requirementLayerName('business') }) }}</p>
         </fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">描述</legend><textarea v-model="sysreqForm.description" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.desc') }}</legend><textarea v-model="sysreqForm.description" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="sysreqDlg = false">取消</button>
+        <button class="btn" @click="sysreqDlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" :disabled="sysreqSaving" @click="saveSysreq">
-          <span v-if="sysreqSaving" class="loading loading-spinner loading-sm"></span>保存
+          <span v-if="sysreqSaving" class="loading loading-spinner loading-sm"></span>{{ t('fd.save') }}
         </button>
       </div>
     </AppModal>
@@ -879,13 +880,14 @@ const rejectTargets = ref<Record<string, string>>({})
 // §9.4 c: B4 rejection shard (0 = whole node; reject_target assembled as B4:SR{id})
 const rejectSRs = ref<Record<string, number>>({})
 const tab = ref('spec')
+// Tab labels render via tabLabel(tb): i18nKey wins; `name` is a non-rendered fallback kept in English
 const tabs = [
-  { key: 'spec', name: 'Spec' }, { key: 'sysreq', name: '系统需求' },
-  { key: 'plan', name: 'Plan' }, { key: 'exploration', name: '探索报告' },
-  { key: 'acceptance', name: '验收报告' }, { key: 'cases', name: '用例' },
-  { key: 'releases', name: '发布单' },
+  { key: 'spec', name: 'Spec' }, { key: 'sysreq', name: 'System Reqs', i18nKey: 'fd.tabSysreq' },
+  { key: 'plan', name: 'Plan' }, { key: 'exploration', name: 'Exploration', i18nKey: 'fd.tabExploration' },
+  { key: 'acceptance', name: 'Acceptance', i18nKey: 'fd.tabAcceptance' }, { key: 'cases', name: 'Cases', i18nKey: 'fd.tabCases' },
+  { key: 'releases', name: 'Releases', i18nKey: 'fd.tabReleases' },
   // sidebar IA §4: executions tab — this feature's agent pipelines (global list lives at /system-requirements)
-  { key: 'exec', name: '执行', i18nKey: 'sysreq.execTab' },
+  { key: 'exec', name: 'Exec', i18nKey: 'sysreq.execTab' },
 ]
 // Tab label: legacy tabs keep their zh baseline; the S6 tab carries an i18n key (zh+en dictionaries).
 function tabLabel(tb: { key: string; name: string; i18nKey?: string }): string {
@@ -942,10 +944,10 @@ const planShards = computed<any[]>(() => {
 })
 function planShardLabel(p: any): string {
   const srId = Number(p?.system_requirement_id) || 0
-  if (!srId) return `feature 全量 plan v${p?.plan_version ?? '?'}`
+  if (!srId) return t('fd.planShardLegacy', { version: p?.plan_version ?? '?' })
   const sr = sysreqs.value.find((s: any) => s.id === srId)
   const name = sr ? `${sr.repo_name} · ${sr.title}` : `SR${srId}`
-  return `${name} plan v${p?.plan_version ?? '?'}`
+  return t('fd.planShardLabel', { name, version: p?.plan_version ?? '?' })
 }
 
 // A2: spec compare mode (base=second-newest, target=newest)
@@ -1034,8 +1036,8 @@ const sysreqSaving = ref(false)
 const generating = ref(false)
 const { form: sysreqForm, errors: sysreqErrors, run: runSysreqForm, reset: resetSysreqForm } = useForm(
   {
-    title: [{ type: 'required', msg: '请输入标题' }],
-    repo_id: [{ type: 'custom', msg: '请选择微服务', check: (v) => Number(v) > 0 }],
+    title: [{ type: 'required', msg: t('fd.errTitleRequired') }],
+    repo_id: [{ type: 'custom', msg: t('fd.errRepoRequired'), check: (v) => Number(v) > 0 }],
   },
   { id: null as number | null, repo_id: 0, requirement_id: 0, title: '', description: '' },
 )
@@ -1232,19 +1234,19 @@ async function approveB7() {
   if (!run || !canConfirm.value) return
   try {
     // Gate "approve" skips confirmation: the button itself is the explicit approval action (same as the existing decide() convention)
-    await api.post(`/runs/${run.id}/nodes/B7/approve`, { comment: '确认' })
-    toast('B7 验收已通过，进入 B8 发布文档', 'success')
+    await api.post(`/runs/${run.id}/nodes/B7/approve`, { comment: t('fd.gateApproveComment') })
+    toast(t('fd.b7ApprovedToast'), 'success')
     refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
 }
 async function rejectB7() {
   const run = b7GateRun.value
   if (!run || !canConfirm.value) return
-  const value = await promptDialog('驳回意见（必填）', '驳回验收至 B6', '', true)
+  const value = await promptDialog(t('fd.rejectLabel'), t('fd.rejectB7PromptTitle'), '', true)
   if (value === null) return
   try {
     await api.post(`/runs/${run.id}/nodes/B7/reject`, { comment: value, reject_target: 'B6' })
-    toast('已驳回至 B6：workflow 将重新生成测试用例', 'success')
+    toast(t('fd.b7RejectedToast'), 'success')
     refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -1316,8 +1318,8 @@ async function pollOnce() {
 function onRunChanged(prev: string, run: any) {
   runPrevStatus.value[run.id] = run.status
   if (['done', 'failed', 'rejected'].includes(run.status)) {
-    if (run.status === 'done') toast(`Run #${run.id} 已完成`, 'success')
-    else toast(`Run #${run.id} 未完成，可在节点上重跑`, 'error')
+    if (run.status === 'done') toast(t('fd.runDoneToast', { id: run.id }), 'success')
+    else toast(t('fd.runUndoneToast', { id: run.id }), 'error')
     load()
   }
 }
@@ -1328,13 +1330,13 @@ function onNodeChanged(prev: { node_id: string; status: string }, next: any) {
   if (rid != null) nodePrevStatus.value[`${rid}:${next.node_id}`] = next.status
   const progressed = ['pending', 'running', 'waiting_gate'].includes(prev.status)
   if (next.status === 'done' && progressed) {
-    toast(`Run #${rid}：${next.node_id} 已完成`, 'success')
+    toast(t('fd.nodeDoneToast', { rid, node: next.node_id }), 'success')
   } else if (next.status === 'failed') {
-    toast(`Run #${rid}：${next.node_id} 执行失败`, 'error')
+    toast(t('fd.nodeFailedToast', { rid, node: next.node_id }), 'error')
   } else if (next.status === 'rejected') {
-    toast(`Run #${rid}：${next.node_id} 已被驳回`, 'error')
+    toast(t('fd.nodeRejectedToast', { rid, node: next.node_id }), 'error')
   } else if (next.status === 'waiting_gate') {
-    toast(`Run #${rid} 等待审批：${next.node_id} ${next.title || ''}`.trim(), 'warning')
+    toast(t('fd.nodeGateToast', { rid, node: next.node_id, title: next.title || '' }).trim(), 'warning')
     notifyGate(rid!, next)
   }
 }
@@ -1361,7 +1363,7 @@ watch(activeRun, async (rid) => {
 const waitingGate = computed(() => runs.value.some((r) => r.status === 'waiting_gate'))
 const baseTitle = document.title
 watch(waitingGate, () => {
-  document.title = waitingGate.value ? `[待审批] ${baseTitle}` : baseTitle
+  document.title = waitingGate.value ? t('fd.titleWaitingGate', { title: baseTitle }) : baseTitle
 })
 onUnmounted(() => {
   document.title = baseTitle
@@ -1378,8 +1380,8 @@ function notifyGate(rid: number, node: any) {
     return
   }
   if (Notification.permission !== 'granted' || !document.hidden) return
-  const n = new Notification(`Sentia · Run #${rid} 等待审批`, {
-    body: `${node.node_id} ${node.title || ''} 已就绪，点击进入审批`,
+  const n = new Notification(t('fd.notifTitle', { rid }), {
+    body: t('fd.notifBody', { node: node.node_id, title: node.title || '' }),
   })
   n.onclick = () => {
     window.focus()
@@ -1402,7 +1404,7 @@ async function pauseRun() {
   acting.value = true
   try {
     await api.post(`/runs/${run.id}/pause`)
-    toast(`Run #${run.id} 已暂停，可随时恢复`, 'success')
+    toast(t('fd.pausedToast', { id: run.id }), 'success')
     refreshAfterOp()
   } catch {
     // 400 (state mismatch, e.g. already paused elsewhere) → interceptor toasts errMsg; refresh here corrects local state
@@ -1417,7 +1419,7 @@ async function resumeRun() {
   acting.value = true
   try {
     await api.post(`/runs/${run.id}/resume`)
-    toast(`Run #${run.id} 已恢复，从断点继续`, 'success')
+    toast(t('fd.resumedToast', { id: run.id }), 'success')
     polling.start() // after resume the run is active again: restore polling immediately
     refreshAfterOp()
   } catch {
@@ -1439,7 +1441,7 @@ function pinsOf(run: any): Record<string, { name: string; version: number }> {
 function tplPinsTitle(run: any): string {
   const pins = pinsOf(run)
   const parts = Object.entries(pins).map(([k, x]) => `${k}@v${x?.version}`)
-  return parts.length ? `模板 pin：${parts.join(' · ')}` : ''
+  return parts.length ? t('fd.tplPinsTitle', { pins: parts.join(' · ') }) : ''
 }
 const activePins = computed(() => pinsOf(activeRunRow.value))
 const activeSpecPin = computed(() => activePins.value.spec?.version ?? null)
@@ -1449,7 +1451,7 @@ async function startRun() {
   if (!canWrite.value) return
   try {
     await api.post(`/features/${fid.value}/runs`, {})
-    toast('workflow 已启动', 'success')
+    toast(t('fd.startedToast'), 'success')
     polling.start() // enter polling after launch, not a one-off bare load
     polling.tick()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1461,9 +1463,9 @@ async function decide(runId: number, node: string, approve: boolean) {
   try {
     if (approve) {
       // Gate "approve" skips confirmation: the button itself is the explicit approval action (explicitly decided in spec §5.2)
-      await api.post(`/runs/${runId}/nodes/${node}/approve`, { comment: '确认' })
+      await api.post(`/runs/${runId}/nodes/${node}/approve`, { comment: t('fd.gateApproveComment') })
     } else {
-      const value = await promptDialog('驳回意见（必填）', `驳回 ${node}`, '', true)
+      const value = await promptDialog(t('fd.rejectLabel'), t('fd.rejectNodeTitle', { node }), '', true)
       if (value === null) return
       // §9.4 c: B4 rejection can target a shard (B4:SR{id} extended encoding); other targets keep plain node encoding
       const target = rejectTargets.value[node] || ''
@@ -1490,7 +1492,7 @@ async function branch(runId: number, node: string) {
   if (!canWrite.value) return
   try {
     const { data } = await api.post(`/runs/${runId}/nodes/${node}/branch`)
-    toast(`已分叉为 Run #${data.run_id}`, 'success')
+    toast(t('fd.branchedToast', { id: data.run_id }), 'success')
     refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -1502,16 +1504,16 @@ async function advance() {
   if (!to) return
   const cur = feature.value?.state
   const ok = await confirmDialog(
-    `当前状态「${featureStateName(cur)}」将推进为「${featureStateName(to)}」。状态只能向前推进，完成后无法回退。`,
-    '推进功能状态？',
-    { tone: 'danger', confirmText: '确认推进' },
+    t('fd.advanceConfirmBody', { from: featureStateName(cur), to: featureStateName(to) }),
+    t('fd.advanceConfirmTitle'),
+    { tone: 'danger', confirmText: t('fd.advanceConfirmBtn') },
   )
   if (!ok) return
   advancing.value = true
   try {
     await api.post(`/features/${fid.value}/advance`, { to })
     advanceTo.value = ''
-    toast(`已推进到「${featureStateName(to)}」`, 'success')
+    toast(t('fd.advancedToast', { state: featureStateName(to) }), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
   finally { advancing.value = false }
@@ -1521,22 +1523,22 @@ async function saveCaseResult(row: any) {
   if (!canTestCase.value) return
   try {
     await api.put(`/test-cases/${row.id}`, row)
-    toast('已保存', 'success')
+    toast(t('fd.savedToast'), 'success')
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
 // Archive the release (danger confirm: locked read-only, irreversible)
 async function archiveRelease(rel: any) {
   const ok = await confirmDialog(
-    '归档后发布单将锁定为只读，不能再编辑或重发 Webhook。此操作不可撤销。',
-    `归档发布单 ${rel.version}？`,
-    { tone: 'danger', confirmText: '确认归档' },
+    t('fd.archiveConfirmBody'),
+    t('fd.archiveConfirmTitle', { version: rel.version }),
+    { tone: 'danger', confirmText: t('fd.archiveConfirmBtn') },
   )
   if (!ok) return
   archiving.value = rel.id
   try {
     await api.post(`/releases/${rel.id}/archive`)
-    toast(`发布单 ${rel.version} 已归档`, 'success')
+    toast(t('fd.archivedToast', { version: rel.version }), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
   finally { archiving.value = null }
@@ -1548,13 +1550,13 @@ const prdTask = useLongTask(async () => {
   const file = prdFile.value?.files?.[0]
   if (file) form.append('file', file)
   else if (prdUrl.value) form.append('url', prdUrl.value)
-  else { toast('请选择文件或填写链接', 'warning'); return }
+  else { toast(t('fd.prdMissingToast'), 'warning'); return }
   const { data } = await api.post(`/features/${fid.value}/prd`, form)
-  toast(`PRD 已解析（${data.chars} 字）`, 'success')
+  toast(t('fd.prdParsedToast', { n: data.chars }), 'success')
   prdDlg.value = false
   prdUrl.value = ''
   load()
-}, { label: '解析 PRD' })
+}, { label: t('fd.prdTaskLabel') })
 
 // ---------- Requirement entries ----------
 function editReq(r: any) {
@@ -1571,7 +1573,7 @@ async function saveReq() {
 }
 async function delReq(r: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除需求条目 ${r.title}？`))) return
+  if (!(await confirmDialog(t('fd.delReqConfirm', { title: r.title })))) return
   try {
     await api.delete(`/requirements/${r.id}`)
     load()
@@ -1593,12 +1595,12 @@ async function editRepos(r: any) {
 async function saveRepos() {
   const repos = repoPick.value.map((id) => {
     const r = allRepos.value.find((x) => x.id === id)
-    return { repo_id: id, repo_name: r?.name || '', reason: repoReason.value || '人工确认' }
+    return { repo_id: id, repo_name: r?.name || '', reason: repoReason.value || t('fd.manualReason') }
   })
   try {
     await api.put(`/requirements/${currentReq.value.id}/repos`, repos)
     repoDlg.value = false
-    toast('挂靠已保存', 'success')
+    toast(t('fd.attachSavedToast'), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -1618,15 +1620,15 @@ async function ensureSprints() {
 async function changeSprint() {
   if (!canWrite.value) return
   const to = sprintPick.value
-  const name = to ? sprints.value.find((s) => s.id === to)?.name || `#${to}` : '（不挂迭代）'
-  const ok = await confirmDialog(`将「${feature.value?.title}」的迭代改挂为「${name}」？`, '改挂迭代')
+  const name = to ? sprints.value.find((s) => s.id === to)?.name || `#${to}` : t('fd.sprintNone')
+  const ok = await confirmDialog(t('fd.changeSprintConfirm', { title: feature.value?.title, name }), t('fd.reattachSprint'))
   if (!ok) {
     sprintPick.value = feature.value?.iteration_id || 0
     return
   }
   try {
     await api.put(`/features/${fid.value}`, { ...feature.value, iteration_id: to })
-    toast('迭代已更新', 'success')
+    toast(t('fd.sprintUpdatedToast'), 'success')
     load()
   } catch (e) {
     toast(errMsg(e), 'error')
@@ -1674,7 +1676,7 @@ async function saveDeclare() {
   try {
     await api.put(`/features/${fid.value}/repos`, { repoIds: declarePick.value })
     declareDlg.value = false
-    toast('微服务声明已保存', 'success')
+    toast(t('fd.declareSavedToast'), 'success')
     load()
   } catch (e) {
     toast(errMsg(e), 'error')
@@ -1735,7 +1737,7 @@ async function saveSysreq() {
       if (sysreqForm.id) await api.put(`/system-requirements/${sysreqForm.id}`, body)
       else await api.post(`/features/${fid.value}/system-requirements`, body)
       sysreqDlg.value = false
-      toast('系统需求已保存', 'success')
+      toast(t('fd.sysreqSavedToast'), 'success')
       load()
     } catch (e) { toast(errMsg(e), 'error') }
     finally { sysreqSaving.value = false }
@@ -1744,10 +1746,10 @@ async function saveSysreq() {
 
 async function delSysreq(sr: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(`删除系统需求「${sr.title}」？`, '删除系统需求'))) return
+  if (!(await confirmDialog(t('fd.delSysreqConfirm', { title: sr.title }), t('fd.delSysreqTitle')))) return
   try {
     await api.delete(`/system-requirements/${sr.id}`)
-    toast('已删除', 'success')
+    toast(t('fd.deletedToast'), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -1756,15 +1758,15 @@ async function delSysreq(sr: any) {
 async function generateDefaults() {
   if (!canWrite.value || generating.value) return
   const ok = await confirmDialog(
-    '将按「需求条目 × 微服务」1:1 展开补齐缺失的系统需求（幂等：已存在的组合不重复生成），生成后可继续编辑、拆分或改挂。',
-    '一键默认拆分系统需求？',
+    t('fd.generateConfirmBody'),
+    t('fd.generateConfirmTitle'),
   )
   if (!ok) return
   generating.value = true
   try {
     // Endpoint spelling follows the backend's actual route (the /generate-defaults subpath, not the spec's colon form)
     const { data } = await api.post(`/features/${fid.value}/system-requirements/generate-defaults`)
-    toast(data?.created != null ? `已补齐 ${data.created} 条系统需求` : '已按默认规则拆分', 'success')
+    toast(data?.created != null ? t('fd.generatedToast', { n: data.created }) : t('fd.generatedFallbackToast'), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
   finally { generating.value = false }
@@ -1782,7 +1784,7 @@ async function saveSpec() {
     const body: { content: string; system_requirement_id?: number } = { content: specDraft.value }
     if (specGroupSR.value > 0) body.system_requirement_id = specGroupSR.value // 0/omitted = legacy full group
     const { data } = await api.put(`/features/${fid.value}/spec`, body)
-    toast(`Spec v${data.version} 已保存`, 'success')
+    toast(t('fd.specSavedToast', { version: data.version }), 'success')
     editingSpec.value = false
     load()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1801,7 +1803,7 @@ async function savePlan() {
     const body: { content: string; system_requirement_id?: number } = { content: planDraft.value }
     if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // symmetric B5 shard (§9.4 g)
     const { data } = await api.put(`/features/${fid.value}/plan`, body)
-    toast(`Plan v${data.version} 已保存`, 'success')
+    toast(t('fd.planSavedToast', { version: data.version }), 'success')
     editingPlan.value = false
     load()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1817,7 +1819,7 @@ async function saveRelease() {
   try {
     await api.put(`/releases/${relForm.value.id}`, relForm.value)
     relDlg.value = false
-    toast('发布单已保存', 'success')
+    toast(t('fd.relSavedToast'), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
 }
