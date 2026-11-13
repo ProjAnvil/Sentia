@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
-import { login, PM, DEV, tableRows } from './helpers'
+import fs from 'node:fs'
+import { login, PM, DEV, tableRows, expectToast } from './helpers'
 
 // 顶部导航到 /apis（sidebar IA：API 接口为「设计管理」手风琴子项）
 async function gotoApis(page: Page) {
@@ -121,5 +122,191 @@ test.describe('API 接口页 · 入口重组', () => {
     // 预览/导入双按钮仍在（预览= dryRun）
     await expect(box.getByRole('button', { name: '预览' })).toBeVisible()
     await expect(box.getByRole('button', { name: '导入', exact: true })).toBeVisible()
+  })
+})
+
+// 导入向导 + 零分组空态（apis-redesign 2026-11-13 §A）：AC-B1/B2/B3。
+// 三个用例按序串行：B2 先在 demo 数据上走 dryRun 预览确认流；B1 删光分组进入零分组空态
+// 验证双入口可达；B3 从空态直接导入全量 demo 备份（13 接口/7 分组）——既验证「导入自动建组」，
+// 又把数据还原到 dashboard.spec 断言的 API 接口：1[0-9] 基线（apis.spec 按字母序最先跑，全 run 共享后端）。
+test.describe('API 接口页 · 导入向导与空态', () => {
+  // knot-json v1 导出格式（knot/backend/internal/services/import_knot.go：format=knot + version=1）
+  const knotDoc = (groups: { name: string; apis: { name: string; method: string; endpoint: string }[] }[]) => ({
+    format: 'knot', version: 1, exportedAt: '2026-11-13T00:00:00Z',
+    groups: groups.map((g, gi) => ({
+      name: g.name, order: gi,
+      apis: g.apis.map((a, ai) => ({
+        name: a.name, endpoint: a.endpoint, method: a.method, type: 'HTTP', order: ai, note: null,
+        parameters: { request: [], response: [] },
+      })),
+    })),
+  })
+
+  // B2 预览用例：1 个新分组 / 3 个接口 / 1 个请求参数（CountNodes = request+response 节点数）。
+  // 第三个接口带未知 type，后端会产出一条 warnings 原文（unknown type … normalized to "HTTP"），
+  // 用于正向断言 Step2 的 alert-warning 警告列表按服务端原文渲染（不翻译）。
+  const previewFixture = {
+    format: 'knot', version: 1, exportedAt: '2026-11-13T00:00:00Z',
+    groups: [{
+      name: 'e2e-preview-grp', order: 0,
+      apis: [
+        {
+          name: 'e2e 预览接口A', endpoint: '/api/v1/e2e-preview-a', method: 'GET', type: 'HTTP', order: 0, note: null,
+          parameters: { request: [{ name: 'q', type: 'string', required: true, description: '', children: [] }], response: [] },
+        },
+        { name: 'e2e 预览接口B', endpoint: '/api/v1/e2e-preview-b', method: 'POST', type: 'HTTP', order: 1, note: null, parameters: { request: [], response: [] } },
+        { name: 'e2e 预览接口C', endpoint: '/api/v1/e2e-preview-c', method: 'GET', type: 'graphql', order: 2, note: null, parameters: { request: [], response: [] } },
+      ],
+    }],
+  }
+
+  // B3 还原用例：复刻 internal/demo/demo.go 的 7 分组 13 接口（顺序/名称/方法/路径一致）
+  const fullDemoFixture = knotDoc([
+    {
+      name: 'payment', apis: [
+        { name: '网关路由转发', method: 'ANY', endpoint: '/api/v1/**' },
+        { name: '创建支付单', method: 'POST', endpoint: '/api/v1/payments' },
+        { name: '支付回调', method: 'POST', endpoint: '/api/v1/payments/callback' },
+      ],
+    },
+    {
+      name: 'core-banking', apis: [
+        { name: '查询余额', method: 'GET', endpoint: '/api/v1/accounts/{id}/balance' },
+        { name: '账户开户', method: 'POST', endpoint: '/api/v1/accounts' },
+        { name: '冻结账户', method: 'POST', endpoint: '/api/v1/accounts/{id}/freeze' },
+      ],
+    },
+    {
+      name: 'loan', apis: [
+        { name: '贷款申请', method: 'POST', endpoint: '/api/v1/loans' },
+        { name: '贷款审批', method: 'POST', endpoint: '/api/v1/loans/{id}/approve' },
+      ],
+    },
+    {
+      name: 'risk', apis: [
+        { name: '风控评分', method: 'POST', endpoint: '/api/v1/risk/score' },
+        { name: '黑名单检查', method: 'POST', endpoint: '/api/v1/risk/blacklist' },
+      ],
+    },
+    { name: 'reward', apis: [{ name: '积分发放', method: 'POST', endpoint: '/api/v1/notifications' }] },
+    {
+      name: 'customer', apis: [
+        { name: '客户详情', method: 'GET', endpoint: '/api/v1/customers/{id}' },
+        { name: 'KYC 提交', method: 'POST', endpoint: '/api/v1/customers/{id}/kyc' },
+      ],
+    },
+    { name: 'wealth', apis: [] },
+  ])
+
+  test('AC-B2 dryRun 预览：格式徽标 + 四联计数 → 确认导入落库刷新', async ({ page }, testInfo) => {
+    await login(page, DEV)
+    await gotoApis(page)
+
+    await page.getByRole('button', { name: '导入' }).click()
+    const box = page.locator('dialog[open] .modal-box')
+    await expect(box).toBeVisible()
+
+    // Step1（选择文件）：两步指示 + 三格式徽标 + 双按钮（预览=dryRun / 导入=直提快捷路径）
+    await expect(box.getByText('选择文件')).toBeVisible()
+    await expect(box.getByText('预览确认')).toBeVisible()
+    await expect(box.getByRole('button', { name: '预览' })).toBeVisible()
+    await expect(box.getByRole('button', { name: '导入', exact: true })).toBeVisible()
+
+    const fixture = testInfo.outputPath('e2e-import-preview.json')
+    fs.writeFileSync(fixture, JSON.stringify(previewFixture))
+    await box.locator('input[type="file"]').setInputFiles(fixture)
+
+    // 预览 → Step2：识别格式徽标 knot-json + stats 四联计数（新建分组/合并分组/导入接口/导入参数）
+    await box.getByRole('button', { name: '预览' }).click()
+    await expect(box.locator('.badge', { hasText: 'knot-json' })).toBeVisible()
+    const stat = (title: string) => box.locator('.stat', { hasText: title }).locator('.stat-value')
+    await expect(stat('新建分组')).toHaveText('1')
+    await expect(stat('合并分组')).toHaveText('0')
+    await expect(stat('导入接口')).toHaveText('3')
+    await expect(stat('导入参数')).toHaveText('1')
+    // warnings 非空：alert-warning 列表按服务端原文渲染（不翻译），「不影响导入」说明在标题行
+    const warn = box.locator('.alert-warning')
+    await expect(warn).toBeVisible()
+    await expect(warn).toContainText('1 条警告')
+    await expect(warn).toContainText('unknown type')
+
+    // 确认导入 → toast + modal 关闭 + 左栏新分组出现（列表刷新）
+    await box.getByRole('button', { name: '确认导入' }).click()
+    await expectToast(page, '已导入 3 个接口')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+    await expect(page.locator('main aside ul li', { hasText: 'e2e-preview-grp' })).toBeVisible()
+  })
+
+  test('AC-B1 零分组空态：双入口可达（导入文件可点开 modal，写守卫与常态一致）', async ({ page }) => {
+    await login(page, DEV)
+    await gotoApis(page)
+
+    // 删光全部分组（行内删除 → confirmDialog 确定；每删一个列表刷新）。定位收敛到内容区
+    // 分组栏（main aside），避免命中 Layout 主导航的 aside ul li。
+    const lis = page.locator('main aside ul li')
+    while ((await lis.count()) > 0) {
+      const before = await lis.count()
+      const first = lis.first()
+      await first.hover()
+      await first.getByRole('button', { name: '删除', exact: true }).click()
+      await page.locator('dialog.modal[open]', { hasText: '删除分组' }).getByRole('button', { name: '确定' }).click()
+      await expect.poll(() => lis.count(), { message: '分组删除后左栏应少一行' }).toBe(before - 1)
+    }
+
+    // 空态卡（线框 A-1）：工具栏/aside 不渲染；导入会自动建组的说明文案；双入口平级
+    await expect(page.getByText('还没有 API 分组')).toBeVisible()
+    await expect(page.getByText(/导入会按文件内容自动创建分组/)).toBeVisible()
+    await expect(page.locator('main aside')).toHaveCount(0)
+    await expect(page.getByPlaceholder('搜索名称 / 路径（全部分组）')).toHaveCount(0)
+
+    // 入口一：新建分组 → 建组弹窗可达
+    await page.getByRole('button', { name: '新建分组' }).click()
+    const groupBox = page.locator('dialog[open] .modal-box')
+    await expect(groupBox).toContainText('新建分组')
+    await expect(groupBox.getByRole('button', { name: '创建', exact: true })).toBeVisible()
+    await groupBox.getByRole('button', { name: '取消' }).click()
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+
+    // 入口二：导入文件（空态专用名，不与工具栏「导入」歧义）→ 导入向导可达
+    await page.getByRole('button', { name: '导入文件' }).click()
+    const importBox = page.locator('dialog[open] .modal-box')
+    await expect(importBox).toBeVisible()
+    await expect(importBox.getByRole('button', { name: '预览' })).toBeVisible()
+    await importBox.getByRole('button', { name: '取消' }).click()
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+
+    // PM（无 entity:write）空态双入口照常渲染且 btn-disabled（写守卫与常态一致）
+    await login(page, PM)
+    await gotoApis(page)
+    const create = page.getByRole('button', { name: '新建分组' })
+    const importEntry = page.getByRole('button', { name: '导入文件' })
+    await expect(create).toHaveClass(/btn-disabled/)
+    await expect(importEntry).toHaveClass(/btn-disabled/)
+  })
+
+  test('AC-B3 分组非强制：零分组直接导入自动建组落库', async ({ page }, testInfo) => {
+    // 承接上一用例：当前仍是零分组空态（同一后端串行）
+    await login(page, DEV)
+    await gotoApis(page)
+    await expect(page.getByText('还没有 API 分组')).toBeVisible()
+
+    // 不被「先建分组」阻断：空态导入文件 → 直提导入（快捷路径，不经预览步）
+    await page.getByRole('button', { name: '导入文件' }).click()
+    const box = page.locator('dialog[open] .modal-box')
+    const fixture = testInfo.outputPath('e2e-import-full-demo.json')
+    fs.writeFileSync(fixture, JSON.stringify(fullDemoFixture))
+    await box.locator('input[type="file"]').setInputFiles(fixture)
+    await box.getByRole('button', { name: '导入', exact: true }).click()
+
+    // 落库：toast + modal 关闭 + 分组由导入自动创建（groupsCreated>0 的页面可见证据）
+    await expectToast(page, '已导入 13 个接口')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+    const aside = page.locator('main aside ul li')
+    await expect(aside.filter({ hasText: 'core-banking' })).toBeVisible()
+    await expect(aside.filter({ hasText: 'payment' })).toBeVisible()
+    await expect(aside.filter({ hasText: 'customer' })).toBeVisible()
+    // 还原后续 spec 的数据基线：13 接口 / 7 分组（dashboard 断言 API 接口：1[0-9]）
+    await expect(aside).toHaveCount(7)
+    await expect(tableRows(page)).toHaveCount(3) // 首选分组 payment：网关路由转发 + 创建支付单 + 支付回调
   })
 })
