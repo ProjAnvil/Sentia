@@ -38,8 +38,10 @@ const routes = [
       {
         path: 'settings',
         component: () => import('./views/Settings.vue'),
-        redirect: '/settings/integrations',
+        redirect: '/settings/general',
         children: [
+          // General (spec 2026-11-13 §C): interface language; default landing — feature:read, visible to all roles
+          { path: 'general', component: () => import('./views/settings/General.vue') },
           { path: 'integrations', component: () => import('./views/settings/Integrations.vue') },
           // the three material sections moved to /materials/* — old deep links keep working via redirect
           { path: 'repos', redirect: '/materials/repos' },

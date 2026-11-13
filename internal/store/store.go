@@ -417,7 +417,7 @@ func (s *Store) SeedGroupsOnly() error {
 }
 
 // SeedMenuRegistryOnly: menu registry only (lightweight test entry).
-// Sidebar IA spec §2/§3 regrouping — value domain main.flow|main.design|main.materials|settings.ai|settings.env
+// Sidebar IA spec §2/§3 regrouping — value domain main.flow|main.design|main.kb|main.materials|settings.general|settings.ai|settings.env
 // (legacy main/settings rows keep rendering). Rows upsert on the key: an existing database converges to the
 // built-in groups/sorts/enabled on restart (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
@@ -450,6 +450,9 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "projects", Label: "Projects", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 1, Enabled: true},
 		{Key: "repos", Label: "Services & Repos", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 2, Enabled: true},
 		{Key: "databases", Label: "Databases", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 3, Enabled: true},
+		// settings.general — general settings (settings general tab spec 2026-11-13 §3): language preference
+		// page, feature:read so every signed-in member sees it; bucket order precedes settings.ai/settings.env.
+		{Key: "general", Label: "General", Group: "settings.general", Scope: "global", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		// settings.ai: llm → plugins → templates.
 		{Key: "llm", Label: "Model Settings", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 1, Enabled: true},
 		{Key: "plugins", Label: "Plugins", Group: "settings.ai", Scope: "global", RequiredAction: "plugin:write", Sort: 2, Enabled: true},

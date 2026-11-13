@@ -4,7 +4,7 @@ export default {
     dashboard: '仪表盘', features: '业务需求', pipelines: '执行流水线', apis: 'API 接口',
     'redis-keys': '缓存设计', 'enum-designs': '枚举设计', 'database-designs': '数据库设计',
     'test-cases': '测试用例', sprints: '版本规划', releases: '发布记录',
-    chat: '问答', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
+    chat: '问答', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织与权限',
     projects: '项目管理', audit: '审计日志',
     // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
@@ -40,7 +40,7 @@ export default {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',
     allProjects: '全部项目', manageProjects: '管理项目 →', projectScope: '全局项目范围',
     settingsSections: '设置分区', noSections: '当前角色无可访问的设置分区，如需配置请联系系统管理员。',
-    language: '语言', openNav: '打开导航', activeGroup: '当前用户组',
+    openNav: '打开导航', activeGroup: '当前用户组',
     collapseSidebar: '收起侧栏', expandSidebar: '展开侧栏',
     requestFailed: '请求失败',
     // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
@@ -692,6 +692,13 @@ export default {
     sourceAddedToast: '来源已添加，正在拉取目录',
     updatedToast: '已更新 {name} → {version}',
     installedToast: '已安装 {name}',
+  },
+  // Settings → General (spec 2026-11-13 §C): interface language radio rows (instant apply, no save button)
+  settings: {
+    general: {
+      languageLegend: '界面语言',
+      languageHint: '切换后立即生效并自动保存',
+    },
   },
   // Settings → Integrations (i18n P1 Task 3): LLM card / CI webhook card
   integ: {

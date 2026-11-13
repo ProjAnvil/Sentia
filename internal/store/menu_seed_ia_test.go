@@ -1,7 +1,7 @@
 // menu_seed_ia_test.go: sidebar IA spec (2026-11-12) §2/§3 seed convergence tests.
 // (a) SeedMenuRegistryOnly is idempotent and lands the regrouped value domain
 //
-//	(main.flow|main.design|main.kb|main.materials|settings.ai|settings.env, dashboard disabled);
+//	(main.flow|main.design|main.kb|main.materials|settings.general|settings.ai|settings.env, dashboard disabled);
 //
 // (b) an existing database holding legacy main/settings-shaped rows converges on restart.
 package store
@@ -45,6 +45,8 @@ var iaMenuWant = map[string]wantMenuRow{
 	"projects":  {"main.materials", "global", "material:write", 1, true},
 	"repos":     {"main.materials", "global", "material:write", 2, true},
 	"databases": {"main.materials", "global", "material:write", 3, true},
+	// settings.general (settings general tab spec 2026-11-13 §3): language preference, feature:read for everyone
+	"general": {"settings.general", "global", "feature:read", 1, true},
 	// settings.ai: llm → plugins → templates
 	"llm":       {"settings.ai", "global", "llm:write", 1, true},
 	"plugins":   {"settings.ai", "global", "plugin:write", 2, true},

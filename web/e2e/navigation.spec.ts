@@ -54,9 +54,9 @@ test.describe('侧栏导航', () => {
     await expect(page).toHaveURL(/\/$/)
     await expect(headerTitle).toHaveText('仪表盘')
 
-    // 设置入口在侧栏底部区（D6）：PM 首个可见分区=模板（llm/plugins 不可见、settings.ai 在前）
+    // 设置入口在侧栏底部区（D6）：默认落点=通用分区（2026-11-13 §C：general 无权限门槛恒为第一项）
     await page.getByRole('link', { name: '设置', exact: true }).click()
-    await expect(page).toHaveURL(/\/settings\/templates$/)
+    await expect(page).toHaveURL(/\/settings\/general$/)
     await expect(headerTitle).toHaveText('设置')
 
     expect(pageErrors, `未捕获的页面错误: ${pageErrors.join('\n')}`).toEqual([])

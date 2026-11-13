@@ -4,7 +4,7 @@ export default {
     dashboard: 'Dashboard', features: 'Features', pipelines: 'Pipelines', apis: 'APIs',
     'redis-keys': 'Cache Design', 'enum-designs': 'Enum Designs', 'database-designs': 'Database Designs',
     'test-cases': 'Test Cases', sprints: 'Sprints', releases: 'Releases',
-    chat: 'Chat', llm: 'Model Settings', repos: 'Services & Repos', databases: 'Databases',
+    chat: 'Chat', general: 'General', llm: 'Model Settings', repos: 'Services & Repos', databases: 'Databases',
     probes: 'Probes', templates: 'Templates', plugins: 'Plugins', org: 'Organization & Roles',
     projects: 'Projects', audit: 'Audit Log',
     // sidebar IA (2026-11-12) new visible copy: logo aria-label, group labels, accordion parents
@@ -40,7 +40,7 @@ export default {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',
     allProjects: 'All projects', manageProjects: 'Manage projects →', projectScope: 'Global project scope',
     settingsSections: 'Sections', noSections: 'No settings sections available for your role. Contact an administrator.',
-    language: 'Language', openNav: 'Open navigation', activeGroup: 'Active group',
+    openNav: 'Open navigation', activeGroup: 'Active group',
     collapseSidebar: 'Collapse sidebar', expandSidebar: 'Expand sidebar',
     requestFailed: 'Request failed',
     // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
@@ -693,6 +693,13 @@ export default {
     sourceAddedToast: 'Source added; fetching the catalog',
     updatedToast: 'Updated {name} → {version}',
     installedToast: 'Installed {name}',
+  },
+  // Settings → General (spec 2026-11-13 §C): interface language radio rows (instant apply, no save button)
+  settings: {
+    general: {
+      languageLegend: 'Interface Language',
+      languageHint: 'Takes effect immediately and saves automatically',
+    },
   },
   // Settings → Integrations (i18n P1 Task 3): LLM card / CI webhook card
   integ: {

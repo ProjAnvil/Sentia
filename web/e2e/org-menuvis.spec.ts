@@ -67,9 +67,9 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     // 侧栏主项消失（缺陷管理 = defects 的 zh 文案）
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(nav).not.toContainText('缺陷管理')
-    // 隐藏的 settings 分区深链重定向到首个可见分区（dev 仅剩 环境探测 probes）
+    // 隐藏的 settings 分区深链不落不可见项：重定向到通用分区（2026-11-13 §C：general 无权限门槛恒为首项）
     await page.goto('/settings/templates')
-    await expect(page).toHaveURL(/\/settings\/probes$/)
+    await expect(page).toHaveURL(/\/settings\/general$/)
 
     // 取消隐藏：DELETE 路径参数式 + PUT hidden=false 清除式，两条恢复路径都验证
     await login(page, ADMIN)

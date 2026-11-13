@@ -36,8 +36,10 @@ test.describe('设计页（枚举/库表）', () => {
     await expect(row.locator('.badge', { hasText: '已确认' })).toBeVisible()
 
     // 切英文：菜单 + 页面文案即时变化（i18n 字典 zh/en 同键集）。
-    // 语言选择器 aria-label 随 locale 变化（zh=语言），用稳定 class 定位（S3 起在侧栏底部区 aside 内）。
-    await page.locator('aside select.w-20').selectOption('en-US')
+    // 语言选择迁入设置·通用分区（2026-11-13 §C）：radio 行 endonym 文案稳定，选中即生效；切完回到本页断言。
+    await page.goto('/settings/general')
+    await page.getByRole('radio', { name: 'English' }).check()
+    await page.goto('/enum-designs')
     await expect(page.locator('nav a', { hasText: 'Enum Designs' })).toBeVisible()
     await expect(page.locator('nav a', { hasText: '枚举设计' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'New Enum Design' })).toBeVisible()

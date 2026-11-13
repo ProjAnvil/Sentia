@@ -41,6 +41,7 @@ const auth = useAuth()
 // Sidebar IA §3: projects/repos/databases left the settings area for /materials/* (menu group
 // main.materials) — the keys are gone here and old deep links redirect at the router level.
 const SECTION_PATHS: Record<string, string> = {
+  general: '/settings/general',
   llm: '/settings/integrations',
   probes: '/settings/probes',
   templates: '/settings/templates',
@@ -49,6 +50,8 @@ const SECTION_PATHS: Record<string, string> = {
   audit: '/settings/audit',
 }
 const FALLBACK = [
+  // General (interface language) has no permission gate — language is a signed-in-user preference
+  { key: 'general', denied: [] as string[] },
   { key: 'llm', denied: ['llm:write'] },
   { key: 'probes', denied: ['entity:write'] },
   { key: 'templates', denied: ['entity:write'] },
@@ -59,8 +62,13 @@ const FALLBACK = [
 
 const menu = computed(() => {
   if (auth.settingMenus.length) {
+    // The menu registry is the source of truth for section *visibility*; the display order of the
+    // sections is owned by this page. /menus returns rows sorted by group alphabetically, which puts
+    // settings.general last — pin "general" (no permission gate) first explicitly. Stable sort keeps
+    // the remaining sections in backend group order.
     return auth.settingMenus
       .filter((m) => SECTION_PATHS[m.key])
+      .sort((a, b) => Number(b.key === 'general') - Number(a.key === 'general'))
       .map((m) => ({ path: SECTION_PATHS[m.key], name: menuLabel(m.key, m.label), denied: undefined as string | undefined }))
   }
   // Fallback: show all; missing write permissions gray out + tooltip (B2; read-only browsing still allowed)

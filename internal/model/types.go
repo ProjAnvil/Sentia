@@ -101,9 +101,10 @@ func (ProjectRoleMatrix) TableName() string { return "project_role_matrix" }
 type MenuRegistry struct {
 	Key            string `json:"key" gorm:"primaryKey;size:64"`
 	Label          string `json:"label" gorm:"size:64"`
-	// Group value domain (sidebar IA spec §2/§3): main.flow | main.design | main.materials | settings.ai | settings.env,
+	// Group value domain (sidebar IA spec §2/§3 + settings general tab spec 2026-11-13):
+	// main.flow | main.design | main.kb | main.materials | settings.general | settings.ai | settings.env,
 	// plus legacy main | settings kept working (dashboard stays main). SQLite ignores VARCHAR sizes entirely — the
-	// longest new value main.materials (14 chars) fits the old width too, so widening size:16→32 is documentation
+	// longest new value settings.general (15 chars) fits the old width too, so widening size:16→32 is documentation
 	// for other dialects and requires no SQLite data migration; only the value domain governs.
 	Group          string `json:"group" gorm:"size:32"`
 	Scope          string `json:"scope" gorm:"size:16"`  // global | project

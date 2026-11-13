@@ -276,7 +276,8 @@
           </li>
         </nav>
 
-        <!-- Footer (sidebar IA §2/D6/D8): settings link · language + group selects · user row with logout -->
+        <!-- Footer (sidebar IA §2/D6): settings link · group select · user row with logout
+             (language select moved to Settings → General, spec 2026-11-13 §C) -->
         <div class="border-t border-base-300 shrink-0 p-2 flex flex-col gap-1">
           <template v-if="!isRail">
             <router-link
@@ -289,29 +290,15 @@
               <Icon name="settings" :size="18" class="shrink-0" />
               <span>{{ t('common.settings') }}</span>
             </router-link>
-            <!-- Language switch (i18n spec): zh-CN default; en-US takes effect immediately and persists.
-                 Same classes/aria-label as the old header select (select.w-20 shape preserved for e2e) -->
-            <div class="flex items-center gap-2">
-              <select
-                class="select select-bordered select-xs w-20"
-                :aria-label="t('common.language')"
-                :value="locale"
-                @change="(e: Event) => setLocale((e.target as HTMLSelectElement).value as 'zh-CN' | 'en-US')"
-              >
-                <!-- Language names stay as endonyms in every locale (each option keeps its native name) -->
-                <option value="zh-CN">中文</option>
-                <option value="en-US">English</option>
-              </select>
-              <select
-                v-if="auth.groups.length"
-                class="select select-bordered select-xs flex-1 min-w-0"
-                :aria-label="t('common.activeGroup')"
-                :value="auth.user?.active_group"
-                @change="(e: Event) => auth.switchGroup((e.target as HTMLSelectElement).value)"
-              >
-                <option v-for="g in auth.groups" :key="g" :value="g">{{ groupName(g) }}</option>
-              </select>
-            </div>
+            <select
+              v-if="auth.groups.length"
+              class="select select-bordered select-xs w-full"
+              :aria-label="t('common.activeGroup')"
+              :value="auth.user?.active_group"
+              @change="(e: Event) => auth.switchGroup((e.target as HTMLSelectElement).value)"
+            >
+              <option v-for="g in auth.groups" :key="g" :value="g">{{ groupName(g) }}</option>
+            </select>
             <div class="flex items-center gap-2 px-1 pt-1 min-w-0">
               <Icon name="circle-user-round" :size="18" class="shrink-0 opacity-70" />
               <span class="text-sm truncate flex-1 min-w-0">{{ auth.user?.name }}</span>
@@ -353,13 +340,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { setLocale } from '../i18n'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 import { rbacDeniedText, menuLabel, groupName } from '../ui/labels'
 import Icon from '../ui/Icon.vue'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const auth = useAuth()
 const project = useProject()
 const route = useRoute()
