@@ -40,8 +40,8 @@
     <div class="drawer-side z-40" :class="isRail ? 'lg:overflow-visible' : ''">
       <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
       <aside
-        :class="isRail ? 'w-16' : 'w-56'"
-        class="shrink-0 bg-base-100 border-r border-base-300 flex flex-col transition-[width] duration-200 motion-reduce:transition-none"
+      :class="isRail ? 'w-16' : 'w-56'"
+      class="h-full shrink-0 bg-base-100 border-r border-base-300 flex flex-col transition-[width] duration-200 motion-reduce:transition-none"
       >
         <!-- Top area (h-14): logo → home, global project switcher, collapse toggle (≥lg only) -->
         <div class="h-14 shrink-0 flex items-center gap-1 px-2 border-b border-base-300">
