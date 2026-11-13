@@ -317,6 +317,10 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/repos/:id/file", s.handleRepoFile)
 	api.Get("/repos/:id/kb", s.handleKBDocs)
 	api.Post("/repos/:id/kb", s.handleGenKB)
+	// KB management (kb-management spec §6.2): manual upsert/delete of the four-piece docs behind
+	// kb:write (+ project overlay). FILE_INDEX stays creatable only by POST regeneration (D-KB1).
+	api.Put("/repos/:id/kb/:kind", s.handlePutKBDoc)
+	api.Delete("/repos/:id/kb/:kind", s.handleDeleteKBDoc)
 	// Knowledge-base aggregate (sidebar IA spec §5): repos × kb_docs grouped for the /knowledge-base
 	// page — one round trip instead of a frontend fan-out over /repos + N× /repos/:id/kb.
 	api.Get("/kb", s.handleKBAggregate)
@@ -1574,12 +1578,22 @@ func (s *Server) handleKBAggregate(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
+// handleGenKB re-runs the perception pipeline over the repo and returns the refreshed four-piece docs.
+// Guard is kb:write (+ project overlay, kb-management spec §5.4): development previously reached this
+// via entity:write=true — the switch is the intentional narrowing (regeneration triggers the costly
+// perception pipeline; KB content is maintained by project management). projectOfRepo yields 0 for a
+// repo attached to no project; AllowedWithProject then skips the overlay and decides by the global
+// matrix alone — the intended semantics (an unattached repo is a global resource and owner/maintainer
+// overlays are project-scoped, so there is nothing to widen), no fallback needed.
 func (s *Server) handleGenKB(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "kb:write", s.projectOfRepo(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	result, err := s.SenseRepo(id, true)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
@@ -1587,6 +1601,77 @@ func (s *Server) handleGenKB(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "repo.sense", "repo", id, fmt.Sprintf("%v", result))
 	list, _ := s.St.ListKBDocs(id)
 	return c.JSON(list)
+}
+
+// handlePutKBDoc is the KB management upsert (kb-management spec §6.2): edit an existing doc or
+// manually create a missing kind. FILE_INDEX is rejected (product ruling D-KB1: it is a machine
+// artifact of the perception pipeline — manual edits would only be overwritten by the next
+// regeneration, regenerate or delete instead); blank content is rejected. Same kb:write + project
+// overlay guard and projectOfRepo(0)=global-matrix-only semantics as handleGenKB above.
+func (s *Server) handlePutKBDoc(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "kb:write", s.projectOfRepo(id))
+	if err != nil {
+		return err
+	}
+	kind := c.Params("kind")
+	switch kind {
+	case "README", "SUMMARY", "ARCHITECTURE":
+	case "FILE_INDEX":
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kind FILE_INDEX is machine-generated (regenerate instead)")
+	default:
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kind must be one of README/SUMMARY/ARCHITECTURE/FILE_INDEX")
+	}
+	if _, err := s.St.GetRepo(id); err != nil {
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
+	}
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if strings.TrimSpace(body.Content) == "" {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "content must not be empty")
+	}
+	if err := s.St.SaveKBDoc(id, kind, body.Content); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "repo.kb.update", "repo", id, "kind="+kind)
+	doc, err := s.St.GetKBDoc(id, kind)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(doc)
+}
+
+// handleDeleteKBDoc removes one of the four-piece docs (every kind deletable, FILE_INDEX included —
+// D-KB1 bans manual editing, not deletion). Missing repo maps to REPO_NOT_FOUND, missing doc to
+// KB_NOT_FOUND; the response envelope follows the project's {"ok":true} delete convention.
+func (s *Server) handleDeleteKBDoc(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "kb:write", s.projectOfRepo(id))
+	if err != nil {
+		return err
+	}
+	kind := c.Params("kind")
+	if _, err := s.St.GetRepo(id); err != nil {
+		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
+	}
+	if _, err := s.St.GetKBDoc(id, kind); err != nil {
+		return errcode.FailWrap(c, err, errcode.KB_NOT_FOUND)
+	}
+	if err := s.St.DeleteKBDoc(id, kind); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "repo.kb.delete", "repo", id, "kind="+kind)
+	return c.JSON(fiber.Map{"ok": true})
 }
 
 // ---------- A4 Databases ----------

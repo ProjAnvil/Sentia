@@ -222,14 +222,71 @@ func TestMaterialWriteDomain(t *testing.T) {
 	}
 }
 
-// TestSeedDevReadonlyByDefault: after Seed on a fresh DB, the development group is read-only on PRDs/test cases (including the
-// i18n English-key path: backfill must converge both the legacy Chinese keys and the new development keys).
+// TestKBWriteDomain: the kb:write action (kb-management spec 2026-11-13 §5) — the seven-row seed leaves it
+// admin-only globally (development's former KB reach via entity:write=true is the intentional narrowing),
+// while the owner/maintainer overlays widen it to their own projects; non-members and the no-project
+// context (projectID=0) stay denied (AllowedWithProject then falls back to the global matrix alone).
+func TestKBWriteDomain(t *testing.T) {
+	s := openRbacStore(t)
+	admin, dev, arch, outsider, projID, otherID := rbacFixture(t, s)
+
+	// Seed rows (§5.1): admin=true, the other six roles=false.
+	for role, want := range map[string]bool{
+		"admin": true, "project_admin": false, "product": false, "development": false,
+		"testing": false, "operations": false, "architect": false,
+	} {
+		var e model.RoleMatrixEntry
+		if err := s.DB().Where("role = ? AND action = ?", role, "kb:write").First(&e).Error; err != nil {
+			t.Fatalf("缺行 %s kb:write: %v", role, err)
+		}
+		if e.Allowed != want {
+			t.Fatalf("%s kb:write 应为 %v（实际 %v）", role, want, e.Allowed)
+		}
+	}
+	// Overlay rows (§5.2): owner/maintainer both carry kb:write=true.
+	for _, role := range []string{"owner", "maintainer"} {
+		var m model.ProjectRoleMatrix
+		if err := s.DB().Where("project_role = ? AND action = ?", role, "kb:write").First(&m).Error; err != nil {
+			t.Fatalf("overlay 缺行 %s kb:write: %v", role, err)
+		}
+		if !m.Allowed {
+			t.Fatalf("overlay %s kb:write 应为 true", role)
+		}
+	}
+
+	// Behavior: admin bypasses everything.
+	if !s.AllowedWithProject(admin, "kb:write", 0) {
+		t.Fatal("admin 应允许 kb:write")
+	}
+	// rbacFixture puts dev in P1 as maintainer and arch as owner — the overlay widens kb:write
+	// to their own project only (dev keeps global kb:write=false, so projectID=0 stays denied).
+	if !s.AllowedWithProject(dev, "kb:write", projID) {
+		t.Fatal("maintainer 叠加应放宽 kb:write 到本项目")
+	}
+	if !s.AllowedWithProject(arch, "kb:write", projID) {
+		t.Fatal("owner 叠加应放宽 kb:write 到本项目")
+	}
+	if s.AllowedWithProject(dev, "kb:write", otherID) {
+		t.Fatal("非成员项目不得放行 kb:write")
+	}
+	if s.AllowedWithProject(dev, "kb:write", 0) {
+		t.Fatal("无项目上下文时叠加不生效（全局 kb:write=false 应拒绝）")
+	}
+	// Non-member outsider cannot borrow the overlay.
+	if s.AllowedWithProject(outsider, "kb:write", projID) {
+		t.Fatal("非成员不得借叠加 kb:write")
+	}
+}
+
+// TestSeedDevReadonlyByDefault: after Seed on a fresh DB, the development group is read-only on PRDs/test cases
+// and KB writes (including the i18n English-key path: backfill must converge both the legacy Chinese keys and
+// the new development keys; kb:write rides the same default-deny assertion, kb-management spec §5.1).
 func TestSeedDevReadonlyByDefault(t *testing.T) {
 	s := openRbacStore(t)
 	if err := s.Seed(); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{"prd:write", "testcase:write"} {
+	for _, action := range []string{"prd:write", "testcase:write", "kb:write"} {
 		var e model.RoleMatrixEntry
 		if err := s.DB().Where("role = ? AND action = ?", "development", action).First(&e).Error; err != nil {
 			t.Fatalf("缺行 %s: %v", action, err)

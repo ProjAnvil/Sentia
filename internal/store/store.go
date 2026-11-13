@@ -303,6 +303,14 @@ func (s *Store) Seed() error {
 		// Other roles stay absent (= denied by default).
 		{"testing", "defect:write", true}, {"development", "defect:write", true},
 		{"admin", "defect:write", true},
+		// KB management (kb-management spec 2026-11-13 §5.1): knowledge-base writes leave entity:write —
+		// globally admin-only. Development previously reached regeneration via entity:write=true; this is
+		// the intentional narrowing (KB content is maintained by project management via the overlay below,
+		// same shape as the D4 materials narrowing). Rows are FirstOrCreate'd on every start, so existing
+		// databases converge on restart; no backfill is needed because the action itself is new.
+		{"admin", "kb:write", true}, {"project_admin", "kb:write", false},
+		{"product", "kb:write", false}, {"development", "kb:write", false},
+		{"testing", "kb:write", false}, {"operations", "kb:write", false}, {"architect", "kb:write", false},
 	}
 	for _, m := range matrix {
 		entry := model.RoleMatrixEntry{Role: m.role, Action: m.action, Allowed: m.allow}
@@ -322,6 +330,9 @@ func (s *Store) Seed() error {
 	overlays := []ra{
 		{"owner", "entity:write", true}, {"owner", "org:write", true}, {"owner", "gate:confirm", true},
 		{"maintainer", "entity:write", true}, {"maintainer", "org:write", true}, {"maintainer", "gate:confirm", true},
+		// KB management (kb-management spec §5.2): owner/maintainer already manage the project's materials —
+		// denying them its KB docs would split the domain. Widens kb:write to own projects only.
+		{"owner", "kb:write", true}, {"maintainer", "kb:write", true},
 	}
 	for _, m := range overlays {
 		entry := model.ProjectRoleMatrix{ProjectRole: m.role, Action: m.action, Allowed: m.allow}

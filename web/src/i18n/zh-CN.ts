@@ -22,6 +22,8 @@ export default {
     'llm:write': '配置大模型', 'plugin:write': '管理插件中心', 'audit:read': '查看审计日志',
     // sidebar IA §11: defect write action (S9 seed grants it to testing/development/admin; consumed by the rbacDeniedText button tooltip)
     'defect:write': '管理缺陷',
+    // kb-management spec §5.4: KB write action (seed: admin only globally; owner/maintainer via project overlay)
+    'kb:write': '管理知识库',
   },
   // Setting-item keys are dotted DB keys (llm.base …); nested objects make tKey('setting','llm.base')
   // resolve — vue-i18n's t() always splits on dots, so literal 'llm.base' entries were unreachable (T9 fix).

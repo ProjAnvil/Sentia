@@ -990,6 +990,21 @@ func (s *Store) SaveKBDoc(repoID int64, kind, content string) error {
 	return s.db.Save(&doc).Error
 }
 
+// GetKBDoc returns one KB doc by (repo, kind) or a not-found error; the KB management endpoints
+// (kb-management spec §6.2) use it for existence checks — DELETE maps the miss to KB_NOT_FOUND.
+func (s *Store) GetKBDoc(repoID int64, kind string) (*model.KBDoc, error) {
+	var doc model.KBDoc
+	if err := s.db.Where("repo_id = ? AND kind = ?", repoID, kind).First(&doc).Error; err != nil {
+		return nil, err
+	}
+	return &doc, nil
+}
+
+// DeleteKBDoc removes one KB doc by (repo, kind); callers decide existence first (KB_NOT_FOUND).
+func (s *Store) DeleteKBDoc(repoID int64, kind string) error {
+	return s.db.Where("repo_id = ? AND kind = ?", repoID, kind).Delete(&model.KBDoc{}).Error
+}
+
 func (s *Store) ListKBDocs(repoID int64) ([]model.KBDoc, error) {
 	out := []model.KBDoc{}
 	return out, s.db.Where("repo_id = ?", repoID).Order("kind").Find(&out).Error
