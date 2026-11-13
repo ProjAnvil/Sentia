@@ -17,6 +17,18 @@
     <!-- Data state: cross-repo search bar (sidebar IA §14.10) + left repo list + right four-doc pane -->
     <template v-else>
       <div class="flex flex-wrap items-center gap-2 mb-3">
+        <!-- In-page project scope (kb-management §6.1): the same useProject store as the sidebar switcher —
+             not a second source of truth. setProject makes Layout's router-view :key remount this page,
+             so the /kb aggregate reloads narrowed by the interceptor-injected project_id. -->
+        <select
+          class="select select-bordered select-sm w-44"
+          :value="project.projectId"
+          :aria-label="t('kb.projectScope')"
+          @change="onProjectChange"
+        >
+          <option :value="0">{{ t('common.allProjects') }}</option>
+          <option v-for="p in project.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+        </select>
         <div class="join">
           <input
             v-model.trim="keyword"
@@ -47,18 +59,27 @@
       <div v-else class="grid grid-cols-1 lg:grid-cols-[15rem_1fr] gap-4 items-start">
         <nav class="card bg-base-100 shadow-sm py-2" :aria-label="t('kb.repoList')">
           <ul class="menu w-full gap-0.5 px-1">
-            <li v-for="r in visibleRepos" :key="r.repo_id">
-              <button
-                :class="{ 'menu-active': r.repo_id === activeRepoId }"
-                :aria-current="r.repo_id === activeRepoId ? 'true' : undefined"
-                class="w-full"
-                @click="activeRepoId = r.repo_id"
-              >
-                <Icon name="git-branch" :size="16" class="shrink-0" />
-                <span class="truncate" :title="r.repo_name">{{ r.repo_name }}</span>
-                <span class="badge badge-ghost badge-sm ms-auto shrink-0">{{ r.docs.length }}</span>
-              </button>
-            </li>
+            <template v-for="group in repoGroups" :key="group.key">
+              <!-- Project group header (kb-management §6.1): a non-button li.menu-title so the e2e button
+                   counts over the repo list stay stable; rendered only in the all-projects view (a single
+                   project view is a flat list). Empty groups never produce a header (computed from the
+                   visible list); repos missing from GET /repos fall into the "ungrouped" bucket (edge B-5). -->
+              <li v-if="isAllProjects" class="menu-title px-2 pt-2 pb-1">
+                <span class="text-xs truncate">{{ group.label }}</span>
+              </li>
+              <li v-for="r in group.repos" :key="r.repo_id">
+                <button
+                  :class="{ 'menu-active': r.repo_id === activeRepoId }"
+                  :aria-current="r.repo_id === activeRepoId ? 'true' : undefined"
+                  class="w-full"
+                  @click="switchRepo(r.repo_id)"
+                >
+                  <Icon name="git-branch" :size="16" class="shrink-0" />
+                  <span class="truncate" :title="r.repo_name">{{ r.repo_name }}</span>
+                  <span class="badge badge-ghost badge-sm ms-auto shrink-0">{{ r.docs.length }}</span>
+                </button>
+              </li>
+            </template>
           </ul>
         </nav>
 
@@ -66,22 +87,85 @@
           <div class="card-body p-4 gap-3">
             <div class="flex items-center justify-between gap-2 min-w-0">
               <h2 class="text-sm font-semibold truncate">{{ activeRepo?.repo_name }}</h2>
+              <!-- While the editor is open the save/cancel pair replaces the management cluster (design B-2) -->
+              <div v-if="editingActive" class="flex items-center gap-1 shrink-0">
+                <button
+                  class="btn btn-ghost btn-xs"
+                  :class="{ 'btn-disabled': saving }"
+                  @click="cancelEdit"
+                >{{ t('kb.cancelEdit') }}</button>
+                <button
+                  class="btn btn-primary btn-xs"
+                  :class="{ 'btn-disabled': !dirty || saving }"
+                  @click="saveEdit"
+                >
+                  <span v-if="saving" class="loading loading-spinner loading-xs"></span>{{ saving ? t('kb.savingEdit') : t('kb.saveEdit') }}
+                </button>
+              </div>
+              <!-- Management cluster (kb-management §6.1): rendered but btn-disabled without kb:write (same
+                   PM-readonly paradigm as the APIs page — not v-if-hidden). FILE_INDEX has no edit entry
+                   (product ruling D-KB1: machine artifact, regenerate/delete only). Any in-flight write
+                   disables the whole cluster to keep the operations mutually exclusive. -->
+              <div v-else class="flex items-center gap-1 shrink-0">
+                <button
+                  v-if="activeKind !== 'FILE_INDEX'"
+                  class="btn btn-ghost btn-xs"
+                  :class="{ 'btn-disabled': !canKbWrite || busy }"
+                  :title="canKbWrite ? undefined : deniedText"
+                  @click="startEdit"
+                >{{ t('kb.actionEdit') }}</button>
+                <button
+                  class="btn btn-ghost btn-xs"
+                  :class="{ 'btn-disabled': !canKbWrite || busy }"
+                  :title="canKbWrite ? undefined : deniedText"
+                  @click="delDoc"
+                >{{ t('kb.actionDelete') }}</button>
+                <button
+                  class="btn btn-ghost btn-xs"
+                  :class="{ 'btn-disabled': !canKbWrite || busy }"
+                  :title="canKbWrite ? undefined : deniedText"
+                  @click="regen"
+                >
+                  <span v-if="regenerating" class="loading loading-spinner loading-xs"></span>{{ regenerating ? t('kb.regenRunning') : t('kb.actionRegenerate') }}
+                </button>
+              </div>
               <span class="text-xs text-base-content/40 shrink-0">{{ activeRepo?.docs.length }} {{ t('kb.docUnit') }}</span>
             </div>
-            <div class="tabs tabs-bordered" role="tablist" :aria-label="t('kb.docTabs')">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="tabs tabs-bordered" role="tablist" :aria-label="t('kb.docTabs')">
+                <button
+                  v-for="d in activeDocs"
+                  :key="d.kind"
+                  role="tab"
+                  class="tab"
+                  :aria-selected="activeKind === d.kind ? 'true' : 'false'"
+                  :class="{ 'tab-active': activeKind === d.kind }"
+                  @click="switchKind(d.kind)"
+                >{{ d.kind }}</button>
+              </div>
+              <!-- Missing-kind manual creation (kb-management §6.1: PUT upsert); FILE_INDEX is excluded
+                   (D-KB1 — the perception pipeline is its only producer, regenerate instead) -->
               <button
-                v-for="d in activeDocs"
-                :key="d.kind"
-                role="tab"
-                class="tab"
-                :aria-selected="activeKind === d.kind ? 'true' : 'false'"
-                :class="{ 'tab-active': activeKind === d.kind }"
-                @click="activeKind = d.kind"
-              >{{ d.kind }}</button>
+                v-for="k in missingKinds"
+                :key="k"
+                class="btn btn-ghost btn-xs text-base-content/60"
+                :class="{ 'btn-disabled': !canKbWrite || busy }"
+                :title="canKbWrite ? undefined : deniedText"
+                @click="startCreate(k)"
+              >+ {{ t('kb.createMissing', { kind: k }) }}</button>
             </div>
+            <!-- Edit mode (design B-2): the in-place markdown source editor replaces the rendered view;
+                 tab/repo/project switches while dirty go through confirmDialog (discard guard) -->
+            <textarea
+              v-if="editingActive"
+              v-model="draft"
+              class="textarea textarea-bordered font-mono text-xs w-full min-h-[40vh]"
+              :aria-label="t('kb.editDocTitle')"
+            ></textarea>
             <!-- md rendering (sidebar IA §14.10): S8 markdown.ts — escape-first XSS-safe renderer,
                  fenced blocks become pre/code with whitespace preserved; .md-body global styles (style.css) -->
             <div
+              v-else
               class="md-body max-h-[55vh] overflow-auto rounded border border-base-200 bg-base-100 p-3"
               v-html="renderedDoc"
             ></div>
@@ -93,13 +177,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { renderMarkdown } from '../ui/markdown'
 import { useDebouncedSearch } from '../ui/useDebouncedSearch'
+import { confirmDialog, toast } from '../ui/feedback'
+import { rbacDeniedText } from '../ui/labels'
+import { useProject } from '../stores/project'
+import { useAuth } from '../stores/auth'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import Icon from '../ui/Icon.vue'
@@ -113,18 +201,85 @@ interface KBRepoDocs {
   repo_name: string
   docs: KBDocItem[]
 }
+// Row of GET /repos (_skipProject): repo → project mapping for the all-projects grouping.
+// The /kb aggregate itself carries no project fields, so the grouping joins the two by repo id.
+interface RepoMeta {
+  id: number
+  name: string
+  project_id: number | null
+  project_name: string | null
+}
 
 const { t } = useI18n()
 const router = useRouter()
+const project = useProject()
+const auth = useAuth()
+onMounted(() => project.ensureLoaded())
 
 // Four states (E2 contract): one GET /kb aggregate returns the repo-grouped four-doc set (project_id is
 // injected by the global interceptor for the current project; switching projects remounts this page via
-// Layout's :key for an automatic reload). _silent: failures surface through ErrorState, not the global toast.
+// Layout's :key for an automatic reload). GET /repos rides along (_skipProject: the mapping must cover
+// every repo of the aggregate regardless of the current scope). _silent: failures surface through
+// ErrorState, not the global toast.
 const { data, loading, error, reload } = useAsyncPage(async () => {
-  const { data } = await api.get('/kb', { _silent: true })
-  return (data || []) as KBRepoDocs[]
+  const [kb, repoList] = await Promise.all([
+    api.get('/kb', { _silent: true }),
+    api.get('/repos', { _silent: true, _skipProject: true }),
+  ])
+  return { kb: (kb.data || []) as KBRepoDocs[], meta: (repoList.data || []) as RepoMeta[] }
 })
-const repos = computed(() => data.value || [])
+const repos = computed(() => data.value?.kb || [])
+const repoMeta = computed(() => {
+  const m = new Map<number, RepoMeta>()
+  for (const r of data.value?.meta || []) m.set(r.id, r)
+  return m
+})
+
+// ---------- Project scope (kb-management §6.1) ----------
+const isAllProjects = computed(() => project.projectId === 0)
+// Dirty edit guard on scope switch: canceled → snap the <select> back to the store value
+async function onProjectChange(e: Event) {
+  const el = e.target as HTMLSelectElement
+  const id = Number(el.value) || 0
+  if (id === project.projectId) return
+  if (dirty.value && !(await confirmDiscard())) {
+    el.value = String(project.projectId)
+    return
+  }
+  project.setProject(id)
+}
+
+// Repo list grouped by project — headers only in the all-projects view (single project = flat list).
+// Group order follows the project-switcher list; unmapped projects keep first-appearance order; the
+// ungrouped bucket goes last. Empty groups never materialize (the source is the already-filtered list).
+interface RepoGroup {
+  key: string
+  label: string
+  repos: KBRepoDocs[]
+}
+const repoGroups = computed<RepoGroup[]>(() => {
+  const list = visibleRepos.value
+  if (!isAllProjects.value) return [{ key: 'project', label: '', repos: list }]
+  const groups: RepoGroup[] = []
+  const byKey = new Map<string, RepoGroup>()
+  for (const r of list) {
+    const meta = repoMeta.value.get(r.repo_id)
+    const key = meta?.project_id ? `p${meta.project_id}` : 'ungrouped'
+    let g = byKey.get(key)
+    if (!g) {
+      g = { key, label: meta?.project_name || t('kb.ungroupedProject'), repos: [] }
+      byKey.set(key, g)
+      groups.push(g)
+    }
+    g.repos.push(r)
+  }
+  const order = (g: RepoGroup) => {
+    if (g.key === 'ungrouped') return 1_000_000
+    const idx = project.projects.findIndex((p) => `p${p.id}` === g.key)
+    return idx >= 0 ? idx : 500_000
+  }
+  return groups.sort((a, b) => order(a) - order(b))
+})
 
 // ---------- Cross-repo search (sidebar IA §14.10) ----------
 // Client-side filter over the already-fetched aggregate: repo name / doc kind / doc content,
@@ -189,6 +344,182 @@ watch([visibleRepos, keyword], () => {
   const kinds = activeDocs.value.filter((d) => docMatches(d, keyword.value)).map((d) => d.kind)
   if (kinds.length && !kinds.includes(activeKind.value)) activeKind.value = kinds[0]
 })
+
+// ---------- Management (kb-management spec §6.1): edit / create-missing / delete / regenerate ----------
+// Permission: kb:write via the global matrix (can() is admin-pass-through). Buttons stay rendered but
+// btn-disabled + denied tooltip for read-only roles — the APIs-page PM-readonly paradigm.
+const canKbWrite = computed(() => auth.can('kb:write'))
+const deniedText = rbacDeniedText(['kb:write'])
+
+// One edit session at a time, keyed by (repo, kind). The editor renders only when the active tab matches
+// the session; a watch-driven jump (search auto-selection) stashes it instead of dropping the draft, and
+// every click-driven switch asks for confirmation while dirty.
+const editing = ref<{ repoId: number; kind: string; draft: string; snapshot: string } | null>(null)
+const saving = ref(false)
+const deleting = ref(false)
+const regenerating = ref(false)
+const busy = computed(() => saving.value || deleting.value || regenerating.value)
+
+const editingActive = computed(
+  () => !!editing.value && editing.value.repoId === activeRepoId.value && editing.value.kind === activeKind.value,
+)
+const draft = computed({
+  get: () => editing.value?.draft ?? '',
+  set: (v: string) => {
+    if (editing.value) editing.value.draft = v
+  },
+})
+// dirty = draft differs from the snapshot taken when the session opened (design B.6)
+const dirty = computed(() => !!editing.value && editing.value.draft !== editing.value.snapshot)
+
+// Missing kinds offered for manual creation (FILE_INDEX excluded, D-KB1)
+const missingKinds = computed(() =>
+  ['README', 'SUMMARY', 'ARCHITECTURE'].filter((k) => !(activeRepo.value?.docs || []).some((d) => d.kind === k)),
+)
+
+// Replace the aggregate array wholesale (fresh object identity) so the visibleRepos/activeRepoId and
+// activeDocs/activeKind fallback watches all fire — in-place splices would leave stale selections.
+function setKb(next: KBRepoDocs[]) {
+  if (data.value) data.value = { ...data.value, kb: next }
+}
+
+function confirmDiscard(): Promise<boolean> {
+  return confirmDialog(t('kb.editingDirtyConfirm'), t('kb.editDocTitle'), { tone: 'danger' })
+}
+
+// Shared guard: before overwriting/leaving an unsaved session, ask once
+async function maybeDiscardThen(fn: () => void) {
+  if (editing.value && dirty.value && !(await confirmDiscard())) return
+  editing.value = null
+  fn()
+}
+
+// Exit the editor; a session opened on a not-yet-existing kind falls back to the first remaining tab
+function exitEdit() {
+  editing.value = null
+  if (activeDocs.value.length && !activeDocs.value.some((d) => d.kind === activeKind.value)) {
+    activeKind.value = activeDocs.value[0].kind
+  }
+}
+
+function startEdit() {
+  if (!canKbWrite.value || busy.value || !activeDoc.value) return
+  const repoId = activeRepoId.value
+  const kind = activeKind.value
+  void maybeDiscardThen(() => {
+    editing.value = { repoId, kind, draft: activeDoc.value!.content, snapshot: activeDoc.value!.content }
+  })
+}
+
+function startCreate(kind: string) {
+  if (!canKbWrite.value || busy.value) return
+  const repoId = activeRepoId.value
+  void maybeDiscardThen(() => {
+    // Open the editor on the missing kind: activeKind points at it, the tab itself appears on save
+    activeKind.value = kind
+    editing.value = { repoId, kind, draft: '', snapshot: '' }
+  })
+}
+
+async function cancelEdit() {
+  if (saving.value) return
+  if (dirty.value && !(await confirmDiscard())) return
+  exitEdit()
+}
+
+async function saveEdit() {
+  const ed = editing.value
+  if (!ed || !dirty.value || saving.value || !canKbWrite.value) return
+  saving.value = true
+  try {
+    // PUT /repos/:id/kb/:kind (upsert): 200 returns the stored doc; FILE_INDEX/blank content → 400
+    const { data: doc } = await api.put(`/repos/${ed.repoId}/kb/${ed.kind}`, { content: ed.draft })
+    const content = (doc as KBDocItem | undefined)?.content ?? ed.draft
+    setKb(
+      repos.value.map((r) => {
+        if (r.repo_id !== ed.repoId) return r
+        const existing = r.docs.find((d) => d.kind === ed.kind)
+        const docs = existing
+          ? r.docs.map((d) => (d.kind === ed.kind ? { ...d, content } : d))
+          : [...r.docs, { kind: ed.kind, content }]
+        return { ...r, docs }
+      }),
+    )
+    editing.value = null
+    toast(t('kb.editedToast', { kind: ed.kind }), 'success')
+  } catch {
+    // Interceptor already toasted; the editor and the draft stay in place (content not lost)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function delDoc() {
+  if (!canKbWrite.value || busy.value || !activeRepo.value) return
+  const repoId = activeRepoId.value
+  const repoName = activeRepo.value.repo_name
+  const kind = activeKind.value
+  const ok = await confirmDialog(t('kb.delDocConfirm', { repo: repoName, kind }), t('kb.delDocTitle'), {
+    confirmText: t('kb.actionDelete'),
+    tone: 'danger',
+  })
+  if (!ok) return
+  deleting.value = true
+  try {
+    await api.delete(`/repos/${repoId}/kb/${kind}`)
+    setKb(
+      repos.value
+        .map((r) => (r.repo_id === repoId ? { ...r, docs: r.docs.filter((d) => d.kind !== kind) } : r))
+        .filter((r) => r.docs.length > 0), // a repo out of docs leaves the aggregate view; empty overall → page empty state
+    )
+    if (editing.value && editing.value.repoId === repoId && editing.value.kind === kind) editing.value = null
+    // Tabs fall back via the activeDocs watch (first remaining kind)
+    toast(t('kb.deletedToast', { kind }), 'success')
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    deleting.value = false
+  }
+}
+
+async function regen() {
+  if (!canKbWrite.value || busy.value || !activeRepo.value) return
+  const repoId = activeRepoId.value
+  const repoName = activeRepo.value.repo_name
+  const ok = await confirmDialog(t('kb.regenConfirm', { repo: repoName }), t('kb.regenTitle'), {
+    confirmText: t('kb.actionRegenerate'),
+  })
+  if (!ok) return
+  // Regeneration overwrites everything, manual edits included — drop any edit session on this repo
+  if (editing.value && editing.value.repoId === repoId) editing.value = null
+  regenerating.value = true
+  try {
+    // POST /repos/:id/kb re-runs the perception pipeline (can exceed 1s: the button spins and the
+    // whole cluster is disabled meanwhile); 200 returns the refreshed doc list
+    const { data: docs } = await api.post(`/repos/${repoId}/kb`)
+    setKb(repos.value.map((r) => (r.repo_id === repoId ? { ...r, docs: (docs || []) as KBDocItem[] } : r)))
+    toast(t('kb.regenToast', { repo: repoName }), 'success')
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    regenerating.value = false
+  }
+}
+
+// Dirty guards on click-driven navigation (tab / repo); watch-driven jumps (search auto-selection)
+// stash the session instead — the draft survives a round trip back to the same tab.
+async function switchKind(kind: string) {
+  if (kind === activeKind.value) return
+  if (dirty.value && !(await confirmDiscard())) return
+  editing.value = null
+  activeKind.value = kind
+}
+async function switchRepo(id: number) {
+  if (id === activeRepoId.value) return
+  if (dirty.value && !(await confirmDiscard())) return
+  editing.value = null
+  activeRepoId.value = id
+}
 
 // md rendering (§14.10): renderMarkdown is escape-first XSS-safe (see ui/markdown.ts), v-html is fine here
 const renderedDoc = computed(() => renderMarkdown(activeDoc.value?.content || ''))

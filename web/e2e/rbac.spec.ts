@@ -3,7 +3,7 @@
 // S1 起 projects/repos/databases 三菜单 required_action=material:write（scope=global）：
 // 仅 admin/project_admin 组可见——owner/maintainer 项目叠加不再放行（D4 收窄，全局判定不吃叠加）。
 import { test, expect } from '@playwright/test'
-import { login, PM, DEV, ARCH, PADMIN, authHeaders } from './helpers'
+import { login, PM, DEV, ARCH, PADMIN, ADMIN, authHeaders } from './helpers'
 
 test.describe('RBAC v2', () => {
   test('dev：PRD 上传与用例编辑 403（prd:write/testcase:write=false）', async ({ page }) => {
@@ -79,5 +79,24 @@ test.describe('RBAC v2', () => {
     await switcher.click()
     await page.locator('aside .dropdown ul').getByText('Jiade 银行微缩系统').click()
     await expect(page).toHaveURL(/project=/)
+  })
+
+  // kb:write（kb-management spec §5，2026-11-13）：知识库管理权限码——全局矩阵仅 admin=true，
+  // development 收窄为只读（owner/maintainer 项目叠加是后端 requireProject 语义，不进全局矩阵）。
+  test('kb:write 矩阵行 dev=false admin=true；Org 矩阵页出现「管理知识库」动作标签', async ({ page }) => {
+    await login(page, DEV)
+    const h = await authHeaders(page)
+    const matrix = await page.request.get('/api/matrix', { headers: h }).then((r) => r.json())
+    const row = (role: string) => matrix.find((m: any) => m.role === role && m.action === 'kb:write')
+    expect(row('development')?.allowed).toBe(false)
+    expect(row('admin')?.allowed).toBe(true)
+
+    // 动作标签（i18n action['kb:write']）在 Org 角色矩阵页展示：kb-management §5.4 第 4 步
+    await login(page, ADMIN)
+    await page.goto('/settings/org')
+    await page.getByRole('button', { name: '角色 × 动作矩阵' }).click()
+    const kbRow = page.locator('tr', { hasText: 'kb:write' })
+    await expect(kbRow).toBeVisible()
+    await expect(kbRow).toContainText('管理知识库')
   })
 })

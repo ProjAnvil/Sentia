@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test'
-import { login, ADMIN, DEV, authHeaders } from './helpers'
+import { login, ADMIN, DEV, authHeaders, expectToast } from './helpers'
 
 // 知识库页（sidebar IA spec §2/§5，S7 + §14.10 升级）：repo 分组四件套浏览 + md 渲染 + 跨库搜索。
 // demo seed 不写 kb_docs（感知索引用户手动触发）——首用例断言空态引导 + 侧栏位置；
-// 第二用例以 DEV（entity:write）POST /repos/:id/kb 造出真实四件套后深链进入，
+// 第二用例以 DEV（Jiade 项目 maintainer 叠加 kb:write）POST /repos/:id/kb 造出真实四件套后深链进入，
 // 覆盖左 repo 列表/active 态/kind tabs/md 渲染（sense.KBDocs 的 `#/##` 标题成 h1/h2）；
 // 第三用例再造一个库验证跨库搜索过滤/命中计数/首个匹配 kind 自动选中/空结果清除恢复
 // （用例间串行，造数用例必须排在空态用例之后）。
@@ -55,8 +55,10 @@ test.describe('知识库页', () => {
     await login(page, DEV)
     const h = await authHeaders(page)
 
-    // POST /repos/:id/kb（handleGenKB，entity:write）对 demo 的 core-banking 跑一次感知索引，
-    // 落库 README/SUMMARY/ARCHITECTURE/FILE_INDEX 四件套（sense.KBDocs 规则生成，确定性）
+    // POST /repos/:id/kb（handleGenKB，kb:write）对 demo 的 core-banking 跑一次感知索引，
+    // 落库 README/SUMMARY/ARCHITECTURE/FILE_INDEX 四件套（sense.KBDocs 规则生成，确定性）。
+    // 守卫已从 entity:write 收窄为 kb:write（kb-management spec §5）：development 全局 false，
+    // 但 demo 的 dev 是 Jiade 项目 maintainer——项目叠加放行（全局矩阵不体现，见文末 kb:write 用例）
     const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
     const repo = repos.find((r: any) => r.name === 'core-banking')
     expect(repo).toBeTruthy()
@@ -121,5 +123,171 @@ test.describe('知识库页', () => {
     await empty.getByRole('button', { name: '清除搜索' }).click()
     await expect(list.locator('button')).toHaveCount(2)
     await expect(list.locator('button', { hasText: 'core-banking' })).toBeVisible()
+  })
+
+  // ---------- KB 管理化（kb-management spec §6.1，2026-11-13）：ADMIN（全局 kb:write）管理流 ----------
+  // 造数依赖前两用例（core-banking/payment 已有四件套），串行追加在其后。
+  // 项目分组：demo 的 7 个 repo 全挂「Jiade 银行微缩系统」——全部项目视图出现非 button 分组头，
+  // 不扰本文件既有 button 计数断言。
+
+  test('ADMIN 管理流：全部项目视图项目分组头；编辑 README 保存 → toast + 内容更新 + dirty 切 tab 确认', async ({ page }) => {
+    await login(page, ADMIN)
+    await page.goto('/knowledge-base')
+    const list = page.getByRole('navigation', { name: '代码库列表' })
+
+    // 项目分组头：li.menu-title（非 button，button 计数仍是 repo 数），单项目视图不渲染（后续用例覆盖）
+    await expect(list.locator('li.menu-title')).toHaveText(['Jiade 银行微缩系统'])
+
+    // 页内项目选择器：读写全局 useProject（切换后 ?project= 写回由 Layout 完成）
+    const scope = page.getByRole('combobox', { name: '项目范围' })
+    await expect(scope).toBeVisible()
+    await expect(scope).toHaveValue('0')
+
+    // 选中 core-banking（README 默认激活）→ 进入编辑：textarea 就地替换 .md-body
+    await list.locator('button', { hasText: 'core-banking' }).click()
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const editor = page.getByRole('textbox', { name: '编辑文档' })
+    await expect(editor).toBeVisible()
+    await expect(page.locator('.md-body')).toHaveCount(0)
+
+    // dirty 才可保存：btn-disabled class 守卫（daisyUI 语义，按钮仍渲染）
+    const saveBtn = page.getByRole('button', { name: '保存', exact: true })
+    await expect(saveBtn).toHaveClass(/btn-disabled/)
+    const original = await editor.inputValue()
+    await editor.fill(`${original}\n\n# e2e-edit-marker`)
+    await expect(saveBtn).not.toHaveClass(/btn-disabled/)
+
+    // dirty 下切 tab → confirmDialog；取消留在编辑态（内容不丢）
+    await page.getByRole('tab', { name: 'SUMMARY' }).click()
+    const dirtyDlg = page.locator('dialog.modal[open]')
+    await expect(dirtyDlg).toContainText('未保存')
+    await dirtyDlg.getByRole('button', { name: '取消' }).click()
+    await expect(page.getByRole('textbox', { name: '编辑文档' })).toHaveValue(`${original}\n\n# e2e-edit-marker`)
+
+    // 保存 → PUT → 成功 toast + 回渲染态 + 内容更新
+    await saveBtn.click()
+    await expectToast(page, '已保存 README 文档')
+    await expect(page.locator('.md-body')).toBeVisible()
+    await expect(page.locator('.md-body')).toContainText('e2e-edit-marker')
+  })
+
+  test('ADMIN 补建缺失 kind：删除 SUMMARY 后出现「补建」入口 → 保存后四件套补齐', async ({ page }) => {
+    await login(page, ADMIN)
+    const h = await authHeaders(page)
+
+    // 造缺失：API 删除 SUMMARY（DELETE /repos/:id/kb/:kind → 200 {ok:true}）
+    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repo = repos.find((r: any) => r.name === 'core-banking')
+    const del = await page.request.delete(`/api/repos/${repo.id}/kb/SUMMARY`, { headers: h })
+    expect(del.status()).toBe(200)
+
+    await page.goto('/knowledge-base')
+    await page.getByRole('navigation', { name: '代码库列表' }).locator('button', { hasText: 'core-banking' }).click()
+    // tabs 缺 SUMMARY（回退剩余首个 kind README）；缺失 kind 补建入口出现
+    const tabs = page.getByRole('tablist', { name: '文档类型' }).getByRole('tab')
+    await expect(tabs).toHaveText(['README', 'ARCHITECTURE', 'FILE_INDEX'])
+    await expect(page.getByRole('tab', { name: 'README' })).toHaveAttribute('aria-selected', 'true')
+    const chip = page.getByRole('button', { name: '补建 SUMMARY' })
+    await expect(chip).toBeVisible()
+
+    // 补建：空 textarea 起草 → 保存（PUT upsert）→ tab 补齐且激活 + 渲染
+    await chip.click()
+    const editor = page.getByRole('textbox', { name: '编辑文档' })
+    await expect(editor).toHaveValue('')
+    await editor.fill('# e2e-created-summary')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expectToast(page, '已保存 SUMMARY 文档')
+    await expect(tabs).toHaveText(['README', 'SUMMARY', 'ARCHITECTURE', 'FILE_INDEX'])
+    await expect(page.getByRole('tab', { name: 'SUMMARY' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.locator('.md-body')).toContainText('e2e-created-summary')
+  })
+
+  test('ADMIN 删除当前 kind：确认含 repo/kind/恢复说明 → toast → tabs 回退剩余首个', async ({ page }) => {
+    await login(page, ADMIN)
+    await page.goto('/knowledge-base')
+    await page.getByRole('navigation', { name: '代码库列表' }).locator('button', { hasText: 'core-banking' }).click()
+
+    // 激活待删 kind（ARCHITECTURE）：删除后应回退到剩余首个 kind（README）
+    await page.getByRole('tab', { name: 'ARCHITECTURE' }).click()
+    await page.getByRole('button', { name: '删除', exact: true }).click()
+    const dlg = page.locator('dialog.modal[open]')
+    await expect(dlg).toContainText('core-banking')
+    await expect(dlg).toContainText('ARCHITECTURE')
+    await expect(dlg).toContainText('重新生成才能恢复')
+    await dlg.getByRole('button', { name: '删除', exact: true }).click()
+
+    await expectToast(page, '已删除 ARCHITECTURE 文档')
+    const tabs = page.getByRole('tablist', { name: '文档类型' }).getByRole('tab')
+    await expect(tabs).toHaveText(['README', 'SUMMARY', 'FILE_INDEX'])
+    await expect(page.getByRole('tab', { name: 'README' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('ADMIN 重新生成：确认明示覆盖手动编辑；取消不发请求；确认后 spinner/禁用并刷新文档', async ({ page }) => {
+    await login(page, ADMIN)
+    await page.goto('/knowledge-base')
+    await page.getByRole('navigation', { name: '代码库列表' }).locator('button', { hasText: 'core-banking' }).click()
+
+    // 此前用例留下的 README 手工编辑（e2e-edit-marker）是「覆盖手动编辑」文案的实证语境
+    await page.getByRole('button', { name: '重新生成', exact: true }).click()
+    const dlg = page.locator('dialog.modal[open]')
+    await expect(dlg).toContainText('core-banking')
+    await expect(dlg).toContainText('包括手动编辑过的内容')
+
+    // 取消路径：不发出 POST
+    let fired = false
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && /\/api\/repos\/\d+\/kb$/.test(r.url())) fired = true
+    })
+    await dlg.getByRole('button', { name: '取消' }).click()
+    await page.waitForTimeout(400)
+    expect(fired).toBe(false)
+
+    // 确认路径：延迟 POST 响应让 loading 态可观测（按钮 spinner+禁用整簇）
+    await page.route('**/api/repos/*/kb', async (route) => {
+      if (route.request().method() === 'POST') await page.waitForTimeout(800)
+      await route.continue()
+    })
+    await page.getByRole('button', { name: '重新生成', exact: true }).click()
+    await dlg.getByRole('button', { name: '重新生成', exact: true }).click()
+    await expect(page.getByRole('button', { name: /生成中/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: '删除', exact: true })).toHaveClass(/btn-disabled/)
+
+    // 完成：toast + 文档刷新（手工编辑被机器产物覆盖）
+    await expectToast(page, '已重新生成 core-banking 的文档')
+    await expect(page.getByRole('tablist', { name: '文档类型' }).getByRole('tab')).toHaveText([
+      'README', 'SUMMARY', 'ARCHITECTURE', 'FILE_INDEX',
+    ])
+    await expect(page.locator('.md-body')).toBeVisible()
+    await expect(page.locator('.md-body')).not.toContainText('e2e-edit-marker')
+  })
+
+  test('DEV 只读（全局 kb:write=false）：管理按钮渲染但 btn-disabled；FILE_INDEX 无编辑入口', async ({ page }) => {
+    await login(page, DEV)
+    await page.goto('/knowledge-base')
+
+    // 单项目视图（?project= 深链）：平铺无分组头
+    const h = await authHeaders(page)
+    const projects = await page.request.get('/api/projects', { headers: h }).then((r) => r.json())
+    const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
+    await page.goto(`/knowledge-base?project=${jiade.id}`)
+    const list = page.getByRole('navigation', { name: '代码库列表' })
+    await expect(list.locator('li.menu-title')).toHaveCount(0)
+    await list.locator('button', { hasText: 'core-banking' }).click()
+
+    // 管理簇存在但 btn-disabled + denied tooltip（rbacDeniedText(['kb:write'])，与 APIs 页 PM 只读同范式）
+    const edit = page.getByRole('button', { name: '编辑', exact: true })
+    const del = page.getByRole('button', { name: '删除', exact: true })
+    const regen = page.getByRole('button', { name: '重新生成', exact: true })
+    for (const btn of [edit, del, regen]) {
+      await expect(btn).toBeVisible()
+      await expect(btn).toHaveClass(/btn-disabled/)
+    }
+    await expect(edit).toHaveAttribute('title', '需要「管理知识库」权限，可联系管理员')
+
+    // D-KB1：FILE_INDEX 是机器产物——只读之外也无手工编辑入口（删除/重生成保留）
+    await page.getByRole('tab', { name: 'FILE_INDEX' }).click()
+    await expect(page.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
+    await expect(del).toBeVisible()
+    await expect(regen).toBeVisible()
   })
 })
