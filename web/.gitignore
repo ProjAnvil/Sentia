@@ -1,0 +1,6 @@
+# Playwright / vitest artifacts
+.e2e-data/
+.e2e-onboard-data/
+coverage/
+playwright-report/
+test-results/
