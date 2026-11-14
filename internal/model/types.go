@@ -164,6 +164,10 @@ type Repo struct {
 	FileCount      int       `json:"file_count" gorm:"-"`
 	APICount       int       `json:"api_count" gorm:"-"`
 	DBCount        int       `json:"db_count" gorm:"-"`
+	// StructureStatus is the D-2 list-field state (scan-frontend spec 1.4):
+	// unavailable|none|fresh|stale, filled per row by handleRepos from disk
+	// and the engine probe — same non-persisted pattern as the counts above.
+	StructureStatus string `json:"structure_status,omitempty" gorm:"-"`
 }
 
 func (Repo) TableName() string { return "repos" }

@@ -340,6 +340,9 @@ func (s *Server) Handler() *fiber.App {
 	// Scan progress read side (scan-frontend spec 1.2): pollable state of the synchronous
 	// POST /scan above; always 200 so the frontend errcode interceptor stays quiet.
 	api.Get("/repos/:id/scan/progress", s.handleScanProgress)
+	// Structure-graph read side (scan-frontend spec 1.4/D-3): the D-2 list
+	// field's drill-down — full node/edge dump of the engine-built snapshot.
+	api.Get("/repos/:id/structure", s.handleRepoStructure)
 	api.Post("/repos/:id/perceive", s.handlePerceiveRepo)
 	// Perception-task read side (Task 10 UI polling): latest task status/result.
 	api.Get("/repos/:id/perception/latest", s.handleLatestPerception)
@@ -1089,6 +1092,11 @@ func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 // ---------- A2 Repositories ----------
 
 // handleRepos lists repos; ?project_id= filters by project (spec §4.1: 0/absent = all).
+// Each row carries the D-2 structure_status field (scan-frontend spec 1.4):
+// "unavailable" when the engine is absent (install-state normal, not an
+// error — the badge depends on it, so every state is filled, never
+// omitted), otherwise the pure-disk derivation via codeprofile.Status.
+// Cost per row is one stat plus a small JSON read (<1ms), so no batching.
 func (s *Server) handleRepos(c *fiber.Ctx) error {
 	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
 	ids, all := s.scopeProjectList(c, q)
@@ -1105,7 +1113,27 @@ func (s *Server) handleRepos(c *fiber.Ctx) error {
 			out = append(out, l...)
 		}
 	}
+	scvHome, scvUp := s.scvStructureHome()
+	for i := range out {
+		if !scvUp {
+			out[i].StructureStatus = codeprofile.StatusUnavailable
+			continue
+		}
+		out[i].StructureStatus = codeprofile.Status(scvHome, out[i].ID, out[i].LastHead)
+	}
 	return c.JSON(out)
+}
+
+// scvStructureHome resolves the codeprofile root for the structure read
+// side. The home is usable in every engine state — a snapshot built while
+// the engine was installed stays readable after the binary disappears
+// (reading is pure disk); only up (engine Available) differs, and it gates
+// the list field's "unavailable" override, never the read endpoint.
+func (s *Server) scvStructureHome() (home string, up bool) {
+	if s.scv != nil && s.scv.Home != "" {
+		return s.scv.Home, s.scv.Available()
+	}
+	return filepath.Join(s.DataDir, "scv"), false
 }
 
 // senseSem caps the concurrency of post-registration async perception (avoids clone/index IO storms when batch-registering via scan onboarding).
@@ -1856,6 +1884,57 @@ func (s *Server) handleScanProgress(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"repo_id": id, "state": "running", "source": "engine"})
 	}
 	return c.JSON(fiber.Map{"repo_id": id, "state": "idle"})
+}
+
+// handleRepoStructure serves GET /repos/:id/structure (scan-frontend spec
+// 1.4/D-3): the full node/edge dump of the engine-built structure graph.
+// Read side only — authorization rides the api-group feature:read GET
+// gate, same as /repos/:id/kb. Error contract: no snapshot -> the bound
+// SCV_GRAPH_NOT_FOUND sentinel (404); present but unloadable (engine
+// version skew) -> SCV_GRAPH_UNREADABLE (502 — conflating it with 404
+// would steer users to "just scan" when a rescan is the actual remedy).
+// ?label= is v1's only parameter and filters the edge list by label; the
+// summary keeps the whole-graph counts, and stale/head/analyzed_commit
+// reuse the D-2 derivation so list badge and drill-down always agree.
+func (s *Server) handleRepoStructure(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	home, _ := s.scvStructureHome()
+	dump, err := codeprofile.Dump(home, id)
+	if err != nil {
+		if errors.Is(err, codeprofile.ErrNotBuilt) {
+			return errcode.Fail(c, errcode.SCV_GRAPH_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.SCV_GRAPH_UNREADABLE, err)
+	}
+	edges := dump.Edges
+	if label := c.Query("label"); label != "" {
+		edges = edges[:0:0]
+		for _, e := range dump.Edges {
+			if e.Label == label {
+				edges = append(edges, e)
+			}
+		}
+	}
+	repo, err := s.St.GetRepo(id)
+	head := ""
+	if err == nil && repo != nil {
+		head = repo.LastHead
+	}
+	return c.JSON(struct {
+		Summary        codeprofile.Summary    `json:"summary"`
+		Stale          bool                   `json:"stale"`
+		Head           string                 `json:"head"`
+		AnalyzedCommit string                 `json:"analyzed_commit"`
+		Nodes          []codeprofile.DumpNode `json:"nodes"`
+		Edges          []codeprofile.DumpEdge `json:"edges"`
+	}{
+		Summary:        codeprofile.Summary{Nodes: len(dump.Nodes), Edges: len(dump.Edges)},
+		Stale:          codeprofile.Status(home, id, head) == codeprofile.StatusStale,
+		Head:           head,
+		AnalyzedCommit: codeprofile.AnalyzedCommit(home, id),
+		Nodes:          dump.Nodes,
+		Edges:          edges,
+	})
 }
 
 // LogScvStepFailure logs the SCV error structure embedded in a SenseRepo

@@ -127,6 +127,7 @@ export default {
     SCV_CANCELLED: 'Structure-graph build cancelled',
     SCV_TIMED_OUT: 'Structure-graph build timed out',
     SCV_GRAPH_NOT_FOUND: 'No structure graph for this repo yet (scan with the SCV engine available)',
+    SCV_GRAPH_UNREADABLE: 'Structure graph unreadable (engine version skew); rescan or check the SCV install',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

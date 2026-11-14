@@ -92,15 +92,16 @@ var specTable = []struct {
 	{"SCV_CANCELLED", 409, "SCV run cancelled"},
 	{"SCV_TIMED_OUT", 504, "SCV run exceeded its time budget"},
 	{"SCV_GRAPH_NOT_FOUND", 404, "no structure graph for repo (scan with the SCV engine available first)"},
+	{"SCV_GRAPH_UNREADABLE", 502, "SCV structure graph unreadable (engine/version skew): {err}"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 60 codes (48 spec-table + 2 defect rows + 3 onboarding USER_ rows
-// + 7 SCV engine rows), each with the spec's HTTP status and verbatim message template,
+// spec list: exactly the 61 codes (48 spec-table + 2 defect rows + 3 onboarding USER_ rows
+// + 8 SCV engine rows), each with the spec's HTTP status and verbatim message template,
 // and well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 60 {
-		t.Fatalf("hardcoded spec table must hold 60 codes, got %d", len(specTable))
+	if len(specTable) != 61 {
+		t.Fatalf("hardcoded spec table must hold 61 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

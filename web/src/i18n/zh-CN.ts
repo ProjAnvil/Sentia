@@ -127,6 +127,7 @@ export default {
     SCV_CANCELLED: '结构图构建已取消',
     SCV_TIMED_OUT: '结构图构建超时',
     SCV_GRAPH_NOT_FOUND: '该代码库暂无结构图（需在 SCV 引擎可用时执行感知）',
+    SCV_GRAPH_UNREADABLE: '结构图数据无法读取（引擎版本可能不匹配），请重扫或检查 SCV 安装',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {

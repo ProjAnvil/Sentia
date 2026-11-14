@@ -92,8 +92,8 @@ const (
 	USER_PASSWORD_TOO_WEAK            Code = "USER_PASSWORD_TOO_WEAK"
 	USER_MUST_CHANGE_CREDENTIALS      Code = "USER_MUST_CHANGE_CREDENTIALS"
 	// SCV engine integration (2026-11-14, scvrun/codeprofile packages)
-	// appends the SCV_ family (+7 = 60): one per typed subprocess outcome
-	// plus the read-side missing-graph code.
+	// appends the SCV_ family (+8 = 61): one per typed subprocess outcome
+	// plus the two read-side graph codes (absent vs unreadable).
 	SCV_RUN_FAILED           Code = "SCV_RUN_FAILED"
 	SCV_ENV_INCOMPLETE       Code = "SCV_ENV_INCOMPLETE"
 	SCV_RUN_LOCKED           Code = "SCV_RUN_LOCKED"
@@ -101,6 +101,7 @@ const (
 	SCV_CANCELLED            Code = "SCV_CANCELLED"
 	SCV_TIMED_OUT            Code = "SCV_TIMED_OUT"
 	SCV_GRAPH_NOT_FOUND      Code = "SCV_GRAPH_NOT_FOUND"
+	SCV_GRAPH_UNREADABLE     Code = "SCV_GRAPH_UNREADABLE"
 )
 
 func init() {
@@ -300,4 +301,8 @@ func init() {
 	Register(SCV_TIMED_OUT, 504, "SCV run exceeded its time budget")
 	// codeprofile read side: no structure.vg for the repo yet.
 	Register(SCV_GRAPH_NOT_FOUND, 404, "no structure graph for repo (scan with the SCV engine available first)")
+	// codeprofile read side: structure.vg present but unloadable — vectra
+	// snapshot version skew after an engine upgrade; a rescan (not "go
+	// scan") is the remedy, hence a distinct code from NOT_FOUND.
+	Register(SCV_GRAPH_UNREADABLE, 502, "SCV structure graph unreadable (engine/version skew): {err}")
 }
