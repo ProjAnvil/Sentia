@@ -6,6 +6,7 @@ package store
 
 import (
 	"errors"
+	"log"
 
 	"gorm.io/gorm"
 
@@ -51,4 +52,76 @@ func (s *Store) ListKnowledgeRecordsBySource(sourceType string, sourceID int64) 
 	out := []model.KnowledgeRecord{}
 	return out, s.db.Where("source_type = ? AND source_id = ?", sourceType, sourceID).
 		Order("created_at DESC, id DESC").Find(&out).Error
+}
+
+// FrozenSpecRow is one shard's latest frozen spec row (knowledge-archive spec §4.2);
+// SystemRequirementID nil is the legacy feature-level NULL shard.
+type FrozenSpecRow struct {
+	ID                  int64
+	SystemRequirementID *int64
+	Content             string
+	Version             int
+}
+
+// LatestFrozenSpecShards returns, for one feature, every shard's highest-version frozen spec row,
+// the legacy NULL group included. Dedicated query on purpose (spec §4.1): LatestSpec(fid,0) is
+// shard-agnostic and LatestFrozenSpecShard matches `system_requirement_id = ?`, which never hits
+// NULL rows — only this NULL-safe per-shard max has the archive semantics.
+func (s *Store) LatestFrozenSpecShards(featureID int64) ([]FrozenSpecRow, error) {
+	out := []FrozenSpecRow{}
+	err := s.db.Raw(`SELECT s.id, s.system_requirement_id, s.content, s.version
+	  FROM specs s
+	  WHERE s.feature_id = ?
+	    AND s.frozen = 1
+	    AND s.version = (SELECT MAX(s2.version) FROM specs s2
+	      WHERE s2.feature_id = s.feature_id
+	        AND s2.system_requirement_id IS s.system_requirement_id
+	        AND s2.frozen = 1)
+	  ORDER BY s.system_requirement_id IS NULL, s.system_requirement_id, s.id`, featureID).Scan(&out).Error
+	return out, err
+}
+
+// IndexKnowledgeRecord writes one archive record into the vector index (entity_type "archive") and
+// only on success backfills indexed_at (G4 core: a failed or absent index write must leave
+// indexed_at NULL so the compensation sweep retries). Without an injected embedder it is a silent
+// no-op returning nil — still no backfill, because nothing was indexed.
+func (s *Store) IndexKnowledgeRecord(rec *model.KnowledgeRecord) error {
+	if s.Emb == nil {
+		return nil
+	}
+	if err := s.IndexEntity(ChunkSource{
+		EntityType: "archive",
+		EntityID:   rec.ID,
+		Title:      rec.Title,
+		Text:       rec.Content,
+	}); err != nil {
+		return err
+	}
+	now := Now()
+	if err := s.db.Model(rec).Update("indexed_at", now).Error; err != nil {
+		return err
+	}
+	rec.IndexedAt = &now
+	return nil
+}
+
+// SweepPendingIndexRecords is the compensation scan: every knowledge record with indexed_at NULL
+// goes through IndexKnowledgeRecord one by one. A single failure is logged and skipped so one bad
+// row cannot block the rest; n counts only records actually indexed this pass.
+func (s *Store) SweepPendingIndexRecords() (n int, err error) {
+	if s.Emb == nil {
+		return 0, nil // no embedder: nothing can be indexed, rows stay pending
+	}
+	pending := []model.KnowledgeRecord{}
+	if err := s.db.Where("indexed_at IS NULL").Order("id").Find(&pending).Error; err != nil {
+		return 0, err
+	}
+	for i := range pending {
+		if err := s.IndexKnowledgeRecord(&pending[i]); err != nil {
+			log.Printf("[store] SweepPendingIndexRecords: record %d: %v", pending[i].ID, err)
+			continue
+		}
+		n++
+	}
+	return n, nil
 }

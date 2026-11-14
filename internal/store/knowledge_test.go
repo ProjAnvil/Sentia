@@ -4,6 +4,7 @@
 package store
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -168,5 +169,131 @@ func TestListBySource(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// errEmbedder simulates an embedder whose backend is down: every Embed call fails, so the G4
+// no-backfill-on-failure contract can be exercised under OpenPlain without the vec0 module.
+type errEmbedder struct{}
+
+func (errEmbedder) Dim() int                        { return 8 }
+func (errEmbedder) Embed(string) ([]float32, error) { return nil, errors.New("embedder unavailable") }
+
+// seedSpecRow inserts one raw specs row; srID nil seeds the legacy NULL shard.
+func seedSpecRow(t *testing.T, s *Store, featureID int64, srID *int64, content string, version int, frozen bool) {
+	t.Helper()
+	f := 0
+	if frozen {
+		f = 1
+	}
+	if err := s.db.Exec(`INSERT INTO specs(feature_id, system_requirement_id, content, version, frozen, created_at)
+		VALUES(?,?,?,?,?,?)`, featureID, srID, content, version, f, Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLatestFrozenSpecShards(t *testing.T) {
+	s := openKnowledgeStore(t)
+	sr1 := int64(1)
+	// Feature 9, two shards: sr=1 has v1 and v2 both frozen; the NULL group has v3 frozen
+	// and v2 unfrozen. Expected per shard: the highest frozen version only.
+	seedSpecRow(t, s, 9, &sr1, "sr1-v1", 1, true)
+	seedSpecRow(t, s, 9, &sr1, "sr1-v2", 2, true)
+	seedSpecRow(t, s, 9, nil, "null-v2", 2, false)
+	seedSpecRow(t, s, 9, nil, "null-v3", 3, true)
+	// Another feature's frozen shard must not leak into feature 9's result.
+	seedSpecRow(t, s, 10, &sr1, "other-feature", 5, true)
+
+	got, err := s.LatestFrozenSpecShards(9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("rows: want 2 (one per shard), got %d: %+v", len(got), got)
+	}
+	byShard := map[int64]FrozenSpecRow{}
+	for _, r := range got {
+		key := int64(0)
+		if r.SystemRequirementID != nil {
+			key = *r.SystemRequirementID
+		}
+		byShard[key] = r
+	}
+	sr1Row, ok := byShard[1]
+	if !ok || sr1Row.Version != 2 || sr1Row.Content != "sr1-v2" || sr1Row.ID == 0 {
+		t.Fatalf("shard sr=1: want (sr1-v2, v2, id>0), got %+v", sr1Row)
+	}
+	nullRow, ok := byShard[0]
+	if !ok || nullRow.Version != 3 || nullRow.Content != "null-v3" || nullRow.SystemRequirementID != nil {
+		t.Fatalf("NULL shard: want (null-v3, v3, nil sr), got %+v", nullRow)
+	}
+}
+
+func TestIndexKnowledgeRecordNoBackfillOnFailure(t *testing.T) {
+	s := openKnowledgeStore(t)
+	rec := &model.KnowledgeRecord{
+		SourceType: "frozen_spec", SourceID: 1, FeatureID: 4,
+		Title: "spec freeze v1", Content: "body", Checksum: "c1", EmbedderVer: LocalEmbedderVersion,
+	}
+	if created, err := s.SaveKnowledgeRecord(rec); err != nil || !created {
+		t.Fatalf("save: created=%v err=%v", created, err)
+	}
+
+	// Embedder backend down: the index write must surface the error ...
+	s.Emb = errEmbedder{}
+	if err := s.IndexKnowledgeRecord(rec); err == nil {
+		t.Fatal("IndexKnowledgeRecord with failing embedder: want error, got nil")
+	}
+	// ... and indexed_at must stay NULL (G4 core: no backfill on failure, the sweep retries later).
+	var row model.KnowledgeRecord
+	if err := s.db.First(&row, rec.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.IndexedAt != nil {
+		t.Fatalf("indexed_at must stay NULL after a failed index, got %v", row.IndexedAt)
+	}
+
+	// No embedder injected at all (OpenPlain + nil): silent skip returning nil, still no backfill.
+	s.Emb = nil
+	if err := s.IndexKnowledgeRecord(&row); err != nil {
+		t.Fatalf("Emb==nil: want nil error, got %v", err)
+	}
+	if err := s.db.First(&row, rec.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.IndexedAt != nil {
+		t.Fatalf("indexed_at must stay NULL without an embedder, got %v", row.IndexedAt)
+	}
+}
+
+func TestSweepPendingIndexRecords(t *testing.T) {
+	s := openKnowledgeStore(t)
+	// Two pending rows (indexed_at NULL). The success path (n=2, indexed_at set) cannot run under
+	// OpenPlain — the vec_chunks_vec insert fails and rolls back — and is left to e2e/manual checks.
+	for i, cs := range []string{"c1", "c2"} {
+		created, err := s.SaveKnowledgeRecord(&model.KnowledgeRecord{
+			SourceType: "frozen_spec", SourceID: int64(i + 1), FeatureID: 4,
+			Title: "spec freeze", Content: "body", Checksum: cs, EmbedderVer: LocalEmbedderVersion,
+		})
+		if err != nil || !created {
+			t.Fatalf("seed %q: created=%v err=%v", cs, created, err)
+		}
+	}
+
+	// Every index attempt fails (embedder down): n=0, no error, and both rows stay pending.
+	s.Emb = errEmbedder{}
+	n, err := s.SweepPendingIndexRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("sweep with failing embedder: want n=0, got %d", n)
+	}
+	var pending int64
+	if err := s.db.Model(&model.KnowledgeRecord{}).Where("indexed_at IS NULL").Count(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pending != 2 {
+		t.Fatalf("pending rows after failed sweep: want 2, got %d", pending)
 	}
 }
