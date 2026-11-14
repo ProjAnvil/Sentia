@@ -1120,7 +1120,7 @@ export default {
   preset: {
     title: 'Configure role presets',
     hint: "Just add each member's email; display name and role group are pre-filled and editable.",
-    name: 'Display name', email: 'Email', emailPh: 'name@company.com',
+    name: 'Display name', email: 'Email', emailPh: "name{'@'}company.com",
     role: {
       product: 'Product Manager', project_admin: 'Project Admin', development: 'Developer',
       testing: 'QA Engineer', operations: 'Ops Engineer',

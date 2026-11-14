@@ -66,6 +66,7 @@ const routes = [
   },
   // Onboarding routes (spec UI §2.1): full-screen pages outside Layout.
   // /first-login is forced (no dismissal); /onboard is skippable via localStorage.
+  { path: '/onboard', component: () => import('./views/Onboard.vue') },
   { path: '/first-login', component: () => import('./views/FirstLogin.vue') },
 ]
 

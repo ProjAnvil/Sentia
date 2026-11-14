@@ -1119,7 +1119,7 @@ export default {
   preset: {
     title: '配置职能预设',
     hint: '补上成员邮箱即可；显示名与角色组已按职能预填，可修改。',
-    name: '显示名', email: '邮箱', emailPh: 'name@company.com',
+    name: '显示名', email: '邮箱', emailPh: "name{'@'}company.com",
     role: {
       product: '产品经理', project_admin: '项目管理', development: '开发',
       testing: '测试', operations: '运维',
