@@ -20,6 +20,12 @@ import (
 
 const EmbedDim = 384
 
+// LocalEmbedderVersion identifies the local embedder generation (internal/embed.LocalEmbedder) writing
+// vector rows. Phase 1 stamps it into KnowledgeRecord.EmbedderVer at archive time; phase 2's domain
+// re-embed backfill reuses it to decide which rows to re-embed. Declared here (not internal/embed)
+// to avoid an embed <-> store import cycle.
+const LocalEmbedderVersion = "local-v1"
+
 // gormLogger behaves like logger.Default (Warn level + 200ms slow-query + coloring) but suppresses
 // record-not-found — SaveKBDoc/GetPipeline and friends use First() to probe "missing -> create/404",
 // a normal branch that the default config would spam as error logs.
@@ -136,7 +142,8 @@ func (s *Store) migrateBase() error {
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
 		&model.PluginRegistry{}, &model.PluginItem{},
-		&model.PerceptionTask{}, // AI perception queue (Task 8; separate from agent_pipelines)
+		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from agent_pipelines)
+		&model.KnowledgeRecord{}, // immutable knowledge archive (knowledge-archive spec §4.1)
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
