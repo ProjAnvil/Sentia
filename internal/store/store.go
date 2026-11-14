@@ -157,8 +157,9 @@ func (s *Store) migrateBase() error {
 		return fmt.Errorf("AutoMigrate: %w", err)
 	}
 	// Phase-2 domain isolation (rembed spec): once vec_chunks gains embedder_ver, rows written
-	// before the column existed carry '' — they were all written by the local embedder, so stamp
-	// them into the local-v1 domain. Idempotent (WHERE embedder_ver = ''): repeated opens no-op.
+	// before the column existed carry NULL (SQLite ALTER TABLE ADD COLUMN fills legacy rows with
+	// NULL, not '') and in-app zero-value writes carry '' — they were all written by the local
+	// embedder, so stamp them into the local-v1 domain. Idempotent: repeated opens no-op.
 	if err := s.backfillVecEmbedderVer(); err != nil {
 		return err
 	}
@@ -244,11 +245,13 @@ func (s *Store) migrateBase() error {
 	return nil
 }
 
-// backfillVecEmbedderVer stamps legacy vec_chunks rows (written before the embedder_ver column
-// landed) into the local-v1 domain — every pre-column row was written by the local embedder.
-// Rows already carrying a domain (incl. rembed:*) are never touched, keeping re-runs no-ops.
+// backfillVecEmbedderVer stamps legacy vec_chunks rows into the local-v1 domain — every row
+// predating the embedder_ver column (NULL after the AutoMigrate ALTER; SQLite fills existing rows
+// with NULL, never '') and every zero-value write ('') was written by the local embedder. Rows
+// already carrying a domain (incl. rembed:*) are never touched, keeping re-runs no-ops.
 func (s *Store) backfillVecEmbedderVer() error {
-	if err := s.db.Exec(`UPDATE vec_chunks SET embedder_ver = ? WHERE embedder_ver = ''`, LocalEmbedderVersion).Error; err != nil {
+	if err := s.db.Exec(`UPDATE vec_chunks SET embedder_ver = ? WHERE embedder_ver IS NULL OR embedder_ver = ''`,
+		LocalEmbedderVersion).Error; err != nil {
 		return fmt.Errorf("vec_chunks embedder_ver backfill: %w", err)
 	}
 	return nil

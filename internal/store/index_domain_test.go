@@ -7,6 +7,7 @@
 package store
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 )
@@ -80,19 +81,57 @@ func TestStoreEmbedderVersionAndSetEmbedder(t *testing.T) {
 	}
 }
 
-// TestMigrateBackfillsVecChunkEmbedderVer: rows written before the embedder_ver column existed
-// (embedded as '' via raw SQL, bypassing the model) are stamped into the local-v1 domain the next
-// time migrateBase runs (re-open); already-stamped rows keep their domain and a second re-open
-// changes nothing (idempotent).
+// TestMigrateBackfillsVecChunkEmbedderVer reproduces the real upgrade path: a database written
+// before the embedder_ver column existed is re-opened after the phase-2 model lands. AutoMigrate
+// ALTER TABLE ADD COLUMN fills the legacy row with NULL (not ''), so the backfill must match NULL
+// as well as '' (in-app zero-value writes). Already-stamped rows keep their domain and a second
+// re-open changes nothing (idempotent).
 func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 	path := t.TempDir() + "/legacy.db"
 	s, err := OpenPlain(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One legacy row ('' version) and one already-stamped rembed row: the backfill must converge
-	// the former and never touch the latter.
-	for _, r := range []struct{ id int64; ver string }{{1, ""}, {2, "rembed:keep"}} {
+	// Roll the schema back to pre-phase-2: drop the index first (SQLite refuses to drop an indexed
+	// column), then the column itself, and write legacy rows the way the old schema did.
+	if err := s.db.Exec(`DROP INDEX IF EXISTS idx_vec_ver`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Exec(`ALTER TABLE vec_chunks DROP COLUMN embedder_ver`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 2} {
+		if err := s.db.Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, created_at)
+		  VALUES ('feature', ?, 'legacy', 'text', '[]', ?)`, id, Now()).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The upgrade open: AutoMigrate re-adds the column and SQLite fills the legacy rows with NULL
+	// (not '') — the backfill must stamp them into the local-v1 domain right here, or they stay
+	// invisible to every domain-filtered search forever.
+	s, err = OpenPlain(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 2} {
+		var got sql.NullString
+		if err := s.db.Raw(`SELECT embedder_ver FROM vec_chunks WHERE entity_id = ?`, id).Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !got.Valid || got.String != LocalEmbedderVersion {
+			t.Fatalf("升级开库后旧行应回填为 %q, got %v", LocalEmbedderVersion, got)
+		}
+	}
+	// Post-upgrade rows: an in-app zero-value write ('', writer omitting EmbedderVer) converges on
+	// the next migration; an already-stamped rembed row must never be touched.
+	for _, r := range []struct {
+		id  int64
+		ver sql.NullString
+	}{{3, sql.NullString{String: "", Valid: true}}, {4, sql.NullString{String: "rembed:keep", Valid: true}}} {
 		if err := s.db.Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
 		  VALUES ('feature', ?, 'legacy', 'text', '[]', ?, ?)`, r.id, r.ver, Now()).Error; err != nil {
 			t.Fatal(err)
@@ -102,23 +141,21 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for round := 1; round <= 2; round++ {
+	// Two more opens: the '' row converges on the first, the second proves idempotence.
+	for round := 3; round <= 4; round++ {
 		s, err = OpenPlain(path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var legacy, stamped string
-		if err := s.db.Raw(`SELECT embedder_ver FROM vec_chunks WHERE entity_id = 1`).Scan(&legacy).Error; err != nil {
-			t.Fatal(err)
-		}
-		if legacy != LocalEmbedderVersion {
-			t.Fatalf("round %d: 旧行应回填为 %q, got %q", round, LocalEmbedderVersion, legacy)
-		}
-		if err := s.db.Raw(`SELECT embedder_ver FROM vec_chunks WHERE entity_id = 2`).Scan(&stamped).Error; err != nil {
-			t.Fatal(err)
-		}
-		if stamped != "rembed:keep" {
-			t.Fatalf("round %d: 已标域行不应被改写: got %q", round, stamped)
+		want := map[int64]string{1: LocalEmbedderVersion, 2: LocalEmbedderVersion, 3: LocalEmbedderVersion, 4: "rembed:keep"}
+		for id, w := range want {
+			var got sql.NullString
+			if err := s.db.Raw(`SELECT embedder_ver FROM vec_chunks WHERE entity_id = ?`, id).Scan(&got).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !got.Valid || got.String != w {
+				t.Fatalf("round %d: entity %d embedder_ver = %v, want %q", round, id, got, w)
+			}
 		}
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
