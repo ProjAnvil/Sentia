@@ -7,8 +7,10 @@
     </div>
 
     <div v-if="tab === 'users'">
-      <!-- Empty-state guide (onboarding spec UI §4.4): only the bootstrap admin exists -->
-      <div v-if="nonAdminCount === 0" role="status" class="alert alert-info text-sm mb-3">
+      <!-- Empty-state guide (onboarding spec UI §4.4): only the bootstrap admin
+           exists. Gated on users being loaded so populated orgs never see the
+           banner flash before the first GET resolves (review M7). -->
+      <div v-if="users.length > 0 && nonAdminCount === 0" role="status" class="alert alert-info text-sm mb-3">
         <span>{{ t('org.emptyGuide') }}</span>
       </div>
       <div class="flex justify-end mb-3 gap-2">
@@ -403,9 +405,11 @@ async function copyCreated() {
   toast(ok ? t('common.copied') : t('common.copyFailed'), ok ? 'success' : 'error')
 }
 
-function onPresetFinish() {
+function onPresetFinish(rows: Array<{ email: string }>) {
   presetDlg.value = false
   load()
+  // UI spec §4.4: provisioning from the members page toasts the outcome too.
+  if (rows.length) toast(t('preset.toastCreated', { n: rows.length }), 'success')
 }
 async function editGroups(row: any) {
   if (!canOrg.value) return

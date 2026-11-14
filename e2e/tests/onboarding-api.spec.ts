@@ -42,6 +42,12 @@ test.describe('onboarding credential API', () => {
       expect(view.status()).toBe(200)
       expect((await view.json()).password).toBe(body.initial_password)
 
+      // Review M9: every plaintext view leaves an audit trail (spec §6.2/§6.5)
+      const audit = await page.request.get(`/api/audit?entity_type=user&entity_id=${userId}`, { headers: auth })
+      expect(audit.status()).toBe(200)
+      const entries = (await audit.json()) as Array<{ action: string }>
+      expect(entries.some((e) => e.action === 'user.initial_password.view')).toBe(true)
+
       // Non-admin without org:write is denied
       const pmToken = await tokenViaUi(page, PM.email, PM.password)
       const denied = await page.request.get(`/api/users/${userId}/initial-password`, {

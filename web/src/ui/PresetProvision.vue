@@ -99,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from './feedback'
@@ -109,15 +109,29 @@ import PresetIcons from './PresetIcons'
 
 const { t } = useI18n()
 
+// Display names come pre-filled per role and stay editable (UI spec §4.2, M4).
 const cards = reactive(
   Object.fromEntries(
-    PRESETS.map((p) => [p.key, { name: '', email: '', busy: false, err: '' }]),
+    PRESETS.map((p) => [p.key, { name: t(`preset.role.${p.key}`), email: '', busy: false, err: '' }]),
   ) as Record<RolePreset['key'], { name: string; email: string; busy: boolean; err: string }>,
 )
 
 const created = reactive([]) as ProvisionedUser[]
 // transient regen-busy guard per row id
 const regenBusy = reactive(new Set<number>())
+
+// Emails of members that already exist server-side (spec §5.2 step 2 dedupe,
+// review M3): loaded once on mount; a load failure just downgrades to
+// local-list dedupe (the server still rejects duplicates).
+const existingEmails = reactive(new Set<string>())
+onMounted(async () => {
+  try {
+    const { data } = await api.get('/users')
+    for (const u of (data as Array<{ email: string }>) || []) existingEmails.add(u.email.toLowerCase())
+  } catch {
+    /* server-side unique constraint remains the backstop */
+  }
+})
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 function validEmail(v: string): boolean {
@@ -132,7 +146,8 @@ async function provision(key: RolePreset['key']) {
   const card = cards[key]
   const email = card.email.trim()
   if (!validEmail(email)) return
-  if (created.some((r) => r.email === email)) {
+  const known = created.some((r) => r.email === email) || existingEmails.has(email.toLowerCase())
+  if (known) {
     card.err = t('preset.emailTaken')
     return
   }
@@ -152,9 +167,12 @@ async function provision(key: RolePreset['key']) {
     // The create response carries the bare user (no groups field) — the row
     // reports the preset's groups (review I1).
     created.push({ id: data.id, email, name: data.name, groups: preset?.groups ?? [], password: data.initial_password })
+    existingEmails.add(email.toLowerCase())
     card.email = ''
   } catch (e: any) {
-    card.err = e?.code === 'VALIDATION_INVALID_BODY' ? t('preset.emailTaken') : errMsg(e)
+    // The real server message wins (review M3): the taken-email copy is a
+    // client-side dedupe affordance, not a guess at every 4xx.
+    card.err = errMsg(e)
   } finally {
     card.busy = false
   }

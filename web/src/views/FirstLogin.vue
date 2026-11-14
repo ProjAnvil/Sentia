@@ -52,8 +52,11 @@
             <li data-testid="firstlogin-rule-len" :class="password.length >= 8 ? 'text-success' : 'text-base-content/60'">
               {{ password.length >= 8 ? '✓' : '○' }} {{ t('firstlogin.ruleLen') }}
             </li>
-            <li data-testid="firstlogin-rule-diff" class="text-base-content/60">
-              ○ {{ t('firstlogin.ruleDiff') }}
+            <li
+              data-testid="firstlogin-rule-diff"
+              :class="diffRejected ? 'text-error' : 'text-base-content/60'"
+            >
+              {{ diffRejected ? '✗' : '○' }} {{ t('firstlogin.ruleDiff') }}
             </li>
           </ul>
 
@@ -105,6 +108,7 @@ const name = ref<string>((auth.user?.name as string) || '')
 const password = ref('')
 const confirm = ref('')
 const error = ref('')
+const rejectedCode = ref('')
 const loading = ref(false)
 
 // Hard refresh lands here with an empty pinia: load the session so the name
@@ -139,15 +143,25 @@ const canSubmit = computed(
 // Live inline validation once the confirm field has content (UI spec §4.6)
 const mismatch = computed(() => confirm.value !== '' && password.value !== confirm.value)
 
+// Review M10: the client cannot see the initial password, so "must differ"
+// cannot be pre-checked — but when the server rejects an otherwise-valid
+// (length-passing) password, the same-as-initial rule is the likely cause and
+// the rule line lights up.
+const diffRejected = computed(
+  () => error.value !== '' && rejectedCode.value === 'USER_PASSWORD_TOO_WEAK' && password.value.length >= 8,
+)
+
 async function submit() {
   if (!canSubmit.value) return
   loading.value = true
   error.value = ''
+  rejectedCode.value = ''
   try {
     await auth.completeFirstLogin(name.value.trim(), password.value)
     toast(t('firstlogin.doneToast'))
     router.push('/')
   } catch (e: any) {
+    rejectedCode.value = e?.code || ''
     // 401 is redirected by the interceptor; other codes land on the inline line
     error.value = e?.code === 'AUTH_UNAUTHENTICATED' ? t('firstlogin.stale') : errMsg(e)
   } finally {

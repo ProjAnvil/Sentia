@@ -52,7 +52,11 @@ export default defineConfig({
     {
       // Empty-db instance: only the bootstrap admin exists (first_run=true),
       // serving the onboarding specs that override baseURL per test file.
+      // Builds the binary itself so a cold cache never races webServer[0]'s
+      // build for the shared BIN path (review M8).
       command: [
+        'mkdir -p /tmp/sentia-e2e',
+        `go build -o ${BIN} ../cmd/sentia`,
         `rm -rf ${COLD_DATA_DIR}`,
         `exec ${BIN} serve --addr 127.0.0.1:${COLD_PORT} --data ${COLD_DATA_DIR}`,
       ].join(' && '),

@@ -30,10 +30,16 @@ beforeEach(() => {
 })
 
 describe('PresetProvision', () => {
-  it('renders the five preset cards', () => {
+  it('renders the five preset cards with prefilled display names (M4)', () => {
     const w = mountPanel()
+    const zhNames: Record<string, string> = {
+      product: '产品经理', project_admin: '项目管理', development: '开发',
+      testing: '测试', operations: '运维',
+    }
     for (const key of ['product', 'project_admin', 'development', 'testing', 'operations']) {
-      expect(w.find(`[data-testid="preset-card-${key}"]`).exists()).toBe(true)
+      const card = w.find(`[data-testid="preset-card-${key}"]`)
+      expect(card.exists()).toBe(true)
+      expect((card.find('input').element as HTMLInputElement).value).toBe(zhNames[key])
     }
     expect(w.find('[data-testid="preset-grid"]').exists()).toBe(true)
   })
@@ -82,6 +88,30 @@ describe('PresetProvision', () => {
 
     expect(w.find('[data-testid="preset-email-error-testing"]').text()).toContain('该邮箱已开通')
     expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects an email already present in the system without a request (M3)', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
+      path === '/users'
+        ? Promise.resolve({ data: [{ id: 3, email: 'existing@corp.io' }] })
+        : Promise.resolve({ data: [] }),
+    )
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-testid="preset-email-input-product"]').setValue('existing@corp.io')
+    await w.find('[data-testid="preset-provision-product"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preset-email-error-product"]').text()).toContain('该邮箱已开通')
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('shows the real server error instead of blanket emailTaken (M3)', async () => {
+    ;(api.post as ReturnType<typeof vi.fn>).mockRejectedValueOnce({ code: 'VALIDATION_INVALID_BODY' })
+    const w = mountPanel()
+    await w.find('[data-testid="preset-email-input-product"]').setValue('fresh@corp.io')
+    await w.find('[data-testid="preset-provision-product"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preset-email-error-product"]').text()).toBe('api error text')
   })
 
   it('regenerates a row password via the reset endpoint', async () => {

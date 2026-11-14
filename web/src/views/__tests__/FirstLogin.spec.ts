@@ -118,5 +118,10 @@ describe('FirstLogin page', () => {
     await w.find('[data-testid="firstlogin-submit"]').trigger('submit')
     await flushPromises()
     expect(w.find('[data-testid="firstlogin-error"]').text()).toContain('api error text')
+    // M10: length already passes, so the rejection points at the
+    // same-as-initial rule — that rule line lights up
+    const diff = w.find('[data-testid="firstlogin-rule-diff"]')
+    expect(diff.classes()).toContain('text-error')
+    expect(diff.text()).toContain('不能与初始密码相同')
   })
 })
