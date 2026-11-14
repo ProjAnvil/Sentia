@@ -7,7 +7,18 @@
     </div>
 
     <div v-if="tab === 'users'">
-      <div class="flex justify-end mb-3">
+      <!-- Empty-state guide (onboarding spec UI §4.4): only the bootstrap admin exists -->
+      <div v-if="nonAdminCount === 0" role="status" class="alert alert-info text-sm mb-3">
+        <span>{{ t('org.emptyGuide') }}</span>
+      </div>
+      <div class="flex justify-end mb-3 gap-2">
+        <button
+          class="btn btn-sm"
+          :class="{ 'btn-disabled': !canOrg }"
+          :title="canOrg ? undefined : orgDeniedText"
+          data-testid="org-preset-open"
+          @click="presetDlg = true"
+        >{{ t('org.presetBtn') }}</button>
         <button
           class="btn btn-primary btn-sm"
           :class="{ 'btn-disabled': !canOrg }"
@@ -16,8 +27,8 @@
         >{{ t('org.invite') }}</button>
       </div>
       <div class="card bg-base-100 shadow-sm">
-        <table class="table table-zebra">
-          <thead><tr><th>{{ t('org.name') }}</th><th>{{ t('org.email') }}</th><th>{{ t('org.groups') }}</th><th>{{ t('org.activeGroup') }}</th><th>{{ t('org.admin') }}</th><th></th></tr></thead>
+        <table data-testid="org-users-table" class="table table-zebra">
+          <thead><tr><th>{{ t('org.name') }}</th><th>{{ t('org.email') }}</th><th>{{ t('org.groups') }}</th><th>{{ t('org.activeGroup') }}</th><th>{{ t('org.admin') }}</th><th>{{ t('org.credentialStatus') }}</th><th></th></tr></thead>
           <tbody>
             <tr v-for="row in users" :key="row.id">
               <td>{{ row.name }}</td>
@@ -27,6 +38,7 @@
               </td>
               <td>{{ row.active_group }}</td>
               <td><span v-if="row.is_admin" class="badge badge-xs badge-error">admin</span></td>
+              <td><CredentialCell :user-id="row.id" :state="row.credential_state || 'normal'" /></td>
               <td class="text-right whitespace-nowrap">
                 <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="editGroups(row)">{{ t('org.editGroups') }}</button>
                 <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="resetPwd(row)">{{ t('org.resetPwd') }}</button>
@@ -99,9 +111,11 @@
       </div>
     </div>
 
-    <!-- Invite member (AppModal + useForm: email/name/initial password required) -->
-    <AppModal :open="dlg" :title="t('org.invite')" @close="dlg = false">
-      <div class="space-y-3">
+    <!-- Invite member (onboarding UI spec §4.5): auto-generate by default, manual
+         password folded into an advanced section; success reveals the credentials
+         once inside the modal before it closes. -->
+    <AppModal :open="dlg" :title="t('org.invite')" @close="closeInvite">
+      <div v-if="!createdCred" class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('org.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('org.email') }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -125,14 +139,22 @@
           />
           <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('org.errName') }}</p>
         </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">{{ t('org.initialPassword') }}<span class="text-error" aria-hidden="true">*</span></legend>
+        <fieldset class="fieldset border-t border-base-200 pt-2">
+          <label class="label cursor-pointer gap-2 justify-start" data-testid="org-invite-autogen-toggle">
+            <input v-model="autoGen" type="checkbox" class="toggle toggle-sm" />
+            <span class="label-text text-sm">{{ t('org.inviteAutoGenLabel') }}</span>
+            <span class="label-text text-xs text-base-content/50">{{ t('org.inviteAutoGen') }}</span>
+          </label>
+        </fieldset>
+        <fieldset v-if="!autoGen" class="fieldset">
+          <legend class="fieldset-legend text-xs">{{ t('org.inviteManualAdvanced') }}</legend>
           <input
             v-model="form.password"
             class="input input-bordered w-full"
             :class="{ 'input-error': errors.password }"
             :aria-invalid="!!errors.password"
             :aria-describedby="errors.password ? 'err-password' : undefined"
+            data-testid="org-invite-manual-input"
           />
           <p v-if="errors.password" id="err-password" class="text-xs text-error mt-1" role="alert">{{ t('org.errPassword') }}</p>
         </fieldset>
@@ -146,12 +168,39 @@
           </div>
         </fieldset>
       </div>
+
+      <!-- Created state: the generated credentials are shown exactly once here -->
+      <div v-else class="space-y-3" data-testid="org-invite-created">
+        <div role="status" class="alert alert-success text-sm">
+          <span>{{ t('org.inviteCreatedHint') }}</span>
+        </div>
+        <table class="table table-sm">
+          <tbody>
+            <tr>
+              <td class="w-24">{{ t('org.email') }}</td>
+              <td>{{ createdCred.email }}</td>
+            </tr>
+            <tr>
+              <td>{{ t('org.initialPassword') }}</td>
+              <td class="font-mono text-xs" data-testid="org-invite-created-password">{{ createdCred.password }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <button class="btn btn-outline btn-sm w-full" @click="copyCreated">{{ t('common.copy') }}</button>
+      </div>
+
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">{{ t('org.cancel') }}</button>
-        <button class="btn btn-primary" :disabled="saving" @click="save">
+        <button class="btn" @click="closeInvite">{{ createdCred ? t('common.ok') : t('org.cancel') }}</button>
+        <button v-if="!createdCred" class="btn btn-primary" :disabled="saving" data-testid="org-invite-create" @click="save">
           <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('org.create') }}
         </button>
       </div>
+    </AppModal>
+
+    <!-- Provision by role (onboarding spec UI §4.4): the preset panel in a modal
+         host — the re-entry point after the wizard was skipped. -->
+    <AppModal :open="presetDlg" :title="t('org.presetBtn')" @close="presetDlg = false">
+      <PresetProvision @finish="onPresetFinish" />
     </AppModal>
   </div>
 </template>
@@ -162,6 +211,9 @@ import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
+import CredentialCell from '../ui/CredentialCell.vue'
+import PresetProvision from '../ui/PresetProvision.vue'
+import { copyText } from '../ui/clipboard'
 import { useForm } from '../ui/useForm'
 import { actionName, rbacDeniedText, groupName, menuLabel } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -179,6 +231,11 @@ const groups = ref<any[]>([])
 const tab = ref<'users' | 'matrix' | 'menuvis'>('users')
 const dlg = ref(false)
 const saving = ref(false)
+// Onboarding spec UI §4.4/§4.5: preset modal host + invite autogen state
+const presetDlg = ref(false)
+const autoGen = ref(true)
+const createdCred = ref<{ email: string; password: string } | null>(null)
+const nonAdminCount = computed(() => users.value.filter((u: any) => !u.is_admin).length)
 
 const { form, errors, run, reset } = useForm(
   {
@@ -298,18 +355,51 @@ function openCreate() {
   if (!canOrg.value) return
   // '开发' again references the DB group name, not copy
   reset({ groups: ['开发'] })
+  autoGen.value = true
+  createdCred.value = null
   dlg.value = true
 }
+
+// With autogen on, the password field is skipped entirely and the server
+// generates; the response echoes the plaintext exactly once (spec §6.2).
 async function save() {
   await run(async () => {
     saving.value = true
     try {
-      await api.post('/users', form)
-      dlg.value = false
+      const body: Record<string, unknown> = {
+        email: form.email,
+        name: form.name,
+        groups: form.groups,
+        generate_password: autoGen.value,
+      }
+      if (!autoGen.value) body.password = form.password
+      const { data } = await api.post('/users', body)
+      if (autoGen.value && data.initial_password) {
+        createdCred.value = { email: form.email, password: data.initial_password }
+      } else {
+        dlg.value = false
+      }
       load()
     } catch (e) { toast(errMsg(e), 'error') }
     finally { saving.value = false }
   })
+}
+
+function closeInvite() {
+  dlg.value = false
+  createdCred.value = null
+}
+
+async function copyCreated() {
+  if (!createdCred.value) return
+  const text = `${createdCred.value.email} / ${createdCred.value.password}`
+  const ok = await copyText(text)
+  toast(ok ? t('common.copied') : t('common.copyFailed'), ok ? 'success' : 'error')
+}
+
+function onPresetFinish() {
+  presetDlg.value = false
+  load()
 }
 async function editGroups(row: any) {
   if (!canOrg.value) return
@@ -324,12 +414,17 @@ async function editGroups(row: any) {
   }
   load()
 }
+// Reset = reissue an initial password (spec §6.2): the server mints a fresh
+// mnemonic, the member returns to init; the plaintext shows in the toast once
+// and stays viewable via the credential cell until first-login completion.
 async function resetPwd(row: any) {
   if (!canOrg.value) return
-  const value = await promptDialog(t('org.newPassword'), t('org.resetPwdTitle', { name: row.name }))
-  if (value === null) return
-  await api.post(`/users/${row.id}/password`, { password: value })
-  toast(t('org.resetDone'), 'success')
+  if (!(await confirmDialog(t('org.resetPwdTitle', { name: row.name })))) return
+  try {
+    const { data } = await api.post(`/users/${row.id}/password`, { generate_password: true })
+    toast(`${t('org.resetDone')} ${data.initial_password}`, 'success')
+    load()
+  } catch (e) { toast(errMsg(e), 'error', e?.code) }
 }
 async function del(row: any) {
   if (!canOrg.value) return
