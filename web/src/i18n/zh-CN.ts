@@ -119,6 +119,14 @@ export default {
     USER_INITIAL_PASSWORD_UNAVAILABLE: '初始密码不可用：已由本人修改或不存在',
     USER_PASSWORD_TOO_WEAK: '密码强度不足：至少 8 位且含大小写字母和数字',
     USER_MUST_CHANGE_CREDENTIALS: '请先完成首次登录设置',
+    // SCV engine integration (scvrun exec + codeprofile read side)
+    SCV_RUN_FAILED: '结构图构建失败',
+    SCV_ENV_INCOMPLETE: 'SCV 运行环境不完整（缺少 uv/python3/git 或感知运行时）',
+    SCV_RUN_LOCKED: '该代码库已有结构图构建任务在执行',
+    SCV_VERSION_INCOMPATIBLE: 'SCV 运行时与引擎版本不匹配',
+    SCV_CANCELLED: '结构图构建已取消',
+    SCV_TIMED_OUT: '结构图构建超时',
+    SCV_GRAPH_NOT_FOUND: '该代码库暂无结构图（需在 SCV 引擎可用时执行感知）',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {

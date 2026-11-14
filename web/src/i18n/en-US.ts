@@ -119,6 +119,14 @@ export default {
     USER_INITIAL_PASSWORD_UNAVAILABLE: 'Initial password unavailable: already reset by the member or never generated',
     USER_PASSWORD_TOO_WEAK: 'Password too weak: at least 8 characters with upper, lower and digit',
     USER_MUST_CHANGE_CREDENTIALS: 'Complete first-login credential setup first',
+    // SCV engine integration (scvrun exec + codeprofile read side)
+    SCV_RUN_FAILED: 'Structure-graph build failed',
+    SCV_ENV_INCOMPLETE: 'SCV host environment incomplete (uv/python3/git or perception runtime missing)',
+    SCV_RUN_LOCKED: 'A structure-graph build is already running for this repo',
+    SCV_VERSION_INCOMPATIBLE: 'SCV runtime and engine versions are incompatible',
+    SCV_CANCELLED: 'Structure-graph build cancelled',
+    SCV_TIMED_OUT: 'Structure-graph build timed out',
+    SCV_GRAPH_NOT_FOUND: 'No structure graph for this repo yet (scan with the SCV engine available)',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

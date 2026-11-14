@@ -1,0 +1,407 @@
+// Package scvrun drives the external SCV engine binary (v0.14.0+,
+// github.com/projanvil/scv/engine) as one-shot subprocesses of the
+// SenseRepo scan chain: a structure-graph build is `scv run <source>`
+// with the engine's NDJSON stdout stream decoded into a Result.
+//
+// Process-shape decision (go-host integration research + architect
+// review, 2026-11-14): the engine is exec'd, never imported — the
+// supervisor package would re-parent the Sentia server's own process
+// group on every run (engine README, known issue #4), and importing the
+// engine module pulls its fiber/cobra pins into Sentia's dependency
+// tree. Everything below talks to the frozen CLI contract only.
+package scvrun
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// scv exit-code table (engine/cmd/scv/root.go). The names mirror the
+// engine's documented typed failure paths; only the ones Sentia reacts
+// to distinctly are mapped below, the rest fold into ErrRunFailed.
+const (
+	exitOK              = 0
+	exitError           = 1
+	exitUsage           = 2
+	exitVerIncompatible = 3
+	exitLocked          = 5
+	exitNotFound        = 6
+	exitNameExists      = 7
+	exitPathNotFound    = 8
+	exitEnvIncomplete   = 9
+	exitCancelled       = 10
+)
+
+// Sentinel errors, bound to errcode codes at server startup
+// (RegisterSentinel, like sense.ErrBinary before them).
+var (
+	// ErrUnavailable means the scv binary or its runtime is absent —
+	// the caller degrades silently to the native scan chain (never an
+	// HTTP error: absence is the zero-configuration default).
+	ErrUnavailable = errors.New("scv: engine or runtime not installed")
+	// ErrLocked means the per-project run is already in flight in this
+	// process, or the engine's per-analysis-dir flock refused the run.
+	ErrLocked = errors.New("scv: a run for this repo is already in flight")
+	// ErrEnvIncomplete means blocking dependencies (uv/python3/git/
+	// perception runtime) are missing on the host; the stderr tail
+	// carries the engine's repair hints.
+	ErrEnvIncomplete = errors.New("scv: host environment incomplete")
+	// ErrVersionIncompatible means the perceive contract handshake
+	// refused the run (runtime tarball too old/new for the binary).
+	ErrVersionIncompatible = errors.New("scv: perceive contract mismatch")
+	// ErrCancelled means the run ended cancelled (caller cancellation
+	// or the engine's own SIGINT/SIGTERM handling).
+	ErrCancelled = errors.New("scv: run cancelled")
+	// ErrTimeout is the Sentia-side wall clock firing: SIGTERM to the
+	// scv process group, 30s grace, then SIGKILL via WaitDelay.
+	ErrTimeout = errors.New("scv: run exceeded wall-clock budget")
+	// ErrRunFailed is every other non-zero exit (usage, clone/pull/
+	// analyzer/finalize failures, I/O): wrap preserves the engine's
+	// event error code and stderr tail in the message.
+	ErrRunFailed = errors.New("scv: run failed")
+)
+
+// Event is one line of the scv NDJSON stdout stream — the exact schema
+// of the engine's events.jsonl (engine/internal/job/events.go). Only
+// the fields Sentia consumes are decoded; unknown keys are ignored.
+type Event struct {
+	ID     string         `json:"id"`
+	Seq    int            `json:"seq"`
+	TS     time.Time      `json:"ts"`
+	Type   string         `json:"type"`
+	Stage  string         `json:"stage"`
+	Detail map[string]any `json:"detail,omitempty"`
+	Error  *EventError    `json:"error,omitempty"`
+}
+
+// EventError is the error payload of stage_failed/job_result events.
+type EventError struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+	LogTail   string `json:"log_tail"`
+}
+
+// Result summarizes one completed (exit-0) run: the terminal job_result
+// line plus the stages observed on the stream.
+type Result struct {
+	JobID            string
+	State            string // terminal state: done | skipped | failed | cancelled
+	Skipped          bool
+	SkippedReason    string // commit-unchanged | uv-missing | disabled
+	AnalysisDir      string
+	PerceptionStatus string // ok | degraded | skipped, from perceive stdout
+	Stages           []string
+	Degraded         []string // degraded event reasons (detail.reason)
+	StructureVG      string   // <AnalysisDir>/structure.vg when built
+}
+
+// Runner owns the scv subprocess lifecycle for one Sentia process.
+// Binary and Home are resolved once by Detect; all methods are safe for
+// concurrent use. Timeout is the per-run wall clock (zero disables it —
+// tests only; production always sets one).
+type Runner struct {
+	Binary  string
+	Home    string // scv home = <DataDir>/scv; engine artifacts live under it
+	Timeout time.Duration
+
+	mu       sync.Mutex
+	inflight map[string]bool // per-project guard: the engine flock only guards the analysis dir after spawn
+}
+
+// Detect resolves the engine placement: the binary from $SENTIA_SCV_BIN,
+// then <dataDir>/scv/bin/scv, then PATH; the scv home is always
+// <dataDir>/scv (redirected away from ~/.scv so instances never share
+// state with a developer's Claude-Code-side SCV install). A nil Runner
+// (nil binary or absent runtime) means the degrade path.
+func Detect(dataDir string) *Runner {
+	home := filepath.Join(dataDir, "scv")
+	bin := os.Getenv("SENTIA_SCV_BIN")
+	if bin == "" {
+		local := filepath.Join(home, "bin", "scv")
+		if info, err := os.Stat(local); err == nil && !info.IsDir() {
+			bin = local
+		}
+	}
+	if bin == "" {
+		if p, err := exec.LookPath("scv"); err == nil {
+			bin = p
+		}
+	}
+	if bin == "" {
+		return nil
+	}
+	return &Runner{Binary: bin, Home: home, Timeout: 20 * time.Minute, inflight: map[string]bool{}}
+}
+
+// Available reports whether the engine binary and its runtime (the
+// perception root carries perceive.py) are both in place. Cheap, called
+// per scan to decide degrade-vs-run.
+func (r *Runner) Available() bool {
+	if r == nil || r.Binary == "" {
+		return false
+	}
+	if info, err := os.Stat(r.Binary); err != nil || info.IsDir() {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(r.Home, "perception", "perceive.py"))
+	return err == nil
+}
+
+// ensureConfig writes a deterministic engine config when absent: the
+// defaults we rely on (structure on, deep analysis off — engine v1
+// reports deep as degrading-unsupported) made explicit so a future
+// engine default change cannot silently alter scan behavior. The llm
+// section stays absent in P0: structure-only runs.
+func (r *Runner) ensureConfig() {
+	path := filepath.Join(r.Home, "config.json")
+	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	if err := os.MkdirAll(r.Home, 0o755); err != nil {
+		log.Printf("scvrun: create scv home: %v", err)
+		return
+	}
+	cfg := []byte(`{"structure_analysis_enabled":true,"deep_analysis_enabled":false}`)
+	if err := os.WriteFile(path, cfg, 0o644); err != nil {
+		log.Printf("scvrun: write engine config: %v", err)
+	}
+}
+
+// Run executes `scv run source` for one project (the Sentia project
+// name is r<repoID> — unique, avoiding the NAME_EXISTS collisions of
+// basename-derived entry names). force mirrors the scan force flag into
+// --force so an explicit rebuild bypasses the engine's own skip check.
+// onEvent, when non-nil, observes every decoded NDJSON line (stage
+// progress for future live polling).
+func (r *Runner) Run(ctx context.Context, source, project string, force bool, onEvent func(Event)) (*Result, error) {
+	if !r.acquire(project) {
+		return nil, fmt.Errorf("%w: %s", ErrLocked, project)
+	}
+	defer r.release(project)
+	r.ensureConfig()
+
+	res, err := r.runOnce(ctx, source, project, force, onEvent)
+	// NAME_EXISTS (exit 7): a linked repos entry pointing at another
+	// absolute path — the repo URL/LocalPath was changed after a scan.
+	// A linked entry never touches its target directory (repo remove
+	// semantics), so dropping the stale entry and retrying once is safe.
+	if err != nil && errors.Is(err, ErrNameExists) {
+		log.Printf("scvrun: repos entry %s stale (%v); removing and retrying", project, err)
+		r.execAdmin("repo", "remove", project, "--confirm")
+		res, err = r.runOnce(ctx, source, project, force, onEvent)
+	}
+	return res, err
+}
+
+// ErrNameExists marks the exit-7 retry path internally; Run folds the
+// second failure into the generic ErrRunFailed.
+var ErrNameExists = errors.New("scv: repo entry name collision")
+
+func (r *Runner) acquire(project string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.inflight[project] {
+		return false
+	}
+	if r.inflight == nil {
+		r.inflight = map[string]bool{}
+	}
+	r.inflight[project] = true
+	return true
+}
+
+func (r *Runner) release(project string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.inflight, project)
+}
+
+// runOnce is one spawn of the scv binary. stderr is captured (tail
+// bounded) because the engine's repair hints and human diagnostics go
+// there; stdout is the NDJSON event stream and nothing else.
+func (r *Runner) runOnce(ctx context.Context, source, project string, force bool, onEvent func(Event)) (*Result, error) {
+	if r.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.Timeout)
+		defer cancel()
+	}
+	args := []string{"run", source, "--scv-home", r.Home, "--project", project, "--skip-unchanged"}
+	if force {
+		args = append(args, "--force")
+	}
+	cmd := exec.CommandContext(ctx, r.Binary, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own group: signal scv + its perceive subtree together
+	// On timeout/cancel: SIGTERM the whole group (the engine relays an
+	// orderly unwind and records CANCELLED); WaitDelay then SIGKILLs a
+	// stuck unwind (the engine's own relay is single-shot).
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 30 * time.Second
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("%w: stdout pipe: %v", ErrRunFailed, err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, fmt.Errorf("%w: stderr pipe: %v", ErrRunFailed, err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%w: start %s: %v", ErrRunFailed, r.Binary, err)
+	}
+	var errTail boundedTail
+	go func() { errTail.capture(stderr) }()
+
+	res := &Result{Stages: []string{}}
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var ev Event
+		if err := json.Unmarshal(line, &ev); err != nil {
+			log.Printf("scvrun: undecodable event line: %v", err)
+			continue
+		}
+		res.observe(ev)
+		if onEvent != nil {
+			onEvent(ev)
+		}
+	}
+	waitErr := cmd.Wait()
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w after %s (%s)", ErrTimeout, r.Timeout, errTail.Tail())
+		}
+		return nil, fmt.Errorf("%w: %s", ErrCancelled, errTail.Tail())
+	}
+	if waitErr != nil {
+		exitErr := &exec.ExitError{}
+		if errors.As(waitErr, &exitErr) {
+			return nil, r.mapExit(exitErr.ExitCode(), res, errTail.Tail())
+		}
+		return nil, fmt.Errorf("%w: %v", ErrRunFailed, waitErr)
+	}
+	if res.State == "" {
+		return nil, fmt.Errorf("%w: stream ended without a job_result line (%s)", ErrRunFailed, errTail.Tail())
+	}
+	return res, nil
+}
+
+// observe folds one event into the running Result.
+func (res *Result) observe(ev Event) {
+	switch ev.Type {
+	case "stage_started":
+		res.JobID = ev.ID
+	case "stage_finished":
+		res.Stages = append(res.Stages, ev.Stage)
+	case "degraded":
+		if reason, _ := ev.Detail["reason"].(string); reason != "" {
+			res.Degraded = append(res.Degraded, reason)
+		}
+	case "job_result":
+		res.JobID = ev.ID
+		res.State = ev.Stage
+		if ev.Stage == "skipped" {
+			res.Skipped = true
+			res.SkippedReason, _ = ev.Detail["reason"].(string)
+		}
+		if d := ev.Detail; d != nil {
+			res.AnalysisDir, _ = d["analysis_dir"].(string)
+			res.PerceptionStatus, _ = d["perception_status"].(string)
+		}
+		if ev.Error != nil && ev.Error.Code != "" {
+			res.PerceptionStatus = ev.Error.Code
+		}
+	}
+}
+
+// mapExit translates the documented exit-code table onto the sentinel
+// family; res carries the last decoded event error (code + log tail) so
+// the generic path reports the engine's own typed failure, not just
+// "exit status 1".
+func (r *Runner) mapExit(code int, res *Result, stderrTail string) error {
+	switch code {
+	case exitUsage, exitNotFound, exitPathNotFound:
+		return fmt.Errorf("%w: exit %d (%s)", ErrRunFailed, code, stderrTail)
+	case exitVerIncompatible:
+		return fmt.Errorf("%w: %s", ErrVersionIncompatible, stderrTail)
+	case exitLocked:
+		return fmt.Errorf("%w: %s", ErrLocked, stderrTail)
+	case exitNameExists:
+		return fmt.Errorf("%w: %s", ErrNameExists, stderrTail)
+	case exitEnvIncomplete:
+		return fmt.Errorf("%w: %s", ErrEnvIncomplete, stderrTail)
+	case exitCancelled:
+		return fmt.Errorf("%w: %s", ErrCancelled, stderrTail)
+	default:
+		detail := stderrTail
+		if res != nil && res.PerceptionStatus != "" {
+			detail = res.PerceptionStatus + ": " + detail
+		}
+		return fmt.Errorf("%w: exit %d (%s)", ErrRunFailed, code, detail)
+	}
+}
+
+// execAdmin runs a synchronous engine verb (repo remove) without event
+// streaming; failures only log — the caller's retry surfaces the real
+// error if the entry could not be dropped. The --scv-home flag goes
+// after the verb, the same placement runOnce uses.
+func (r *Runner) execAdmin(args ...string) {
+	full := append(append([]string{}, args...), "--scv-home", r.Home)
+	cmd := exec.Command(r.Binary, full...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		log.Printf("scvrun: %s: %v: %s", strings.Join(args, " "), err, bytes.TrimSpace(out))
+	}
+}
+
+// stderrTailCap bounds the captured stderr (repair hints are short;
+// perception logs are not — the durable copy lives in the job dir).
+const stderrTailCap = 8 * 1024
+
+// boundedTail keeps the last stderrTailCap bytes of a stream.
+type boundedTail struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+// capture drains r into the bounded tail (named capture, not ReadFrom,
+// to keep io.ReaderFrom's (int64, error) contract out of the way).
+func (t *boundedTail) capture(r io.Reader) {
+	raw, _ := io.ReadAll(r)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.Write(raw)
+	if t.buf.Len() > stderrTailCap {
+		keep := t.buf.Bytes()[t.buf.Len()-stderrTailCap:]
+		t.buf = *bytes.NewBuffer(append([]byte(nil), keep...))
+	}
+}
+
+func (t *boundedTail) Tail() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(t.buf.String())
+}

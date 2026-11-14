@@ -13,7 +13,8 @@ package errcode
 // codes are registered here. Sidebar IA spec §11 (2026-11-12) appends the
 // defect domain beyond the error-code tables (DEFECT_NOT_FOUND/
 // DEFECT_STATE_INVALID): 48 + 2 = 50 codes registered. The member onboarding
-// spec §6.3 (2026-11-14) appends the USER_ credential family (+3 = 53).
+// spec §6.3 (2026-11-14) appends the USER_ credential family (+3 = 53). The
+// SCV engine integration (2026-11-14) appends the SCV_ family (+7 = 60).
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -90,6 +91,16 @@ const (
 	USER_INITIAL_PASSWORD_UNAVAILABLE Code = "USER_INITIAL_PASSWORD_UNAVAILABLE"
 	USER_PASSWORD_TOO_WEAK            Code = "USER_PASSWORD_TOO_WEAK"
 	USER_MUST_CHANGE_CREDENTIALS      Code = "USER_MUST_CHANGE_CREDENTIALS"
+	// SCV engine integration (2026-11-14, scvrun/codeprofile packages)
+	// appends the SCV_ family (+7 = 60): one per typed subprocess outcome
+	// plus the read-side missing-graph code.
+	SCV_RUN_FAILED           Code = "SCV_RUN_FAILED"
+	SCV_ENV_INCOMPLETE       Code = "SCV_ENV_INCOMPLETE"
+	SCV_RUN_LOCKED           Code = "SCV_RUN_LOCKED"
+	SCV_VERSION_INCOMPATIBLE Code = "SCV_VERSION_INCOMPATIBLE"
+	SCV_CANCELLED            Code = "SCV_CANCELLED"
+	SCV_TIMED_OUT            Code = "SCV_TIMED_OUT"
+	SCV_GRAPH_NOT_FOUND      Code = "SCV_GRAPH_NOT_FOUND"
 )
 
 func init() {
@@ -270,4 +281,23 @@ func init() {
 	Register(USER_INITIAL_PASSWORD_UNAVAILABLE, 404, "initial password unavailable: already reset by the member or never generated")
 	Register(USER_PASSWORD_TOO_WEAK, 400, "password too weak: at least 8 characters with upper, lower and digit")
 	Register(USER_MUST_CHANGE_CREDENTIALS, 403, "complete first-login credential setup first")
+
+	// --- SCV engine integration (scvrun exec + codeprofile read side, 2026-11-14) ---
+	// scvrun generic subprocess failure (usage/clone/pull/analyzer/finalize
+	// and every unmapped exit); the message carries the engine's own event
+	// error code and stderr tail.
+	Register(SCV_RUN_FAILED, 502, "SCV structure-graph run failed: {err}")
+	// Blocking gate items (uv/python3/git/perception runtime) missing; the
+	// message carries the engine's repair hints.
+	Register(SCV_ENV_INCOMPLETE, 503, "SCV host environment incomplete: {err}")
+	// scvrun in-flight guard hit, or the engine's per-analysis-dir flock.
+	Register(SCV_RUN_LOCKED, 409, "a structure-graph run for this repo is already in flight")
+	// perceive.py contract handshake refused the run (runtime/binary skew).
+	Register(SCV_VERSION_INCOMPATIBLE, 502, "SCV runtime contract mismatch: {err}")
+	// Run ended cancelled (caller cancellation or SIGTERM relay).
+	Register(SCV_CANCELLED, 409, "SCV run cancelled")
+	// Sentia-side wall clock fired (SIGTERM, grace, SIGKILL).
+	Register(SCV_TIMED_OUT, 504, "SCV run exceeded its time budget")
+	// codeprofile read side: no structure.vg for the repo yet.
+	Register(SCV_GRAPH_NOT_FOUND, 404, "no structure graph for repo (scan with the SCV engine available first)")
 }

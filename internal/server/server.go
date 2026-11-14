@@ -31,6 +31,7 @@ import (
 	"gorm.io/gorm"
 
 	"sentia/internal/chatbot"
+	"sentia/internal/codeprofile"
 	"sentia/internal/ddl"
 	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
@@ -41,6 +42,7 @@ import (
 	"sentia/internal/perception"
 	"sentia/internal/prddoc"
 	"sentia/internal/probe"
+	"sentia/internal/scvrun"
 	"sentia/internal/secrets"
 	"sentia/internal/sense"
 	"sentia/internal/store"
@@ -58,6 +60,7 @@ type Server struct {
 	DataDir       string
 	G             *graph.Graph
 	ProbeDisabled []string
+	scv           *scvrun.Runner // SCV engine exec handle (nil = engine not installed; scan chain degrades to the native sense path)
 	Knot          *knot.Knot           // embedded API management engine (one per process; chatbot/workflow call Import/Export directly)
 	mcpSrv        *mcpserver.MCPServer // cached embedded MCP server instance (buildMCPServer is idempotent; reused in-process by the Task 9 perception agent)
 	// agentExecutorsMounted marks executor registration done (mountAgentRoutes; avoids duplicate
@@ -79,7 +82,7 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
 		log.Printf("server: repo group association backfill failed: %v", err)
 	}
-	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k}
+	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvrun.Detect(dataDir)}
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
 	// are kept as-is and only bound to registry codes here — exits without an explicit code
 	// still resolve to one via Respond's second-level decoding. Idempotent: re-registering the same sentinel is a no-op.
@@ -101,6 +104,15 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	// T9 defect state-machine guard sentinel (sidebar IA spec §11, store/defects.go):
 	// illegal defect transitions surface as coded 409 exits.
 	errcode.RegisterSentinel(store.ErrDefectStateInvalid, errcode.DEFECT_STATE_INVALID)
+	// SCV engine integration sentinels (scvrun exec + codeprofile read
+	// side): typed subprocess outcomes promote to the SCV_ code family.
+	errcode.RegisterSentinel(scvrun.ErrLocked, errcode.SCV_RUN_LOCKED)
+	errcode.RegisterSentinel(scvrun.ErrEnvIncomplete, errcode.SCV_ENV_INCOMPLETE)
+	errcode.RegisterSentinel(scvrun.ErrVersionIncompatible, errcode.SCV_VERSION_INCOMPATIBLE)
+	errcode.RegisterSentinel(scvrun.ErrCancelled, errcode.SCV_CANCELLED)
+	errcode.RegisterSentinel(scvrun.ErrTimeout, errcode.SCV_TIMED_OUT)
+	errcode.RegisterSentinel(scvrun.ErrRunFailed, errcode.SCV_RUN_FAILED)
+	errcode.RegisterSentinel(codeprofile.ErrNotBuilt, errcode.SCV_GRAPH_NOT_FOUND)
 	// Gate-wait notifications: audit + CI webhook (the confirmer receives them via a subscribed bot).
 	e.OnGateWait = func(featureID int64, nodeID, title string) {
 		s.St.Audit(0, "system", "gate.pending", "workflow", featureID, fmt.Sprintf("%s %s 等待确认", nodeID, title))
@@ -1530,10 +1542,48 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 	s.St.IndexEntity(store.ChunkSource{EntityType: "repo", EntityID: repoID,
 		Title: "代码库 " + repo.Name,
 		Text:  repo.Name + "\n" + repo.Description + "\n文件索引：\n" + sb.String()})
+	// SCV structure graph (engine v0.14.0, structure-only): built via the external
+	// scv binary when engine + runtime are in place; an absent engine degrades
+	// silently — the zero-configuration default, the native chain above already
+	// produced the file index and four-piece set. HEAD is recorded only after a
+	// successful (or skipped) graph build so a failed build retries next round.
+	scvStats := s.runScvStructure(repoID, root, force)
+	if esc := scvStats["error"]; esc != nil {
+		return nil, esc.(error)
+	}
 	if head != "" {
 		_ = s.St.UpdateRepoHead(repoID, head)
 	}
-	return map[string]any{"files": len(files), "head": head, "incremental": repo.LastHead != ""}, nil
+	return map[string]any{"files": len(files), "head": head, "incremental": repo.LastHead != "", "scv": scvStats}, nil
+}
+
+// runScvStructure is the SCV step of SenseRepo: it execs `scv run` over the
+// repo working copy (project r<repoID>, --skip-unchanged as the inner layer
+// of the two-layer skip; force mirrors into --force) and returns a stats map.
+// A typed failure returns {"error": err} — SenseRepo surfaces it so the caller
+// decodes the SCV_ code; an absent engine returns {"available": false}.
+func (s *Server) runScvStructure(repoID int64, root string, force bool) map[string]any {
+	r := s.scv
+	if !r.Available() {
+		return map[string]any{"available": false}
+	}
+	res, err := r.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, nil)
+	if err != nil {
+		return map[string]any{"available": true, "error": err}
+	}
+	vg := codeprofile.Path(r.Home, repoID)
+	stats := map[string]any{
+		"available": true, "job": res.JobID, "state": res.State,
+		"skipped": res.Skipped, "stages": res.Stages, "analysis_dir": res.AnalysisDir,
+		"graph": codeprofile.Exists(r.Home, repoID), "graph_path": vg,
+	}
+	if res.Skipped {
+		stats["skip_reason"] = res.SkippedReason
+	}
+	if len(res.Degraded) > 0 {
+		stats["degraded"] = res.Degraded
+	}
+	return stats
 }
 
 func fnvHash(a int64, b string) int64 {
@@ -1555,6 +1605,12 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	_ = c.BodyParser(&body)
 	result, err := s.SenseRepo(id, body.Force)
 	if err != nil {
+		// Typed/sentinel-carried errors (the SCV_ family from the structure
+		// step, store sentinels) decode through their own codes; only the
+		// untyped remainder (clone failures) keeps the upstream mapping.
+		if errcode.CodeOf(err) != "" {
+			return errcode.Respond(c, err)
+		}
 		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.scan", "repo", id, fmt.Sprintf("%v", result))
@@ -1707,6 +1763,11 @@ func (s *Server) handleGenKB(c *fiber.Ctx) error {
 	}
 	result, err := s.SenseRepo(id, true)
 	if err != nil {
+		// Same passthrough rule as handleScanRepo: coded/sentinel errors
+		// (SCV_ family) keep their own code; untyped stays upstream.
+		if errcode.CodeOf(err) != "" {
+			return errcode.Respond(c, err)
+		}
 		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
 	}
 	s.St.Audit(u.ID, u.Name, "repo.sense", "repo", id, fmt.Sprintf("%v", result))

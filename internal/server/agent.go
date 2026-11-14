@@ -324,7 +324,12 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	// Side-effect chain: perceive repo (ensure clone + get HEAD) -> freeze snapshots -> create pipeline.
 	sensed, err := s.SenseRepo(body.RepoID, false)
 	if err != nil {
-		// Coded exit: spec 3.1 lands this site on INTERNAL_ERROR (was a bare 502).
+		// Coded/sentinel errors (SCV_ family from the structure step) decode
+		// through their own code; the untyped remainder stays on the spec 3.1
+		// INTERNAL_ERROR landing.
+		if errcode.CodeOf(err) != "" {
+			return errcode.Respond(c, err)
+		}
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	head, _ := sensed["head"].(string)

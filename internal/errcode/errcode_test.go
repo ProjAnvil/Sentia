@@ -84,14 +84,23 @@ var specTable = []struct {
 	{"USER_INITIAL_PASSWORD_UNAVAILABLE", 404, "initial password unavailable: already reset by the member or never generated"},
 	{"USER_PASSWORD_TOO_WEAK", 400, "password too weak: at least 8 characters with upper, lower and digit"},
 	{"USER_MUST_CHANGE_CREDENTIALS", 403, "complete first-login credential setup first"},
+	// SCV engine integration (2026-11-14, scvrun exec + codeprofile read side)
+	{"SCV_RUN_FAILED", 502, "SCV structure-graph run failed: {err}"},
+	{"SCV_ENV_INCOMPLETE", 503, "SCV host environment incomplete: {err}"},
+	{"SCV_RUN_LOCKED", 409, "a structure-graph run for this repo is already in flight"},
+	{"SCV_VERSION_INCOMPATIBLE", 502, "SCV runtime contract mismatch: {err}"},
+	{"SCV_CANCELLED", 409, "SCV run cancelled"},
+	{"SCV_TIMED_OUT", 504, "SCV run exceeded its time budget"},
+	{"SCV_GRAPH_NOT_FOUND", 404, "no structure graph for repo (scan with the SCV engine available first)"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 53 codes (48 spec-table + 2 defect rows + 3 onboarding USER_ rows),
-// each with the spec's HTTP status and verbatim message template, and well-formed placeholders.
+// spec list: exactly the 60 codes (48 spec-table + 2 defect rows + 3 onboarding USER_ rows
+// + 7 SCV engine rows), each with the spec's HTTP status and verbatim message template,
+// and well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 53 {
-		t.Fatalf("hardcoded spec table must hold 53 codes, got %d", len(specTable))
+	if len(specTable) != 60 {
+		t.Fatalf("hardcoded spec table must hold 60 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))
