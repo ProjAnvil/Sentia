@@ -954,7 +954,7 @@ export default {
     attachHint: '调整挂靠（B2 确认）',
     attach: '挂靠',
     edit: '编辑', del: '删除',
-    tabSysreq: '系统需求', tabExploration: '探索报告', tabAcceptance: '验收报告', tabCases: '用例', tabReleases: '发布单',
+    tabSysreq: '系统需求', tabExploration: '探索报告', tabAcceptance: '验收报告', tabCases: '用例', tabReleases: '发布单', tabRecords: '交付档案',
     specGroupTitle: '系统需求分片分组；legacy = 分片前的 feature 级全量文档（只读保留）',
     specGroupAria: 'spec 分组（系统需求分片）',
     frozenOpt: '（冻结）',
@@ -1100,6 +1100,22 @@ export default {
     errRepoRequired: '请选择微服务',
     planShardLegacy: 'feature 全量 plan v{version}',
     planShardLabel: '{name} plan v{version}',
+  },
+  // Feature archive tab (knowledge-archive spec §8 期1): views/features/ 组件全部文案走
+  // features.archive.*；tab 名本身在 fd.tabRecords（合并裁定 #M4：键名取 PM 实勘命名）。
+  features: {
+    archive: {
+      subtitle: '按 feature 聚合的 spec 冻结与发布包只读记录',
+      filterAll: '全部', filterSpec: 'spec 冻结', filterRelease: '发布包',
+      typeSpec: 'spec 冻结', typeRelease: '发布包',
+      indexed: '已入索引', pending: '待索引',
+      empty: '暂无归档记录',
+      emptyHint: 'spec 冻结（B4）与发布（B8）后将自动归档',
+      loadError: '档案加载失败：{msg}',
+      retry: '重试',
+      detailLoading: '加载记录内容中…',
+      detailError: '内容加载失败：{msg}',
+    },
   },
   // First-use onboarding wizard (onboarding spec UI §7.1): empty-state choose page
   onboard: {

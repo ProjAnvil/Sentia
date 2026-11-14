@@ -200,6 +200,38 @@ export function releaseStatusBadgeClass(s: string): string {
   return releaseStatusClass[s] || 'badge-soft'
 }
 
+// ---------- archive record types / index state (knowledge-archive spec §5.2) ----------
+// frozen_spec = B4 冻结的 spec 分片快照，release_pkg = B8 发布汇总包；
+// indexed_at 空 = 待索引（warning=未完成，非故障），非空 = 已入索引。
+const recordTypeNames = { frozen_spec: 'spec 冻结', release_pkg: '发布包' }
+const recordTypeNamesEn = { frozen_spec: 'Spec Freeze', release_pkg: 'Release Package' }
+
+export function recordTypeName(s: string): string {
+  return pick(recordTypeNames, recordTypeNamesEn, s, s)
+}
+
+export const recordTypeClass: Record<string, string> = {
+  frozen_spec: 'badge-soft badge-info',
+  release_pkg: 'badge-soft badge-success',
+}
+
+export function recordTypeBadgeClass(s: string): string {
+  return recordTypeClass[s] || 'badge-soft'
+}
+
+const indexedNames = { done: '已入索引', pending: '待索引' }
+const indexedNamesEn = { done: 'Indexed', pending: 'Pending index' }
+const indexedClass: Record<string, string> = {
+  done: 'badge-ghost badge-xs',
+  pending: 'badge-warning badge-xs',
+}
+
+// 索引徽标：返回 class+文案；悬浮时间 title 由组件用 indexed_at 拼（spec §5.2）
+export function indexedBadge(indexedAt: string | null | undefined): { cls: string; name: string } {
+  const k = indexedAt ? 'done' : 'pending'
+  return { cls: indexedClass[k], name: pick(indexedNames, indexedNamesEn, k, k) }
+}
+
 // ---------- Requirement tiers and linkage sources (materials-to-specs v2 §9.2/§9.3) ----------
 // Business requirements = entries (requirement) split from the PRD (feature); system requirements = the
 // microservice-level requirement unit of a feature × repo (optionally tracing back to one entry). All copy site-wide resolves through this section; no more scattered hardcodes.

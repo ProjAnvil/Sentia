@@ -13,6 +13,7 @@ import {
   tplKindName, releaseStatusName, releaseStatusBadgeClass,
   requirementLayerName, repoSourceName, scanRowStatusName,
   actionName, rbacDeniedText, groupName, menuLabel, settingLabel,
+  recordTypeName, recordTypeBadgeClass, indexedBadge,
 } from '../labels'
 
 beforeEach(() => {
@@ -182,6 +183,34 @@ describe('RBAC action names / denied copy', () => {
     expect(rbacDeniedText(['feature:read', 'defect:write'])).toBe(
       'Requires "View features / Manage defects" permission. Contact an administrator.',
     )
+  })
+})
+
+describe('archive record types / indexed badges', () => {
+  it('recordTypeName maps both source types and falls back for unknown keys', () => {
+    expect(recordTypeName('frozen_spec')).toBe('spec 冻结')
+    expect(recordTypeName('release_pkg')).toBe('发布包')
+    expect(recordTypeName('bogus')).toBe('bogus')
+    i18n.global.locale.value = 'en-US'
+    expect(recordTypeName('frozen_spec')).toBe('Spec Freeze')
+    expect(recordTypeName('release_pkg')).toBe('Release Package')
+    expect(recordTypeName('bogus')).toBe('bogus')
+  })
+
+  it('recordTypeBadgeClass: spec=info, release=success, unknown falls back to badge-soft', () => {
+    expect(recordTypeBadgeClass('frozen_spec')).toBe('badge-soft badge-info')
+    expect(recordTypeBadgeClass('release_pkg')).toBe('badge-soft badge-success')
+    expect(recordTypeBadgeClass('bogus')).toBe('badge-soft')
+  })
+
+  it('indexedBadge: null/undefined → warning 待索引, timestamp → ghost 已入索引, both locales', () => {
+    expect(indexedBadge(null)).toEqual({ cls: 'badge-warning badge-xs', name: '待索引' })
+    expect(indexedBadge(undefined)).toEqual({ cls: 'badge-warning badge-xs', name: '待索引' })
+    expect(indexedBadge('')).toEqual({ cls: 'badge-warning badge-xs', name: '待索引' })
+    expect(indexedBadge('2026-11-12T14:30:00Z')).toEqual({ cls: 'badge-ghost badge-xs', name: '已入索引' })
+    i18n.global.locale.value = 'en-US'
+    expect(indexedBadge(null)).toEqual({ cls: 'badge-warning badge-xs', name: 'Pending index' })
+    expect(indexedBadge('2026-11-12T14:30:00Z')).toEqual({ cls: 'badge-ghost badge-xs', name: 'Indexed' })
   })
 })
 

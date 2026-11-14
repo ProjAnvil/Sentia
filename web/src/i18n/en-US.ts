@@ -955,7 +955,7 @@ export default {
     attachHint: 'Adjust attachments (confirmed in B2)',
     attach: 'Attach',
     edit: 'Edit', del: 'Delete',
-    tabSysreq: 'System Reqs', tabExploration: 'Exploration', tabAcceptance: 'Acceptance', tabCases: 'Cases', tabReleases: 'Releases',
+    tabSysreq: 'System Reqs', tabExploration: 'Exploration', tabAcceptance: 'Acceptance', tabCases: 'Cases', tabReleases: 'Releases', tabRecords: 'Delivery Archive',
     specGroupTitle: 'System-requirement shard groups; legacy = the pre-shard feature-level full document (kept read-only)',
     specGroupAria: 'Spec group (system-requirement shard)',
     frozenOpt: ' (frozen)',
@@ -1101,6 +1101,23 @@ export default {
     errRepoRequired: 'Please select a microservice',
     planShardLegacy: 'feature full plan v{version}',
     planShardLabel: '{name} plan v{version}',
+  },
+  // Feature archive tab (knowledge-archive spec §8 phase 1): all copy for the views/features/
+  // components resolves through features.archive.*; the tab name itself is fd.tabRecords
+  // (merge ruling #M4: key naming follows the PM survey).
+  features: {
+    archive: {
+      subtitle: 'Read-only history of spec freezes and release packages',
+      filterAll: 'All', filterSpec: 'Spec Freezes', filterRelease: 'Release Packages',
+      typeSpec: 'Spec Freeze', typeRelease: 'Release Package',
+      indexed: 'Indexed', pending: 'Pending index',
+      empty: 'No archive records yet',
+      emptyHint: 'Freeze a spec (B4) or publish (B8) and records will appear here',
+      loadError: 'Failed to load archive: {msg}',
+      retry: 'Retry',
+      detailLoading: 'Loading record content…',
+      detailError: 'Failed to load content: {msg}',
+    },
   },
   // First-use onboarding wizard (onboarding spec UI §7.1): empty-state choose page
   onboard: {
