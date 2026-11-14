@@ -598,6 +598,10 @@
                 <p v-if="!(artifacts.releases || []).length" class="text-xs text-base-content/40">{{ t('fd.none') }}</p>
               </div>
 
+              <!-- Delivery archive (knowledge-archive spec §5): self-contained T7 tab (own fetch/state);
+                   card open(record) → the T8 detail modal below -->
+              <ArchiveTab v-else-if="tab === 'records'" :feature-id="fid" @open="openArchiveRecord" />
+
               <!-- Executions tab (sidebar IA §4): this feature's agent pipelines — #id/branch,
                    stage dots (daisyUI status), status badge, time; row click → PipelineDetail;
                    5s polling while the tab is active (same contract as PipelineDetail) -->
@@ -823,6 +827,9 @@
 
     <!-- C2: test-case edit dialog (presetFeatureId=current feature) -->
     <TestCaseDialog :open="caseDlg" :case-id="editingCaseId" :preset-feature-id="Number(fid)" @close="caseDlg = false" @saved="onCaseSaved" />
+
+    <!-- Delivery-archive record detail (knowledge-archive T8): lazy content, featureId-keyed cache -->
+    <ArchiveRecordModal :open="archiveDlg" :feature-id="fid" :record="archiveRecord" @close="archiveDlg = false" />
   </div>
 </template>
 
@@ -841,6 +848,9 @@ import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
 import DiffView from '../ui/DiffView.vue'
 import TestCaseDialog from '../ui/TestCaseDialog.vue'
+import ArchiveTab from './features/ArchiveTab.vue'
+import ArchiveRecordModal from './features/ArchiveRecordModal.vue'
+import type { FeatureRecord } from './features/types'
 import { lineDiff, diffCollapsed } from '../ui/diff'
 import { jumpEntity } from '../ui/jump'
 import { groupSpecVersions, specGroupLabel, type SpecGroup } from '../ui/specGroups'
@@ -886,6 +896,8 @@ const tabs = [
   { key: 'plan', name: 'Plan' }, { key: 'exploration', name: 'Exploration', i18nKey: 'fd.tabExploration' },
   { key: 'acceptance', name: 'Acceptance', i18nKey: 'fd.tabAcceptance' }, { key: 'cases', name: 'Cases', i18nKey: 'fd.tabCases' },
   { key: 'releases', name: 'Releases', i18nKey: 'fd.tabReleases' },
+  // knowledge-archive spec §5: delivery archive tab — read-only frozen specs + release packages (T7 component, T8 modal)
+  { key: 'records', name: 'Records', i18nKey: 'fd.tabRecords' },
   // sidebar IA §4: executions tab — this feature's agent pipelines (global list lives at /system-requirements)
   { key: 'exec', name: 'Exec', i18nKey: 'sysreq.execTab' },
 ]
@@ -974,6 +986,15 @@ const archiving = ref<number | null>(null)
 // C2: test-case dialog
 const caseDlg = ref(false)
 const editingCaseId = ref<number | null>(null)
+
+// knowledge-archive T8: delivery-archive record modal (lazy full content + per-record cache;
+// Esc/backdrop/close all flip archiveDlg via the modal's close emit)
+const archiveDlg = ref(false)
+const archiveRecord = ref<FeatureRecord | null>(null)
+function openArchiveRecord(r: FeatureRecord) {
+  archiveRecord.value = r
+  archiveDlg.value = true
+}
 
 // ---------- Executions tab (sidebar IA §4): this feature's agent pipelines ----------
 // Data: the existing GET /pipelines list filtered client-side by feature_id (zero backend change;
