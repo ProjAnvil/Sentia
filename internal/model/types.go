@@ -11,16 +11,26 @@ import (
 // ---------- C. Organization layer ----------
 
 type User struct {
-	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	Email        string    `json:"email" gorm:"uniqueIndex;size:255"`
-	Name         string    `json:"name" gorm:"size:255"`
-	PasswordHash string    `json:"-" gorm:"size:255"`
-	IsAdmin      bool      `json:"is_admin"`
-	ActiveGroup  string    `json:"active_group" gorm:"size:64;default:产品"` // the chatbot persona switches on the currently active group
-	CreatedAt    time.Time `json:"created_at"`
+	ID              int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Email           string    `json:"email" gorm:"uniqueIndex;size:255"`
+	Name            string    `json:"name" gorm:"size:255"`
+	PasswordHash    string    `json:"-" gorm:"size:255"`
+	IsAdmin         bool      `json:"is_admin"`
+	CredentialState string    `json:"credential_state" gorm:"size:16;default:normal"` // credential lifecycle: init / normal (disabled reserved, see constants)
+	InitialPassword string    `json:"-" gorm:"size:255"`                              // plaintext stash for hand-off display only; never serialized, never used for auth (onboarding spec §5.3)
+	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:产品"`        // the chatbot persona switches on the currently active group
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 func (User) TableName() string { return "users" }
+
+// Credential lifecycle states (member onboarding spec §5.4). CredentialStateDisabled
+// is a P2 placeholder: no disabling behavior exists in P0/P1.
+const (
+	CredentialStateInit     = "init"   // initial password pending self-reset by the member
+	CredentialStateNormal   = "normal" // credentials owned by the user themselves
+	CredentialStateDisabled = "disabled"
+)
 
 type Group struct {
 	ID   int64  `json:"id" gorm:"primaryKey;autoIncrement"`
