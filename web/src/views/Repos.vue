@@ -81,13 +81,16 @@
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
               <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" :aria-label="t('repo.moreAria')">{{ t('repo.more') }}</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
-                <!-- Force rebuild (SCV P1a Task 4): skips the incremental check; danger confirm dialog before the full rescan -->
+                <!-- Force rebuild (SCV P1a Task 4): skips the incremental check; danger confirm dialog before the full rescan.
+                     Disabled while ANY scan is in flight: scan() no-ops on the scanningId lock, and a confirmed
+                     destructive action must never silently do nothing (delete-item convention: plain :disabled,
+                     daisyUI menu dims it). -->
                 <li>
                   <button
                     style="min-height: 36px"
                     class="text-error"
                     :data-testid="`repo-scan-force-${row.id}`"
-                    :disabled="!canWrite"
+                    :disabled="!canWrite || !!scanningId"
                     @click="scanForce(row)"
                   >{{ t('scv.forceAction') }}</button>
                 </li>
