@@ -5,9 +5,12 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -235,6 +238,12 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 	if nodeID == "B4" {
 		if err := e.St.FreezeAllSpecShards(run.FeatureID); err != nil {
 			return err
+		}
+		// Archive the just-frozen shards as immutable knowledge records (knowledge-archive spec §4.2).
+		// Warn-only: the gate decision stands — a failed archive write must not block the flow, and
+		// saved rows with a failed index write stay indexed_at NULL for the compensation sweep.
+		if err := e.archiveFrozenSpecs(run.FeatureID); err != nil {
+			log.Printf("[workflow] archive frozen specs (feature %d): %v", run.FeatureID, err)
 		}
 	}
 	if to, ok := model.NodeAdvancesState[nodeID]; ok {
@@ -1265,10 +1274,101 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	if err := e.St.CreateRelease(rel); err != nil {
 		return nil, err
 	}
-	e.St.IndexEntity(store.ChunkSource{EntityType: "release", EntityID: rel.ID,
-		Title: "发布单 " + version, Text: rel.ReleaseNote + "\n" + rel.RollbackNote})
+	// Archive the release package as an immutable knowledge record (knowledge-archive spec §4.2). This
+	// replaces the former direct IndexEntity("release") call — the archive layer now owns the release
+	// index write, so the same text is never double-indexed. Warn-only: the release is already published
+	// and must not roll back because of archiving.
+	var caseLines strings.Builder
+	writeCaseLines(&caseLines, cases)
+	if err := e.archiveReleasePkg(rel, pass, fail, caseLines.String()); err != nil {
+		log.Printf("[workflow] archive release pkg (release %d): %v", rel.ID, err)
+	}
 	return map[string]any{"release_id": rel.ID, "version": version,
 		"template": tplName, "template_version": tplVer}, nil
+}
+
+// ---------- Knowledge archive (B4 freeze / B8 release, knowledge-archive spec §4.2) ----------
+
+// contentChecksum is the archive dedupe key material: hex(sha256(content)), computed caller-side
+// per the store contract (SaveKnowledgeRecord never derives it).
+func contentChecksum(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// archiveFrozenSpecs writes one immutable frozen_spec knowledge record per shard: the latest frozen
+// version of every system-requirement shard plus the legacy NULL group (store.LatestFrozenSpecShards
+// has exactly those NULL-safe semantics). SourceID is the shard identity (system_requirement_id, the
+// legacy NULL group archives under 0) and the title carries the feature title and frozen version for
+// the archive timeline. Re-freezing unchanged content dedupes on (source_type, source_id, checksum)
+// inside SaveKnowledgeRecord. Per-row failures are collected so one bad shard cannot drop the others;
+// the caller logs the joined error without blocking the gate.
+func (e *Engine) archiveFrozenSpecs(featureID int64) error {
+	feat, err := e.St.GetFeature(featureID)
+	if err != nil {
+		return fmt.Errorf("get feature %d: %w", featureID, err)
+	}
+	shards, err := e.St.LatestFrozenSpecShards(featureID)
+	if err != nil {
+		return fmt.Errorf("latest frozen shards: %w", err)
+	}
+	var errs []error
+	for _, sh := range shards {
+		srcID := int64(0) // legacy feature-level NULL shard archives under identity 0
+		if sh.SystemRequirementID != nil {
+			srcID = *sh.SystemRequirementID
+		}
+		rec := &model.KnowledgeRecord{
+			SourceType:  "frozen_spec",
+			SourceID:    srcID,
+			FeatureID:   featureID,
+			Title:       fmt.Sprintf("[%s] spec 冻结 v%d", feat.Title, sh.Version),
+			Content:     sh.Content,
+			Checksum:    contentChecksum(sh.Content),
+			EmbedderVer: store.LocalEmbedderVersion,
+		}
+		if err := e.saveAndIndexKnowledge(rec); err != nil {
+			errs = append(errs, fmt.Errorf("shard %d: %w", srcID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// archiveReleasePkg writes the release package as an immutable release_pkg knowledge record:
+// content = release note + rollback note + case-execution summary, SourceID = release ID, so the
+// published bundle stays retrievable after the feature's row history changes. Same warn-only
+// contract as archiveFrozenSpecs.
+func (e *Engine) archiveReleasePkg(rel *model.Release, pass, fail int, caseLines string) error {
+	feat, err := e.St.GetFeature(rel.FeatureID)
+	if err != nil {
+		return fmt.Errorf("get feature %d: %w", rel.FeatureID, err)
+	}
+	content := rel.ReleaseNote + "\n\n" + rel.RollbackNote + "\n\n## 用例执行\n" +
+		fmt.Sprintf("- 通过 %d\n- 失败 %d\n", pass, fail) + caseLines
+	rec := &model.KnowledgeRecord{
+		SourceType:  "release_pkg",
+		SourceID:    rel.ID,
+		FeatureID:   rel.FeatureID,
+		Title:       fmt.Sprintf("[%s] 发布 %s", feat.Title, rel.Version),
+		Content:     content,
+		Checksum:    contentChecksum(content),
+		EmbedderVer: store.LocalEmbedderVersion,
+	}
+	return e.saveAndIndexKnowledge(rec)
+}
+
+// saveAndIndexKnowledge persists one record (idempotent on the dedupe triple) and, only when a new
+// row was created, writes it into the vector index; a failed index write leaves indexed_at NULL so
+// the compensation sweep retries it.
+func (e *Engine) saveAndIndexKnowledge(rec *model.KnowledgeRecord) error {
+	created, err := e.St.SaveKnowledgeRecord(rec)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return nil
+	}
+	return e.St.IndexKnowledgeRecord(rec)
 }
 
 // ---------- Utilities ----------
