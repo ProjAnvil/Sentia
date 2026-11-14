@@ -2,7 +2,7 @@
 
 日期：2026-11-14 ｜ 状态：待批准（v3，三份合一单 spec）｜ 分支：`exp/rembed-embedder`（worktree `.worktrees/exp-rembed`，基线含 rembed 实验 e5f07a3）
 
-**本文是唯一规格**：产品、架构、UI/UX、测试矩阵合一。合并不改变任何已拍板定案，冲突处按「仓库实证优先」裁定并在文中标注（合并裁定 #M1-#M8）。
+**本文是唯一规格**：产品、架构、UI/UX、测试矩阵合一。合并不改变任何已拍板定案，冲突处按「仓库实证优先」裁定并在文中标注（合并裁定 #M1-#M5，见附录）。
 
 ## 0. 背景、范围与术语
 
@@ -83,7 +83,7 @@ And indexed_at 非空的记录显示「已入索引」（badge-ghost），悬浮
 ```gherkin
 Given 功能 #M 从未产生归档记录
 When 我打开其「交付档案」tab
-Then 我看到空态：「暂无归档记录。spec 冻结（B4）与发布（B8）后将自动归档。」
+Then 我看到空态：「暂无归档记录。spec 冻结（B4）与发布（B8）后将自动归档。」（empty 与 emptyHint 两键各成句，拼接展示）
 And 无报错、无残留加载态、不做引导按钮（冻结/发布是流程动作，非本页可发起）
 ```
 
@@ -123,7 +123,7 @@ type KnowledgeRecord struct {
     FeatureID   int64  `gorm:"index"`
     Title       string `gorm:"size:255"`
     Content     string `gorm:"type:text"`
-    Checksum    string `gorm:"size:64"`   // sha256(content)，幂等去重
+    Checksum    string `gorm:"size:64;uniqueIndex:idx_kr_dedupe,priority:3"` // sha256(content)，幂等去重（三列唯一索引，SourceType/SourceID priority 1/2）
     EmbedderVer string `gorm:"size:32"`   // 写入时 Embedder 版本（期2 消费）
     IndexedAt   *time.Time               // nil=未入索引（补偿判据）
     CreatedAt   time.Time
@@ -133,8 +133,12 @@ func (KnowledgeRecord) TableName() string { return "knowledge_records" }
 
 - AutoMigrate 注册 store.go migrateBase。索引实体类型 `"archive"`（ChunkSource.EntityType 新值，AllowedRoles 空=全员）
 - **SourceID 语义（builder check 定案）**：`frozen_spec` → 稳定分片身份 `system_requirement_id`（NULL 分片=0），**不用 specs 版本行 id**（SaveSpec 每次必插新行，行 id 不稳定）；`release_pkg` → `release.ID`。同分片内容不变重冻=去重；新版本内容=新记录（归档语义）
-- `internal/store/knowledge.go`：`SaveKnowledgeRecord`（按 (source_type, source_id, checksum) 幂等 upsert）/ `ListKnowledgeRecords(featureID)` / `ListKnowledgeRecordsBySource` / `IndexKnowledgeRecord`（封装 IndexEntity，成功回填 indexed_at）
-- 归档写行+索引失败**不阻塞主流程**：先落行（IndexedAt=nil），索引失败记日志，下次触发或启动补偿扫 `indexed_at IS NULL` 补索引
+- `internal/store/knowledge.go`：
+  - `SaveKnowledgeRecord`（幂等 upsert：**先查后插 + 三列唯一索引兜底** `uniqueIndex:(source_type, source_id, checksum)`，对齐 SaveKBDoc 先查语义）
+  - `ListKnowledgeRecords(featureID)` / `ListKnowledgeRecordsBySource(sourceType, sourceID)`（两者均有 store 层测试，BySource 不上 HTTP）
+  - `IndexKnowledgeRecord`（封装 IndexEntity，成功回填 indexed_at）
+  - `LatestFrozenSpecShards(featureID)`（**新增查询**：逐 shard 含 NULL 组取冻结最新行。不能用现成 `LatestFrozenSpecShard`（agent.go:515，`system_requirement_id = ?` 匹配不到 NULL 行）也不能用 `LatestSpec(fid,0)`（shard-agnostic，会把某 shard 行误当 NULL 组重复归档））
+- 归档写行+索引失败**不阻塞主流程**：先落行（IndexedAt=nil），索引失败记日志；**补偿扫描挂载点（审计定案）**：`openStoreWithEmbedder` helper 内（三进程统一：serve/demoCmd/agent），启动后后台 goroutine 扫 `indexed_at IS NULL` 行补索引（带日志，一次即止）
 - **不建 FK**：feature 删除后记录存续为孤儿档案
 
 ### 4.2 触发点（engine）
@@ -188,7 +192,7 @@ created_at 倒序卡片流（同刻 id 降序兜底），**不按 source_type �
 | `api/featureRecords.ts` | listFeatureRecords(id) / getFeatureRecord(id, recordId)，对齐 api/defects.ts 域拆分 |
 | `ui/labels.ts` 增量 | recordTypeName / recordTypeBadgeClass / indexedBadgeClass |
 
-FeatureDetail 改动：TABS 追加 records 项（§3.2）；面板区 `<ArchiveTab v-else-if="tab === 'records'" :feature-id="featureId" />`；本次一并补齐 tab 按钮的 role=tablist/tab/aria-selected 方向键导航（若尚未迁移）。
+FeatureDetail 改动：TABS 追加 records 项（§3.2）；面板区 `<ArchiveTab v-else-if="tab === 'records'" :feature-id="featureId" />`。tablist 契约（role=tablist/tab/aria-selected + ArrowLeft/Right）**已具备**（FeatureDetail.vue:230-239, 1120-1125，审计核实），新 tab 自动继承，无需额外迁移工作。
 
 ## 6. 期2 · 产品+UIUX：Embedding 设置
 
@@ -300,8 +304,8 @@ type VersionedEmbedder interface { Embedder; Version() string }
 |---|---|
 | G1 | B4 冻结后 knowledge_records 出现 frozen_spec 行，SourceID=system_requirement_id（NULL 分片=0），title 含 feature 名与版本号 |
 | G2 | B8 发布后出现 release_pkg 行，SourceID=release.ID，content 含 ReleaseNote/RollbackNote/用例汇总 |
-| G3 | checksum 幂等：同内容重冻/重发布行数不变；内容变更后 +1 |
-| G4 | OpenPlain 下索引失败不阻塞：落行成功且 indexed_at=nil，补偿扫描 stub 计数正确 |
+| G3 | checksum 幂等：同内容重冻/重发布行数不变；内容变更后 +1；`ListKnowledgeRecordsBySource` store 层查询正确（frozen_spec 按分片聚合、release_pkg 按 release 聚合） |
+| G4 | 索引失败不阻塞：**注入 stub Embedder（Embed 返回 error）**下落行成功且 indexed_at 保持 nil（注意：OpenPlain+nil Emb 时 IndexEntity 静默 return nil，naive 实现会误回填——本条专门防这个）；补偿扫描 stub 计数正确 |
 | G5 | 列表端点返回字段（无 content）、created_at DESC；feature 不存在 → FEATURE_NOT_FOUND |
 | G6 | 详情端点返回全文；跨 feature rid → NOT_FOUND；feature 删除后 → FEATURE_NOT_FOUND（孤儿行仍在库） |
 | G7 | 非 feature:read 角色 → 读侧门拒绝 |
@@ -312,17 +316,19 @@ type VersionedEmbedder interface { Embedder; Version() string }
 | G8 | PUT /settings provider 写入成功且审计 settings.update |
 | G9 | provider 非枚举值 → 400 EMBED_PROVIDER_INVALID（i18n 双语文案存在性一并断言） |
 | G10 | RembedEmbedder.Version()=`rembed:<model>`；LocalEmbedder 兜底 local-v1；registry 默认 local、rembed 构造失败传播 |
-| G11 | ReindexDomain SQL 语义（OpenPlain+手工构造 vec_chunks 行）：迁入目标域、跳过 chat、原域保留 |
+| G11 | ReindexDomain 拆两层测（审计定案，OpenPlain 下写目标域必失败故不端到端）：①候选行收集函数（vec0 无关）：选 from 域、跳过 entity_type='chat'、含 Title+ChunkText 原串；②写路径失败传播：OpenPlain（vec0 表缺失）+ stub Embedder 断言错误冒泡不落半行数据 |
 
 ### 10.2 覆盖率门禁（用户要求，本期新增）
 
 - Go：新增/改动包（internal/store、internal/embed、internal/workflow 归档函数、internal/server 新端点）行覆盖率 **≥75%**，`go test ./... -coverprofile` + `go tool cover -func` 校验新增函数；不达标的函数在 PR 说明列白名单与理由
-- 前端：新组件（ArchiveTab/Card/Modal、Embedding 分组）vitest 行覆盖率 **≥70%**（`vitest run --coverage`）；api/featureRecords.ts 与 labels 增量函数全覆盖
+- 前端：新组件（ArchiveTab/Card/Modal、Embedding 分组）vitest 行覆盖率 **≥70%**（`test:unit:coverage` 脚本与 @vitest/coverage-v8 已在 web/package.json，**需在 vitest.config.ts 补 coverage thresholds 块**；组件测试按仓库既有约定逐文件 `// @vitest-environment jsdom` docblock）；api/featureRecords.ts 与 labels 增量函数全覆盖
 - 覆盖率报告不阻塞既有代码的存量数字，只约束本期新增面
 
 ### 10.3 Playwright e2e（真实服务，vec0 可用）
 
 期1（E1-E6）：E1 tab 存在可切换+方向键；E2 归档列表渲染（卡片含类型徽标文案、倒序，data-testid 定位）；E3 详情全文（只读 pre、详情区无编辑控件——**关闭按钮除外**，合并裁定 #M5）；E4 空态；E5 索引徽章（待索引可见）；E6 i18n 切 en（tab 名/空态/hint 英文）。另加一条归档索引可达性（chatbot 检索路径或 vec 断言）。
+
+**E 系列前置数据（审计定案）**：demo seed 现只跑到 B1 gate（demo.go:292-301），不产生冻结/发布——**扩展 demo seed 直写造数**：对 demo 主 feature 直写 `SaveSpec(freeze=true)`（含 NULL 组与一个分片）+ `CreateRelease`，产生已冻结+已发布 feature；E5 的「待索引」行由 demo 直插一条 `indexed_at=nil` 的 knowledge_record（GORM Create 不走 IndexKnowledgeRecord，天然待索引）。
 期2（E7-E12）：E7 Embedding 分组渲染+重启 hint 常驻；E8 rembed 网络提醒条件显隐；E9 保存成功 toast+回读；E10 API 直发非法 provider → 400 data-code；E11 非 admin → PERM_DENIED；E12 全量 e2e 零回归。
 
 ### 10.4 人工验收（不进 CI，写进 PR 描述）
