@@ -44,6 +44,7 @@ import (
 	"sentia/internal/perception"
 	"sentia/internal/prddoc"
 	"sentia/internal/probe"
+	"sentia/internal/scvembed"
 	"sentia/internal/scvrun"
 	"sentia/internal/secrets"
 	"sentia/internal/sense"
@@ -63,6 +64,7 @@ type Server struct {
 	G             *graph.Graph
 	ProbeDisabled []string
 	scv           *scvrun.Runner       // SCV engine exec handle (nil = engine not installed; scan chain degrades to the native sense path)
+	scvEmbed      scvEmbedRunner       // in-process agent-mode SCV path (structure + AI docs via the injected host agent; nil-safe like scv)
 	Knot          *knot.Knot           // embedded API management engine (one per process; chatbot/workflow call Import/Export directly)
 	mcpSrv        *mcpserver.MCPServer // cached embedded MCP server instance (buildMCPServer is idempotent; reused in-process by the Task 9 perception agent)
 	// agentExecutorsMounted marks executor registration done (mountAgentRoutes; avoids duplicate
@@ -93,7 +95,14 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
 		log.Printf("server: repo group association backfill failed: %v", err)
 	}
-	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvrun.Detect(dataDir)}
+	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvrun.Detect(dataDir),
+		scvEmbed: scvembed.New(scvembed.Deps{
+			Root: context.Background(), // runs derive from the scan caller's ctx; the root only anchors supervisor-owned unwind
+			Home: filepath.Join(dataDir, "scv"),
+			// NewModel reuses the perception settings reader (llm.base/model/key):
+			// settings-page changes take effect on the next scan, no restart.
+			NewModel: func() (language.ChatModel, error) { return perception.NewChatModel(st) },
+		})}
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
 	// are kept as-is and only bound to registry codes here — exits without an explicit code
 	// still resolve to one via Respond's second-level decoding. Idempotent: re-registering the same sentinel is a no-op.
@@ -123,6 +132,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	errcode.RegisterSentinel(scvrun.ErrCancelled, errcode.SCV_CANCELLED)
 	errcode.RegisterSentinel(scvrun.ErrTimeout, errcode.SCV_TIMED_OUT)
 	errcode.RegisterSentinel(scvrun.ErrRunFailed, errcode.SCV_RUN_FAILED)
+	// Agent-mode docgen sentinels (scvembed, 2026-11-15): the two failure
+	// shapes with no subprocess counterpart; every other agent-mode failure
+	// wraps the scvrun family bound above.
+	errcode.RegisterSentinel(scvembed.ErrDocGenFailed, errcode.SCV_DOCGEN_FAILED)
+	errcode.RegisterSentinel(scvembed.ErrStageTimeout, errcode.SCV_STAGE_TIMEOUT)
 	errcode.RegisterSentinel(codeprofile.ErrNotBuilt, errcode.SCV_GRAPH_NOT_FOUND)
 	// Gate-wait notifications: audit + CI webhook (the confirmer receives them via a subscribed bot).
 	e.OnGateWait = func(featureID int64, nodeID, title string) {
@@ -1175,7 +1189,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	go func(repoID int64) {
 		senseSem <- struct{}{}
 		defer func() { <-senseSem }()
-		stats, err := s.SenseRepo(repoID, false)
+		stats, err := s.SenseRepo(repoID, false, "")
 		if err != nil {
 			log.Printf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err)
 			return
@@ -1521,9 +1535,9 @@ func repoSenseSkip(force bool, head, lastHead string, indexedFiles int) bool {
 // SCV failures are partial success (spec 1.1): embedded in the returned stats, never a returned error; only native-chain failures fail the call.
 // Progress bookends (spec 1.2): the call opens the repo's progress slot as running/cloning and closes it with the terminal state (done/skipped/failed,
 // native errors included); the terminal state stays served by GET /repos/:id/scan/progress until this repo's next scan starts.
-func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
+func (s *Server) SenseRepo(repoID int64, force bool, lang string) (map[string]any, error) {
 	s.scanStart(repoID, force)
-	stats, err := s.senseRepo(repoID, force)
+	stats, err := s.senseRepo(repoID, force, lang)
 	s.scanFinish(repoID, stats, err)
 	return stats, err
 }
@@ -1532,7 +1546,7 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 // synthetic stages into the progress slot (cloning -> indexing -> docs);
 // the SCV segment passes the engine's own stage names through
 // runScvStructure's onEvent wiring (spec 1.2: no jobs/events.jsonl reads).
-func (s *Server) senseRepo(repoID int64, force bool) (map[string]any, error) {
+func (s *Server) senseRepo(repoID int64, force bool, lang string) (map[string]any, error) {
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
 		return nil, err
@@ -1627,7 +1641,7 @@ func (s *Server) senseRepo(repoID int64, force bool) (map[string]any, error) {
 	// produced the file index and four-piece set. A failed run is partial
 	// success (spec 1.1): the {code, message} error rides inside the stats
 	// map, SenseRepo never fails on the SCV step and the scan stays a 200.
-	scvStats := s.runScvStructure(repoID, root, force)
+	scvStats := s.runScvStructure(repoID, root, force, lang)
 	// HEAD is recorded once the native chain has succeeded, regardless of
 	// the SCV outcome (spec 0): gating the write-back on graph success made
 	// every round a full native re-run after one SCV failure. The write
@@ -1650,7 +1664,38 @@ func (s *Server) senseRepo(repoID int64, force bool) (map[string]any, error) {
 // events pass the stage name through (Stage + Stages), degraded events append
 // their reason, and every event's job id lands in JobID — live progress for
 // a poller while the subprocess streams.
-func (s *Server) runScvStructure(repoID int64, root string, force bool) map[string]any {
+//
+// scvEmbedRunner is the narrow seam of the in-process agent-mode SCV
+// path (spec 2026-11-15 ADR-1): *scvembed.Runner satisfies it; tests
+// inject fakes to pin the path selection without an engine runtime.
+type scvEmbedRunner interface {
+	Active() bool
+	Run(ctx context.Context, source, project string, force bool, lang string, onEvent func(scvrun.Event)) (*scvembed.Result, error)
+}
+
+// scanLang resolves the doc-asset language for the agent-mode SCV step
+// from the request's Accept-Language: AcceptsLanguages prefix-matches
+// (en-US -> en, zh-CN -> zh) and returns "" on no match, where the
+// engine's zh default applies — the same zh-first posture as Sentia's
+// i18n. (c.Accepts is NOT usable here: it falls back to the first
+// provided option for every header, language or not.)
+func scanLang(c *fiber.Ctx) string {
+	if matched := c.AcceptsLanguages("zh", "en"); matched != "" {
+		return matched
+	}
+	return "zh"
+}
+
+// runScvStructure is the SCV path selector of SenseRepo (spec 2026-11-15
+// ADR-1): agent-mode in-process first (structure + four AI documents via
+// the injected host agent — model configured and runtime present), then
+// the subprocess structure-only path, then engine-absent. Exactly one SCV
+// path runs per scan; mutual exclusion across the two paths is the
+// engine's shared per-analysis-dir flock.
+func (s *Server) runScvStructure(repoID int64, root string, force bool, lang string) map[string]any {
+	if s.scvEmbed != nil && s.scvEmbed.Active() {
+		return s.runScvAgent(repoID, root, force, lang)
+	}
 	r := s.scv
 	if !r.Available() {
 		return map[string]any{"available": false}
@@ -1678,6 +1723,54 @@ func (s *Server) runScvStructure(repoID int64, root string, force bool) map[stri
 		"available": true, "job": res.JobID, "state": res.State,
 		"skipped": res.Skipped, "stages": res.Stages, "analysis_dir": res.AnalysisDir,
 		"graph": codeprofile.Exists(r.Home, repoID), "graph_path": vg,
+	}
+	if res.Skipped {
+		stats["skip_reason"] = res.SkippedReason
+	}
+	if len(res.Degraded) > 0 {
+		stats["degraded"] = res.Degraded
+	}
+	return stats
+}
+
+// runScvAgent is the agent-mode branch of runScvStructure: one in-process
+// engine run producing the structure graph AND the four AI documents via
+// the injected host agent. The stats contract mirrors the subprocess
+// branch (partial success, scvErrorDetail on failure, graph keys from the
+// shared home) plus the agent-only keys: engine ("agent"), docs (the
+// generated document paths), and lang. The progress wiring is identical —
+// the engine's event vocabulary is the same over both paths.
+func (s *Server) runScvAgent(repoID int64, root string, force bool, lang string) map[string]any {
+	if lang == "" {
+		lang = "zh"
+	}
+	home := filepath.Join(s.DataDir, "scv")
+	res, err := s.scvEmbed.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, lang, func(ev scvrun.Event) {
+		switch ev.Type {
+		case "stage_started":
+			s.scanStage(repoID, ev.Stage)
+			s.scanJob(repoID, ev.ID)
+		case "degraded":
+			if reason, _ := ev.Detail["reason"].(string); reason != "" {
+				s.scanDegraded(repoID, reason)
+			}
+		}
+	})
+	if err != nil {
+		return map[string]any{
+			"available": true, "engine": "agent", "state": "failed", "lang": lang,
+			"graph": codeprofile.Exists(home, repoID),
+			"error": scvErrorDetail(err),
+		}
+	}
+	stats := map[string]any{
+		"available": true, "engine": "agent", "job": res.JobID, "state": res.State,
+		"skipped": res.Skipped, "stages": res.Stages, "analysis_dir": res.AnalysisDir,
+		"graph": codeprofile.Exists(home, repoID), "graph_path": codeprofile.Path(home, repoID),
+		"lang": lang,
+	}
+	if len(res.Docs) > 0 {
+		stats["docs"] = res.Docs
 	}
 	if res.Skipped {
 		stats["skip_reason"] = res.SkippedReason
@@ -1985,7 +2078,7 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 		Force bool `json:"force"`
 	}
 	_ = c.BodyParser(&body)
-	result, err := s.SenseRepo(id, body.Force)
+	result, err := s.SenseRepo(id, body.Force, scanLang(c))
 	if err != nil {
 		// Only native-chain errors reach here — SCV step failures are
 		// partial success inside result.scv (spec 1.1), so no SCV_ code
@@ -2145,7 +2238,7 @@ func (s *Server) handleGenKB(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.SenseRepo(id, true)
+	result, err := s.SenseRepo(id, true, scanLang(c))
 	if err != nil {
 		// Same passthrough rule as handleScanRepo: only native-chain errors
 		// reach here (SCV failures ride inside result.scv as partial

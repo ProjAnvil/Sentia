@@ -167,7 +167,7 @@ func serve() {
 				}
 				for _, r := range repos {
 					if r.LocalPath != "" || gitutil.IsRemoteURL(r.URL) {
-						stats, err := srv.SenseRepo(r.ID, false)
+						stats, err := srv.SenseRepo(r.ID, false, "")
 						if err != nil {
 							log.Printf("repo %d incremental perception failed: %v", r.ID, err)
 							continue

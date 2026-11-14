@@ -14,9 +14,10 @@ package errcode
 // defect domain beyond the error-code tables (DEFECT_NOT_FOUND/
 // DEFECT_STATE_INVALID): 48 + 2 = 50 codes registered. The member onboarding
 // spec §6.3 (2026-11-14) appends the USER_ credential family (+3 = 53). The
-// SCV engine integration (2026-11-14) appends the SCV_ family (+8), and the
-// rembed spec §7 (2026-11-14) appends the embedding provider guard (+1):
-// 53 + 8 + 1 = 62 codes registered.
+// SCV engine integration (2026-11-14) appends the SCV_ family (+8), the
+// scvembed agent-mode doc generation (2026-11-15) appends the two docgen
+// failure codes (+2), and the rembed spec §7 (2026-11-14) appends the
+// embedding provider guard (+1): 53 + 8 + 2 + 1 = 64 codes registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -95,7 +96,9 @@ const (
 	USER_MUST_CHANGE_CREDENTIALS      Code = "USER_MUST_CHANGE_CREDENTIALS"
 	// SCV engine integration (2026-11-14, scvrun/codeprofile packages)
 	// appends the SCV_ family (+8): one per typed subprocess outcome
-	// plus the two read-side graph codes (absent vs unreadable).
+	// plus the two read-side graph codes (absent vs unreadable). The
+	// agent-mode doc generation path (2026-11-15, scvembed package)
+	// appends the two docgen failure codes (+2).
 	SCV_RUN_FAILED           Code = "SCV_RUN_FAILED"
 	SCV_ENV_INCOMPLETE       Code = "SCV_ENV_INCOMPLETE"
 	SCV_RUN_LOCKED           Code = "SCV_RUN_LOCKED"
@@ -104,8 +107,14 @@ const (
 	SCV_TIMED_OUT            Code = "SCV_TIMED_OUT"
 	SCV_GRAPH_NOT_FOUND      Code = "SCV_GRAPH_NOT_FOUND"
 	SCV_GRAPH_UNREADABLE     Code = "SCV_GRAPH_UNREADABLE"
+	// scvembed agent mode: the injected agent failed a document attempt
+	// (engine wire code DOCGEN_FAILED) after retries.
+	SCV_DOCGEN_FAILED Code = "SCV_DOCGEN_FAILED"
+	// scvembed agent mode: one document attempt exceeded its budget
+	// (engine wire code STAGE_TIMEOUT).
+	SCV_STAGE_TIMEOUT Code = "SCV_STAGE_TIMEOUT"
 	// rembed spec §7 (2026-11-14) appends the embedding settings guard (+1):
-	// 53 + 8 SCV + 1 embed = 62 registered. PUT /settings rejects llm.embed_provider
+	// 53 + 8 SCV + 2 scvembed + 1 embed = 64 registered. PUT /settings rejects llm.embed_provider
 	// values outside {local, rembed} with this code (i18n key
 	// err.EMBED_PROVIDER_INVALID).
 	EMBED_PROVIDER_INVALID Code = "EMBED_PROVIDER_INVALID"
@@ -312,6 +321,13 @@ func init() {
 	// snapshot version skew after an engine upgrade; a rescan (not "go
 	// scan") is the remedy, hence a distinct code from NOT_FOUND.
 	Register(SCV_GRAPH_UNREADABLE, 502, "SCV structure graph unreadable (engine/version skew): {err}")
+	// scvembed agent mode: the injected langchain agent failed a document
+	// attempt after retries (DOCGEN_FAILED); partial success — the scan
+	// stays a 200 with the code riding in stats.scv.error.
+	Register(SCV_DOCGEN_FAILED, 502, "SCV agent document generation failed: {err}")
+	// scvembed agent mode: one document attempt exceeded its per-attempt
+	// budget (STAGE_TIMEOUT).
+	Register(SCV_STAGE_TIMEOUT, 504, "SCV document stage exceeded its time budget")
 
 	// --- Embedding settings (rembed spec §7, 2026-11-14) ---
 

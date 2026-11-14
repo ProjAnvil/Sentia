@@ -130,6 +130,9 @@ export default {
     SCV_TIMED_OUT: '结构图构建超时',
     SCV_GRAPH_NOT_FOUND: '该代码库暂无结构图（需在 SCV 引擎可用时执行感知）',
     SCV_GRAPH_UNREADABLE: '结构图数据无法读取（引擎版本可能不匹配），请重扫或检查 SCV 安装',
+    // scvembed agent mode (agent-injected doc generation)
+    SCV_DOCGEN_FAILED: 'AI 文档生成失败（SCV agent 模式）',
+    SCV_STAGE_TIMEOUT: '单份文档生成超时',
     // rembed spec §8: embedding provider enum rejection (G9 toast copy)
     EMBED_PROVIDER_INVALID: '提供方无效，请从下拉列表中选择',
   },

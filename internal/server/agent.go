@@ -322,7 +322,8 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	}
 
 	// Side-effect chain: perceive repo (ensure clone + get HEAD) -> freeze snapshots -> create pipeline.
-	sensed, err := s.SenseRepo(body.RepoID, false)
+	// No request locale here (bot/executor path): the engine's zh default applies.
+	sensed, err := s.SenseRepo(body.RepoID, false, "")
 	if err != nil {
 		// Only native-chain errors surface here: store sentinels decode
 		// through their own code; the untyped remainder (clone/walk

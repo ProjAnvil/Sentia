@@ -130,6 +130,9 @@ export default {
     SCV_TIMED_OUT: 'Structure-graph build timed out',
     SCV_GRAPH_NOT_FOUND: 'No structure graph for this repo yet (scan with the SCV engine available)',
     SCV_GRAPH_UNREADABLE: 'Structure graph unreadable (engine version skew); rescan or check the SCV install',
+    // scvembed agent mode (agent-injected doc generation)
+    SCV_DOCGEN_FAILED: 'AI document generation failed (SCV agent mode)',
+    SCV_STAGE_TIMEOUT: 'A document exceeded its generation budget',
     // rembed spec §8: embedding provider enum rejection (G9 toast copy)
     EMBED_PROVIDER_INVALID: 'Invalid provider. Please choose from the list',
   },

@@ -93,17 +93,21 @@ var specTable = []struct {
 	{"SCV_TIMED_OUT", 504, "SCV run exceeded its time budget"},
 	{"SCV_GRAPH_NOT_FOUND", 404, "no structure graph for repo (scan with the SCV engine available first)"},
 	{"SCV_GRAPH_UNREADABLE", 502, "SCV structure graph unreadable (engine/version skew): {err}"},
+	// SCV agent-mode doc generation (2026-11-15, scvembed package)
+	{"SCV_DOCGEN_FAILED", 502, "SCV agent document generation failed: {err}"},
+	{"SCV_STAGE_TIMEOUT", 504, "SCV document stage exceeded its time budget"},
 	// rembed spec §7 (2026-11-14): embedding provider enum guard on PUT /settings
 	{"EMBED_PROVIDER_INVALID", 400, "invalid embed provider {provider} (want local or rembed)"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 62 codes (48 spec-table + 2 defect rows + 3 onboarding
-// USER_ rows + 8 SCV engine rows + 1 rembed embedding row), each with the
+// spec list: exactly the 64 codes (48 spec-table + 2 defect rows + 3 onboarding
+// USER_ rows + 8 SCV engine rows + 2 scvembed docgen rows + 1 rembed embedding
+// row), each with the
 // spec's HTTP status and verbatim message template, and well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 62 {
-		t.Fatalf("hardcoded spec table must hold 62 codes, got %d", len(specTable))
+	if len(specTable) != 64 {
+		t.Fatalf("hardcoded spec table must hold 64 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))
