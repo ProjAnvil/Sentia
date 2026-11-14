@@ -386,6 +386,11 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/features/:id/spec", s.handleSaveSpec)
 	api.Put("/features/:id/plan", s.handleSavePlan)
 	api.Get("/features/:id/specs", s.handleListSpecs)
+	// Knowledge archive read side (knowledge-archive spec §3.3): the feature's delivery-archive
+	// timeline plus the read-only full-text detail. No own guard — both ride the group GET
+	// feature:read gate like the other feature GETs.
+	api.Get("/features/:id/records", s.handleFeatureRecords)
+	api.Get("/features/:id/records/:recordId", s.handleFeatureRecordDetail)
 
 	// Material linkage v2 (spec §9.2): PRD<->repo one-hop declarations (coexists with B-layer item attachments)
 	api.Get("/features/:id/repos", s.handleFeatureRepos)
@@ -3609,6 +3614,74 @@ func (s *Server) handleListSpecs(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
+}
+
+// featureRecordRow is the list projection of a knowledge record (knowledge-archive spec §3.3):
+// the timeline-card fields only — content is deliberately absent from the list and reachable
+// solely through the detail endpoint.
+type featureRecordRow struct {
+	ID         int64      `json:"id"`
+	SourceType string     `json:"source_type"`
+	Title      string     `json:"title"`
+	CreatedAt  time.Time  `json:"created_at"`
+	IndexedAt  *time.Time `json:"indexed_at"`
+}
+
+// handleFeatureRecords serves GET /features/:id/records: one feature's archive timeline in the
+// store's fixed created_at DESC / id DESC order (single-timeline contract, spec §5.1), unpaged
+// and with no sort parameter (spec §3.3). A record-free feature answers 200 with an empty array;
+// an unknown feature reuses FEATURE_NOT_FOUND.
+func (s *Server) handleFeatureRecords(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	if _, err := s.St.GetFeature(id); err != nil {
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
+	}
+	recs, err := s.St.ListKnowledgeRecords(id)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	rows := make([]featureRecordRow, 0, len(recs)) // make: empty features render [], not null
+	for i := range recs {
+		rows = append(rows, featureRecordRow{
+			ID:         recs[i].ID,
+			SourceType: recs[i].SourceType,
+			Title:      recs[i].Title,
+			CreatedAt:  recs[i].CreatedAt,
+			IndexedAt:  recs[i].IndexedAt,
+		})
+	}
+	return c.JSON(fiber.Map{"records": rows})
+}
+
+// handleFeatureRecordDetail serves GET /features/:id/records/:recordId: one record's full text
+// for the read-only detail modal (US-2). A recordId that is non-numeric, unknown, or belonging
+// to another feature reuses the generic NOT_FOUND; an unknown feature keeps FEATURE_NOT_FOUND.
+func (s *Server) handleFeatureRecordDetail(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	if _, err := s.St.GetFeature(id); err != nil {
+		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
+	}
+	recID, _ := idParam(c, "recordId") // non-numeric → 0, matches no row → NOT_FOUND
+	recs, err := s.St.ListKnowledgeRecords(id)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	for i := range recs {
+		// Ownership check: the list is already feature-scoped, but the row must explicitly
+		// belong to this feature (spec §3.3 recordId contract) — never leak across features.
+		if recs[i].ID == recID && recs[i].FeatureID == id {
+			r := recs[i]
+			return c.JSON(fiber.Map{
+				"id":          r.ID,
+				"source_type": r.SourceType,
+				"title":       r.Title,
+				"content":     r.Content,
+				"created_at":  r.CreatedAt,
+				"indexed_at":  r.IndexedAt,
+			})
+		}
+	}
+	return errcode.Fail(c, errcode.NOT_FOUND)
 }
 
 func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
