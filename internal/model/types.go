@@ -862,7 +862,7 @@ type KnowledgeRecord struct {
 	Title       string     `gorm:"size:255"`
 	Content     string     `gorm:"type:text"`
 	Checksum    string     `gorm:"size:64;uniqueIndex:idx_kr_dedupe,priority:3"` // hex(sha256(content)), caller-computed
-	EmbedderVer string     `gorm:"size:32"`     // embedder version at write time (phase 2 domain backfill)
+	EmbedderVer string     `gorm:"size:64"`     // embedder version at write time (phase 2 domain backfill); size matches VecChunk.EmbedderVer — "rembed:<hf ref>" domain strings exceed 32 chars
 	IndexedAt   *time.Time                      // nil = not yet in the vector index (compensation scan criterion)
 	CreatedAt   time.Time
 }

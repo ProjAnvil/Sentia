@@ -38,10 +38,11 @@ export default defineConfig({
         `mkdir -p /tmp/sentia-e2e`,
         `go build -o ${BIN} ../cmd/sentia`,
         `rm -rf ${DATA_DIR}`,
-        `${BIN} demo --data ${DATA_DIR}`,
-        // SENTIA_NO_BOOT_SWEEP: the demo seed plants one deliberately-pending knowledge
-        // record for the pending-index badge specs (feature-archive E2/E5); the phase-2
-        // boot sweep would consume it before any test observes it.
+        // SENTIA_NO_BOOT_SWEEP gates both processes that run the boot sequence: the demo
+        // seed plants one deliberately-pending knowledge record for the pending-index
+        // badge specs (feature-archive E2/E5), and the phase-2 boot sweep in either the
+        // demo or the serve process would consume it before any test observes it.
+        `SENTIA_NO_BOOT_SWEEP=1 ${BIN} demo --data ${DATA_DIR}`,
         `SENTIA_NO_BOOT_SWEEP=1 exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
       ].join(' && '),
       url: `${BASE}/`,

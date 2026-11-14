@@ -113,6 +113,66 @@ func TestSelectEmbedderRembedErrorHint(t *testing.T) {
 	}
 }
 
+// stubDimEmbedder satisfies store.Embedder with a fixed dimension — enough to drive
+// checkEmbedderDim's arms without loading a model (Embed is never called; RembedEmbedder's
+// Dim comes from the loaded model, and NewForProvider cannot be substituted with a stub).
+type stubDimEmbedder struct{ dim int }
+
+func (e stubDimEmbedder) Dim() int { return e.dim }
+func (e stubDimEmbedder) Embed(string) ([]float32, error) {
+	return nil, errors.New("stub: not implemented")
+}
+
+// TestCheckEmbedderDim covers the boot dim guard's outcomes: the local hash embedder
+// (the store.EmbedDim contract) passes, any other matching width passes, and a mismatch
+// fails naming the configured model ref, the actual and expected dimensions, and the
+// fixed-at-creation vec0 table so the operator knows re-creating the index is the only
+// way to change the expected side.
+func TestCheckEmbedderDim(t *testing.T) {
+	tests := []struct {
+		name     string
+		emb      store.Embedder
+		modelRef string
+		wantErr  bool
+		frags    []string // fragments the error must carry (wantErr only)
+	}{
+		{name: "local hash embedder passes", emb: embed.NewLocal(store.EmbedDim), modelRef: ""},
+		{name: "matching width passes", emb: stubDimEmbedder{dim: store.EmbedDim}, modelRef: "intfloat/multilingual-e5-small"},
+		{
+			name:     "mismatch fails with ref, dims, and vec0 hint",
+			emb:      stubDimEmbedder{dim: 1024},
+			modelRef: "BAAI/bge-m3",
+			wantErr:  true,
+			frags:    []string{"BAAI/bge-m3", "1024", "384", "vec0"},
+		},
+		{
+			name:    "mismatch with empty ref names the default model",
+			emb:     stubDimEmbedder{dim: 768},
+			wantErr: true,
+			frags:   []string{embed.DefaultRembedRef, "768"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkEmbedderDim(tt.emb, tt.modelRef)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("checkEmbedderDim() error = nil, want dimension mismatch (emb dim %d)", tt.emb.Dim())
+				}
+				for _, frag := range tt.frags {
+					if !strings.Contains(err.Error(), frag) {
+						t.Fatalf("checkEmbedderDim() error = %q, must contain %q", err.Error(), frag)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("checkEmbedderDim() unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 // TestOpenStoreWithEmbedderDefaultLocal: the zero-config happy path — no settings, no
 // wire hook — opens the store, selects the local embedder, and stamps the local-v1
 // retrieval domain (EmbedderVersion proves SetEmbedder ran). The rebuild gate is a

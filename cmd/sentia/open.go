@@ -120,7 +120,10 @@ func maybeRebuildDomain(st *store.Store, ver string) {
 //
 // A rembed load failure is returned as an error instead of os.Exit so the decision point
 // stays unit-testable; the error carries the REMBED_CACHE location and the first-run
-// download note because an offline first start is the dominant failure mode.
+// download note because an offline first start is the dominant failure mode. After a
+// successful construction the embedder's Dim() is validated against store.EmbedDim
+// (checkEmbedderDim): llm.embed_model is free text, so a wrong-width model would
+// otherwise boot cleanly and then fail every incremental index write and Search.
 func selectEmbedder(st *store.Store) (store.Embedder, string, error) {
 	provider := st.GetSetting("llm.embed_provider")
 	if provider == "" {
@@ -141,11 +144,37 @@ func selectEmbedder(st *store.Store) (store.Embedder, string, error) {
 		}
 		return nil, "", err
 	}
+	if err := checkEmbedderDim(emb, modelRef); err != nil {
+		return nil, "", err
+	}
 	ver := store.LocalEmbedderVersion
 	if v, ok := emb.(store.VersionedEmbedder); ok && v.Version() != "" {
 		ver = v.Version()
 	}
 	return emb, ver, nil
+}
+
+// checkEmbedderDim guards the vec0 dimension contract at boot. The vec_chunks virtual
+// table is created with store.EmbedDim columns and a sqlite-vec virtual table's dimension
+// is fixed at CREATE, so an embedder whose model emits a different width (llm.embed_model
+// is free text — e.g. bge-m3 at 1024) would otherwise start cleanly and then fail every
+// incremental index write and Search with a dimension mismatch, leaving the service alive
+// but retrieval-broken. Failing boot with the configured ref and both dimensions is the
+// loud, early, actionable alternative. The local embedder always passes
+// (NewLocal(store.EmbedDim)). Extracted from selectEmbedder as a pure function so the
+// mismatch arm is unit-testable without loading a real model.
+func checkEmbedderDim(emb store.Embedder, modelRef string) error {
+	if emb.Dim() == store.EmbedDim {
+		return nil
+	}
+	ref := modelRef
+	if ref == "" {
+		ref = embed.DefaultRembedRef
+	}
+	return fmt.Errorf("embedder dimension mismatch: llm.embed_model %q produces %d-dim vectors, "+
+		"but the vec_chunks vec0 table is fixed at %d dimensions (store.EmbedDim, set at table creation); "+
+		"switch llm.embed_model to a %d-dim model (e.g. %q) or set llm.embed_provider to %q",
+		ref, emb.Dim(), store.EmbedDim, store.EmbedDim, embed.DefaultRembedRef, embed.ProviderLocal)
 }
 
 // rembedCacheDir mirrors rembed's hub cache resolution ($REMBED_CACHE, else
