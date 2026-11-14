@@ -10,12 +10,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"sentia/internal/agent"
-	"sentia/internal/embed"
 	"sentia/internal/secrets"
 	"sentia/internal/store"
 )
@@ -35,7 +33,8 @@ func agentCmd() {
 		log.Fatalf("invalid --interval %q: must be a positive duration", *interval)
 	}
 
-	// Wiring order mirrors serve(): MkdirAll -> secrets -> store.Open -> SetVault -> Seed.
+	// Wiring order mirrors serve(): MkdirAll -> secrets -> openStoreWithEmbedder
+	// (store.Open -> SetVault -> Seed -> settings-driven embedder + index maintenance).
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		log.Fatal(err)
 	}
@@ -43,15 +42,14 @@ func agentCmd() {
 	if err != nil {
 		log.Fatal("secret key init failed: ", err)
 	}
-	st, err := store.Open(filepath.Join(*dataDir, "sentia.db"), embed.NewLocal(store.EmbedDim))
+	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
+		st.SetVault(vault)
+		return st.Seed()
+	})
 	if err != nil {
-		log.Fatal("open database failed: ", err)
+		log.Fatal(err)
 	}
 	defer st.Close()
-	st.SetVault(vault)
-	if err := st.Seed(); err != nil {
-		log.Fatal("seed data failed: ", err)
-	}
 
 	// Executor: register a claude instance reading store settings (agent.cli_path /
 	// agent.model / agent.max_budget_usd configurable in the settings page); FindExecutor retrieves

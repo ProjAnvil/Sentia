@@ -299,6 +299,19 @@ func (s *Store) ReindexAll(collect func(emit func(ChunkSource) error) error) err
 	return collect(s.IndexEntity)
 }
 
+// CountDomainChunks reports how many material chunks one retrieval domain holds (chat message
+// vectors excluded — the same scope ReindexDomain migrates). The startup assembly gates the
+// copy-based rebuild on it: an empty target domain means the rebuild has not run yet, and an
+// empty source domain means there is nothing to migrate.
+func (s *Store) CountDomainChunks(ver string) int64 {
+	var n int64
+	if err := s.db.Raw(`SELECT COUNT(*) FROM vec_chunks WHERE embedder_ver = ? AND entity_type <> 'chat'`, ver).
+		Scan(&n).Error; err != nil {
+		return 0
+	}
+	return n
+}
+
 // domainChunk is one candidate row of a copy-based domain rebuild: the original embed input
 // (Title + ChunkText) plus the metadata needed to re-create the row verbatim in the target domain.
 type domainChunk struct {

@@ -256,6 +256,29 @@ func TestCollectDomainChunks(t *testing.T) {
 	}
 }
 
+// TestCountDomainChunks (Task 14): the startup rebuild gate's row counter — one domain's
+// material chunks only. Chat message vectors are out of ReindexDomain's scope, so they must
+// not make a domain look populated (a false positive would skip the migration permanently).
+func TestCountDomainChunks(t *testing.T) {
+	s := openDomainStore(t, &stubEmbedder{dim: 384})
+	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-one", "[]", LocalEmbedderVersion)
+	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-two", "[]", LocalEmbedderVersion)
+	insertDomainChunk(t, s, "api", 7, "创建用户", "POST /users", `["admin"]`, LocalEmbedderVersion)
+	// chat rows belong to in-session memory, not the material index the gate reasons about
+	insertDomainChunk(t, s, "chat", 99, "会话消息", "in-session memory", "[]", LocalEmbedderVersion)
+	insertDomainChunk(t, s, "feature", 2, "已迁移", "already migrated", "[]", "rembed:target")
+
+	if got := s.CountDomainChunks(LocalEmbedderVersion); got != 3 {
+		t.Fatalf("CountDomainChunks(%q) = %d, want 3 (chat excluded)", LocalEmbedderVersion, got)
+	}
+	if got := s.CountDomainChunks("rembed:target"); got != 1 {
+		t.Fatalf("CountDomainChunks(rembed:target) = %d, want 1", got)
+	}
+	if got := s.CountDomainChunks("rembed:absent"); got != 0 {
+		t.Fatalf("CountDomainChunks(rembed:absent) = %d, want 0", got)
+	}
+}
+
 // TestReindexDomainFailsOnPlainDB (rebuild layer 2): on an OpenPlain database the vector insert
 // fails (no vec0 module in test binaries); the error must bubble up and the whole transaction
 // roll back — the to domain gains zero rows (no half-written copy) and keeps what it already had.
