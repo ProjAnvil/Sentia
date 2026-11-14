@@ -412,7 +412,10 @@ const { run: runScan, hint: scanHint, elapsed: scanElapsed } = useLongTask(async
 // raw reasons; scv.error (partial success) → the success toast still fires, the failure renders
 // inline only; failed/locked → the interceptor already toasted / locked stays inline.
 function presentScan(row: any, st: RepoScanState) {
-  if (st.phase === 'failed' || st.phase === 'locked') return
+  // R1/C1: start() short-circuits with the RUNNING state when the row already has a live run
+  // (page-load adopt made it running; scanningId was null so the click reached start()) —
+  // only done/skipped are terminals this session may present; anything else is a no-op.
+  if (st.phase !== 'done' && st.phase !== 'skipped') return
   if (st.phase === 'skipped') {
     toast(t('scv.skippedToast'), 'info')
     return

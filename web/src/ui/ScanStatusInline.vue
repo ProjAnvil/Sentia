@@ -36,6 +36,8 @@
       <p v-if="slowStage" class="text-xs text-base-content/40">{{ t('scv.slowStage', { stage: labelOf(state.stage) }) }}</p>
       <p v-else-if="slowHint" class="text-xs text-base-content/40">{{ t('scv.slowHint') }}</p>
       <p v-if="state.gaveUpPoll" class="text-xs text-base-content/40">{{ t('scv.pollGiveup') }}</p>
+      <!-- 25min sync-await budget (spec §4): deliberately neutral — the await and polling continue -->
+      <p v-if="state.waitCap" class="text-xs text-base-content/50">{{ t('scv.syncWaitCap') }}</p>
       <progress
         class="progress progress-info w-full h-1"
         :aria-hidden="true"

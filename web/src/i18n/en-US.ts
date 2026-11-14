@@ -195,6 +195,7 @@ export default {
     lockedWait: 'A perception-index scan is already running for this repo; following its progress automatically',
     netUnknown: 'Network issue or service unavailable; try again later',
     pollGiveup: 'Progress has not returned for a while; polling stopped. The scan keeps running in the background and this row updates when it finishes',
+    syncWaitCap: 'Wait timed out; the scan may still be running in the background',
     partialNote: 'The file index and perception KB were updated; only the structure graph was not generated',
     cancelRerun: 'Start again',
   },

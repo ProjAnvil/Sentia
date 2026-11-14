@@ -195,6 +195,7 @@ export default {
     lockedWait: '该代码库已有感知索引任务在进行，正在自动跟进进度',
     netUnknown: '网络异常或服务暂不可用，可稍后重试',
     pollGiveup: '进度长时间未返回，已停止轮询；扫描仍在后台进行，完成后会在此更新',
+    syncWaitCap: '等待超时，扫描可能仍在后台进行',
     partialNote: '文件索引与感知 KB 已更新，仅结构图未生成',
     cancelRerun: '重新发起',
   },

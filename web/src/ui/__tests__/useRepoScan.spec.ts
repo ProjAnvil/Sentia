@@ -251,4 +251,34 @@ describe('useRepoScan state machine', () => {
     expect((await p1)?.phase).toBe('done')
     await nextTick()
   })
+
+  it('C1 pin: start on a row adopted as running returns the running state — never a terminal to present', async () => {
+    // Page-load adopt made the row running while scanningId stayed null, so a click reaches
+    // start(): it must short-circuit with the live running state (no POST, no terminal).
+    // Repos.presentScan guards on exactly this (non done/skipped resolves are no-ops).
+    mockApi()
+    const s = useRepoScan()
+    s.adopt([{ id: 9 }])
+    gets[0].resolve({ data: { state: 'running', stage: 'docs', stages: ['cloning', 'docs'] } })
+    await flush()
+    expect(s.stateOf(9)?.phase).toBe('running')
+    const st = await s.start(9, false)
+    expect(st).toMatchObject({ phase: 'running', own: false })
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('surfaces the 25min sync-await cap neutrally and clears it when the POST settles', async () => {
+    mockApi()
+    const s = useRepoScan()
+    const p = s.start(1, false)
+    await vi.advanceTimersByTimeAsync(1500) // first poll fires, left pending — polling stays alive
+    expect(api.get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(25 * 60 * 1000 - 1501)
+    expect(s.stateOf(1)?.waitCap).toBe(false)
+    await vi.advanceTimersByTimeAsync(1) // 25min budget elapsed, POST still pending
+    expect(s.stateOf(1)).toMatchObject({ phase: 'running', waitCap: true }) // neutral: not failed
+    posts[0].resolve({ data: { files: 1, head: 'h', scv: { available: true, state: 'done', graph: true } } })
+    expect(await p).toMatchObject({ phase: 'done', waitCap: false })
+    expect(s.stateOf(1)?.waitCap).toBe(false)
+  })
 })

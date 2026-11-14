@@ -83,12 +83,19 @@ export interface RepoScanState {
   errorMessage: string
   // 150-poll cap hit while the POST is still awaited
   gaveUpPoll: boolean
+  // 25min sync-await budget exceeded while the POST is still pending (spec §4): neutral
+  // "wait timed out, the scan may still be running" copy — never a failure state; polling
+  // and the POST await both continue, and the flag clears when the POST settles.
+  waitCap: boolean
 }
 
 // ---------- Polling parameters (scan-frontend spec §4; perceive precedent) ----------
 export const SCAN_FIRST_POLL_MS = 1500
 export const SCAN_POLL_MS = 2000
 export const SCAN_MAX_POLLS = 150
+// Frontend sync-await budget (spec §4): backend Runner.Timeout 20min + clone; past this the
+// inline copy turns neutral "wait timed out, scan may still be running" without failing.
+export const SCAN_SYNC_CAP_MS = 25 * 60 * 1000
 
 // Stage vocabulary: the five canonical names are the engine's own stage
 // names; the native synthetic stages map onto the first three. Engine stages
@@ -155,6 +162,7 @@ interface ScanRun {
   fails: number
   timer: ReturnType<typeof setTimeout> | null
   firstTimer: ReturnType<typeof setTimeout> | null
+  capTimer: ReturnType<typeof setTimeout> | null
 }
 
 export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoScanState) => void } = {}) {
@@ -171,8 +179,10 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
   function clearTimers(run: ScanRun) {
     if (run.timer) clearTimeout(run.timer)
     if (run.firstTimer) clearTimeout(run.firstTimer)
+    if (run.capTimer) clearTimeout(run.capTimer)
     run.timer = null
     run.firstTimer = null
+    run.capTimer = null
   }
 
   function stopRun(repoId: number) {
@@ -187,6 +197,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
     return {
       phase: 'running', force, own, hasProgress: false, stage: '', stages: [],
       degraded: [], result: null, errorCode: '', errorMessage: '', gaveUpPoll: false,
+      waitCap: false,
     }
   }
 
@@ -213,6 +224,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
       errorCode: data.error?.code || '',
       errorMessage: data.error?.message || '',
       gaveUpPoll: false,
+      waitCap: false,
     }
     states.value[repoId] = st
     hooks.onTerminal?.(repoId, st)
@@ -291,6 +303,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
       errorCode: scv?.error?.code || '',
       errorMessage: scv?.error?.message || '',
       gaveUpPoll: false,
+      waitCap: false,
     }
     states.value[repoId] = st
     return st
@@ -299,7 +312,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
   // Begin/continue adoption polling after a locked terminal (the run that
   // holds the lock belongs to another session/tab; its progress is pollable).
   function adoptRun(repoId: number) {
-    const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null }
+    const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null, capTimer: null }
     runs.set(repoId, run)
     // immediate first GET (stage pills arrive without waiting a full cadence), then the fixed 2s
     void pollProgress(repoId, run, 1)
@@ -311,7 +324,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
       return prev // re-entrancy guard (the scanningId single-flight lock also sits above this)
     }
     stopRun(repoId)
-    const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null }
+    const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null, capTimer: null }
     runs.set(repoId, run)
     states.value[repoId] = freshState(force, true)
     // spec §4: only start polling when the POST is still unresolved after 1.5s
@@ -322,6 +335,15 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
       if (!st || st.phase !== 'running') return
       void pollProgress(repoId, run, 1)
     }, SCAN_FIRST_POLL_MS)
+    // spec §4: 25min sync-await budget — past it the inline copy turns neutral
+    // "wait timed out, scan may still be running"; the await and polling continue.
+    run.capTimer = setTimeout(() => {
+      run.capTimer = null
+      if (disposed || runs.get(repoId) !== run) return
+      const st = states.value[repoId]
+      if (!st || st.phase !== 'running') return
+      states.value[repoId] = { ...st, waitCap: true }
+    }, SCAN_SYNC_CAP_MS)
     try {
       const { data } = await api.post<ScanResult>(`/repos/${repoId}/scan`, { force })
       // POST settled: deleting the run invalidates any in-flight poll response
@@ -346,6 +368,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
         errorCode: e?.response?.data?.code || '',
         errorMessage: e?.response?.data?.error || e?.message || '',
         gaveUpPoll: false,
+        waitCap: false,
       }
       states.value[repoId] = st
       hooks.onTerminal?.(repoId, st)
@@ -371,7 +394,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
           stages: data.stages || [],
           degraded: data.degraded || [],
         }
-        const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null }
+        const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null, capTimer: null }
         runs.set(row.id, run)
         schedulePoll(row.id, run, SCAN_POLL_MS, 1)
       } catch {
