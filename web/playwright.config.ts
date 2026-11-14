@@ -39,7 +39,10 @@ export default defineConfig({
         `go build -o ${BIN} ../cmd/sentia`,
         `rm -rf ${DATA_DIR}`,
         `${BIN} demo --data ${DATA_DIR}`,
-        `exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
+        // SENTIA_NO_BOOT_SWEEP: the demo seed plants one deliberately-pending knowledge
+        // record for the pending-index badge specs (feature-archive E2/E5); the phase-2
+        // boot sweep would consume it before any test observes it.
+        `SENTIA_NO_BOOT_SWEEP=1 exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
       ].join(' && '),
       url: `${BASE}/`,
       // 首次运行包含 vite build + go build，放宽启动超时

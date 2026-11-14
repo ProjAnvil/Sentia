@@ -164,6 +164,23 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 	}
 }
 
+// TestBackfillVecEmbedderVerErrorArm: the backfill's only failure mode is the UPDATE itself
+// erroring (a broken database handle) — induced here by closing the underlying sql.DB so the
+// wrap ("vec_chunks embedder_ver backfill") surfaces instead of a bare driver error.
+func TestBackfillVecEmbedderVerErrorArm(t *testing.T) {
+	s := openDomainStore(t, nil)
+	sqlDB, err := s.db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.backfillVecEmbedderVer(); err == nil || !strings.Contains(err.Error(), "vec_chunks embedder_ver backfill") {
+		t.Fatalf("backfillVecEmbedderVer() on a closed db = %v, want wrapped backfill error", err)
+	}
+}
+
 // TestIndexEntityStillFailsOnPlainDB pins the OpenPlain regression surface: with an embedder
 // injected, IndexEntity reaches the vec_chunks_vec insert and fails for lack of the vec0 virtual
 // table, exactly as before domain filtering (test binaries cannot load vec0).

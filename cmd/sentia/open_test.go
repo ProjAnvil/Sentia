@@ -1,13 +1,16 @@
-// open_test.go: unit tests for the shared startup assembly's decision point —
-// selectEmbedder. The full openStoreWithEmbedder chain opens a real database and
-// fires background sweeps, so only the provider decision (and its error surface)
-// is asserted here; the rembed success path would download a ~470MB model and is
-// deliberately not exercised (internal/embed covers NewForProvider's ref fallback).
+// open_test.go: unit tests for the shared startup assembly — openStoreWithEmbedder
+// (open/wire/select error surfaces, default-local happy path) and its decision point
+// selectEmbedder. Test binaries cannot load the sqlite-vec binding, so the opener seam
+// is substituted with store.OpenPlain (the vec0-less twin); the rembed success path
+// would download a ~470MB model and is deliberately not exercised (internal/embed
+// covers NewForProvider's ref fallback).
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"sentia/internal/embed"
 	"sentia/internal/store"
@@ -23,6 +26,15 @@ func openAssemblyStore(t *testing.T) *store.Store {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+// plainOpener swaps the opener seam to store.OpenPlain for one test (vec0 is unavailable
+// in test binaries) and restores it afterwards.
+func plainOpener(t *testing.T) {
+	t.Helper()
+	prev := openStore
+	openStore = store.OpenPlain
+	t.Cleanup(func() { openStore = prev })
 }
 
 func TestSelectEmbedder(t *testing.T) {
@@ -99,4 +111,182 @@ func TestSelectEmbedderRembedErrorHint(t *testing.T) {
 			t.Fatalf("selectEmbedder() error = %q, must contain %q", err.Error(), frag)
 		}
 	}
+}
+
+// TestOpenStoreWithEmbedderDefaultLocal: the zero-config happy path — no settings, no
+// wire hook — opens the store, selects the local embedder, and stamps the local-v1
+// retrieval domain (EmbedderVersion proves SetEmbedder ran). The rebuild gate is a
+// no-op for the local domain and the background sweep fires without blocking boot.
+func TestOpenStoreWithEmbedderDefaultLocal(t *testing.T) {
+	plainOpener(t)
+	st, err := openStoreWithEmbedder(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("openStoreWithEmbedder() unexpected error: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if got := st.EmbedderVersion(); got != store.LocalEmbedderVersion {
+		t.Fatalf("openStoreWithEmbedder() EmbedderVersion() = %q, want %q", got, store.LocalEmbedderVersion)
+	}
+}
+
+// TestOpenStoreWithEmbedderNoBootSweep: SENTIA_NO_BOOT_SWEEP=1 (the e2e fixture seam) keeps
+// boot working with the compensation sweep suppressed — the demo pending-index row must
+// survive for the badge specs. A pending record is seeded after open and must stay
+// un-indexed (the boot sweep is the only background writer of indexed_at).
+func TestOpenStoreWithEmbedderNoBootSweep(t *testing.T) {
+	plainOpener(t)
+	t.Setenv("SENTIA_NO_BOOT_SWEEP", "1")
+	st, err := openStoreWithEmbedder(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("openStoreWithEmbedder() unexpected error: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.DB().Exec(`INSERT INTO knowledge_records (source_type, source_id, title, content, checksum, created_at)
+	  VALUES ('frozen_spec', NULL, 'pending fixture', 'text', 'abc', '2026-11-14 00:00:00')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Give a (wrongly started) sweep a beat, then assert the row stayed pending.
+	time.Sleep(200 * time.Millisecond)
+	var n int64
+	if err := st.DB().Raw(`SELECT COUNT(*) FROM knowledge_records WHERE indexed_at IS NULL`).Scan(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("pending rows = %d, want 1 (boot sweep must be skipped)", n)
+	}
+}
+
+// TestOpenStoreWithEmbedderOpenError: the opener seam failing surfaces as the
+// contextualized "open database failed" wrap, and the store is never returned.
+func TestOpenStoreWithEmbedderOpenError(t *testing.T) {
+	prev := openStore
+	openStore = func(path string, emb store.Embedder) (*store.Store, error) {
+		return nil, errors.New("vec0 unavailable")
+	}
+	t.Cleanup(func() { openStore = prev })
+	st, err := openStoreWithEmbedder(t.TempDir(), nil)
+	if err == nil {
+		_ = st.Close()
+		t.Fatal("openStoreWithEmbedder() error = nil, want open failure")
+	}
+	if !strings.Contains(err.Error(), "open database failed") || !strings.Contains(err.Error(), "vec0 unavailable") {
+		t.Fatalf("openStoreWithEmbedder() error = %q, want wrapped open failure", err.Error())
+	}
+}
+
+// TestOpenStoreWithEmbedderWireError: a failing wire hook closes the store and wraps
+// the cause — the caller must not keep a half-wired store handle.
+func TestOpenStoreWithEmbedderWireError(t *testing.T) {
+	plainOpener(t)
+	_, err := openStoreWithEmbedder(t.TempDir(), func(*store.Store) error {
+		return errors.New("seed exploded")
+	})
+	if err == nil {
+		t.Fatal("openStoreWithEmbedder() error = nil, want wire failure")
+	}
+	if !strings.Contains(err.Error(), "store wiring failed") || !strings.Contains(err.Error(), "seed exploded") {
+		t.Fatalf("openStoreWithEmbedder() error = %q, want wrapped wire failure", err.Error())
+	}
+}
+
+// TestOpenStoreWithEmbedderSelectError: a configured-but-unloadable rembed provider
+// fails boot (no silent degradation to local). The wire hook is where the test writes
+// the settings, mirroring a previously configured db.
+func TestOpenStoreWithEmbedderSelectError(t *testing.T) {
+	plainOpener(t)
+	_, err := openStoreWithEmbedder(t.TempDir(), func(st *store.Store) error {
+		if err := st.SetSetting("llm.embed_provider", embed.ProviderRembed); err != nil {
+			return err
+		}
+		return st.SetSetting("llm.embed_model", "not-a-model-id")
+	})
+	if err == nil {
+		t.Fatal("openStoreWithEmbedder() error = nil, want rembed load failure")
+	}
+	if !strings.Contains(err.Error(), "REMBED_CACHE") {
+		t.Fatalf("openStoreWithEmbedder() error = %q, must carry the REMBED_CACHE hint", err.Error())
+	}
+}
+
+// insertVerChunk seeds one vec_chunks row in the given retrieval domain (raw SQL: the
+// domain helpers of internal/store are not exported).
+func insertVerChunk(t *testing.T, st *store.Store, ver string, entityID int64) {
+	t.Helper()
+	if err := st.DB().Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
+	  VALUES ('feature', ?, 'title', 'chunk', '[]', ?, '2026-11-14 00:00:00')`, entityID, ver).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countVerChunks(t *testing.T, st *store.Store, ver string) int64 {
+	t.Helper()
+	var n int64
+	if err := st.DB().Raw(`SELECT COUNT(*) FROM vec_chunks WHERE embedder_ver = ?`, ver).Scan(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestRembedCacheDir pins the hint resolution: REMBED_CACHE wins, otherwise the user
+// cache dir default. (The final fallback arm — os.UserCacheDir itself failing — cannot
+// be induced portably and stays uncovered.)
+func TestRembedCacheDir(t *testing.T) {
+	t.Setenv("REMBED_CACHE", "/tmp/custom-rembed-cache")
+	if got := rembedCacheDir(); got != "/tmp/custom-rembed-cache" {
+		t.Fatalf("rembedCacheDir() = %q, want /tmp/custom-rembed-cache", got)
+	}
+	t.Setenv("REMBED_CACHE", "")
+	got := rembedCacheDir()
+	if got == "" || strings.Contains(got, "unavailable") {
+		t.Fatalf("rembedCacheDir() = %q, want the user cache dir default", got)
+	}
+}
+
+// TestMaybeRebuildDomain covers the gate's branching on an OpenPlain store (the rembed
+// success path needs a loadable model, so the copy branch is asserted through its
+// deterministic OpenPlain failure: vec_chunks_vec missing → transaction rollback →
+// log-and-continue, target stays empty for the next-restart retry).
+func TestMaybeRebuildDomain(t *testing.T) {
+	const target = "rembed:target"
+
+	t.Run("local domain is a no-op", func(t *testing.T) {
+		s := openAssemblyStore(t)
+		maybeRebuildDomain(s, store.LocalEmbedderVersion) // must not count, copy, or panic
+	})
+
+	t.Run("skips when target already populated", func(t *testing.T) {
+		s := openAssemblyStore(t)
+		insertVerChunk(t, s, store.LocalEmbedderVersion, 1)
+		insertVerChunk(t, s, target, 2)
+		maybeRebuildDomain(s, target)
+		if got := countVerChunks(t, s, target); got != 1 {
+			t.Fatalf("target rows = %d, want untouched 1", got)
+		}
+		if got := countVerChunks(t, s, store.LocalEmbedderVersion); got != 1 {
+			t.Fatalf("local rows = %d, want untouched 1", got)
+		}
+	})
+
+	t.Run("skips when source domain empty", func(t *testing.T) {
+		s := openAssemblyStore(t)
+		insertVerChunk(t, s, target, 1)
+		maybeRebuildDomain(s, target)
+		if got := countVerChunks(t, s, target); got != 1 {
+			t.Fatalf("target rows = %d, want untouched 1", got)
+		}
+	})
+
+	t.Run("attempts copy on empty target with populated source; plain-store failure leaves no half rows", func(t *testing.T) {
+		s := openAssemblyStore(t)
+		s.SetEmbedder(embed.NewLocal(store.EmbedDim)) // ReindexDomain needs an embedder to reach the vec0 insert
+		insertVerChunk(t, s, store.LocalEmbedderVersion, 1)
+		insertVerChunk(t, s, store.LocalEmbedderVersion, 2)
+		maybeRebuildDomain(s, target) // log-and-continue: boot must survive the rebuild failure
+		if got := countVerChunks(t, s, target); got != 0 {
+			t.Fatalf("target rows after failed rebuild = %d, want 0 (transaction rolled back)", got)
+		}
+		if got := countVerChunks(t, s, store.LocalEmbedderVersion); got != 2 {
+			t.Fatalf("local rows after failed rebuild = %d, want untouched 2", got)
+		}
+	})
 }
