@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -226,5 +227,47 @@ func TestRunInFlightGuard(t *testing.T) {
 	}
 	if locked != 1 || timedOut != 1 {
 		t.Fatalf("results: locked=%d timedOut=%d (%v / %v)", locked, timedOut, results[0], results[1])
+	}
+}
+
+// holdLock opens <home>/analysis/<project>/.scv-lock (creating the dir and
+// file the way the engine's AcquireRepoLock would) and holds an exclusive
+// non-blocking flock on it, returning the release func. The holder is this
+// process on an independent fd — flock contention is per open-file
+// description, so LockHeld's own open sees EWOULDBLOCK exactly as it would
+// against a foreign engine subprocess.
+func holdLock(t *testing.T, home, project string) func() {
+	t.Helper()
+	dir := filepath.Join(home, "analysis", project)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, ".scv-lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("hold flock: %v", err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}
+}
+
+// TestLockHeld pins the orphan-run probe: held lock -> true, released or
+// absent lock file -> false, never-scanned project (no lock file) -> false.
+func TestLockHeld(t *testing.T) {
+	r, _ := newStubRunner(t)
+	if r.LockHeld("r1") {
+		t.Fatal("never-scanned project has no lock file: LockHeld must be false")
+	}
+	release := holdLock(t, r.Home, "r1")
+	if !r.LockHeld("r1") {
+		t.Fatal("held lock: LockHeld must be true")
+	}
+	release()
+	if r.LockHeld("r1") {
+		t.Fatal("released lock: LockHeld must be false")
 	}
 }

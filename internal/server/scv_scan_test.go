@@ -31,8 +31,10 @@ import (
 // scvStubScript masquerades as the scv binary (same pattern as
 // internal/scvrun/scvrun_test.go). $SCV_STUB_MODE selects the behavior:
 // ok streams a minimal done NDJSON run; env_incomplete exits 9 (the
-// engine's ENV_INCOMPLETE code). Every `run` invocation appends its argv
-// to $SCV_STUB_CALL_LOG; admin verbs (repo remove) exit clean.
+// engine's ENV_INCOMPLETE code); hold streams events then blocks until
+// $SCV_STUB_RELEASE appears (progress-endpoint tests observe the running
+// state mid-scan). Every `run` invocation appends its argv to
+// $SCV_STUB_CALL_LOG; admin verbs (repo remove) exit clean.
 const scvStubScript = `#!/bin/sh
 if [ "$1" = "repo" ]; then
   exit 0
@@ -49,6 +51,14 @@ case "$SCV_STUB_MODE" in
     echo "uv not found on PATH" >&2
     echo "install uv >= 0.4" >&2
     exit 9
+    ;;
+  hold)
+    echo '{"id":"j_9","seq":1,"ts":"2026-11-14T00:00:00Z","type":"stage_started","stage":"checking"}'
+    echo '{"id":"j_9","seq":2,"ts":"2026-11-14T00:00:01Z","type":"stage_finished","stage":"checking"}'
+    echo '{"id":"j_9","seq":3,"ts":"2026-11-14T00:00:01Z","type":"degraded","stage":"checking","detail":{"reason":"llm-unconfigured"}}'
+    while [ ! -f "$SCV_STUB_RELEASE" ]; do sleep 0.05; done
+    echo '{"id":"j_9","seq":4,"ts":"2026-11-14T00:00:02Z","type":"job_result","stage":"done","detail":{"analysis_dir":"'"$SCV_STUB_ANALYSIS_DIR"'","perception_status":"ok"}}'
+    exit 0
     ;;
 esac
 echo "stub failure: $SCV_STUB_MODE" >&2

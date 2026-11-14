@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"runtime/debug"
@@ -66,6 +67,15 @@ type Server struct {
 	// agentExecutorsMounted marks executor registration done (mountAgentRoutes; avoids duplicate
 	// RegisterExecutor when Handler() is called repeatedly).
 	agentExecutorsMounted bool
+	// scanProg is the per-repo scan-progress slot served by GET
+	// /repos/:id/scan/progress (spec 1.2): running entries during a scan,
+	// the terminal state of the last completed scan kept until the next
+	// scan of that repo starts (a poller whose POST dropped mid-scan can
+	// still learn the outcome). scanMu guards the map and every field of
+	// its entries; GET copies under the lock so a poll never blocks a
+	// scan.
+	scanMu   sync.Mutex
+	scanProg map[int64]*scanProgress
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
@@ -327,6 +337,9 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/repos/:id", s.handleUpdateRepo)
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
+	// Scan progress read side (scan-frontend spec 1.2): pollable state of the synchronous
+	// POST /scan above; always 200 so the frontend errcode interceptor stays quiet.
+	api.Get("/repos/:id/scan/progress", s.handleScanProgress)
 	api.Post("/repos/:id/perceive", s.handlePerceiveRepo)
 	// Perception-task read side (Task 10 UI polling): latest task status/result.
 	api.Get("/repos/:id/perception/latest", s.handleLatestPerception)
@@ -1472,7 +1485,20 @@ func repoSenseSkip(force bool, head, lastHead string, indexedFiles int) bool {
 // The outer skip (HEAD unchanged + index present) short-circuits the native chain only — the SCV step still runs; the HEAD write-back follows
 // native-chain completion (a skipped round needs none: LastHead already equals head) and sits after the SCV step (spec 0).
 // SCV failures are partial success (spec 1.1): embedded in the returned stats, never a returned error; only native-chain failures fail the call.
+// Progress bookends (spec 1.2): the call opens the repo's progress slot as running/cloning and closes it with the terminal state (done/skipped/failed,
+// native errors included); the terminal state stays served by GET /repos/:id/scan/progress until this repo's next scan starts.
 func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
+	s.scanStart(repoID, force)
+	stats, err := s.senseRepo(repoID, force)
+	s.scanFinish(repoID, stats, err)
+	return stats, err
+}
+
+// senseRepo is the SenseRepo body. The native segment reports its coarse
+// synthetic stages into the progress slot (cloning -> indexing -> docs);
+// the SCV segment passes the engine's own stage names through
+// runScvStructure's onEvent wiring (spec 1.2: no jobs/events.jsonl reads).
+func (s *Server) senseRepo(repoID int64, force bool) (map[string]any, error) {
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
 		return nil, err
@@ -1485,6 +1511,7 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 		return nil, errors.New("repo path is empty")
 	}
 	head, _ := gitutil.HeadHash(root)
+	s.scanSetHead(repoID, head)
 	// Outer skip (A2-2): HEAD unchanged + an existing index skips the native
 	// chain only — the SCV step below still runs, because the engine's inner
 	// --skip-unchanged is the authoritative freshness check for the structure
@@ -1495,6 +1522,9 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 	if existing, _ := s.St.ListRepoFiles(repoID); repoSenseSkip(force, head, repo.LastHead, len(existing)) {
 		files, skipped = existing, true
 	} else {
+		// Native synthetic stages (spec 1.2): local copy resolved above
+		// (cloning), now the walk-and-hash file index, then the docs.
+		s.scanStage(repoID, "indexing")
 		err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -1536,6 +1566,7 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 		if err := s.St.ReplaceRepoFiles(repoID, files); err != nil {
 			return nil, err
 		}
+		s.scanStage(repoID, "docs")
 		// Four KB artifacts + vector index.
 		kb := sense.KBDocs(repo, files)
 		for kind, content := range kb {
@@ -1581,12 +1612,26 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 // carries state "failed", the serializable {code, message} of scvErrorDetail
 // (the SCV_ code of the failure), and whether a graph from an earlier round
 // still exists on disk; an absent engine returns {"available": false}.
+// The onEvent wiring feeds the progress slot (spec 1.2): engine stage_started
+// events pass the stage name through (Stage + Stages), degraded events append
+// their reason, and every event's job id lands in JobID — live progress for
+// a poller while the subprocess streams.
 func (s *Server) runScvStructure(repoID int64, root string, force bool) map[string]any {
 	r := s.scv
 	if !r.Available() {
 		return map[string]any{"available": false}
 	}
-	res, err := r.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, nil)
+	res, err := r.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, func(ev scvrun.Event) {
+		switch ev.Type {
+		case "stage_started":
+			s.scanStage(repoID, ev.Stage)
+			s.scanJob(repoID, ev.ID)
+		case "degraded":
+			if reason, _ := ev.Detail["reason"].(string); reason != "" {
+				s.scanDegraded(repoID, reason)
+			}
+		}
+	})
 	if err != nil {
 		return map[string]any{
 			"available": true, "state": "failed",
@@ -1627,11 +1672,190 @@ func scvErrorDetail(err error) map[string]any {
 	if code == "" {
 		code = errcode.SCV_RUN_FAILED
 	}
-	msg := strings.Join(strings.Fields(err.Error()), " ")
+	return map[string]any{"code": string(code), "message": flattenErrMessage(err.Error())}
+}
+
+// flattenErrMessage collapses a message onto one line (multi-line stderr
+// tails, repair hints) and caps it at scvErrorMsgCap runes so diagnostic
+// noise cannot bloat a JSON body. Shared by the partial-success scv error
+// and the progress endpoint's error rendering.
+func flattenErrMessage(msg string) string {
+	msg = strings.Join(strings.Fields(msg), " ")
 	if r := []rune(msg); len(r) > scvErrorMsgCap {
-		msg = string(r[:scvErrorMsgCap])
+		return string(r[:scvErrorMsgCap])
 	}
-	return map[string]any{"code": string(code), "message": msg}
+	return msg
+}
+
+// scanErr is the serializable {code, message} pair of a failed scan step,
+// served as the progress endpoint's error field (spec 1.2). The code is
+// never empty: SCV_ codes for engine failures (mirroring the partial-
+// success scv.error), an errcode code for native-chain failures.
+type scanErr struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// scanProgress is the per-repo scan state served by GET
+// /repos/:id/scan/progress (spec 1.2). State vocabulary: running | done |
+// failed | skipped (idle is synthesized by the handler, never stored).
+// Stage/Stages mix the native synthetic stages (cloning/indexing/docs)
+// with the engine's own stage names passed through from the scv event
+// stream. Guarded by Server.scanMu; handlers serve copies, never pointers
+// into the map.
+type scanProgress struct {
+	State     string    `json:"state"`
+	Stage     string    `json:"stage,omitempty"`
+	Stages    []string  `json:"stages,omitempty"`
+	StartedAt time.Time `json:"started_at,omitempty"`
+	Force     bool      `json:"force,omitempty"`
+	Head      string    `json:"head,omitempty"`
+	JobID     string    `json:"job_id,omitempty"`
+	Degraded  []string  `json:"degraded,omitempty"`
+	Err       *scanErr  `json:"error,omitempty"`
+}
+
+// scanProgressOf returns a race-free copy of the repo's progress entry,
+// or nil when no scan of that repo has run since process start.
+func (s *Server) scanProgressOf(repoID int64) *scanProgress {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	p := s.scanProg[repoID]
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.Stages = append([]string(nil), p.Stages...)
+	cp.Degraded = append([]string(nil), p.Degraded...)
+	return &cp
+}
+
+// scanStart opens the repo's progress slot for a new scan (spec 1.2): it
+// both resets any prior terminal state — terminal states persist only
+// until the next scan of that repo starts — and marks running at the
+// first synthetic stage, cloning (local copy resolution).
+func (s *Server) scanStart(repoID int64, force bool) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if s.scanProg == nil {
+		s.scanProg = map[int64]*scanProgress{}
+	}
+	s.scanProg[repoID] = &scanProgress{
+		State: "running", Stage: "cloning", Stages: []string{"cloning"},
+		StartedAt: time.Now(), Force: force,
+	}
+}
+
+// scanStage advances the running scan's stage (Stage set, Stages appended —
+// started stages, so the frontend's i/n pills mark reached stages).
+func (s *Server) scanStage(repoID int64, stage string) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if p := s.scanProg[repoID]; p != nil {
+		p.Stage = stage
+		p.Stages = append(p.Stages, stage)
+	}
+}
+
+// scanDegraded appends an engine degraded reason to the running scan.
+func (s *Server) scanDegraded(repoID int64, reason string) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if p := s.scanProg[repoID]; p != nil {
+		p.Degraded = append(p.Degraded, reason)
+	}
+}
+
+// scanJob records the engine job id on the running scan.
+func (s *Server) scanJob(repoID int64, job string) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if p := s.scanProg[repoID]; p != nil && job != "" {
+		p.JobID = job
+	}
+}
+
+// scanSetHead records the working-copy HEAD on the running scan.
+func (s *Server) scanSetHead(repoID int64, head string) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if p := s.scanProg[repoID]; p != nil {
+		p.Head = head
+	}
+}
+
+// scanFinish closes the progress slot with the terminal state derived from
+// the SenseRepo outcome, mirroring how the POST /scan response composes
+// (spec 1.1/1.2): a native error -> failed with the errcode of the error
+// (INTERNAL_ERROR fallback — the code must never be empty); otherwise
+// done/skipped (skipped when either the outer native skip or the engine's
+// own skip hit, the spec's skipped-family union) with a partial-success
+// scv error attached when the engine step failed, and the engine job id.
+// Terminal states are deliberately kept — they represent the most recent
+// completed scan until the next one starts.
+func (s *Server) scanFinish(repoID int64, stats map[string]any, err error) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if s.scanProg == nil {
+		s.scanProg = map[int64]*scanProgress{}
+	}
+	p := s.scanProg[repoID]
+	if p == nil {
+		p = &scanProgress{StartedAt: time.Now()}
+		s.scanProg[repoID] = p
+	}
+	p.Stage = ""
+	if err != nil {
+		p.State = "failed"
+		code := errcode.CodeOf(err)
+		if code == "" {
+			code = errcode.INTERNAL_ERROR
+		}
+		p.Err = &scanErr{Code: string(code), Message: flattenErrMessage(err.Error())}
+		return
+	}
+	p.State = "done"
+	if skipped, _ := stats["skipped"].(bool); skipped {
+		p.State = "skipped"
+	}
+	if scv, _ := stats["scv"].(map[string]any); scv != nil {
+		if job, _ := scv["job"].(string); job != "" {
+			p.JobID = job
+		}
+		if sk, _ := scv["skipped"].(bool); sk {
+			p.State = "skipped"
+		}
+		if esc, _ := scv["error"].(map[string]any); esc != nil {
+			e := &scanErr{}
+			e.Code, _ = esc["code"].(string)
+			e.Message, _ = esc["message"].(string)
+			if e.Code != "" {
+				p.Err = e
+			}
+		}
+	}
+}
+
+// handleScanProgress serves GET /repos/:id/scan/progress (spec 1.2): the
+// pollable state of the synchronous POST /repos/:id/scan. Precedence: a
+// live in-memory entry (running or the retained last terminal state); an
+// orphan engine run detected by probing the per-analysis-dir flock
+// (scvrun.LockHeld — a Sentia restart with the scv subprocess alive);
+// otherwise idle. Authorization rides the api-group feature:read GET gate,
+// same as /repos/:id/kb. Always 200 — a 404 would trip the frontend
+// errcode interceptor, and "no task" is a normal answer, not an error.
+func (s *Server) handleScanProgress(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	if p := s.scanProgressOf(id); p != nil {
+		return c.JSON(struct {
+			RepoID int64 `json:"repo_id"`
+			*scanProgress
+		}{RepoID: id, scanProgress: p})
+	}
+	if s.scv.Available() && s.scv.LockHeld(fmt.Sprintf("r%d", id)) {
+		return c.JSON(fiber.Map{"repo_id": id, "state": "running", "source": "engine"})
+	}
+	return c.JSON(fiber.Map{"repo_id": id, "state": "idle"})
 }
 
 // LogScvStepFailure logs the SCV error structure embedded in a SenseRepo

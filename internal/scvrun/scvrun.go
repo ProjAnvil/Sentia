@@ -147,6 +147,35 @@ func Detect(dataDir string) *Runner {
 	return &Runner{Binary: bin, Home: home, Timeout: 20 * time.Minute, inflight: map[string]bool{}}
 }
 
+// LockHeld reports whether the engine's per-analysis-dir lock for project
+// is currently held by another process: a non-blocking exclusive flock on
+// <Home>/analysis/<project>/.scv-lock (the exact file the engine's
+// AcquireRepoLock flocks, engine/internal/run/lock.go). It is the
+// orphan-run probe of GET /repos/:id/scan/progress (spec 1.2) — after a
+// Sentia restart with a scan's scv subprocess still alive, the
+// cross-process flock semantics make this probe authoritative. A missing
+// lock file (the repo was never scanned, or no run ever touched the
+// analysis dir) or any open error means not held. The probe never creates
+// the file and never blocks: acquire succeeds -> release immediately ->
+// false; EWOULDBLOCK -> true. Same darwin/linux platform assumption as
+// the Setpgid usage in runOnce.
+func (r *Runner) LockHeld(project string) bool {
+	path := filepath.Join(r.Home, "analysis", project, ".scv-lock")
+	f, err := os.OpenFile(path, os.O_RDWR, 0o644)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.Is(err, syscall.EWOULDBLOCK)
+	}
+	// We hold it ourselves: release before the deferred close runs so a
+	// concurrent engine spawn cannot race a lingering probe lock. Closing
+	// alone would also drop it; both are best-effort by design.
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false
+}
+
 // Available reports whether the engine binary and its runtime (the
 // perception root carries perceive.py) are both in place. Cheap, called
 // per scan to decide degrade-vs-run.
