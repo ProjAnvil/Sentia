@@ -11,3 +11,4 @@ web/test-results/
 test-results/
 coverage.out
 .superpowers/
+.worktrees/
