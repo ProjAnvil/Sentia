@@ -73,6 +73,7 @@
               class="btn btn-xs btn-ghost text-primary"
               :class="{ 'btn-disabled': !canWrite }"
               :title="canWrite ? undefined : deniedText"
+              :data-testid="`repo-scan-${row.id}`"
               :disabled="scanningId === row.id"
               @click="scan(row)"
             >
@@ -114,12 +115,27 @@
                 <li class="border-t border-base-200"><button class="text-error" style="min-height: 36px" :disabled="!canWrite" @click="del(row)">{{ t('repo.del') }}</button></li>
               </ul>
             </div>
-            <!-- A5: perception-index progress bar (4px, indeterminate) -->
-            <div v-if="scanningId === row.id" class="w-full">
-              <p class="text-xs text-base-content/50 mt-0.5">{{ scanHint || t('repo.perceptionRunning') }}</p>
-              <p v-if="scanSlow" class="text-xs text-base-content/40">{{ t('repo.slowHint') }}</p>
-              <progress class="progress progress-info w-full h-1" :aria-hidden="true"></progress>
-            </div>
+            <!-- D-2 structure badge (SCV P1a Task 5): fresh/stale only — none/unavailable render nothing;
+                 the fresh tooltip (nodes/edges counts) is deferred until the read side feeds it -->
+            <span
+              v-if="row.structure_status === 'fresh' || row.structure_status === 'stale'"
+              class="badge badge-xs ml-1"
+              :class="[
+                row.structure_status === 'fresh' ? 'badge-success badge-soft' : 'badge-warning',
+                row.structure_status === 'stale' ? 'tooltip tooltip-left' : '',
+              ]"
+              :data-tip="row.structure_status === 'stale' ? t('graph.stateStale') : undefined"
+              :data-testid="`repo-structure-badge-${row.id}`"
+            >{{ t('scv.badgeGraph') }}</span>
+            <!-- A5/SCV P1a Task 5: inline scan status (StagePills + terminal summary + retry matrix) -->
+            <ScanStatusInline
+              :repo-id="row.id"
+              :state="scanStateOf(row.id)"
+              :hint="scanningId === row.id ? scanHint : ''"
+              :elapsed="scanningId === row.id ? scanElapsed : 0"
+              @retry="(force) => onScanRetry(row, force)"
+              @go-env="router.push('/settings/probes')"
+            />
             <!-- AI perception status (Task 10): running=indeterminate while polling; failed=backend Result copy visible inline -->
             <div v-if="perceiveState(row.id)" class="w-full">
               <p v-if="perceiveState(row.id).phase === 'running'" class="text-xs text-base-content/50 mt-0.5">{{ t('perceive.running') }}</p>
@@ -272,7 +288,9 @@ import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import ScanImportDialog from '../ui/ScanImportDialog.vue'
+import ScanStatusInline from '../ui/ScanStatusInline.vue'
 import FolderPicker from '../ui/FolderPicker.vue'
+import { useRepoScan, type RepoScanState, type ScanResult } from '../ui/useRepoScan'
 import { useForm } from '../ui/useForm'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
@@ -377,12 +395,37 @@ async function save() {
 // SCV P1a Task 4: default scan is incremental (force:false — HEAD unchanged skips the native chain
 // and lets the SCV engine's inner metadata check decide); force:true lives only behind the
 //「更多 ▾」"force rebuild" item with a danger confirm (it overwrites kb:write manual edits).
+// SCV P1a Task 5: the per-repo state machine (polling/adopt/terminal states) lives in useRepoScan;
+// this layer keeps the scanningId single-flight lock + the useLongTask hint ladder and fires the
+// terminal toasts from the state start() resolves with (toasts only for runs this session triggered).
 const scanningId = ref<number | null>(null)
-const { run: runScan, hint: scanHint, slow: scanSlow } = useLongTask(async (row: any, force: boolean) => {
-  const { data } = await api.post(`/repos/${row.id}/scan`, { force })
-  toast(data.head ? t('repo.scannedToastHead', { n: data.files, head: data.head.slice(0, 8) }) : t('repo.scannedToast', { n: data.files }), 'success')
-  load()
+const { stateOf: scanStateOf, start: startScan, adopt: adoptScans } = useRepoScan({
+  onTerminal: () => load(), // refresh row counts + the D-2 structure badge after every terminal
+})
+const { run: runScan, hint: scanHint, elapsed: scanElapsed } = useLongTask(async (row: any, force: boolean) => {
+  const st = await startScan(row.id, force)
+  if (st) presentScan(row, st)
 }, { label: t('repo.perceptionIndex') })
+
+// Terminal toast 分寸 (spec §2): done → existing success toast (+查看结构图 action when a graph
+// landed); skipped → neutral info, never alert styling; degraded[] → one warning toast with the
+// raw reasons; scv.error (partial success) → the success toast still fires, the failure renders
+// inline only; failed/locked → the interceptor already toasted / locked stays inline.
+function presentScan(row: any, st: RepoScanState) {
+  if (st.phase === 'failed' || st.phase === 'locked') return
+  if (st.phase === 'skipped') {
+    toast(t('scv.skippedToast'), 'info')
+    return
+  }
+  const r: ScanResult = st.result || {}
+  const degraded = r.scv?.degraded?.length ? r.scv.degraded : st.degraded
+  toast(
+    r.head ? t('repo.scannedToastHead', { n: r.files, head: r.head.slice(0, 8) }) : t('repo.scannedToast', { n: r.files }),
+    'success',
+    r.scv?.graph ? { action: { label: t('scv.viewGraph'), onClick: () => openCodeBrowser(row) } } : undefined,
+  )
+  if (degraded.length) toast(`${t('scv.degradedPartialToast')}：${degraded.join('；')}`, 'warning')
+}
 
 async function scan(row: any, force = false) {
   if (!canWrite.value || scanningId.value) return
@@ -394,6 +437,13 @@ async function scan(row: any, force = false) {
   } finally {
     scanningId.value = null
   }
+}
+
+// Inline retry events from ScanStatusInline: force rebuild keeps the T4 danger confirm
+// (destructive: overwrites kb:write manual edits); a plain retry goes straight through.
+async function onScanRetry(row: any, force: boolean) {
+  if (force) return scanForce(row)
+  scan(row, false)
 }
 
 // Force rebuild (SCV P1a Task 4): kb.regenConfirm precedent — danger confirm with the action as
@@ -527,6 +577,17 @@ onUnmounted(() => {
   perceiveDisposed = true // set the sentinel before clearing timers: in-flight GET responses hit no-ops the whole way
   perceiveTimers.forEach((timer) => clearTimeout(timer))
   perceiveTimers.clear()
+})
+
+// SCV P1a Task 5 — page-load scan adopt sweep (perceive precedent): once the list is ready,
+// silent progress GETs over the visible rows restore the inline running state for scans this
+// page didn't start (reload / other tab / another user). Terminal entries are last-scan
+// residue, not live runs — useRepoScan.adopt deliberately skips them.
+let scansAdopted = false
+watch(list, (rows) => {
+  if (scansAdopted || !rows.length) return
+  scansAdopted = true
+  adoptScans(rows)
 })
 
 // ---------- Attaching unlinked projects (§4.2: dropdown changes project_id, PUT /repos/:id) ----------

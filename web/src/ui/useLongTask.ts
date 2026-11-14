@@ -1,8 +1,10 @@
 // Long-task elapsed feedback (P1-6 §A5): callers bind the button spinner to running;
 // this composable provides the elapsed-seconds counter + re-entrancy guard + interval cleanup on unmount.
-// Feedback ladder: <1s spinner only; 1–10s "{label} running… n seconds elapsed"; >10s appends a second line
-// "This task is large and may take 1–2 minutes; feel free to work on other pages in the meantime" (hint/slow as two outlets).
-// Deliberately not wired to usePolling: these endpoints are synchronous awaits with no progress stream to poll.
+// Feedback ladder (SCV scan-frontend spec §4 tiering; copy lives with the callers): <1s spinner only;
+// 1–10s "{label} running… n seconds elapsed" (hint outlet); >10s "may take several minutes";
+// >60s a second tier naming the current stage (scan consumers read the raw `elapsed` outlet for that).
+// Deliberately not wired to usePolling: the endpoints themselves are synchronous awaits; the SCV scan
+// polls its own progress endpoint via useRepoScan while this counter feeds the hint ladder.
 import { computed, onUnmounted, ref } from 'vue'
 import { i18n } from '../i18n'
 
