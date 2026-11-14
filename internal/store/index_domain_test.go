@@ -8,6 +8,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -196,5 +197,113 @@ func TestDomainFilter(t *testing.T) {
 	// literal (the migration invariant relies on well-formed values).
 	if got, want := domainFilter("x' OR 1=1--"), "c.embedder_ver = 'x OR 1=1--'"; got != want {
 		t.Fatalf("domainFilter 应剥离引号: got %q, want %q", got, want)
+	}
+}
+
+// ---------- copy-based domain rebuild (Task 12: ReindexDomain) ----------
+
+// insertDomainChunk writes a vec_chunks row raw, so a plain (vec0-less) database can still carry
+// domain payload for the rebuild tests — same manual-INSERT pattern as the migration test above.
+func insertDomainChunk(t *testing.T, s *Store, entityType string, entityID int64, title, chunk, roles, ver string) {
+	t.Helper()
+	if err := s.db.Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
+	  VALUES (?, ?, ?, ?, ?, ?, ?)`, entityType, entityID, title, chunk, roles, ver, Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// countDomainRows counts the chunks of one retrieval domain.
+func countDomainRows(t *testing.T, s *Store, ver string) int {
+	t.Helper()
+	var n int64
+	if err := s.db.Raw(`SELECT COUNT(*) FROM vec_chunks WHERE embedder_ver = ?`, ver).Scan(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	return int(n)
+}
+
+// TestCollectDomainChunks (rebuild layer 1, vec0-independent): the candidate collector reads only
+// the from domain, skips chat message vectors (in-session memory is not material payload), and
+// preserves the original embed input (title + chunk_text) plus the metadata a verbatim copy needs.
+func TestCollectDomainChunks(t *testing.T) {
+	s := openDomainStore(t, &stubEmbedder{dim: 384})
+	// from 域三行：同实体两个 chunk + 一个带角色限制的 api chunk
+	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-one", "[]", LocalEmbedderVersion)
+	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-two", "[]", LocalEmbedderVersion)
+	insertDomainChunk(t, s, "api", 7, "创建用户", "POST /users", `["admin"]`, LocalEmbedderVersion)
+	// from 域的 chat 行：会话记忆不进物料重建，必须跳过
+	insertDomainChunk(t, s, "chat", 99, "会话消息", "in-session memory", "[]", LocalEmbedderVersion)
+	// to 域一行：目标域已有数据，不属于 from 候选
+	insertDomainChunk(t, s, "feature", 2, "别的域", "already migrated", "[]", "rembed:target")
+
+	got, err := s.collectDomainChunks(LocalEmbedderVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("collectDomainChunks 返回 %d 行, want 3 (chat 跳过、to 域不含)", len(got))
+	}
+	want := []domainChunk{
+		{EntityType: "feature", EntityID: 1, Title: "登录功能", ChunkText: "chunk-one", AllowedRoles: "[]"},
+		{EntityType: "feature", EntityID: 1, Title: "登录功能", ChunkText: "chunk-two", AllowedRoles: "[]"},
+		{EntityType: "api", EntityID: 7, Title: "创建用户", ChunkText: "POST /users", AllowedRoles: `["admin"]`},
+	}
+	for i, w := range want {
+		if got[i].EntityType != w.EntityType || got[i].EntityID != w.EntityID || got[i].Title != w.Title ||
+			got[i].ChunkText != w.ChunkText || got[i].AllowedRoles != w.AllowedRoles {
+			t.Fatalf("第 %d 行 = %+v, want %+v (原串与元数据需逐字段保留)", i, got[i], w)
+		}
+	}
+}
+
+// TestReindexDomainFailsOnPlainDB (rebuild layer 2): on an OpenPlain database the vector insert
+// fails (no vec0 module in test binaries); the error must bubble up and the whole transaction
+// roll back — the to domain gains zero rows (no half-written copy) and keeps what it already had.
+func TestReindexDomainFailsOnPlainDB(t *testing.T) {
+	s := openDomainStore(t, &stubEmbedder{dim: 384})
+	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-one", "[]", LocalEmbedderVersion)
+	insertDomainChunk(t, s, "api", 7, "创建用户", "POST /users", `["admin"]`, LocalEmbedderVersion)
+	insertDomainChunk(t, s, "feature", 2, "旧迁移", "already there", "[]", "rembed:target")
+
+	err := s.ReindexDomain(LocalEmbedderVersion, "rembed:target")
+	if err == nil {
+		t.Fatal("OpenPlain 库上 ReindexDomain 应因缺 vec_chunks_vec 失败")
+	}
+	if !strings.Contains(err.Error(), "vec_chunks_vec") {
+		t.Fatalf("失败应指向 vec_chunks_vec 虚拟表缺失, got %q", err.Error())
+	}
+	if n := countDomainRows(t, s, "rembed:target"); n != 1 {
+		t.Fatalf("失败后 to 域应零新增(仅预置 1 行), got %d", n)
+	}
+}
+
+// TestReindexDomainGuards: 防呆 — no embedder injected (nothing to embed with) and from == to
+// (a self-copy would duplicate every row) are both rejected before any work starts.
+func TestReindexDomainGuards(t *testing.T) {
+	sNil := openDomainStore(t, nil)
+	if err := sNil.ReindexDomain(LocalEmbedderVersion, "rembed:x"); err == nil {
+		t.Fatal("无 embedder 时应报错而非空指针或静默跳过")
+	}
+	s := openDomainStore(t, &stubEmbedder{dim: 384})
+	if err := s.ReindexDomain("same-domain", "same-domain"); err == nil {
+		t.Fatal("from == to 的自拷贝应报错")
+	}
+}
+
+// failEmbedder fails every Embed call — exercises the copy loop's embed-error branch; it must
+// bubble up before any row lands (and on a real database rolls the transaction back with it).
+type failEmbedder struct{ stubEmbedder }
+
+func (e *failEmbedder) Embed(string) ([]float32, error) { return nil, errors.New("embed down") }
+
+func TestReindexDomainEmbedErrorBubbles(t *testing.T) {
+	s := openDomainStore(t, &failEmbedder{stubEmbedder{dim: 384}})
+	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-one", "[]", LocalEmbedderVersion)
+	err := s.ReindexDomain(LocalEmbedderVersion, "rembed:x")
+	if err == nil || !strings.Contains(err.Error(), "embed down") {
+		t.Fatalf("Embed 错误应冒泡, got %v", err)
+	}
+	if n := countDomainRows(t, s, "rembed:x"); n != 0 {
+		t.Fatalf("Embed 失败后 to 域应零行, got %d", n)
 	}
 }

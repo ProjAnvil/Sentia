@@ -298,3 +298,72 @@ func (s *Store) ReindexAll(collect func(emit func(ChunkSource) error) error) err
 	}
 	return collect(s.IndexEntity)
 }
+
+// domainChunk is one candidate row of a copy-based domain rebuild: the original embed input
+// (Title + ChunkText) plus the metadata needed to re-create the row verbatim in the target domain.
+type domainChunk struct {
+	ID           int64
+	EntityType   string
+	EntityID     int64
+	Title        string
+	ChunkText    string
+	AllowedRoles string
+}
+
+// collectDomainChunks selects every material chunk of one retrieval domain (copy-based rebuild,
+// step 1). Chat message vectors are skipped — they belong to in-session memory, not the material
+// index. Reads touch only the plain vec_chunks table (no vec0), so this half is unit-testable on
+// OpenPlain databases.
+func (s *Store) collectDomainChunks(from string) ([]domainChunk, error) {
+	var out []domainChunk
+	if err := s.db.Raw(`SELECT id, entity_type, entity_id, title, chunk_text, allowed_roles
+	  FROM vec_chunks WHERE embedder_ver = ? AND entity_type <> 'chat' ORDER BY id`, from).
+		Scan(&out).Error; err != nil {
+		return nil, fmt.Errorf("collect %s domain chunks: %w", from, err)
+	}
+	return out, nil
+}
+
+// ReindexDomain copies every material chunk of the `from` retrieval domain into the `to` domain,
+// re-embedding the original input string (Title + "\n" + ChunkText — the exact string IndexEntity
+// embedded) so the copy is byte-for-byte equivalent to an incremental index of the same source.
+// From-domain rows stay put (copy-based switch): both domains keep serving until the caller
+// retires the old one. All inserts run in one transaction — any failure rolls the whole copy
+// back, leaving the to domain without half-written rows. Called by the startup assembly when the
+// configured provider's domain differs from the one on disk.
+func (s *Store) ReindexDomain(from, to string) error {
+	if s.Emb == nil {
+		return fmt.Errorf("reindex %s -> %s: no embedder injected", from, to)
+	}
+	if from == to {
+		return fmt.Errorf("reindex: source and target domain are both %q", from)
+	}
+	chunks, err := s.collectDomainChunks(from)
+	if err != nil {
+		return err
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		for _, ch := range chunks {
+			vec, err := s.Emb.Embed(ch.Title + "\n" + ch.ChunkText)
+			if err != nil {
+				return fmt.Errorf("embed %s/%d chunk: %w", ch.EntityType, ch.EntityID, err)
+			}
+			blob, err := vecSerialize(vec)
+			if err != nil {
+				return fmt.Errorf("serialize %s/%d vector: %w", ch.EntityType, ch.EntityID, err)
+			}
+			row := model.VecChunk{
+				EntityType: ch.EntityType, EntityID: ch.EntityID,
+				Title: ch.Title, ChunkText: ch.ChunkText, AllowedRoles: ch.AllowedRoles,
+				EmbedderVer: to, CreatedAt: Now(),
+			}
+			if err := tx.Create(&row).Error; err != nil {
+				return fmt.Errorf("copy %s/%d chunk row: %w", ch.EntityType, ch.EntityID, err)
+			}
+			if err := tx.Exec(`INSERT INTO vec_chunks_vec(rowid, embedding) VALUES(?,?)`, row.ID, blob).Error; err != nil {
+				return fmt.Errorf("copy %s/%d vector row: %w", ch.EntityType, ch.EntityID, err)
+			}
+		}
+		return nil
+	})
+}
