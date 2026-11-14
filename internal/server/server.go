@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"log"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,7 +60,7 @@ type Server struct {
 	DataDir       string
 	G             *graph.Graph
 	ProbeDisabled []string
-	scv           *scvrun.Runner // SCV engine exec handle (nil = engine not installed; scan chain degrades to the native sense path)
+	scv           *scvrun.Runner       // SCV engine exec handle (nil = engine not installed; scan chain degrades to the native sense path)
 	Knot          *knot.Knot           // embedded API management engine (one per process; chatbot/workflow call Import/Export directly)
 	mcpSrv        *mcpserver.MCPServer // cached embedded MCP server instance (buildMCPServer is idempotent; reused in-process by the Task 9 perception agent)
 	// agentExecutorsMounted marks executor registration done (mountAgentRoutes; avoids duplicate
@@ -138,7 +138,7 @@ func (s *Server) notifyGateWebhook(featureID int64, nodeID, title string) {
 	body, _ := json.Marshal(map[string]any{
 		"event": "gate.pending", "node": nodeID, "node_title": title,
 		"feature_id": featureID, "feature_title": featTitle,
-		"message":    fmt.Sprintf("功能「%s」的 %s %s 已就绪，等待 gate 确认", featTitle, nodeID, title),
+		"message": fmt.Sprintf("功能「%s」的 %s %s 已就绪，等待 gate 确认", featTitle, nodeID, title),
 	})
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
@@ -360,13 +360,13 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/databases/:id/snapshot", s.handleSnapshot)
 	api.Get("/databases/:id/snapshots", s.handleSnapshots)
 	api.Get("/databases/:id/diffs", s.handleDiffs)
-		api.Get("/redis-keys", s.handleRedisKeys)
-		api.Post("/redis-keys", s.handleCreateRedisKey)
-		api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
-		// Design materials v2 (Task 6): enum / database design CRUD + confirm/reject.
-		// One handler set dispatches to two tables via the kind parameter; redis_key designs keep the legacy endpoints above.
-		s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
-		s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
+	api.Get("/redis-keys", s.handleRedisKeys)
+	api.Post("/redis-keys", s.handleCreateRedisKey)
+	api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
+	// Design materials v2 (Task 6): enum / database design CRUD + confirm/reject.
+	// One handler set dispatches to two tables via the kind parameter; redis_key designs keep the legacy endpoints above.
+	s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
+	s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
 
 	// A5 Test cases
 	api.Get("/test-cases", s.handleTestCases)
@@ -1457,14 +1457,17 @@ func (s *Server) repoRoot(repoID int64) (string, error) {
 	return s.repoLocalPath(repo)
 }
 
-// repoSenseSkip decides whether this perception round can be skipped (A2-2 HEAD increments): no rebuild needed
-// when the remote HEAD matches the local record and a file index already exists; force never skips. Pure function, easy to unit-test.
+// repoSenseSkip decides whether this perception round can skip the native rebuild (A2-2 HEAD increments):
+// no rebuild needed when the remote HEAD matches the local record and a file index already exists; force never
+// skips. The skip covers the native chain only — SenseRepo still runs the SCV step (engine-side freshness
+// check, spec 0). Pure function, easy to unit-test.
 func repoSenseSkip(force bool, head, lastHead string, indexedFiles int) bool {
 	return !force && head != "" && head == lastHead && indexedFiles > 0
 }
 
-// SenseRepo perceives one repository: ensure local copy -> file index (content hashes) -> the four KB artifacts -> HEAD record -> vector index.
-// Skippable (incremental) when HEAD is unchanged and an index exists. Returns stats.
+// SenseRepo perceives one repository: ensure local copy -> file index (content hashes) -> the four KB artifacts -> vector index -> structure graph -> HEAD record.
+// The outer skip (HEAD unchanged + index present) short-circuits the native chain only — the SCV step and HEAD bookkeeping still run (spec 0).
+// SCV failures are partial success (spec 1.1): embedded in the returned stats, never a returned error; only native-chain failures fail the call.
 func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
@@ -1478,90 +1481,102 @@ func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 		return nil, errors.New("repo path is empty")
 	}
 	head, _ := gitutil.HeadHash(root)
-	if files, _ := s.St.ListRepoFiles(repoID); repoSenseSkip(force, head, repo.LastHead, len(files)) {
-		return map[string]any{"files": len(files), "head": head, "incremental": true, "skipped": true}, nil
-	}
+	// Outer skip (A2-2): HEAD unchanged + an existing index skips the native
+	// chain only — the SCV step below still runs, because the engine's inner
+	// --skip-unchanged is the authoritative freshness check for the structure
+	// graph. Short-circuiting the whole function here (the P0 shape) combined
+	// with HEAD-write-back-on-scv-success to deadlock graph rebuilds (spec 0).
 	files := []model.RepoFile{}
-	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			base := d.Name()
-			if base == ".git" || base == "node_modules" || base == "vendor" || base == "dist" || strings.HasPrefix(base, ".") {
-				return filepath.SkipDir
+	skipped := false
+	if existing, _ := s.St.ListRepoFiles(repoID); repoSenseSkip(force, head, repo.LastHead, len(existing)) {
+		files, skipped = existing, true
+	} else {
+		err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
 			}
-			return nil
-		}
-		if len(files) >= 5000 {
-			return io.EOF
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, path)
-		h := sha256.New()
-		if info.Size() < 2<<20 {
-			if b, err := os.ReadFile(path); err == nil {
-				h.Write(b)
+			if d.IsDir() {
+				base := d.Name()
+				if base == ".git" || base == "node_modules" || base == "vendor" || base == "dist" || strings.HasPrefix(base, ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if len(files) >= 5000 {
+				return io.EOF
+			}
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			rel, _ := filepath.Rel(root, path)
+			h := sha256.New()
+			if info.Size() < 2<<20 {
+				if b, err := os.ReadFile(path); err == nil {
+					h.Write(b)
+				} else {
+					h.Write([]byte(rel))
+				}
 			} else {
 				h.Write([]byte(rel))
 			}
-		} else {
-			h.Write([]byte(rel))
-		}
-		files = append(files, model.RepoFile{
-			RepoID: repoID, Path: filepath.ToSlash(rel), Size: info.Size(),
-			ContentHash: fmt.Sprintf("%x", h.Sum(nil)[:8]),
+			files = append(files, model.RepoFile{
+				RepoID: repoID, Path: filepath.ToSlash(rel), Size: info.Size(),
+				ContentHash: fmt.Sprintf("%x", h.Sum(nil)[:8]),
+			})
+			return nil
 		})
-		return nil
-	})
-	if err != nil && err != io.EOF {
-		return nil, err
-	}
-	if err := s.St.ReplaceRepoFiles(repoID, files); err != nil {
-		return nil, err
-	}
-	// Four KB artifacts + vector index.
-	kb := sense.KBDocs(repo, files)
-	for kind, content := range kb {
-		if err := s.St.SaveKBDoc(repoID, kind, content); err != nil {
+		if err != nil && err != io.EOF {
 			return nil, err
 		}
-		s.St.IndexEntity(store.ChunkSource{EntityType: "kb", EntityID: int64(fnvHash(repoID, kind)),
-			Title: fmt.Sprintf("KB %s: %s", kind, repo.Name), Text: content})
-	}
-	var sb strings.Builder
-	for i, f := range files {
-		if i >= 200 {
-			break
+		if err := s.St.ReplaceRepoFiles(repoID, files); err != nil {
+			return nil, err
 		}
-		sb.WriteString(f.Path + "\n")
+		// Four KB artifacts + vector index.
+		kb := sense.KBDocs(repo, files)
+		for kind, content := range kb {
+			if err := s.St.SaveKBDoc(repoID, kind, content); err != nil {
+				return nil, err
+			}
+			s.St.IndexEntity(store.ChunkSource{EntityType: "kb", EntityID: int64(fnvHash(repoID, kind)),
+				Title: fmt.Sprintf("KB %s: %s", kind, repo.Name), Text: content})
+		}
+		var sb strings.Builder
+		for i, f := range files {
+			if i >= 200 {
+				break
+			}
+			sb.WriteString(f.Path + "\n")
+		}
+		s.St.IndexEntity(store.ChunkSource{EntityType: "repo", EntityID: repoID,
+			Title: "代码库 " + repo.Name,
+			Text:  repo.Name + "\n" + repo.Description + "\n文件索引：\n" + sb.String()})
 	}
-	s.St.IndexEntity(store.ChunkSource{EntityType: "repo", EntityID: repoID,
-		Title: "代码库 " + repo.Name,
-		Text:  repo.Name + "\n" + repo.Description + "\n文件索引：\n" + sb.String()})
 	// SCV structure graph (engine v0.14.0, structure-only): built via the external
 	// scv binary when engine + runtime are in place; an absent engine degrades
 	// silently — the zero-configuration default, the native chain above already
-	// produced the file index and four-piece set. HEAD is recorded only after a
-	// successful (or skipped) graph build so a failed build retries next round.
+	// produced the file index and four-piece set. A failed run is partial
+	// success (spec 1.1): the {code, message} error rides inside the stats
+	// map, SenseRepo never fails on the SCV step and the scan stays a 200.
 	scvStats := s.runScvStructure(repoID, root, force)
-	if esc := scvStats["error"]; esc != nil {
-		return nil, esc.(error)
-	}
-	if head != "" {
+	// HEAD is recorded once the native chain has succeeded, regardless of
+	// the SCV outcome (spec 0): gating the write-back on graph success made
+	// every round a full native re-run after one SCV failure. The write
+	// still sits after the SCV step, keeping the observable order
+	// native persist -> scv -> HEAD record -> return.
+	if head != "" && !skipped {
 		_ = s.St.UpdateRepoHead(repoID, head)
 	}
-	return map[string]any{"files": len(files), "head": head, "incremental": repo.LastHead != "", "scv": scvStats}, nil
+	return map[string]any{"files": len(files), "head": head, "incremental": repo.LastHead != "", "skipped": skipped, "scv": scvStats}, nil
 }
 
 // runScvStructure is the SCV step of SenseRepo: it execs `scv run` over the
 // repo working copy (project r<repoID>, --skip-unchanged as the inner layer
 // of the two-layer skip; force mirrors into --force) and returns a stats map.
-// A typed failure returns {"error": err} — SenseRepo surfaces it so the caller
-// decodes the SCV_ code; an absent engine returns {"available": false}.
+// A failed run is partial success (spec 1.1), never a returned error: the map
+// carries state "failed", the serializable {code, message} of scvErrorDetail
+// (the SCV_ code of the failure), and whether a graph from an earlier round
+// still exists on disk; an absent engine returns {"available": false}.
 func (s *Server) runScvStructure(repoID int64, root string, force bool) map[string]any {
 	r := s.scv
 	if !r.Available() {
@@ -1569,7 +1584,11 @@ func (s *Server) runScvStructure(repoID int64, root string, force bool) map[stri
 	}
 	res, err := r.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, nil)
 	if err != nil {
-		return map[string]any{"available": true, "error": err}
+		return map[string]any{
+			"available": true, "state": "failed",
+			"graph": codeprofile.Exists(r.Home, repoID),
+			"error": scvErrorDetail(err),
+		}
 	}
 	vg := codeprofile.Path(r.Home, repoID)
 	stats := map[string]any{
@@ -1585,6 +1604,29 @@ func (s *Server) runScvStructure(repoID int64, root string, force bool) map[stri
 	}
 	return stats
 }
+
+// scvErrorDetail renders a scvrun failure as the serializable {code, message}
+// structure of the partial-success scan result (spec 1.1). The code comes
+// from the errcode sentinel table — every scvrun error wraps a registered
+// sentinel of the SCV_ family, and the SCV_RUN_FAILED fallback only guards
+// against a future registration gap (the API must never ship an empty code).
+// The message is err.Error() flattened onto one line (the engine's stderr
+// tail carries multi-line repair hints) and capped at scvErrorMsgCap runes
+// so diagnostic noise cannot bloat the JSON body.
+func scvErrorDetail(err error) map[string]any {
+	code := errcode.CodeOf(err)
+	if code == "" {
+		code = errcode.SCV_RUN_FAILED
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(msg); len(r) > scvErrorMsgCap {
+		msg = string(r[:scvErrorMsgCap])
+	}
+	return map[string]any{"code": string(code), "message": msg}
+}
+
+// scvErrorMsgCap bounds the flattened message of scvErrorDetail (runes).
+const scvErrorMsgCap = 300
 
 func fnvHash(a int64, b string) int64 {
 	h := fnv.New64a()
@@ -1605,9 +1647,11 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	_ = c.BodyParser(&body)
 	result, err := s.SenseRepo(id, body.Force)
 	if err != nil {
-		// Typed/sentinel-carried errors (the SCV_ family from the structure
-		// step, store sentinels) decode through their own codes; only the
-		// untyped remainder (clone failures) keeps the upstream mapping.
+		// Only native-chain errors reach here — SCV step failures are
+		// partial success inside result.scv (spec 1.1), so no SCV_ code
+		// ever exits this handler and a completed native chain stays a 200.
+		// Store sentinels still decode through their own codes; the untyped
+		// remainder (clone failures) keeps the upstream mapping.
 		if errcode.CodeOf(err) != "" {
 			return errcode.Respond(c, err)
 		}
@@ -1763,8 +1807,9 @@ func (s *Server) handleGenKB(c *fiber.Ctx) error {
 	}
 	result, err := s.SenseRepo(id, true)
 	if err != nil {
-		// Same passthrough rule as handleScanRepo: coded/sentinel errors
-		// (SCV_ family) keep their own code; untyped stays upstream.
+		// Same passthrough rule as handleScanRepo: only native-chain errors
+		// reach here (SCV failures ride inside result.scv as partial
+		// success); store sentinels keep their code, untyped stays upstream.
 		if errcode.CodeOf(err) != "" {
 			return errcode.Respond(c, err)
 		}
@@ -1889,8 +1934,8 @@ func (s *Server) handleCreateDatabase(c *fiber.Ctx) error {
 	// D4: databases are sensitive materials; search is limited to ops/arch/admin.
 	s.St.IndexEntity(store.ChunkSource{
 		EntityType: "database", EntityID: body.Database.ID,
-		Title:      "数据库 " + body.Name,
-		Text:       fmt.Sprintf("数据库 %s（%s），所属代码库 ID %d", body.Name, body.Database.DBType, body.RepoID),
+		Title:        "数据库 " + body.Name,
+		Text:         fmt.Sprintf("数据库 %s（%s），所属代码库 ID %d", body.Name, body.Database.DBType, body.RepoID),
 		AllowedRoles: []string{"operations", "architect", "admin"},
 	})
 	return c.JSON(body.Database)
@@ -1981,7 +2026,7 @@ func (s *Server) handleCreateRedisKey(c *fiber.Ctx) error {
 	}
 	s.St.IndexEntity(store.ChunkSource{EntityType: "redis_key", EntityID: k.ID,
 		Title: "Redis key " + k.KeyPattern,
-		Text: fmt.Sprintf("key=%s ttl=%s value=%s 序列化=%s 场景=%s feature_id=%d", k.KeyPattern, k.TTL, k.ValueStruct, k.Serialization, k.Scenario, k.FeatureID)})
+		Text:  fmt.Sprintf("key=%s ttl=%s value=%s 序列化=%s 场景=%s feature_id=%d", k.KeyPattern, k.TTL, k.ValueStruct, k.Serialization, k.Scenario, k.FeatureID)})
 	s.St.Audit(u.ID, u.Name, "rediskey.create", "redis_key", k.ID, k.KeyPattern)
 	s.touchGraph()
 	return c.JSON(k)
@@ -3345,9 +3390,9 @@ func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 		}
 		out = append(out, fiber.Map{
 			"run_id": g.RunID, "node_id": g.NodeID, "step": g.Step, "title": g.Title,
-			"gate_role":      g.GateRole,
-			"feature_id":     g.FeatureID, "feature_title": g.FeatureTitle,
-			"repos":          names,
+			"gate_role":  g.GateRole,
+			"feature_id": g.FeatureID, "feature_title": g.FeatureTitle,
+			"repos":           names,
 			"waiting_seconds": int64(time.Since(g.UpdatedAt).Seconds()),
 		})
 	}

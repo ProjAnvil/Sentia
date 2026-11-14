@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -324,13 +325,24 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	// Side-effect chain: perceive repo (ensure clone + get HEAD) -> freeze snapshots -> create pipeline.
 	sensed, err := s.SenseRepo(body.RepoID, false)
 	if err != nil {
-		// Coded/sentinel errors (SCV_ family from the structure step) decode
-		// through their own code; the untyped remainder stays on the spec 3.1
-		// INTERNAL_ERROR landing.
+		// Only native-chain errors surface here: store sentinels decode
+		// through their own code; the untyped remainder (clone/walk
+		// failures) stays on the spec 3.1 INTERNAL_ERROR landing. SCV
+		// step failures no longer fail SenseRepo — partial success
+		// (spec 1.1) embeds them in sensed["scv"] instead.
 		if errcode.CodeOf(err) != "" {
 			return errcode.Respond(c, err)
 		}
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	// A failed SCV step is invisible to this pipeline: it consumes only the
+	// sensed head + the file snapshot, never the structure graph, so one log
+	// line and continue. Hidden coupling (spec 1.1): any future stage that
+	// consumes the graph MUST check the scv error structure first.
+	if scv, ok := sensed["scv"].(map[string]any); ok {
+		if esc, ok := scv["error"].(map[string]any); ok {
+			log.Printf("agent: scv structure failed for repo %d: %v", body.RepoID, esc)
+		}
 	}
 	head, _ := sensed["head"].(string)
 	if head == "" {
