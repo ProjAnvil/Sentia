@@ -128,6 +128,28 @@ describe('useRepoScan state machine', () => {
     expect(onTerminal).toHaveBeenCalledWith(2, expect.objectContaining({ phase: 'skipped' }))
   })
 
+  it('non-locked scv.error outranks the skipped classification — partial-success family keeps error visibility', async () => {
+    // Outer native skip × failing engine (the SCV_ENV_INCOMPLETE steady state of every
+    // periodic round): the POST body carries both skipped:true and a failed scv. The
+    // state must land in the done/partial-success family carrying the error (ScanStatusInline
+    // then renders the error block with the ENV matrix: env action visible, no retry) —
+    // never the neutral skipped copy that hides the failing graph.
+    mockApi()
+    const s = useRepoScan()
+    const p = s.start(6, false)
+    posts[0].resolve({
+      data: {
+        files: 0,
+        head: 'h2',
+        skipped: true,
+        scv: { available: true, state: 'failed', error: { code: 'SCV_ENV_INCOMPLETE', message: 'uv missing' } },
+      },
+    })
+    const st = await p
+    expect(st).toMatchObject({ phase: 'done', errorCode: 'SCV_ENV_INCOMPLETE', errorMessage: 'uv missing' })
+    expect(st?.result?.skipped).toBe(true) // the raw body still says skipped; only the phase family changes
+  })
+
   it('SCV_RUN_LOCKED → locked phase with adoption polling continuing to the run\'s terminal', async () => {
     mockApi()
     const s = useRepoScan()

@@ -286,12 +286,18 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
 
   // POST body → terminal state (the single source of truth). SCV_RUN_LOCKED
   // is "in progress, not failed": phase locked + adoption polling continues.
+  // Phase precedence (spec §2/§3): a non-locked scv.error outranks the skipped
+  // classification — an outer native skip with a FAILED engine (the SCV_ENV_INCOMPLETE
+  // steady state of every periodic round) must render the partial-success family
+  // (error block + retry matrix + partialNote), never the neutral skipped copy
+  // that hides the failing graph. Genuine skips (skipped without scv.error) stay skipped.
   function applyResult(repoId: number, data: ScanResult, force: boolean, prev: RepoScanState): RepoScanState {
     const scv = data.scv
     const phase: RepoScanPhase =
       scv?.error?.code === 'SCV_RUN_LOCKED' ? 'locked'
-        : data.skipped || scv?.skipped ? 'skipped'
-          : 'done'
+        : scv?.error ? 'done'
+          : data.skipped || scv?.skipped ? 'skipped'
+            : 'done'
     const st: RepoScanState = {
       ...prev,
       phase,

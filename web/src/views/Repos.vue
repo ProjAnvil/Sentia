@@ -394,7 +394,7 @@ async function save() {
 // ---------- Perception indexing (A5 long task: row-level disable + progress bar + elapsed counter) ----------
 // SCV P1a Task 4: default scan is incremental (force:false — HEAD unchanged skips the native chain
 // and lets the SCV engine's inner metadata check decide); force:true lives only behind the
-//「更多 ▾」"force rebuild" item with a danger confirm (it overwrites kb:write manual edits).
+// "More ▾" menu's "force rebuild" item with a danger confirm (it overwrites kb:write manual edits).
 // SCV P1a Task 5: the per-repo state machine (polling/adopt/terminal states) lives in useRepoScan;
 // this layer keeps the scanningId single-flight lock + the useLongTask hint ladder and fires the
 // terminal toasts from the state start() resolves with (toasts only for runs this session triggered).
@@ -407,10 +407,10 @@ const { run: runScan, hint: scanHint, elapsed: scanElapsed } = useLongTask(async
   if (st) presentScan(row, st)
 }, { label: t('repo.perceptionIndex') })
 
-// Terminal toast 分寸 (spec §2): done → existing success toast (+查看结构图 action when a graph
-// landed); skipped → neutral info, never alert styling; degraded[] → one warning toast with the
-// raw reasons; scv.error (partial success) → the success toast still fires, the failure renders
-// inline only; failed/locked → the interceptor already toasted / locked stays inline.
+// Terminal toast policy (spec §2): done → existing success toast (+view structure graph action
+// when a graph landed); skipped → neutral info, never alert styling; degraded[] → one warning
+// toast with the raw reasons; scv.error (partial success) → the success toast still fires, the
+// failure renders inline only; failed/locked → the interceptor already toasted / locked stays inline.
 function presentScan(row: any, st: RepoScanState) {
   // R1/C1: start() short-circuits with the RUNNING state when the row already has a live run
   // (page-load adopt made it running; scanningId was null so the click reached start()) —

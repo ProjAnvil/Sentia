@@ -247,5 +247,33 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     await expect(row.locator(`[data-testid="repo-scan-retry-force-${repo.id}"]`)).toHaveCount(0)
     // 唯一的 [role=alert] 是行内失败段本身——不得再叠加 error toast
     await expect(page.locator('[role="alert"]')).toHaveCount(1)
+
+    // 第二组合（final review）：外层 native skip × 引擎失败 —— 周期轮的 SCV_ENV_INCOMPLETE
+    // 稳态。skipped:true 不得吞掉 scv.error：后注册的路由先匹配，同一行再触发一次扫描，
+    // 断言仍落 done/partial-success 家族（data-state=done + data-code + env 入口 + 无重试），
+    // 而不是中性的「均为最新」跳过呈现。
+    const skipErrBody = {
+      files: 7,
+      head: 'e2escvmockhead0000000000000000',
+      incremental: true,
+      skipped: true,
+      scv: {
+        available: true,
+        state: 'failed',
+        graph: false,
+        error: { code: 'SCV_ENV_INCOMPLETE', message: '缺少 uv/python3（e2e 路由桩）' },
+      },
+    }
+    await page.route(`**/api/repos/${repo.id}/scan`, (route) => route.fulfill({ json: skipErrBody }))
+    await row.getByRole('button', { name: '感知索引' }).click()
+    await expectToast(page, /已感知 7 个文件/) // partial success 仍是成功家族：成功 toast 照发
+    await expect(status).toHaveAttribute('data-state', 'done') // 不是 skipped
+    await expect(err).toHaveAttribute('data-code', 'SCV_ENV_INCOMPLETE')
+    await expect(err).toContainText('SCV 运行环境不完整')
+    await expect(err).toContainText('文件索引与感知 KB 已更新，仅结构图未生成')
+    await expect(row.locator(`[data-testid="repo-scan-retry-env-${repo.id}"]`)).toBeVisible()
+    await expect(row.locator(`[data-testid="repo-scan-retry-${repo.id}"]`)).toHaveCount(0)
+    await expect(row.locator(`[data-testid="repo-scan-retry-force-${repo.id}"]`)).toHaveCount(0)
+    await expect(page.locator('[role="alert"]')).toHaveCount(1)
   })
 })
