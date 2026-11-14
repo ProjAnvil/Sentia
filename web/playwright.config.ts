@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url'
 const PORT = Number(process.env.SENTIA_E2E_PORT || 8399)
 const BASE = `http://127.0.0.1:${PORT}`
 const DATA_DIR = '.e2e-data'
+// Cold-start instance (member onboarding spec): empty db (serve-only, no demo
+// seed) so the /onboard wizard and first-login flow run from a true first boot.
+const COLD_PORT = Number(process.env.SENTIA_E2E_COLD_PORT || 8400)
+const COLD_BASE = `http://127.0.0.1:${COLD_PORT}`
+const COLD_DATA_DIR = '.e2e-onboard-data'
 const BIN = '/tmp/sentia-e2e/sentia'
 
 export default defineConfig({
@@ -26,21 +31,37 @@ export default defineConfig({
     video: 'off',
   },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
-  webServer: {
-    command: [
-      'npm run build',
-      `mkdir -p /tmp/sentia-e2e`,
-      `go build -o ${BIN} ../cmd/sentia`,
-      `rm -rf ${DATA_DIR}`,
-      `${BIN} demo --data ${DATA_DIR}`,
-      `exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
-    ].join(' && '),
-    url: `${BASE}/`,
-    // 首次运行包含 vite build + go build，放宽启动超时
-    timeout: 300_000,
-    reuseExistingServer: !process.env.CI,
-    cwd: fileURLToPath(new URL('.', import.meta.url)),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  },
+  webServer: [
+    {
+      command: [
+        'npm run build',
+        `mkdir -p /tmp/sentia-e2e`,
+        `go build -o ${BIN} ../cmd/sentia`,
+        `rm -rf ${DATA_DIR}`,
+        `${BIN} demo --data ${DATA_DIR}`,
+        `exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
+      ].join(' && '),
+      url: `${BASE}/`,
+      // 首次运行包含 vite build + go build，放宽启动超时
+      timeout: 300_000,
+      reuseExistingServer: !process.env.CI,
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+    {
+      // Empty-db instance: only the bootstrap admin exists (first_run=true),
+      // serving the onboarding specs that override baseURL per test file.
+      command: [
+        `rm -rf ${COLD_DATA_DIR}`,
+        `exec ${BIN} serve --addr 127.0.0.1:${COLD_PORT} --data ${COLD_DATA_DIR}`,
+      ].join(' && '),
+      url: `${COLD_BASE}/`,
+      timeout: 60_000,
+      reuseExistingServer: !process.env.CI,
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  ],
 })

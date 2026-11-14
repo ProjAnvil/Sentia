@@ -139,9 +139,12 @@ function goManual() {
   router.push('/settings/org')
 }
 
-function onProvisioned(rows: ProvisionedUser[]) {
+async function onProvisioned(rows: ProvisionedUser[]) {
   provisioned.value = rows
   step.value = 'done'
+  // Refresh the session snapshot: with ≥1 member existing first_run flips to
+  // false, so the guard stops funneling every navigation back to /onboard.
+  await auth.fetchMe().catch(() => {})
   if (rows.length) toast(t('preset.toastCreated', { n: rows.length }))
 }
 

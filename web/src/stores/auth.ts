@@ -86,9 +86,10 @@ export const useAuth = defineStore('auth', {
       this.firstRun = !!me.data.first_run
       // Compensating redirect (Review Focus 1): a fresh reload navigates before the
       // session user is loaded, so the guard had null state. Once it arrives, an
-      // init-state user is pulled onto /first-login here.
+      // init-state user is pulled onto /first-login here. The router module has a
+      // default export; dynamic import keeps this module free of a static cycle.
       if (this.user?.credential_state === 'init') {
-        const { router } = await import('../router')
+        const { default: router } = await import('../router')
         if (router.currentRoute.value.path !== '/first-login') router.replace('/first-login')
       }
     },
