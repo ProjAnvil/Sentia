@@ -13,7 +13,6 @@ import (
 
 	"sentia/internal/chatbot"
 	"sentia/internal/demo"
-	"sentia/internal/embed"
 	"sentia/internal/gitutil"
 	"sentia/internal/graph"
 	"sentia/internal/knotapi"
@@ -59,15 +58,14 @@ func demoCmd() {
 	if err != nil {
 		log.Fatal("secret key init failed: ", err)
 	}
-	st, err := store.Open(filepath.Join(*dataDir, "sentia.db"), embed.NewLocal(store.EmbedDim))
+	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
+		st.SetVault(vault)
+		return st.Seed()
+	})
 	if err != nil {
-		log.Fatal("open database failed: ", err)
+		log.Fatal(err)
 	}
 	defer st.Close()
-	st.SetVault(vault)
-	if err := st.Seed(); err != nil {
-		log.Fatal("seed data failed: ", err)
-	}
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
 	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
 	migrateEnvSetting(st, "SENTIA_LLM_KEY", "llm.key")
@@ -102,15 +100,14 @@ func serve() {
 	if err != nil {
 		log.Fatal("secret key init failed: ", err)
 	}
-	st, err := store.Open(filepath.Join(*dataDir, "sentia.db"), embed.NewLocal(store.EmbedDim))
+	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
+		st.SetVault(vault)
+		return st.Seed()
+	})
 	if err != nil {
-		log.Fatal("open database failed: ", err)
+		log.Fatal(err)
 	}
 	defer st.Close()
-	st.SetVault(vault)
-	if err := st.Seed(); err != nil {
-		log.Fatal("seed data failed: ", err)
-	}
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
 	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
 	migrateEnvSetting(st, "SENTIA_LLM_KEY", "llm.key")

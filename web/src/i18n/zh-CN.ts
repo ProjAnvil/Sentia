@@ -31,6 +31,8 @@ export default {
     llm: {
       base: 'LLM 端点地址', key: 'LLM API Key', model: 'LLM 模型',
       mask: 'LLM 出站脱敏（每行一条正则）',
+      // rembed spec §8: embedding settings labels (nested keys resolve via tKey('setting','llm.embed_provider'))
+      embed_provider: 'Embedding 提供方', embed_model: 'Embedding 模型',
     },
     ci: { webhook: 'CI Webhook 地址' },
     probe: { disabled: '关闭的探测项' },
@@ -128,6 +130,8 @@ export default {
     SCV_TIMED_OUT: '结构图构建超时',
     SCV_GRAPH_NOT_FOUND: '该代码库暂无结构图（需在 SCV 引擎可用时执行感知）',
     SCV_GRAPH_UNREADABLE: '结构图数据无法读取（引擎版本可能不匹配），请重扫或检查 SCV 安装',
+    // rembed spec §8: embedding provider enum rejection (G9 toast copy)
+    EMBED_PROVIDER_INVALID: '提供方无效，请从下拉列表中选择',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {
@@ -800,6 +804,16 @@ export default {
     general: {
       languageLegend: '界面语言',
       languageHint: '切换后立即生效并自动保存',
+      // Embedding card (rembed spec §8): provider/model group labels, hints and toasts
+      embeddingLegend: 'Embedding',
+      embeddingHint: '语义检索的向量模型配置',
+      embeddingRestartHint: '更改需重启服务后生效',
+      embeddingRembedNetHint: 'rembed 首次启动需联网下载模型（约 470MB），下载完成后缓存离线可用',
+      embeddingSavedToast: '已保存，重启服务后生效',
+      embeddingSave: '保存',
+      providerLocal: '本地（local）',
+      providerRembed: 'rembed',
+      modelPlaceholder: 'intfloat/multilingual-e5-small',
     },
   },
   // Settings → Integrations (i18n P1 Task 3): LLM card / CI webhook card
@@ -1005,7 +1019,7 @@ export default {
     attachHint: '调整挂靠（B2 确认）',
     attach: '挂靠',
     edit: '编辑', del: '删除',
-    tabSysreq: '系统需求', tabExploration: '探索报告', tabAcceptance: '验收报告', tabCases: '用例', tabReleases: '发布单',
+    tabSysreq: '系统需求', tabExploration: '探索报告', tabAcceptance: '验收报告', tabCases: '用例', tabReleases: '发布单', tabRecords: '交付档案',
     specGroupTitle: '系统需求分片分组；legacy = 分片前的 feature 级全量文档（只读保留）',
     specGroupAria: 'spec 分组（系统需求分片）',
     frozenOpt: '（冻结）',
@@ -1151,6 +1165,23 @@ export default {
     errRepoRequired: '请选择微服务',
     planShardLegacy: 'feature 全量 plan v{version}',
     planShardLabel: '{name} plan v{version}',
+  },
+  // Feature archive tab (knowledge-archive spec §8 phase 1): all copy of the views/features/
+  // components resolves through features.archive.*; the tab name itself lives in fd.tabRecords
+  // (merge ruling #M4: key named after the PM field study).
+  features: {
+    archive: {
+      subtitle: '按 feature 聚合的 spec 冻结与发布包只读记录',
+      filterAll: '全部', filterSpec: 'spec 冻结', filterRelease: '发布包',
+      typeSpec: 'spec 冻结', typeRelease: '发布包',
+      indexed: '已入索引', pending: '待索引',
+      empty: '暂无归档记录',
+      emptyHint: 'spec 冻结（B4）与发布（B8）后将自动归档',
+      loadError: '档案加载失败：{msg}',
+      retry: '重试',
+      detailLoading: '加载记录内容中…',
+      detailError: '内容加载失败：{msg}',
+    },
   },
   // First-use onboarding wizard (onboarding spec UI §7.1): empty-state choose page
   onboard: {

@@ -14,7 +14,9 @@ package errcode
 // defect domain beyond the error-code tables (DEFECT_NOT_FOUND/
 // DEFECT_STATE_INVALID): 48 + 2 = 50 codes registered. The member onboarding
 // spec §6.3 (2026-11-14) appends the USER_ credential family (+3 = 53). The
-// SCV engine integration (2026-11-14) appends the SCV_ family (+7 = 60).
+// SCV engine integration (2026-11-14) appends the SCV_ family (+8), and the
+// rembed spec §7 (2026-11-14) appends the embedding provider guard (+1):
+// 53 + 8 + 1 = 62 codes registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -92,7 +94,7 @@ const (
 	USER_PASSWORD_TOO_WEAK            Code = "USER_PASSWORD_TOO_WEAK"
 	USER_MUST_CHANGE_CREDENTIALS      Code = "USER_MUST_CHANGE_CREDENTIALS"
 	// SCV engine integration (2026-11-14, scvrun/codeprofile packages)
-	// appends the SCV_ family (+8 = 61): one per typed subprocess outcome
+	// appends the SCV_ family (+8): one per typed subprocess outcome
 	// plus the two read-side graph codes (absent vs unreadable).
 	SCV_RUN_FAILED           Code = "SCV_RUN_FAILED"
 	SCV_ENV_INCOMPLETE       Code = "SCV_ENV_INCOMPLETE"
@@ -102,6 +104,11 @@ const (
 	SCV_TIMED_OUT            Code = "SCV_TIMED_OUT"
 	SCV_GRAPH_NOT_FOUND      Code = "SCV_GRAPH_NOT_FOUND"
 	SCV_GRAPH_UNREADABLE     Code = "SCV_GRAPH_UNREADABLE"
+	// rembed spec §7 (2026-11-14) appends the embedding settings guard (+1):
+	// 53 + 8 SCV + 1 embed = 62 registered. PUT /settings rejects llm.embed_provider
+	// values outside {local, rembed} with this code (i18n key
+	// err.EMBED_PROVIDER_INVALID).
+	EMBED_PROVIDER_INVALID Code = "EMBED_PROVIDER_INVALID"
 )
 
 func init() {
@@ -305,4 +312,10 @@ func init() {
 	// snapshot version skew after an engine upgrade; a rescan (not "go
 	// scan") is the remedy, hence a distinct code from NOT_FOUND.
 	Register(SCV_GRAPH_UNREADABLE, 502, "SCV structure graph unreadable (engine/version skew): {err}")
+
+	// --- Embedding settings (rembed spec §7, 2026-11-14) ---
+
+	// server.go handlePutSetting: llm.embed_provider enum guard; the {provider}
+	// arg is the rejected value, the enum literals come from internal/embed.
+	Register(EMBED_PROVIDER_INVALID, 400, "invalid embed provider {provider} (want local or rembed)")
 }

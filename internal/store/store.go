@@ -20,6 +20,12 @@ import (
 
 const EmbedDim = 384
 
+// LocalEmbedderVersion identifies the local embedder generation (internal/embed.LocalEmbedder) writing
+// vector rows. Phase 1 stamps it into KnowledgeRecord.EmbedderVer at archive time; phase 2's domain
+// re-embed backfill reuses it to decide which rows to re-embed. Declared here (not internal/embed)
+// to avoid an embed <-> store import cycle.
+const LocalEmbedderVersion = "local-v1"
+
 // gormLogger behaves like logger.Default (Warn level + 200ms slow-query + coloring) but suppresses
 // record-not-found — SaveKBDoc/GetPipeline and friends use First() to probe "missing -> create/404",
 // a normal branch that the default config would spam as error logs.
@@ -43,6 +49,14 @@ type Embedder interface {
 	Dim() int
 	Embed(text string) ([]float32, error)
 }
+
+// SetEmbedder injects (or swaps) the embedder after open — the settings-driven provider reload
+// shape. The retrieval domain (EmbedderVersion) follows the active embedder.
+func (s *Store) SetEmbedder(emb Embedder) { s.Emb = emb }
+
+// EmbedderVersion reports the active retrieval domain: the writing embedder's version, or the
+// local-v1 fallback when it is nil or pre-versioning. Index writes and searches are both keyed on it.
+func (s *Store) EmbedderVersion() string { return embedderVersion(s.Emb) }
 
 // Open opens (creating if needed) the SQLite database and runs migrations.
 func Open(path string, emb Embedder) (*Store, error) {
@@ -136,10 +150,18 @@ func (s *Store) migrateBase() error {
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
 		&model.PluginRegistry{}, &model.PluginItem{},
-		&model.PerceptionTask{}, // AI perception queue (Task 8; separate from agent_pipelines)
+		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from agent_pipelines)
+		&model.KnowledgeRecord{}, // immutable knowledge archive (knowledge-archive spec §4.1)
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
+	}
+	// Phase-2 domain isolation (rembed spec): once vec_chunks gains embedder_ver, rows written
+	// before the column existed carry NULL (SQLite ALTER TABLE ADD COLUMN fills legacy rows with
+	// NULL, not '') and in-app zero-value writes carry '' — they were all written by the local
+	// embedder, so stamp them into the local-v1 domain. Idempotent: repeated opens no-op.
+	if err := s.backfillVecEmbedderVer(); err != nil {
+		return err
 	}
 	// specs / plans / exploration_reports go through raw SQL; create tables manually.
 	rawTables := []string{
@@ -219,6 +241,18 @@ func (s *Store) migrateBase() error {
 		  ON redis_keys(repo_id, key_pattern)`).Error; err != nil {
 			return fmt.Errorf("redis_keys unique index: %w", err)
 		}
+	}
+	return nil
+}
+
+// backfillVecEmbedderVer stamps legacy vec_chunks rows into the local-v1 domain — every row
+// predating the embedder_ver column (NULL after the AutoMigrate ALTER; SQLite fills existing rows
+// with NULL, never '') and every zero-value write ('') was written by the local embedder. Rows
+// already carrying a domain (incl. rembed:*) are never touched, keeping re-runs no-ops.
+func (s *Store) backfillVecEmbedderVer() error {
+	if err := s.db.Exec(`UPDATE vec_chunks SET embedder_ver = ? WHERE embedder_ver IS NULL OR embedder_ver = ''`,
+		LocalEmbedderVersion).Error; err != nil {
+		return fmt.Errorf("vec_chunks embedder_ver backfill: %w", err)
 	}
 	return nil
 }

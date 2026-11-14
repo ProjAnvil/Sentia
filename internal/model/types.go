@@ -579,13 +579,18 @@ func (ChatMessage) TableName() string { return "chat_messages" }
 
 // VecChunk is a RAG index chunk (D1). Vectors live in the vec0 virtual table vec_chunks_vec.
 type VecChunk struct {
-	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	EntityType   string    `json:"entity_type" gorm:"size:32;index:idx_vec_entity,priority:1"`
-	EntityID     int64     `json:"entity_id" gorm:"index:idx_vec_entity,priority:2"`
-	Title        string    `json:"title" gorm:"size:255"`
-	ChunkText    string    `json:"chunk_text" gorm:"type:text"`
-	AllowedRoles string    `json:"allowed_roles" gorm:"type:text"` // JSON array; empty = visible to everyone
-	CreatedAt    time.Time `json:"created_at"`
+	ID           int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	EntityType   string `json:"entity_type" gorm:"size:32;index:idx_vec_entity,priority:1"`
+	EntityID     int64  `json:"entity_id" gorm:"index:idx_vec_entity,priority:2"`
+	Title        string `json:"title" gorm:"size:255"`
+	ChunkText    string `json:"chunk_text" gorm:"type:text"`
+	AllowedRoles string `json:"allowed_roles" gorm:"type:text"` // JSON array; empty = visible to everyone
+	// EmbedderVer is the retrieval domain key (phase-2 domain isolation): hash vectors (local-v1) and
+	// neural vectors (rembed:*) share 384 dimensions but must never mix in a search. NULL marks rows
+	// predating the column (SQLite's ALTER fills legacy rows with NULL) and '' a zero-value write —
+	// migration backfills both into local-v1.
+	EmbedderVer string    `json:"embedder_ver" gorm:"size:64;index:idx_vec_ver"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 func (VecChunk) TableName() string { return "vec_chunks" }
@@ -846,3 +851,24 @@ type PerceptionTask struct {
 }
 
 func (PerceptionTask) TableName() string { return "perception_tasks" }
+
+// ---------- G. Knowledge archive (2026-11-14 knowledge-archive spec §4.1) ----------
+
+// KnowledgeRecord is one immutable archived knowledge artifact (frozen spec shard / release package).
+// Dedupe key is the (source_type, source_id, checksum) unique index: re-freezing unchanged content is
+// skipped, a new content version becomes a new row (archive semantics). No FK to features — records
+// survive feature deletion as orphan archive.
+type KnowledgeRecord struct {
+	ID          int64      `gorm:"primaryKey;autoIncrement"`
+	SourceType  string     `gorm:"size:32;uniqueIndex:idx_kr_dedupe,priority:1;index:idx_kr_source,priority:1"` // frozen_spec | release_pkg
+	SourceID    int64      `gorm:"uniqueIndex:idx_kr_dedupe,priority:2;index:idx_kr_source,priority:2"`         // stable identity: frozen_spec -> system_requirement_id (NULL shard = 0), release_pkg -> release ID
+	FeatureID   int64      `gorm:"index"`
+	Title       string     `gorm:"size:255"`
+	Content     string     `gorm:"type:text"`
+	Checksum    string     `gorm:"size:64;uniqueIndex:idx_kr_dedupe,priority:3"` // hex(sha256(content)), caller-computed
+	EmbedderVer string     `gorm:"size:64"`                                      // embedder version at write time (phase 2 domain backfill); size matches VecChunk.EmbedderVer — "rembed:<hf ref>" domain strings exceed 32 chars
+	IndexedAt   *time.Time // nil = not yet in the vector index (compensation scan criterion)
+	CreatedAt   time.Time
+}
+
+func (KnowledgeRecord) TableName() string { return "knowledge_records" }

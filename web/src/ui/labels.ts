@@ -200,6 +200,38 @@ export function releaseStatusBadgeClass(s: string): string {
   return releaseStatusClass[s] || 'badge-soft'
 }
 
+// ---------- archive record types / index state (knowledge-archive spec §5.2) ----------
+// frozen_spec = the frozen spec shard snapshot from B4, release_pkg = the B8 release summary package;
+// indexed_at empty = pending index (warning = not finished, not a fault), non-empty = indexed.
+const recordTypeNames = { frozen_spec: 'spec 冻结', release_pkg: '发布包' }
+const recordTypeNamesEn = { frozen_spec: 'Spec Freeze', release_pkg: 'Release Package' }
+
+export function recordTypeName(s: string): string {
+  return pick(recordTypeNames, recordTypeNamesEn, s, s)
+}
+
+export const recordTypeClass: Record<string, string> = {
+  frozen_spec: 'badge-soft badge-info',
+  release_pkg: 'badge-soft badge-success',
+}
+
+export function recordTypeBadgeClass(s: string): string {
+  return recordTypeClass[s] || 'badge-soft'
+}
+
+const indexedNames = { done: '已入索引', pending: '待索引' }
+const indexedNamesEn = { done: 'Indexed', pending: 'Pending index' }
+const indexedClass: Record<string, string> = {
+  done: 'badge-ghost badge-xs',
+  pending: 'badge-warning badge-xs',
+}
+
+// Index badge: returns class + copy; the hover-time title is assembled by the component from indexed_at (spec §5.2)
+export function indexedBadge(indexedAt: string | null | undefined): { cls: string; name: string } {
+  const k = indexedAt ? 'done' : 'pending'
+  return { cls: indexedClass[k], name: pick(indexedNames, indexedNamesEn, k, k) }
+}
+
 // ---------- Requirement tiers and linkage sources (materials-to-specs v2 §9.2/§9.3) ----------
 // Business requirements = entries (requirement) split from the PRD (feature); system requirements = the
 // microservice-level requirement unit of a feature × repo (optionally tracing back to one entry). All copy site-wide resolves through this section; no more scattered hardcodes.
