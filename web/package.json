@@ -21,6 +21,7 @@
     "@playwright/test": "^1.65.0",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^5.1.0",
+    "@vue/test-utils": "^2.5.1",
     "daisyui": "^5.7.50",
     "jsdom": "^29.1.1",
     "lightningcss": "^1.33.0",

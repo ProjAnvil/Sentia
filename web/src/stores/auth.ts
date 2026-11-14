@@ -30,6 +30,9 @@ export const useAuth = defineStore('auth', {
     llmAvailable: false,
     matrix: [] as RoleMatrixEntry[],
     menus: [] as MenuRow[],
+    // Onboarding gates (spec §4.1): first_run = no non-admin member exists yet;
+    // the user object itself carries credential_state.
+    firstRun: false,
   }),
   getters: {
     loggedIn: () => !!localStorage.getItem('sentia_token'),
@@ -66,6 +69,7 @@ export const useAuth = defineStore('auth', {
       this.groups = []
       this.matrix = []
       this.menus = []
+      this.firstRun = false
     },
     async fetchMe() {
       // /auth/me, /matrix, /menus in parallel; matrix/menus failures don't block the logged-in state
@@ -79,6 +83,20 @@ export const useAuth = defineStore('auth', {
       this.llmAvailable = me.data.llm_available
       this.matrix = matrix.data || []
       this.menus = menus.data || []
+      this.firstRun = !!me.data.first_run
+      // Compensating redirect (Review Focus 1): a fresh reload navigates before the
+      // session user is loaded, so the guard had null state. Once it arrives, an
+      // init-state user is pulled onto /first-login here.
+      if (this.user?.credential_state === 'init') {
+        const { router } = await import('../router')
+        if (router.currentRoute.value.path !== '/first-login') router.replace('/first-login')
+      }
+    },
+    // First-login self-setup (spec §5.4): display name + own password; the
+    // backend clears the init state and wipes the initial-password stash.
+    async completeFirstLogin(name: string, newPassword: string) {
+      await api.post('/users/me/credentials', { name, new_password: newPassword })
+      await this.fetchMe()
     },
     async switchGroup(group: string) {
       await api.put(`/users/${this.user.id}`, {

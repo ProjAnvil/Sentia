@@ -8,8 +8,13 @@
 // focuses invalid fields via document.querySelector) opt in per-file with a
 // `// @vitest-environment jsdom` docblock.
 import { defineConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
+  // plugin-vue is required to compile .vue SFCs in component specs (FirstLogin.spec.ts
+  // and later onboarding specs). Still a standalone config: `vite build` never reads it,
+  // so the shipped dist stays byte-identical.
+  plugins: [vue()],
   test: {
     environment: 'node',
     include: ['src/**/*.spec.ts'],

@@ -64,13 +64,27 @@ const routes = [
       { path: 'projects', redirect: '/materials/projects' },
     ],
   },
+  // Onboarding routes (spec UI §2.1): full-screen pages outside Layout.
+  // /first-login is forced (no dismissal); /onboard is skippable via localStorage.
+  { path: '/first-login', component: () => import('./views/FirstLogin.vue') },
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })
 
+// Onboarding guard (spec UI §1): decision table lives in routerNav.ts (unit-tested
+// there). stores/auth has no static import back into this module (it pulls the
+// router dynamically in fetchMe), so this import is cycle-free at module scope.
+import { useAuth } from './stores/auth'
+import { decideNav, onboardDismissed } from './routerNav'
+
 router.beforeEach((to) => {
-  if (to.path !== '/login' && !localStorage.getItem('sentia_token')) return '/login'
-  return true
+  const auth = useAuth()
+  return decideNav(to.path, {
+    token: localStorage.getItem('sentia_token'),
+    credentialState: auth.user?.credential_state ?? null,
+    firstRun: auth.firstRun,
+    onboardDismissed: onboardDismissed(),
+  })
 })
 
 export default router
