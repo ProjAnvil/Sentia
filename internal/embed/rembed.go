@@ -30,6 +30,12 @@ func NewRembed(ref string, opts ...rembed.Option) (*RembedEmbedder, error) {
 
 func (e *RembedEmbedder) Dim() int { return e.model.Dim() }
 
+// Version identifies the embedding generation this embedder writes:
+// "rembed:" + model ref (the ref as loaded; rembed normalizes away an
+// "hf:" prefix). Phase-2 re-embed compares it against the EmbedderVer stamped
+// on KnowledgeRecord rows to decide which vectors are stale.
+func (e *RembedEmbedder) Version() string { return "rembed:" + e.model.Model() }
+
 // Embed encodes text into a fixed-length vector.
 func (e *RembedEmbedder) Embed(text string) ([]float32, error) {
 	vecs, err := e.model.Embed(context.Background(), []string{e.prefix + text})
