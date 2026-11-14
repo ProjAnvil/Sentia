@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -339,11 +338,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	// sensed head + the file snapshot, never the structure graph, so one log
 	// line and continue. Hidden coupling (spec 1.1): any future stage that
 	// consumes the graph MUST check the scv error structure first.
-	if scv, ok := sensed["scv"].(map[string]any); ok {
-		if esc, ok := scv["error"].(map[string]any); ok {
-			log.Printf("agent: scv structure failed for repo %d: %v", body.RepoID, esc)
-		}
-	}
+	LogScvStepFailure("agent", body.RepoID, sensed)
 	head, _ := sensed["head"].(string)
 	if head == "" {
 		head = repo.LastHead

@@ -170,9 +170,13 @@ func serve() {
 				}
 				for _, r := range repos {
 					if r.LocalPath != "" || gitutil.IsRemoteURL(r.URL) {
-						if _, err := srv.SenseRepo(r.ID, false); err != nil {
+						stats, err := srv.SenseRepo(r.ID, false)
+						if err != nil {
 							log.Printf("repo %d incremental perception failed: %v", r.ID, err)
+							continue
 						}
+						// SCV failures are partial success — logged here, never fatal (D-2 surfaces them later).
+						server.LogScvStepFailure("sense", r.ID, stats)
 					}
 				}
 			}

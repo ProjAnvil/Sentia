@@ -1128,10 +1128,13 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	go func(repoID int64) {
 		senseSem <- struct{}{}
 		defer func() { <-senseSem }()
-		if _, err := s.SenseRepo(repoID, false); err != nil {
+		stats, err := s.SenseRepo(repoID, false)
+		if err != nil {
 			log.Printf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err)
 			return
 		}
+		// SCV failures are partial success — logged here, never fatal (D-2 surfaces them later).
+		LogScvStepFailure("register", repoID, stats)
 		s.touchGraph()
 	}(body.Repo.ID)
 	return c.JSON(body.Repo)
@@ -1466,7 +1469,8 @@ func repoSenseSkip(force bool, head, lastHead string, indexedFiles int) bool {
 }
 
 // SenseRepo perceives one repository: ensure local copy -> file index (content hashes) -> the four KB artifacts -> vector index -> structure graph -> HEAD record.
-// The outer skip (HEAD unchanged + index present) short-circuits the native chain only — the SCV step and HEAD bookkeeping still run (spec 0).
+// The outer skip (HEAD unchanged + index present) short-circuits the native chain only — the SCV step still runs; the HEAD write-back follows
+// native-chain completion (a skipped round needs none: LastHead already equals head) and sits after the SCV step (spec 0).
 // SCV failures are partial success (spec 1.1): embedded in the returned stats, never a returned error; only native-chain failures fail the call.
 func (s *Server) SenseRepo(repoID int64, force bool) (map[string]any, error) {
 	repo, err := s.St.GetRepo(repoID)
@@ -1605,11 +1609,16 @@ func (s *Server) runScvStructure(repoID int64, root string, force bool) map[stri
 	return stats
 }
 
+// scvErrorMsgCap bounds the flattened message of scvErrorDetail (runes).
+const scvErrorMsgCap = 300
+
 // scvErrorDetail renders a scvrun failure as the serializable {code, message}
 // structure of the partial-success scan result (spec 1.1). The code comes
-// from the errcode sentinel table — every scvrun error wraps a registered
-// sentinel of the SCV_ family, and the SCV_RUN_FAILED fallback only guards
-// against a future registration gap (the API must never ship an empty code).
+// from the errcode sentinel table — scvrun errors wrap registered sentinels
+// of the SCV_ family, except the double-NAME_EXISTS retry path whose
+// ErrNameExists wrap is deliberately unregistered (scvrun.Run folds the
+// second failure itself), so the SCV_RUN_FAILED fallback guards a present
+// gap, not merely future ones (the API must never ship an empty code).
 // The message is err.Error() flattened onto one line (the engine's stderr
 // tail carries multi-line repair hints) and capped at scvErrorMsgCap runes
 // so diagnostic noise cannot bloat the JSON body.
@@ -1625,8 +1634,25 @@ func scvErrorDetail(err error) map[string]any {
 	return map[string]any{"code": string(code), "message": msg}
 }
 
-// scvErrorMsgCap bounds the flattened message of scvErrorDetail (runes).
-const scvErrorMsgCap = 300
+// LogScvStepFailure logs the SCV error structure embedded in a SenseRepo
+// stats map (partial success, spec 1.1) for background callers that would
+// otherwise be silent until the D-2 status surface lands: the agent
+// pipeline, registration auto-perception and the periodic sense loop all
+// consume only head + the file snapshot, so a failed structure-graph build
+// is worth exactly one log line. No-op when the step succeeded or the
+// engine is unavailable. Exported for cmd/sentia's loop; scope prefixes
+// the message ("agent", "register", "sense").
+func LogScvStepFailure(scope string, repoID int64, stats map[string]any) {
+	scv, _ := stats["scv"].(map[string]any)
+	if scv == nil {
+		return
+	}
+	esc, _ := scv["error"].(map[string]any)
+	if esc == nil {
+		return
+	}
+	log.Printf("%s: scv structure failed for repo %d: %v", scope, repoID, esc)
+}
 
 func fnvHash(a int64, b string) int64 {
 	h := fnv.New64a()
