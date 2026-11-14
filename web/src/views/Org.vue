@@ -114,7 +114,7 @@
     <!-- Invite member (onboarding UI spec §4.5): auto-generate by default, manual
          password folded into an advanced section; success reveals the credentials
          once inside the modal before it closes. -->
-    <AppModal :open="dlg" :title="t('org.invite')" @close="closeInvite">
+    <AppModal :open="dlg" :title="t('org.invite')" data-testid="org-invite-modal" @close="closeInvite">
       <div v-if="!createdCred" class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('org.requiredHint') }}</p>
         <fieldset class="fieldset">
@@ -125,6 +125,7 @@
             :class="{ 'input-error': errors.email }"
             :aria-invalid="!!errors.email"
             :aria-describedby="errors.email ? 'err-email' : undefined"
+            data-testid="org-invite-email-input"
           />
           <p v-if="errors.email" id="err-email" class="text-xs text-error mt-1" role="alert">{{ t('org.errEmail') }}</p>
         </fieldset>
@@ -136,6 +137,7 @@
             :class="{ 'input-error': errors.name }"
             :aria-invalid="!!errors.name"
             :aria-describedby="errors.name ? 'err-name' : undefined"
+            data-testid="org-invite-name-input"
           />
           <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('org.errName') }}</p>
         </fieldset>
@@ -242,7 +244,9 @@ const { form, errors, run, reset } = useForm(
     // msgs are truthy markers; display copy comes from t('org.err*') in the template (locale-safe)
     email: [{ type: 'required', msg: 'email' }],
     name: [{ type: 'required', msg: 'name' }],
-    password: [{ type: 'required', msg: 'password' }],
+    // With autogen on (default) there is no password input — the rule must be
+    // conditional or run() silently blocks the whole submit (review C1).
+    password: [{ type: 'custom', msg: 'password', check: () => autoGen.value || String(form.password).trim() !== '' }],
   },
   // '开发' is a DB group name (demo seed), not UI copy — it must reference the group by its stored name
   { email: '', name: '', password: '', groups: ['开发'] },
@@ -353,8 +357,10 @@ async function resetMenuVis() {
 }
 function openCreate() {
   if (!canOrg.value) return
-  // '开发' again references the DB group name, not copy
-  reset({ groups: ['开发'] })
+  // Default group = first of the server's group list: demo seeds use the
+  // Chinese display name ('开发') while a cold install seeds English keys
+  // (product/…), so hardcoding either breaks the other (review C1, layer 2).
+  reset({ groups: groupNames.value.length ? [groupNames.value[0]] : [] })
   autoGen.value = true
   createdCred.value = null
   dlg.value = true

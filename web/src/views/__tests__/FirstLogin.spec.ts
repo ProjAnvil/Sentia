@@ -12,6 +12,11 @@ vi.mock('../../api/http', () => ({
   errMsg: vi.fn(() => 'api error text'),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+// fetchMe dynamically imports the router for its compensating redirect; the
+// real module tree is unnecessary here.
+vi.mock('../../router', () => ({
+  default: { currentRoute: { value: { path: '/' } }, replace: vi.fn() },
+}))
 
 import FirstLogin from '../FirstLogin.vue'
 import { useAuth } from '../../stores/auth'
@@ -82,6 +87,25 @@ describe('FirstLogin page', () => {
     await w.find('[data-testid="firstlogin-submit"]').trigger('submit')
     await flushPromises()
     expect(spy).toHaveBeenCalledWith('Real Name', 'NewPassw0rd')
+  })
+
+  it('hard refresh: loads the session on mount and prefills the display name', async () => {
+    // Deep-link/hard-refresh case (review I2): pinia starts empty; the page
+    // must call fetchMe itself before prefilling.
+    const { api } = await import('../../api/http')
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+      if (path === '/auth/me') {
+        return Promise.resolve({
+          data: { user: { id: 1, name: 'Refreshed Dev', credential_state: 'init' }, groups: [], first_run: false },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    localStorage.setItem('sentia_token', 'tok')
+    const pinia = createPinia()
+    const w = mount(FirstLogin, { global: { plugins: [i18n, pinia] } })
+    await flushPromises()
+    expect((w.find('[data-testid="firstlogin-name-input"]').element as HTMLInputElement).value).toBe('Refreshed Dev')
   })
 
   it('surfaces the API error line on failure', async () => {

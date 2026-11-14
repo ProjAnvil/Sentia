@@ -122,7 +122,10 @@ type Step = 'choose' | 'preset' | 'done'
 const step = ref<Step>('choose')
 const provisioned = ref<ProvisionedUser[]>([])
 
-onMounted(() => {
+onMounted(async () => {
+  // Hard refresh starts with an empty pinia: load the session first, or the
+  // deep link below would bounce a legit admin straight back home (review I2).
+  if (!auth.user) await auth.fetchMe().catch(() => {})
   // Deep link (?step=preset) is the dashboard-checklist re-entry point (§0.3);
   // direct visits after onboarding completed fall back to home.
   if (route.query.step === 'preset') step.value = 'preset'

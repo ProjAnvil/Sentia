@@ -114,7 +114,19 @@ describe('PresetProvision', () => {
 
     await finish.trigger('click')
     expect(w.emitted('finish')?.[0]?.[0]).toEqual([
-      expect.objectContaining({ id: 7, email: 'qa@x.com', password: 'a-b-c-d-e' }),
+      expect.objectContaining({ id: 7, email: 'qa@x.com', password: 'a-b-c-d-e', groups: ['testing'] }),
     ])
+  })
+
+  it('fills row groups from the preset (create response carries no groups)', async () => {
+    ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      // No groups field on purpose: POST /users returns the bare user + password
+      data: { id: 9, email: 'ops@x.com', initial_password: 'k-l-m-n-o' },
+    })
+    const w = mountPanel()
+    await w.find('[data-testid="preset-email-input-operations"]').setValue('ops@x.com')
+    await w.find('[data-testid="preset-provision-operations"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preset-created-row-0"]').text()).toContain('ops@x.com')
   })
 })

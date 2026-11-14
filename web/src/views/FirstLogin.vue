@@ -89,7 +89,7 @@
 // Submit precheck covers what the client can judge (name filled, length ≥ 8,
 // confirm match); "must differ from the initial password" is enforced by the
 // server — the initial password never reaches this page.
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuth } from '../stores/auth'
@@ -106,6 +106,19 @@ const password = ref('')
 const confirm = ref('')
 const error = ref('')
 const loading = ref(false)
+
+// Hard refresh lands here with an empty pinia: load the session so the name
+// prefills (UI spec §4.6) before the user starts typing (review I2).
+onMounted(async () => {
+  if (!auth.user) {
+    try {
+      await auth.fetchMe()
+    } catch {
+      /* the guard/interceptor handles auth failures */
+    }
+  }
+  if (!name.value) name.value = (auth.user?.name as string) || ''
+})
 
 const strength = computed(() => {
   const len = password.value.length

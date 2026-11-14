@@ -138,17 +138,20 @@ async function provision(key: RolePreset['key']) {
   }
   card.busy = true
   card.err = ''
+  const preset = PRESETS.find((p) => p.key === key)
   try {
     // Server-side generation is the only path (spec §5.2): generate_password
     // makes the backend mint the mnemonic and echo it exactly once.
     const { data } = await api.post('/users', {
       email,
       name: card.name.trim() || t(`preset.role.${key}`),
-      groups: PRESETS.find((p) => p.key === key)?.groups ?? [],
+      groups: preset?.groups ?? [],
       is_admin: false,
       generate_password: true,
     })
-    created.push({ id: data.id, email, name: data.name, groups: data.groups ?? [], password: data.initial_password })
+    // The create response carries the bare user (no groups field) — the row
+    // reports the preset's groups (review I1).
+    created.push({ id: data.id, email, name: data.name, groups: preset?.groups ?? [], password: data.initial_password })
     card.email = ''
   } catch (e: any) {
     card.err = e?.code === 'VALIDATION_INVALID_BODY' ? t('preset.emailTaken') : errMsg(e)

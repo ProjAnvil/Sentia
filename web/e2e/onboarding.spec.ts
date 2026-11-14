@@ -15,6 +15,9 @@ async function loginRaw(page: Page, email: string, password: string) {
   await page.getByPlaceholder('邮箱').fill(email)
   await page.getByPlaceholder('密码').fill(password)
   await page.getByRole('button', { name: '登录' }).click()
+  // Wait until the SPA navigation settles (dashboard/onboard/first-login),
+  // so subsequent goto() calls don't race the session being persisted.
+  await page.waitForURL(/\/$|\/onboard|\/first-login/)
 }
 
 test.describe('member onboarding cold start', () => {
@@ -100,6 +103,67 @@ test.describe('member onboarding cold start', () => {
           headers: { Authorization: `Bearer ${token}` },
         })
       }
+    }
+  })
+
+  test('invite modal: autogen default creates and reveals the password once (review C1)', async ({ page }) => {
+    await loginRaw(page, ADMIN.email, ADMIN.password)
+    await expect(page.getByTestId('onboard-page')).toBeVisible()
+    await page.getByTestId('onboard-skip').click()
+
+    await page.goto('/settings/org')
+    await expect(page.getByTestId('org-users-table')).toBeVisible()
+    await page.getByRole('button', { name: '邀请人员' }).click()
+    await expect(page.getByTestId('org-invite-modal')).toBeVisible()
+    // Autogen is the default; no manual password input is rendered
+    await expect(page.getByTestId('org-invite-manual-input')).toBeHidden()
+
+    await page.getByTestId('org-invite-email-input').fill('invitee@cold.test')
+    await page.getByTestId('org-invite-name-input').fill('Invitee')
+    await page.getByTestId('org-invite-create').click()
+
+    const created = page.getByTestId('org-invite-created')
+    await expect(created).toBeVisible()
+    await expect(page.getByTestId('org-invite-created-password')).toHaveText(MNEMONIC)
+
+    // Close, then clean up so first_run stays true for later specs
+    await page.getByRole('button', { name: '确定' }).click()
+    const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
+    const list = await page.request.get(`${COLD}/api/users`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    for (const u of (await list.json()) as Array<{ id: number; is_admin: boolean }>) {
+      if (!u.is_admin) {
+        await page.request.delete(`${COLD}/api/users/${u.id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      }
+    }
+  })
+
+  test('deep link /onboard?step=preset survives a hard refresh after members exist (review I2a)', async ({ page }) => {
+    // Two members exist → first_run is false; a hard refresh of the deep link
+    // must still land on the wizard, not bounce to /.
+    const adminLogin = await page.request.post(`${COLD}/api/auth/login`, {
+      data: { email: ADMIN.email, password: ADMIN.password },
+    })
+    const { token } = await adminLogin.json()
+    const created = await page.request.post(`${COLD}/api/users`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { email: 'deep@cold.test', name: 'Deep', groups: ['testing'], is_admin: false, generate_password: true },
+    })
+    expect(created.status()).toBe(200)
+    const { id } = await created.json()
+
+    try {
+      await loginRaw(page, ADMIN.email, ADMIN.password)
+      await page.goto('/onboard?step=preset')
+      await expect(page.getByTestId('onboard-page')).toBeVisible()
+      await expect(page.getByTestId('preset-grid')).toBeVisible()
+    } finally {
+      await page.request.delete(`${COLD}/api/users/${id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
     }
   })
 
