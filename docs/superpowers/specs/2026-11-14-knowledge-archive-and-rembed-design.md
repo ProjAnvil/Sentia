@@ -1,6 +1,10 @@
 # 成品知识归档 + rembed 嵌入接入 设计
 
-日期：2026-11-14 ｜ 状态：待批准 ｜ worktree：`exp/rembed-embedder`（含 rembed 实验代码，commit e5f07a3）
+日期：2026-11-14 ｜ 状态：待批准（v2，范围扩大为全栈完整功能）｜ worktree：`exp/rembed-embedder`（含 rembed 实验代码，commit e5f07a3）
+
+配套规格（用户拍板「前后端+测试+产品+UIUX 完整功能」后增补）：
+- 产品：`docs/specs/2026-11-14-delivery-archive-and-embedding-product-spec.md`（验收标准 G1-G11/E1-E12、权限/分期裁定）
+- UI/UX：`docs/specs/2026-11-14-delivery-archive-and-embedding-uiux-spec.md`（组件拆分/交互态/i18n 全键/e2e 选择器约定）
 
 ## 1. 意图与动机
 
@@ -13,13 +17,14 @@
 
 **目标**
 - 冻结 spec（B4 gate）与发布（B8）自动产出 knowledge_record 并入向量索引
-- `llm.embed_provider: local|rembed` 可配，默认 local 不变（D6 冷启动零依赖语义）
+- FeatureDetail 新增「档案」tab（`records`，`fd.tabRecords`「档案」）：只读消费归档记录，前后端完整
+- `llm.embed_provider: local|rembed` 可配，默认 local 不变（D6 冷启动零依赖语义），Settings General Embedding 分组完整 UI
 - 嵌入版本域隔离：哈希/神经向量不可混检索，切换 provider 全量重建，旧域保留可回滚
-- 归档记录只读 API（为后续 FeatureDetail「档案」tab 供数）
+- 测试全栈：go test 行式断言 + Playwright e2e + 人工验收清单（见产品 spec 测试矩阵）
 
 **非目标（缓期清单）**
 - 测试执行结果独立归档触发点（用例汇总已随 release_pkg 进档；test_run 明细 PM 判断 SQL 够用）
-- FeatureDetail 档案 tab UI、agent TestReport 自动回填 artifacts
+- agent TestReport 自动回填 artifacts
 - agent diff 正文 / 事件流知识化（PM 裁定：git 即存储，不做）
 - BM25+RRF 混合检索、查询变换、rerank（Porto 借鉴清单，另行立项）
 - embedding API 远程档（openai 兼容 /embeddings）——接口留位，本期只落 local|rembed
@@ -83,11 +88,22 @@ AutoMigrate 注册进 store.go migrateBase。索引实体类型用 `"archive"`�
 
 **发布（B8）**：`b8Release` 中 `CreateRelease` 成功后，新增 `archiveReleasePkg(rel, cases 汇总)`：content = ReleaseNote + RollbackNote + 用例执行汇总（pass/fail 明细行），写 `release_pkg` 记录；**原 b8 直接的 `IndexEntity(release)` 调用删除**，索引改由 archive 层承担（同一文本不双索引）。Release.PayloadJSON 追加 `"record_id"` 便于反查（可省——`ListKnowledgeRecordsBySource("release_pkg", rel.ID)` 已可达；决定：不加，避免双源）。
 
-### 5.4 API（只读，无 UI）
+### 5.4 API（只读，供档案 tab）
 
-- `GET /features/:id/records`：按 feature 聚合归档记录（id/source_type/title/created_at/indexed_at，不含 content 全文，content 按 source 查详情时再取）。无新错误码（空列表即 200）。
+- `GET /features/:id/records`：按 feature 聚合归档记录列表（id/source_type/source_id/title/created_at/indexed_at，**不含 content**），`created_at DESC, id DESC` 固定排序，不分页（对齐仓库整表返回惯例；单 feature 记录 >200 行再引入分页，触发条件写死在产品 spec）
+- `GET /features/:id/records/:recordId`：单条全文（content 含 markdown 文本）
+- 权限：`feature:read`（不新增 archive:read，产品 spec 裁定）；归档零写端点=只读硬保证
+- 无新错误码（404 复用 FEATURE_NOT_FOUND / NOT_FOUND）
+- 孤儿档案：feature 删除后记录存续（§5.2 级联裁定），UI 无入口（随 feature 404），仅 API/SQL 按 source 可达
 
-### 5.5 测试
+### 5.5 前端：FeatureDetail「档案」tab（产品 spec §1-2 + UIUX spec §1 全文为准）
+
+- tab：`{ key: 'records', name: 'Archive', i18nKey: 'fd.tabRecords' }`，位置 releases 之后、exec 之前；补 role=tablist/tab + 方向键导航
+- 组件：`web/src/views/features/`（ArchiveTab / ArchiveRecordCard / ArchiveRecordModal / types.ts）+ `api/featureRecords.ts` + labels.ts 徽标增量
+- 信息架构：created_at 倒序单一时间轴 + 3 过滤 chips；详情 AppModal 懒加载 + renderMarkdown
+- i18n `features.archive.*` / `fd.tabRecords` 双语全键清单见 UIUX spec §4（命名冲突已裁定：tab 走 `fd.*` 现有命名空间）
+
+### 5.6 测试
 
 **vec0 实测约束（builder check 后实证）**：vec0 模块在 `go test` 二进制中不可用（探针测试 `no such module: vec0`，store.go:75-80 注释准确），IndexEntity/Search 在 go test 里无法运行。测试策略据此分层：
 
@@ -123,12 +139,12 @@ type VersionedEmbedder interface { Embedder; Version() string }
 
 - 新键注册 seed 表：`llm.embed_provider`（明文，label「Embedding Provider」，local|rembed）、`llm.embed_model`（明文，默认 `intfloat/multilingual-e5-small`）
 - `PUT /settings` 校验 provider 枚举，非法值注册新错误码 `EMBED_PROVIDER_INVALID`（400；errcode 全流程：codes.go + i18n 双语 + specTable）
-- 两处装配点（main.go / agent.go:46）同序列改造；`cmd/sentia/agent.go` 是无 web 的副进程，同样读 Settings（共享 DB）
-- UI：/settings/general 加 Embedding 分组（provider select + model input + 「更改后需重启生效」文案 + i18n 双语）
+- 三处装配点（§6.2 helper）同序列改造；`cmd/sentia/agent.go` 是无 web 的副进程，同样读 Settings（共享 DB）
+- UI：Settings General 第二张卡「Embedding」——显式保存按钮（非即时生效，控件语义对齐生效语义）、重启提示 badge、rembed 条件下载提醒、`data-code="EMBED_PROVIDER_INVALID"` 内联错误。完整交互/i18n/选择器规格见 UIUX spec §2
 
 ### 6.4 测试
 
-（vec0 在 go test 不可用，见 §5.5 实证——索引层行为无法进 CI，分层如下）
+（vec0 在 go test 不可用，见 §5.6 实证——索引层行为无法进 CI，分层如下）
 
 - embed 单测：RembedEmbedder.Version()；registry 选择逻辑（local 默认、rembed 构造失败传播）
 - store 单测（可测部分）：ReindexDomain 的 SQL 语义用 OpenPlain + 手工构造 `vec_chunks` 行断言迁移行为（不触发 vec0 写路径——ReindexDomain 写入目标域需 vec0，故域迁移端到端只能走下条）；补偿扫描 stub
@@ -145,8 +161,19 @@ type VersionedEmbedder interface { Embedder; Version() string }
 5. **多进程并发重建**：主进程与 agent.go 副进程同时冷切 rembed 时可能并发 ReindexDomain——域行数门控在两进程间有竞窗，靠 IndexEntity/插入幂等兜底重复计算；真冲突概率低（首切一次性动作），接受不加分布式锁，日志可见
 6. **索引层核心属性（域隔离）不可 CI 验证**：vec0 测试限制的既定代价，由人工验收清单兜底（见 §6.4）；若未来 sqlite-vec 测试可用化（binding 注册进测试二进制），补域隔离回归测试
 
-## 8. 交付物
+## 8. 交付物与分期（产品 spec §4 对齐：每期端到端完整可交付）
 
-- 第一期 commits：model+store（knowledge_records/幂等/补偿）、engine 触发点、GET /features/:id/records、单测
-- 第二期 commits：VecChunk 版本域+Search 过滤+迁移回填、Settings 键+EMBED_PROVIDER_INVALID、装配序列+ReindexAll 门控、/settings/general UI+i18n、单测
-- 每期独立可提交、全套 `go test ./...` 绿；e2e 现有套件不回归（第一期不动 UI 路径，第二期 settings e2e 补一条 provider 校验断言）
+**期1 · 归档全栈**（后端+档案 tab+e2e）
+- model+store：knowledge_records 表/幂等 upsert/补偿扫描/级联裁定
+- engine：B4 archiveFrozenSpecs、B8 archiveReleasePkg（删旧直连索引）
+- API：GET /features/:id/records + /:recordId（feature:read）
+- 前端：FeatureDetail records tab + views/features/ 组件簇 + i18n 双语
+- 测试：go test 行式断言（产品 spec G1-G11 相关项）+ Playwright e2e（档案 tab E 系列：列表/空态/详情 modal/过滤）
+
+**期2 · rembed 全栈**（后端+Settings UI+e2e+人工验收）
+- embed：VersionedEmbedder/RembedEmbedder.Version；vec_chunks embedder_ver 列+存量回填；IndexEntity/Search 域过滤；ReindexDomain 拷贝式重建
+- server：llm.embed_provider/llm.embed_model 键+EMBED_PROVIDER_INVALID+三装配点 helper
+- 前端：Settings General Embedding 卡（显式保存/重启 badge/下载提醒/内联错误）+ i18n
+- 测试：go test（选择逻辑/校验/ReindexDomain SQL 语义）+ e2e（Embedding 保存/400/重启 badge）+ 人工验收清单（真实切 rembed→重建→检索质量→切回回滚）
+
+每期独立可提交、全套 `go test ./...` 绿、既有 Playwright 套件零回归、i18n parity 门禁过。
