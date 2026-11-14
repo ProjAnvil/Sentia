@@ -77,7 +77,14 @@ func TestStatus(t *testing.T) {
 		{"snapshot, empty head is weak fresh", func(t *testing.T) { writeMeta(t, home, 7, "abc") }, "", StatusFresh},
 		{"commit matches head", func(t *testing.T) { writeMeta(t, home, 7, "abc") }, "abc", StatusFresh},
 		{"commit differs from head", func(t *testing.T) { writeMeta(t, home, 7, "old") }, "abc", StatusStale},
-		{"metadata absent, head known", func(t *testing.T) {}, "abc", StatusStale},
+		{"metadata absent, head known", func(t *testing.T) {
+			// The previous row left a sidecar in dir7; removing it is what
+			// makes this row exercise the file-missing branch instead of
+			// re-proving the mismatch above.
+			if err := os.Remove(filepath.Join(dir7, metadataFile)); err != nil {
+				t.Fatal(err)
+			}
+		}, "abc", StatusStale},
 		{"metadata unparseable, head known", func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir7, metadataFile), []byte("{not json"), 0o644); err != nil {
 				t.Fatal(err)
@@ -95,8 +102,15 @@ func TestStatus(t *testing.T) {
 	if got := Status(home, 8, "abc"); got != StatusNone {
 		t.Fatalf("Status(no snapshot) = %q, want %q", got, StatusNone)
 	}
-	// The empty-head weak-fresh row also proves AnalyzedCommit tolerates a
-	// missing sidecar; pin the reader itself on a known commit.
+	// Pin AnalyzedCommit itself: on the missing sidecar the ReadFile error
+	// path must yield "" (the unparseable row above left a file behind, so
+	// remove it first), and a known commit round-trips.
+	if err := os.Remove(filepath.Join(dir7, metadataFile)); err != nil {
+		t.Fatal(err)
+	}
+	if got := AnalyzedCommit(home, 7); got != "" {
+		t.Fatalf("AnalyzedCommit(no sidecar) = %q, want empty", got)
+	}
 	writeMeta(t, home, 7, "c0ffee")
 	if got := AnalyzedCommit(home, 7); got != "c0ffee" {
 		t.Fatalf("AnalyzedCommit = %q, want c0ffee", got)

@@ -1894,8 +1894,8 @@ func (s *Server) handleScanProgress(c *fiber.Ctx) error {
 // version skew) -> SCV_GRAPH_UNREADABLE (502 — conflating it with 404
 // would steer users to "just scan" when a rescan is the actual remedy).
 // ?label= is v1's only parameter and filters the edge list by label; the
-// summary keeps the whole-graph counts, and stale/head/analyzed_commit
-// reuse the D-2 derivation so list badge and drill-down always agree.
+// summary keeps the whole-graph counts, and stale follows the same rule
+// as the D-2 derivation so list badge and drill-down always agree.
 func (s *Server) handleRepoStructure(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	home, _ := s.scvStructureHome()
@@ -1920,6 +1920,11 @@ func (s *Server) handleRepoStructure(c *fiber.Ctx) error {
 	if err == nil && repo != nil {
 		head = repo.LastHead
 	}
+	// One sidecar read feeds both fields. Stale inlines Status's rule
+	// (head != "" && commit != head) because Dump succeeding above already
+	// proves the snapshot exists — the Exists check inside Status is
+	// implied here — so calling it would only re-read the same metadata.
+	analyzed := codeprofile.AnalyzedCommit(home, id)
 	return c.JSON(struct {
 		Summary        codeprofile.Summary    `json:"summary"`
 		Stale          bool                   `json:"stale"`
@@ -1929,9 +1934,9 @@ func (s *Server) handleRepoStructure(c *fiber.Ctx) error {
 		Edges          []codeprofile.DumpEdge `json:"edges"`
 	}{
 		Summary:        codeprofile.Summary{Nodes: len(dump.Nodes), Edges: len(dump.Edges)},
-		Stale:          codeprofile.Status(home, id, head) == codeprofile.StatusStale,
+		Stale:          head != "" && analyzed != head,
 		Head:           head,
-		AnalyzedCommit: codeprofile.AnalyzedCommit(home, id),
+		AnalyzedCommit: analyzed,
 		Nodes:          dump.Nodes,
 		Edges:          edges,
 	})
