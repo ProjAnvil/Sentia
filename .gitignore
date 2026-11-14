@@ -10,3 +10,4 @@ web/test-results/
 .sentia.pid
 test-results/
 coverage.out
+.superpowers/
