@@ -1,9 +1,9 @@
 <template>
   <!-- Two-step import wizard (wireframes A-3/A-4/A-5, state machine §A.6).
-       Step 1 (exclusive render): format badges + hint (frozen e2e copy) + file input + [取消][预览][导入];
-       "预览" = dryRun, "导入" keeps the direct-submit shortcut (never passes through Step 2).
+       Step 1 (exclusive render): format badges + hint (frozen e2e copy) + file input + [cancel][preview][import];
+       "preview" = dryRun, "import" keeps the direct-submit shortcut (never passes through Step 2).
        Step 2: steps indicator, detected-format badge, four-stat counters, warnings alert
-       (server原文, untranslated), [返回重选][确认导入] — a failed import keeps file + preview
+       (server verbatim, untranslated), [back][confirm import] — a failed import keeps file + preview
        and turns the footer into a retry. -->
   <AppModal :open="dlg" :title="t('apis.importTitle')" max-w="max-w-3xl" @close="dlg = false">
     <ul class="steps steps-sm w-full mb-3">
@@ -52,7 +52,7 @@
           <div class="stat-value">{{ preview.parametersImported }}</div>
         </div>
       </div>
-      <!-- warnings are server-produced原文 (paths etc.), never translated; hidden entirely when empty -->
+      <!-- warnings are produced verbatim by the server (paths etc.); never translated; hidden entirely when empty -->
       <div v-if="preview?.warnings?.length" class="alert alert-warning">
         <div>
           <p class="text-sm font-medium">{{ t('apis.warningsTitle', { n: preview.warnings.length }) }}</p>
@@ -85,9 +85,9 @@
 </template>
 
 <script setup lang="ts">
-// State machine (§A.6): idle/file-picked --[预览]--> previewing --200--> previewed
-// --[确认导入]--> importing --200--> done | failed(footer=重试导入, file+preview kept)
-// [导入] on Step 1 submits directly (legacy shortcut); a dryRun failure stays on Step 1
+// State machine (§A.6): idle/file-picked --[preview]--> previewing --200--> previewed
+// --[confirm]--> importing --200--> done | failed (footer = retry import, file+preview kept)
+// [import] on Step 1 submits directly (legacy shortcut); a dryRun failure stays on Step 1
 // with the file kept and its echo line red.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -107,7 +107,7 @@ const preview = ref<any>(null)
 const previewing = ref(false)
 const importing = ref(false)
 const detectFailed = ref(false) // dryRun rejected (e.g. unrecognized format) — file echo turns red
-const confirmFailed = ref(false) // confirm import rejected — footer switches to 重试导入
+const confirmFailed = ref(false) // confirm import rejected — footer switches to retry-import
 
 const busy = computed(() => previewing.value || importing.value)
 

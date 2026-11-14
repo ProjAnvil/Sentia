@@ -6,7 +6,7 @@
 
     <template v-else>
       <!-- Zero groups: dual-entry empty card (wireframe A-1). Toolbar/aside do not render in this
-           state; the import entry says 导入文件 (not the toolbar's 导入) per §G's naming note.
+           state; the import entry says "import file" (not the toolbar's plain "import") per §G's naming note.
            Import auto-creates groups from the file, so grouping is no longer a forced first step. -->
       <div v-if="!groups.length" class="card bg-base-100 shadow-sm py-16 text-center">
         <div class="flex justify-center mb-3 text-base-content/40"><Icon name="braces" :size="36" /></div>
