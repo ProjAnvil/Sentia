@@ -266,6 +266,100 @@ func TestIndexKnowledgeRecordNoBackfillOnFailure(t *testing.T) {
 	}
 }
 
+// okEmbedder is the healthy counterpart of errEmbedder: a zero vector per call. Combined with the
+// plain-table vec_chunks_vec stand-in below it lets the *success* half of the index write path
+// (indexed_at backfill, sweep counting) run under OpenPlain — vec0's MATCH search stays e2e-only.
+type okEmbedder struct{}
+
+func (okEmbedder) Dim() int                        { return EmbedDim }
+func (okEmbedder) Embed(string) ([]float32, error) { return make([]float32, EmbedDim), nil }
+
+// fakeVecTable pre-creates vec_chunks_vec as a plain stand-in table: IndexEntity only issues
+// rowid-keyed INSERT/DELETE against it, both satisfiable by a regular table, so the success path
+// becomes testable without the vec0 module (which test binaries cannot load).
+func fakeVecTable(t *testing.T, s *Store) {
+	t.Helper()
+	if err := s.db.Exec(`CREATE TABLE vec_chunks_vec (rowid INTEGER PRIMARY KEY, embedding BLOB)`).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestIndexKnowledgeRecordSuccessBackfills covers the success half of G4: a working index write
+// must backfill indexed_at (the sweep predicate) and land the chunk under entity_type "archive".
+func TestIndexKnowledgeRecordSuccessBackfills(t *testing.T) {
+	s := openKnowledgeStore(t)
+	fakeVecTable(t, s)
+	s.Emb = okEmbedder{}
+	rec := &model.KnowledgeRecord{
+		SourceType: "release_pkg", SourceID: 5, FeatureID: 4,
+		Title: "release v9", Content: "note", Checksum: "ok1", EmbedderVer: LocalEmbedderVersion,
+	}
+	if created, err := s.SaveKnowledgeRecord(rec); err != nil || !created {
+		t.Fatalf("save: created=%v err=%v", created, err)
+	}
+	if err := s.IndexKnowledgeRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.IndexedAt == nil {
+		t.Fatal("in-memory record: IndexedAt not set after success")
+	}
+	var row model.KnowledgeRecord
+	if err := s.db.First(&row, rec.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.IndexedAt == nil {
+		t.Fatal("indexed_at not backfilled after a successful index write")
+	}
+	var chunks int64
+	if err := s.db.Table("vec_chunks").
+		Where("entity_type = ? AND entity_id = ?", "archive", rec.ID).Count(&chunks).Error; err != nil {
+		t.Fatal(err)
+	}
+	if chunks == 0 {
+		t.Fatal("no archive chunk written to vec_chunks")
+	}
+}
+
+// TestSweepPendingIndexRecordsCountsIndexed covers the sweep's success branch (n counts only rows
+// actually indexed) and that already-indexed rows are left alone.
+func TestSweepPendingIndexRecordsCountsIndexed(t *testing.T) {
+	s := openKnowledgeStore(t)
+	fakeVecTable(t, s)
+	s.Emb = okEmbedder{}
+	done := &model.KnowledgeRecord{
+		SourceType: "frozen_spec", SourceID: 1, FeatureID: 4,
+		Title: "t1", Content: "c1", Checksum: "s1", EmbedderVer: LocalEmbedderVersion,
+	}
+	if _, err := s.SaveKnowledgeRecord(done); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.IndexKnowledgeRecord(done); err != nil {
+		t.Fatal(err)
+	}
+	for i, cs := range []string{"s2", "s3"} {
+		if _, err := s.SaveKnowledgeRecord(&model.KnowledgeRecord{
+			SourceType: "frozen_spec", SourceID: int64(i + 2), FeatureID: 4,
+			Title: "t", Content: "c", Checksum: cs, EmbedderVer: LocalEmbedderVersion,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := s.SweepPendingIndexRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("sweep: want n=2 indexed this pass, got %d", n)
+	}
+	var pending int64
+	if err := s.db.Model(&model.KnowledgeRecord{}).Where("indexed_at IS NULL").Count(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("pending rows after sweep: want 0, got %d", pending)
+	}
+}
+
 func TestSweepPendingIndexRecords(t *testing.T) {
 	s := openKnowledgeStore(t)
 	// Two pending rows (indexed_at NULL). The success path (n=2, indexed_at set) cannot run under

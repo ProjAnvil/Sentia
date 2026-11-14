@@ -10,6 +10,7 @@ package demo
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -166,5 +167,48 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 	// asserted here — the production vec0 binary backfills them, leaving exactly one NULL row.
 	if nullRec.IndexedAt != nil {
 		t.Fatalf("direct-insert pending record must keep indexed_at NULL: %+v", nullRec)
+	}
+}
+
+// failEmbedder simulates a broken embedder backend for the seed tolerance test (every Embed fails).
+type failEmbedder struct{}
+
+func (failEmbedder) Dim() int                        { return 8 }
+func (failEmbedder) Embed(string) ([]float32, error) { return nil, errors.New("embedder unavailable") }
+
+// TestSaveAndIndexKnowledgeTolerance pins the seed helper's two tolerance branches (mirroring the
+// engine's saveAndIndexKnowledge): an index-write failure is warn-only (the row stays, indexed_at
+// stays NULL for the compensation sweep), and re-seeding a deduped triple is a silent no-op.
+func TestSaveAndIndexKnowledgeTolerance(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.OpenPlain(filepath.Join(dir, "sentia.db"), failEmbedder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	rec := &model.KnowledgeRecord{
+		SourceType: "frozen_spec", SourceID: 1, FeatureID: 4,
+		Title: "t", Content: "c", Checksum: "dedupe-1", EmbedderVer: store.LocalEmbedderVersion,
+	}
+	if err := saveAndIndexKnowledge(st, rec); err != nil {
+		t.Fatalf("index failure must be warn-only, got %v", err)
+	}
+	var row model.KnowledgeRecord
+	if err := st.DB().First(&row, rec.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.IndexedAt != nil {
+		t.Fatalf("indexed_at must stay NULL after a failed index write: %+v", row)
+	}
+	// Same (source_type, source_id, checksum) triple: dedupe hit, no second row, no error.
+	if err := saveAndIndexKnowledge(st, rec); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	if err := st.DB().Model(&model.KnowledgeRecord{}).Where("checksum = ?", "dedupe-1").Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("deduped re-seed must not add a row, got %d", n)
 	}
 }
