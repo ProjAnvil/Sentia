@@ -81,6 +81,16 @@
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
               <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" :aria-label="t('repo.moreAria')">{{ t('repo.more') }}</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
+                <!-- Force rebuild (SCV P1a Task 4): skips the incremental check; danger confirm dialog before the full rescan -->
+                <li>
+                  <button
+                    style="min-height: 36px"
+                    class="text-error"
+                    :data-testid="`repo-scan-force-${row.id}`"
+                    :disabled="!canWrite"
+                    @click="scanForce(row)"
+                  >{{ t('scv.forceAction') }}</button>
+                </li>
                 <!-- AI perception design (Task 10): entity:write gate; dispatch → 2s latest polling; done turns the menu item into "view draft" -->
                 <li>
                   <button
@@ -361,23 +371,38 @@ async function save() {
 }
 
 // ---------- Perception indexing (A5 long task: row-level disable + progress bar + elapsed counter) ----------
+// SCV P1a Task 4: default scan is incremental (force:false — HEAD unchanged skips the native chain
+// and lets the SCV engine's inner metadata check decide); force:true lives only behind the
+//「更多 ▾」"force rebuild" item with a danger confirm (it overwrites kb:write manual edits).
 const scanningId = ref<number | null>(null)
-const { run: runScan, hint: scanHint, slow: scanSlow } = useLongTask(async (row: any) => {
-  const { data } = await api.post(`/repos/${row.id}/scan`, { force: true })
+const { run: runScan, hint: scanHint, slow: scanSlow } = useLongTask(async (row: any, force: boolean) => {
+  const { data } = await api.post(`/repos/${row.id}/scan`, { force })
   toast(data.head ? t('repo.scannedToastHead', { n: data.files, head: data.head.slice(0, 8) }) : t('repo.scannedToast', { n: data.files }), 'success')
   load()
 }, { label: t('repo.perceptionIndex') })
 
-async function scan(row: any) {
+async function scan(row: any, force = false) {
   if (!canWrite.value || scanningId.value) return
   scanningId.value = row.id
   try {
-    await runScan(row)
+    await runScan(row, force)
   } catch {
     // Error toasts come from the interceptor; elapsed resets in the composable
   } finally {
     scanningId.value = null
   }
+}
+
+// Force rebuild (SCV P1a Task 4): kb.regenConfirm precedent — danger confirm with the action as
+// the confirm button copy, then the regular scan path with force:true (shares the scanningId lock).
+async function scanForce(row: any) {
+  if (!canWrite.value) return
+  const ok = await confirmDialog(t('scv.forceConfirm', { name: row.name }), t('scv.forceConfirmTitle'), {
+    confirmText: t('scv.forceAction'),
+    tone: 'danger',
+  })
+  if (!ok) return
+  scan(row, true)
 }
 
 // ---------- AI perception design (Task 10): inline dispatch → 2s latest polling → done jumps to the design page ----------

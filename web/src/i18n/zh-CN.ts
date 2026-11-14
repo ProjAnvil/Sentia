@@ -162,6 +162,12 @@ export default {
     doneToast: '感知完成：设计草稿已生成', goConfirm: '去确认',
     failed: '感知失败', timeout: '感知任务长时间未结束，已停止轮询，可稍后重试',
   },
+  // SCV scan experience (P1a Task 4): force-rebuild entry inside the Repos row「更多 ▾」menu
+  scv: {
+    forceAction: '强制重建',
+    forceConfirmTitle: '强制重建',
+    forceConfirm: '忽略增量跳过，对 {name} 全量重建文件索引与结构图？',
+  },
   // Stat cards (Dashboard/Pipelines stats-ification): metric titles
   stats: {
     featureTotal: '功能总数', running: '运行中', waitingReview: '等审核',

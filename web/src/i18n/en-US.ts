@@ -162,6 +162,12 @@ export default {
     doneToast: 'Perception done: design drafts ready', goConfirm: 'Confirm',
     failed: 'Perception failed', timeout: 'Perception is taking unusually long; polling stopped, retry later',
   },
+  // SCV scan experience (P1a Task 4): force-rebuild entry inside the Repos row "More ▾" menu
+  scv: {
+    forceAction: 'Force rebuild',
+    forceConfirmTitle: 'Force rebuild',
+    forceConfirm: 'Skip the incremental check and fully rebuild the file index and structure graph for {name}?',
+  },
   // Stat cards (Dashboard/Pipelines stats migration): metric titles
   stats: {
     featureTotal: 'Total features', running: 'Running', waitingReview: 'Awaiting review',
