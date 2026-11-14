@@ -563,9 +563,9 @@ func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error 
 // FeatureCycleStats is the north-star metric baseline: time from draft to released per feature.
 func (s *Store) FeatureCycleStats() (map[string]any, error) {
 	var row struct {
-		Total       int64    `json:"total"`
-		Released    int64    `json:"released"`
-		AvgCycleDay float64  `json:"avg_cycle_days"`
+		Total       int64   `json:"total"`
+		Released    int64   `json:"released"`
+		AvgCycleDay float64 `json:"avg_cycle_days"`
 	}
 	err := s.db.Table("features").Select(
 		`COUNT(*) AS total,
@@ -1081,14 +1081,14 @@ func (s *Store) UpdateRepoLocalPath(id int64, localPath string) error {
 // SpecVersion is a spec version (post-rejection snapshot comparison). In the shard era (spec §9.4 a) each row
 // carries shard-dimension fields: SystemRequirementID=0 marks the legacy feature-level full document.
 type SpecVersion struct {
-	Version              int       `json:"version"`
-	Content              string    `json:"content"`
-	Frozen               bool      `json:"frozen"`
-	CreatedAt            time.Time `json:"created_at"`
-	SystemRequirementID  int64     `json:"system_requirement_id"`
-	RepoID               int64     `json:"repo_id"`
-	RepoName             string    `json:"repo_name"`
-	Title                string    `json:"title"`
+	Version             int       `json:"version"`
+	Content             string    `json:"content"`
+	Frozen              bool      `json:"frozen"`
+	CreatedAt           time.Time `json:"created_at"`
+	SystemRequirementID int64     `json:"system_requirement_id"`
+	RepoID              int64     `json:"repo_id"`
+	RepoName            string    `json:"repo_name"`
+	Title               string    `json:"title"`
 }
 
 // ListSpecs lists a feature's spec versions (spec §9.4 b): systemRequirementID>0
@@ -1239,12 +1239,12 @@ func (s *Store) GetSetting(key string) string {
 
 // SettingView is the API return form: secret items only report whether they are configured.
 type SettingView struct {
-	Key      string `json:"key"`
-	Name     string `json:"name"`
-	Secret   bool   `json:"secret"`
-	Set      bool   `json:"set"`
-	Value    string `json:"value,omitempty"`
-	Updated  string `json:"updated_at,omitempty"`
+	Key     string `json:"key"`
+	Name    string `json:"name"`
+	Secret  bool   `json:"secret"`
+	Set     bool   `json:"set"`
+	Value   string `json:"value,omitempty"`
+	Updated string `json:"updated_at,omitempty"`
 }
 
 // ListSettings returns all known settings (secrets masked).

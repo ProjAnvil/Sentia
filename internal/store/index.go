@@ -15,7 +15,7 @@ import (
 
 // ChunkSource is the text source of a material to be indexed.
 type ChunkSource struct {
-	EntityType   string   // feature / api / repo / database / spec / testcase / release / requirement / redis_key
+	EntityType   string // feature / api / repo / database / spec / testcase / release / requirement / redis_key
 	EntityID     int64
 	Title        string
 	Text         string

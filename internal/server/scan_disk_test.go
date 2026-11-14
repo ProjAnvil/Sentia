@@ -40,11 +40,11 @@ func TestMarkScanItems(t *testing.T) {
 	}
 
 	items, err := s.markScanItems([]gitutil.DiscoveredRepo{
-		{Name: "order", Path: "/w/order", RemoteURL: "https://github.com/acme/order"},            // URL-normalization hit (no .git variant)
-		{Name: "pay", Path: "/data/repos/9", RemoteURL: ""},                                     // Hits a registered repo's LocalPath
-		{Name: "local-svc", Path: local, RemoteURL: ""},                                         // Same name + same path → Registered wins
-		{Name: "notify", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},     // Brand new
-		{Name: "notify2", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},    // Internally duplicate of the previous entry
+		{Name: "order", Path: "/w/order", RemoteURL: "https://github.com/acme/order"},             // URL-normalization hit (no .git variant)
+		{Name: "pay", Path: "/data/repos/9", RemoteURL: ""},                                       // Hits a registered repo's LocalPath
+		{Name: "local-svc", Path: local, RemoteURL: ""},                                           // Same name + same path → Registered wins
+		{Name: "notify", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},      // Brand new
+		{Name: "notify2", Path: "/w/notify", RemoteURL: "https://github.com/acme/notify.git"},     // Internally duplicate of the previous entry
 		{Name: "order-svc", Path: "/w/order-svc", RemoteURL: "https://github.com/acme/order-svc"}, // Same-name warning
 	})
 	if err != nil {

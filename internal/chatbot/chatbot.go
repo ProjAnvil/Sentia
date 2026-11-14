@@ -31,29 +31,29 @@ func New(st *store.Store, p llm.Provider, g *graph.Graph) *Bot { return &Bot{St:
 
 // Answer is the non-streaming result of one Q&A (the degraded no-LLM path lands here too).
 type Answer struct {
-	Text      string              `json:"text"`
-	Citations []model.Citation    `json:"citations"`
-	Impacts   []graph.ImpactItem  `json:"impacts"` // impact surface (graph traversal, G1)
-	Degraded  bool                `json:"degraded"` // true = a retrieved chunk list is returned
-	Intent    string              `json:"intent"`
+	Text      string             `json:"text"`
+	Citations []model.Citation   `json:"citations"`
+	Impacts   []graph.ImpactItem `json:"impacts"`  // impact surface (graph traversal, G1)
+	Degraded  bool               `json:"degraded"` // true = a retrieved chunk list is returned
+	Intent    string             `json:"intent"`
 }
 
 // GroupPrompts tailors the answering persona per group (D2 two-layer tailoring, part 1: system-prompt role definition).
 var GroupPrompts = map[string]string{
-	"产品": "你是研发平台的问答助手。用户来自产品组。回答侧重需求覆盖、验收标准、feature 进度。",
-	"开发": "你是研发平台的问答助手。用户来自开发组。回答侧重 spec、接口定义、DB schema、DDL diff、影响面。",
-	"测试": "你是研发平台的问答助手。用户来自测试组。回答侧重用例覆盖、边界条件、历史缺陷。",
+	"产品":         "你是研发平台的问答助手。用户来自产品组。回答侧重需求覆盖、验收标准、feature 进度。",
+	"开发":         "你是研发平台的问答助手。用户来自开发组。回答侧重 spec、接口定义、DB schema、DDL diff、影响面。",
+	"测试":         "你是研发平台的问答助手。用户来自测试组。回答侧重用例覆盖、边界条件、历史缺陷。",
 	"operations": "你是研发平台的问答助手。用户来自运维组。回答侧重发布单、变更记录、回滚、机器环境。",
-	"architect": "你是研发平台的问答助手。用户来自架构组。回答侧重跨服务影响、依赖关系、技术债、变更串联审计。",
+	"architect":  "你是研发平台的问答助手。用户来自架构组。回答侧重跨服务影响、依赖关系、技术债、变更串联审计。",
 }
 
 // GroupBoostTypes: per-group retrieval emphasis boosts (D2 two-layer tailoring, part 2).
 var GroupBoostTypes = map[string][]string{
-	"产品": {"feature", "requirement", "acceptance"},
-	"开发": {"spec", "api", "redis_key", "kb"},
-	"测试": {"testcase", "acceptance"},
+	"产品":         {"feature", "requirement", "acceptance"},
+	"开发":         {"spec", "api", "redis_key", "kb"},
+	"测试":         {"testcase", "acceptance"},
 	"operations": {"release", "probe"},
-	"architect": {"exploration", "spec", "api"},
+	"architect":  {"exploration", "spec", "api"},
 }
 
 func groupPrompt(group string) string {

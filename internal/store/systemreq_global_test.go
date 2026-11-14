@@ -36,11 +36,11 @@ func openSysReqGlobalStore(t *testing.T) *Store {
 // sr2@r2 technical with a queued pipeline); p2 holds f2 with sr3@r3 — the cross-project row the
 // member scoping must exclude.
 type sysReqGlobalEnv struct {
-	p1, p2            *model.Project
-	f1, f2            *model.Feature
-	r1, r2, r3        *model.Repo
-	q1                *model.Requirement
-	sr1, sr2, sr3     *model.SystemRequirement
+	p1, p2        *model.Project
+	f1, f2        *model.Feature
+	r1, r2, r3    *model.Repo
+	q1            *model.Requirement
+	sr1, sr2, sr3 *model.SystemRequirement
 }
 
 func sysReqGlobalFixture(t *testing.T, s *Store) *sysReqGlobalEnv {

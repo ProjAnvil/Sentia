@@ -23,24 +23,24 @@ import (
 
 // Labels
 const (
-	LBelongs    = "BELONGS"     // feature -> project / repo -> project
-	LHasReq     = "HAS_REQ"     // feature -> requirement
-	LAttach     = "ATTACH"      // requirement -> repo (B2 attachment)
-	LProvides   = "PROVIDES"    // repo -> api
-	LUses       = "USES"        // repo -> database / redis_key
-	LCovers     = "COVERS"      // testcase -> requirement
-	LReleaseOf  = "RELEASE_OF"  // release -> feature
-	LInSprint   = "IN_SPRINT"   // feature -> sprint
-	LReferences = "REFERENCES"  // api -> redis_key (doc mentions the key pattern)
-	LDefines    = "DEFINES"     // repo -> enum_design / database_design / redis_key (confirmed state)
+	LBelongs    = "BELONGS"    // feature -> project / repo -> project
+	LHasReq     = "HAS_REQ"    // feature -> requirement
+	LAttach     = "ATTACH"     // requirement -> repo (B2 attachment)
+	LProvides   = "PROVIDES"   // repo -> api
+	LUses       = "USES"       // repo -> database / redis_key
+	LCovers     = "COVERS"     // testcase -> requirement
+	LReleaseOf  = "RELEASE_OF" // release -> feature
+	LInSprint   = "IN_SPRINT"  // feature -> sprint
+	LReferences = "REFERENCES" // api -> redis_key (doc mentions the key pattern)
+	LDefines    = "DEFINES"    // repo -> enum_design / database_design / redis_key (confirmed state)
 )
 
 // Graph is the Sentia material graph.
 type Graph struct {
-	mu     sync.Mutex
-	g      *vectra.Graph
-	snap   string
-	rebuild func() (*vectra.Graph, error)
+	mu       sync.Mutex
+	g        *vectra.Graph
+	snap     string
+	rebuild  func() (*vectra.Graph, error)
 	debounce *time.Timer
 }
 
@@ -256,11 +256,11 @@ func (gr *Graph) saveLocked() {
 
 // ImpactItem is one impact-surface result entry.
 type ImpactItem struct {
-	Type   string `json:"type"`
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	Depth  int    `json:"depth"`
-	Via    string `json:"via"` // the relation path taken (first edge label)
+	Type  string `json:"type"`
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Depth int    `json:"depth"`
+	Via   string `json:"via"` // the relation path taken (first edge label)
 }
 
 // Impact traverses a material's related materials bidirectionally (default 2 hops).
@@ -365,4 +365,13 @@ func (gr *Graph) Close() error {
 	return nil
 }
 
-func contains(s, sub string) bool { return sub != "" && len(s) >= len(sub) && (func() bool { for i := 0; i+len(sub) <= len(s); i++ { if s[i:i+len(sub)] == sub { return true } }; return false })() }
+func contains(s, sub string) bool {
+	return sub != "" && len(s) >= len(sub) && (func() bool {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+		return false
+	})()
+}

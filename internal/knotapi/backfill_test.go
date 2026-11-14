@@ -36,7 +36,7 @@ func TestBackfillRepoGroups(t *testing.T) {
 	db := openBackfillDB(t)
 	repos := []model.Repo{
 		{ID: 1, ProjectID: 1, Name: "payment"},
-		{ID: 2, ProjectID: 1, Name: "已改名"},           // Renamed: differs from every group name → no backfill
+		{ID: 2, ProjectID: 1, Name: "已改名"}, // Renamed: differs from every group name → no backfill
 		{ID: 3, ProjectID: 1, Name: "customer"},
 	}
 	if err := db.Create(&repos).Error; err != nil {

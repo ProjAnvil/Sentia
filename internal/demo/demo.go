@@ -55,14 +55,14 @@ var serviceCalls = []struct {
 }
 
 var apis = []struct {
-	Repo        string
-	Name        string
-	Method      string
-	Path        string
-	Group       string
-	Doc         string
-	Req         string
-	Resp        string
+	Repo   string
+	Name   string
+	Method string
+	Path   string
+	Group  string
+	Doc    string
+	Req    string
+	Resp   string
 }{
 	{"payment", "网关路由转发", "ANY", "/api/v1/**", "网关", "统一入口，按路径前缀路由到下游服务。", `{"type":"object","properties":{"path":{"type":"string"}}}`, `{"type":"object"}`},
 	{"core-banking", "查询余额", "GET", "/api/v1/accounts/{id}/balance", "账户", "查询账户余额，支持多币种。", `{"type":"object","properties":{"currency":{"type":"string"}}}`, `{"type":"object","properties":{"balance":{"type":"string"},"currency":{"type":"string"}}}`},

@@ -13,10 +13,10 @@ import (
 type SprintService struct {
 	RepoID           int64    `json:"repo_id"`
 	RepoName         string   `json:"repo_name"`
-	FeatureCount     int      `json:"feature_count"`      // features attached to this repo via declarations UNION derivation
-	FeatureTitles    []string `json:"feature_titles"`     // the corresponding feature titles (stable order by feature id)
-	RequirementCount int      `json:"requirement_count"`  // requirement items attached to this repo at item level (deduped)
-	ReleaseCount     int      `json:"release_count"`      // P0 definition: release count of the features attached to this repo
+	FeatureCount     int      `json:"feature_count"`     // features attached to this repo via declarations UNION derivation
+	FeatureTitles    []string `json:"feature_titles"`    // the corresponding feature titles (stable order by feature id)
+	RequirementCount int      `json:"requirement_count"` // requirement items attached to this repo at item level (deduped)
+	ReleaseCount     int      `json:"release_count"`     // P0 definition: release count of the features attached to this repo
 }
 
 // SprintServices derives a sprint's microservice roster: features of the sprint ->

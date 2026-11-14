@@ -8,11 +8,11 @@ import (
 )
 
 type colDef struct {
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	NotNull bool  `json:"notnull"`
-	Dflt   string `json:"dflt"`
-	PK     bool   `json:"pk"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	NotNull bool   `json:"notnull"`
+	Dflt    string `json:"dflt"`
+	PK      bool   `json:"pk"`
 }
 
 type tableDef struct {

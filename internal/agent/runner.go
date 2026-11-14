@@ -57,11 +57,11 @@ var _ RunStore = (*store.Store)(nil)
 // Runner is the execution-layer orchestration core: a v1 single executor consuming queued pipelines serially
 // (plugin materialization of a pipeline also relies on that seriality — see the premise comment in plugins.go).
 type Runner struct {
-	St       RunStore        // pipeline/event/repo persistence dependency
-	Executor Executor        // v1 single executor
-	Vault    *secrets.Vault  // decrypts repo access tokens; nil = clone/push without auth
-	DataDir  string          // data root: <DataDir>/agent/{worktrees,plugins}, <DataDir>/repos/<repoID>
-	Interval time.Duration   // poll interval when idle; <=0 takes 5s
+	St       RunStore       // pipeline/event/repo persistence dependency
+	Executor Executor       // v1 single executor
+	Vault    *secrets.Vault // decrypts repo access tokens; nil = clone/push without auth
+	DataDir  string         // data root: <DataDir>/agent/{worktrees,plugins}, <DataDir>/repos/<repoID>
+	Interval time.Duration  // poll interval when idle; <=0 takes 5s
 }
 
 // NewRunner builds a Runner (nil vault clones/pushes without auth).

@@ -64,9 +64,9 @@ func HeadHash(path string) (string, error) {
 
 // FileSummary is the change stat of a single file.
 type FileSummary struct {
-	Path    string `json:"path"`
-	Add     int    `json:"add"`
-	Del     int    `json:"del"`
+	Path string `json:"path"`
+	Add  int    `json:"add"`
+	Del  int    `json:"del"`
 }
 
 // DiffCommits computes the file-level diff summary between two commits (+/- lines).

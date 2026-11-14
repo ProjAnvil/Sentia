@@ -35,10 +35,10 @@ var iaMenuWant = map[string]wantMenuRow{
 	"releases":            {"main.flow", "project", "feature:read", 6, true},
 	"pipelines":           {"main.flow", "project", "feature:read", 7, false},
 	"chat":                {"main.flow", "project", "chat:use", 8, true},
-	"apis":             {"main.design", "project", "feature:read", 1, true},
-	"redis-keys":       {"main.design", "project", "feature:read", 2, true},
-	"database-designs": {"main.design", "project", "feature:read", 3, true},
-	"enum-designs":     {"main.design", "project", "feature:read", 4, true},
+	"apis":                {"main.design", "project", "feature:read", 1, true},
+	"redis-keys":          {"main.design", "project", "feature:read", 2, true},
+	"database-designs":    {"main.design", "project", "feature:read", 3, true},
+	"enum-designs":        {"main.design", "project", "feature:read", 4, true},
 	// S7 (spec §2/§5): 知识库 standalone top-level item between 设计管理 and 物料管理 (own main.kb group)
 	"knowledge-base": {"main.kb", "project", "feature:read", 1, true},
 	// main.materials (spec §3/D4): global scope + material:write (admin + project_admin)

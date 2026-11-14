@@ -366,13 +366,13 @@ func TestStalePausePipelines(t *testing.T) {
 		return p
 	}
 	old := time.Now().UTC().Add(-10 * time.Minute)
-	stale1 := mk("coding", old)                          // Hit
-	stale2 := mk("dispatching", old)                     // Hit
-	freshRun := mk("testing", time.Now().UTC())          // Fresh heartbeat, untouched
-	zeroHB := mk("reporting", time.Time{})               // Zero-value heartbeat (old data), untouched
-	pausedP := mk("paused", old)                         // Already paused, untouched
-	failedP := mk("failed", old)                         // Terminal state, untouched
-	queuedP := mustPipeline(t, s, "queued")              // queued, untouched
+	stale1 := mk("coding", old)                 // Hit
+	stale2 := mk("dispatching", old)            // Hit
+	freshRun := mk("testing", time.Now().UTC()) // Fresh heartbeat, untouched
+	zeroHB := mk("reporting", time.Time{})      // Zero-value heartbeat (old data), untouched
+	pausedP := mk("paused", old)                // Already paused, untouched
+	failedP := mk("failed", old)                // Terminal state, untouched
+	queuedP := mustPipeline(t, s, "queued")     // queued, untouched
 
 	n := s.StalePausePipelines(time.Now().UTC().Add(-90 * time.Second))
 	if n != 2 {

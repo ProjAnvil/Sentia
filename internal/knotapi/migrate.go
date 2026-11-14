@@ -162,6 +162,7 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 //   - idempotent: query existing pairs first, insert only missing rows; a primary-key (repo_id, group_id) conflict is ignored as a backstop;
 //   - existing explicit associations are untouched (add-only, never delete);
 //   - skip when the knot tables are absent (first-startup window) or there are no repos.
+//
 // server.New calls it after MigrateLegacyAPIs.
 func BackfillRepoGroups(db *gorm.DB) error {
 	if !db.Migrator().HasTable("repos") || !db.Migrator().HasTable(knotmodels.Group{}.TableName()) {

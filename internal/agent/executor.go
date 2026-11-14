@@ -22,7 +22,7 @@ type ExecInput struct {
 	Plugins         []MaterializedPlugin
 	BudgetUSD       float64 // 0 = executor falls back to the setting (default 5)
 	MaxTurns        int     // default 200
-	ResumeSessionID string // non-empty = resume the session
+	ResumeSessionID string  // non-empty = resume the session
 	OnEvent         func(channel, text string, data map[string]any)
 	// OnSession returns the first CLI session ID to the caller the moment it arrives (the T7 runner
 	// persists it before Run even finishes — a resume after pause-during-run keeps the session);

@@ -23,9 +23,9 @@ func openKBStore(t *testing.T) *Store {
 // kbAggEnv: p1 has alpha-svc (README+SUMMARY) and a bare beta-svc; p2 has gamma-svc
 // (ARCHITECTURE) — beta must never appear, gamma proves cross-project scoping.
 type kbAggEnv struct {
-	p1, p2        *model.Project
-	alpha, beta   *model.Repo
-	gamma         *model.Repo
+	p1, p2      *model.Project
+	alpha, beta *model.Repo
+	gamma       *model.Repo
 }
 
 func kbAggFixture(t *testing.T, s *Store) *kbAggEnv {
@@ -35,7 +35,10 @@ func kbAggFixture(t *testing.T, s *Store) *kbAggEnv {
 	alpha := matRepo(t, s, p1, "alpha-svc")
 	beta := matRepo(t, s, p1, "beta-svc")
 	gamma := matRepo(t, s, p2, "gamma-svc")
-	for _, kd := range []struct{ repo int64; kind, body string }{
+	for _, kd := range []struct {
+		repo       int64
+		kind, body string
+	}{
 		{alpha.ID, "SUMMARY", "# summary"},
 		{alpha.ID, "README", "# readme"},
 		{gamma.ID, "ARCHITECTURE", "# arch"},

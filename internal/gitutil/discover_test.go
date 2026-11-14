@@ -51,7 +51,7 @@ func initRepo(t *testing.T, dir string, withCommit bool, remote string) {
 func TestDiscoverSubRepos(t *testing.T) {
 	root := t.TempDir()
 	initRepo(t, filepath.Join(root, "alpha"), true, "https://github.com/acme/alpha")
-	initRepo(t, filepath.Join(root, "gamma"), false, "") // empty repo: no commits, no remote
+	initRepo(t, filepath.Join(root, "gamma"), false, "")                     // empty repo: no commits, no remote
 	if err := os.MkdirAll(filepath.Join(root, "plain"), 0o755); err != nil { // non-git directory
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestExpandPath(t *testing.T) {
 func TestNormalize(t *testing.T) {
 	cases := map[string]string{
 		"https://github.com/acme/alpha.git": "https://github.com/acme/alpha",
-		"https://github.com/acme/alpha/":     "https://github.com/acme/alpha",
+		"https://github.com/acme/alpha/":    "https://github.com/acme/alpha",
 		"git@github.com:acme/alpha.git":     "git@github.com:acme/alpha",
 	}
 	for in, want := range cases {
@@ -334,7 +334,11 @@ func TestProjectIdentityCoexistence(t *testing.T) {
 // > build.gradle(.kts) > package.json).
 func TestStackPriorityMatrix(t *testing.T) {
 	root := t.TempDir()
-	cases := []struct{ dir string; files []string; want string }{
+	cases := []struct {
+		dir   string
+		files []string
+		want  string
+	}{
 		{"gomod_node", []string{"go.mod", "package.json"}, "Go"},
 		{"maven_node", []string{"pom.xml", "package.json"}, "Maven"},
 		{"gradle_node", []string{"build.gradle.kts", "package.json"}, "Gradle"},

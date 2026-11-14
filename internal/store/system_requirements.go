@@ -104,7 +104,7 @@ func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all, executions
 		Select(`sr.id, sr.feature_id, f.title AS feature_title, sr.repo_id, r.name AS repo_name,
 		  sr.title, sr.requirement_id, COALESCE(q.title, '') AS requirement_title,
 		  (SELECT COUNT(*) FROM specs sp WHERE sp.system_requirement_id = sr.id) AS spec_version_count,
-		  (`+runningSQL+`) AS running_pipelines`).
+		  (` + runningSQL + `) AS running_pipelines`).
 		Joins("JOIN features f ON f.id = sr.feature_id").
 		Joins("JOIN repos r ON r.id = sr.repo_id").
 		Joins("LEFT JOIN requirements q ON q.id = sr.requirement_id").
@@ -116,7 +116,7 @@ func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all, executions
 		q = q.Where("f.project_id IN ?", projectIDs)
 	}
 	if executionsOnly {
-		q = q.Where("("+runningSQL+") > 0")
+		q = q.Where("(" + runningSQL + ") > 0")
 	}
 	out := []SysReqListItem{}
 	err := q.Scan(&out).Error

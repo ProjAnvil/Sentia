@@ -642,7 +642,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 	e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: featureID,
 		Title: fmt.Sprintf("Spec v%d: %s", ver, feat.Title), Text: spec})
 	return map[string]any{"sharded": false, "spec_version": ver,
-		"specs": []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "spec_version": ver}},
+		"specs":    []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "spec_version": ver}},
 		"template": tplName, "template_version": tplVer}, nil
 }
 
@@ -874,9 +874,9 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 		return nil, err
 	}
 	return map[string]any{"sharded": false, "plan_version": ver,
-		"plans":              []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "plan_version": ver}},
-		"template":           tplName,
-		"template_version":   tplVer}, nil
+		"plans":            []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "plan_version": ver}},
+		"template":         tplName,
+		"template_version": tplVer}, nil
 }
 
 // renderPlan renders one plan document (shared by shard and legacy): Phase 1/2 shared infrastructure +
@@ -917,26 +917,26 @@ func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle s
 	}
 
 	plan := render(tplContent, map[string]string{
-		"feature_title":     featureTitle,
-		"feature_id":        fmt.Sprintf("%d", featureID),
-		"date":              time.Now().Format("2006-01-02"),
-		"spec_version":      fmt.Sprintf("%d", specVer),
-		"summary":           firstLine(spec, "见 spec v"+fmt.Sprintf("%d", specVer)),
-		"tech_language":     "Go 1.27（感知自仓库 go.mod / 探测结果）",
-		"tech_dependencies": strings.Join(repoNames, ", ") + "（微服务，gRPC/RabbitMQ 见物料图谱 CALLS 边）",
-		"tech_storage":      "各服务独占数据库（A4 快照为准）",
-		"tech_testing":      "平台内用例集（B6/A5）+ 服务单测",
-		"tech_platform":     "Linux 容器（Jiade 演示环境）",
-		"tech_project_type": "微服务",
-		"tech_performance":  "见 spec SC 指标（P99 延迟）",
-		"tech_constraints":  "向后兼容；缓存一致性（Redis key 设计见 A4）",
-		"tech_scale":        strings.Join(repoNames, " / ") + "，QPS 见 SC 指标",
-		"source_tree":       strings.Join(repoNames, "/\n") + "/\n├── cmd/<svc>/main.go\n├── api/\n├── service/\n└── repo/",
+		"feature_title":      featureTitle,
+		"feature_id":         fmt.Sprintf("%d", featureID),
+		"date":               time.Now().Format("2006-01-02"),
+		"spec_version":       fmt.Sprintf("%d", specVer),
+		"summary":            firstLine(spec, "见 spec v"+fmt.Sprintf("%d", specVer)),
+		"tech_language":      "Go 1.27（感知自仓库 go.mod / 探测结果）",
+		"tech_dependencies":  strings.Join(repoNames, ", ") + "（微服务，gRPC/RabbitMQ 见物料图谱 CALLS 边）",
+		"tech_storage":       "各服务独占数据库（A4 快照为准）",
+		"tech_testing":       "平台内用例集（B6/A5）+ 服务单测",
+		"tech_platform":      "Linux 容器（Jiade 演示环境）",
+		"tech_project_type":  "微服务",
+		"tech_performance":   "见 spec SC 指标（P99 延迟）",
+		"tech_constraints":   "向后兼容；缓存一致性（Redis key 设计见 A4）",
+		"tech_scale":         strings.Join(repoNames, " / ") + "，QPS 见 SC 指标",
+		"source_tree":        strings.Join(repoNames, "/\n") + "/\n├── cmd/<svc>/main.go\n├── api/\n├── service/\n└── repo/",
 		"structure_decision": "沿用各微服务现有 api → service → repo → domain 纵切分层",
-		"complexity_rows":   "| - | - | - |",
-		"tasks":             tasks.String(),
-		"deps":              "- T001 → T002/T003/T004（Setup 先行）\n- 每个 US 的 T 编号连续，[P] 任务可并行\n- schema 变更先于代码变更",
-		"estimates":         estimates.String(),
+		"complexity_rows":    "| - | - | - |",
+		"tasks":              tasks.String(),
+		"deps":               "- T001 → T002/T003/T004（Setup 先行）\n- 每个 US 的 T 编号连续，[P] 任务可并行\n- schema 变更先于代码变更",
+		"estimates":          estimates.String(),
 	})
 	if e.LLM.Available() {
 		if refined, err := e.LLM.Complete(ctx,
@@ -1034,7 +1034,7 @@ func (e *Engine) genCasesForSource(ctx context.Context, usID int, title, desc, e
 				}
 			}
 			cases = append(cases, model.TestCase{
-				Title: fmt.Sprintf("[%s][US%d] %s — %s", k.priority, usID, title, k.title),
+				Title:         fmt.Sprintf("[%s][US%d] %s — %s", k.priority, usID, title, k.title),
 				Preconditions: pre,
 				Steps:         steps,
 				Expected:      exp,

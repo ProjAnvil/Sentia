@@ -89,10 +89,10 @@ func TestEvaluateCredentialUpdate(t *testing.T) {
 // through the self path; resetting someone else is denied.
 func TestResolveResetPath(t *testing.T) {
 	cases := []struct {
-		name             string
-		meID, targetID   int64
-		meAdmin          bool
-		want             string
+		name           string
+		meID, targetID int64
+		meAdmin        bool
+		want           string
 	}{
 		{"admin reissues for other", 1, 2, true, "admin"},
 		{"admin reissues for self", 1, 1, true, "admin"},

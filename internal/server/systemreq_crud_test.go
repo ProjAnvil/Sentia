@@ -19,9 +19,9 @@ import (
 
 // sysreqCrudFixture: one project x feature x two repos x one source requirement.
 type sysreqCrudEnv struct {
-	f            *model.Feature
-	r1, r2       *model.Repo
-	q            *model.Requirement
+	f      *model.Feature
+	r1, r2 *model.Repo
+	q      *model.Requirement
 }
 
 func sysreqCrudFixture(t *testing.T, st *store.Store) *sysreqCrudEnv {

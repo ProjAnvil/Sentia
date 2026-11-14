@@ -18,7 +18,7 @@ type User struct {
 	IsAdmin         bool      `json:"is_admin"`
 	CredentialState string    `json:"credential_state" gorm:"size:16;default:normal"` // credential lifecycle: init / normal (disabled reserved, see constants)
 	InitialPassword string    `json:"-" gorm:"size:255"`                              // plaintext stash for hand-off display only; never serialized, never used for auth (onboarding spec §5.3)
-	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:产品"`        // the chatbot persona switches on the currently active group
+	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:产品"`         // the chatbot persona switches on the currently active group
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -109,15 +109,15 @@ func (ProjectRoleMatrix) TableName() string { return "project_role_matrix" }
 // MenuRegistry: menu registry (DR1) — presentation metadata only, **no allowed field**:
 // visibility derives purely from role_matrix (+ project overlay), eliminating dual permission sources that could drift.
 type MenuRegistry struct {
-	Key            string `json:"key" gorm:"primaryKey;size:64"`
-	Label          string `json:"label" gorm:"size:64"`
+	Key   string `json:"key" gorm:"primaryKey;size:64"`
+	Label string `json:"label" gorm:"size:64"`
 	// Group value domain (sidebar IA spec §2/§3 + settings general tab spec 2026-11-13):
 	// main.flow | main.design | main.kb | main.materials | settings.general | settings.ai | settings.env,
 	// plus legacy main | settings kept working (dashboard stays main). SQLite ignores VARCHAR sizes entirely — the
 	// longest new value settings.general (15 chars) fits the old width too, so widening size:16→32 is documentation
 	// for other dialects and requires no SQLite data migration; only the value domain governs.
 	Group          string `json:"group" gorm:"size:32"`
-	Scope          string `json:"scope" gorm:"size:16"`  // global | project
+	Scope          string `json:"scope" gorm:"size:16"` // global | project
 	RequiredAction string `json:"required_action" gorm:"size:64"`
 	Sort           int    `json:"sort"`
 	Enabled        bool   `json:"enabled" gorm:"default:true"`
@@ -156,7 +156,7 @@ type Repo struct {
 	URL            string    `json:"url" gorm:"size:512"`
 	LocalPath      string    `json:"local_path" gorm:"size:512"` // local path after cloning a remote; empty = the URL itself is a local path
 	LastHead       string    `json:"last_head" gorm:"size:64"`   // HEAD at the last index time
-	TokenEnc       string    `json:"-" gorm:"size:1024"` // stored encrypted
+	TokenEnc       string    `json:"-" gorm:"size:1024"`         // stored encrypted
 	BranchStrategy string    `json:"branch_strategy" gorm:"size:255"`
 	DefaultBranch  string    `json:"default_branch" gorm:"size:128;default:main"`
 	Description    string    `json:"description" gorm:"type:text"`
@@ -307,9 +307,9 @@ type DatabaseDesign struct {
 func (DatabaseDesign) TableName() string { return "database_designs" }
 
 type TestCase struct {
-	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	FeatureID     int64     `json:"feature_id"`
-	RequirementID int64     `json:"requirement_id"`
+	ID            int64 `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID     int64 `json:"feature_id"`
+	RequirementID int64 `json:"requirement_id"`
 	// SystemRequirementID traces the system-requirement shard (material-linkage spec §9.4 e): filled together with
 	// RequirementID when a B6 feature with system requirements emits cases per shard; 0 = legacy item-level case.
 	SystemRequirementID int64     `json:"system_requirement_id"`
@@ -321,8 +321,8 @@ type TestCase struct {
 	Result              string    `json:"result" gorm:"size:16"`        // pass | fail | ""
 	CreatedAt           time.Time `json:"created_at"`
 
-	RequirementTitle        string `json:"requirement_title" gorm:"-"`
-	SystemRequirementTitle  string `json:"system_requirement_title" gorm:"-"`
+	RequirementTitle       string `json:"requirement_title" gorm:"-"`
+	SystemRequirementTitle string `json:"system_requirement_title" gorm:"-"`
 }
 
 func (TestCase) TableName() string { return "test_cases" }
@@ -335,12 +335,12 @@ func (TestCase) TableName() string { return "test_cases" }
 type Defect struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	Title         string    `json:"title" gorm:"size:255"`
-	Severity      string    `json:"severity" gorm:"size:16"`             // blocker | major | minor
-	Status        string    `json:"status" gorm:"size:16;default:open"`  // open | in_progress | fixed | verified | wont_fix
-	Source        string    `json:"source" gorm:"size:16"`               // manual (P1 adds pipeline)
+	Severity      string    `json:"severity" gorm:"size:16"`            // blocker | major | minor
+	Status        string    `json:"status" gorm:"size:16;default:open"` // open | in_progress | fixed | verified | wont_fix
+	Source        string    `json:"source" gorm:"size:16"`              // manual (P1 adds pipeline)
 	FeatureID     int64     `json:"feature_id" gorm:"index"`
-	RepoID        int64     `json:"repo_id"`                             // optional anchor, 0 = none
-	Description   string    `json:"description" gorm:"type:text"`        // fields aligned with TestCase (spec §11 MVP)
+	RepoID        int64     `json:"repo_id"`                      // optional anchor, 0 = none
+	Description   string    `json:"description" gorm:"type:text"` // fields aligned with TestCase (spec §11 MVP)
 	Preconditions string    `json:"preconditions" gorm:"type:text"`
 	Steps         string    `json:"steps" gorm:"type:text"`
 	Expected      string    `json:"expected" gorm:"type:text"`
@@ -420,16 +420,16 @@ type Sprint struct {
 func (Sprint) TableName() string { return "sprints" }
 
 type Release struct {
-	ID             int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	FeatureID      int64     `json:"feature_id"`
-	FeatureTitle   string    `json:"feature_title" gorm:"-"`
-	Version        string    `json:"version" gorm:"size:64"`
-	ReleaseNote    string    `json:"release_note" gorm:"type:text"`
-	RollbackNote   string    `json:"rollback_note" gorm:"type:text"`
-	Status         string    `json:"status" gorm:"size:32;default:draft"` // draft | archived
-	WebhookStatus  string    `json:"webhook_status" gorm:"size:255"`        // CI webhook delivery status
-	PayloadJSON    string    `json:"payload_json" gorm:"type:text"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID     int64     `json:"feature_id"`
+	FeatureTitle  string    `json:"feature_title" gorm:"-"`
+	Version       string    `json:"version" gorm:"size:64"`
+	ReleaseNote   string    `json:"release_note" gorm:"type:text"`
+	RollbackNote  string    `json:"rollback_note" gorm:"type:text"`
+	Status        string    `json:"status" gorm:"size:32;default:draft"` // draft | archived
+	WebhookStatus string    `json:"webhook_status" gorm:"size:255"`      // CI webhook delivery status
+	PayloadJSON   string    `json:"payload_json" gorm:"type:text"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 func (Release) TableName() string { return "releases" }
@@ -458,8 +458,8 @@ type Requirement struct {
 	Ambiguity   string    `json:"ambiguity" gorm:"type:text"` // ambiguity notes; empty = none
 	CreatedAt   time.Time `json:"created_at"`
 
-	CaseCount int                `json:"case_count" gorm:"-"`
-	Repos     []RequirementRepo  `json:"repos" gorm:"-"`
+	CaseCount int               `json:"case_count" gorm:"-"`
+	Repos     []RequirementRepo `json:"repos" gorm:"-"`
 }
 
 func (Requirement) TableName() string { return "requirements" }
@@ -527,16 +527,16 @@ type WorkflowRun struct {
 func (WorkflowRun) TableName() string { return "workflow_runs" }
 
 type WorkflowNode struct {
-	RunID        int64     `json:"run_id" gorm:"primaryKey"`
-	NodeID       string    `json:"node_id" gorm:"primaryKey;size:8"` // B1..B8
-	Step         int       `json:"step"`
-	Title        string    `json:"title" gorm:"size:255"`
-	Status       string    `json:"status" gorm:"size:32;default:pending"` // pending | running | waiting_gate | done | failed | rejected
-	InputJSON    string    `json:"input_json" gorm:"type:text"`
-	OutputJSON   string    `json:"output_json" gorm:"type:text"`
-	SnapshotVer  int       `json:"snapshot_version" gorm:"column:snapshot_version"`
-	GateRole     string    `json:"gate_role" gorm:"size:64"`
-	GateComment  string    `json:"gate_comment" gorm:"type:text"`
+	RunID       int64  `json:"run_id" gorm:"primaryKey"`
+	NodeID      string `json:"node_id" gorm:"primaryKey;size:8"` // B1..B8
+	Step        int    `json:"step"`
+	Title       string `json:"title" gorm:"size:255"`
+	Status      string `json:"status" gorm:"size:32;default:pending"` // pending | running | waiting_gate | done | failed | rejected
+	InputJSON   string `json:"input_json" gorm:"type:text"`
+	OutputJSON  string `json:"output_json" gorm:"type:text"`
+	SnapshotVer int    `json:"snapshot_version" gorm:"column:snapshot_version"`
+	GateRole    string `json:"gate_role" gorm:"size:64"`
+	GateComment string `json:"gate_comment" gorm:"type:text"`
 	// RejectTarget: rejection target step (e.g. B6); empty = re-run this node. B4 shard rejection uses the extended
 	// encoding ("B4:SR123", §9.4 c); the legacy encoding (bare node) stays compatible.
 	RejectTarget string    `json:"reject_target" gorm:"size:32"`
@@ -579,13 +579,13 @@ func (ChatMessage) TableName() string { return "chat_messages" }
 
 // VecChunk is a RAG index chunk (D1). Vectors live in the vec0 virtual table vec_chunks_vec.
 type VecChunk struct {
-	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	EntityType  string    `json:"entity_type" gorm:"size:32;index:idx_vec_entity,priority:1"`
-	EntityID    int64     `json:"entity_id" gorm:"index:idx_vec_entity,priority:2"`
-	Title       string    `json:"title" gorm:"size:255"`
-	ChunkText   string    `json:"chunk_text" gorm:"type:text"`
-	AllowedRoles string   `json:"allowed_roles" gorm:"type:text"` // JSON array; empty = visible to everyone
-	CreatedAt   time.Time `json:"created_at"`
+	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	EntityType   string    `json:"entity_type" gorm:"size:32;index:idx_vec_entity,priority:1"`
+	EntityID     int64     `json:"entity_id" gorm:"index:idx_vec_entity,priority:2"`
+	Title        string    `json:"title" gorm:"size:255"`
+	ChunkText    string    `json:"chunk_text" gorm:"type:text"`
+	AllowedRoles string    `json:"allowed_roles" gorm:"type:text"` // JSON array; empty = visible to everyone
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 func (VecChunk) TableName() string { return "vec_chunks" }
@@ -734,36 +734,36 @@ func ParseRejectTarget(target string) (nodeID string, systemRequirementID int64)
 
 // AgentPipeline: one agent execution pipeline — frozen spec/plan/plugin snapshots + execution state.
 type AgentPipeline struct {
-	ID                               int64     `json:"id" gorm:"primaryKey"`
-	FeatureID                        int64     `json:"feature_id"`
-	RepoID                           int64     `json:"repo_id"`
+	ID        int64 `json:"id" gorm:"primaryKey"`
+	FeatureID int64 `json:"feature_id"`
+	RepoID    int64 `json:"repo_id"`
 	// SystemRequirementID references the system-requirement shard (material-linkage spec §9.4 g): SpecVersion/
 	// SpecSnapshot point at that shard's frozen spec (dispatch validates RepoID == shard RepoID);
 	// 0 = legacy feature-level full spec (old features without system requirements).
-	SystemRequirementID              int64     `json:"system_requirement_id"`
-	SpecVersion                      int       `json:"spec_version"`
-	SpecSnapshot                     string    `json:"spec_snapshot" gorm:"type:text"`   // frozen full spec text
-	PlanSnapshot                     string    `json:"plan_snapshot" gorm:"type:text"`   // frozen full plan text
-	PluginSnapshot                   string    `json:"plugin_snapshot" gorm:"type:text"` // JSON:[{name,rev,path}]
-	BaseBranch                       string    `json:"base_branch"`
-	BranchName                       string    `json:"branch_name"` // sentia/feature-{fid}-{ts}
-	Executor                         string    `json:"executor"`    // "claude"
-	RepoHead                         string    `json:"repo_head"`   // HEAD at dispatch time
-	SessionID                        string    `json:"session_id"`  // CLI session, for pause/resume
-	Status                           string    `json:"status"`      // queued|dispatching|coding|testing|reporting|waiting_review|success|failed|paused|cancelled|rejected
-	Stage                            string    `json:"stage"`       // dispatching|coding|testing|reporting|"" (terminal)
-	Error                            string    `json:"error" gorm:"type:text"`
-	ReviewComment                    string    `json:"review_comment" gorm:"type:text"`
-	ReviewBy                         string    `json:"review_by"`
-	TestReport                       string    `json:"test_report" gorm:"type:text"` // JSON:TestReport
-	DiffStat                         string    `json:"diff_stat" gorm:"type:text"`   // JSON:[{path,add,del}]
-	Pushed                           bool      `json:"pushed"`
-	BudgetUSD                        float64   `json:"budget_usd"`
-	CreatedBy                        string    `json:"created_by"`
-	HeartbeatAt                      time.Time `json:"heartbeat_at"`
-	CreatedAt                        time.Time `json:"created_at"`
-	StartedAt                        time.Time `json:"started_at"`
-	FinishedAt                       time.Time `json:"finished_at"`
+	SystemRequirementID int64     `json:"system_requirement_id"`
+	SpecVersion         int       `json:"spec_version"`
+	SpecSnapshot        string    `json:"spec_snapshot" gorm:"type:text"`   // frozen full spec text
+	PlanSnapshot        string    `json:"plan_snapshot" gorm:"type:text"`   // frozen full plan text
+	PluginSnapshot      string    `json:"plugin_snapshot" gorm:"type:text"` // JSON:[{name,rev,path}]
+	BaseBranch          string    `json:"base_branch"`
+	BranchName          string    `json:"branch_name"` // sentia/feature-{fid}-{ts}
+	Executor            string    `json:"executor"`    // "claude"
+	RepoHead            string    `json:"repo_head"`   // HEAD at dispatch time
+	SessionID           string    `json:"session_id"`  // CLI session, for pause/resume
+	Status              string    `json:"status"`      // queued|dispatching|coding|testing|reporting|waiting_review|success|failed|paused|cancelled|rejected
+	Stage               string    `json:"stage"`       // dispatching|coding|testing|reporting|"" (terminal)
+	Error               string    `json:"error" gorm:"type:text"`
+	ReviewComment       string    `json:"review_comment" gorm:"type:text"`
+	ReviewBy            string    `json:"review_by"`
+	TestReport          string    `json:"test_report" gorm:"type:text"` // JSON:TestReport
+	DiffStat            string    `json:"diff_stat" gorm:"type:text"`   // JSON:[{path,add,del}]
+	Pushed              bool      `json:"pushed"`
+	BudgetUSD           float64   `json:"budget_usd"`
+	CreatedBy           string    `json:"created_by"`
+	HeartbeatAt         time.Time `json:"heartbeat_at"`
+	CreatedAt           time.Time `json:"created_at"`
+	StartedAt           time.Time `json:"started_at"`
+	FinishedAt          time.Time `json:"finished_at"`
 	// RepoName is a computed column for list/detail display (live JOIN on repos.name, updates immediately
 	// after a rename); not persisted.
 	RepoName string `json:"repo_name" gorm:"-"`
@@ -809,21 +809,21 @@ func (PluginRegistry) TableName() string { return "plugin_registries" }
 
 // PluginItem: installed plugin — source market|git|local; rev is the pinned commit.
 type PluginItem struct {
-	ID                   int64  `json:"id" gorm:"primaryKey"`
-	Name                 string `json:"name"`
-	RegistryID           int64  `json:"registry_id"` // 0 = local
-	SourceType           string `json:"source_type"` // market|git|local
-	Version              string `json:"version"`
-	Rev                  string `json:"rev"` // pinned commit
-	Enabled              bool   `json:"enabled"`
-	InstalledBy          string `json:"installed_by"`
-	OriginRunID          int64  `json:"origin_run_id"` // 0 = installed by an admin
+	ID          int64  `json:"id" gorm:"primaryKey"`
+	Name        string `json:"name"`
+	RegistryID  int64  `json:"registry_id"` // 0 = local
+	SourceType  string `json:"source_type"` // market|git|local
+	Version     string `json:"version"`
+	Rev         string `json:"rev"` // pinned commit
+	Enabled     bool   `json:"enabled"`
+	InstalledBy string `json:"installed_by"`
+	OriginRunID int64  `json:"origin_run_id"` // 0 = installed by an admin
 	// GitURL: runtime-only field (not persisted, not serialized) — for market/git items the repository URL
 	// resolved by the caller; for local items the local plugin directory path. Filled by the T7 runner / T9 handler
 	// before invoking the materialization function; the materializer itself does not query the DB.
-	GitURL               string `json:"-" gorm:"-"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	GitURL    string    `json:"-" gorm:"-"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (PluginItem) TableName() string { return "plugin_items" }
