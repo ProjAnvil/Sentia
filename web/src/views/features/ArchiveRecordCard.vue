@@ -1,8 +1,10 @@
 <script setup lang="ts">
-// 交付档案记录卡片（knowledge-archive spec §5.2/§5.4）：纯展示，整卡可点 emit open(record)。
-// 徽标文案与 class 全走 ui/labels.ts 单源（spec §5.2：类型徽标 + title truncate + 索引徽标右置；
-// created_at 第二行 font-mono 弱化）。索引徽标两态由 indexedBadge(indexed_at) 翻转，
-// 已入索引时 title 悬浮展示入索引时间；待索引（warning=未完成，非故障）无 title。
+// Delivery-archive record card (knowledge-archive spec §5.2/§5.4): purely presentational, the
+// whole card is clickable and emits open(record). Badge copy and class all come from the
+// ui/labels.ts single source (spec §5.2: type badge + truncated title + index badge on the
+// right; created_at muted in font-mono on the second line). The index badge's two states
+// flip via indexedBadge(indexed_at): when indexed the title hovers the indexed-at time;
+// pending (warning = not finished, not a fault) has no title.
 import { computed } from 'vue'
 import type { FeatureRecord } from './types'
 import { indexedBadge, recordTypeBadgeClass, recordTypeName } from '../../ui/labels'

@@ -171,10 +171,10 @@ func TestIndexEntityStillFailsOnPlainDB(t *testing.T) {
 	s := openDomainStore(t, &stubEmbedder{dim: 384})
 	err := s.IndexEntity(ChunkSource{EntityType: "feature", EntityID: 1, Title: "t", Text: "hello"})
 	if err == nil {
-		t.Fatal("OpenPlain 库上 IndexEntity 应因缺 vec_chunks_vec 失败")
+		t.Fatal("IndexEntity on an OpenPlain store must fail for lack of vec_chunks_vec")
 	}
 	if !strings.Contains(err.Error(), "vec_chunks_vec") {
-		t.Fatalf("失败应指向 vec_chunks_vec 虚拟表缺失, got %q", err.Error())
+		t.Fatalf("failure should point at the missing vec_chunks_vec virtual table, got %q", err.Error())
 	}
 }
 
@@ -290,13 +290,13 @@ func TestReindexDomainFailsOnPlainDB(t *testing.T) {
 
 	err := s.ReindexDomain(LocalEmbedderVersion, "rembed:target")
 	if err == nil {
-		t.Fatal("OpenPlain 库上 ReindexDomain 应因缺 vec_chunks_vec 失败")
+		t.Fatal("ReindexDomain on an OpenPlain store must fail for lack of vec_chunks_vec")
 	}
 	if !strings.Contains(err.Error(), "vec_chunks_vec") {
-		t.Fatalf("失败应指向 vec_chunks_vec 虚拟表缺失, got %q", err.Error())
+		t.Fatalf("failure should point at the missing vec_chunks_vec virtual table, got %q", err.Error())
 	}
 	if n := countDomainRows(t, s, "rembed:target"); n != 1 {
-		t.Fatalf("失败后 to 域应零新增(仅预置 1 行), got %d", n)
+		t.Fatalf("after the failure the to-domain must have zero new rows (only the 1 pre-seeded), got %d", n)
 	}
 }
 

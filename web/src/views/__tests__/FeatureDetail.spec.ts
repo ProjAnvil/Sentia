@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // FeatureDetail.spec.ts (knowledge-archive T8 smoke): the records tab exists in the B1 tablist
-// with fd.tabRecords resolved (交付档案, not the raw key), switching renders the T7 ArchiveTab
+// with fd.tabRecords resolved (delivery-archive label, not the raw key), switching renders the T7 ArchiveTab
 // (self-fetching /features/:id/records), and a card click opens the T8 record modal with lazy
 // full content. Heavy tab interactions stay in e2e; api/http is mocked (T7 pattern) so the real
 // featureRecords module still runs. The dialog shim mirrors ArchiveRecordModal.spec.ts (jsdom

@@ -1115,8 +1115,9 @@ export default {
     planShardLegacy: 'feature 全量 plan v{version}',
     planShardLabel: '{name} plan v{version}',
   },
-  // Feature archive tab (knowledge-archive spec §8 期1): views/features/ 组件全部文案走
-  // features.archive.*；tab 名本身在 fd.tabRecords（合并裁定 #M4：键名取 PM 实勘命名）。
+  // Feature archive tab (knowledge-archive spec §8 phase 1): all copy of the views/features/
+  // components resolves through features.archive.*; the tab name itself lives in fd.tabRecords
+  // (merge ruling #M4: key named after the PM field study).
   features: {
     archive: {
       subtitle: '按 feature 聚合的 spec 冻结与发布包只读记录',

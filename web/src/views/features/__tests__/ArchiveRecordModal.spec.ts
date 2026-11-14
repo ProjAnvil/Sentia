@@ -86,7 +86,7 @@ describe('ArchiveRecordModal', () => {
     expect(pre.classes()).toContain('whitespace-pre-wrap')
     expect(pre.classes()).toContain('max-h-[70vh]')
     expect(pre.element.textContent).toBe(DETAIL.content)
-    // meta row: type badge + created_at + indexed badge (detail refreshes indexed_at → 已入索引)
+    // meta row: type badge + created_at + indexed badge (detail refreshes indexed_at → indexed badge flips)
     const meta = w.find('[data-testid="archive-record-meta"]')
     expect(meta.exists()).toBe(true)
     expect(meta.text()).toContain('spec 冻结')

@@ -1,10 +1,13 @@
 <script setup lang="ts">
-// 交付档案记录详情 modal（knowledge-archive spec §5.3/§5.4）：首开懒拉全文 getFeatureRecord，
-// 按 recordId 缓存（重复开走缓存不重复请求）；featureId 变化即清缓存——同 id 记录在新 feature
-// 下重新拉取（§5.3 裁定）。失败留在 modal 内（alert-error + 重试，不自动关，不弹统一 toast），
-// Esc/backdrop/关闭按钮全部经 AppModal 汇聚为 emit close，由父组件翻转 open。徽标文案与
-// class 走 ui/labels.ts 单源（同 ArchiveRecordCard）；meta 行先渲染列表投影（record prop），
-// 详情返回后以 detail 为准（indexed_at 可能已更新）。
+// Delivery-archive record detail modal (knowledge-archive spec §5.3/§5.4): the full text is
+// lazily fetched via getFeatureRecord on first open and cached by recordId (reopens hit the
+// cache without a repeat request); a featureId change clears the cache — the same id record
+// under a new feature is fetched again (§5.3 ruling). Failures stay inside the modal
+// (alert-error + retry, no auto-close, no unified toast); Esc/backdrop/close button all
+// funnel through AppModal into the close emit and the parent flips open. Badge copy and
+// class come from the ui/labels.ts single source (same as ArchiveRecordCard); the meta row
+// first renders the list projection (record prop), then defers to detail once it arrives
+// (indexed_at may have been updated).
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errMsg } from '../../api/http'
@@ -24,10 +27,10 @@ const { t } = useI18n()
 const detail = ref<FeatureRecordDetail | null>(null)
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const errorMsg = ref('')
-// recordId → 详情缓存：失败不落缓存（重试自然重拉），命中即免请求
+// recordId → detail cache: failures are not cached (a retry refetches naturally), a hit skips the request
 const cache = new Map<string, FeatureRecordDetail>()
 
-// 展示源：详情已到用详情，未到用列表投影（meta 行即刻可见，不白屏）
+// Display source: use detail once it arrives, otherwise the list projection (meta row visible immediately, no blank)
 const active = computed(() => detail.value ?? props.record)
 const indexed = computed(() => indexedBadge(active.value?.indexed_at))
 
@@ -40,7 +43,7 @@ async function load() {
     status.value = 'ready'
     return
   }
-  // 清掉上一条记录的残留正文，加载态只属于当前记录
+  // Drop the previous record's leftover body; the loading state belongs to the current record only
   detail.value = null
   status.value = 'loading'
   try {
@@ -50,16 +53,16 @@ async function load() {
     status.value = 'ready'
   } catch (e) {
     errorMsg.value = errMsg(e)
-    status.value = 'error' // modal 保持打开：原位重试，不自动 close（§5.3）
+    status.value = 'error' // keep the modal open: in-place retry, no auto-close (§5.3)
   }
 }
 
-// feature 切换：旧 feature 的缓存记录全部失效（记录归属 feature，§5.3）
+// feature switch: all cached records of the old feature are invalidated (records belong to their feature, §5.3)
 watch(
   () => props.featureId,
   () => cache.clear(),
 )
-// 每次打开（或打开状态下换记录）落到正确详情：命中缓存或发起懒加载
+// Every open (or record switch while open) lands on the right detail: cache hit or lazy fetch
 watch(
   () => [props.open, props.record?.id] as const,
   ([open]) => {
@@ -70,7 +73,7 @@ watch(
 
 <template>
   <AppModal :open="open" :title="record?.title ?? ''" max-w="max-w-3xl" @close="emit('close')">
-    <!-- 加载：spinner + detailLoading 文案 -->
+    <!-- Loading: spinner + detailLoading copy -->
     <div
       v-if="status === 'loading'"
       data-testid="archive-detail-loading"
@@ -80,7 +83,7 @@ watch(
       <p class="mt-2">{{ t('features.archive.detailLoading') }}</p>
     </div>
 
-    <!-- 失败：alert + 重试（_silent 请求不走统一 toast，modal 不自动关） -->
+    <!-- Failure: alert + retry (the _silent request skips the unified toast; the modal stays open) -->
     <div v-else-if="status === 'error'" data-testid="archive-detail-error" role="alert" class="alert alert-error py-2">
       <span class="text-sm">{{ t('features.archive.detailError', { msg: errorMsg }) }}</span>
       <button data-testid="archive-detail-retry" type="button" class="btn btn-xs" @click="load">
@@ -89,7 +92,7 @@ watch(
     </div>
 
     <template v-else>
-      <!-- meta 行：类型徽标 + created_at + 索引徽标（已入索引时 title 悬浮展示入索引时间） -->
+      <!-- Meta row: type badge + created_at + index badge (when indexed, the title hovers the indexed-at time) -->
       <div v-if="active" data-testid="archive-record-meta" class="mb-2 flex flex-wrap items-center gap-2">
         <span class="badge badge-sm shrink-0" :class="recordTypeBadgeClass(active.source_type)">
           {{ recordTypeName(active.source_type) }}
@@ -97,7 +100,7 @@ watch(
         <span class="font-mono text-xs text-base-content/60">{{ active.created_at }}</span>
         <span class="badge badge-sm shrink-0" :class="indexed.cls" :title="active.indexed_at || undefined">{{ indexed.name }}</span>
       </div>
-      <!-- 归档全文：只读 pre，70vh 内滚动 -->
+      <!-- Archive full text: read-only pre, scrolls within 70vh -->
       <pre
         data-testid="archive-record-content"
         class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-[70vh] overflow-auto"

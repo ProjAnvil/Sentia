@@ -201,8 +201,8 @@ export function releaseStatusBadgeClass(s: string): string {
 }
 
 // ---------- archive record types / index state (knowledge-archive spec §5.2) ----------
-// frozen_spec = B4 冻结的 spec 分片快照，release_pkg = B8 发布汇总包；
-// indexed_at 空 = 待索引（warning=未完成，非故障），非空 = 已入索引。
+// frozen_spec = the frozen spec shard snapshot from B4, release_pkg = the B8 release summary package;
+// indexed_at empty = pending index (warning = not finished, not a fault), non-empty = indexed.
 const recordTypeNames = { frozen_spec: 'spec 冻结', release_pkg: '发布包' }
 const recordTypeNamesEn = { frozen_spec: 'Spec Freeze', release_pkg: 'Release Package' }
 
@@ -226,7 +226,7 @@ const indexedClass: Record<string, string> = {
   pending: 'badge-warning badge-xs',
 }
 
-// 索引徽标：返回 class+文案；悬浮时间 title 由组件用 indexed_at 拼（spec §5.2）
+// Index badge: returns class + copy; the hover-time title is assembled by the component from indexed_at (spec §5.2)
 export function indexedBadge(indexedAt: string | null | undefined): { cls: string; name: string } {
   const k = indexedAt ? 'done' : 'pending'
   return { cls: indexedClass[k], name: pick(indexedNames, indexedNamesEn, k, k) }

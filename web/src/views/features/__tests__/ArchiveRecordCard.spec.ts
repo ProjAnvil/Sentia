@@ -28,7 +28,7 @@ describe('ArchiveRecordCard', () => {
     // whole card is the click target (cursor-pointer, spec §5.2)
     expect(card.classes()).toContain('cursor-pointer')
 
-    // type badge: copy + class both from labels.ts (spec 冻结 → badge-soft badge-info)
+    // type badge: copy + class both from labels.ts (frozen spec → badge-soft badge-info)
     const badges = w.findAll('.badge')
     expect(badges[0].classes()).toContain('badge-soft')
     expect(badges[0].classes()).toContain('badge-info')

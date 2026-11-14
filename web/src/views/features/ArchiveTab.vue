@@ -1,9 +1,11 @@
 <script setup lang="ts">
-// 交付档案 tab（knowledge-archive spec §5.1/§5.3/§5.4）：组件自治拉取 onMounted，featureId
-// 变化重拉（过滤复位）。状态机 loading/empty/error/ready；列表由服务端按 created_at 倒序
-// 返回（§5.1 裁定），前端不再排序。chips 过滤纯客户端；卡片点击向上 emit open(record)，
-// 详情 modal 由 T8 接入。请求走 api/featureRecords（_silent：失败由本组件 alert+重试呈现，
-// 不吃统一 toast，spec §5.3）。
+// Delivery-archive tab (knowledge-archive spec §5.1/§5.3/§5.4): the component fetches on its
+// own in onMounted and refetches when featureId changes (filter reset). State machine
+// loading/empty/error/ready; the list comes back from the server in created_at DESC order
+// (§5.1 ruling), the frontend no longer sorts. Chip filtering is purely client-side; card
+// clicks emit open(record) upward, the detail modal is wired in by T8. Requests go through
+// api/featureRecords (_silent: failures render as this component's alert + retry and skip
+// the unified toast, spec §5.3).
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errMsg } from '../../api/http'
@@ -44,7 +46,7 @@ async function load() {
 }
 
 onMounted(load)
-// feature 切换：重拉并把过滤复位为「全部」，避免残留筛选让新档案一进来就是空列表
+// feature switch: refetch and reset the filter to "all", so a leftover filter does not make a fresh archive start as an empty list
 watch(
   () => props.featureId,
   () => {
@@ -72,18 +74,18 @@ watch(
       <p class="text-xs text-base-content/60">{{ t('features.archive.subtitle') }}</p>
     </div>
 
-    <!-- 加载：skeleton ×3（卡片形状）；tab 挂载即同步渲染，100ms 内出骨架（§5.3） -->
+    <!-- Loading: skeleton ×3 (card-shaped); rendered synchronously on tab mount, skeleton within 100ms (§5.3) -->
     <div v-if="status === 'loading'" data-testid="archive-skeleton" class="flex flex-col gap-2" aria-hidden="true">
       <div v-for="i in 3" :key="i" class="skeleton h-16 rounded-lg border border-base-300"></div>
     </div>
 
-    <!-- 失败：原位 alert + 重试（_silent 不走统一 toast，§5.3） -->
+    <!-- Failure: in-place alert + retry (_silent skips the unified toast, §5.3) -->
     <div v-else-if="status === 'error'" data-testid="archive-error" role="alert" class="alert alert-error py-2">
       <span class="text-sm">{{ t('features.archive.loadError', { msg: errorMsg }) }}</span>
       <button data-testid="archive-retry" type="button" class="btn btn-xs" @click="load">{{ t('features.archive.retry') }}</button>
     </div>
 
-    <!-- 空：真无记录带自动归档 hint；仅过滤后为空只出主文案（对齐 PresetProvision 空态样式） -->
+    <!-- Empty: truly no records shows the auto-archive hint; filtered-to-empty shows the main line only (matching the PresetProvision empty style) -->
     <div
       v-else-if="!filtered.length"
       :data-testid="records.length ? 'archive-filtered-empty' : 'archive-empty'"
@@ -93,7 +95,7 @@ watch(
       <p v-if="!records.length" class="mt-1 text-xs">{{ t('features.archive.emptyHint') }}</p>
     </div>
 
-    <!-- ready：倒序由服务端保证，按序渲染单一时间轴（§5.1）；卡片 open 向上转发（T8 modal） -->
+    <!-- ready: DESC order is the server's guarantee, render in order as a single timeline (§5.1); card open forwarded upward (T8 modal) -->
     <TransitionGroup v-else tag="div" name="archive-filter" class="flex flex-col gap-2">
       <ArchiveRecordCard v-for="r in filtered" :key="r.id" :record="r" @open="emit('open', $event)" />
     </TransitionGroup>
@@ -101,7 +103,7 @@ watch(
 </template>
 
 <style scoped>
-/* chip 过滤 150ms ease-out 淡入淡出（spec §5.3，CSS 即可） */
+/* chip filter fades in/out with 150ms ease-out (spec §5.3, CSS is enough) */
 .archive-filter-enter-active,
 .archive-filter-leave-active {
   transition: opacity 150ms ease-out;
