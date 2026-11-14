@@ -17,6 +17,7 @@ require (
 	github.com/ncruces/go-sqlite3/gormlite v0.23.1
 	github.com/projanvil/langchain-golang v0.13.0
 	github.com/projanvil/vectra v0.14.4
+	github.com/rostamlabs/rembed v0.3.1-0.20260826212454-19d673b357bd
 	github.com/smallnest/langgraphgo v0.8.5
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/crypto v0.58.0
