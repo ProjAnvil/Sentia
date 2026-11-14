@@ -13,7 +13,8 @@ package errcode
 // codes are registered here. Sidebar IA spec §11 (2026-11-12) appends the
 // defect domain beyond the error-code tables (DEFECT_NOT_FOUND/
 // DEFECT_STATE_INVALID): 48 + 2 = 50 codes registered. The member onboarding
-// spec §6.3 (2026-11-14) appends the USER_ credential family (+3 = 53).
+// spec §6.3 (2026-11-14) appends the USER_ credential family (+3 = 53). The
+// rembed spec §7 (2026-11-14) appends the embedding provider guard (+1 = 54).
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -90,6 +91,10 @@ const (
 	USER_INITIAL_PASSWORD_UNAVAILABLE Code = "USER_INITIAL_PASSWORD_UNAVAILABLE"
 	USER_PASSWORD_TOO_WEAK            Code = "USER_PASSWORD_TOO_WEAK"
 	USER_MUST_CHANGE_CREDENTIALS      Code = "USER_MUST_CHANGE_CREDENTIALS"
+	// rembed spec §7 (2026-11-14) appends the embedding settings guard:
+	// 53 + 1 = 54 registered. PUT /settings rejects llm.embed_provider values
+	// outside {local, rembed} with this code (i18n key err.EMBED_PROVIDER_INVALID).
+	EMBED_PROVIDER_INVALID Code = "EMBED_PROVIDER_INVALID"
 )
 
 func init() {
@@ -270,4 +275,10 @@ func init() {
 	Register(USER_INITIAL_PASSWORD_UNAVAILABLE, 404, "initial password unavailable: already reset by the member or never generated")
 	Register(USER_PASSWORD_TOO_WEAK, 400, "password too weak: at least 8 characters with upper, lower and digit")
 	Register(USER_MUST_CHANGE_CREDENTIALS, 403, "complete first-login credential setup first")
+
+	// --- Embedding settings (rembed spec §7, 2026-11-14) ---
+
+	// server.go handlePutSetting: llm.embed_provider enum guard; the {provider}
+	// arg is the rejected value, the enum literals come from internal/embed.
+	Register(EMBED_PROVIDER_INVALID, 400, "invalid embed provider {provider} (want local or rembed)")
 }

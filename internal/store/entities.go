@@ -1196,6 +1196,12 @@ var KnownSettings = map[string]struct {
 	"agent.cli_path":       {false, "Claude CLI Path"},
 	"agent.model":          {false, "Agent Model"},
 	"agent.max_budget_usd": {false, "Budget per Run (USD)"},
+	// Embedding settings keys (rembed spec §7, 2026-11-14): llm.embed_provider is
+	// an enum {local, rembed} — the enum values live in internal/embed (ProviderLocal/
+	// ProviderRembed) and PUT /settings validates them in server.handlePutSetting;
+	// llm.embed_model is free text (a Hugging Face repo id, e.g. intfloat/multilingual-e5-small).
+	"llm.embed_provider": {false, "Embedding Provider"},
+	"llm.embed_model":    {false, "Embedding Model"},
 }
 
 // SetSetting writes a setting; secret items are encrypted. Empty value = delete.

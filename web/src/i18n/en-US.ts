@@ -31,6 +31,8 @@ export default {
     llm: {
       base: 'LLM Base URL', key: 'LLM API Key', model: 'LLM Model',
       mask: 'LLM egress mask (regex per line)',
+      // rembed spec §8: embedding settings labels (nested keys resolve via tKey('setting','llm.embed_provider'))
+      embed_provider: 'Embedding provider', embed_model: 'Embedding model',
     },
     ci: { webhook: 'CI Webhook URL' },
     probe: { disabled: 'Disabled probes' },
@@ -119,6 +121,8 @@ export default {
     USER_INITIAL_PASSWORD_UNAVAILABLE: 'Initial password unavailable: already reset by the member or never generated',
     USER_PASSWORD_TOO_WEAK: 'Password too weak: at least 8 characters with upper, lower and digit',
     USER_MUST_CHANGE_CREDENTIALS: 'Complete first-login credential setup first',
+    // rembed spec §8: embedding provider enum rejection (G9 toast copy)
+    EMBED_PROVIDER_INVALID: 'Invalid provider. Please choose from the list',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {
@@ -750,6 +754,16 @@ export default {
     general: {
       languageLegend: 'Interface Language',
       languageHint: 'Takes effect immediately and saves automatically',
+      // Embedding card (rembed spec §8): provider/model group labels, hints and toasts
+      embeddingLegend: 'Embedding',
+      embeddingHint: 'Vector model settings for semantic search',
+      embeddingRestartHint: 'Changes take effect after a service restart',
+      embeddingRembedNetHint: 'First start of rembed downloads model files (~470MB); cached offline afterwards',
+      embeddingSavedToast: 'Saved. Restart the service to take effect',
+      embeddingSave: 'Save',
+      providerLocal: 'Local',
+      providerRembed: 'rembed',
+      modelPlaceholder: 'intfloat/multilingual-e5-small',
     },
   },
   // Settings → Integrations (i18n P1 Task 3): LLM card / CI webhook card

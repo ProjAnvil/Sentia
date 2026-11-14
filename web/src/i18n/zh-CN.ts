@@ -31,6 +31,8 @@ export default {
     llm: {
       base: 'LLM 端点地址', key: 'LLM API Key', model: 'LLM 模型',
       mask: 'LLM 出站脱敏（每行一条正则）',
+      // rembed spec §8: embedding settings labels (nested keys resolve via tKey('setting','llm.embed_provider'))
+      embed_provider: 'Embedding 提供方', embed_model: 'Embedding 模型',
     },
     ci: { webhook: 'CI Webhook 地址' },
     probe: { disabled: '关闭的探测项' },
@@ -119,6 +121,8 @@ export default {
     USER_INITIAL_PASSWORD_UNAVAILABLE: '初始密码不可用：已由本人修改或不存在',
     USER_PASSWORD_TOO_WEAK: '密码强度不足：至少 8 位且含大小写字母和数字',
     USER_MUST_CHANGE_CREDENTIALS: '请先完成首次登录设置',
+    // rembed spec §8: embedding provider enum rejection (G9 toast copy)
+    EMBED_PROVIDER_INVALID: '提供方无效，请从下拉列表中选择',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {
@@ -749,6 +753,16 @@ export default {
     general: {
       languageLegend: '界面语言',
       languageHint: '切换后立即生效并自动保存',
+      // Embedding card (rembed spec §8): provider/model group labels, hints and toasts
+      embeddingLegend: 'Embedding',
+      embeddingHint: '语义检索的向量模型配置',
+      embeddingRestartHint: '更改需重启服务后生效',
+      embeddingRembedNetHint: 'rembed 首次启动需联网下载模型（约 470MB），下载完成后缓存离线可用',
+      embeddingSavedToast: '已保存，重启服务后生效',
+      embeddingSave: '保存',
+      providerLocal: '本地（local）',
+      providerRembed: 'rembed',
+      modelPlaceholder: 'intfloat/multilingual-e5-small',
     },
   },
   // Settings → Integrations (i18n P1 Task 3): LLM card / CI webhook card

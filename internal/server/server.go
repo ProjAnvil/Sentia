@@ -32,6 +32,7 @@ import (
 
 	"sentia/internal/chatbot"
 	"sentia/internal/ddl"
+	"sentia/internal/embed"
 	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
 	"sentia/internal/graph"
@@ -3738,6 +3739,14 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&body); err != nil || body.Key == "" {
 		return bodyErr(c, errors.New("key must not be empty"))
+	}
+	// Embedding provider enum guard (rembed spec §7): llm.embed_provider accepts
+	// only {local, rembed}; anything else is rejected before it reaches the store.
+	// Empty stays legal (clears the key, downstream wiring falls back to local).
+	// llm.embed_model is deliberately loose (free-text HF repo id, spec §7).
+	if body.Key == "llm.embed_provider" && body.Value != "" &&
+		body.Value != embed.ProviderLocal && body.Value != embed.ProviderRembed {
+		return errcode.Fail(c, errcode.EMBED_PROVIDER_INVALID, body.Value)
 	}
 	if err := s.St.SetSetting(body.Key, body.Value); err != nil {
 		return bodyErr(c, err)
