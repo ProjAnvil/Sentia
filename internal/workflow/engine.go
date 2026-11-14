@@ -1325,7 +1325,7 @@ func (e *Engine) archiveFrozenSpecs(featureID int64) error {
 			Title:       fmt.Sprintf("[%s] spec 冻结 v%d", feat.Title, sh.Version),
 			Content:     sh.Content,
 			Checksum:    contentChecksum(sh.Content),
-			EmbedderVer: store.LocalEmbedderVersion,
+			EmbedderVer: e.St.EmbedderVersion(),
 		}
 		if err := e.saveAndIndexKnowledge(rec); err != nil {
 			errs = append(errs, fmt.Errorf("shard %d: %w", srcID, err))
@@ -1352,7 +1352,7 @@ func (e *Engine) archiveReleasePkg(rel *model.Release, pass, fail int, caseLines
 		Title:       fmt.Sprintf("[%s] 发布 %s", feat.Title, rel.Version),
 		Content:     content,
 		Checksum:    contentChecksum(content),
-		EmbedderVer: store.LocalEmbedderVersion,
+		EmbedderVer: e.St.EmbedderVersion(),
 	}
 	return e.saveAndIndexKnowledge(rec)
 }

@@ -581,6 +581,10 @@ type VecChunk struct {
 	Title       string    `json:"title" gorm:"size:255"`
 	ChunkText   string    `json:"chunk_text" gorm:"type:text"`
 	AllowedRoles string   `json:"allowed_roles" gorm:"type:text"` // JSON array; empty = visible to everyone
+	// EmbedderVer is the retrieval domain key (phase-2 domain isolation): hash vectors (local-v1) and
+	// neural vectors (rembed:*) share 384 dimensions but must never mix in a search. '' only exists
+	// on rows written before the column landed — migration backfills them to local-v1.
+	EmbedderVer string    `json:"embedder_ver" gorm:"size:64;index:idx_vec_ver"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 

@@ -50,6 +50,14 @@ type Embedder interface {
 	Embed(text string) ([]float32, error)
 }
 
+// SetEmbedder injects (or swaps) the embedder after open — the settings-driven provider reload
+// shape. The retrieval domain (EmbedderVersion) follows the active embedder.
+func (s *Store) SetEmbedder(emb Embedder) { s.Emb = emb }
+
+// EmbedderVersion reports the active retrieval domain: the writing embedder's version, or the
+// local-v1 fallback when it is nil or pre-versioning. Index writes and searches are both keyed on it.
+func (s *Store) EmbedderVersion() string { return embedderVersion(s.Emb) }
+
 // Open opens (creating if needed) the SQLite database and runs migrations.
 func Open(path string, emb Embedder) (*Store, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", path)
@@ -148,6 +156,12 @@ func (s *Store) migrateBase() error {
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
 	}
+	// Phase-2 domain isolation (rembed spec): once vec_chunks gains embedder_ver, rows written
+	// before the column existed carry '' — they were all written by the local embedder, so stamp
+	// them into the local-v1 domain. Idempotent (WHERE embedder_ver = ''): repeated opens no-op.
+	if err := s.backfillVecEmbedderVer(); err != nil {
+		return err
+	}
 	// specs / plans / exploration_reports go through raw SQL; create tables manually.
 	rawTables := []string{
 		`CREATE TABLE IF NOT EXISTS specs (
@@ -226,6 +240,16 @@ func (s *Store) migrateBase() error {
 		  ON redis_keys(repo_id, key_pattern)`).Error; err != nil {
 			return fmt.Errorf("redis_keys unique index: %w", err)
 		}
+	}
+	return nil
+}
+
+// backfillVecEmbedderVer stamps legacy vec_chunks rows (written before the embedder_ver column
+// landed) into the local-v1 domain — every pre-column row was written by the local embedder.
+// Rows already carrying a domain (incl. rembed:*) are never touched, keeping re-runs no-ops.
+func (s *Store) backfillVecEmbedderVer() error {
+	if err := s.db.Exec(`UPDATE vec_chunks SET embedder_ver = ? WHERE embedder_ver = ''`, LocalEmbedderVersion).Error; err != nil {
+		return fmt.Errorf("vec_chunks embedder_ver backfill: %w", err)
 	}
 	return nil
 }

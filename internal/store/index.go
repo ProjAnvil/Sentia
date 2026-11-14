@@ -22,6 +22,35 @@ type ChunkSource struct {
 	AllowedRoles []string // empty = visible to everyone
 }
 
+// VersionedEmbedder is an optional Embedder capability: the embedder can identify its own
+// generation. Hash vectors (local-v1) and neural vectors (rembed:*) are physically the same 384
+// dimensions but live in separate retrieval domains, and the version string is the domain key.
+// store deliberately does not import internal/embed (embed imports store); the capability is
+// discovered by type assertion instead.
+type VersionedEmbedder interface {
+	Embedder
+	Version() string
+}
+
+// embedderVersion returns the retrieval domain of emb: a VersionedEmbedder reports its own version
+// (an empty one falls back — the migration relies on embedder_ver never being ''); anything else,
+// including a nil embedder (OpenPlain) and the pre-versioning local embedder, is the local-v1 domain.
+func embedderVersion(emb Embedder) string {
+	if v, ok := emb.(VersionedEmbedder); ok && v.Version() != "" {
+		return v.Version()
+	}
+	return LocalEmbedderVersion
+}
+
+// domainFilter builds the vec_chunks domain predicate injected into every search JOIN (phase-2
+// domain isolation: vectors from different embedder generations never mix in retrieval). Extracted
+// as a pure constructor so tests can assert the SQL itself — vec0 is unavailable in test binaries.
+// The version is embedder-defined (never user input); single quotes are stripped anyway so a
+// malformed value cannot break out of the literal.
+func domainFilter(ver string) string {
+	return "c.embedder_ver = '" + strings.ReplaceAll(ver, "'", "") + "'"
+}
+
 func splitChunks(text string, size int) []string {
 	runes := []rune(text)
 	if len(runes) <= size {
@@ -41,12 +70,15 @@ func splitChunks(text string, size int) []string {
 	return out
 }
 
-// IndexEntity rebuilds a material's vector chunks (delete then insert).
+// IndexEntity rebuilds a material's vector chunks in the active embedder's domain (delete-then-insert
+// is scoped to that domain: chunks written by another generation stay put for their own retrieval and
+// the phase-2 re-embed backfill migrates them).
 // Skips vector indexing when no Embedder is injected (a database built via OpenPlain, e.g. cross-package tests).
 func (s *Store) IndexEntity(src ChunkSource) error {
 	if s.Emb == nil {
 		return nil
 	}
+	ver := s.EmbedderVersion()
 	roles := "[]"
 	if len(src.AllowedRoles) > 0 {
 		b, _ := json.Marshal(src.AllowedRoles)
@@ -58,12 +90,12 @@ func (s *Store) IndexEntity(src ChunkSource) error {
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var ids []int64
-		tx.Table("vec_chunks").Where("entity_type = ? AND entity_id = ?", src.EntityType, src.EntityID).
+		tx.Table("vec_chunks").Where("entity_type = ? AND entity_id = ? AND embedder_ver = ?", src.EntityType, src.EntityID, ver).
 			Pluck("id", &ids)
 		if len(ids) > 0 {
 			tx.Exec(`DELETE FROM vec_chunks_vec WHERE rowid IN ?`, ids)
 		}
-		tx.Where("entity_type = ? AND entity_id = ?", src.EntityType, src.EntityID).Delete(&model.VecChunk{})
+		tx.Where("entity_type = ? AND entity_id = ? AND embedder_ver = ?", src.EntityType, src.EntityID, ver).Delete(&model.VecChunk{})
 		for _, ch := range chunks {
 			vec, err := s.Emb.Embed(src.Title + "\n" + ch)
 			if err != nil {
@@ -75,7 +107,7 @@ func (s *Store) IndexEntity(src ChunkSource) error {
 			}
 			chunk := model.VecChunk{
 				EntityType: src.EntityType, EntityID: src.EntityID,
-				Title: src.Title, ChunkText: ch, AllowedRoles: roles, CreatedAt: Now(),
+				Title: src.Title, ChunkText: ch, AllowedRoles: roles, EmbedderVer: ver, CreatedAt: Now(),
 			}
 			if err := tx.Create(&chunk).Error; err != nil {
 				return err
@@ -125,7 +157,7 @@ func (s *Store) Search(query string, userGroups []string, boostTypes []string, k
 	}
 	rows, err := s.db.Raw(`SELECT c.id, c.entity_type, c.entity_id, c.title, c.chunk_text, c.allowed_roles, v.distance
 	  FROM vec_chunks_vec v JOIN vec_chunks c ON c.id = v.rowid
-	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type != 'chat'
+	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type != 'chat' AND `+domainFilter(s.EmbedderVersion())+`
 	  ORDER BY v.distance`, blob, k*4).Rows()
 	if err != nil {
 		return nil, err
@@ -185,7 +217,7 @@ func (s *Store) SearchInSession(sessionID int64, query string, k int) ([]SearchC
 	}
 	rows, err := s.db.Raw(`SELECT c.id, c.entity_id, c.title, c.chunk_text, v.distance
 	  FROM vec_chunks_vec v JOIN vec_chunks c ON c.id = v.rowid
-	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type = 'chat'
+	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type = 'chat' AND `+domainFilter(s.EmbedderVersion())+`
 	    AND c.entity_id IN (SELECT id FROM chat_messages WHERE session_id = ?)
 	  ORDER BY v.distance`, blob, k*2, sessionID).Rows()
 	if err != nil {
@@ -224,7 +256,9 @@ func (s *Store) IndexChatMessage(msgID int64, content string) {
 	if err != nil {
 		return
 	}
-	chunk := model.VecChunk{EntityType: "chat", EntityID: msgID, Title: "会话消息", ChunkText: content, AllowedRoles: "[]", CreatedAt: Now()}
+	// Stamped with the active domain: SearchInSession filters on it, so an unstamped chat chunk
+	// (embedder_ver = '') would be invisible to in-session memory retrieval.
+	chunk := model.VecChunk{EntityType: "chat", EntityID: msgID, Title: "会话消息", ChunkText: content, AllowedRoles: "[]", EmbedderVer: s.EmbedderVersion(), CreatedAt: Now()}
 	if err := s.db.Create(&chunk).Error; err != nil {
 		return
 	}
