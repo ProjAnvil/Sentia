@@ -13,7 +13,7 @@
 //   - 降级路径用非 git 目录（head 恒 ""→ repoSenseSkip 永假，每轮增量都真跑 native 链）；
 //   - 跳过路径复制 demo 的 loan 桩仓库（自带 .git 与一次提交，无需依赖 git 二进制），auto-perception
 //     已写回 LastHead，随后的增量轮 repoSenseSkip 命中 → skipped:true。
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Locator } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { login, ADMIN, authHeaders, expectToast } from './helpers'
@@ -25,21 +25,41 @@ const FIXTURE_ROOT = '/tmp/sentia-scv-e2e'
 
 // 注册一个本地路径仓库（ADMIN 持 material:write + entity:write），并等注册触发的后台
 // auto-perception 到 terminal（done/skipped；failed 会一直轮询到超时——fixture 坏了应当响亮失败）。
+// 轮询失败时先回收注册残留再原样抛出（清理也不可掩盖原始失败）。
 async function registerRepo(page: Page, headers: Record<string, string>, name: string, url: string) {
   const resp = await page.request.post('/api/repos', { headers, data: { name, url, description: 'SCV P1a e2e fixture' } })
   expect(resp.status()).toBe(200)
   const repo = await resp.json()
-  await expect
-    .poll(async () => {
-      const p = await page.request.get(`/api/repos/${repo.id}/scan/progress`, { headers }).then((r) => r.json())
-      return p.state
-    }, { timeout: 30_000, message: '注册后的 auto-perception 应到达 terminal（done/skipped）' })
-    .toMatch(/done|skipped/)
+  try {
+    await expect
+      .poll(async () => {
+        const p = await page.request.get(`/api/repos/${repo.id}/scan/progress`, { headers }).then((r) => r.json())
+        return p.state
+      }, { timeout: 30_000, message: '注册后的 auto-perception 应到达 terminal（done/skipped）' })
+      .toMatch(/done|skipped/)
+  } catch (e) {
+    const del = await page.request.delete(`/api/repos/${repo.id}`, { headers })
+    if (!del.ok()) console.warn(`repo-scan 清理降级：DELETE /repos/${repo.id} -> ${del.status()}`)
+    throw e
+  }
   return repo
 }
 
+// fixture 清理（onboarding.spec cleanupNonAdmins 先例）：在 finally 里执行，断言中途失败也不把
+// 注册残留 / 临时目录泄给共享 server 的后续用例或后续运行。DELETE 状态只在用例体已通过时校验
+// （2xx；清理失败不得掩盖原始失败），失败路径仅 console.warn。
+async function cleanupFixture(page: Page, headers: Record<string, string>, repoId: number, dir: string, passed: boolean) {
+  fs.rmSync(dir, { recursive: true, force: true })
+  const del = await page.request.delete(`/api/repos/${repoId}`, { headers })
+  if (passed) {
+    expect(del.ok(), `fixture 清理 DELETE /repos/${repoId} 应为 2xx，实际 ${del.status()}`).toBeTruthy()
+  } else if (!del.ok()) {
+    console.warn(`repo-scan 清理降级：DELETE /repos/${repoId} -> ${del.status()}（不掩盖上方原始失败）`)
+  }
+}
+
 // UI 点「感知索引」发起一次扫描，返回该 POST 的响应体（响应是终态的唯一事实源，spec §4）
-async function scanViaUi(page: Page, repoId: number, row: import('@playwright/test').Locator) {
+async function scanViaUi(page: Page, repoId: number, row: Locator) {
   const respP = page.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/repos/${repoId}/scan`,
   )
@@ -64,24 +84,28 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     const row = page.locator('table tbody tr', { hasText: repo.name }).first()
     await expect(row).toBeVisible()
 
-    const body = await scanViaUi(page, repo.id, row)
-    // partial-success 契约（spec 1.1）：native 链成功 + scv 段恰好是 {available:false}
-    expect(body.skipped).toBe(false)
-    expect(body.scv).toEqual({ available: false })
+    let passed = false
+    try {
+      const body = await scanViaUi(page, repo.id, row)
+      // 成功 toast 只活数秒（role=status）：先于行内 DOM 细节断言抓取（与门控用例同序）
+      await expectToast(page, /已感知 \d+ 个文件/)
+      // partial-success 契约（spec 1.1）：native 链成功 + scv 段恰好是 {available:false}
+      expect(body.skipped).toBe(false)
+      expect(body.scv).toEqual({ available: false })
 
-    // 行内 done 呈现：完成摘要 + muted「结构图未生成（SCV 引擎未安装）」行；无 error 段、无重试矩阵
-    const status = row.locator(`[data-testid="repo-scan-status-${repo.id}"]`)
-    await expect(status).toHaveAttribute('data-state', 'done')
-    await expect(row.getByText('结构图未生成（SCV 引擎未安装）；文件索引与代码档案已照常生成')).toBeVisible()
-    await expect(row.locator(`[data-testid="repo-scan-error-${repo.id}"]`)).toHaveCount(0)
-    // 降级轮不产出结构图 → D-2 徽章（fresh/stale 才渲染）不出现
-    await expect(row.locator(`[data-testid="repo-structure-badge-${repo.id}"]`)).toHaveCount(0)
-    // 成功 toast（role=status）+ 页面无任何 [role=alert]（无 error toast，降级不是失败）
-    await expectToast(page, /已感知 \d+ 个文件/)
-    await expect(page.locator('[role="alert"]')).toHaveCount(0)
-
-    await page.request.delete(`/api/repos/${repo.id}`, { headers })
-    fs.rmSync(dir, { recursive: true, force: true })
+      // 行内 done 呈现：完成摘要 + muted「结构图未生成（SCV 引擎未安装）」行；无 error 段、无重试矩阵
+      const status = row.locator(`[data-testid="repo-scan-status-${repo.id}"]`)
+      await expect(status).toHaveAttribute('data-state', 'done')
+      await expect(row.getByText('结构图未生成（SCV 引擎未安装）；文件索引与代码档案已照常生成')).toBeVisible()
+      await expect(row.locator(`[data-testid="repo-scan-error-${repo.id}"]`)).toHaveCount(0)
+      // 降级轮不产出结构图 → D-2 徽章（fresh/stale 才渲染）不出现
+      await expect(row.locator(`[data-testid="repo-structure-badge-${repo.id}"]`)).toHaveCount(0)
+      // 页面无任何 [role=alert]（无 error toast，降级不是失败）
+      await expect(page.locator('[role="alert"]')).toHaveCount(0)
+      passed = true
+    } finally {
+      await cleanupFixture(page, headers, repo.id, dir, passed)
+    }
   })
 
   test('progress 端点语义：无任务 GET /repos/:id/scan/progress → 恒 200 {"state":"idle"}', async ({ page }) => {
@@ -153,23 +177,27 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     const row = page.locator('table tbody tr', { hasText: repo.name }).first()
     await expect(row).toBeVisible()
 
-    const body = await scanViaUi(page, repo.id, row)
-    // 外层跳过（A2-2）：HEAD 未变 + 已有索引 → native 链跳过；scv 段照跑（无引擎 → available:false）
-    expect(body.skipped).toBe(true)
-    expect(body.scv).toEqual({ available: false })
+    let passed = false
+    try {
+      const body = await scanViaUi(page, repo.id, row)
+      // 中性 info toast 只活数秒（role=status）：先于行内 DOM 细节断言抓取（与门控用例同序）
+      await expectToast(page, '内容无变更，本次感知已跳过')
+      // 外层跳过（A2-2）：HEAD 未变 + 已有索引 → native 链跳过；scv 段照跑（无引擎 → available:false）
+      expect(body.skipped).toBe(true)
+      expect(body.scv).toEqual({ available: false })
 
-    // skipped 属成功家族的中性呈现：ghost 徽章 + 说明 + 强制重建逃生口链接，不用 alert 样式
-    const status = row.locator(`[data-testid="repo-scan-status-${repo.id}"]`)
-    await expect(status).toHaveAttribute('data-state', 'skipped')
-    await expect(row.getByText('内容无变更，文件索引与结构图均为最新')).toBeVisible()
-    await expect(row.locator(`[data-testid="repo-scan-retry-force-${repo.id}"]`)).toBeVisible()
-    // 中性 info toast（role=status）；行内与页面均无 [role=alert]
-    await expectToast(page, '内容无变更，本次感知已跳过')
-    await expect(status.locator('[role="alert"]')).toHaveCount(0)
-    await expect(page.locator('[role="alert"]')).toHaveCount(0)
-
-    await page.request.delete(`/api/repos/${repo.id}`, { headers })
-    fs.rmSync(dir, { recursive: true, force: true })
+      // skipped 属成功家族的中性呈现：ghost 徽章 + 说明 + 强制重建逃生口链接，不用 alert 样式
+      const status = row.locator(`[data-testid="repo-scan-status-${repo.id}"]`)
+      await expect(status).toHaveAttribute('data-state', 'skipped')
+      await expect(row.getByText('内容无变更，文件索引与结构图均为最新')).toBeVisible()
+      await expect(row.locator(`[data-testid="repo-scan-retry-force-${repo.id}"]`)).toBeVisible()
+      // 行内与页面均无 [role=alert]
+      await expect(status.locator('[role="alert"]')).toHaveCount(0)
+      await expect(page.locator('[role="alert"]')).toHaveCount(0)
+      passed = true
+    } finally {
+      await cleanupFixture(page, headers, repo.id, dir, passed)
+    }
   })
 
   // 门控用例（brief 第 5 条）：E2E_SCV=1 才跑。webServer env 注入真实引擎不可行（playwright
