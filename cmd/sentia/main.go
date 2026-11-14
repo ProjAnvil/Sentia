@@ -18,6 +18,7 @@ import (
 	"sentia/internal/graph"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
+	"sentia/internal/model"
 	"sentia/internal/probe"
 	"sentia/internal/secrets"
 	"sentia/internal/server"
@@ -73,7 +74,7 @@ func demoCmd() {
 	migrateEnvSetting(st, "SENTIA_LLM_MODEL", "llm.model")
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
-		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}); err != nil {
+		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}, model.CredentialStateNormal); err != nil {
 			log.Fatal("create admin failed: ", err)
 		}
 	}
@@ -118,7 +119,7 @@ func serve() {
 	// Default admin (created on first startup; password overridable via SENTIA_ADMIN_PASSWORD).
 	adminPass := envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
-		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", adminPass, true, []string{}); err != nil {
+		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", adminPass, true, []string{}, model.CredentialStateNormal); err != nil {
 			log.Fatal("create admin failed: ", err)
 		}
 		log.Printf("default admin admin@sentia.local created (password: see SENTIA_ADMIN_PASSWORD, default sentia-admin)")

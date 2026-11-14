@@ -129,7 +129,7 @@ func TestMenuHiddenAdminExempt(t *testing.T) {
 func TestMenuHiddenMultiGroupDenyWins(t *testing.T) {
 	s := openRbacStore(t)
 	_, _, _, _, _, _ = rbacFixture(t, s)
-	mixed, err := s.CreateUser("mixed@x", "mixed", "p", false, []string{"development", "testing"})
+	mixed, err := s.CreateUser("mixed@x", "mixed", "p", false, []string{"development", "testing"}, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

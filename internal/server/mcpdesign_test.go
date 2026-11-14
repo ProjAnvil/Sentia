@@ -128,7 +128,7 @@ func TestMCPDesignUpsertDraftRBAC(t *testing.T) {
 	if err := st.Seed(); err != nil {
 		t.Fatal(err)
 	}
-	viewer, err := st.CreateUser("mcpviewer@test.local", "mcpviewer", "pass123", false, []string{"product"})
+	viewer, err := st.CreateUser("mcpviewer@test.local", "mcpviewer", "pass123", false, []string{"product"}, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,7 +29,7 @@ func mcpTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	u, err := st.CreateUser("mcp@test.local", "mcptest", "pass123", true, nil)
+	u, err := st.CreateUser("mcp@test.local", "mcptest", "pass123", true, nil, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

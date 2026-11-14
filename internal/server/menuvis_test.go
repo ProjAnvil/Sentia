@@ -69,7 +69,7 @@ func TestMenuVisibilityRoundTrip(t *testing.T) {
 	if err := st.Seed(); err != nil {
 		t.Fatal(err)
 	}
-	devU, err := st.CreateUser("dev-roundtrip@test.local", "dev", "pass123", false, []string{"development"})
+	devU, err := st.CreateUser("dev-roundtrip@test.local", "dev", "pass123", false, []string{"development"}, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

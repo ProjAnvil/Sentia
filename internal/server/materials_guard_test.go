@@ -13,13 +13,14 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"sentia/internal/model"
 	"sentia/internal/store"
 )
 
 // materialsUser creates a non-admin user of the given group and returns a session token.
 func materialsUser(t *testing.T, st *store.Store, email, group string) string {
 	t.Helper()
-	u, err := st.CreateUser(email, email, "pass123", false, []string{group})
+	u, err := st.CreateUser(email, email, "pass123", false, []string{group}, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

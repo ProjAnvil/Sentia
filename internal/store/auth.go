@@ -18,7 +18,11 @@ import (
 
 // ---------- Users ----------
 
-func (s *Store) CreateUser(email, name, password string, isAdmin bool, groups []string) (*model.User, error) {
+// CreateUser creates a user. credentialState decides the initial lifecycle:
+// CredentialStateInit stashes the plaintext password for admin hand-off
+// display (all member-creation paths); CredentialStateNormal is the bootstrap
+// admin path with no stash (onboarding spec §5.3/§5.4).
+func (s *Store) CreateUser(email, name, password string, isAdmin bool, groups []string, credentialState string) (*model.User, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
@@ -27,7 +31,11 @@ func (s *Store) CreateUser(email, name, password string, isAdmin bool, groups []
 	if len(groups) > 0 {
 		ag = groups[0]
 	}
-	u := &model.User{Email: email, Name: name, PasswordHash: string(hash), IsAdmin: isAdmin, ActiveGroup: ag, CreatedAt: Now()}
+	stash := ""
+	if credentialState == model.CredentialStateInit {
+		stash = password
+	}
+	u := &model.User{Email: email, Name: name, PasswordHash: string(hash), IsAdmin: isAdmin, CredentialState: credentialState, InitialPassword: stash, ActiveGroup: ag, CreatedAt: Now()}
 	if err := s.db.Create(u).Error; err != nil {
 		return nil, err
 	}
@@ -37,6 +45,40 @@ func (s *Store) CreateUser(email, name, password string, isAdmin bool, groups []
 		}
 	}
 	return u, nil
+}
+
+// SetPasswordAsInitial reissues an initial password (admin reset / regenerate):
+// new hash, new plaintext stash, state back to init so the member must
+// complete first-login again (spec §6.2 password endpoint upgrade).
+func (s *Store) SetPasswordAsInitial(id int64, password string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	return s.db.Model(&model.User{}).Where("id = ?", id).
+		Updates(map[string]any{"password_hash": string(hash), "initial_password": password, "credential_state": model.CredentialStateInit}).Error
+}
+
+// CompleteFirstLogin applies the member's self-set credentials: display name
+// update, own password, state normal, plaintext stash wiped in the same
+// transaction (spec §5.4).
+func (s *Store) CompleteFirstLogin(id int64, name, newPassword string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		return tx.Model(&model.User{}).Where("id = ?", id).
+			Updates(map[string]any{"name": name, "password_hash": string(hash), "initial_password": "", "credential_state": model.CredentialStateNormal}).Error
+	})
+}
+
+// HasNonAdminUser reports whether at least one non-admin member exists —
+// the first_run gate for the onboarding wizard (spec §4.1).
+func (s *Store) HasNonAdminUser() (bool, error) {
+	var n int64
+	err := s.db.Model(&model.User{}).Where("is_admin = ?", false).Count(&n).Error
+	return n > 0, err
 }
 
 func (s *Store) GetUser(id int64) (*model.User, error) {

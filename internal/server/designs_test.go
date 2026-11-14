@@ -34,7 +34,7 @@ func designTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
 	if err := st.SeedGroupsOnly(); err != nil {
 		t.Fatal(err)
 	}
-	u, err := st.CreateUser("designs@test.local", "designs", "pass123", true, nil)
+	u, err := st.CreateUser("designs@test.local", "designs", "pass123", true, nil, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestDesignWriteRequiresPermission(t *testing.T) {
 	if err := st.Seed(); err != nil {
 		t.Fatal(err)
 	}
-	viewer, err := st.CreateUser("viewer@test.local", "viewer", "pass123", false, []string{"product"})
+	viewer, err := st.CreateUser("viewer@test.local", "viewer", "pass123", false, []string{"product"}, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestDesignPutRejectsRepoMove(t *testing.T) {
 	if err := st.CreateRepo(repoB, ""); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := st.CreateUser("maintainer-a@test.local", "maintainer-a", "pass123", false, []string{"product"})
+	writer, err := st.CreateUser("maintainer-a@test.local", "maintainer-a", "pass123", false, []string{"product"}, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

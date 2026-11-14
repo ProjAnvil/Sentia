@@ -39,10 +39,10 @@ func rbacFixture(t *testing.T, s *Store) (admin, dev, arch, outsider *model.User
 		}
 	}
 	must(s.Seed()) // Full matrix/overlay/menu seeds (the template seed has no side effects on the test DB)
-	admin, _ = s.CreateUser("admin@x", "admin", "p", true, nil)
-	dev, _ = s.CreateUser("dev@x", "dev", "p", false, []string{"development"})
-	arch, _ = s.CreateUser("arch@x", "arch", "p", false, []string{"architect"})
-	outsider, _ = s.CreateUser("out@x", "out", "p", false, []string{"testing"})
+	admin, _ = s.CreateUser("admin@x", "admin", "p", true, nil, model.CredentialStateNormal)
+	dev, _ = s.CreateUser("dev@x", "dev", "p", false, []string{"development"}, model.CredentialStateNormal)
+	arch, _ = s.CreateUser("arch@x", "arch", "p", false, []string{"architect"}, model.CredentialStateNormal)
+	outsider, _ = s.CreateUser("out@x", "out", "p", false, []string{"testing"}, model.CredentialStateNormal)
 	p := &model.Project{Name: "P1"}
 	must(s.CreateProject(p))
 	other := &model.Project{Name: "P2"}
@@ -179,12 +179,12 @@ func TestMaterialWriteDomain(t *testing.T) {
 	if err := s.Seed(); err != nil {
 		t.Fatal(err)
 	}
-	padmin, err := s.CreateUser("padmin@x", "padmin", "p", false, []string{"project_admin"})
+	padmin, err := s.CreateUser("padmin@x", "padmin", "p", false, []string{"project_admin"}, model.CredentialStateNormal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dev, _ := s.CreateUser("dev2@x", "dev2", "p", false, []string{"development"})
-	admin, _ := s.CreateUser("root@x", "root", "p", true, nil)
+	dev, _ := s.CreateUser("dev2@x", "dev2", "p", false, []string{"development"}, model.CredentialStateNormal)
+	admin, _ := s.CreateUser("root@x", "root", "p", true, nil, model.CredentialStateNormal)
 
 	if !s.Allowed(padmin, "material:write") {
 		t.Fatal("project_admin 应允许 material:write")

@@ -633,7 +633,7 @@ func (s *Server) handleCreateUser(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	nu, err := s.St.CreateUser(body.Email, body.Name, body.Password, body.IsAdmin, body.Groups)
+	nu, err := s.St.CreateUser(body.Email, body.Name, body.Password, body.IsAdmin, body.Groups, model.CredentialStateInit)
 	if err != nil {
 		return bodyErr(c, err)
 	}

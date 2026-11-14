@@ -149,7 +149,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	}
 	// 2. 用户
 	for _, u := range users {
-		if _, err := st.CreateUser(u.Email, u.Name, u.Pass, false, []string{u.Group}); err != nil {
+		if _, err := st.CreateUser(u.Email, u.Name, u.Pass, false, []string{u.Group}, model.CredentialStateNormal); err != nil {
 			return err
 		}
 	}

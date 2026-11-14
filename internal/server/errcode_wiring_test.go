@@ -52,7 +52,7 @@ func doErrcode(t *testing.T, app *fiber.App, req *http.Request) errcodeBody {
 // "code":"AUTH_INVALID_CREDENTIALS"}.
 func TestErrcodeLoginInvalidCredentials(t *testing.T) {
 	_, st, app, _ := designTestApp(t)
-	if _, err := st.CreateUser("errcode@test.local", "errcode", "pass123", true, nil); err != nil {
+	if _, err := st.CreateUser("errcode@test.local", "errcode", "pass123", true, nil, model.CredentialStateNormal); err != nil {
 		t.Fatal(err)
 	}
 
