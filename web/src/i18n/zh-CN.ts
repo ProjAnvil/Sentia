@@ -45,6 +45,10 @@ export default {
     openNav: '打开导航', activeGroup: '当前用户组',
     collapseSidebar: '收起侧栏', expandSidebar: '展开侧栏',
     requestFailed: '请求失败',
+    // Member onboarding: credential copy affordances (UI spec §7.5)
+    copy: '复制', copied: '已复制',
+    copyFailed: '无法访问剪贴板，请选中文本手动复制',
+    show: '显示', hide: '隐藏',
     // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
     cancel: '取消', ok: '确定',
     // i18n P1 Task 6: confirmDialog defaults (ui/feedback.ts — zh bytes identical to the retired hardcodes)
@@ -111,6 +115,10 @@ export default {
     GROUP_NOT_FOUND: '用户组不存在',
     SETTING_UNKNOWN_KEY: '未知的设置项',
     GRAY_PERCENT_INVALID: '灰度百分比必须在 0-100 之间',
+    // Member onboarding & credentials (onboarding spec §6.3)
+    USER_INITIAL_PASSWORD_UNAVAILABLE: '初始密码不可用：已由本人修改或不存在',
+    USER_PASSWORD_TOO_WEAK: '密码强度不足：至少 8 位且含大小写字母和数字',
+    USER_MUST_CHANGE_CREDENTIALS: '请先完成首次登录设置',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {
@@ -264,6 +272,19 @@ export default {
     resetPwdTitle: '重置 {name} 的密码',
     resetDone: '已重置',
     deleteConfirm: '删除用户 {name}？',
+    // Credential management (onboarding spec UI §7.4): status badge, view/copy, invite autogen
+    credentialStatus: '凭据状态',
+    credentialInit: '待首次设置',
+    credentialChanged: '已就绪',
+    credentialHint: '初始密码仅管理员可见，请线下交付给成员本人',
+    credentialView: '查看',
+    credentialHide: '隐藏',
+    presetBtn: '按职能开通',
+    inviteAutoGenLabel: '自动生成',
+    inviteAutoGen: '自动生成好念的英文词组密码，创建后于人员列表查看并线下交付',
+    inviteManualAdvanced: '高级：手动指定密码',
+    inviteCreatedHint: '账号已创建，请将凭据线下交给成员',
+    emptyGuide: '还没有成员——逐个「邀请人员」，或「按职能开通」快速创建。',
   },
   // Templates page (sidebar IA §14.7 Task 3): list columns/badges, versioned editor, preview, toasts
   tpl: {
@@ -1079,5 +1100,64 @@ export default {
     errRepoRequired: '请选择微服务',
     planShardLegacy: 'feature 全量 plan v{version}',
     planShardLabel: '{name} plan v{version}',
+  },
+  // First-use onboarding wizard (onboarding spec UI §7.1): empty-state choose page
+  onboard: {
+    title: '欢迎使用 Sentia',
+    subtitle: '系统里还没有其他成员——选一种方式把团队加进来',
+    stepChoose: '选择方式', stepConfigure: '配置预设', stepDone: '完成',
+    optionManualTitle: '逐个手动录入',
+    optionManualDesc: '去人员管理页自己填邮箱、姓名与初始密码，一次一人。',
+    optionPresetTitle: '套用职能预设',
+    optionPresetDesc: '选职能、补邮箱，一键开通，密码自动生成、当场可复制。',
+    recommended: '推荐',
+    goManual: '去人员管理', goPreset: '开始配置',
+    later: '稍后再说',
+    laterHint: '可稍后在「设置 → 人员管理」或仪表盘引导卡继续',
+  },
+  // Role preset provisioning (onboarding spec UI §7.2): Step2 cards / created list / Step3 summary
+  preset: {
+    title: '配置职能预设',
+    hint: '补上成员邮箱即可；显示名与角色组已按职能预填，可修改。',
+    name: '显示名', email: '邮箱', emailPh: 'name@company.com',
+    role: {
+      product: '产品经理', project_admin: '项目管理', development: '开发',
+      testing: '测试', operations: '运维',
+    },
+    roleIncludeArchitect: '含架构（architect）职能',
+    provision: '开通',
+    errEmail: '请输入有效邮箱',
+    emailTaken: '该邮箱已开通或已存在于系统中',
+    createdTitle: '已开通（{n}）',
+    createdHint: '初始密码由系统自动生成，行内为词组明文',
+    emptyCreated: '还没开通成员——从上面选一个职能开始',
+    pwGenerated: '初始密码（已自动生成，好念好抄）',
+    regen: '重新生成',
+    regenDone: '已重新生成，请把新密码交给成员',
+    finish: '查看凭据汇总',
+    back: '上一步',
+    doneTitle: '开通完成',
+    doneDesc: '{n} 个账号已创建，初始密码在成员完成首次设置前保持可查看。',
+    securityNote: '初始密码以明文展示：请当面或经内部可信渠道交给成员本人；成员首次登录时会被要求修改显示名与密码，此后不再显示明文。',
+    copyAll: '复制全部凭据',
+    copyAllHeader: 'Sentia 账号凭据（请妥善保管，首登后请立即修改密码）',
+    copyAllLoginAt: '登录地址',
+    goOrg: '去人员管理', goDash: '进入仪表盘',
+    toastCreated: '已开通 {n} 个账号',
+    statusPending: '待首次设置',
+  },
+  // First-login forced credential setup (onboarding spec UI §7.3)
+  firstlogin: {
+    title: '首次登录，请完善你的账号',
+    subtitle: '初始密码由管理员分发。请把显示名改成你的称呼，并设置一个只有你知道的新密码。',
+    name: '显示名', namePh: '怎么称呼你',
+    newPassword: '新密码', confirmPassword: '确认新密码',
+    ruleLen: '至少 8 个字符', ruleDiff: '不能与初始密码相同',
+    errMismatch: '两次输入的密码不一致',
+    submit: '保存并进入',
+    doneToast: '已更新，欢迎加入！',
+    failed: '保存失败，请检查网络后重试',
+    stale: '登录已过期，请重新登录后再试',
+    logout: '退出登录',
   },
 }

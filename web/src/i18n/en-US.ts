@@ -45,6 +45,10 @@ export default {
     openNav: 'Open navigation', activeGroup: 'Active group',
     collapseSidebar: 'Collapse sidebar', expandSidebar: 'Expand sidebar',
     requestFailed: 'Request failed',
+    // Member onboarding: credential copy affordances (UI spec §7.5)
+    copy: 'Copy', copied: 'Copied',
+    copyFailed: 'Clipboard unavailable — select the text to copy manually',
+    show: 'Show', hide: 'Hide',
     // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)
     cancel: 'Cancel', ok: 'OK',
     // i18n P1 Task 6: confirmDialog defaults (ui/feedback.ts) + diff.ts collapse row
@@ -111,6 +115,10 @@ export default {
     GROUP_NOT_FOUND: 'group not found',
     SETTING_UNKNOWN_KEY: 'unknown setting key',
     GRAY_PERCENT_INVALID: 'gray percent must be 0-100',
+    // Member onboarding & credentials (onboarding spec §6.3)
+    USER_INITIAL_PASSWORD_UNAVAILABLE: 'Initial password unavailable: already reset by the member or never generated',
+    USER_PASSWORD_TOO_WEAK: 'Password too weak: at least 8 characters with upper, lower and digit',
+    USER_MUST_CHANGE_CREDENTIALS: 'Complete first-login credential setup first',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {
@@ -265,6 +273,19 @@ export default {
     resetPwdTitle: 'Reset password of {name}',
     resetDone: 'Password reset',
     deleteConfirm: 'Delete user {name}?',
+    // Credential management (onboarding spec UI §7.4): status badge, view/copy, invite autogen
+    credentialStatus: 'Credential status',
+    credentialInit: 'Awaiting setup',
+    credentialChanged: 'Ready',
+    credentialHint: 'Initial passwords are visible to member admins only — hand them over privately',
+    credentialView: 'View',
+    credentialHide: 'Hide',
+    presetBtn: 'Provision by role',
+    inviteAutoGenLabel: 'Auto-generate',
+    inviteAutoGen: 'Generates a speakable word-phrase password; view it in the member list after creation and hand it over privately',
+    inviteManualAdvanced: 'Advanced: set password manually',
+    inviteCreatedHint: 'Account created — hand the credentials to the member privately',
+    emptyGuide: 'No members yet — invite one by one, or provision quickly by role.',
   },
   // Templates page (sidebar IA §14.7 Task 3): list columns/badges, versioned editor, preview, toasts
   tpl: {
@@ -1080,5 +1101,64 @@ export default {
     errRepoRequired: 'Please select a microservice',
     planShardLegacy: 'feature full plan v{version}',
     planShardLabel: '{name} plan v{version}',
+  },
+  // First-use onboarding wizard (onboarding spec UI §7.1): empty-state choose page
+  onboard: {
+    title: 'Welcome to Sentia',
+    subtitle: 'No other members yet — pick a way to bring your team in',
+    stepChoose: 'Choose', stepConfigure: 'Configure', stepDone: 'Done',
+    optionManualTitle: 'Enter members manually',
+    optionManualDesc: 'Go to Members and fill in email, name and initial password yourself, one at a time.',
+    optionPresetTitle: 'Apply role presets',
+    optionPresetDesc: 'Pick a role, add an email and create the account in one click — the password is generated for you.',
+    recommended: 'Recommended',
+    goManual: 'Open Members', goPreset: 'Get started',
+    later: 'Maybe later',
+    laterHint: 'Continue later from Settings → Members or the dashboard guide',
+  },
+  // Role preset provisioning (onboarding spec UI §7.2): Step2 cards / created list / Step3 summary
+  preset: {
+    title: 'Configure role presets',
+    hint: "Just add each member's email; display name and role group are pre-filled and editable.",
+    name: 'Display name', email: 'Email', emailPh: 'name@company.com',
+    role: {
+      product: 'Product Manager', project_admin: 'Project Admin', development: 'Developer',
+      testing: 'QA Engineer', operations: 'Ops Engineer',
+    },
+    roleIncludeArchitect: 'Includes Architect duties',
+    provision: 'Create',
+    errEmail: 'Enter a valid email',
+    emailTaken: 'This email is already created or exists in the system',
+    createdTitle: 'Created ({n})',
+    createdHint: 'Initial passwords are system-generated word phrases, shown in plain text',
+    emptyCreated: 'Nothing created yet — pick a role above to start',
+    pwGenerated: 'Initial password (auto-generated, easy to read aloud)',
+    regen: 'Regenerate',
+    regenDone: 'Password regenerated — hand the new one to the member',
+    finish: 'View credentials',
+    back: 'Back',
+    doneTitle: 'Accounts created',
+    doneDesc: "{n} account(s) created; initial passwords stay viewable until each member's first-time setup.",
+    securityNote: 'Initial passwords are shown in plain text: hand them to each member privately. Members must change their display name and password at first sign-in, after which the plain text is no longer shown.',
+    copyAll: 'Copy all credentials',
+    copyAllHeader: 'Sentia account credentials (keep safe; change password at first sign-in)',
+    copyAllLoginAt: 'Sign-in URL',
+    goOrg: 'Open Members', goDash: 'Go to dashboard',
+    toastCreated: '{n} account(s) created',
+    statusPending: 'Awaiting setup',
+  },
+  // First-login forced credential setup (onboarding spec UI §7.3)
+  firstlogin: {
+    title: 'First sign-in — set up your account',
+    subtitle: 'Your initial password was handed out by an admin. Set your display name and a new password only you know.',
+    name: 'Display name', namePh: 'How should we address you',
+    newPassword: 'New password', confirmPassword: 'Confirm password',
+    ruleLen: 'At least 8 characters', ruleDiff: 'Must differ from the initial password',
+    errMismatch: 'Passwords do not match',
+    submit: 'Save and continue',
+    doneToast: 'Updated — welcome aboard!',
+    failed: 'Could not save — check your network and try again',
+    stale: 'Session expired — sign in again and retry',
+    logout: 'Sign out',
   },
 }
