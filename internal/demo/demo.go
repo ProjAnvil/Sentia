@@ -5,7 +5,9 @@ package demo
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -300,7 +302,132 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := eng.Resume(context.Background(), run.ID); err != nil {
 		log.Println("demo: workflow B1 执行告警: ", err)
 	}
+	// 8. Knowledge-archive prerequisite (e2e / dev instances): the demo run stops at the B1 gate, so
+	// the engine archive trigger points (B4 freeze / B8 publish) never fire. Fabricate the "frozen +
+	// released" deliverable history with direct store primitives instead: one system requirement
+	// shard on core-banking, frozen specs for both the legacy NULL group and the shard, one archived
+	// release, and three knowledge records — the shard frozen_spec and the release_pkg go through
+	// SaveKnowledgeRecord + IndexKnowledgeRecord (the production vec0 binary backfills indexed_at),
+	// while one frozen_spec (NULL group) is inserted raw so it stays indexed_at NULL: the pending
+	// row the e2e compensation sweep consumes.
+	sr := &model.SystemRequirement{
+		FeatureID: feature.ID, RepoID: repoIDs["core-banking"], RequirementID: 0,
+		Title:       "余额查询与缓存失效",
+		Description: "core-banking 提供按账户 ID 的余额查询接口；支付落账成功后失效 core:balance 缓存。",
+		SortOrder:   1, CreatedBy: "demo",
+	}
+	if err := st.CreateSystemRequirement(sr); err != nil {
+		return err
+	}
+	fullSpec := `# 对公账户余额查询 技术方案
+
+## 背景
+对公客户在网银与柜面查询实时余额。余额来自 core-banking，缓存命中率低，支付成功后存在短暂脏读窗口。
+
+## 方案
+1. core-banking 提供 GET /api/v1/accounts/{id}/balance，多币种（CNY/USD/HKD），P99 < 200ms。
+2. 余额写 core:balance:{account_id}（TTL 300s）；支付 saga 落账成功后删除该 key（TBD：binlog 推送或双删，待架构评审）。
+3. 查询回源走复式记账余额快照；审计日志记录每次查询。
+
+## 非功能
+- 并发 1000 QPS 不降级；审计日志全量落盘。`
+	shardSpec := `# core-banking 分片：余额查询与缓存失效
+
+## 接口
+- GET /api/v1/accounts/{id}/balance：返回 balance/currency，P99 < 200ms。
+
+## 缓存
+- key：core:balance:{account_id}，TTL 300s，string+json。
+- 支付落账成功后删除该 key（saga 补偿顺序：先落账后删 key）。
+
+## 数据
+- accounts：余额快照来源；ledger_entries 复式记账；holds 冻结扣减可用余额。`
+	// SaveSpec(freeze=true) freezes prior versions in scope and lands the new row as the next
+	// draft, so each scope is seeded as a draft v1 followed by a freeze pass (the regenerate-at-gate
+	// flow): the frozen history coexists with a newer draft row.
+	for _, scope := range []struct {
+		srID    int64
+		content string
+	}{{0, fullSpec}, {sr.ID, shardSpec}} {
+		if _, err := st.SaveSpec(feature.ID, scope.srID, scope.content, false); err != nil {
+			return err
+		}
+		if _, err := st.SaveSpec(feature.ID, scope.srID, scope.content, true); err != nil {
+			return err
+		}
+	}
+	rel := &model.Release{
+		FeatureID: feature.ID, Version: "v1.0.0",
+		ReleaseNote:  "Feature: 对公账户余额查询 发布 v1.0.0。余额查询接口上线，缓存 300s，支付成功即时失效。",
+		RollbackNote: "恢复上一版本；按发布单反向执行。",
+		Status:       "archived",
+	}
+	if err := st.CreateRelease(rel); err != nil {
+		return err
+	}
+	// Archive exactly like the engine's B4 trigger: one frozen_spec record per shard off
+	// LatestFrozenSpecShards. The shard record goes through save+index; the legacy NULL-group
+	// record is a raw insert (no vector index write) so it stays indexed_at NULL.
+	frozen, err := st.LatestFrozenSpecShards(feature.ID)
+	if err != nil {
+		return err
+	}
+	for i := range frozen {
+		sh := frozen[i]
+		srcID := int64(0) // legacy feature-level NULL shard archives under identity 0
+		if sh.SystemRequirementID != nil {
+			srcID = *sh.SystemRequirementID
+		}
+		rec := &model.KnowledgeRecord{
+			SourceType: "frozen_spec", SourceID: srcID, FeatureID: feature.ID,
+			Title:       fmt.Sprintf("[%s] spec 冻结 v%d", feature.Title, sh.Version),
+			Content:     sh.Content,
+			Checksum:    contentChecksum(sh.Content),
+			EmbedderVer: store.LocalEmbedderVersion,
+		}
+		if srcID == 0 {
+			if err := st.DB().Create(rec).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		if err := saveAndIndexKnowledge(st, rec); err != nil {
+			return err
+		}
+	}
+	// Release package record, mirroring the engine's B8 trigger content format.
+	relContent := rel.ReleaseNote + "\n\n" + rel.RollbackNote + "\n\n## 用例执行\n- 通过 0\n- 失败 0\n"
+	relRec := &model.KnowledgeRecord{
+		SourceType: "release_pkg", SourceID: rel.ID, FeatureID: feature.ID,
+		Title:       fmt.Sprintf("[%s] 发布 %s", feature.Title, rel.Version),
+		Content:     relContent,
+		Checksum:    contentChecksum(relContent),
+		EmbedderVer: store.LocalEmbedderVersion,
+	}
+	if err := saveAndIndexKnowledge(st, relRec); err != nil {
+		return err
+	}
 	log.Printf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d", project.ID, len(services), len(apis), len(users), feature.ID, run.ID)
+	return nil
+}
+
+// contentChecksum mirrors the engine archive checksum: hex(sha256(content)).
+func contentChecksum(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// saveAndIndexKnowledge persists one knowledge record (idempotent on the dedupe triple) and, when a
+// new row was created, writes it into the vector index. Index failures are warn-only: indexed_at
+// stays NULL and the compensation sweep retries — mirroring the engine's saveAndIndexKnowledge.
+func saveAndIndexKnowledge(st *store.Store, rec *model.KnowledgeRecord) error {
+	created, err := st.SaveKnowledgeRecord(rec)
+	if err != nil || !created {
+		return err
+	}
+	if err := st.IndexKnowledgeRecord(rec); err != nil {
+		log.Printf("demo: 归档索引写入告警 (record %d): %v", rec.ID, err)
+	}
 	return nil
 }
 
