@@ -12,7 +12,8 @@ package errcode
 // in the spec. The tables are the designated source of truth, so the 48 table
 // codes are registered here. Sidebar IA spec §11 (2026-11-12) appends the
 // defect domain beyond the error-code tables (DEFECT_NOT_FOUND/
-// DEFECT_STATE_INVALID): 48 + 2 = 50 codes registered.
+// DEFECT_STATE_INVALID): 48 + 2 = 50 codes registered. The member onboarding
+// spec §6.3 (2026-11-14) appends the USER_ credential family (+3 = 53).
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -83,6 +84,12 @@ const (
 	// error-code spec tables: 48 table codes + 2 defect codes = 50 registered.
 	DEFECT_NOT_FOUND     Code = "DEFECT_NOT_FOUND"
 	DEFECT_STATE_INVALID Code = "DEFECT_STATE_INVALID"
+	// Member onboarding & credentials spec §6.3 (2026-11-14) appends the USER_
+	// credential family: 50 + 3 = 53 registered. USER_MUST_CHANGE_CREDENTIALS
+	// is the P1 server-side hard gate, registered now so the i18n family ships whole.
+	USER_INITIAL_PASSWORD_UNAVAILABLE Code = "USER_INITIAL_PASSWORD_UNAVAILABLE"
+	USER_PASSWORD_TOO_WEAK            Code = "USER_PASSWORD_TOO_WEAK"
+	USER_MUST_CHANGE_CREDENTIALS      Code = "USER_MUST_CHANGE_CREDENTIALS"
 )
 
 func init() {
@@ -258,4 +265,9 @@ func init() {
 
 	// store/defects.go TransitionDefect guard (sentinel ErrDefectStateInvalid binding).
 	Register(DEFECT_STATE_INVALID, 409, "defect state {from} does not allow {to}")
+
+	// --- Member onboarding & credentials (onboarding spec §6.3, 2026-11-14) ---
+	Register(USER_INITIAL_PASSWORD_UNAVAILABLE, 404, "initial password unavailable: already reset by the member or never generated")
+	Register(USER_PASSWORD_TOO_WEAK, 400, "password too weak: at least 8 characters with upper, lower and digit")
+	Register(USER_MUST_CHANGE_CREDENTIALS, 403, "complete first-login credential setup first")
 }

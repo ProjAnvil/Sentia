@@ -120,14 +120,6 @@ func (s *Store) UpdateUser(id int64, name string, isAdmin bool, activeGroup stri
 		Updates(map[string]any{"name": name, "is_admin": isAdmin, "active_group": activeGroup}).Error
 }
 
-func (s *Store) SetPassword(id int64, password string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	return s.db.Model(&model.User{}).Where("id = ?", id).Update("password_hash", string(hash)).Error
-}
-
 // DeleteUser deletes a user and their memberships.
 func (s *Store) DeleteUser(id int64) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {

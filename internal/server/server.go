@@ -275,6 +275,10 @@ func (s *Server) Handler() *fiber.App {
 	// Layer C: organizations and permissions
 	api.Get("/users", s.handleUsers)
 	api.Post("/users", s.handleCreateUser)
+	// Credential endpoints (onboarding spec §6.2); me/credentials registered before
+	// the :id wildcard routes so the static segment wins.
+	api.Post("/users/me/credentials", s.handleMeCredentials)
+	api.Get("/users/:id/initial-password", s.handleGetInitialPassword)
 	api.Put("/users/:id", s.handleUpdateUser)
 	api.Delete("/users/:id", s.handleDeleteUser)
 	api.Post("/users/:id/password", s.handleSetPassword)
@@ -559,7 +563,12 @@ func (s *Server) handleLogin(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "auth.login", "user", u.ID, "")
-	return c.JSON(fiber.Map{"token": token, "user": u})
+	// first_run: no non-admin member exists yet — the /onboard wizard gate (spec §4.1)
+	firstRun := false
+	if has, err := s.St.HasNonAdminUser(); err == nil {
+		firstRun = !has
+	}
+	return c.JSON(fiber.Map{"token": token, "user": u, "first_run": firstRun})
 }
 
 func (s *Server) handleLogout(c *fiber.Ctx) error {
@@ -572,8 +581,12 @@ func (s *Server) handleLogout(c *fiber.Ctx) error {
 func (s *Server) handleMe(c *fiber.Ctx) error {
 	u := userOf(c)
 	groups, _ := s.St.GroupsOf(u.ID)
+	firstRun := false
+	if has, err := s.St.HasNonAdminUser(); err == nil {
+		firstRun = !has
+	}
 	return c.JSON(fiber.Map{
-		"user": u, "groups": groups, "llm_available": s.LLM.Available(),
+		"user": u, "groups": groups, "llm_available": s.LLM.Available(), "first_run": firstRun,
 	})
 }
 
@@ -624,21 +637,36 @@ func (s *Server) handleCreateUser(c *fiber.Ctx) error {
 		return err
 	}
 	var body struct {
-		Email    string   `json:"email"`
-		Name     string   `json:"name"`
-		Password string   `json:"password"`
-		IsAdmin  bool     `json:"is_admin"`
-		Groups   []string `json:"groups"`
+		Email            string   `json:"email"`
+		Name             string   `json:"name"`
+		Password         string   `json:"password"`
+		GeneratePassword bool     `json:"generate_password"`
+		IsAdmin          bool     `json:"is_admin"`
+		Groups           []string `json:"groups"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	nu, err := s.St.CreateUser(body.Email, body.Name, body.Password, body.IsAdmin, body.Groups, model.CredentialStateInit)
+	// Onboarding spec §5.2/§6.2: the backend is the only generation path; a manual
+	// password (invite modal advanced option) must satisfy the user-chosen policy.
+	pw, generated, code := resolveCreatePassword(body.Password, body.GeneratePassword)
+	if code != "" {
+		return errcode.Fail(c, code)
+	}
+	nu, err := s.St.CreateUser(body.Email, body.Name, pw, body.IsAdmin, body.Groups, model.CredentialStateInit)
 	if err != nil {
 		return bodyErr(c, err)
 	}
 	s.St.Audit(u.ID, u.Name, "user.create", "user", nu.ID, body.Email)
-	return c.JSON(nu)
+	// The plaintext is returned exactly once, on this creation response (spec §6.2).
+	resp := struct {
+		model.User
+		InitialPassword string `json:"initial_password,omitempty"`
+	}{User: *nu}
+	if generated {
+		resp.InitialPassword = pw
+	}
+	return c.JSON(resp)
 }
 
 func (s *Server) handleUpdateUser(c *fiber.Ctx) error {
@@ -682,6 +710,10 @@ func (s *Server) handleDeleteUser(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
+// handleSetPassword upgrades the legacy reset into "reissue an initial
+// password" (onboarding spec §6.2): the new hash is stashed in plaintext for
+// hand-off and the member is returned to credential_state=init. generate_password
+// makes the server mint a fresh mnemonic and echo it once.
 func (s *Server) handleSetPassword(c *fiber.Ctx) error {
 	me := userOf(c)
 	id, _ := idParam(c, "id")
@@ -689,14 +721,70 @@ func (s *Server) handleSetPassword(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.PERM_DENIED, "only self or admin")
 	}
 	var body struct {
-		Password string `json:"password"`
+		Password         string `json:"password"`
+		GeneratePassword bool   `json:"generate_password"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if err := s.St.SetPassword(id, body.Password); err != nil {
+	pw, generated, code := resolveCreatePassword(body.Password, body.GeneratePassword)
+	if code != "" {
+		return errcode.Fail(c, code)
+	}
+	if err := s.St.SetPasswordAsInitial(id, pw); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	s.St.Audit(me.ID, me.Name, "user.password.reset", "user", id, "")
+	resp := fiber.Map{"ok": true}
+	if generated {
+		resp["initial_password"] = pw
+	}
+	return c.JSON(resp)
+}
+
+// handleGetInitialPassword serves the members-page view/copy affordance
+// (onboarding spec §6.2): org:write only, init state with a non-empty stash
+// only, every view audited.
+func (s *Server) handleGetInitialPassword(c *fiber.Ctx) error {
+	u, err := s.require(c, "org:write")
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	target, err := s.St.GetUser(id)
+	if err != nil {
+		return errcode.Fail(c, errcode.NOT_FOUND, "user")
+	}
+	if target.CredentialState != model.CredentialStateInit || target.InitialPassword == "" {
+		return errcode.Fail(c, errcode.USER_INITIAL_PASSWORD_UNAVAILABLE)
+	}
+	s.St.Audit(u.ID, u.Name, "user.initial_password.view", "user", id, target.Email)
+	return c.JSON(fiber.Map{"password": target.InitialPassword, "credential_state": target.CredentialState})
+}
+
+// handleMeCredentials is the first-login self-setup and (P1) self-service
+// change endpoint (onboarding spec §6.2): display name + new password; the
+// old password is waived in the init state and required once normal.
+func (s *Server) handleMeCredentials(c *fiber.Ctx) error {
+	me := userOf(c)
+	var body struct {
+		Name        string `json:"name"`
+		NewPassword string `json:"new_password"`
+		OldPassword string `json:"old_password"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if strings.TrimSpace(body.Name) == "" {
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "name")
+	}
+	if code := evaluateCredentialUpdate(me.CredentialState, me.InitialPassword, me.PasswordHash, body.OldPassword, body.NewPassword); code != "" {
+		return errcode.Fail(c, code)
+	}
+	if err := s.St.CompleteFirstLogin(me.ID, body.Name, body.NewPassword); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(me.ID, me.Name, "user.credentials.self_update", "user", me.ID, "")
 	return c.JSON(fiber.Map{"ok": true})
 }
 

@@ -80,14 +80,18 @@ var specTable = []struct {
 	// Sidebar IA spec §11 additions (2): defect domain beyond the error-code tables.
 	{"DEFECT_NOT_FOUND", 404, "defect not found"},
 	{"DEFECT_STATE_INVALID", 409, "defect state {from} does not allow {to}"},
+	// Member onboarding & credentials (onboarding spec §6.3, 2026-11-14)
+	{"USER_INITIAL_PASSWORD_UNAVAILABLE", 404, "initial password unavailable: already reset by the member or never generated"},
+	{"USER_PASSWORD_TOO_WEAK", 400, "password too weak: at least 8 characters with upper, lower and digit"},
+	{"USER_MUST_CHANGE_CREDENTIALS", 403, "complete first-login credential setup first"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 50 codes (48 spec-table + 2 sidebar-IA §11 defect rows),
+// spec list: exactly the 53 codes (48 spec-table + 2 defect rows + 3 onboarding USER_ rows),
 // each with the spec's HTTP status and verbatim message template, and well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 50 {
-		t.Fatalf("hardcoded spec table must hold 50 codes, got %d", len(specTable))
+	if len(specTable) != 53 {
+		t.Fatalf("hardcoded spec table must hold 53 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))
