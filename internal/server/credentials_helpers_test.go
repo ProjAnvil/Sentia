@@ -84,6 +84,28 @@ func TestEvaluateCredentialUpdate(t *testing.T) {
 	}
 }
 
+// Review M2a: the reset endpoint's permission split — an admin reissues an
+// initial password for anyone; a non-admin may only reset their OWN password
+// through the self path; resetting someone else is denied.
+func TestResolveResetPath(t *testing.T) {
+	cases := []struct {
+		name             string
+		meID, targetID   int64
+		meAdmin          bool
+		want             string
+	}{
+		{"admin reissues for other", 1, 2, true, "admin"},
+		{"admin reissues for self", 1, 1, true, "admin"},
+		{"member resets own", 2, 2, false, "self"},
+		{"member resets other", 1, 2, false, "denied"},
+	}
+	for _, tc := range cases {
+		if got := resolveResetPath(tc.meID, tc.meAdmin, tc.targetID); got != tc.want {
+			t.Errorf("%s: resolveResetPath=%q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // TestUserWithGroupsNoLeak pins the list serialization: credential_state exposed,
 // the plaintext stash never present (spec §5.3).
 func TestUserWithGroupsNoLeak(t *testing.T) {

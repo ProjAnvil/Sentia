@@ -30,6 +30,20 @@ func resolveCreatePassword(bodyPassword string, generate bool) (string, bool, er
 	return bodyPassword, false, ""
 }
 
+// resolveResetPath decides the reset endpoint's branch (review M2a):
+// "admin" — an admin reissues an initial password for anyone (stashed, init);
+// "self"  — a non-admin may reset only their OWN password (normal, no stash);
+// "denied" — a non-admin resetting someone else.
+func resolveResetPath(meID int64, meAdmin bool, targetID int64) string {
+	if meAdmin {
+		return "admin"
+	}
+	if meID == targetID {
+		return "self"
+	}
+	return "denied"
+}
+
 // evaluateCredentialUpdate validates a self-service credential update
 // (POST /api/users/me/credentials, spec §6.2). In the init state the old
 // password is waived — the session was just established with it — but the new

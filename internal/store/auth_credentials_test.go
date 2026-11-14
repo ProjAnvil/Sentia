@@ -80,6 +80,38 @@ func TestSetPasswordAsInitial(t *testing.T) {
 	}
 }
 
+// Review M2b: resetting a non-existent user must surface an error instead of
+// silently updating zero rows and echoing a password that was never stored.
+func TestSetPasswordAsInitialMissingUser(t *testing.T) {
+	st := newCredentialStore(t)
+	if err := st.SetPasswordAsInitial(99999, "paper-quiet-mango-harbor-linen"); err == nil {
+		t.Fatal("resetting a missing user must return an error, got nil")
+	}
+}
+
+// Review M2a: a non-admin self-reset must not re-enter the hand-off stash —
+// the new password is the member's own secret: state normal, stash wiped.
+func TestSetPasswordSelf(t *testing.T) {
+	st := newCredentialStore(t)
+	u, _ := st.CreateUser("ops2@x.io", "Ops", "harbor-mango-quiet-linen-paper", false, []string{"operations"}, model.CredentialStateInit)
+	if err := st.SetPasswordSelf(u.ID, "OwnSecret1"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.GetUser(u.ID)
+	if got.CredentialState != model.CredentialStateNormal {
+		t.Fatalf("after self reset state = %q, want normal", got.CredentialState)
+	}
+	if got.InitialPassword != "" {
+		t.Fatalf("stash = %q, want wiped", got.InitialPassword)
+	}
+	if bcrypt.CompareHashAndPassword([]byte(got.PasswordHash), []byte("OwnSecret1")) != nil {
+		t.Fatal("self-set hash does not verify")
+	}
+	if err := st.SetPasswordSelf(99999, "x"); err == nil {
+		t.Fatal("self reset of a missing user must return an error")
+	}
+}
+
 // First-login completion: name update + own password + state normal + stash wiped.
 func TestCompleteFirstLogin(t *testing.T) {
 	st := newCredentialStore(t)

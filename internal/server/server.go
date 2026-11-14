@@ -27,6 +27,8 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/projanvil/langchain-golang/core/language"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 
 	"sentia/internal/chatbot"
 	"sentia/internal/ddl"
@@ -711,27 +713,48 @@ func (s *Server) handleDeleteUser(c *fiber.Ctx) error {
 }
 
 // handleSetPassword upgrades the legacy reset into "reissue an initial
-// password" (onboarding spec §6.2): the new hash is stashed in plaintext for
-// hand-off and the member is returned to credential_state=init. generate_password
-// makes the server mint a fresh mnemonic and echo it once.
+// password" (onboarding spec §6.2) with a permission split (review M2a):
+// an admin reissues for anyone (plaintext stashed, member back to init —
+// generate_password mints and echoes a fresh mnemonic); a non-admin may reset
+// only their OWN password, verified against the old one, which lands as their
+// private secret (normal state, stash wiped); anything else is denied.
 func (s *Server) handleSetPassword(c *fiber.Ctx) error {
 	me := userOf(c)
 	id, _ := idParam(c, "id")
-	if me.ID != id && !me.IsAdmin {
+	switch resolveResetPath(me.ID, me.IsAdmin, id) {
+	case "denied":
 		return errcode.Fail(c, errcode.PERM_DENIED, "only self or admin")
 	}
 	var body struct {
 		Password         string `json:"password"`
 		GeneratePassword bool   `json:"generate_password"`
+		OldPassword      string `json:"old_password"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
+	}
+	if !me.IsAdmin {
+		// Self path: old password proof + policy; never stashed, state normal.
+		if bcrypt.CompareHashAndPassword([]byte(me.PasswordHash), []byte(body.OldPassword)) != nil {
+			return errcode.Fail(c, errcode.AUTH_INVALID_CREDENTIALS)
+		}
+		if !store.PasswordMeetsPolicy(body.Password) {
+			return errcode.Fail(c, errcode.USER_PASSWORD_TOO_WEAK)
+		}
+		if err := s.St.SetPasswordSelf(id, body.Password); err != nil {
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+		}
+		s.St.Audit(me.ID, me.Name, "user.password.self_reset", "user", id, "")
+		return c.JSON(fiber.Map{"ok": true})
 	}
 	pw, generated, code := resolveCreatePassword(body.Password, body.GeneratePassword)
 	if code != "" {
 		return errcode.Fail(c, code)
 	}
 	if err := s.St.SetPasswordAsInitial(id, pw); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errcode.Fail(c, errcode.NOT_FOUND, "user")
+		}
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(me.ID, me.Name, "user.password.reset", "user", id, "")

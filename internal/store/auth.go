@@ -55,8 +55,34 @@ func (s *Store) SetPasswordAsInitial(id int64, password string) error {
 	if err != nil {
 		return err
 	}
-	return s.db.Model(&model.User{}).Where("id = ?", id).
-		Updates(map[string]any{"password_hash": string(hash), "initial_password": password, "credential_state": model.CredentialStateInit}).Error
+	res := s.db.Model(&model.User{}).Where("id = ?", id).
+		Updates(map[string]any{"password_hash": string(hash), "initial_password": password, "credential_state": model.CredentialStateInit})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound // review M2b: no silent 200 for a missing user
+	}
+	return nil
+}
+
+// SetPasswordSelf applies a member's own reset (non-admin path of the reset
+// endpoint, review M2a): the new password is the member's secret alone —
+// normal state, stash wiped, nothing re-enters the hand-off stash.
+func (s *Store) SetPasswordSelf(id int64, newPassword string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	res := s.db.Model(&model.User{}).Where("id = ?", id).
+		Updates(map[string]any{"password_hash": string(hash), "initial_password": "", "credential_state": model.CredentialStateNormal})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 // CompleteFirstLogin applies the member's self-set credentials: display name
