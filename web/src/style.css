@@ -63,6 +63,12 @@
 
 /* ---------- P1/P2 global tweaks (§0.4) ---------- */
 
+/* Modal scroll containment (modern-web-guidance dialog guide): without this, scroll
+   gestures over the backdrop or inside a dialog chain to the page behind it.
+   Progressive enhancement — no fallback per the guide (never overflow:hidden on body). */
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+
 /* toast enter/exit 150ms (P2-3) */
 .toast-item {
   animation: toast-in 150ms ease-out;

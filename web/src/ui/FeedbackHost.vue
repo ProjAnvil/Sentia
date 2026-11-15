@@ -1,6 +1,10 @@
 <template>
-  <!-- Toast notifications: container is polite; error items get role=alert; action buttons btn-xs btn-ghost (P2-3) -->
-  <div class="toast toast-bottom toast-end z-[100]" aria-live="polite">
+  <!-- Toast notifications: container is polite; error items get role=alert; action buttons btn-xs btn-ghost (P2-3).
+       The host is position:fixed, but a fixed element in the normal flow renders BELOW a native modal dialog's
+       top layer (review P1). adoptIntoTopDialog() re-parents it into the topmost open <dialog> when a toast
+       arrives — fixed placement is viewport-anchored either way, and as a dialog descendant it paints above
+       the backdrop. A capturing 'close' listener moves it back out before a closing dialog hides it. -->
+  <div ref="toastHost" class="toast toast-bottom toast-end" aria-live="polite">
     <div
       v-for="t in toasts"
       :key="t.id"
@@ -64,6 +68,25 @@
 import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toasts, confirmQueue, settleConfirm, promptQueue, settlePrompt, type Toast } from './feedback'
+
+// Top-layer adoption (review P1): move the host into the topmost open dialog while toasts exist.
+// Guarded notes: the host is also this component's template root — manual re-parenting is safe here
+// because FeedbackHost never unmounts (mounted once in App.vue).
+const toastHost = ref<HTMLDivElement>()
+function adoptIntoTopDialog() {
+  const host = toastHost.value
+  if (!host) return
+  const open = Array.from(document.querySelectorAll('dialog[open]'))
+  const dlg = open[open.length - 1]
+  if (dlg && host.parentElement !== dlg) dlg.appendChild(host)
+  else if (!dlg && host.parentElement !== document.body) document.body.appendChild(host)
+}
+// 'close' does not bubble, but the capture phase still reaches document.
+document.addEventListener('close', () => {
+  // Microtask: let the dialog finish closing, then rescue the host before it is hidden away.
+  queueMicrotask(adoptIntoTopDialog)
+}, true)
+watch(() => toasts.length, (n) => { if (n > 0) adoptIntoTopDialog() })
 
 const { t } = useI18n()
 
