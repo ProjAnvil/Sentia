@@ -1278,6 +1278,113 @@ func repoCloneTimeoutSeconds(v string) time.Duration {
 	return time.Duration(n) * time.Second
 }
 
+// settingRepoSenseInterval is the settings key driving the periodic sense loop
+// (design-auto-perception D9): minutes between unattended re-scans of every repo;
+// default "0" = disabled. There is deliberately no SENTIA_REPO_SENSE_INTERVAL env —
+// the audit confirmed no predecessor to migrate, the setting is the only source.
+const settingRepoSenseInterval = "repo.senseIntervalMinutes"
+
+// senseLoopDisabledPoll is the re-check cadence while repo.senseIntervalMinutes is
+// disabled: the loop must not exit (a later settings change applies on the next
+// check), so it parks for this fixed span and re-reads the setting.
+const senseLoopDisabledPoll = time.Minute
+
+// senseInterval hot-reads repo.senseIntervalMinutes (through the store on every call,
+// never cached — a settings-page change is visible on the next loop round without a
+// restart). "0"/unset/invalid/non-positive values disable the loop (0); a positive
+// integer is minutes (repoCloneTimeoutSeconds precedent: settings rows are free text,
+// the parser owns the guard — only the fallback differs, 0 vs the clone budget).
+func senseInterval(st *store.Store) time.Duration {
+	return parseSenseInterval(st.GetSetting(settingRepoSenseInterval))
+}
+
+// parseSenseInterval is senseInterval's pure value half.
+func parseSenseInterval(v string) time.Duration {
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Minute
+}
+
+// senseLoopDeps carries the sense loop's injectable seams. Production wires the
+// store-backed implementations (Server.senseLoopDeps); unit tests substitute all
+// four so no real timer or store round trip is needed.
+type senseLoopDeps struct {
+	interval func() time.Duration                              // hot settings read, once per round
+	repos    func() ([]model.Repo, error)                      // repo list source
+	sense    func(repoID int64, force bool, lang string) error // one repo scan (SenseRepo shape)
+	sleep    func(ctx context.Context, d time.Duration) bool   // ctx-aware park; false = ctx done
+}
+
+// senseLoopDeps wires the production seams over the server.
+func (s *Server) senseLoopDeps() senseLoopDeps {
+	return senseLoopDeps{
+		interval: func() time.Duration { return senseInterval(s.St) },
+		repos:    func() ([]model.Repo, error) { return s.St.ListRepos(0) },
+		sense: func(repoID int64, force bool, lang string) error {
+			_, err := s.SenseRepo(repoID, force, lang)
+			if err == nil {
+				// Material may have changed (handleScanRepo / post-registration
+				// auto-perception precedent): schedule the debounced graph rebuild.
+				s.touchGraph()
+			}
+			return err
+		},
+		sleep: senseLoopSleep,
+	}
+}
+
+// senseLoopSleep parks for d unless ctx is done first; false tells the loop to exit.
+func senseLoopSleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// runSenseLoop is the periodic repo sense loop body (D9). Each round hot-reads the
+// interval — 0 parks the loop at the fixed check cadence instead of exiting, so an
+// interval configured later applies on the next check; when enabled, every repo is
+// re-scanned sequentially via SenseRepo(id, false, "") — the HEAD-unchanged skip
+// inside SenseRepo keeps unchanged repos cheap, and force=false is what makes that
+// path active. Scan failures are only logged and the round continues (the next round
+// retries); repo scanning is deliberately sequential, no per-repo parallelism. ctx
+// cancellation stops the loop promptly, including between two repos.
+func runSenseLoop(ctx context.Context, d senseLoopDeps) {
+	for ctx.Err() == nil {
+		interval := d.interval()
+		if interval <= 0 {
+			if !d.sleep(ctx, senseLoopDisabledPoll) {
+				return
+			}
+			continue
+		}
+		repos, err := d.repos()
+		if err != nil {
+			log.Printf("sense loop: repo list failed (next round retries): %v", err)
+		}
+		for _, r := range repos {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := d.sense(r.ID, false, ""); err != nil {
+				log.Printf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err)
+			}
+		}
+		if !d.sleep(ctx, interval) {
+			return
+		}
+	}
+}
+
 // cloneRetryBackoff paces budget-bounded clone retries; it doubles per round up to
 // cloneRetryBackoffMax so a long budget cannot spin the loop hot.
 const (
@@ -4343,6 +4450,11 @@ func (s *Server) Run() error {
 			},
 		})
 	})
+	// Periodic repo sense loop (design-auto-perception D9): re-scans every repo at the
+	// repo.senseIntervalMinutes cadence (0 = parked at the re-check cadence, disabled).
+	// Shares the consumer's process-lifetime ctx; the interval is hot-read each round,
+	// so settings-page changes apply without a restart.
+	go runSenseLoop(consumerCtx, s.senseLoopDeps())
 	return s.Handler().Listen(s.Addr)
 }
 

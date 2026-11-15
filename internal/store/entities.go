@@ -1207,6 +1207,10 @@ var KnownSettings = map[string]struct {
 	// REPO_CLONE_TIMEOUT; empty/invalid falls back to 300 (parsed server-side,
 	// agent.max_budget_usd precedent).
 	"repo.cloneTimeoutSeconds": {false, "Repo Clone Timeout (seconds)"},
+	// Periodic sense interval (design-auto-perception D9): minutes between unattended
+	// re-scans of every repo by the server-side sense loop; the stored value is minutes,
+	// default "0" = disabled. Read hot (once per loop round, no restart needed); non-secret.
+	"repo.senseIntervalMinutes": {false, "Repo Sense Interval (minutes)"},
 	// Storage root override (design-auto-perception D7): when set to a non-empty
 	// absolute path, the path-joining storage consumers (repos dir, scv home,
 	// materials.vg) resolve under it instead of the startup data directory; empty

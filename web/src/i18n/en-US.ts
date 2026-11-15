@@ -42,7 +42,11 @@ export default {
       cli_path: 'Claude CLI path', model: 'Agent model', max_budget_usd: 'Budget per run (USD)',
     },
     // design-auto-perception D6: registration clone budget (seconds)
-    repo: { cloneTimeoutSeconds: 'Repo clone timeout (seconds)' },
+    repo: {
+      cloneTimeoutSeconds: 'Repo clone timeout (seconds)',
+      // design-auto-perception D9: periodic sense loop cadence (minutes, 0 = off)
+      senseIntervalMinutes: 'Repo sense interval (minutes)',
+    },
     // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
     storage: { dataDir: 'Storage data directory' },
   },
@@ -861,6 +865,12 @@ export default {
       providerLocal: 'Local',
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
+      // Periodic perception card (design-auto-perception D9): sense-loop cadence, 0 = off
+      senseLegend: 'Periodic Perception',
+      senseHint: 'Automatically re-scan all services at a fixed interval to keep their indexes fresh',
+      senseHotHint: 'Minutes between scans; 0 disables the periodic scan. Changes apply on the next loop round without a restart',
+      senseSave: 'Save',
+      senseSavedToast: 'Saved',
     },
     // Data directory card (design-auto-perception D7): current-path display + locked note + migration wizard
     storage: {

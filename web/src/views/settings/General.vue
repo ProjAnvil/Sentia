@@ -97,6 +97,48 @@
       </div>
     </div>
 
+    <!-- Periodic perception (design-auto-perception D9): repo.senseIntervalMinutes drives the
+         server-side sense loop — minutes between unattended re-scans of every repo, 0 = off.
+         Hot key: the loop re-reads it every round, changes apply without a restart -->
+    <div class="card bg-base-100 shadow-sm">
+      <div class="card-body p-5">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">{{ t('settings.general.senseLegend') }}</legend>
+          <p class="text-xs text-base-content/50 mb-3">{{ t('settings.general.senseHint') }}</p>
+          <div class="space-y-3">
+            <div>
+              <label for="sense-interval" class="label py-1">
+                <span class="label-text">{{ t('setting.repo.senseIntervalMinutes') }}</span>
+              </label>
+              <input
+                id="sense-interval"
+                v-model.number="senseIntervalMinutes"
+                data-testid="sense-interval"
+                type="number"
+                min="0"
+                step="1"
+                class="input input-bordered w-full"
+              />
+            </div>
+            <p class="text-xs text-base-content/50">{{ t('settings.general.senseHotHint') }}</p>
+            <div>
+              <button
+                data-testid="sense-save"
+                class="btn btn-primary btn-sm"
+                :class="{ loading: senseSaving }"
+                :disabled="senseSaving"
+                :aria-busy="senseSaving ? 'true' : 'false'"
+                @click="saveSenseInterval"
+              >
+                <span v-if="senseSaving" class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+                {{ t('settings.general.senseSave') }}
+              </button>
+            </div>
+          </div>
+        </fieldset>
+      </div>
+    </div>
+
     <!-- Data directory (D7): the current path is read-only; modification goes only through the
          migration wizard, which moves the subtree before repointing the setting -->
     <div class="card bg-base-100 shadow-sm">
@@ -231,6 +273,12 @@ const saving = ref(false)
 const dataDir = ref('')
 const dataDirLocked = ref(false)
 
+// Periodic perception card (D9): repo.senseIntervalMinutes is the sense-loop cadence
+// in minutes, 0 = disabled. Numeric ref bound with v-model.number (Templates.vue
+// rollout precedent); unset rows and older payloads without the key render as 0.
+const senseIntervalMinutes = ref(0)
+const senseSaving = ref(false)
+
 // Unset provider renders as local (downstream default); an empty model keeps the placeholder only.
 // One GET /settings drives both cards; rows may lack the newer storage keys (older payloads) —
 // absence keeps the editable defaults.
@@ -241,6 +289,34 @@ async function loadSettings() {
     if (s.key === 'llm.embed_model') embedModel.value = s.value || ''
     if (s.key === 'storage.dataDir') dataDir.value = s.value || ''
     if (s.key === 'storage.dataDirLocked') dataDirLocked.value = s.value === 'true'
+    if (s.key === 'repo.senseIntervalMinutes') {
+      // .number ref: non-numeric or empty rows fall back to 0 (disabled)
+      const n = Math.floor(Number(s.value))
+      senseIntervalMinutes.value = Number.isFinite(n) && n > 0 ? n : 0
+    }
+  }
+}
+
+// Normalize to a clean non-negative integer before storing: empty/invalid input
+// collapses to 0 = disabled — the server-side parser owns the same guard, but the
+// stored row should never hold garbage the resolver would silently ignore.
+function normalizeSenseInterval(v: number | string): number {
+  const n = Math.floor(Number(v))
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+async function saveSenseInterval() {
+  if (senseSaving.value) return
+  senseSaving.value = true
+  try {
+    const minutes = normalizeSenseInterval(senseIntervalMinutes.value)
+    await api.put('/settings', { key: 'repo.senseIntervalMinutes', value: String(minutes) })
+    senseIntervalMinutes.value = minutes
+    toast(t('settings.general.senseSavedToast'), 'success')
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  } finally {
+    senseSaving.value = false
   }
 }
 

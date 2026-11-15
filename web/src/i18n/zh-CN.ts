@@ -42,7 +42,11 @@ export default {
       cli_path: 'Claude CLI 路径', model: '执行模型', max_budget_usd: '单次执行预算 USD',
     },
     // design-auto-perception D6: registration clone budget (seconds)
-    repo: { cloneTimeoutSeconds: '注册克隆超时（秒）' },
+    repo: {
+      cloneTimeoutSeconds: '注册克隆超时（秒）',
+      // design-auto-perception D9: periodic sense loop cadence (minutes, 0 = off)
+      senseIntervalMinutes: '周期感知间隔（分钟）',
+    },
     // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
     storage: { dataDir: '存储数据目录' },
   },
@@ -859,6 +863,12 @@ export default {
       providerLocal: '本地（local）',
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
+      // Periodic perception card (design-auto-perception D9): sense-loop cadence, 0 = off
+      senseLegend: '周期感知',
+      senseHint: '按固定间隔自动重新感知全部服务，保持索引新鲜',
+      senseHotHint: '间隔单位为分钟，0 表示关闭；修改后下一轮循环即生效，无需重启',
+      senseSave: '保存',
+      senseSavedToast: '已保存',
     },
     // Data directory card (design-auto-perception D7): current-path display + locked note + migration wizard
     storage: {
