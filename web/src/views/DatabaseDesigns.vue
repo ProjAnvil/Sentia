@@ -29,24 +29,17 @@
           <td class="max-w-48 truncate" :title="row.tables_json"><code class="text-xs">{{ row.tables_json || '—' }}</code></td>
           <td>{{ dbName(row.database_id) }}</td>
           <td>{{ repoName(row.repo_id) }}</td>
-          <td>
-            <span v-if="row.status === 'draft'" class="badge badge-warning badge-sm">{{ t('designs.draft') }}</span>
-            <span v-else class="badge badge-success badge-sm">{{ t('designs.confirmed') }}</span>
-            <span v-if="row.source === 'ai'" class="badge badge-outline badge-sm ml-1">{{ t('designs.aiGenerated') }}</span>
-          </td>
+          <td><DesignStatusCell :status="row.status" :source="row.source" /></td>
           <td class="text-right whitespace-nowrap">
-            <!-- Draft row: confirm/reject (visible to writers only — readers get no draft disposal actions) -->
-            <template v-if="row.status === 'draft'">
-              <template v-if="canWrite">
-                <button class="btn btn-xs btn-outline btn-primary" @click="confirmRow(row)">{{ t('designs.confirmBtn') }}</button>
-                <button class="btn btn-xs btn-ghost text-error" @click="rejectRow(row)">{{ t('designs.rejectBtn') }}</button>
-              </template>
-            </template>
-            <!-- Confirmed row: edit/delete (same denied expression as RedisKeys) -->
-            <template v-else>
-              <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('designs.edit') }}</DeniedButton>
-              <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('designs.del') }}</DeniedButton>
-            </template>
+            <DraftActionsCell
+              :status="row.status"
+              :can-write="canWrite"
+              :denied-text="deniedText"
+              @confirm="confirmRow(row)"
+              @reject="rejectRow(row)"
+              @edit="openEdit(row)"
+              @delete="del(row)"
+            />
           </td>
         </tr>
       </template>
@@ -128,27 +121,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, errMsg } from '../api/http'
-import { toast, confirmDialog } from '../ui/feedback'
-import { useAsyncPage } from '../ui/useAsyncPage'
+import { api } from '../api/http'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
-import { rbacDeniedText } from '../ui/labels'
-import { useAuth } from '../stores/auth'
+import { useDesignsCrud } from './designs/useDesignsCrud'
+import DesignStatusCell from './designs/DesignStatusCell.vue'
+import DraftActionsCell from './designs/DraftActionsCell.vue'
 
 const { t } = useI18n()
-const auth = useAuth()
-const canWrite = computed(() => auth.can('entity:write'))
-const deniedText = rbacDeniedText(['entity:write'])
 
 const page = ref(1)
 const keyword = ref('')
-const dlg = ref(false)
-const saving = ref(false)
-// Row being edited (PUT full replacement must echo back immutable fields like repo_id, preventing the 400 "repo change not allowed")
-const editing = ref<any | null>(null)
 
 // Only empty/valid JSON passes (a structured editor is out of scope this phase; textarea + JSON.parse validation)
 const isJSON = (v: string) => {
@@ -165,15 +150,55 @@ const { form, errors, run, reset } = useForm(
   { repo_id: null as number | null, name: '', database_id: 0, description: '', tables_json: '' },
 )
 
-const { data, loading, error, reload } = useAsyncPage(async () => {
-  const [{ data: l }, { data: r }, { data: db }] = await Promise.all([
-    api.get('/database-designs', { _silent: true }),
-    api.get('/repos', { _silent: true, _skipProject: true }),
-    api.get('/databases', { _silent: true }),
-  ])
-  return { list: l || [], repos: r || [], databases: db || [] }
+// List projection of GET /database-designs (repo_name resolution happens client-side via /repos)
+interface DbDesignRow {
+  id: number
+  repo_id: number
+  database_id: number
+  name: string
+  description: string
+  tables_json: string
+  status: string
+  source: string
+}
+
+// Domain differences stay explicit in this config: the 3-way load (designs + repos +
+// databases), the search predicate below, and the PUT echo body. Everything else —
+// dialog state machine, draft confirm/reject, delete, RBAC — is shared in useDesignsCrud.
+const crud = useDesignsCrud<DbDesignRow>({
+  apiBase: '/database-designs',
+  displayName: (row) => row.name,
+  i18nKeys: {
+    rejectText: 'designs.rejectText', rejectTitle: 'designs.rejectTitle',
+    deleteText: 'designs.deleteTextDatabase', deleteTitle: 'designs.deleteTitle',
+  },
+  load: async (): Promise<{ list: DbDesignRow[]; repos: any[]; databases: any[] }> => {
+    const [{ data: l }, { data: r }, { data: db }] = await Promise.all([
+      api.get('/database-designs', { _silent: true }),
+      api.get('/repos', { _silent: true, _skipProject: true }),
+      api.get('/databases', { _silent: true }),
+    ])
+    return { list: l || [], repos: r || [], databases: db || [] }
+  },
+  // PUT full replacement: repo_id/name/status/source echo the current row (the server
+  // rejects repo_id changes; name is the natural key (repo, name), immutable after create)
+  buildPutBody: (editing, form) => ({
+    id: editing.id,
+    repo_id: editing.repo_id,
+    database_id: form.database_id,
+    name: editing.name,
+    description: form.description,
+    tables_json: form.tables_json,
+    status: editing.status,
+    source: editing.source,
+  }),
+  reset,
+  createForm: () => ({ repo_id: repos.value[0]?.id ?? null }),
+  editForm: (row) => ({ repo_id: row.repo_id, name: row.name, database_id: row.database_id || 0, description: row.description, tables_json: row.tables_json || '' }),
 })
-const list = computed(() => data.value?.list || [])
+const { data, loading, error, reload, list, canWrite, deniedText, dlg, saving, editing, openCreate, openEdit, submit, confirmRow, rejectRow, del } = crud
+const save = () => submit(run, form)
+
 const repos = computed(() => data.value?.repos || [])
 const databases = computed(() => data.value?.databases || [])
 
@@ -181,77 +206,4 @@ const repoName = (id: number) => repos.value.find((r) => r.id === id)?.name || '
 const dbName = (id: number) => (id ? databases.value.find((d) => d.id === id)?.name || '—' : '—')
 const matchRow = (row: any, kw: string) =>
   `${row.name} ${row.description || ''} ${repoName(row.repo_id)} ${dbName(row.database_id)}`.toLowerCase().includes(kw.toLowerCase())
-
-// No permission guards on openCreate/openEdit/del: their entries are DeniedButtons, which
-// intercept a denied click with an explaining toast first (disabled-semantics matrix). The
-// draft confirm/reject handlers keep theirs — those buttons are v-if-hidden for readers.
-function openCreate() {
-  editing.value = null
-  reset({ repo_id: repos.value[0]?.id ?? null })
-  dlg.value = true
-}
-function openEdit(row: any) {
-  editing.value = row
-  reset({ repo_id: row.repo_id, name: row.name, database_id: row.database_id || 0, description: row.description, tables_json: row.tables_json || '' })
-  dlg.value = true
-}
-async function save() {
-  await run(async () => {
-    saving.value = true
-    try {
-      if (editing.value) {
-        // PUT full replacement: repo_id/name/status/source echo the current row (the server rejects repo_id changes)
-        await api.put(`/database-designs/${editing.value.id}`, {
-          id: editing.value.id,
-          repo_id: editing.value.repo_id,
-          database_id: form.database_id,
-          name: editing.value.name,
-          description: form.description,
-          tables_json: form.tables_json,
-          status: editing.value.status,
-          source: editing.value.source,
-        })
-      } else {
-        await api.post('/database-designs', form)
-      }
-      dlg.value = false
-      reload()
-    } catch (e) { toast(errMsg(e), 'error') }
-    finally { saving.value = false }
-  })
-}
-// Draft finalization: draft → confirmed (DEFINES graph edges land via rebuild, idempotent)
-async function confirmRow(row: any) {
-  if (!canWrite.value) return
-  try {
-    await api.post(`/database-designs/${row.id}/confirm`)
-    reload()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-// Reject = delete the row (draft discarded)
-async function rejectRow(row: any) {
-  if (!canWrite.value) return
-  const ok = await confirmDialog(
-    t('designs.rejectText', { name: row.name }),
-    t('designs.rejectTitle'),
-    { tone: 'danger', confirmText: t('designs.rejectBtn'), cancelText: t('designs.cancel') },
-  )
-  if (!ok) return
-  try {
-    await api.post(`/database-designs/${row.id}/reject`)
-    reload()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-async function del(row: any) {
-  const ok = await confirmDialog(
-    t('designs.deleteTextDatabase', { name: row.name }),
-    t('designs.deleteTitle'),
-    { tone: 'danger', confirmText: t('designs.del'), cancelText: t('designs.cancel') },
-  )
-  if (!ok) return
-  try {
-    await api.delete(`/database-designs/${row.id}`)
-    reload()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
 </script>
