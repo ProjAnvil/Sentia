@@ -9,10 +9,12 @@
 // (useRepoScan precedent).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() } }))
 
 import { api } from '../../../api/http'
+import { useAuth } from '../../../stores/auth'
 import { currentProjectId } from '../../../stores/project'
 import {
   useDesignPerceive,
@@ -27,6 +29,10 @@ beforeEach(() => {
   vi.useFakeTimers()
   warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
   localStorage.clear()
+  // Fresh pinia per test: the adoption key is user-scoped through the auth store
+  // (final review I3); the default session has no user loaded, so unless a test sets
+  // one the key falls back to the legacy kind-only shape.
+  setActivePinia(createPinia())
   currentProjectId.value = 0
   ;(api.get as unknown as ReturnType<typeof vi.fn>).mockReset()
   ;(api.post as unknown as ReturnType<typeof vi.fn>).mockReset()
@@ -425,5 +431,66 @@ describe('useDesignPerceive — strip visibility & lifecycle', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(countGets('/perception/batch/4')).toBe(before) // disposed sentinel cut the revival chain
     expect(localStorage.getItem('perceive.batch.enum')).toBe('4')
+  })
+})
+
+describe('useDesignPerceive — user-scoped adoption key (final review I3)', () => {
+  it('a signed-in user stores, adopts and clears under perceive.batch.<userId>.<kind>', async () => {
+    mockApi()
+    useAuth().user = { id: 42, name: 'u' }
+    const s = useDesignPerceive('enum')
+    void s.dispatch([1])
+    settle('/perceive-batch', { batch_id: 6, accepted: [1], skipped: [] })
+    await flush()
+    expect(localStorage.getItem('perceive.batch.42.enum')).toBe('6')
+    expect(localStorage.getItem('perceive.batch.enum')).toBeNull() // the legacy key is never written
+    s.dispose() // stop the first session's poller; the story continues from the stored key
+
+    // adopt on a fresh mount of the same user resumes from the user-scoped key
+    const s2 = useDesignPerceive('enum')
+    settle('/perception/batch/6', bv('running', [rv({ repo_id: 1, status: 'running' })]))
+    await flush()
+    expect(s2.phase.value).toBe('running')
+
+    // confirmAll clears the user-scoped key (the batch story is told)
+    await vi.advanceTimersByTimeAsync(PERCEIVE_POLL_MS)
+    settle('/perception/batch/6', bv('done', [rv({ repo_id: 1, status: 'done', drafts: { enum: 1 }, draft_ids: { enum: [9] } })]))
+    await flush()
+    const p = s2.confirmAll()
+    settle('/designs/confirm-batch', { confirmed: 1, skipped: 0, forbidden: [] })
+    await p
+    expect(localStorage.getItem('perceive.batch.42.enum')).toBeNull()
+  })
+
+  it("another user's stored batch is not adopted: only the session user's key is read", async () => {
+    mockApi()
+    localStorage.setItem('perceive.batch.7.enum', '12')
+    localStorage.setItem('perceive.batch.enum', '13')
+    useAuth().user = { id: 42, name: 'u' }
+    const s = useDesignPerceive('enum')
+    await flush()
+    expect(s.phase.value).toBe('idle') // neither the other user's key nor the legacy key was adopted
+    expect(countGets('/perception/batch/12')).toBe(0)
+    expect(countGets('/perception/batch/13')).toBe(0)
+    expect(localStorage.getItem('perceive.batch.7.enum')).toBe('12') // untouched
+  })
+
+  it('no user id loaded yet (null user, or a user object without id) falls back to the kind-only key', async () => {
+    mockApi()
+    // null user (auth fetch still in flight at mount)
+    const s = useDesignPerceive('enum')
+    void s.dispatch([1])
+    settle('/perceive-batch', { batch_id: 3, accepted: [1], skipped: [] })
+    await flush()
+    expect(localStorage.getItem('perceive.batch.enum')).toBe('3')
+
+    // a user object without a numeric id keeps the fallback (id 0 is equally not-a-user)
+    useAuth().user = { is_admin: true }
+    const s2 = useDesignPerceive('enum')
+    expect(s2.phase.value).toBe('idle')
+    await vi.advanceTimersByTimeAsync(0)
+    settle('/perception/batch/3', bv('running', [rv({ repo_id: 1, status: 'running' })]))
+    await flush()
+    expect(s2.phase.value).toBe('running') // the kind-only key was read and the batch adopted
   })
 })

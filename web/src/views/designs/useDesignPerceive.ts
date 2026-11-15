@@ -6,7 +6,8 @@
 //     stopping the loop would mean the "refresh on completion" never happens. Past the
 //     2h time budget the cadence degrades to a 30s heartbeat that polls until the batch
 //     reaches a terminal state (running → done | partial_failed);
-//   - the batch_id persists in localStorage (`perceive.batch.<kind>`): a remount adopts
+//   - the batch_id persists in localStorage (`perceive.batch.<userId>.<kind>`, falling
+//     back to the kind-only key while no user id is loaded): a remount adopts
 //     the stored batch (GET once — running resumes polling, partial_failed presents the
 //     retry state, terminal done presents the unconfirmed-draft summary, nothing
 //     actionable clears the id);
@@ -20,6 +21,7 @@
 // with a bare api mock.
 import { onUnmounted, ref } from 'vue'
 import { api } from '../../api/http'
+import { useAuth } from '../../stores/auth'
 import { currentProjectId } from '../../stores/project'
 
 // ---------- Backend contract shapes (server.go handlePerceiveBatch / handlePerceptionBatchView /
@@ -72,6 +74,18 @@ export const PERCEIVE_SLOWDOWN_AFTER_MS = 2 * 60 * 60 * 1000
 export const PERCEIVE_HEARTBEAT_MS = 30_000
 
 export type PerceiveKind = 'enum' | 'database' | 'redis_key'
+
+// batchStorageKey derives the adoption localStorage key (final review I3): scoped to the
+// signed-in user — two sessions sharing one browser must not adopt each other's batches.
+// The auth store is read per call (never captured at setup) so the key follows the session
+// state at the moment of each read/write; while no user id is loaded yet (null user or
+// id 0/undefined at mount) the key falls back to the legacy kind-only shape — adoption
+// stays available instead of silently skipping (the pages sit behind the login wall, so
+// the anonymous window is the auth fetch still in flight).
+function batchStorageKey(kind: PerceiveKind): string {
+  const userId = useAuth().user?.id
+  return typeof userId === 'number' && userId > 0 ? `perceive.batch.${userId}.${kind}` : `perceive.batch.${kind}`
+}
 // 'failed' is frontend-synthesized only (a dispatch POST rejection); batch terminals are
 // done | partial_failed, and 'idle' means "no known batch".
 export type PerceivePhase = 'idle' | 'running' | 'done' | 'partial_failed' | 'failed'
@@ -118,7 +132,6 @@ export function useDesignPerceive(kind: PerceiveKind) {
   // while, still working in the background" copy (designs.perceive.pollSlowdown).
   const pollSlowdown = ref(false)
 
-  const storageKey = `perceive.batch.${kind}`
   let batchId: number | null = null
   let lastAccepted = 0
   let skippedAll: PerceiveSkip[] = []
@@ -138,16 +151,16 @@ export function useDesignPerceive(kind: PerceiveKind) {
   let run: PollRun | null = null
 
   function storeBatchId(id: number) {
-    try { localStorage.setItem(storageKey, String(id)) } catch { /* storage unavailable — degrade to session-only */ }
+    try { localStorage.setItem(batchStorageKey(kind), String(id)) } catch { /* storage unavailable — degrade to session-only */ }
   }
   function readStoredBatchId(): number | null {
     try {
-      const v = Number(localStorage.getItem(storageKey))
+      const v = Number(localStorage.getItem(batchStorageKey(kind)))
       return Number.isFinite(v) && v > 0 ? v : null
     } catch { return null }
   }
   function clearStoredBatchId() {
-    try { localStorage.removeItem(storageKey) } catch { /* same private-mode degrade */ }
+    try { localStorage.removeItem(batchStorageKey(kind)) } catch { /* same private-mode degrade */ }
   }
 
   function stopRun() {
