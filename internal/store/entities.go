@@ -58,6 +58,7 @@ func (s *Store) ListProjects() ([]ProjectWithCounts, error) {
 func (s *Store) CreateRepo(r *model.Repo, tokenEnc string) error {
 	r.TokenEnc = tokenEnc
 	r.CreatedAt = Now()
+	r.UpdatedAt = Now() // backs the paginated list's updated_at DESC ordering (spec D1)
 	return s.db.Create(r).Error
 }
 
@@ -65,6 +66,7 @@ func (s *Store) UpdateRepo(r *model.Repo, tokenEnc string) error {
 	updates := map[string]any{
 		"project_id": r.ProjectID, "name": r.Name, "url": r.URL,
 		"branch_strategy": r.BranchStrategy, "default_branch": r.DefaultBranch, "description": r.Description,
+		"updated_at": Now(), // a field edit is the "recently updated" signal for the paginated ordering
 	}
 	if tokenEnc != "" {
 		updates["token_enc"] = tokenEnc
@@ -122,33 +124,77 @@ func (s *Store) ProjectsOfRepos(repoIDs []int64) map[int64]int64 {
 // ListRepos lists repos; projectID>0 filters by project (project switcher, spec §4.1:
 // 0/absent = all; a concrete project filters strictly). LEFT JOIN projects: repos without a project
 // (project_id=0) stay visible in the "all" view (ProjectName empty; the frontend adds a badge).
+// Legacy full read for the bare-array /repos shape; the paginated counterpart is ListReposPage.
 func (s *Store) ListRepos(projectID int64) ([]model.Repo, error) {
+	var projectIDs []int64
+	if projectID > 0 {
+		projectIDs = []int64{projectID}
+	}
+	rows := []repoRow{}
+	err := applyRepoListScope(s.repoListQuery(), projectIDs, "").
+		Order("r.id DESC").Scan(&rows).Error
+	return backfillRepoRows(rows), err
+}
+
+// repoRow is the scan target for the shared repos list projection: Repo's
+// project name and three count fields carry gorm:"-"; Scan does not map them
+// (a legacy always-zero bug), so they ride as tagged columns and are
+// backfilled after the single round trip.
+type repoRow struct {
+	model.Repo
+	ProjectName string `gorm:"column:project_name"`
+	FileCount   int    `gorm:"column:file_count"`
+	APICount    int    `gorm:"column:api_count"`
+	DBCount     int    `gorm:"column:db_count"`
+}
+
+// repoListQuery builds the shared repos list projection (project name + the
+// three count backfills) over the aliased repos table.
+func (s *Store) repoListQuery() *gorm.DB {
 	// api_count is counted via the repo_groups association table (ADR 0003; the knot_ prefix, see internal/knotapi).
 	// Counts 0 while the knot tables are not yet created (graph.New on first startup precedes engine table creation); listing is never blocked.
 	apiCount := `(SELECT COUNT(*) FROM knot_apis ka JOIN repo_groups rg ON rg.group_id = ka.group_id WHERE rg.repo_id = r.id) AS api_count`
 	if !s.db.Migrator().HasTable("knot_apis") || !s.db.Migrator().HasTable("repo_groups") {
 		apiCount = `0 AS api_count`
 	}
-	// Computed-column backfill: Repo's project name and three count fields carry gorm:"-"; Scan does not map them (a legacy always-zero bug),
-	// so scan into a row struct with column tags and backfill — one SQL round trip, no extra queries.
-	type repoRow struct {
-		model.Repo
-		ProjectName string `gorm:"column:project_name"`
-		FileCount   int    `gorm:"column:file_count"`
-		APICount    int    `gorm:"column:api_count"`
-		DBCount     int    `gorm:"column:db_count"`
-	}
-	rows := []repoRow{}
-	q := s.db.Table("repos AS r").
+	return s.db.Table("repos AS r").
 		Select(`r.*, p.name AS project_name,
 		  (SELECT COUNT(*) FROM repo_files f WHERE f.repo_id = r.id) AS file_count,
 		  ` + apiCount + `,
 		  (SELECT COUNT(*) FROM databases_ d WHERE d.repo_id = r.id) AS db_count`).
 		Joins("LEFT JOIN projects p ON p.id = r.project_id")
-	if projectID > 0 {
-		q = q.Where("r.project_id = ?", projectID)
+}
+
+// applyRepoListScope adds the row filters shared by the count and page halves
+// of the paginated read (and the legacy list): project scope and the q LIKE.
+// An empty projectIDs slice means "no project filter" — the all view that
+// deliberately keeps unattached repos (project_id=0) visible; a non-empty
+// slice strictly narrows to those projects. Callers representing an empty
+// RBAC union must short-circuit BEFORE reaching here (see ListReposPageScoped).
+func applyRepoListScope(db *gorm.DB, projectIDs []int64, search string) *gorm.DB {
+	if len(projectIDs) > 0 {
+		db = db.Where("r.project_id IN ?", projectIDs)
 	}
-	err := q.Order("r.id DESC").Scan(&rows).Error
+	if search != "" {
+		like := "%" + likeEscape(search) + "%"
+		db = db.Where(`(r.name LIKE ? ESCAPE '\' OR r.url LIKE ? ESCAPE '\')`, like, like)
+	}
+	return db
+}
+
+// likeEscape neutralizes LIKE metacharacters in user search text so q stays a
+// literal substring test (% and _ would otherwise act as wildcards); queries
+// that use it must opt in with ESCAPE '\'.
+func likeEscape(s string) string {
+	r := strings.ReplaceAll(s, `\`, `\\`)
+	r = strings.ReplaceAll(r, `%`, `\%`)
+	return strings.ReplaceAll(r, `_`, `\_`)
+}
+
+// backfillRepoRows copies the computed columns (project name + three counts)
+// from scan rows into model values. Always returns a non-nil slice so JSON
+// encodes an empty page as [] rather than null.
+func backfillRepoRows(rows []repoRow) []model.Repo {
 	out := make([]model.Repo, len(rows))
 	for i := range rows {
 		rows[i].Repo.ProjectName = rows[i].ProjectName
@@ -157,7 +203,82 @@ func (s *Store) ListRepos(projectID int64) ([]model.Repo, error) {
 		rows[i].Repo.DBCount = rows[i].DBCount
 		out[i] = rows[i].Repo
 	}
-	return out, err
+	return out
+}
+
+// PageQuery is the shared pagination parameter pair (scale-readiness spec D1):
+// every List*Page function normalizes through it — page < 1 becomes 1, size
+// clamps to 1..200 with 50 as the default — so handlers echo the effective
+// values and the LIMIT/OFFSET math lives in one place.
+type PageQuery struct {
+	Page int
+	Size int
+}
+
+// pageMax is the page cap that keeps Offset() inside int range even for
+// adversarial ?page= values; a billion pages is past any real dataset.
+const pageMax = 1_000_000_000
+
+// Normalize applies the page/size contract (1-based page, size 1..200,
+// default 50). Idempotent: store reads normalize defensively, handlers
+// normalize once for the echo.
+func (p PageQuery) Normalize() PageQuery {
+	if p.Page < 1 {
+		p.Page = 1
+	}
+	if p.Page > pageMax {
+		p.Page = pageMax
+	}
+	switch {
+	case p.Size < 1:
+		p.Size = 50
+	case p.Size > 200:
+		p.Size = 200
+	}
+	return p
+}
+
+// Offset is the LIMIT/OFFSET offset for the normalized page.
+func (p PageQuery) Offset() int { return (p.Page - 1) * p.Size }
+
+// ListReposPage is the paginated /repos read side (scale-readiness spec D1/§3):
+// the same rows and project semantics as ListRepos (projectID 0 = all
+// including unattached) plus the q LIKE filter, fixed updated_at DESC
+// ordering (id DESC tiebreak; rows predating the column are NULL and sort
+// last) and a separate COUNT under the identical WHERE.
+func (s *Store) ListReposPage(projectID int64, q string, page, size int) ([]model.Repo, int64, error) {
+	var projectIDs []int64
+	if projectID > 0 {
+		projectIDs = []int64{projectID}
+	}
+	return s.listReposPage(projectIDs, q, page, size)
+}
+
+// ListReposPageScoped is the RBAC variant for regular users: the union of
+// their member projects (DR4 parity with the legacy per-project loop in
+// handleRepos). An empty slice yields an empty page — never the unfiltered
+// set; a nil slice is deliberately treated the same as empty for safety.
+func (s *Store) ListReposPageScoped(projectIDs []int64, q string, page, size int) ([]model.Repo, int64, error) {
+	if len(projectIDs) == 0 {
+		return []model.Repo{}, 0, nil
+	}
+	return s.listReposPage(projectIDs, q, page, size)
+}
+
+func (s *Store) listReposPage(projectIDs []int64, search string, page, size int) ([]model.Repo, int64, error) {
+	pq := PageQuery{Page: page, Size: size}.Normalize()
+
+	var total int64
+	if err := applyRepoListScope(s.db.Table("repos AS r"), projectIDs, search).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	rows := []repoRow{}
+	err := applyRepoListScope(s.repoListQuery(), projectIDs, search).
+		Order("r.updated_at DESC, r.id DESC").
+		Limit(pq.Size).Offset(pq.Offset()).
+		Scan(&rows).Error
+	return backfillRepoRows(rows), total, err
 }
 
 func (s *Store) RepoTokenEnc(id int64) (string, error) {

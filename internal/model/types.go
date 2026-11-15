@@ -161,9 +161,14 @@ type Repo struct {
 	DefaultBranch  string    `json:"default_branch" gorm:"size:128;default:main"`
 	Description    string    `json:"description" gorm:"type:text"`
 	CreatedAt      time.Time `json:"created_at"`
-	FileCount      int       `json:"file_count" gorm:"-"`
-	APICount       int       `json:"api_count" gorm:"-"`
-	DBCount        int       `json:"db_count" gorm:"-"`
+	// UpdatedAt backs the fixed updated_at DESC ordering of the paginated
+	// /repos list (scale-readiness spec D1). Rows predating the column
+	// migrate as NULL and sort last (SQLite NULLs are smallest under DESC;
+	// id DESC is the tiebreak), so legacy data stays stable.
+	UpdatedAt time.Time `json:"updated_at"`
+	FileCount int       `json:"file_count" gorm:"-"`
+	APICount  int       `json:"api_count" gorm:"-"`
+	DBCount   int       `json:"db_count" gorm:"-"`
 	// StructureStatus is the D-2 list-field state (scan-frontend spec 1.4):
 	// unavailable|none|fresh|stale, filled per row by handleRepos from disk
 	// and the engine probe — same non-persisted pattern as the counts above.
