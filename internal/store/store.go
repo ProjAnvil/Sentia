@@ -236,6 +236,14 @@ func (s *Store) migrateBase() error {
 			}
 		}
 	}
+	// Batch orchestration (Task 11): perception_tasks gains batch_id (0/NULL = standalone single-repo
+	// task). AutoMigrate covers struct-driven fresh DBs; the explicit HasColumn-guarded ALTER follows
+	// the plans-shard precedent so existing deployments get the column deterministically (idempotent).
+	if !s.db.Migrator().HasColumn("perception_tasks", "batch_id") {
+		if err := s.db.Exec(`ALTER TABLE perception_tasks ADD COLUMN batch_id INTEGER`).Error; err != nil {
+			return fmt.Errorf("perception_tasks add batch_id: %w", err)
+		}
+	}
 	// One-time A6 rollout backfill: templates that predate the rollout column get 0, treated as 100% full rollout.
 	if s.GetSetting("tpl.rollout.backfill") == "" {
 		if err := s.db.Exec(`UPDATE templates SET rollout = 100 WHERE rollout = 0`).Error; err != nil {

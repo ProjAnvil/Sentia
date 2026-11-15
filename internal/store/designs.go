@@ -53,78 +53,89 @@ func (k DesignKind) table() (string, error) {
 // UpsertDesignDraft writes a design draft by natural key (query-style upsert; touches only status='draft'
 // rows): same-key confirmed row exists -> skipped_confirmed (existing row untouched); same-key draft row
 // exists -> replace its content in place (replaced); otherwise create a new draft (created).
-// row must be *model.EnumDesign / *model.DatabaseDesign / *model.RedisKeyDesign
-// matching the kind, carrying the natural key and content fields.
-func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (string, error) {
+// Returns the affected draft row's id — created: the new row id; replaced: the SAME in-place id;
+// skipped_confirmed: 0 (nothing was written, no draft attributable — Task 11 draft-id sink relies
+// on this strict attribution). row must be *model.EnumDesign / *model.DatabaseDesign /
+// *model.RedisKeyDesign matching the kind, carrying the natural key and content fields.
+func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, error) {
 	switch kind {
 	case DesignKindEnum:
 		r, ok := row.(*model.EnumDesign)
 		if !ok {
-			return "", fmt.Errorf("store: %s requires *model.EnumDesign, got %T", kind, row)
+			return 0, "", fmt.Errorf("store: %s requires *model.EnumDesign, got %T", kind, row)
 		}
 		confirmed, draftID, err := s.probeDesignDraft("enum_designs", map[string]any{"repo_id": r.RepoID, "code": r.Code})
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		if confirmed {
-			return UpsertActionSkippedConfirmed, nil
+			return 0, UpsertActionSkippedConfirmed, nil
 		}
 		if draftID > 0 {
 			r.ID = draftID
-			return UpsertActionReplaced, s.db.Model(&model.EnumDesign{}).Where("id = ?", draftID).Updates(map[string]any{
+			return draftID, UpsertActionReplaced, s.db.Model(&model.EnumDesign{}).Where("id = ?", draftID).Updates(map[string]any{
 				"project_id": r.ProjectID, "name": r.Name, "description": r.Description,
 				"values_json": r.ValuesJSON, "source": r.Source, "updated_at": Now(),
 			}).Error
 		}
 		r.Status = designStatusDraft
 		r.CreatedAt, r.UpdatedAt = Now(), Now()
-		return UpsertActionCreated, s.db.Create(r).Error
+		if err := s.db.Create(r).Error; err != nil {
+			return 0, "", err
+		}
+		return r.ID, UpsertActionCreated, nil
 	case DesignKindDatabase:
 		r, ok := row.(*model.DatabaseDesign)
 		if !ok {
-			return "", fmt.Errorf("store: %s requires *model.DatabaseDesign, got %T", kind, row)
+			return 0, "", fmt.Errorf("store: %s requires *model.DatabaseDesign, got %T", kind, row)
 		}
 		confirmed, draftID, err := s.probeDesignDraft("database_designs", map[string]any{"repo_id": r.RepoID, "name": r.Name})
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		if confirmed {
-			return UpsertActionSkippedConfirmed, nil
+			return 0, UpsertActionSkippedConfirmed, nil
 		}
 		if draftID > 0 {
 			r.ID = draftID
-			return UpsertActionReplaced, s.db.Model(&model.DatabaseDesign{}).Where("id = ?", draftID).Updates(map[string]any{
+			return draftID, UpsertActionReplaced, s.db.Model(&model.DatabaseDesign{}).Where("id = ?", draftID).Updates(map[string]any{
 				"database_id": r.DatabaseID, "description": r.Description,
 				"tables_json": r.TablesJSON, "source": r.Source, "updated_at": Now(),
 			}).Error
 		}
 		r.Status = designStatusDraft
 		r.CreatedAt, r.UpdatedAt = Now(), Now()
-		return UpsertActionCreated, s.db.Create(r).Error
+		if err := s.db.Create(r).Error; err != nil {
+			return 0, "", err
+		}
+		return r.ID, UpsertActionCreated, nil
 	case DesignKindRedisKey:
 		r, ok := row.(*model.RedisKeyDesign)
 		if !ok {
-			return "", fmt.Errorf("store: %s requires *model.RedisKeyDesign, got %T", kind, row)
+			return 0, "", fmt.Errorf("store: %s requires *model.RedisKeyDesign, got %T", kind, row)
 		}
 		confirmed, draftID, err := s.probeDesignDraft("redis_keys", map[string]any{"repo_id": r.RepoID, "key_pattern": r.KeyPattern})
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		if confirmed {
-			return UpsertActionSkippedConfirmed, nil
+			return 0, UpsertActionSkippedConfirmed, nil
 		}
 		if draftID > 0 {
 			r.ID = draftID
-			return UpsertActionReplaced, s.db.Model(&model.RedisKeyDesign{}).Where("id = ?", draftID).Updates(map[string]any{
+			return draftID, UpsertActionReplaced, s.db.Model(&model.RedisKeyDesign{}).Where("id = ?", draftID).Updates(map[string]any{
 				"feature_id": r.FeatureID, "ttl": r.TTL, "value_struct": r.ValueStruct,
 				"serialization": r.Serialization, "scenario": r.Scenario, "source": r.Source,
 			}).Error
 		}
 		r.Status = designStatusDraft
 		r.CreatedAt = Now()
-		return UpsertActionCreated, s.db.Create(r).Error
+		if err := s.db.Create(r).Error; err != nil {
+			return 0, "", err
+		}
+		return r.ID, UpsertActionCreated, nil
 	default:
-		return "", fmt.Errorf("store: unknown design kind %q", string(kind))
+		return 0, "", fmt.Errorf("store: unknown design kind %q", string(kind))
 	}
 }
 

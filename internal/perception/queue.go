@@ -18,12 +18,14 @@ import (
 const emptyPollInterval = time.Second
 
 // StartConsumer starts a single consumer goroutine (v1: one in-process consumer): it polls
-// ClaimNextPerception, invokes run on a claimed task, then FinishPerception persists the terminal state
-// (run error -> failed, the error message goes into result). A nil run returns without starting
-// (unwired guard). On ctx cancellation the goroutine exits (the in-flight task's run receives the same ctx,
-// and finalization still runs — no dangling terminal state); the returned done channel closes on exit, for
-// tests and Task 9 to wait on.
-func StartConsumer(ctx context.Context, st *store.Store, run func(context.Context, *model.PerceptionTask) error) <-chan struct{} {
+// ClaimNextPerception, invokes run on a claimed task, then FinishPerception persists the terminal
+// state and result. Task 11 run contract: run returns (resultJSON, err) — on success the returned
+// JSON is persisted verbatim into perception_tasks.result (RunPerception's summary carries the
+// attributed draft ids that BatchView reads back); a run error -> failed, the error message
+// replaces the result. A nil run returns without starting (unwired guard). On ctx cancellation the
+// goroutine exits (the in-flight task's run receives the same ctx, and finalization still runs —
+// no dangling terminal state); the returned done channel closes on exit, for tests to wait on.
+func StartConsumer(ctx context.Context, st *store.Store, run func(context.Context, *model.PerceptionTask) (string, error)) <-chan struct{} {
 	done := make(chan struct{})
 	if run == nil {
 		close(done)
@@ -47,8 +49,7 @@ func StartConsumer(ctx context.Context, st *store.Store, run func(context.Contex
 				sleepCtx(ctx, emptyPollInterval)
 				continue
 			}
-			runErr := runGuarded(ctx, task, run)
-			result := ""
+			result, runErr := runGuarded(ctx, task, run)
 			if runErr != nil {
 				result = runErr.Error()
 			}
@@ -62,10 +63,10 @@ func StartConsumer(ctx context.Context, st *store.Store, run func(context.Contex
 
 // runGuarded wraps run with a recover (Task-8 review note): a run panic becomes an error -> task failed,
 // instead of piercing the consumer goroutine / the process.
-func runGuarded(ctx context.Context, task *model.PerceptionTask, run func(context.Context, *model.PerceptionTask) error) (err error) {
+func runGuarded(ctx context.Context, task *model.PerceptionTask, run func(context.Context, *model.PerceptionTask) (string, error)) (result string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panic: %v", r)
+			result, err = "", fmt.Errorf("panic: %v", r)
 		}
 	}()
 	return run(ctx, task)

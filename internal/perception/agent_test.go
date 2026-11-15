@@ -164,7 +164,7 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 	}}
 	task := &model.PerceptionTask{ID: 7, RepoID: repoID, Kinds: "enum"}
 
-	if err := perception.RunPerception(context.Background(), task, newDeps(t, st, m)); err != nil {
+	if _, err := perception.RunPerception(context.Background(), task, newDeps(t, st, m)); err != nil {
 		t.Fatalf("RunPerception: %v", err)
 	}
 
@@ -231,7 +231,7 @@ func TestRunPerceptionWriteRequiresPrincipal(t *testing.T) {
 
 	deps := newDeps(t, st, m)
 	deps.Principal = nil
-	if err := perception.RunPerception(context.Background(), task, deps); err != nil {
+	if _, err := perception.RunPerception(context.Background(), task, deps); err != nil {
 		t.Fatalf("无主体时任务不应失败（写工具拒绝≠任务失败）: %v", err)
 	}
 	if list, err := st.ListDesigns(store.DesignKindEnum, repoID); err == nil && len(list.([]model.EnumDesign)) != 0 {
@@ -251,7 +251,7 @@ func TestRunPerceptionRecursionLimit(t *testing.T) {
 	deps.RecursionLimit = 4
 	task := &model.PerceptionTask{ID: 8, RepoID: 42, Kinds: "enum"}
 
-	err := perception.RunPerception(context.Background(), task, deps)
+	_, err := perception.RunPerception(context.Background(), task, deps)
 	if err == nil {
 		t.Fatal("超限序列应报错, got nil")
 	}
@@ -274,7 +274,7 @@ func TestRunPerceptionModelUnavailable(t *testing.T) {
 			return nil, modelErr
 		},
 	}
-	err := perception.RunPerception(context.Background(), &model.PerceptionTask{ID: 9, RepoID: 42, Kinds: "enum"}, deps)
+	_, err := perception.RunPerception(context.Background(), &model.PerceptionTask{ID: 9, RepoID: 42, Kinds: "enum"}, deps)
 	if err == nil || !errors.Is(err, modelErr) {
 		t.Fatalf("模型不可用应报错(包裹模型构造错误), got %v", err)
 	}

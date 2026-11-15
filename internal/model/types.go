@@ -844,12 +844,15 @@ func (PluginItem) TableName() string { return "plugin_items" }
 // (they never touch each other — perception is the material-production side, pipelines the code-execution side).
 // Kinds is a comma-joined list of perception kinds (enum,database,redis_key); Result records the summary JSON
 // on success or the error message on failure. Re-entry guard: enqueueing is rejected (409) while the repo has a queued/running row.
+// BatchID (Task 11): the batch-orchestration grouping id — 0 = standalone single-repo task; a retry
+// carrying the original batch id appends its new task row into the same batch (aggregated by BatchView).
 type PerceptionTask struct {
 	ID         int64     `json:"id" gorm:"primaryKey"`
 	RepoID     int64     `json:"repo_id"`
 	Kinds      string    `json:"kinds"`                   // comma-joined: enum,database,redis_key
 	Status     string    `json:"status"`                  // queued|running|done|failed
 	Result     string    `json:"result" gorm:"type:text"` // success summary JSON / failure error message
+	BatchID    int64     `json:"batch_id"`                // 0 = standalone single-repo task
 	CreatedAt  time.Time `json:"created_at"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at"`

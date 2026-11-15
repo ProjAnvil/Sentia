@@ -3,12 +3,15 @@
 // writing every model call and tool call to the audit event table (entity_type=perception,
 // action=perception.model_call / perception.tool_call / perception.done,
 // detail carries a payload digest). Call counts feed the closing summary (RunPerception writes the done event).
+// Task 11 adds the draft-id sink: design_upsert_draft tool RESULTS (ToolMessages) are parsed back
+// into {kind,id} and aggregated, feeding the "drafts" field of RunPerception's summary.
 package perception
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/projanvil/langchain-golang/core/messages"
@@ -24,7 +27,18 @@ const (
 	EventDone      = "perception.done"
 )
 
-// eventRecorder: the event middleware (AfterModel + WrapToolCall hooks).
+// designUpsertToolSuffix: the draft-sink tool matcher. Tools are reached through namespace
+// prefixes (partners/mcp gives the in-process agent the sentia_sentia_ double prefix; the HTTP
+// /mcp surface exposes the single-prefixed name), so matching is suffix-contains.
+const designUpsertToolSuffix = "design_upsert_draft"
+
+// isDesignUpsertTool reports whether a tool name refers to design_upsert_draft under any
+// namespace prefix. Near-miss names (design_list_drafts, repo_read_file, ...) must not match.
+func isDesignUpsertTool(name string) bool {
+	return strings.Contains(name, designUpsertToolSuffix)
+}
+
+// eventRecorder: the event middleware (AfterModel + WrapToolCall hooks) plus the draft-id sink.
 type eventRecorder struct {
 	st     *store.Store
 	taskID int64
@@ -32,10 +46,11 @@ type eventRecorder struct {
 	mu         sync.Mutex
 	modelCalls int
 	toolCalls  int
+	drafts     map[string][]int64 // draft ids attributed by design_upsert_draft results, keyed by kind
 }
 
 func newEventRecorder(st *store.Store, taskID int64) *eventRecorder {
-	return &eventRecorder{st: st, taskID: taskID}
+	return &eventRecorder{st: st, taskID: taskID, drafts: map[string][]int64{}}
 }
 
 // AfterModel records one event per model call: tool_calls count of the last AI message plus a content digest.
@@ -54,7 +69,9 @@ func (r *eventRecorder) AfterModel(_ context.Context, state map[string]any) (map
 	return nil, nil
 }
 
-// WrapToolCall records one event before each tool call (tool name + argument digest), passing the handler through.
+// WrapToolCall records one event before each tool call (tool name + argument digest), then runs the
+// handler and — for design_upsert_draft — sinks {kind,id} out of the returned ToolMessage (the
+// tool result JSON carries {action, kind, id}). Handler errors propagate and sink nothing.
 func (r *eventRecorder) WrapToolCall(ctx context.Context, request middleware.ToolCallRequest, handler middleware.ToolHandler) (messages.Message, error) {
 	args, _ := json.Marshal(request.ToolCall.Args)
 	r.st.Audit(0, "perception", EventToolCall, "perception", r.taskID,
@@ -62,14 +79,49 @@ func (r *eventRecorder) WrapToolCall(ctx context.Context, request middleware.Too
 	r.mu.Lock()
 	r.toolCalls++
 	r.mu.Unlock()
-	return handler(ctx, request)
+	msg, err := handler(ctx, request)
+	if err != nil {
+		return msg, err
+	}
+	r.collectDraft(request.ToolCall.Name, msg)
+	return msg, nil
 }
 
-// snapshot returns the call counts (for the closing done-event summary).
-func (r *eventRecorder) snapshot() (modelCalls, toolCalls int) {
+// collectDraft attributes one design draft id from a design_upsert_draft ToolMessage. Strict
+// attribution: only well-formed {kind, id>0} JSON payloads count — skipped_confirmed returns
+// id=0 (nothing was written), and plain-text payloads (error results) are ignored, as are
+// non-tool messages and other tools' results.
+func (r *eventRecorder) collectDraft(toolName string, msg messages.Message) {
+	if !isDesignUpsertTool(toolName) || msg.Role != messages.RoleTool {
+		return
+	}
+	var out struct {
+		Kind string `json:"kind"`
+		ID   int64  `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(msg.Content), &out); err != nil || out.Kind == "" || out.ID <= 0 {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.modelCalls, r.toolCalls
+	for _, existing := range r.drafts[out.Kind] {
+		if existing == out.ID { // created-then-replaced reuses the id: dedupe
+			return
+		}
+	}
+	r.drafts[out.Kind] = append(r.drafts[out.Kind], out.ID)
+}
+
+// snapshot returns the call counts and a copy of the attributed draft ids (for the closing
+// done-event summary and RunPerception's result JSON).
+func (r *eventRecorder) snapshot() (modelCalls, toolCalls int, drafts map[string][]int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	drafts = make(map[string][]int64, len(r.drafts))
+	for kind, ids := range r.drafts {
+		drafts[kind] = append([]int64(nil), ids...)
+	}
+	return r.modelCalls, r.toolCalls, drafts
 }
 
 // truncateRunes truncates by rune (Chinese-safe).

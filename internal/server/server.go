@@ -4564,9 +4564,11 @@ func (s *Server) Run() error {
 	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the
 	// process lifetime; the model is constructed per task so settings-page changes take effect immediately. Principal is the
 	// system principal: write tools (entity:write, spec §5.1) are authorized accordingly in the tool ctx.
+	// Task 11 run contract: run returns (resultJSON, error); the consumer persists the summary JSON
+	// (incl. attributed draft ids) into perception_tasks.result.
 	consumerCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) error {
+	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) (string, error) {
 		return perception.RunPerception(ctx, task, perception.Deps{
 			St:        s.St,
 			MCPServer: s.MCPServer(),

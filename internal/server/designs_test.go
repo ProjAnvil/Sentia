@@ -123,7 +123,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	repoID := designRepo(t, st)
 
 	draft := &model.EnumDesign{RepoID: repoID, Code: "OrderStatus", Name: "订单状态", ValuesJSON: `["PAID","REFUNDED"]`}
-	action, err := st.UpsertDesignDraft(store.DesignKindEnum, draft)
+	_, action, err := st.UpsertDesignDraft(store.DesignKindEnum, draft)
 	if err != nil || action != store.UpsertActionCreated {
 		t.Fatalf("UpsertDesignDraft = %q, %v（期望 created）", action, err)
 	}
@@ -219,7 +219,7 @@ func TestDesignRejectDeletes(t *testing.T) {
 	repoID := designRepo(t, st)
 
 	draft := &model.EnumDesign{RepoID: repoID, Code: "PayChannel", Name: "支付渠道"}
-	if _, err := st.UpsertDesignDraft(store.DesignKindEnum, draft); err != nil {
+	if _, _, err := st.UpsertDesignDraft(store.DesignKindEnum, draft); err != nil {
 		t.Fatal(err)
 	}
 	if code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/enum-designs/%d/confirm", draft.ID), nil); code != fiber.StatusOK {
@@ -327,7 +327,7 @@ func TestDesignPutRejectsRepoMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft := &model.EnumDesign{RepoID: repoA.ID, Code: "ShipMode", Name: "配送方式"}
-	if _, err := st.UpsertDesignDraft(store.DesignKindEnum, draft); err != nil {
+	if _, _, err := st.UpsertDesignDraft(store.DesignKindEnum, draft); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,7 +362,7 @@ func TestGraphRedisKeyConfirmedEdges(t *testing.T) {
 	repoID := designRepo(t, st)
 
 	draft := &model.RedisKeyDesign{RepoID: repoID, KeyPattern: "order:{id}:status", Source: "ai"}
-	action, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft)
+	_, action, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft)
 	if err != nil || action != store.UpsertActionCreated {
 		t.Fatalf("UpsertDesignDraft = %q, %v（期望 created）", action, err)
 	}

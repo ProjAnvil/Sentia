@@ -69,7 +69,7 @@ func TestRedisKeyConfirmDraftToConfirmed(t *testing.T) {
 	repoID := designRepo(t, st)
 
 	draft := &model.RedisKeyDesign{RepoID: repoID, KeyPattern: "order:{id}:cart", Source: "ai"}
-	action, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft)
+	_, action, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft)
 	if err != nil || action != store.UpsertActionCreated {
 		t.Fatalf("UpsertDesignDraft = %q, %v (want created)", action, err)
 	}
@@ -258,7 +258,7 @@ func TestRedisKeyEndpointNotFoundAndBadBody(t *testing.T) {
 	// Malformed JSON body -> 400 VALIDATION_INVALID_BODY (bodyErr precedent). Needs an existing
 	// row: the 404 pre-check runs before body parsing.
 	draft := &model.RedisKeyDesign{RepoID: repoID, KeyPattern: "badbody:{id}", Source: "ai"}
-	if _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft); err != nil {
+	if _, _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("PUT", fmt.Sprintf("/api/redis-keys/%d", draft.ID), strings.NewReader("{not-json"))
@@ -291,7 +291,7 @@ func TestRedisKeyWriteRequiresPermission(t *testing.T) {
 	}
 	repoID := designRepo(t, st)
 	draft := &model.RedisKeyDesign{RepoID: repoID, KeyPattern: "noperm:{id}", Source: "ai"}
-	if _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft); err != nil {
+	if _, _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft); err != nil {
 		t.Fatal(err)
 	}
 
@@ -368,11 +368,11 @@ func TestRedisKeyProjectOverlayEnforced(t *testing.T) {
 	}
 
 	draftA := &model.RedisKeyDesign{RepoID: repoA.ID, KeyPattern: "cache:user:{id}", Source: "ai"}
-	if _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draftA); err != nil {
+	if _, _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draftA); err != nil {
 		t.Fatal(err)
 	}
 	draftB := &model.RedisKeyDesign{RepoID: repoB.ID, KeyPattern: "b:queue", Source: "ai"}
-	if _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draftB); err != nil {
+	if _, _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draftB); err != nil {
 		t.Fatal(err)
 	}
 
