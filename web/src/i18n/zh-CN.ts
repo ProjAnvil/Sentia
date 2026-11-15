@@ -159,6 +159,8 @@ export default {
     // design-auto-perception §4.2: perceive-batch dispatch pair
     PERCEPTION_BATCH_EMPTY: '无可探查的代码库：全部被跳过或无权限',
     PERCEPTION_BATCH_NOT_FOUND: '探查批次不存在',
+    // design-auto-perception D2: batch design confirmation empty guard
+    DESIGN_CONFIRM_BATCH_EMPTY: '无可确认的设计：未提交任何设计或全部无权限',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {

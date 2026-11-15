@@ -159,6 +159,8 @@ export default {
     // design-auto-perception §4.2: perceive-batch dispatch pair
     PERCEPTION_BATCH_EMPTY: 'Nothing to perceive: every repository was skipped or denied',
     PERCEPTION_BATCH_NOT_FOUND: 'Perception batch not found',
+    // design-auto-perception D2: batch design confirmation empty guard
+    DESIGN_CONFIRM_BATCH_EMPTY: 'Nothing to confirm: no design ids supplied or allowed',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

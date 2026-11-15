@@ -148,6 +148,12 @@ const (
 	// second.
 	PERCEPTION_BATCH_EMPTY     Code = "PERCEPTION_BATCH_EMPTY"
 	PERCEPTION_BATCH_NOT_FOUND Code = "PERCEPTION_BATCH_NOT_FOUND"
+	// Design-auto-perception spec D2 (2026-11-15) appends the batch design
+	// confirmation guard (+1): 70 + 1 = 71 registered. POST
+	// /api/designs/confirm-batch rejects a request carrying nothing eligible to
+	// confirm — no items, only empty id lists, or every id excluded by the
+	// per-item project-overlay precheck (i18n key err.DESIGN_CONFIRM_BATCH_EMPTY).
+	DESIGN_CONFIRM_BATCH_EMPTY Code = "DESIGN_CONFIRM_BATCH_EMPTY"
 )
 
 func init() {
@@ -401,4 +407,12 @@ func init() {
 	// server.go handlePerceptionBatchView (unknown batch id) and
 	// handlePerceiveBatch (append-retry into a batch id no task carries).
 	Register(PERCEPTION_BATCH_NOT_FOUND, 404, "perception batch not found")
+
+	// --- Design-auto-perception batch design confirmation (spec D2, 2026-11-15) ---
+
+	// server.go handleConfirmDesignBatch: the request carried nothing eligible
+	// to confirm — no items, only empty id lists, or every id denied by the
+	// per-item entity:write + project-overlay precheck (the T12 perceive-batch
+	// family treats an all-denied batch as empty, not 403).
+	Register(DESIGN_CONFIRM_BATCH_EMPTY, 400, "design confirm batch is empty: no ids supplied or allowed")
 }

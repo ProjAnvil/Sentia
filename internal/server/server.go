@@ -438,6 +438,9 @@ func (s *Server) Handler() *fiber.App {
 	// One handler set dispatches to two tables via the kind parameter; redis_key designs keep the legacy endpoints above.
 	s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
 	s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
+	// Batch design confirmation (spec D2, Task 13): explicit id list grouped by kind, one
+	// transaction across the three design tables, idempotent draft->confirmed transitions.
+	api.Post("/designs/confirm-batch", s.handleConfirmDesignBatch)
 
 	// A5 Test cases
 	api.Get("/test-cases", s.handleTestCases)
@@ -3458,6 +3461,175 @@ func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
 		s.touchGraph()
 		return c.JSON(fiber.Map{"ok": true})
 	}
+}
+
+// Per-id design.confirm audit details of the batch endpoint: the outcome of the id inside the
+// batch (the single-confirm family audits the design name; the batch summary row carries the
+// aggregate instead).
+const (
+	confirmOutcomeConfirmed = "confirmed"
+	confirmOutcomeSkipped   = "skipped"
+)
+
+// handleConfirmDesignBatch finalizes many design drafts in ONE transaction (spec D2, Task 13):
+// POST /api/designs/confirm-batch {items:[{kind, ids}]}, kind ∈ enum|database|redis_key. Every id
+// passes the SAME entity:write + project-overlay gate as the single confirms, resolved with
+// batched lookups (one id+repo projection per kind, one ProjectsOfRepos, one memoized overlay
+// decision per DISTINCT project; a globally entitled caller skips the lookups entirely). A denied
+// id is excluded and reported in the forbidden breakdown instead of failing the request — the
+// T12 perceive-batch family rule (partial acceptance, no per-denial rbac.denied rows): a 403
+// mid-batch would abort legitimately confirmable rows, so forbidden ids are skipped with the
+// breakdown carrying the detail. The store runs the idempotent bulk form — WHERE id IN (...)
+// AND status='draft' — so already-confirmed/nonexistent ids come back skipped and a concurrent
+// single confirm on the same id cannot double-transition (Review Focus 2). skipped counts every
+// non-confirmed id (already-confirmed, nonexistent, forbidden); nothing eligible at all (empty
+// items, all-empty id lists, every id denied) -> 400 DESIGN_CONFIRM_BATCH_EMPTY, the T12
+// all-denied-is-empty behavior. After commit: one design.confirm audit row per eligible id
+// (detail = outcome), one design.confirm_batch summary (counts + kinds), ONE touchGraph.
+func (s *Server) handleConfirmDesignBatch(c *fiber.Ctx) error {
+	var body struct {
+		Items []struct {
+			Kind string  `json:"kind"`
+			IDs  []int64 `json:"ids"`
+		} `json:"items"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	// Merge same-kind items and dedupe ids within a kind (duplicate submits count once); ids
+	// under different kinds are different rows and stay separate. kindsOrder keeps the request's
+	// first-appearance order so audits and the summary are deterministic.
+	kindOf := map[string]store.DesignKind{
+		string(store.DesignKindEnum):     store.DesignKindEnum,
+		string(store.DesignKindDatabase): store.DesignKindDatabase,
+		string(store.DesignKindRedisKey): store.DesignKindRedisKey,
+	}
+	requested := map[store.DesignKind][]int64{}
+	seen := map[store.DesignKind]map[int64]bool{}
+	kindsOrder := []store.DesignKind{}
+	for _, it := range body.Items {
+		kind, ok := kindOf[it.Kind]
+		if !ok {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("unknown design kind %q", it.Kind))
+		}
+		if _, first := requested[kind]; !first {
+			requested[kind] = []int64{}
+			seen[kind] = map[int64]bool{}
+			kindsOrder = append(kindsOrder, kind)
+		}
+		for _, id := range it.IDs {
+			if id <= 0 {
+				return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+					"design ids must be positive integers")
+			}
+			if seen[kind][id] {
+				continue
+			}
+			seen[kind][id] = true
+			requested[kind] = append(requested[kind], id)
+		}
+	}
+	total := 0
+	for _, ids := range requested {
+		total += len(ids)
+	}
+	if total == 0 {
+		return errcode.Fail(c, errcode.DESIGN_CONFIRM_BATCH_EMPTY)
+	}
+	// Per-item gate, T12 shape: one hoisted global decision (zero lookups for global writers),
+	// else batched row lookups + one memoized overlay probe per DISTINCT project. A design row
+	// deleted mid-flight reads as project 0 — the same miss semantics projectOfDesign had.
+	u := userOf(c)
+	allowed := map[store.DesignKind][]int64{}
+	forbidden := []int64{}
+	if s.St.Allowed(u, "entity:write") {
+		for kind, ids := range requested {
+			allowed[kind] = ids
+		}
+	} else {
+		refs := map[store.DesignKind][]store.DesignRef{}
+		repoIDs := []int64{}
+		for _, kind := range kindsOrder {
+			r, err := s.St.ListDesignRefs(kind, requested[kind])
+			if err != nil {
+				return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+			}
+			refs[kind] = r
+			for _, ref := range r {
+				repoIDs = append(repoIDs, ref.RepoID)
+			}
+		}
+		projects := s.St.ProjectsOfRepos(repoIDs)
+		overlayOK := map[int64]bool{}
+		for _, kind := range kindsOrder {
+			repoOf := make(map[int64]int64, len(refs[kind])) // design id -> repo id
+			for _, ref := range refs[kind] {
+				repoOf[ref.ID] = ref.RepoID
+			}
+			for _, id := range requested[kind] {
+				project := int64(0)
+				if repoID, ok := repoOf[id]; ok {
+					project = projects[repoID]
+				}
+				ok, decided := overlayOK[project]
+				if !decided {
+					ok = s.St.AllowedWithProject(u, "entity:write", project)
+					overlayOK[project] = ok
+				}
+				if !ok {
+					forbidden = append(forbidden, id)
+					continue
+				}
+				allowed[kind] = append(allowed[kind], id)
+			}
+		}
+	}
+	eligible := 0
+	for _, ids := range allowed {
+		eligible += len(ids)
+	}
+	if eligible == 0 {
+		// Every id was denied (T12 family: an all-denied batch is empty, not 403).
+		return errcode.Fail(c, errcode.DESIGN_CONFIRM_BATCH_EMPTY)
+	}
+	confirmedSets, err := s.St.ConfirmDesignBatch(allowed)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	// skipped covers every requested id that is not confirmed: already-confirmed, nonexistent,
+	// and forbidden alike (the forbidden breakdown lists the denied subset).
+	confirmed := 0
+	for _, set := range confirmedSets {
+		confirmed += len(set)
+	}
+	kinds := make([]string, 0, len(kindsOrder))
+	for _, k := range kindsOrder {
+		kinds = append(kinds, string(k))
+	}
+	for _, kind := range kindsOrder {
+		ids := allowed[kind]
+		if len(ids) == 0 {
+			continue
+		}
+		confirmedSet := map[int64]bool{}
+		for _, id := range confirmedSets[kind] {
+			confirmedSet[id] = true
+		}
+		entityType := designEntityType(kind)
+		for _, id := range ids {
+			detail := confirmOutcomeSkipped
+			if confirmedSet[id] {
+				detail = confirmOutcomeConfirmed
+			}
+			s.St.Audit(u.ID, u.Name, "design.confirm", entityType, id, detail)
+		}
+	}
+	s.St.Audit(u.ID, u.Name, "design.confirm_batch", "design_batch", 0,
+		fmt.Sprintf("confirmed=%d skipped=%d forbidden=%d kinds=%v",
+			confirmed, total-confirmed, len(forbidden), kinds))
+	s.touchGraph() // ONE rebuild: every DEFINES edge of the batch lands together
+	return c.JSON(fiber.Map{"confirmed": confirmed, "skipped": total - confirmed, "forbidden": forbidden})
 }
 
 // designRowID: row primary key (used as the audit entity_id).

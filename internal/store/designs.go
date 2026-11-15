@@ -7,6 +7,8 @@ package store
 import (
 	"fmt"
 
+	"gorm.io/gorm"
+
 	"sentia/internal/model"
 )
 
@@ -352,4 +354,73 @@ func (s *Store) ConfirmDesign(kind DesignKind, id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// DesignRef is the minimal design-row projection the batch endpoints need: the row id plus repo
+// ownership (project-overlay authorization resolves the project from the repo, never from the
+// design row itself).
+type DesignRef struct {
+	ID     int64
+	RepoID int64
+}
+
+// ListDesignRefs projects id+repo_id for the given ids in ONE query per kind (the batch-confirm
+// authorization lookup; missing ids are simply absent from the result).
+func (s *Store) ListDesignRefs(kind DesignKind, ids []int64) ([]DesignRef, error) {
+	table, err := kind.table()
+	if err != nil {
+		return nil, err
+	}
+	var refs []DesignRef
+	if err := s.db.Table(table).Select("id", "repo_id").Where("id IN ?", ids).Find(&refs).Error; err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
+// ConfirmDesignBatch transitions draft -> confirmed for many ids across kinds in ONE transaction
+// (spec D2: all kinds commit or roll back together). Per kind it runs the idempotent bulk form of
+// ConfirmDesign — UPDATE ... SET status='confirmed' WHERE id IN (...) AND status='draft' RETURNING
+// id — so rows already confirmed (or nonexistent) are untouched and a concurrent single confirm on
+// the same id can never double-transition (the draft guard IS the transition). The UPDATE is the
+// transaction's first statement per kind: it takes SQLite's write lock outright (busy_timeout
+// applies), never upgrading a read snapshot — a SELECT-then-UPDATE shape would deadlock as
+// "database is locked" under concurrent single confirms (snapshot upgrades ignore busy_timeout).
+// RETURNING yields exactly the transitioning ids (rows-affected alone cannot say WHICH ids
+// confirmed, and the per-id audit needs the outcome). Returns, per kind, the ids that actually
+// transitioned; the caller derives skipped = eligible minus confirmed. Unknown kinds roll the
+// whole batch back.
+func (s *Store) ConfirmDesignBatch(batches map[DesignKind][]int64) (map[DesignKind][]int64, error) {
+	out := make(map[DesignKind][]int64, len(batches))
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		for kind, ids := range batches {
+			if len(ids) == 0 {
+				continue
+			}
+			table, err := kind.table()
+			if err != nil {
+				return err
+			}
+			q := fmt.Sprintf("UPDATE %s SET status = ?", table)
+			args := []any{designStatusConfirmed}
+			if kind != DesignKindRedisKey {
+				q += ", updated_at = ?" // redis_keys has no updated_at column (ConfirmDesign parity)
+				args = append(args, Now())
+			}
+			q += " WHERE id IN ? AND status = ? RETURNING id"
+			args = append(args, ids, designStatusDraft)
+			var confirmed []int64
+			if err := tx.Raw(q, args...).Scan(&confirmed).Error; err != nil {
+				return err
+			}
+			if len(confirmed) > 0 {
+				out[kind] = confirmed
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
