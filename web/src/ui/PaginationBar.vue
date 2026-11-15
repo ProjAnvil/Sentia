@@ -27,7 +27,17 @@
     </nav>
     <div v-else></div>
     <div class="flex items-center gap-2">
-      <span class="text-xs text-base-content/60">{{ t('pager.summary', { first, last, total }) }}</span>
+      <!-- Page-in-flight spinner (DataTable server mode via serverLoading): spins on the
+           pager side only — the table rows stay mounted while the parent fetches -->
+      <span
+        v-if="loading"
+        class="loading loading-spinner loading-xs"
+        role="status"
+        :aria-label="t('common.loading')"
+      ></span>
+      <!-- Result-count summary is a polite live region (D6 accessibility): page turns and
+           total changes are announced without moving focus -->
+      <span class="text-xs text-base-content/60" aria-live="polite">{{ t('pager.summary', { first, last, total }) }}</span>
       <select
         class="select select-bordered select-xs"
         :value="pageSize"
@@ -52,8 +62,10 @@ const props = withDefaults(
     page: number
     pageSize: number
     sizes?: number[]
+    // Page-in-flight flag forwarded by DataTable's server mode (serverLoading)
+    loading?: boolean
   }>(),
-  { sizes: () => [20, 50] },
+  { sizes: () => [20, 50], loading: false },
 )
 
 const emit = defineEmits<{ 'update:page': [n: number]; 'update:pageSize': [n: number] }>()

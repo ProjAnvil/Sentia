@@ -501,6 +501,8 @@ export default {
     loadFailed: '列表加载失败',
     notFoundTitle: '找不到该内容', notFoundDesc: '内容可能已被删除，或链接不正确。',
     empty: '暂无数据', search: '搜索',
+    // scale-readiness D6: the scrollable table wrapper region's accessible name
+    regionAria: '数据表',
   },
   // Error state card (i18n P1 Task 1): default title / network hint / retry
   errstate: {

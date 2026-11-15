@@ -503,6 +503,8 @@ export default {
     loadFailed: 'Failed to load the list',
     notFoundTitle: 'Content not found', notFoundDesc: 'It may have been deleted, or the link is incorrect.',
     empty: 'No data', search: 'Search',
+    // scale-readiness D6: the scrollable table wrapper region's accessible name
+    regionAria: 'Data table',
   },
   // Error state card (i18n P1 Task 1): default title / network hint / retry
   errstate: {
