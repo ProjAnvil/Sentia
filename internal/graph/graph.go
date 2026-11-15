@@ -48,20 +48,35 @@ type Graph struct {
 func New(st *store.Store, snap string) *Graph {
 	gr := &Graph{snap: snap, g: vectra.New()}
 	gr.rebuild = func() (*vectra.Graph, error) { return build(st) }
-	if snap != "" {
-		if f, err := os.Open(snap); err == nil {
-			loaded, err := vectra.Load(f)
-			f.Close()
-			if err == nil {
-				gr.g = loaded
-				log.Printf("graph: loaded from snapshot (%d nodes / %d edges)", loaded.NodeCount(), loaded.EdgeCount())
-				return gr
-			}
-			log.Println("graph: snapshot corrupted, rebuilding")
-		}
+	gr.mu.Lock()
+	loaded := gr.loadSnapshotLocked()
+	gr.mu.Unlock()
+	if !loaded {
+		gr.Refresh()
 	}
-	gr.Refresh()
 	return gr
+}
+
+// loadSnapshotLocked tries to load the engine graph from gr.snap into gr.g; true when the
+// snapshot loaded. A missing or corrupted snapshot returns false and the caller rebuilds.
+// Callers hold gr.mu (New calls it on a not-yet-shared instance).
+func (gr *Graph) loadSnapshotLocked() bool {
+	if gr.snap == "" {
+		return false
+	}
+	f, err := os.Open(gr.snap)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	loaded, err := vectra.Load(f)
+	if err != nil {
+		log.Println("graph: snapshot corrupted, rebuilding")
+		return false
+	}
+	gr.g = loaded
+	log.Printf("graph: loaded from snapshot (%d nodes / %d edges)", loaded.NodeCount(), loaded.EdgeCount())
+	return true
 }
 
 // build builds the graph wholesale from SQLite.
@@ -220,6 +235,12 @@ func SplitKey(key string) (string, int64) {
 func (gr *Graph) Refresh() {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
+	gr.rebuildLocked()
+}
+
+// rebuildLocked swaps in a wholesale rebuild from SQLite and saves the snapshot (the body of
+// Refresh under the lock; Reopen reuses it after retargeting snap).
+func (gr *Graph) rebuildLocked() {
 	g, err := gr.rebuild()
 	if err != nil {
 		log.Println("graph: rebuild failed: ", err)
@@ -232,6 +253,31 @@ func (gr *Graph) Refresh() {
 	}
 	log.Printf("graph: rebuilt (%d nodes / %d edges)", g.NodeCount(), g.EdgeCount())
 	gr.saveLocked()
+}
+
+// Reopen retargets the graph to a new snapshot path (D7 storage.dataDir migration): the
+// current engine graph is closed WITHOUT saving to the old path (the migration moved the
+// snapshot file already — saving would recreate a stray copy at the old root), snap is
+// updated, and the graph loads the snapshot at the new path or rebuilds from SQLite when
+// none exists there yet. The *Graph pointer stays valid for every holder (the chatbot bot,
+// cmd/sentia's deferred Close keeps saving to the CURRENT path) — replacing the instance
+// would strand holders on a closed graph.
+func (gr *Graph) Reopen(snap string) {
+	gr.mu.Lock()
+	defer gr.mu.Unlock()
+	if gr.debounce != nil {
+		gr.debounce.Stop()
+		gr.debounce = nil
+	}
+	if gr.g != nil {
+		_ = gr.g.Close()
+	}
+	gr.snap = snap
+	gr.g = vectra.New()
+	if gr.loadSnapshotLocked() {
+		return
+	}
+	gr.rebuildLocked()
 }
 
 // RefreshDebounced: debounced rebuild (high-frequency change scenarios).

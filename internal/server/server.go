@@ -80,6 +80,12 @@ type Server struct {
 	// scan.
 	scanMu   sync.Mutex
 	scanProg map[int64]*scanProgress
+	// graphPath is the materials.vg snapshot path under the effective storage root (D7):
+	// derived at New and re-derived by reloadGraph only — the vg path is read at open/reload
+	// time, so a storage.dataDir change alone never swaps the open graph (unlike the per-use
+	// repos/scv consumers). graphMu guards graphPath and the reload swap.
+	graphMu   sync.Mutex
+	graphPath string
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
@@ -104,6 +110,10 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 			// settings-page changes take effect on the next scan, no restart.
 			NewModel: func() (language.ChatModel, error) { return perception.NewChatModel(st) },
 		})}
+	// D7: the Server owns the materials.vg path. cmd/sentia opens the initial graph with
+	// MaterialsGraphPath so both sides resolve identically (storage.dataDir wins over the
+	// startup DataDir); reloadGraph re-derives it after the storage migration moves the file.
+	s.graphPath = MaterialsGraphPath(st, dataDir)
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
 	// are kept as-is and only bound to registry codes here — exits without an explicit code
 	// still resolve to one via Respond's second-level decoding. Idempotent: re-registering the same sentinel is a no-op.
@@ -1158,7 +1168,7 @@ func (s *Server) scvStructureHome() (home string, up bool) {
 	if s.scv != nil && s.scv.Home != "" {
 		return s.scv.Home, s.scv.Available()
 	}
-	return filepath.Join(s.DataDir, "scv"), false
+	return s.scvHome(), false
 }
 
 // senseSem caps the concurrency of post-registration async perception (avoids clone/index IO storms when batch-registering via scan onboarding).
@@ -1186,7 +1196,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	// D6 registration is synchronous: the repo row must not survive a failed materialization.
-	// The target dir is <DataDir>/repos/<id> and GORM assigns the ID on insert, so the guarded
+	// The target dir is <storageRoot>/repos/<id> (repoDir) and GORM assigns the ID on insert, so the guarded
 	// flow is insert -> materialize -> delete-on-failure — from the API's viewpoint the row never
 	// existed (a DeleteRepo failure is logged, not fatal: the orphaned row keeps the repoLocalPath
 	// backfill channel as its safety net).
@@ -1199,7 +1209,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		}
 		// Never leave this registration's dir behind; RemoveAll on a link unlinks only the link
 		// (the linked original tree is untouched).
-		if rmErr := os.RemoveAll(filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", body.Repo.ID))); rmErr != nil {
+		if rmErr := os.RemoveAll(s.repoDir(body.Repo.ID)); rmErr != nil {
 			log.Printf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -1325,13 +1335,13 @@ func isDefinitiveCloneRefusal(err error) bool {
 }
 
 // materializeRepoCopy materializes the repo's local copy at registration time (D6): a remote
-// URL clones synchronously into <DataDir>/repos/<id> under the clone budget; a local path is
+// URL clones synchronously into <storageRoot>/repos/<id> (repoDir) under the clone budget; a local path is
 // linked there through repoLocalPath (single source of the linking discipline: absolutized
 // target, idempotent, empty path keeps the legacy no-link contract). The repo ID names the
 // target dir and GORM assigns it on insert, so this runs after CreateRepo inside the guarded
 // delete-on-failure flow of handleCreateRepo.
 func (s *Server) materializeRepoCopy(repo *model.Repo, token string) error {
-	dir := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", repo.ID))
+	dir := s.repoDir(repo.ID)
 	if !gitutil.IsRemoteURL(repo.URL) {
 		_, err := s.repoLocalPath(repo)
 		return err
@@ -1642,15 +1652,90 @@ func DefaultDataDir() string {
 	return filepath.Join(home, ".sentia")
 }
 
+// settingStorageDataDir is the settings key (D7) overriding the startup data directory for
+// the path-joining storage consumers: a non-empty ABSOLUTE path wins, anything else falls
+// back to the startup DataDir (empty = follow the startup root).
+const settingStorageDataDir = "storage.dataDir"
+
+// materialsVGFile is the material graph snapshot file name under the storage root.
+const materialsVGFile = "materials.vg"
+
+// resolveStorageRoot resolves the effective storage root (D7): the storage.dataDir setting
+// wins while it is a non-empty ABSOLUTE path — a relative value would resolve against the
+// process CWD (rejected per the filepath discipline, D8) — anything else falls back to the
+// startup dataDir. Reads the store on every call so setting changes apply without a restart.
+func resolveStorageRoot(st *store.Store, dataDir string) string {
+	if v := st.GetSetting(settingStorageDataDir); v != "" && filepath.IsAbs(v) {
+		return v
+	}
+	return dataDir
+}
+
+// storageRoot returns the effective storage root for the path-joining consumers (repos dir,
+// scv home, materials.vg): the storage.dataDir setting (non-empty absolute) wins over the
+// startup DataDir, re-read from the DB on every call — a settings change takes effect on the
+// next use, no restart. NOT for the store/vault themselves (they live at the startup DataDir
+// and never move at runtime) and not for the open graph (its vg path is read at open/reload
+// time only, see reloadGraph).
+func (s *Server) storageRoot() string {
+	return resolveStorageRoot(s.St, s.DataDir)
+}
+
+// MaterialsGraphPath returns the materials.vg snapshot path under the effective storage root
+// (D7). Exported so cmd/sentia opens the initial graph at the same path the Server later
+// reloads to — main.go keeps constructing the graph, the path derivation lives server-side.
+// The path is read at open/reload time only: changing storage.dataDir does not hot-swap the
+// open graph (reloadGraph does, explicitly).
+func MaterialsGraphPath(st *store.Store, dataDir string) string {
+	return filepath.Join(resolveStorageRoot(st, dataDir), materialsVGFile)
+}
+
+// repoDir returns the local-copy dir of a repo, <storageRoot>/repos/<id> (D7): the single
+// path assembler for the repos tree (T3 review flagged the join being repeated in ~3 places
+// — registration rollback, materialization, and lazy resolution must not drift). Routed
+// through storageRoot() so the storage.dataDir setting relocates every consumer at once;
+// read per use (hot).
+func (s *Server) repoDir(id int64) string {
+	return filepath.Join(s.storageRoot(), "repos", fmt.Sprintf("%d", id))
+}
+
+// scvHome returns the SCV structure home, <storageRoot>/scv (D7): shared by the structure
+// read side (scvStructureHome) and the agent-mode engine branch so snapshots always resolve
+// under the effective root. Read per use (hot). (The scvembed Deps.Home and scvrun.Detect
+// are bound at construction time — the exec-engine detection stays startup-pinned by design.)
+func (s *Server) scvHome() string {
+	return filepath.Join(s.storageRoot(), "scv")
+}
+
+// reloadGraph re-derives the materials.vg path from storageRoot() and reopens the graph
+// there (D7): the old engine handle is closed WITHOUT saving to the old path (the T5
+// storage migration moves the vg file before calling this; saving would recreate a stray
+// copy at the old root) and the graph loads the snapshot at the new root, rebuilding from
+// SQLite when it is not there yet. Explicit-only — a storage.dataDir change alone never
+// hot-swaps the open graph (the vg path is read at open/reload time). The *graph.Graph
+// handle is unchanged (Graph.Reopen swaps the engine graph under its own lock): every
+// holder — the chatbot bot, cmd/sentia's deferred Close — keeps a valid, saving handle;
+// replacing the instance would strand them on a closed graph.
+func (s *Server) reloadGraph() {
+	s.graphMu.Lock()
+	defer s.graphMu.Unlock()
+	if s.G == nil {
+		return
+	}
+	s.graphPath = MaterialsGraphPath(s.St, s.DataDir)
+	s.G.Reopen(s.graphPath)
+}
+
 // repoLocalPath resolves the local path of a repo (D6): a local-path repo (URL not remote, existing
-// LocalPath wins as the link target, absolutized before linking) is linked into DataDir/repos/<id> via
-// gitutil.EnsureLink and the link path is returned — legacy rows that predate linking are linked lazily
-// on first touch (backfill), and the DB LocalPath keeps recording the ORIGINAL path (never the link) so
-// repeated calls stay idempotent; a remote git URL ignores the DB LocalPath and always CloneOrPulls into DataDir/repos/<id>
+// LocalPath wins as the link target, absolutized before linking) is linked into storageRoot()/repos/<id>
+// (repoDir) via gitutil.EnsureLink and the link path is returned — legacy rows that predate linking are
+// linked lazily on first touch (backfill), and the DB LocalPath keeps recording the ORIGINAL path (never
+// the link) so repeated calls stay idempotent; a remote git URL ignores the DB LocalPath and always
+// CloneOrPulls into repoDir
 // then writes it back — short-circuiting on the first-cloned LocalPath would freeze the baseline of
 // SenseRepo/dispatched perception forever (force semantics: every perception pulls the remote tip first).
 func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
-	dir := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", repo.ID))
+	dir := s.repoDir(repo.ID)
 	if !gitutil.IsRemoteURL(repo.URL) {
 		target := repo.LocalPath
 		if target == "" {
@@ -1664,7 +1749,7 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 		}
 		// Absolutize the target before linking: os.Symlink stores it verbatim, and a storable
 		// relative URL/LocalPath would become a relative link resolved against the link's own
-		// directory (<DataDir>/repos, not the process CWD) — pointing reads at the wrong tree.
+		// directory (<storageRoot>/repos, not the process CWD) — pointing reads at the wrong tree.
 		abs, err := filepath.Abs(target)
 		if err != nil {
 			return "", fmt.Errorf("resolve repo path %q to absolute: %w", target, err)
@@ -1692,7 +1777,7 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 
 // repoRoot resolves the local working-copy root by repoID — the single entry point for MCP tools (mcpserver.go)
 // and the file APIs, sharing the same repoLocalPath rules as SenseRepo (single source of truth:
-// local repos are linked into DataDir/repos/<id>; remote repos CloneOrPull there), so call sites
+// local repos are linked into storageRoot()/repos/<id>; remote repos CloneOrPull there), so call sites
 // cannot drift by assembling DataDir paths themselves.
 func (s *Server) repoRoot(repoID int64) (string, error) {
 	repo, err := s.St.GetRepo(repoID)
@@ -1925,7 +2010,7 @@ func (s *Server) runScvAgent(repoID int64, root string, force bool, lang string)
 	if lang == "" {
 		lang = "zh"
 	}
-	home := filepath.Join(s.DataDir, "scv")
+	home := s.scvHome()
 	res, err := s.scvEmbed.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, lang, func(ev scvrun.Event) {
 		switch ev.Type {
 		case "stage_started":

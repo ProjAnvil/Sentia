@@ -1207,6 +1207,11 @@ var KnownSettings = map[string]struct {
 	// REPO_CLONE_TIMEOUT; empty/invalid falls back to 300 (parsed server-side,
 	// agent.max_budget_usd precedent).
 	"repo.cloneTimeoutSeconds": {false, "Repo Clone Timeout (seconds)"},
+	// Storage root override (design-auto-perception D7): when set to a non-empty
+	// absolute path, the path-joining storage consumers (repos dir, scv home,
+	// materials.vg) resolve under it instead of the startup data directory; empty
+	// = follow the startup root. Read hot (per use); non-secret.
+	"storage.dataDir": {false, "Storage Data Directory"},
 }
 
 // SetSetting writes a setting; secret items are encrypted. Empty value = delete.

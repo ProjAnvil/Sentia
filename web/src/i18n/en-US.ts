@@ -43,6 +43,8 @@ export default {
     },
     // design-auto-perception D6: registration clone budget (seconds)
     repo: { cloneTimeoutSeconds: 'Repo clone timeout (seconds)' },
+    // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
+    storage: { dataDir: 'Storage data directory' },
   },
   common: {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',

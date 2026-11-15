@@ -43,6 +43,8 @@ export default {
     },
     // design-auto-perception D6: registration clone budget (seconds)
     repo: { cloneTimeoutSeconds: '注册克隆超时（秒）' },
+    // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
+    storage: { dataDir: '存储数据目录' },
   },
   common: {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',

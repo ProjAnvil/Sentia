@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -137,7 +136,11 @@ func serve() {
 		log.Println("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
 	}
 	eng := workflow.New(st, provider)
-	g := graph.New(st, filepath.Join(*dataDir, "materials.vg"))
+	// D7: the materials.vg path derivation lives in the server package (storage.dataDir
+	// setting wins over the startup --data dir); main only opens the initial graph, and
+	// server.MaterialsGraphPath guarantees the initial open and the server's later
+	// reloadGraph resolve to the same file.
+	g := graph.New(st, server.MaterialsGraphPath(st, *dataDir))
 	defer g.Close()
 	bot := chatbot.New(st, provider, g)
 	srv, err := server.New(st, vault, eng, bot, provider, *addr, *dataDir, g)
