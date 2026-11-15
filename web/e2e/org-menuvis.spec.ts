@@ -91,7 +91,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
   test('Org 第三 tab 勾选矩阵：逐 cell 即时保存、admin 列锁定、派生不可见 disabled', async ({ page }) => {
     await login(page, ADMIN)
     await page.goto('/settings/org')
-    await page.getByRole('button', { name: '菜单可见性' }).click()
+    await page.getByRole('tab', { name: '菜单可见性' }).click()
     // 分组头行 + 菜单行渲染（spec §12 分组头 colspan 分隔行）
     await expect(page.getByText('研发流程')).toBeVisible()
     await expect(page.getByText('物料管理')).toBeVisible()
@@ -180,5 +180,36 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     // 被拒请求不得落库
     const snap = await page.request.get('/api/menu-visibility', { headers: admin }).then((r) => r.json())
     expect(snap.overrides).toEqual([])
+  })
+})
+
+// 四态契约 + ARIA tabs（review #2/#15 2026-11-15）：users 列表 GET 失败此前渲染成空表格；
+// tabs 是裸 button 无 tablist 语义（Plugins.vue 同页已是 role=tab 范式）。
+test.describe('Org 四态与 ARIA tabs', () => {
+  test('users 列表加载失败显示错误态而非空表格', async ({ page }) => {
+    await login(page, ADMIN)
+    await page.route('**/api/users', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL', error: 'mock users failure' }) })
+      } else {
+        await route.fetch()
+      }
+    })
+    await page.goto('/settings/org')
+
+    await expect(page.getByText('加载失败')).toBeVisible()
+    await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
+    await expect(page.getByTestId('org-users-table')).toHaveCount(0)
+  })
+
+  test('tabs 暴露 tablist/tab/aria-selected 语义', async ({ page }) => {
+    await login(page, ADMIN)
+    await page.goto('/settings/org')
+
+    const tablist = page.getByRole('tablist')
+    await expect(tablist).toBeVisible()
+    await expect(tablist.getByRole('tab')).toHaveCount(3)
+    await expect(tablist.getByRole('tab', { name: '人员' })).toHaveAttribute('aria-selected', 'true')
+    await expect(tablist.getByRole('tab', { name: '角色 × 动作矩阵' })).toHaveAttribute('aria-selected', 'false')
   })
 })

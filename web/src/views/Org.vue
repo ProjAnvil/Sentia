@@ -1,12 +1,19 @@
 <template>
   <div>
-    <div class="tabs tabs-bordered mb-4">
-      <button class="tab" :class="{ 'tab-active': tab === 'users' }" @click="tab = 'users'">{{ t('org.usersTab') }}</button>
-      <button class="tab" :class="{ 'tab-active': tab === 'matrix' }" @click="tab = 'matrix'">{{ t('org.matrixTab') }}</button>
-      <button class="tab" :class="{ 'tab-active': tab === 'menuvis' }" @click="openMenuVis()">{{ t('org.menuVisTab') }}</button>
+    <!-- ARIA tabs (review #15): Plugins.vue already uses the role=tab pattern; arrow keys
+         roam focus, roving tabindex follows the daisyUI tab-active styling. -->
+    <div class="tabs tabs-bordered mb-4" role="tablist" :aria-label="t('org.tabsLabel')" @keydown="onTabKeydown">
+      <button role="tab" class="tab" :class="{ 'tab-active': tab === 'users' }" :aria-selected="tab === 'users'" :tabindex="tab === 'users' ? 0 : -1" @click="tab = 'users'">{{ t('org.usersTab') }}</button>
+      <button role="tab" class="tab" :class="{ 'tab-active': tab === 'matrix' }" :aria-selected="tab === 'matrix'" :tabindex="tab === 'matrix' ? 0 : -1" @click="tab = 'matrix'">{{ t('org.matrixTab') }}</button>
+      <button role="tab" class="tab" :class="{ 'tab-active': tab === 'menuvis' }" :aria-selected="tab === 'menuvis'" :tabindex="tab === 'menuvis' ? 0 : -1" @click="openMenuVis()">{{ t('org.menuVisTab') }}</button>
     </div>
 
     <div v-if="tab === 'users'">
+      <!-- Four-state contract (review #2): users GET failure previously rendered an empty
+           table — migrated to useAsyncPage; the banner below stays gated on loaded data. -->
+      <PageSkeleton v-if="loading" variant="table" :count="4" />
+      <ErrorState v-else-if="error" :error="error" @retry="reload" />
+      <template v-else>
       <!-- Empty-state guide (onboarding spec UI §4.4): only the bootstrap admin
            exists. Gated on users being loaded so populated orgs never see the
            banner flash before the first GET resolves (review M7). -->
@@ -28,7 +35,7 @@
           @click="openCreate"
         >{{ t('org.invite') }}</button>
       </div>
-      <div class="card bg-base-100 shadow-sm">
+      <div class="card bg-base-100 shadow-sm overflow-x-auto">
         <table data-testid="org-users-table" class="table table-zebra">
           <thead><tr><th>{{ t('org.name') }}</th><th>{{ t('org.email') }}</th><th>{{ t('org.groups') }}</th><th>{{ t('org.activeGroup') }}</th><th>{{ t('org.admin') }}</th><th>{{ t('org.credentialStatus') }}</th><th></th></tr></thead>
           <tbody>
@@ -47,12 +54,14 @@
                 <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="del(row)">{{ t('org.del') }}</button>
               </td>
             </tr>
+            <tr v-if="!users.length"><td colspan="7" class="text-center text-base-content/40 py-8">{{ t('org.noUsers') }}</td></tr>
           </tbody>
         </table>
       </div>
+      </template>
     </div>
 
-    <div v-else-if="tab === 'matrix'" class="card bg-base-100 shadow-sm">
+    <div v-else-if="tab === 'matrix'" class="card bg-base-100 shadow-sm overflow-x-auto">
       <table class="table table-zebra table-sm">
         <thead><tr><th>{{ t('org.action') }}</th><th v-for="g in roles" :key="g" class="text-center">{{ groupName(g) }}</th></tr></thead>
         <tbody>
@@ -210,13 +219,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import CredentialCell from '../ui/CredentialCell.vue'
 import PresetProvision from '../ui/PresetProvision.vue'
+import PageSkeleton from '../ui/PageSkeleton.vue'
+import ErrorState from '../ui/ErrorState.vue'
+import { useAsyncPage } from '../ui/useAsyncPage'
 import { copyText } from '../ui/clipboard'
 import { useForm } from '../ui/useForm'
 import { actionName, rbacDeniedText, groupName, menuLabel } from '../ui/labels'
@@ -229,10 +241,37 @@ const canMatrix = computed(() => auth.can('matrix:write'))
 const orgDeniedText = rbacDeniedText(['org:write'])
 const matrixDeniedText = rbacDeniedText(['matrix:write'])
 
-const users = ref<any[]>([])
-const matrix = ref<any[]>([])
-const groups = ref<any[]>([])
+// Four-state data source (review #2): the three base GETs are page-level per the
+// useAsyncPage contract (_silent — failures surface via ErrorState, not toasts).
+interface OrgPageData { users: any[]; matrix: any[]; groups: any[] }
+const { data, loading, error, reload } = useAsyncPage<OrgPageData>(async () => {
+  const [{ data: u }, { data: m }, { data: g }] = await Promise.all([
+    api.get('/users', { _silent: true }),
+    api.get('/matrix', { _silent: true }),
+    api.get('/groups', { _silent: true }),
+  ])
+  return { users: u || [], matrix: m || [], groups: g || [] }
+})
+const users = computed(() => data.value?.users || [])
+const matrix = computed(() => data.value?.matrix || [])
+const groups = computed(() => data.value?.groups || [])
 const tab = ref<'users' | 'matrix' | 'menuvis'>('users')
+// Roving tabindex support (review #15): ArrowLeft/Right move between the three tabs.
+const TAB_ORDER = ['users', 'matrix', 'menuvis'] as const
+function onTabKeydown(e: KeyboardEvent) {
+  const idx = TAB_ORDER.indexOf(tab.value)
+  const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+  if (!delta) return
+  e.preventDefault()
+  const next = TAB_ORDER[(idx + delta + TAB_ORDER.length) % TAB_ORDER.length]
+  tab.value = next
+  if (next === 'menuvis') openMenuVis()
+  // Focus the newly active tab once Vue re-renders tabindex
+  requestAnimationFrame(() => {
+    const el = (e.currentTarget as HTMLElement)?.querySelector(`[tabindex="0"]`) as HTMLElement | null
+    el?.focus()
+  })
+}
 const dlg = ref(false)
 const saving = ref(false)
 // Onboarding spec UI §4.4/§4.5: preset modal host + invite autogen state
@@ -259,20 +298,12 @@ const roles = ['product', 'development', 'testing', 'operations', 'architect', '
 const groupNames = computed(() => groups.value.map((g) => g.name))
 const actions = computed(() => [...new Set(matrix.value.map((m: any) => m.action))].sort())
 
-async function load() {
-  const [{ data: u }, { data: m }, { data: g }] = await Promise.all([
-    api.get('/users'), api.get('/matrix'), api.get('/groups'),
-  ])
-  users.value = u
-  matrix.value = m
-  groups.value = g
-}
 const isAllowed = (role: string, action: string) =>
   matrix.value.some((m: any) => m.role === role && m.action === action && m.allowed)
 
 async function toggle(role: string, action: string, allowed: boolean) {
   if (!canMatrix.value) return
-  try { await api.put('/matrix', { role, action, allowed }); load() }
+  try { await api.put('/matrix', { role, action, allowed }); reload() }
   catch (e) { toast(errMsg(e), 'error') }
 }
 
@@ -387,7 +418,7 @@ async function save() {
       } else {
         dlg.value = false
       }
-      load()
+      reload()
     } catch (e) { toast(errMsg(e), 'error') }
     finally { saving.value = false }
   })
@@ -407,7 +438,7 @@ async function copyCreated() {
 
 function onPresetFinish(rows: Array<{ email: string }>) {
   presetDlg.value = false
-  load()
+  reload()
   // UI spec §4.4: provisioning from the members page toasts the outcome too.
   if (rows.length) toast(t('preset.toastCreated', { n: rows.length }), 'success')
 }
@@ -422,7 +453,7 @@ async function editGroups(row: any) {
     const has = current.includes(g)
     if (should !== has) await api.post(`/users/${row.id}/groups`, { group: g, member: should })
   }
-  load()
+  reload()
 }
 // Reset = reissue an initial password (spec §6.2): the server mints a fresh
 // mnemonic, the member returns to init; the plaintext shows in the toast once
@@ -433,14 +464,13 @@ async function resetPwd(row: any) {
   try {
     const { data } = await api.post(`/users/${row.id}/password`, { generate_password: true })
     toast(`${t('org.resetDone')} ${data.initial_password}`, 'success')
-    load()
+    reload()
   } catch (e) { toast(errMsg(e), 'error', e?.code) }
 }
 async function del(row: any) {
   if (!canOrg.value) return
   if (!(await confirmDialog(t('org.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   await api.delete(`/users/${row.id}`)
-  load()
+  reload()
 }
-onMounted(load)
 </script>
