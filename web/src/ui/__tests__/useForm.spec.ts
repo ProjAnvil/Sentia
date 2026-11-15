@@ -211,7 +211,7 @@ describe('reset()', () => {
   })
 
   it('applies a partial override on top of the snapshot', () => {
-    const f = useForm({ a: '1', b: '2' }, { a: '1', b: '2' })
+    const f = useForm({}, { a: '1', b: '2' })
     f.form.a = 'x'
     f.reset({ b: '9' })
     expect(f.form.a).toBe('1')

@@ -411,7 +411,7 @@ function openInstall(item: PluginCatalogItem) {
 }
 
 async function confirmInstall() {
-  const item = installTarget
+  const item = installTarget.value
   const reg = registries.value.find((r) => r.id === registryId.value)
   if (!item || !reg || !canWrite.value) return
   installing.value = true

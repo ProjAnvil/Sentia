@@ -106,7 +106,7 @@
             <router-link
               :to="item.path"
               :class="linkClass(item)"
-              :aria-disabled="item.denied || undefined"
+              :aria-disabled="item.denied ? 'true' : undefined"
               :title="isRail ? undefined : item.denied || undefined"
               :data-tip="isRail ? item.name : undefined"
               @click="drawerOpen = false"
@@ -151,7 +151,7 @@
                   <router-link
                     :to="item.path"
                     :class="flyoutLinkClass(item)"
-                    :aria-disabled="item.denied || undefined"
+                    :aria-disabled="item.denied ? 'true' : undefined"
                     :title="item.denied || undefined"
                     @click="onFlyoutChildClick"
                   >
@@ -171,7 +171,7 @@
                   <router-link
                     :to="item.path"
                     :class="linkClass(item)"
-                    :aria-disabled="item.denied || undefined"
+                    :aria-disabled="item.denied ? 'true' : undefined"
                     :title="item.denied || undefined"
                     @click="drawerOpen = false"
                   >
@@ -228,7 +228,7 @@
                   <router-link
                     :to="item.path"
                     :class="flyoutLinkClass(item)"
-                    :aria-disabled="item.denied || undefined"
+                    :aria-disabled="item.denied ? 'true' : undefined"
                     :title="item.denied || undefined"
                     @click="onFlyoutChildClick"
                   >
@@ -248,7 +248,7 @@
                   <router-link
                     :to="item.path"
                     :class="linkClass(item)"
-                    :aria-disabled="item.denied || undefined"
+                    :aria-disabled="item.denied ? 'true' : undefined"
                     :title="item.denied || undefined"
                     @click="drawerOpen = false"
                   >
@@ -265,7 +265,7 @@
             <router-link
               :to="nav.chat.path"
               :class="linkClass(nav.chat)"
-              :aria-disabled="nav.chat.denied || undefined"
+              :aria-disabled="nav.chat.denied ? 'true' : undefined"
               :title="isRail ? undefined : nav.chat.denied || undefined"
               :data-tip="isRail ? nav.chat.name : undefined"
               @click="drawerOpen = false"

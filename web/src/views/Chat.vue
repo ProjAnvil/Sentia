@@ -57,7 +57,7 @@
               :key="j"
               class="text-xs text-primary cursor-pointer hover:underline"
               @click="jump(c)"
-            >[{{ j + 1 }}] {{ c.title }}（{{ c.entity_type }}#{{ c.entity_id }}）</div>
+            >[{{ Number(j) + 1 }}] {{ c.title }}（{{ c.entity_type }}#{{ c.entity_id }}）</div>
           </div>
           <div v-if="m.impacts?.length" class="mt-1">
             <div class="text-xs text-base-content/50 mb-0.5">{{ t('chat.impactsTitle') }}</div>

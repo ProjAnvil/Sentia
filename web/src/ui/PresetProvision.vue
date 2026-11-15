@@ -76,7 +76,7 @@
               <button class="btn btn-xs btn-ghost" :data-testid="`preset-password-copy-${i}`" @click="copy(row.password)">
                 {{ t('common.copy') }}
               </button>
-              <button class="btn btn-xs btn-ghost" :data-testid="`preset-password-regen-${i}`" :disabled="row.regenBusy" @click="regen(row)">
+              <button class="btn btn-xs btn-ghost" :data-testid="`preset-password-regen-${i}`" :disabled="regenBusy.has(row.id)" @click="regen(row)">
                 {{ t('preset.regen') }}
               </button>
             </td>

@@ -25,7 +25,7 @@
       :columns="8"
       :highlight-id="highlightId"
       :searchable="{ placeholder: t('repo.searchPh'), predicate: matchRepo }"
-      @retry="reload"
+      @retry="load"
     >
       <template #columns>
         <th>{{ t('repo.colName') }}</th><th>{{ t('repo.colProject') }}</th><th>{{ t('repo.colUrl') }}</th><th>{{ t('repo.colFiles') }}</th><th>{{ t('repo.colApiGroups') }}</th><th>{{ t('repo.colApis') }}</th><th>{{ t('repo.colDatabases') }}</th><th></th>

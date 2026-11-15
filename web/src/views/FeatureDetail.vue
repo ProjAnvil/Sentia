@@ -611,7 +611,7 @@
                 </div>
                 <p v-else-if="execError" class="text-sm text-error py-6 text-center">
                   {{ t('sysreq.execLoadFailed') }}
-                  <button class="btn btn-xs btn-ghost text-primary" @click="loadExecPipelines()">{{ t('sysreq.retry') }}</button>
+                  <button class="btn btn-xs btn-ghost text-primary" @click="fetchExecPipelines()">{{ t('sysreq.retry') }}</button>
                 </p>
                 <template v-else>
                   <table class="table table-zebra table-sm">

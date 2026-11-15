@@ -3,9 +3,13 @@
   "private": true,
   "version": "0.6.0",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "typecheck": "vue-tsc --noEmit",
     "test:e2e": "playwright test",
     "test:unit": "vitest run",
     "test:unit:coverage": "vitest run --coverage"
@@ -21,6 +25,7 @@
   "devDependencies": {
     "@playwright/test": "^1.65.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.6",
     "@vitejs/plugin-vue": "^5.1.0",
     "@vitest/coverage-v8": "^3.2.7",
     "@vue/test-utils": "^2.5.1",
@@ -28,7 +33,9 @@
     "jsdom": "^29.1.1",
     "lightningcss": "^1.33.0",
     "tailwindcss": "^4.3.5",
+    "typescript": "~5.9",
     "vite": "^5.4.0",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "vue-tsc": "^3.3.14"
   }
 }

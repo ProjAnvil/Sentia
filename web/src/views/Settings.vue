@@ -9,7 +9,7 @@
           <router-link
             :to="item.path"
             :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
-            :aria-disabled="item.denied || undefined"
+            :aria-disabled="item.denied ? 'true' : undefined"
             :title="item.denied || undefined"
           >{{ item.name }}</router-link>
         </li>

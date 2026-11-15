@@ -75,7 +75,7 @@ test.describe('API 接口页 · 入口重组', () => {
       if (r.method() !== 'GET' && r.url().includes('/api/')) mutations.push(`${r.method()} ${r.url()}`)
     })
     await groupSelect.evaluate((el) => {
-      el.value = ''
+      ;(el as HTMLSelectElement).value = ''
       el.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await box.getByRole('button', { name: '保存' }).click()

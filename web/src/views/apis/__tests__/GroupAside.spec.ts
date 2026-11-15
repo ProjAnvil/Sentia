@@ -13,7 +13,9 @@ const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 import GroupAside from '../GroupAside.vue'
 
 function mountAside() {
-  const groups = [{ id: 1, name: '支付', apis: [{ id: 11 }] }]
+  const groups = [
+    { id: 1, name: '支付', apis: [{ id: 11, groupId: 1, name: 'pay-api', endpoint: '/pay', method: 'GET', type: 'HTTP' as const, note: null }] },
+  ]
   return mount(GroupAside, {
     props: { groups, currentId: 1, canWrite: true, repos: [], repoLinks: [] },
     global: { plugins: [i18n] },

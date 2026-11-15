@@ -1,0 +1,19 @@
+{
+  // Baseline type-check gate (2026-11-15 review P0-1): deliberately lenient
+  // (strict:false) so 22k lines get their first-ever check without a big-bang
+  // rewrite. Ratchet options up in later batches; never add @ts-ignore to pass.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "strict": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "jsx": "preserve"
+  },
+  "include": ["src/**/*", "e2e/**/*", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"],
+  "exclude": ["node_modules"]
+}

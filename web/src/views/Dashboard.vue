@@ -24,7 +24,7 @@
               <span
                 class="w-6 h-6 rounded-full flex items-center justify-center text-xs shrink-0"
                 :class="s.done ? 'bg-success text-success-content' : 'bg-base-300 text-base-content/60'"
-              >{{ s.done ? '✓' : i + 1 }}</span>
+              >{{ s.done ? '✓' : Number(i) + 1 }}</span>
               <span class="text-sm" :class="s.done ? 'line-through text-base-content/40' : ''">{{ s.label }}</span>
               <span v-if="s.optional" class="badge badge-xs badge-ghost">{{ t('dash.optional') }}</span>
               <router-link v-if="!s.done" :to="s.route" class="btn btn-xs btn-outline ml-auto">{{ t('dash.goSetup') }}</router-link>
@@ -71,7 +71,7 @@
 
       <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="stat bg-base-100 shadow-sm place-items-center">
-          <div class="stat-title text-xs">{{ featureStateName(k) }}</div>
+          <div class="stat-title text-xs">{{ featureStateName(String(k)) }}</div>
           <div class="stat-value text-2xl text-primary">{{ v }}</div>
         </div>
         <div class="stat bg-base-100 shadow-sm place-items-center">

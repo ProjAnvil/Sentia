@@ -65,9 +65,10 @@ clean: ## 清理构建产物与数据目录（先停后台进程）
 reset: clean ## 清空数据并重新生成演示数据
 	$(MAKE) demo
 
-test: ## 编译检查全部包 + 错误码门禁
+test: ## 编译检查全部包 + 前端 typecheck + 错误码门禁
 	go build ./...
 	go vet ./...
+	cd web && npm run typecheck
 	@$(MAKE) --no-print-directory lint-error-codes
 
 cover: ## 语句覆盖率基线：写 coverage.out（已 gitignore），输出各包百分比+总计

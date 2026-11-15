@@ -183,14 +183,14 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
   return { list: f || [], projects: p }
 })
 const list = computed(() => data.value?.list || [])
-const projects_ = computed(() => data.value?.projects || [])
+const projects = computed(() => data.value?.projects || [])
 
 const matchFeature = (row: any, kw: string) =>
   `${row.title} ${row.project_name || ''}`.toLowerCase().includes(kw.toLowerCase())
 
 function openCreate() {
   if (!canWrite.value) return
-  reset({ project_id: projects_.value[0]?.id ?? null })
+  reset({ project_id: projects.value[0]?.id ?? null })
   api.get('/sprints', { _skipProject: true }).then(({ data }) => (sprints.value = data))
   dlg.value = true
 }
@@ -256,7 +256,7 @@ function stepContent(n: number) {
 
 function openKickoff() {
   if (!canWrite.value) return
-  kickoff.value = { project_id: projects_.value[0]?.id, title: '', url: '' }
+  kickoff.value = { project_id: projects.value[0]?.id, title: '', url: '' }
   kickStep.value = 0
   kickFailed.value = 0
   kickErr.value = ''
