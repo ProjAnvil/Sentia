@@ -539,9 +539,14 @@ type WorkflowNode struct {
 	GateComment string `json:"gate_comment" gorm:"type:text"`
 	// RejectTarget: rejection target step (e.g. B6); empty = re-run this node. B4 shard rejection uses the extended
 	// encoding ("B4:SR123", §9.4 c); the legacy encoding (bare node) stays compatible.
-	RejectTarget string    `json:"reject_target" gorm:"size:32"`
-	Error        string    `json:"error" gorm:"type:text"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	RejectTarget string `json:"reject_target" gorm:"size:32"`
+	Error        string `json:"error" gorm:"type:text"`
+	// Assignee marks the user responsible for the current gate (workflows page,
+	// 2026-11-15): an ownership marker only — it does NOT gate approval
+	// (gateRoleAllowed is unchanged; any group member may still confirm).
+	// Stores the user name, matching the CreatedBy convention.
+	Assignee  string    `json:"assignee" gorm:"size:255"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (WorkflowNode) TableName() string { return "workflow_nodes" }

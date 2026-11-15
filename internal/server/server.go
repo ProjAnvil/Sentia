@@ -476,10 +476,14 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/requirements/:id/repos", s.handleSetReqRepos)
 	api.Post("/features/:id/runs", s.handleStartRun)
 	api.Get("/features/:id/runs", s.handleListRuns)
+	// Workflows page (2026-11-15): global run list. No own require guard — it
+	// rides the api-group feature:read GET gate exactly like GET /runs/:id.
+	api.Get("/runs", s.handleListAllRuns)
 	api.Get("/runs/:id", s.handleGetRun)
 	api.Get("/runs/:id/nodes", s.handleRunNodes)
 	api.Post("/runs/:id/nodes/:node/approve", s.handleGateApprove)
 	api.Post("/runs/:id/nodes/:node/reject", s.handleGateReject)
+	api.Post("/runs/:id/nodes/:node/assign", s.handleNodeAssign)
 	api.Post("/runs/:id/nodes/:node/branch", s.handleBranch)
 	api.Post("/runs/:id/pause", s.handlePause)
 	api.Post("/runs/:id/resume", s.handleResume)
@@ -3642,6 +3646,68 @@ func (s *Server) handleRunNodes(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
+}
+
+// handleListAllRuns serves GET /runs (workflows page): every run with its
+// current-node gate aggregate, ordered by run updated_at DESC. Only
+// status=waiting_gate filters; any other value (or none) lists all runs.
+// Authorization rides the api-group feature:read GET gate, like GET /runs/:id.
+func (s *Server) handleListAllRuns(c *fiber.Ctx) error {
+	list, err := s.St.ListAllRuns(c.Query("status"))
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(list)
+}
+
+// handleNodeAssign serves POST /runs/:id/nodes/:node/assign (workflows page):
+// writes the gate ownership marker (node.Assignee = target user name). The
+// caller needs gate:confirm; the target user must belong to the node's GateRole
+// group (or be admin — gateRoleAllowed is reused unchanged, judged on the
+// looked-up target). Assignment is an ownership marker only: it never gates
+// approval, and a node outside waiting_gate is a coded 409 (the ErrGateNotWaiting
+// sentinel path, same as approve).
+func (s *Server) handleNodeAssign(c *fiber.Ctx) error {
+	u, err := s.require(c, "gate:confirm")
+	if err != nil {
+		return err
+	}
+	rid, _ := idParam(c, "id")
+	node := c.Params("node")
+	var body struct {
+		UserID int64 `json:"user_id"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.UserID <= 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "user_id must be a positive integer")
+	}
+	target, err := s.St.GetUser(body.UserID)
+	if err != nil {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Sprintf("user %d not found", body.UserID))
+	}
+	nodeRow, err := s.St.GetNode(rid, node)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
+	}
+	if !s.gateRoleAllowed(target, nodeRow.GateRole) {
+		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, node, nodeRow.GateRole)
+	}
+	if err := s.St.SetNodeAssignee(rid, node, target.Name); err != nil {
+		// Coded exits: gate-state conflicts surface as 409 via the sentinel
+		// binding (same as approve); a vanished node row keeps 404.
+		if errors.Is(err, store.ErrGateNotWaiting) {
+			return errcode.Respond(c, err)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "gate.assign", "workflow_run", rid,
+		fmt.Sprintf("%s assign to %s", node, target.Name))
+	return c.JSON(fiber.Map{"ok": true})
 }
 
 func (s *Server) handleGateApprove(c *fiber.Ctx) error {

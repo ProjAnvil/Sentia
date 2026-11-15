@@ -149,6 +149,89 @@ func (s *Store) ListRuns(featureID int64) ([]model.WorkflowRun, error) {
 	return out, err
 }
 
+// RunCurrentNode is the gate-facing aggregate of a run's current node
+// (workflows page, 2026-11-15).
+type RunCurrentNode struct {
+	NodeID   string `json:"node_id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	GateRole string `json:"gate_role"`
+	Assignee string `json:"assignee"`
+}
+
+// RunListRow is one row of the global run list (GET /api/runs, workflows page):
+// the run summary (feature_name joined from features.title, ListRuns style)
+// plus the current node's aggregate. Current is nil when the run's current_node
+// has no node row (defensive: CreateRun seeds all eight nodes).
+type RunListRow struct {
+	ID          int64           `json:"id"`
+	FeatureID   int64           `json:"feature_id"`
+	FeatureName string          `json:"feature_name"`
+	Status      string          `json:"status"`
+	CurrentNode string          `json:"current_node"`
+	BranchOf    int64           `json:"branch_of"`
+	CreatedBy   string          `json:"created_by"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	Current     *RunCurrentNode `json:"current"`
+}
+
+// runListFlatRow is the SQL projection of ListAllRuns: run summary columns
+// plus the cur_* aliases of the LEFT JOINed current-node row.
+type runListFlatRow struct {
+	ID          int64     `gorm:"column:id"`
+	FeatureID   int64     `gorm:"column:feature_id"`
+	FeatureName string    `gorm:"column:feature_name"`
+	Status      string    `gorm:"column:status"`
+	CurrentNode string    `gorm:"column:current_node"`
+	BranchOf    int64     `gorm:"column:branch_of"`
+	CreatedBy   string    `gorm:"column:created_by"`
+	CreatedAt   time.Time `gorm:"column:created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
+	CurNodeID   string    `gorm:"column:cur_node_id"`
+	CurTitle    string    `gorm:"column:cur_title"`
+	CurStatus   string    `gorm:"column:cur_status"`
+	CurGateRole string    `gorm:"column:cur_gate_role"`
+	CurAssignee string    `gorm:"column:cur_assignee"`
+}
+
+// ListAllRuns aggregates every run with its current node for the workflows
+// page global list, ordered by run updated_at DESC (most recently active
+// first). Only status="waiting_gate" filters; any other value (including the
+// empty string) returns all runs — the caller's query string passes through.
+func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
+	flat := []runListFlatRow{}
+	q := s.db.Table("workflow_runs AS w").
+		Select(`w.id, w.feature_id, f.title AS feature_name, w.status, w.current_node,
+			w.branch_of, w.created_by, w.created_at, w.updated_at,
+			n.node_id AS cur_node_id, n.title AS cur_title, n.status AS cur_status,
+			n.gate_role AS cur_gate_role, n.assignee AS cur_assignee`).
+		Joins("JOIN features f ON f.id = w.feature_id").
+		Joins("LEFT JOIN workflow_nodes n ON n.run_id = w.id AND n.node_id = w.current_node")
+	if status == "waiting_gate" {
+		q = q.Where("w.status = ?", status)
+	}
+	if err := q.Order("w.updated_at DESC").Scan(&flat).Error; err != nil {
+		return nil, err
+	}
+	out := make([]RunListRow, 0, len(flat))
+	for _, r := range flat {
+		row := RunListRow{
+			ID: r.ID, FeatureID: r.FeatureID, FeatureName: r.FeatureName,
+			Status: r.Status, CurrentNode: r.CurrentNode, BranchOf: r.BranchOf,
+			CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		}
+		if r.CurNodeID != "" {
+			row.Current = &RunCurrentNode{
+				NodeID: r.CurNodeID, Title: r.CurTitle, Status: r.CurStatus,
+				GateRole: r.CurGateRole, Assignee: r.CurAssignee,
+			}
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
 func (s *Store) ListRunNodes(runID int64) ([]model.WorkflowNode, error) {
 	out := []model.WorkflowNode{}
 	return out, s.db.Where("run_id = ?", runID).Order("step").Find(&out).Error
@@ -183,6 +266,29 @@ func (s *Store) SetNodeStatus(runID int64, nodeID, status, outputJSON, errMsg st
 func (s *Store) SetNodeInput(runID int64, nodeID, inputJSON string) error {
 	return s.db.Exec(`UPDATE workflow_nodes SET input_json=?, updated_at=? WHERE run_id=? AND node_id=?`,
 		inputJSON, Now(), runID, nodeID).Error
+}
+
+// SetNodeAssignee writes the gate ownership marker (workflows page, 2026-11-15):
+// assignee is the target user's name; it never touches node/run status and does
+// not gate approval. The waiting_gate pre-check is folded into the UPDATE's
+// WHERE (atomic conditional update, mirroring PauseRun): a node that left the
+// waiting state between read and write yields ErrGateNotWaiting; a missing node
+// row yields ErrNotFound (via the GetNode fallback).
+func (s *Store) SetNodeAssignee(runID int64, nodeID, assignee string) error {
+	res := s.db.Model(&model.WorkflowNode{}).
+		Where("run_id = ? AND node_id = ? AND status = ?", runID, nodeID, "waiting_gate").
+		Updates(map[string]any{"assignee": assignee, "updated_at": Now()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		node, err := s.GetNode(runID, nodeID)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("node %s status is %s, assign requires waiting_gate: %w", nodeID, node.Status, ErrGateNotWaiting)
+	}
+	return nil
 }
 
 func (s *Store) SetRunStatus(runID int64, status, currentNode string) error {
