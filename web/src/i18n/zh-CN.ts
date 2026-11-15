@@ -491,6 +491,22 @@ export default {
     choose: '选择',
     unreadable: '目录不可读取，可点左侧收藏或上级切换', unavailable: '目录服务不可用',
   },
+  // RepoPicker modal (scale-readiness D4): unified server-backed repo selector.
+  // selectLoaded is the T5 ruling — the tri-state covers the LOADED ids, not the whole
+  // filtered set (server filtering keeps un-loaded ids off the client).
+  repopicker: {
+    title: '选择代码库',
+    searchPh: '搜索代码库名称',
+    projectAll: '全部项目',
+    selectedN: '已选 {n}',
+    removeAria: '移除 {name}',
+    selectLoaded: '全选已加载 ({n})',
+    noMatch: '没有匹配的代码库',
+    loadMore: '加载更多',
+    moreN: '({n}/{total})',
+    cancel: '取消',
+    save: '保存',
+  },
   // Pagination bar (i18n P1 Task 1): shared by DataTable
   pager: {
     aria: '分页', prev: '上一页', next: '下一页',

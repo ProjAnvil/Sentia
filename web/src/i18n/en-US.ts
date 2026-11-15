@@ -493,6 +493,22 @@ export default {
     choose: 'Select',
     unreadable: 'Directory unreadable; try a favorite on the left or go up one level', unavailable: 'Directory service unavailable',
   },
+  // RepoPicker modal (scale-readiness D4): unified server-backed repo selector.
+  // selectLoaded is the T5 ruling — the tri-state covers the LOADED ids, not the whole
+  // filtered set (server filtering keeps un-loaded ids off the client).
+  repopicker: {
+    title: 'Select repositories',
+    searchPh: 'Search repositories by name',
+    projectAll: 'All projects',
+    selectedN: '{n} selected',
+    removeAria: 'Remove {name}',
+    selectLoaded: 'Select loaded ({n})',
+    noMatch: 'No matching repositories',
+    loadMore: 'Load more',
+    moreN: '({n}/{total})',
+    cancel: 'Cancel',
+    save: 'Save',
+  },
   // Pagination bar (i18n P1 Task 1): shared by DataTable
   pager: {
     aria: 'Pagination', prev: 'Previous page', next: 'Next page',
