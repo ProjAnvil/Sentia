@@ -220,6 +220,7 @@ export default {
   // SCV scan experience (P1a Task 4/5): force-rebuild entry + inline scan status (StagePills / terminal summaries / retry matrix)
   scv: {
     forceAction: 'Force rebuild',
+    forceActionAria: 'Force rebuild {name}', // D3 testid removal: row-context accessible name
     forceConfirmTitle: 'Force rebuild',
     forceConfirm: 'Skip the incremental check and fully rebuild the file index and structure graph for {name}?',
     stage: {
@@ -775,6 +776,14 @@ export default {
     scannedToastHead: 'Perceived {n} files, HEAD {head}',
     attachedToast: 'Attached to {name}',
     deleteConfirm: 'Delete repository {name}?',
+    // Scale-readiness D3: filter bar (keyword → q / project scope / structure status) + aggregate scan badge
+    searchAria: 'Search repositories',
+    filterProject: 'Project',
+    filterStatus: 'Structure status',
+    allStatuses: 'All statuses',
+    statusFresh: 'Synced', statusStale: 'Behind', statusNone: 'Not generated', statusUnavailable: 'Engine unavailable',
+    scanningN: 'Scanning {n}',
+    scanAria: 'Perception index {name}',
   },
   // Projects page (i18n P1 Task 3): list / create-edit / members modal
   proj: {

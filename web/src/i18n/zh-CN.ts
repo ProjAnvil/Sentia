@@ -220,6 +220,7 @@ export default {
   // SCV scan experience (P1a Task 4/5): force-rebuild entry + inline scan status (StagePills / terminal summaries / retry matrix)
   scv: {
     forceAction: '强制重建',
+    forceActionAria: '强制重建 {name}', // D3 testid removal: row-context accessible name
     forceConfirmTitle: '强制重建',
     forceConfirm: '忽略增量跳过，对 {name} 全量重建文件索引与结构图？',
     stage: {
@@ -773,6 +774,14 @@ export default {
     scannedToastHead: '已感知 {n} 个文件，HEAD {head}',
     attachedToast: '已补挂到 {name}',
     deleteConfirm: '删除代码库 {name}？',
+    // Scale-readiness D3: filter bar (keyword → q / project scope / structure status) + aggregate scan badge
+    searchAria: '搜索代码库',
+    filterProject: '项目',
+    filterStatus: '结构状态',
+    allStatuses: '全部状态',
+    statusFresh: '已同步', statusStale: '已落后', statusNone: '未生成', statusUnavailable: '引擎未安装',
+    scanningN: '扫描中 {n}',
+    scanAria: '感知索引 {name}',
   },
   // Projects page (i18n P1 Task 3): list / create-edit / members modal
   proj: {

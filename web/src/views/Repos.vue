@@ -1,30 +1,77 @@
 <template>
   <div>
-    <div class="flex justify-end gap-2 mb-3">
-      <DeniedButton
-        class="btn btn-primary btn-sm"
-        :denied="!canWrite"
-        :denied-reason="deniedText"
-        @click="openCreate"
-      >{{ t('repo.add') }}</DeniedButton>
-      <!-- Scan import (RepoScan P0): batch registration via directory probing -->
-      <DeniedButton
-        class="btn btn-sm"
-        :denied="!canWrite"
-        :denied-reason="deniedText"
-        @click="scanDlg = true"
-      >{{ t('repo.scanBtn') }}</DeniedButton>
+    <!-- Toolbar row (D3): filter bar left, actions right (ml-auto). Kept as the page's own
+         row above the DataTable card — the #toolbar slot wraps its content in a right-pinned
+         fit-content div, so a left filter group cannot span the row from inside it. -->
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <div class="join">
+        <!-- Keyword → q: 300ms debounce (useDebouncedSearch contract); the server owns filtering -->
+        <input
+          v-model.trim="keyword"
+          class="input input-bordered input-sm join-item w-56"
+          :placeholder="t('repo.searchPh')"
+          :aria-label="t('repo.searchAria')"
+          type="search"
+        />
+        <span v-if="searching" class="btn btn-sm btn-ghost pointer-events-none join-item">
+          <span class="loading loading-spinner loading-xs"></span>
+        </span>
+        <!-- Project scope: the same useProject store as the sidebar switcher (KB precedent,
+             not a second source of truth). 全部项目 = 0 → the http interceptor sends nothing. -->
+        <select
+          class="select select-bordered select-sm join-item"
+          :aria-label="t('repo.filterProject')"
+          :value="project.projectId"
+          @change="onProjectChange"
+        >
+          <option :value="0">{{ t('common.allProjects') }}</option>
+          <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+        </select>
+        <!-- Structure status (D-2 vocabulary: fresh/stale/none/unavailable); '' = all -->
+        <select
+          v-model="statusFilter"
+          class="select select-bordered select-sm join-item"
+          :aria-label="t('repo.filterStatus')"
+        >
+          <option value="">{{ t('repo.allStatuses') }}</option>
+          <option v-for="s in STRUCT_STATUS_OPTIONS" :key="s.value" :value="s.value">{{ t(s.label) }}</option>
+        </select>
+      </div>
+      <!-- Aggregate scan badge (D3): any in-flight scan (own or adopted, visible page or
+           still polling off-page) collapses into one toolbar indicator -->
+      <span v-if="runningScans > 0" class="badge badge-info badge-sm gap-1">
+        <span class="loading loading-spinner loading-xs" :aria-hidden="true"></span>{{ t('repo.scanningN', { n: runningScans }) }}
+      </span>
+      <div class="ml-auto flex items-center gap-2">
+        <DeniedButton
+          class="btn btn-primary btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          @click="openCreate"
+        >{{ t('repo.add') }}</DeniedButton>
+        <!-- Scan import (RepoScan P0): batch registration via directory probing -->
+        <DeniedButton
+          class="btn btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          @click="scanDlg = true"
+        >{{ t('repo.scanBtn') }}</DeniedButton>
+      </div>
     </div>
 
     <DataTable
       v-model:page="page"
-      v-model:keyword="keyword"
+      mode="server"
       :rows="list"
-      :loading="loading"
+      :total="total"
+      :page-size="pageSize"
+      :loading="initialLoading"
+      :server-loading="serverLoading"
       :error="error"
       :columns="8"
       :highlight-id="highlightId"
-      :searchable="{ placeholder: t('repo.searchPh'), predicate: matchRepo }"
+      @request-change="onRequestChange"
+      @page-rows-change="handlePageRows"
       @retry="load"
     >
       <template #columns>
@@ -74,7 +121,7 @@
               class="btn btn-xs btn-ghost text-primary"
               :denied="!canWrite"
               :denied-reason="deniedText"
-              :data-testid="`repo-scan-${row.id}`"
+              :aria-label="t('repo.scanAria', { name: row.name })"
               :disabled="scanningId === row.id"
               @click="scan(row)"
             >
@@ -91,7 +138,7 @@
                   <button
                     style="min-height: 36px"
                     class="text-error"
-                    :data-testid="`repo-scan-force-${row.id}`"
+                    :aria-label="t('scv.forceActionAria', { name: row.name })"
                     :disabled="!canWrite || !!scanningId"
                     @click="scanForce(row)"
                   >{{ t('scv.forceAction') }}</button>
@@ -127,7 +174,8 @@
               </ul>
             </div>
             <!-- D-2 structure badge (SCV P1a Task 5): fresh/stale only — none/unavailable render nothing;
-                 the fresh tooltip (nodes/edges counts) is deferred until the read side feeds it -->
+                 the fresh tooltip (nodes/edges counts) is deferred until the read side feeds it.
+                 Accessible name reuses the structure-status vocabulary (graph.state*) -->
             <span
               v-if="row.structure_status === 'fresh' || row.structure_status === 'stale'"
               class="badge badge-xs ml-1"
@@ -136,7 +184,7 @@
                 row.structure_status === 'stale' ? 'tooltip tooltip-left' : '',
               ]"
               :data-tip="row.structure_status === 'stale' ? t('graph.stateStale') : undefined"
-              :data-testid="`repo-structure-badge-${row.id}`"
+              :aria-label="row.structure_status === 'stale' ? t('graph.stateStale') : t('graph.stateFresh')"
             >{{ t('scv.badgeGraph') }}</span>
             <!-- A5/SCV P1a Task 5: inline scan status (StagePills + terminal summary + retry matrix) -->
             <ScanStatusInline
@@ -157,12 +205,14 @@
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
-        <template v-if="sourceTotal === 0">
+        <!-- Server mode: sourceTotal is the envelope total — 0 with active filters is a
+             filtered-empty (offer to clear), 0 without filters is the true empty guide -->
+        <template v-if="sourceTotal === 0 && !q && !statusFilter">
           {{ t('repo.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('repo.add') }}</DeniedButton>
           {{ t('repo.or') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="scanDlg = true">{{ t('repo.scanBtn') }}</DeniedButton>
         </template>
         <template v-else>
-          {{ t('repo.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('repo.clearSearch') }}</button>
+          {{ t('repo.emptyFiltered') }} <button class="btn btn-xs" @click="clearFilters">{{ t('repo.clearSearch') }}</button>
         </template>
       </template>
     </DataTable>
@@ -294,7 +344,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
-import { useAsyncPage } from '../ui/useAsyncPage'
+import { useDebouncedSearch } from '../ui/useDebouncedSearch'
 import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
@@ -321,8 +371,40 @@ const isAllProjects = computed(() => project.projectId === 0)
 
 const route = useRoute()
 const router = useRouter()
+// ---------- Server pagination state (D3): page/size + q/status filters ----------
+// P1-7 jump context (repo entity target page) — declared early: the URL seed below sets it
+const highlightId = ref<number | null>(null)
 const page = ref(1)
-const keyword = ref('')
+const pageSize = ref(20)
+const keyword = ref('') // filter-bar input; debounced into q below
+const q = ref('') // server-side LIKE filter ('' = omitted from the request, T1 ruling)
+const statusFilter = ref('') // fresh/stale/none/unavailable; '' = all
+// Structure-status select options: values are the T1 filter vocabulary; labels ride the
+// graph.* domain terms (short forms derived from the stateFresh/stateStale sentences)
+const STRUCT_STATUS_OPTIONS = [
+  { value: 'fresh', label: 'repo.statusFresh' },
+  { value: 'stale', label: 'repo.statusStale' },
+  { value: 'none', label: 'repo.statusNone' },
+  { value: 'unavailable', label: 'repo.statusUnavailable' },
+] as const
+const STRUCT_STATUS_VALUES = STRUCT_STATUS_OPTIONS.map((o) => o.value)
+
+// URL seed (?page&q&status, read in setup BEFORE the watchers below exist): pre-seeded
+// values must not echo back into the URL — mount reads are silent by construction.
+// ?keyword (P1-7 one-shot jump) seeds the SAME pipeline: it locates the target server-side
+// (q=name surfaces the focused row) but, unlike ?q, it is consumed-once and never mirrored.
+{
+  const qp = Number(Array.isArray(route.query.page) ? route.query.page[0] : route.query.page)
+  if (Number.isFinite(qp) && qp > 1) page.value = qp
+  const seedQ = typeof route.query.q === 'string' ? route.query.q : ''
+  const oneShotKw = typeof route.query.keyword === 'string' ? route.query.keyword : ''
+  q.value = keyword.value = seedQ || oneShotKw
+  const st = typeof route.query.status === 'string' ? route.query.status : ''
+  if (STRUCT_STATUS_VALUES.includes(st as any)) statusFilter.value = st
+  const focus = Number(route.query.focus)
+  if (focus > 0) highlightId.value = focus
+}
+
 const fileDlg = ref(false)
 const kbDlg = ref(false)
 const scanDlg = ref(false)
@@ -331,9 +413,6 @@ const files = ref<any[]>([])
 const kbDocs = ref<any[]>([])
 const kbTab = ref('')
 const current = ref<any>(null)
-
-// P1-7 jump context (repo entity target page)
-const highlightId = ref<number | null>(null)
 
 // ---------- API group badge data source (read-only; editing converges on the APIs page, P1-2) ----------
 const knotGroups = ref<any[]>([]) // GET /knot/groups (Knot envelope {data:[{id,name}]})
@@ -353,18 +432,125 @@ async function loadGroupRefs() {
   repoLinks.value = links || []
 }
 
-const { data: pageData, loading, error, reload: load } = useAsyncPage(async () => {
-  const [{ data }, { data: p }] = await Promise.all([
-    api.get('/repos', { _silent: true }),
-    api.get('/projects', { _silent: true }),
-  ])
-  return { list: data || [], projects: p }
-})
-const list = computed(() => pageData.value?.list || [])
-const projects = computed(() => pageData.value?.projects || [])
+// ---------- Server page fetch (D1 envelope via the D2 DataTable server mode) ----------
+// Replaces the former useAsyncPage full-list fetch: the page always sends page+size (they
+// flip the envelope shape) and OMITS empty q/structure_status (T1 ruling — empty-string
+// params must be dropped, not sent). project_id is never set here: the global switcher's
+// http interceptor injects it (全部项目 = 0 → nothing sent).
+const list = ref<any[]>([]) // current server page items
+const total = ref(0) // envelope total (drives PaginationBar)
+const serverLoading = ref(false) // page-in-flight: pager-side spinner only (rows stay mounted)
+const initialLoading = ref(true) // first page without data: full skeleton via DataTable loading
+const error = ref<any>(null)
+const projects = ref<any[]>([]) // option list for the scope select + the register/attach modals
+let fetchSeq = 0
 
-const matchRepo = (row: any, kw: string) =>
-  `${row.name} ${row.project_name || ''} ${row.url || ''}`.toLowerCase().includes(kw.toLowerCase())
+async function load() {
+  const my = ++fetchSeq
+  serverLoading.value = true
+  error.value = null
+  try {
+    const params: Record<string, any> = { page: page.value, size: pageSize.value }
+    if (q.value) params.q = q.value
+    if (statusFilter.value) params.structure_status = statusFilter.value
+    const { data } = await api.get('/repos', { params, _silent: true })
+    if (my !== fetchSeq) return // stale response: a newer page/filter is already in flight
+    // Progressive envelope: params always present here → {items,total}; the bare-array
+    // branch is only a defensive fallback if a caller ever drops the params
+    const env = Array.isArray(data) ? { items: data, total: data.length } : data || {}
+    list.value = env.items || []
+    total.value = env.total ?? list.value.length
+  } catch (e) {
+    if (my === fetchSeq) error.value = e
+  } finally {
+    if (my === fetchSeq) {
+      serverLoading.value = false
+      initialLoading.value = false
+    }
+  }
+}
+
+// ---------- Keyword debounce → q (useDebouncedSearch 300ms contract, P0-5) ----------
+// The composable supplies debounce + the input spinner; the fetcher only promotes the
+// settled keyword into q — the fetch itself is owned by the watch below (q is one of
+// several server params there). Clearing the box is immediate in the composable (no
+// fetcher call), so the empty value is promoted by the watch here; it sits BEFORE the
+// fetch watch so a same-tick clear (clearFilters) batches into ONE unfiltered fetch
+// instead of leaving a stale-q request in flight.
+const { searching } = useDebouncedSearch({
+  mode: 'server',
+  keyword,
+  server: {
+    fetcher: async (kw: string) => {
+      q.value = kw
+      return { items: list.value, total: total.value }
+    },
+  },
+})
+watch(keyword, (v) => {
+  if (!v && q.value) q.value = ''
+})
+
+function clearFilters() {
+  keyword.value = ''
+  statusFilter.value = ''
+}
+
+// Filter change resets the page (Review Focus 2: a deep page under a new filter would
+// render an out-of-range empty state). Runs BEFORE the fetch watch below (registration
+// order), so a reset + q change batch into ONE fetch with page=1.
+watch([q, statusFilter], () => {
+  if (page.value !== 1) page.value = 1
+})
+// project.projectId normally can't change under a live instance (Layout's router-view
+// :key remounts the page), but keeping it as an explicit source makes the fetch contract
+// complete and survives any future change to that remount.
+watch([page, pageSize, q, statusFilter, () => project.projectId], () => load())
+
+// ---------- URL sync (?page&q&status → router.replace; spread-merged, Layout owns ?project=) ----------
+// page=1 / empty q / empty status are OMITTED for clean shareable URLs; the spread keeps
+// every other query param (?project=, future tabs) intact. Debounce for q arrives free:
+// q itself only changes after the 300ms keyword debounce.
+watch([page, q, statusFilter], () => {
+  const next: Record<string, any> = { ...route.query }
+  let changed = false
+  const setParam = (key: string, val: string | number | undefined) => {
+    const cur = route.query[key]
+    const curS = Array.isArray(cur) ? String(cur[0]) : cur === undefined ? undefined : String(cur)
+    const s = val === '' || val === undefined ? undefined : String(val)
+    if (s === curS) return
+    if (s === undefined) delete next[key]
+    else next[key] = s
+    changed = true
+  }
+  setParam('page', page.value > 1 ? page.value : undefined)
+  setParam('q', q.value)
+  setParam('status', statusFilter.value)
+  if (changed) router.replace({ query: next })
+})
+
+// ---------- Pager turns (DataTable server mode contract) ----------
+// Page turns flow through v-model:page → the fetch watch. request-change only needs to
+// adopt a page-size change (a same-flush page reset already rides the v-model).
+function onRequestChange(p: { page: number; pageSize: number }) {
+  if (p.pageSize !== pageSize.value) pageSize.value = p.pageSize
+}
+
+// Project scope select (KB precedent): strip ?page first (a deep page from another scope
+// is stale), then hand off to the global store — Layout's router-view :key remounts this
+// page, which re-reads the URL seeds and refetches under the interceptor-injected scope.
+async function onProjectChange(e: Event) {
+  const id = Number((e.target as HTMLSelectElement).value) || 0
+  if (id === project.projectId) return
+  if (route.query.page !== undefined) {
+    try {
+      await router.replace({ query: { ...route.query, page: undefined } })
+    } catch {
+      /* a rejected replace must not swallow the scope handoff — the remount re-reads the URL */
+    }
+  }
+  project.setProject(id)
+}
 
 // ---------- Register / edit form (useForm, A3: name required, URL required + pattern) ----------
 const dlg = ref(false)
@@ -416,7 +602,7 @@ const scanningId = ref<number | null>(null)
 // collapse the row refreshes into one microtask so a 20-row list mounts with
 // one GET /repos, not 20 concurrent identical ones.
 let scanReloadQueued = false
-const { stateOf: scanStateOf, start: startScan, adopt: adoptScans, clearUnseen } = useRepoScan({
+const { states: scanStates, stateOf: scanStateOf, start: startScan, adopt: adoptScans, clearUnseen } = useRepoScan({
   // Refresh row counts + the D-2 structure badge after every terminal; a terminal this
   // session didn't trigger (adopt sweep / live-polled adopted run) additionally gets its
   // one-shot mention (PM-P0-5) — the scan finished while this page wasn't watching.
@@ -592,13 +778,30 @@ async function perceive(row: any) {
   pollPerceive(row, 0)
 }
 
-// Once the list is ready, adopt in-flight tasks (restore polling after reload/navigation; rows with local state are left alone)
-let perceptionsResumed = false
-watch(list, (rows) => {
-  if (perceptionsResumed || !rows.length) return
-  perceptionsResumed = true
+// Once the list is ready, adopt in-flight tasks — D3 convergence: the sweep rides the
+// DataTable page-rows-change hook (see handlePageRows below), so only the RENDERED page's
+// rows are probed, never the whole repo total. Rows already checked idle are memoized to
+// keep page flips from re-probing the same repos.
+const perceiveChecked = new Set<number>()
+
+onUnmounted(() => {
+  perceiveDisposed = true // set the sentinel before clearing timers: in-flight GET responses hit no-ops the whole way
+  perceiveTimers.forEach((timer) => clearTimeout(timer))
+  perceiveTimers.clear()
+})
+
+// SCV P1a Task 5 + PM-P0-5 — scan adopt sweep (perceive precedent): silent progress GETs
+// over the visible rows restore the inline running state for scans this page didn't start
+// (reload / other tab / another user). Terminal entries adopt as the row's inline last
+// outcome with the one-shot adoptedUnseen mention (see the useRepoScan onTerminal handler).
+// useRepoScan.adopt itself skips rows that already hold state, so revisited pages only
+// re-probe rows whose answer was idle (cheap _silent GETs).
+function handlePageRows(rows: any[]) {
+  if (!rows.length) return
+  adoptScans(rows)
   rows.forEach(async (row: any) => {
-    if (perceiveDisposed || perceiveStates.value[row.id]) return
+    if (perceiveDisposed || perceiveStates.value[row.id] || perceiveChecked.has(row.id)) return
+    perceiveChecked.add(row.id)
     try {
       const { data } = await api.get(`/repos/${row.id}/perception/latest`, { _silent: true })
       if (perceiveDisposed) return // unmounted during the await: don't adopt, don't restore polling
@@ -608,24 +811,13 @@ watch(list, (rows) => {
       }
     } catch { /* 404 no task, ignore */ }
   })
-})
+}
 
-onUnmounted(() => {
-  perceiveDisposed = true // set the sentinel before clearing timers: in-flight GET responses hit no-ops the whole way
-  perceiveTimers.forEach((timer) => clearTimeout(timer))
-  perceiveTimers.clear()
-})
-
-// SCV P1a Task 5 + PM-P0-5 — page-load scan adopt sweep (perceive precedent): once the list is
-// ready, silent progress GETs over the visible rows restore the inline running state for scans
-// this page didn't start (reload / other tab / another user). Terminal entries adopt as the
-// row's inline last outcome with the one-shot adoptedUnseen mention (see the useRepoScan onTerminal handler).
-let scansAdopted = false
-watch(list, (rows) => {
-  if (scansAdopted || !rows.length) return
-  scansAdopted = true
-  adoptScans(rows)
-})
+// Aggregate 「扫描中 n」 badge (D3): every in-flight scan — own (scanningId implies a
+// running state) or adopted, on the visible page or still polling off-page — counts once.
+const runningScans = computed(
+  () => Object.values(scanStates.value).filter((s) => s.phase === 'running' || s.phase === 'locked').length,
+)
 
 // ---------- Attaching unlinked projects (§4.2: dropdown changes project_id, PUT /repos/:id) ----------
 const attachDlg = ref(false)
@@ -708,12 +900,18 @@ async function del(row: any) {
 }
 
 onMounted(() => {
-  // P1-7: consume ?focus/&keyword (from impact-surface/Chat jumps), then replace to drop the query
-  const focus = Number(route.query.focus)
+  // P1-7 one-shot consume: ?keyword seeded the q filter in setup (server-side locate) and
+  // ?focus the row highlight — strip both WITHOUT touching page/q/status/project (q is the
+  // persistent mirror; the seeded value itself never echoes back into the URL).
   const kw = route.query.keyword
-  if (kw) keyword.value = String(kw)
-  if (focus > 0) highlightId.value = focus
-  if (focus > 0 || kw) router.replace({ query: {} })
+  if (Number(route.query.focus) > 0 || kw) {
+    router.replace({ query: { ...route.query, keyword: undefined, focus: undefined } })
+  }
+  // First page fetch + the projects option list (register/attach modals share it)
+  load()
+  api.get('/projects', { _silent: true }).then(({ data }: any) => {
+    projects.value = data || []
+  }).catch(() => { /* select degrades to 全部项目 only */ })
   // Badge data source (attach editing lives on the APIs page; read-only display here)
   loadGroupRefs()
 })
