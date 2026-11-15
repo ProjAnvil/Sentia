@@ -101,13 +101,15 @@ func (s *Server) projectOfDatabase(id int64) int64 {
 	return s.projectOfRepo(d.RepoID)
 }
 
-// projectOfDesign: design material (enum/database) -> project via its repo; the row comes from
+// projectOfDesign: design material (enum/database/redis_key) -> project via its repo; the row comes from
 // GetDesign (0 when missing; overlay inert = global-matrix-only decision).
 func (s *Server) projectOfDesign(row any) int64 {
 	switch r := row.(type) {
 	case *model.EnumDesign:
 		return s.projectOfRepo(r.RepoID)
 	case *model.DatabaseDesign:
+		return s.projectOfRepo(r.RepoID)
+	case *model.RedisKeyDesign:
 		return s.projectOfRepo(r.RepoID)
 	}
 	return 0

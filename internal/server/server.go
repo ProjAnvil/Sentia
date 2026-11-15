@@ -423,7 +423,12 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/databases/:id/diffs", s.handleDiffs)
 	api.Get("/redis-keys", s.handleRedisKeys)
 	api.Post("/redis-keys", s.handleCreateRedisKey)
+	api.Put("/redis-keys/:id", s.handleUpdateRedisKey)
 	api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
+	// Legacy redis-keys confirm/reject (spec D5 §4.4, Task 10): same semantics as the generic
+	// design routes below (draft->confirmed / hard delete) plus the vector-index side effects.
+	api.Post("/redis-keys/:id/confirm", s.handleConfirmRedisKey)
+	api.Post("/redis-keys/:id/reject", s.handleRejectRedisKey)
 	// Design materials v2 (Task 6): enum / database design CRUD + confirm/reject.
 	// One handler set dispatches to two tables via the kind parameter; redis_key designs keep the legacy endpoints above.
 	s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
@@ -2859,12 +2864,118 @@ func (s *Server) handleCreateRedisKey(c *fiber.Ctx) error {
 	if err := s.St.CreateRedisKey(&k); err != nil {
 		return bodyErr(c, err)
 	}
-	s.St.IndexEntity(store.ChunkSource{EntityType: "redis_key", EntityID: k.ID,
-		Title: "Redis key " + k.KeyPattern,
-		Text:  fmt.Sprintf("key=%s ttl=%s value=%s 序列化=%s 场景=%s feature_id=%d", k.KeyPattern, k.TTL, k.ValueStruct, k.Serialization, k.Scenario, k.FeatureID)})
+	s.indexRedisKey(&k)
 	s.St.Audit(u.ID, u.Name, "rediskey.create", "redis_key", k.ID, k.KeyPattern)
 	s.touchGraph()
 	return c.JSON(k)
+}
+
+// indexRedisKey (re)writes the vector-index entry of a redis key design (delete-then-insert semantics
+// live in IndexEntity). Shared by the legacy create and the Task-10 PUT so the index text format has
+// exactly one source.
+func (s *Server) indexRedisKey(k *model.RedisKeyDesign) {
+	s.St.IndexEntity(store.ChunkSource{EntityType: "redis_key", EntityID: k.ID,
+		Title: "Redis key " + k.KeyPattern,
+		Text:  fmt.Sprintf("key=%s ttl=%s value=%s 序列化=%s 场景=%s feature_id=%d", k.KeyPattern, k.TTL, k.ValueStruct, k.Serialization, k.Scenario, k.FeatureID)})
+}
+
+// handleUpdateRedisKey full-replaces a redis key design's content fields (legacy-family PUT, spec
+// D5 §4.4): same body as POST create, isomorphic to handleUpdateDesign — entity:write + project
+// overlay judged against the current repo's project, repo ownership and the natural key
+// (repo_id, key_pattern) immutable, status/source untouched (status transitions go through
+// confirm/reject; a confirmed row stays editable, same as the generic designs). The vector index is
+// re-synced to the persisted content after the update.
+func (s *Server) handleUpdateRedisKey(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	cur := s.getDesignOr404(c, store.DesignKindRedisKey, id)
+	if cur == nil {
+		return nil
+	}
+	u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+	if err != nil {
+		return err
+	}
+	var k model.RedisKeyDesign
+	if err := c.BodyParser(&k); err != nil {
+		return bodyErr(c, err)
+	}
+	// Repo ownership must not change via PUT (same guard as handleUpdateDesign): authorization is
+	// judged against the current repo's project, and a swap would land writes in an unauthorized project.
+	if _, curRepoID := redisKeyRowRef(cur); k.RepoID != curRepoID {
+		return bodyErr(c, errors.New("changing the owning repo is not allowed"))
+	}
+	k.ID = id
+	if err := s.St.UpdateDesign(store.DesignKindRedisKey, &k); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
+		}
+		return bodyErr(c, err)
+	}
+	// Index sync off the persisted row: the update keeps the natural key, so the title/key segment
+	// comes from the current row and the content fields from the submitted body.
+	curKey, _ := redisKeyRowRef(cur)
+	k.KeyPattern = curKey
+	s.indexRedisKey(&k)
+	s.St.Audit(u.ID, u.Name, "design.update", "redis_key", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleConfirmRedisKey finalizes a redis key draft (same shape as handleConfirmDesign, redis kind):
+// status draft -> confirmed and the DEFINES(repo->redis_key) edge lands via the rebuild. Confirming
+// an already-confirmed row rewrites the same status — an idempotent success, not an error.
+func (s *Server) handleConfirmRedisKey(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	cur := s.getDesignOr404(c, store.DesignKindRedisKey, id)
+	if cur == nil {
+		return nil
+	}
+	u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+	if err != nil {
+		return err
+	}
+	if err := s.St.ConfirmDesign(store.DesignKindRedisKey, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	name, _ := redisKeyRowRef(cur)
+	s.St.Audit(u.ID, u.Name, "design.confirm", "redis_key", id, name)
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleRejectRedisKey: rejection = hard delete (discard a draft or revert a confirmed entry, same
+// as the generic handleRejectDesign) plus the legacy delete's index side effect — the vector-index
+// entry is removed with RemoveIndex and the DEFINES edge disappears via the rebuild; missing -> 404.
+func (s *Server) handleRejectRedisKey(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	cur := s.getDesignOr404(c, store.DesignKindRedisKey, id)
+	if cur == nil {
+		return nil
+	}
+	u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+	if err != nil {
+		return err
+	}
+	if err := s.St.DeleteDesign(store.DesignKindRedisKey, id); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.RemoveIndex("redis_key", id)
+	name, _ := redisKeyRowRef(cur)
+	s.St.Audit(u.ID, u.Name, "design.reject", "redis_key", id, name)
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// redisKeyRowRef: (key_pattern, repo_id) digest of a redis-key design row — the redis analogue of
+// designRowRef (zeros on a type mismatch; getDesignOr404 guarantees the type for this kind).
+func redisKeyRowRef(row any) (name string, repoID int64) {
+	if r, ok := row.(*model.RedisKeyDesign); ok {
+		return r.KeyPattern, r.RepoID
+	}
+	return "", 0
 }
 
 func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
