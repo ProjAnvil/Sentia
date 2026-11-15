@@ -62,7 +62,7 @@ describe('ReposModal', () => {
     const w = mountModal()
     await w.setProps({ open: true })
     await w.findAll('input.checkbox')[1].setValue(true) // attach portal
-    await w.find('input.input-bordered').setValue('') // blank reason → 人工确认
+    await w.find('input.input-bordered').setValue('') // blank reason falls back to manual-confirm
     await w.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/requirements/3/repos', [

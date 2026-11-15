@@ -66,7 +66,7 @@ describe('ReleasesTab', () => {
     expect(blocks[0].text()).toContain('v1.2.0')
     expect(blocks[0].text()).toContain('首发说明：余额查询')
     expect(blocks[0].find('span.badge').exists()).toBe(true)
-    // archive entry only on draft rows (exact button text — the archived badge reads 已归档)
+    // archive entry only on draft rows (exact button text; the archived badge reads yi-guidang)
     expect(blocks[0].findAll('button').some((b) => b.text() === '归档')).toBe(true)
     expect(blocks[1].findAll('button').some((b) => b.text() === '归档')).toBe(false)
 

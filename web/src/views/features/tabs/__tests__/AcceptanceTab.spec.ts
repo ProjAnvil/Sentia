@@ -131,8 +131,8 @@ describe('AcceptanceTab', () => {
 
     // requirement-entry summary (one level up from shards)
     expect(w.text()).toContain('需求条目汇总')
-    expect(w.text()).toContain('系统需求 1 条，已覆盖 1 条') // 余额查询 → SR11 covered
-    expect(w.text()).toContain('系统需求 1 条，已覆盖 0 条') // 流水导出 → SR13 uncovered
+    expect(w.text()).toContain('系统需求 1 条，已覆盖 1 条') // the covered requirement → SR11 covered
+    expect(w.text()).toContain('系统需求 1 条，已覆盖 0 条') // the uncovered requirement → SR13 uncovered
 
     // entry-level legacy test-case section keeps the entry × case basis
     expect(w.text()).toContain('条目级存量用例（未挂分片）')

@@ -115,7 +115,7 @@ describe('SpecTab', () => {
     await w.vm.toggleCompare()
     expect(w.vm.compareMode).toBe(true)
     const selects = w.findAll('select')
-    expect((selects[0].element as HTMLSelectElement).value).toBe('1') // diffBase aria=对比基准版本
+    expect((selects[0].element as HTMLSelectElement).value).toBe('1') // diffBase aria = compare-base version
     expect((selects[1].element as HTMLSelectElement).value).toBe('2') // diffTarget
     // DiffView rows: shard-v1→shard-v2 renders del + add
     expect(w.text()).toContain('shard-v2')

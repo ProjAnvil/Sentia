@@ -61,8 +61,8 @@ describe('SysreqModal', () => {
     expect(w.find('h3').text()).toBe('新建系统需求')
     expect((w.find('input.input').element as HTMLInputElement).value).toBe('')
     const selects = w.findAll('select')
-    expect((selects[0].element as HTMLSelectElement).value).toBe('0') // 选择微服务 placeholder
-    expect((selects[1].element as HTMLSelectElement).value).toBe('0') // （无对应条目）
+    expect((selects[0].element as HTMLSelectElement).value).toBe('0') // microservice select placeholder
+    expect((selects[1].element as HTMLSelectElement).value).toBe('0') // the no-matching-requirement option
   })
 
   it('open with a row drafts the edit form (former openSysreq reset mapping), hint carries the feature title', async () => {

@@ -2,7 +2,7 @@
 // DesignStatusCell.spec.ts — byte-parity pin for the shared status badge cell extracted
 // from DatabaseDesigns/EnumDesigns (batch3 task D step 1). The class strings, span order
 // and copy must survive the extraction untouched: designs.spec e2e targets .badge text
-// (草稿/已确认/AI 生成), so any class/order drift here is a selector regression.
+// (draft / confirmed / AI-generated badge set), so any class/order drift here is a selector regression.
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
