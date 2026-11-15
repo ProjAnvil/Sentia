@@ -1,12 +1,40 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center bg-base-200">
-    <div class="card bg-base-100 w-96 shadow-xl">
+  <div class="min-h-screen flex items-center justify-center bg-base-200 px-4">
+    <div class="card bg-base-100 w-full max-w-md shadow-xl">
       <div class="card-body">
         <h2 class="card-title text-2xl">Sentia</h2>
         <p class="text-sm text-base-content/60 -mt-1">{{ t('common.tagline') }}</p>
+        <!-- Semantic sign-in form (review P1, autofill-sign-in-form): visible labels + autocomplete
+             tokens + type=email + required let password managers autofill and mobile keyboards adapt.
+             Placeholders stay for the existing e2e getByPlaceholder selectors. -->
         <form class="mt-4 space-y-3" @submit.prevent="submit">
-          <input v-model="email" class="input input-bordered w-full" :placeholder="t('common.email')" />
-          <input v-model="password" type="password" class="input input-bordered w-full" :placeholder="t('common.password')" />
+          <div class="space-y-1">
+            <label for="login-email" class="text-sm font-medium">{{ t('common.email') }}</label>
+            <input
+              id="login-email"
+              v-model="email"
+              type="email"
+              name="email"
+              autocomplete="username"
+              spellcheck="false"
+              required
+              class="input input-bordered w-full"
+              :placeholder="t('common.email')"
+            />
+          </div>
+          <div class="space-y-1">
+            <label for="login-password" class="text-sm font-medium">{{ t('common.password') }}</label>
+            <input
+              id="login-password"
+              v-model="password"
+              type="password"
+              name="password"
+              autocomplete="current-password"
+              required
+              class="input input-bordered w-full"
+              :placeholder="t('common.password')"
+            />
+          </div>
           <button class="btn btn-primary w-full" :disabled="loading" type="submit">
             <span v-if="loading" class="loading loading-spinner loading-sm"></span>{{ t('common.login') }}
           </button>

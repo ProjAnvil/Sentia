@@ -26,3 +26,22 @@ test.describe('登录', () => {
     expect(token).toBeNull()
   })
 })
+
+// 登录表单语义（review P1 2026-11-15，autofill-sign-in-form）：密码管理器/自动填充依赖
+// label 关联 + autocomplete 令牌 + type=email；此前仅 placeholder 兼任标签。
+test.describe('登录表单语义', () => {
+  test('label 关联 + autocomplete 令牌 + email 键盘', async ({ page }) => {
+    await page.goto('/login')
+
+    const email = page.locator('#login-email')
+    await expect(email).toHaveAttribute('type', 'email')
+    await expect(email).toHaveAttribute('autocomplete', 'username')
+    await expect(email).toHaveAttribute('required', '')
+    await expect(page.locator('label[for="login-email"]')).toBeVisible()
+
+    const pw = page.locator('#login-password')
+    await expect(pw).toHaveAttribute('autocomplete', 'current-password')
+    await expect(pw).toHaveAttribute('required', '')
+    await expect(page.locator('label[for="login-password"]')).toBeVisible()
+  })
+})
