@@ -64,7 +64,8 @@ test.describe('项目列表四态', () => {
       if (route.request().method() === 'GET') {
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL', error: 'mock list failure' }) })
       } else {
-        await route.fetch()
+        /// bare route.fetch() never fulfills — always hand the response back
+        await route.fulfill({ response: await route.fetch() })
       }
     })
     await page.goto('/materials/projects')

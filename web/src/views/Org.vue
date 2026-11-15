@@ -263,13 +263,15 @@ function onTabKeydown(e: KeyboardEvent) {
   const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
   if (!delta) return
   e.preventDefault()
+  // Capture currentTarget synchronously — it is nulled after event dispatch, so reading
+  // it inside rAF was always null and focus never moved (final review I-1).
+  const list = e.currentTarget as HTMLElement
   const next = TAB_ORDER[(idx + delta + TAB_ORDER.length) % TAB_ORDER.length]
   tab.value = next
   if (next === 'menuvis') openMenuVis()
-  // Focus the newly active tab once Vue re-renders tabindex
+  // Focus the newly active tab once Vue re-renders tabindex (microtask < rAF)
   requestAnimationFrame(() => {
-    const el = (e.currentTarget as HTMLElement)?.querySelector(`[tabindex="0"]`) as HTMLElement | null
-    el?.focus()
+    list?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()
   })
 }
 const dlg = ref(false)

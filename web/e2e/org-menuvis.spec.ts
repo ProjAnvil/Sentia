@@ -192,7 +192,8 @@ test.describe('Org 四态与 ARIA tabs', () => {
       if (route.request().method() === 'GET') {
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL', error: 'mock users failure' }) })
       } else {
-        await route.fetch()
+        /// bare route.fetch() never fulfills — always hand the response back
+        await route.fulfill({ response: await route.fetch() })
       }
     })
     await page.goto('/settings/org')
@@ -212,4 +213,19 @@ test.describe('Org 四态与 ARIA tabs', () => {
     await expect(tablist.getByRole('tab', { name: '人员' })).toHaveAttribute('aria-selected', 'true')
     await expect(tablist.getByRole('tab', { name: '角色 × 动作矩阵' })).toHaveAttribute('aria-selected', 'false')
   })
+})
+
+// Roving tabindex focus (final review I-1): ArrowRight must MOVE FOCUS to the newly
+// active tab (APG tabs pattern) — not just flip aria-selected with focus stranded on
+// a tabindex=-1 button.
+test('方向键切换 tab 后焦点跟随移动', async ({ page }) => {
+  await login(page, ADMIN)
+  await page.goto('/settings/org')
+
+  const usersTab = page.getByRole('tab', { name: '人员' })
+  await usersTab.focus()
+  await page.keyboard.press('ArrowRight')
+  const matrixTab = page.getByRole('tab', { name: '角色 × 动作矩阵' })
+  await expect(matrixTab).toHaveAttribute('aria-selected', 'true')
+  await expect(matrixTab).toBeFocused()
 })
