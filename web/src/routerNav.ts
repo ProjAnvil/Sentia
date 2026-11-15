@@ -43,3 +43,13 @@ export function onboardDismissed(): boolean {
 export function dismissOnboard(): void {
   localStorage.setItem(ONBOARD_DISMISSED_KEY, '1')
 }
+
+/**
+ * Stale-chunk detection (review P1 + final I-1): after a deploy swaps the asset set, lazy-route
+ * imports fail with browser-native messages (Chrome/Firefox/Safari variants) AND vite's preload
+ * wrapper message — the CSS variant dominates here because every view SFC ships styles, so the
+ * preload helper trips before the module import itself is attempted.
+ */
+export function isStaleChunkError(message: string): boolean {
+  return /dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(message)
+}

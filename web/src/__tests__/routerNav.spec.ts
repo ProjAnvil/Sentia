@@ -55,3 +55,25 @@ describe('decideNav', () => {
     expect(decideNav('/features', { ...base, credentialState: null, firstRun: false })).toBe(true)
   })
 })
+
+// Stale-chunk detection (review final I-1): after a deploy swaps the asset set, lazy-route
+// imports fail with browser-native messages AND vite's preload wrapper message — the CSS
+// variant is the most common one here because every view SFC ships styles.
+import { isStaleChunkError } from '../routerNav'
+
+describe('isStaleChunkError', () => {
+  it.each([
+    'Failed to fetch dynamically imported module: https://x/app/assets/FeatureDetail-old.js',
+    'Importing a module script failed.',
+    'Unable to preload CSS for /assets/FeatureDetail-old.css',
+    'error loading dynamically imported module',
+  ])('matches stale-chunk message: %s', (msg) => {
+    expect(isStaleChunkError(msg)).toBe(true)
+  })
+
+  it('does not match ordinary errors', () => {
+    expect(isStaleChunkError('Network Error')).toBe(false)
+    expect(isStaleChunkError('Request failed with status code 500')).toBe(false)
+    expect(isStaleChunkError('')).toBe(false)
+  })
+})

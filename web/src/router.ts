@@ -75,21 +75,26 @@ const routes: RouteRecordRaw[] = [
 
 const router = createRouter({ history: createWebHistory(), routes })
 
-// Post-deploy stale-chunk fallback (review P1): a lazy route import fails with one of these
-// messages after the app version that served the current document was replaced. A full
-// reload picks up the new asset set and re-lands on the intended route.
+// Post-deploy stale-chunk fallback (review P1 + final I-1): a lazy route import fails with a
+// stale-chunk message after the app version that served the current document was replaced. A
+// full reload picks up the new asset set and re-lands on the intended route. Detection lives
+// in routerNav.ts (unit-tested); vite:preloadError covers the __vitePreload wrapper path that
+// fires BEFORE the router ever sees an error (CSS preload failures).
 router.onError((error, to) => {
-  const msg = String(error?.message || '')
-  if (to && /dynamically imported module|Importing a module script failed/i.test(msg)) {
+  if (to && isStaleChunkError(String(error?.message || ''))) {
     window.location.assign(to.fullPath)
   }
+})
+window.addEventListener('vite:preloadError', (e) => {
+  e.preventDefault()
+  window.location.assign(router.currentRoute.value.fullPath)
 })
 
 // Onboarding guard (spec UI §1): decision table lives in routerNav.ts (unit-tested
 // there). stores/auth has no static import back into this module (it pulls the
 // router dynamically in fetchMe), so this import is cycle-free at module scope.
 import { useAuth } from './stores/auth'
-import { decideNav, onboardDismissed } from './routerNav'
+import { decideNav, isStaleChunkError, onboardDismissed } from './routerNav'
 
 router.beforeEach((to) => {
   const auth = useAuth()
