@@ -21,19 +21,19 @@
         <span>{{ t('org.emptyGuide') }}</span>
       </div>
       <div class="flex justify-end mb-3 gap-2">
-        <button
+        <DeniedButton
           class="btn btn-sm"
-          :class="{ 'btn-disabled': !canOrg }"
-          :title="canOrg ? undefined : orgDeniedText"
+          :denied="!canOrg"
+          :denied-reason="orgDeniedText"
           data-testid="org-preset-open"
           @click="presetDlg = true"
-        >{{ t('org.presetBtn') }}</button>
-        <button
+        >{{ t('org.presetBtn') }}</DeniedButton>
+        <DeniedButton
           class="btn btn-primary btn-sm"
-          :class="{ 'btn-disabled': !canOrg }"
-          :title="canOrg ? undefined : orgDeniedText"
+          :denied="!canOrg"
+          :denied-reason="orgDeniedText"
           @click="openCreate"
-        >{{ t('org.invite') }}</button>
+        >{{ t('org.invite') }}</DeniedButton>
       </div>
       <div class="card bg-base-100 shadow-sm overflow-x-auto">
         <table data-testid="org-users-table" class="table table-zebra">
@@ -49,9 +49,9 @@
               <td><span v-if="row.is_admin" class="badge badge-xs badge-error">admin</span></td>
               <td><CredentialCell :user-id="row.id" :state="row.credential_state || 'normal'" /></td>
               <td class="text-right whitespace-nowrap">
-                <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="editGroups(row)">{{ t('org.editGroups') }}</button>
-                <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="resetPwd(row)">{{ t('org.resetPwd') }}</button>
-                <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canOrg }" :title="canOrg ? undefined : orgDeniedText" @click="del(row)">{{ t('org.del') }}</button>
+                <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canOrg" :denied-reason="orgDeniedText" @click="editGroups(row)">{{ t('org.editGroups') }}</DeniedButton>
+                <DeniedButton class="btn btn-xs btn-ghost" :denied="!canOrg" :denied-reason="orgDeniedText" @click="resetPwd(row)">{{ t('org.resetPwd') }}</DeniedButton>
+                <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canOrg" :denied-reason="orgDeniedText" @click="del(row)">{{ t('org.del') }}</DeniedButton>
               </td>
             </tr>
             <tr v-if="!users.length"><td colspan="7" class="text-center text-base-content/40 py-8">{{ t('org.noUsers') }}</td></tr>
@@ -88,12 +88,12 @@
          grouped with separator header rows, columns the role universe; three-state cells per spec. -->
     <div v-else class="card bg-base-100 shadow-sm">
       <div class="flex justify-end mb-3 px-2 pt-2">
-        <button
+        <DeniedButton
           class="btn btn-sm"
-          :class="{ 'btn-disabled': !canMatrix }"
-          :title="canMatrix ? undefined : matrixDeniedText"
+          :denied="!canMatrix"
+          :denied-reason="matrixDeniedText"
           @click="resetMenuVis"
-        >{{ t('org.resetAll') }}</button>
+        >{{ t('org.resetAll') }}</DeniedButton>
       </div>
       <div class="overflow-x-auto">
         <table class="table table-zebra table-sm">
@@ -231,6 +231,7 @@ import CredentialCell from '../ui/CredentialCell.vue'
 import PresetProvision from '../ui/PresetProvision.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { copyText } from '../ui/clipboard'
 import { useForm } from '../ui/useForm'
@@ -383,7 +384,6 @@ async function toggleMenuVis(role: string, key: string, checked: boolean) {
 }
 
 async function resetMenuVis() {
-  if (!canMatrix.value) return
   if (!(await confirmDialog(t('org.mvResetConfirm'), t('org.resetAll'), { tone: 'danger' }))) return
   try {
     await api.post('/menu-visibility/reset')
@@ -393,8 +393,10 @@ async function resetMenuVis() {
     toast(errMsg(e), 'error')
   }
 }
+// The button-only handlers carry no permission guard: their entries are DeniedButtons,
+// which intercept a denied click with an explaining toast first (disabled-semantics matrix).
+// The matrix/menu-vis checkbox handlers keep their guards — inputs use a real :disabled.
 function openCreate() {
-  if (!canOrg.value) return
   // Default group = first of the server's group list: demo seeds use the
   // Chinese display name ('开发') while a cold install seeds English keys
   // (product/…), so hardcoding either breaks the other (review C1, layer 2).
@@ -448,7 +450,6 @@ function onPresetFinish(rows: Array<{ email: string }>) {
   if (rows.length) toast(t('preset.toastCreated', { n: rows.length }), 'success')
 }
 async function editGroups(row: any) {
-  if (!canOrg.value) return
   const value = await promptDialog(t('org.editGroupsLabel', { sep: '|' }), t('org.editGroupsTitle', { name: row.name }), row.groups || '')
   if (value === null) return
   const wanted = value.split('|').filter(Boolean)
@@ -466,7 +467,6 @@ async function editGroups(row: any) {
 // mnemonic, the member returns to init; the plaintext shows in the toast once
 // and stays viewable via the credential cell until first-login completion.
 async function resetPwd(row: any) {
-  if (!canOrg.value) return
   if (!(await confirmDialog(t('org.resetPwdTitle', { name: row.name }), undefined, { tone: 'danger' }))) return
   try {
     const { data } = await api.post(`/users/${row.id}/password`, { generate_password: true })
@@ -475,7 +475,6 @@ async function resetPwd(row: any) {
   } catch (e) { toast(errMsg(e), 'error', e?.code) }
 }
 async function del(row: any) {
-  if (!canOrg.value) return
   if (!(await confirmDialog(t('org.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/users/${row.id}`)

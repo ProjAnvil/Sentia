@@ -1,18 +1,18 @@
 <template>
   <div>
     <div class="flex justify-between mb-3">
-      <button
+      <DeniedButton
         class="btn btn-secondary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openKickoff"
-      >{{ t('feat.kickoff') }}</button>
-      <button
+      >{{ t('feat.kickoff') }}</DeniedButton>
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('feat.create') }}</button>
+      >{{ t('feat.create') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -46,7 +46,7 @@
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('feat.emptyGuide') }}<button class="btn btn-xs btn-ghost text-secondary" @click="openKickoff">{{ t('feat.kickoff') }}</button> {{ t('feat.or') }} <button class="btn btn-xs btn-ghost text-primary" @click="openCreate">{{ t('feat.create') }}</button>
+          {{ t('feat.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-secondary" :denied="!canWrite" :denied-reason="deniedText" @click="openKickoff">{{ t('feat.kickoff') }}</DeniedButton> {{ t('feat.or') }} <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('feat.create') }}</DeniedButton>
         </template>
         <template v-else>{{ t('feat.emptyFiltered') }}</template>
       </template>
@@ -151,6 +151,7 @@ import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
 import { featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -188,8 +189,9 @@ const projects = computed(() => data.value?.projects || [])
 const matchFeature = (row: any, kw: string) =>
   `${row.title} ${row.project_name || ''}`.toLowerCase().includes(kw.toLowerCase())
 
+// No permission guards: kickoff/create entries are DeniedButtons, which intercept a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   reset({ project_id: projects.value[0]?.id ?? null })
   api.get('/sprints', { _skipProject: true }).then(({ data }) => (sprints.value = data))
   dlg.value = true
@@ -255,7 +257,6 @@ function stepContent(n: number) {
 }
 
 function openKickoff() {
-  if (!canWrite.value) return
   kickoff.value = { project_id: projects.value[0]?.id, title: '', url: '' }
   kickStep.value = 0
   kickFailed.value = 0

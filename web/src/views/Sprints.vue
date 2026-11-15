@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('sprint.create') }}</button>
+      >{{ t('sprint.create') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -35,7 +35,7 @@
           <td>{{ row.feature_count }}</td>
           <td class="text-right whitespace-nowrap">
             <button class="btn btn-xs btn-ghost" @click="exportCSV(row)">{{ t('sprint.exportCsv') }}</button>
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('sprint.del') }}</button>
+            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('sprint.del') }}</DeniedButton>
           </td>
         </tr>
         <tr v-if="expanded[row.id]">
@@ -79,7 +79,7 @@
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('sprint.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('sprint.create') }}</button>
+          {{ t('sprint.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('sprint.create') }}</DeniedButton>
         </template>
         <template v-else>{{ t('sprint.emptyFiltered') }}</template>
       </template>
@@ -150,6 +150,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
 import { fmtDate } from '../ui/format'
 import { jumpEntity } from '../ui/jump'
@@ -233,8 +234,9 @@ async function exportCSV(row: any) {
   a.download = `sprint-${row.id}-${row.name}.csv`
   a.click()
 }
+// No permission guards: the create/delete entries are DeniedButtons, which intercept a
+// denied click with an explaining toast before these handlers run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   // §4.4: the create form preselects the current project when the switcher is active
   reset({ project_id: project.projectId || (projects.value[0]?.id ?? null) })
   dlg.value = true
@@ -251,7 +253,6 @@ async function save() {
   })
 }
 async function del(row: any) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('sprint.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/sprints/${row.id}`)

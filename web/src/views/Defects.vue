@@ -25,12 +25,12 @@
           <option value="">{{ t('defect.allStatuses') }}</option>
           <option v-for="s in DEFECT_STATUSES" :key="s" :value="s">{{ defectStatusName(s) }}</option>
         </select>
-        <button
+        <DeniedButton
           class="btn btn-primary btn-sm"
-          :class="{ 'btn-disabled': !canWrite }"
-          :title="canWrite ? undefined : deniedText"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
           @click="openCreate"
-        >{{ t('defect.create') }}</button>
+        >{{ t('defect.create') }}</DeniedButton>
       </template>
       <template #columns>
         <th>{{ t('defect.colTitle') }}</th><th>{{ t('defect.colSeverity') }}</th><th>{{ t('defect.colStatus') }}</th><th>{{ t('defect.colSource') }}</th><th>{{ t('defect.colFeature') }}</th><th>{{ t('defect.colRepo') }}</th>
@@ -161,6 +161,7 @@ import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
 import {
   DEFECT_SEVERITIES, DEFECT_STATUSES,
@@ -242,8 +243,9 @@ const { form, errors, submitting, run, reset } = useForm(
   { title: '', severity: '', feature_id: 0, repo_id: 0, description: '', preconditions: '', steps: '', expected: '' },
 )
 
+// No permission guard: the create entry is a DeniedButton, which intercepts a denied
+// click with an explaining toast before this handler can run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   reset()
   dlg.value = true
   loadOptions()

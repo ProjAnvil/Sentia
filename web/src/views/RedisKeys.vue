@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('rk.create') }}</button>
+      >{{ t('rk.create') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -33,13 +33,13 @@
           <td>{{ row.repo_name }}</td>
           <td>{{ features.find(f => f.id === row.feature_id)?.title || '—' }}</td>
           <td class="text-right">
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('rk.del') }}</button>
+            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('rk.del') }}</DeniedButton>
           </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('rk.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('rk.register') }}</button>
+          {{ t('rk.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('rk.register') }}</DeniedButton>
         </template>
         <template v-else>
           {{ t('rk.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('rk.clearSearch') }}</button>
@@ -112,6 +112,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -162,8 +163,9 @@ const features = computed(() => data.value?.features || [])
 const matchKey = (row: any, kw: string) =>
   `${row.key_pattern} ${row.scenario || ''} ${row.repo_name || ''}`.toLowerCase().includes(kw.toLowerCase())
 
+// No permission guards: every write entry is a DeniedButton, which intercepts a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   reset({ repo_id: repos.value[0]?.id ?? null })
   dlg.value = true
 }
@@ -179,7 +181,6 @@ async function save() {
   })
 }
 async function del(row: any) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('rk.deleteConfirm', { key: row.key_pattern }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/redis-keys/${row.id}`)

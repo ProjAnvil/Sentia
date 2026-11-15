@@ -28,9 +28,9 @@
           </td>
           <td class="max-w-[16rem]"><span v-if="row.note" class="text-xs text-base-content/60 line-clamp-1" :title="row.note">{{ row.note }}</span></td>
           <td class="text-right whitespace-nowrap">
-            <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="$emit('edit', row)">{{ t('apis.edit') }}</button>
-            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="$emit('dup', row)">{{ t('apis.dup') }}</button>
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="$emit('del', row)">{{ t('apis.del') }}</button>
+            <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="$emit('edit', row)">{{ t('apis.edit') }}</DeniedButton>
+            <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="$emit('dup', row)">{{ t('apis.dup') }}</DeniedButton>
+            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="$emit('del', row)">{{ t('apis.del') }}</DeniedButton>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -48,6 +48,7 @@
 // owns only the select-all checkbox state derived from the v-model checkedIds.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import DeniedButton from '../../ui/DeniedButton.vue'
 import type { ApiItem } from './types'
 
 const props = defineProps<{

@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('tc.create') }}</button>
+      >{{ t('tc.create') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -30,9 +30,9 @@
           <td><span class="badge badge-sm" :class="testResultBadgeClass(row.result)">{{ testResultName(row.result) }}</span></td>
           <td class="max-w-56 truncate text-xs" :title="row.env_runtime">{{ row.env_runtime }}</td>
           <td class="text-right whitespace-nowrap">
-            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('tc.edit') }}</button>
-            <button class="btn btn-xs btn-ghost text-success" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'pass')">{{ t('tc.pass') }}</button>
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="setResult(row, 'fail')">{{ t('tc.fail') }}</button>
+            <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('tc.edit') }}</DeniedButton>
+            <DeniedButton class="btn btn-xs btn-ghost text-success" :denied="!canWrite" :denied-reason="deniedText" @click="setResult(row, 'pass')">{{ t('tc.pass') }}</DeniedButton>
+            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="setResult(row, 'fail')">{{ t('tc.fail') }}</DeniedButton>
             <!-- Inline actions "always 2 + more▾" (P2-8): delete goes into the dropdown -->
             <div v-if="canWrite" class="dropdown dropdown-end inline-block">
               <button class="btn btn-xs btn-ghost" tabindex="0" :aria-label="t('tc.moreAria')">{{ t('tc.more') }}</button>
@@ -46,7 +46,7 @@
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('tc.emptyGuide') }} <button class="btn btn-xs btn-ghost text-primary" @click="openCreate">{{ t('tc.create') }}</button>
+          {{ t('tc.emptyGuide') }} <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('tc.create') }}</DeniedButton>
         </template>
         <template v-else>
           {{ t('tc.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('tc.clearSearch') }}</button>
@@ -68,6 +68,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import TestCaseDialog from '../ui/TestCaseDialog.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { testResultName, testResultBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
@@ -102,13 +103,13 @@ const list = computed(() => data.value || [])
 const matchCase = (row: any, kw: string) =>
   `${row.title} ${row.requirement_title || ''}`.toLowerCase().includes(kw.toLowerCase())
 
+// No permission guards: every write entry is a DeniedButton, which intercepts a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   editId.value = null
   dlg.value = true
 }
 function openEdit(row: any) {
-  if (!canWrite.value) return
   editId.value = row.id
   dlg.value = true
 }
@@ -117,7 +118,6 @@ function onSaved() {
   reload()
 }
 async function setResult(row: any, result: string) {
-  if (!canWrite.value) return
   try {
     await api.put(`/test-cases/${row.id}`, { ...row, result })
     reload()

@@ -23,21 +23,21 @@
           <td class="text-xs">{{ row.created_at }}</td>
           <td class="text-right whitespace-nowrap">
             <button class="btn btn-xs btn-ghost" @click="preview(row)">{{ t('rel.view') }}</button>
-            <button
+            <DeniedButton
               v-if="row.status === 'draft'"
               class="btn btn-xs btn-ghost text-primary"
-              :class="{ 'btn-disabled': !canConfirm }"
-              :title="canConfirm ? undefined : deniedText"
+              :denied="!canConfirm"
+              :denied-reason="deniedText"
               :disabled="busyId === row.id"
               @click="archive(row)"
-            ><span v-if="busyId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('rel.archive') }}</button>
-            <button
+            ><span v-if="busyId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('rel.archive') }}</DeniedButton>
+            <DeniedButton
               class="btn btn-xs btn-ghost"
-              :class="{ 'btn-disabled': !canConfirm }"
-              :title="canConfirm ? undefined : deniedText"
+              :denied="!canConfirm"
+              :denied-reason="deniedText"
               :disabled="busyId === row.id"
-            @click="resend(row)"
-          >{{ t('rel.resend') }}</button>
+              @click="resend(row)"
+          >{{ t('rel.resend') }}</DeniedButton>
           </td>
         </tr>
       </template>
@@ -68,6 +68,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { releaseStatusName, releaseStatusBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
@@ -106,9 +107,9 @@ const matchRelease = (row: any, kw: string) =>
 
 function preview(row: any) { current.value = row; dlg.value = true }
 
-// Archive the release (danger confirm: locked read-only, irreversible)
+// No permission guards: archive/resend entries are DeniedButtons, which intercept a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 async function archive(row: any) {
-  if (!canConfirm.value) return
   const ok = await confirmDialog(
     t('rel.archiveConfirmText'),
     t('rel.archiveConfirmTitle', { version: row.version }),
@@ -126,7 +127,6 @@ async function archive(row: any) {
 
 // Resend webhook (danger confirm: external systems may re-run deployment actions)
 async function resend(row: any) {
-  if (!canConfirm.value) return
   const ok = await confirmDialog(
     t('rel.resendConfirmText', { version: row.version }),
     t('rel.resendConfirmTitle'),

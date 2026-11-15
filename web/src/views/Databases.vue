@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('db.register') }}</button>
+      >{{ t('db.register') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -30,16 +30,16 @@
           <td><span class="badge badge-xs badge-ghost">{{ row.db_type }}</span></td>
           <td>v{{ row.latest_snapshot }}</td>
           <td class="text-right whitespace-nowrap">
-            <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="snapshot(row)">{{ t('db.snapshotBtn') }}</button>
+            <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="snapshot(row)">{{ t('db.snapshotBtn') }}</DeniedButton>
             <button class="btn btn-xs btn-ghost" @click="showDiffs(row)">{{ t('db.diffHistory') }}</button>
             <button class="btn btn-xs btn-ghost" @click="showSnaps(row)">{{ t('db.snapshotHistory') }}</button>
-            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('db.del') }}</button>
+            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('db.del') }}</DeniedButton>
           </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('db.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('db.registerBtn') }}</button>
+          {{ t('db.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('db.registerBtn') }}</DeniedButton>
         </template>
         <template v-else>
           {{ t('db.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('db.clearSearch') }}</button>
@@ -148,6 +148,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import DiffView from '../ui/DiffView.vue'
 import { lineDiff } from '../ui/diff'
 import { useForm } from '../ui/useForm'
@@ -205,8 +206,9 @@ const matchDb = (row: any, kw: string) =>
 
 const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2) } catch { return s } }
 
+// No permission guards: every write entry is a DeniedButton, which intercepts a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   reset({ repo_id: repos.value[0]?.id ?? null })
   dlg.value = true
 }
@@ -224,7 +226,6 @@ async function save() {
 }
 
 async function snapshot(row: any) {
-  if (!canWrite.value) return
   try {
     const { data } = await api.post(`/databases/${row.id}/snapshot`)
     toast(t('db.snapshotToast', { v: data.version }), 'success')
@@ -298,7 +299,6 @@ async function showSnaps(row: any) {
   snapDlg.value = true
 }
 async function del(row: any) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('db.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   await api.delete(`/databases/${row.id}`)
   reload()

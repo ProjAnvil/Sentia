@@ -10,26 +10,27 @@
             <span class="label-text">{{ p.name }}</span>
           </label>
         </div>
-        <button
+        <DeniedButton
           class="btn btn-primary btn-sm mt-3"
-          :class="{ 'btn-disabled': !canWrite }"
-          :title="canWrite ? undefined : deniedText"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
           @click="saveProbes"
-        >{{ t('probe.save') }}</button>
+        >{{ t('probe.save') }}</DeniedButton>
       </div>
     </div>
 
     <div class="flex items-center justify-between mb-3 gap-3 flex-wrap">
       <p class="text-sm text-base-content/60">{{ t('probe.readonlyDesc') }}</p>
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
         :disabled="probing"
-        :class="{ 'btn-disabled': !canWrite }"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         :title="!canWrite ? deniedText : probing ? t('probe.probingTitle') : undefined"
         @click="runProbe()"
       >
         <span v-if="probing" class="loading loading-spinner loading-sm"></span>{{ t('probe.rerun') }}
-      </button>
+      </DeniedButton>
     </div>
 
     <!-- Long-task feedback (P1-6): elapsed counter + >10s second-line hint + thin progress bar -->
@@ -79,6 +80,7 @@ import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useAuth } from '../stores/auth'
 import { rbacDeniedText } from '../ui/labels'
 
@@ -118,8 +120,9 @@ watch(data, (d) => {
 const matchProbe = (row: any, kw: string) =>
   `${row.name} ${row.kind}`.toLowerCase().includes(kw.toLowerCase())
 
+// No permission guards: both write entries are DeniedButtons, which intercept a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 async function saveProbes() {
-  if (!canWrite.value) return
   try {
     await api.put('/settings', { key: 'probe.disabled', value: probeOff.value.join(',') })
     toast(t('probe.savedToast'), 'success')

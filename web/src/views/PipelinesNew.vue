@@ -180,15 +180,16 @@
       </div>
       <div class="modal-action">
         <button class="btn" :disabled="creating" @click="confirmDlg = false">{{ t('common.cancel') }}</button>
-        <button
+        <DeniedButton
           class="btn btn-primary"
-          :class="{ 'btn-disabled': !canCreate }"
+          :denied="!canCreate"
+          :denied-reason="deniedText"
           :disabled="creating || !!dispatchBlock"
           :title="!canCreate ? deniedText : dispatchBlock"
           @click="submit"
         >
           <span v-if="creating" class="loading loading-spinner loading-sm"></span>{{ t('pn.confirmDispatch') }}
-        </button>
+        </DeniedButton>
       </div>
     </AppModal>
   </div>
@@ -202,6 +203,7 @@ import { api, errMsg } from '../api/http'
 import { createPipeline, executors as fetchExecutors } from '../api/pipelines'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
 import { featureStateName, rbacDeniedText } from '../ui/labels'
 import { groupSpecVersions, specGroupLabel, type SpecGroup, type SpecVerRow } from '../ui/specGroups'

@@ -87,47 +87,53 @@
           <div class="card-body p-4 gap-3">
             <div class="flex items-center justify-between gap-2 min-w-0">
               <h2 class="text-sm font-semibold truncate">{{ activeRepo?.repo_name }}</h2>
-              <!-- While the editor is open the save/cancel pair replaces the management cluster (design B-2) -->
+              <!-- While the editor is open the save/cancel pair replaces the management cluster (design B-2).
+                   State semantics — real :disabled: dirty/saving are transient states, not permission
+                   denials (disabled-semantics matrix, UIUX C+D). -->
               <div v-if="editingActive" class="flex items-center gap-1 shrink-0">
                 <button
                   class="btn btn-ghost btn-xs"
-                  :class="{ 'btn-disabled': saving }"
+                  :disabled="saving"
                   @click="cancelEdit"
                 >{{ t('kb.cancelEdit') }}</button>
                 <button
                   class="btn btn-primary btn-xs"
-                  :class="{ 'btn-disabled': !dirty || saving }"
+                  :disabled="!dirty || saving"
                   @click="saveEdit"
                 >
                   <span v-if="saving" class="loading loading-spinner loading-xs"></span>{{ saving ? t('kb.savingEdit') : t('kb.saveEdit') }}
                 </button>
               </div>
-              <!-- Management cluster (kb-management §6.1): rendered but btn-disabled without kb:write (same
+              <!-- Management cluster (kb-management §6.1): rendered but denied without kb:write (same
                    PM-readonly paradigm as the APIs page — not v-if-hidden). FILE_INDEX has no edit entry
-                   (product ruling D-KB1: machine artifact, regenerate/delete only). Any in-flight write
-                   disables the whole cluster to keep the operations mutually exclusive. -->
+                   (product ruling D-KB1: machine artifact, regenerate/delete only). Permission →
+                   DeniedButton (aria-disabled + toast); any in-flight write is a state disable for the
+                   whole cluster, keeping the operations mutually exclusive. -->
               <div v-else class="flex items-center gap-1 shrink-0">
-                <button
+                <DeniedButton
                   v-if="activeKind !== 'FILE_INDEX'"
                   class="btn btn-ghost btn-xs"
-                  :class="{ 'btn-disabled': !canKbWrite || busy }"
-                  :title="canKbWrite ? undefined : deniedText"
+                  :denied="!canKbWrite"
+                  :denied-reason="deniedText"
+                  :disabled="busy"
                   @click="startEdit"
-                >{{ t('kb.actionEdit') }}</button>
-                <button
+                >{{ t('kb.actionEdit') }}</DeniedButton>
+                <DeniedButton
                   class="btn btn-ghost btn-xs"
-                  :class="{ 'btn-disabled': !canKbWrite || busy }"
-                  :title="canKbWrite ? undefined : deniedText"
+                  :denied="!canKbWrite"
+                  :denied-reason="deniedText"
+                  :disabled="busy"
                   @click="delDoc"
-                >{{ t('kb.actionDelete') }}</button>
-                <button
+                >{{ t('kb.actionDelete') }}</DeniedButton>
+                <DeniedButton
                   class="btn btn-ghost btn-xs"
-                  :class="{ 'btn-disabled': !canKbWrite || busy }"
-                  :title="canKbWrite ? undefined : deniedText"
+                  :denied="!canKbWrite"
+                  :denied-reason="deniedText"
+                  :disabled="busy"
                   @click="regen"
                 >
                   <span v-if="regenerating" class="loading loading-spinner loading-xs"></span>{{ regenerating ? t('kb.regenRunning') : t('kb.actionRegenerate') }}
-                </button>
+                </DeniedButton>
               </div>
               <span class="text-xs text-base-content/40 shrink-0">{{ activeRepo?.docs.length }} {{ t('kb.docUnit') }}</span>
             </div>
@@ -145,14 +151,15 @@
               </div>
               <!-- Missing-kind manual creation (kb-management §6.1: PUT upsert); FILE_INDEX is excluded
                    (D-KB1 — the perception pipeline is its only producer, regenerate instead) -->
-              <button
+              <DeniedButton
                 v-for="k in missingKinds"
                 :key="k"
                 class="btn btn-ghost btn-xs text-base-content/60"
-                :class="{ 'btn-disabled': !canKbWrite || busy }"
-                :title="canKbWrite ? undefined : deniedText"
+                :denied="!canKbWrite"
+                :denied-reason="deniedText"
+                :disabled="busy"
                 @click="startCreate(k)"
-              >+ {{ t('kb.createMissing', { kind: k }) }}</button>
+              >+ {{ t('kb.createMissing', { kind: k }) }}</DeniedButton>
             </div>
             <!-- Edit mode (design B-2): the in-place markdown source editor replaces the rendered view;
                  tab/repo/project switches while dirty go through confirmDialog (discard guard) -->
@@ -191,6 +198,7 @@ import { useAuth } from '../stores/auth'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import Icon from '../ui/Icon.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 
 interface KBDocItem {
   kind: string
@@ -402,8 +410,10 @@ function exitEdit() {
   }
 }
 
+// Permission guards are gone from these handlers: the cluster entries are DeniedButtons,
+// which intercept a denied click with an explaining toast before the handler can run.
 function startEdit() {
-  if (!canKbWrite.value || busy.value || !activeDoc.value) return
+  if (busy.value || !activeDoc.value) return
   const repoId = activeRepoId.value
   const kind = activeKind.value
   void maybeDiscardThen(() => {
@@ -412,7 +422,7 @@ function startEdit() {
 }
 
 function startCreate(kind: string) {
-  if (!canKbWrite.value || busy.value) return
+  if (busy.value) return
   const repoId = activeRepoId.value
   void maybeDiscardThen(() => {
     // Open the editor on the missing kind: activeKind points at it, the tab itself appears on save
@@ -455,7 +465,7 @@ async function saveEdit() {
 }
 
 async function delDoc() {
-  if (!canKbWrite.value || busy.value || !activeRepo.value) return
+  if (busy.value || !activeRepo.value) return
   const repoId = activeRepoId.value
   const repoName = activeRepo.value.repo_name
   const kind = activeKind.value
@@ -483,7 +493,7 @@ async function delDoc() {
 }
 
 async function regen() {
-  if (!canKbWrite.value || busy.value || !activeRepo.value) return
+  if (busy.value || !activeRepo.value) return
   const repoId = activeRepoId.value
   const repoName = activeRepo.value.repo_name
   const ok = await confirmDialog(t('kb.regenConfirm', { repo: repoName }), t('kb.regenTitle'), {

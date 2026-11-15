@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('tpl.create') }}</button>
+      >{{ t('tpl.create') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -35,14 +35,14 @@
           <td class="text-xs">{{ row.created_at }}</td>
           <td class="text-right whitespace-nowrap">
             <!-- E4: edit entry (GET backfill → PUT; content changes produce a new version) -->
-            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('tpl.edit') }}</button>
+            <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('tpl.edit') }}</DeniedButton>
             <button class="btn btn-xs btn-ghost" @click="preview(row)">{{ t('tpl.preview') }}</button>
           </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('tpl.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" @click="openCreate">{{ t('tpl.create') }}</button>
+          {{ t('tpl.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('tpl.create') }}</DeniedButton>
         </template>
         <template v-else>{{ t('tpl.emptyFiltered') }}</template>
       </template>
@@ -170,6 +170,7 @@ import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import DiffView from '../ui/DiffView.vue'
 import { lineDiff } from '../ui/diff'
 import { extractVariables, renderMarkdown } from '../ui/markdown'
@@ -232,8 +233,9 @@ const diffLabel = computed(() =>
     : t('tpl.diffLabelFirst'),
 )
 
+// No permission guards: both entries are DeniedButtons, which intercept a denied click
+// with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   original.value = null
   prevVersion.value = null
   rightMode.value = 'preview'
@@ -243,7 +245,6 @@ function openCreate() {
 
 // E4: GET /templates/:id backfill → PUT /templates/:id (content changes produce a new version)
 async function openEdit(row: any) {
-  if (!canWrite.value) return
   try {
     const { data } = await api.get(`/templates/${row.id}`)
     original.value = data

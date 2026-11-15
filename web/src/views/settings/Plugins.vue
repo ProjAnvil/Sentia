@@ -5,7 +5,7 @@
         <h3 class="font-bold text-lg">{{ t('plugin.title') }}</h3>
         <p class="text-xs text-base-content/50">{{ t('plugin.desc') }}</p>
       </div>
-      <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openAdd">{{ t('plugin.addSource') }}</button>
+      <DeniedButton class="btn btn-primary btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="openAdd">{{ t('plugin.addSource') }}</DeniedButton>
     </div>
 
     <!-- B1: tab arrow-key switching -->
@@ -67,7 +67,7 @@
                 </label>
               </td>
               <td class="text-right">
-                <button class="btn btn-ghost btn-xs text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="onUninstall(p)">{{ t('plugin.uninstall') }}</button>
+                <DeniedButton class="btn btn-ghost btn-xs text-error" :denied="!canWrite" :denied-reason="deniedText" @click="onUninstall(p)">{{ t('plugin.uninstall') }}</DeniedButton>
               </td>
             </tr>
           </tbody>
@@ -86,7 +86,7 @@
           <span v-if="refreshing" class="loading loading-spinner loading-sm"></span>
           {{ refreshing ? t('plugin.refreshingBtn') : t('plugin.refreshBtn') }}
         </button>
-        <button class="btn btn-ghost btn-xs" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" :disabled="!registryId || refreshing" @click="onRemoveRegistry">{{ t('plugin.removeSourceTitle') }}</button>
+        <DeniedButton class="btn btn-ghost btn-xs" :denied="!canWrite" :denied-reason="deniedText" :disabled="!registryId || refreshing" @click="onRemoveRegistry">{{ t('plugin.removeSourceTitle') }}</DeniedButton>
         <span v-if="refreshing" class="text-xs text-base-content/50 inline-flex items-center gap-1">
           <span class="loading loading-spinner loading-xs"></span>{{ t('plugin.refreshHint') }}
         </span>
@@ -97,7 +97,7 @@
         <div class="card-body p-10 text-center">
           <h4 class="font-bold">{{ t('plugin.noSourceTitle') }}</h4>
           <p class="text-sm text-base-content/50">{{ t('plugin.noSourceDesc') }}</p>
-          <div><button class="btn btn-primary btn-sm" @click="openAdd">{{ t('plugin.addSource') }}</button></div>
+          <div><DeniedButton class="btn btn-primary btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="openAdd">{{ t('plugin.addSource') }}</DeniedButton></div>
         </div>
       </div>
 
@@ -128,7 +128,7 @@
                     </div>
                     <p class="text-xs text-base-content/60 mt-1">{{ item.description || t('plugin.noDesc') }}</p>
                   </div>
-                  <button class="btn btn-primary btn-xs shrink-0" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openInstall(item)">{{ t('plugin.installBtn') }}</button>
+                  <DeniedButton class="btn btn-primary btn-xs shrink-0" :denied="!canWrite" :denied-reason="deniedText" @click="openInstall(item)">{{ t('plugin.installBtn') }}</DeniedButton>
                 </div>
               </div>
             </div>
@@ -205,6 +205,7 @@ import {
 import type { PluginCatalogItem, PluginItem, PluginRegistry } from '../../api/plugins'
 import { confirmDialog, toast } from '../../ui/feedback'
 import AppModal from '../../ui/AppModal.vue'
+import DeniedButton from '../../ui/DeniedButton.vue'
 import PageSkeleton from '../../ui/PageSkeleton.vue'
 import ErrorState from '../../ui/ErrorState.vue'
 import { useForm } from '../../ui/useForm'
@@ -343,8 +344,11 @@ async function onToggle(p: PluginItem, e: Event) {
   }
 }
 
+// No permission guards on the button-only handlers: their entries are DeniedButtons, which
+// intercept a denied click with an explaining toast first (disabled-semantics matrix). The
+// toggle/submit handlers keep theirs — the checkbox is a real :disabled and the modal opens
+// only after a permitted entry.
 async function onUninstall(p: PluginItem) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('plugin.uninstallConfirm'), t('plugin.uninstallTitle', { name: p.name }), { tone: 'danger' }))) return
   try {
     await uninstallPlugin(p.id)
@@ -382,7 +386,6 @@ async function onRemoveRegistry() {
 }
 
 function openAdd() {
-  if (!canWrite.value) return
   resetAdd({ name: '', git_url: '' })
   addDlg.value = true
 }

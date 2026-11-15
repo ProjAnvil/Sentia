@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('designs.createDatabase') }}</button>
+      >{{ t('designs.createDatabase') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -42,17 +42,17 @@
                 <button class="btn btn-xs btn-ghost text-error" @click="rejectRow(row)">{{ t('designs.rejectBtn') }}</button>
               </template>
             </template>
-            <!-- Confirmed row: edit/delete (same graying as RedisKeys) -->
+            <!-- Confirmed row: edit/delete (same denied expression as RedisKeys) -->
             <template v-else>
-              <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('designs.edit') }}</button>
-              <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('designs.del') }}</button>
+              <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('designs.edit') }}</DeniedButton>
+              <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('designs.del') }}</DeniedButton>
             </template>
           </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('designs.emptyDatabase') }}——<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('designs.register') }}</button>
+          {{ t('designs.emptyDatabase') }}——<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('designs.register') }}</DeniedButton>
         </template>
         <template v-else>
           {{ t('designs.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('designs.clearSearch') }}</button>
@@ -133,6 +133,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -181,14 +182,15 @@ const dbName = (id: number) => (id ? databases.value.find((d) => d.id === id)?.n
 const matchRow = (row: any, kw: string) =>
   `${row.name} ${row.description || ''} ${repoName(row.repo_id)} ${dbName(row.database_id)}`.toLowerCase().includes(kw.toLowerCase())
 
+// No permission guards on openCreate/openEdit/del: their entries are DeniedButtons, which
+// intercept a denied click with an explaining toast first (disabled-semantics matrix). The
+// draft confirm/reject handlers keep theirs — those buttons are v-if-hidden for readers.
 function openCreate() {
-  if (!canWrite.value) return
   editing.value = null
   reset({ repo_id: repos.value[0]?.id ?? null })
   dlg.value = true
 }
 function openEdit(row: any) {
-  if (!canWrite.value) return
   editing.value = row
   reset({ repo_id: row.repo_id, name: row.name, database_id: row.database_id || 0, description: row.description, tables_json: row.tables_json || '' })
   dlg.value = true
@@ -241,7 +243,6 @@ async function rejectRow(row: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 async function del(row: any) {
-  if (!canWrite.value) return
   const ok = await confirmDialog(
     t('designs.deleteTextDatabase', { name: row.name }),
     t('designs.deleteTitle'),

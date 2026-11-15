@@ -4,7 +4,7 @@
   <aside class="card bg-base-100 shadow-sm w-full lg:w-56 shrink-0 flex flex-col">
     <div class="flex items-center justify-between px-4 pt-4 pb-1">
       <span class="text-sm font-semibold">{{ t('apis.groups') }}</span>
-      <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="$emit('create')">{{ t('apis.newBtn') }}</button>
+      <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="$emit('create')">{{ t('apis.newBtn') }}</DeniedButton>
     </div>
     <ul ref="sidebarEl" class="p-2">
       <li
@@ -32,11 +32,12 @@
           </div>
         </div>
         <!-- P1-2: the single entry point for attach editing (hover action group).
-             max-lg keeps the cluster visible on touch devices (no hover to reveal it). -->
+             max-lg keeps the cluster visible on touch devices (no hover to reveal it).
+             Denied clicks are swallowed (no select side effect on the row) and explained. -->
         <span class="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-lg:opacity-100 transition-opacity">
-          <button class="btn btn-xs btn-ghost px-1" :title="t('apis.attachTitle')" :class="{ 'btn-disabled': !canWrite }" @click.stop="$emit('attach', g)">{{ t('apis.attachBtn') }}</button>
-          <button class="btn btn-xs btn-ghost px-1" :title="t('apis.rename')" :class="{ 'btn-disabled': !canWrite }" @click.stop="$emit('rename', g)">{{ t('apis.rename') }}</button>
-          <button class="btn btn-xs btn-ghost px-1 text-error" :title="t('apis.delGroupTitle')" :class="{ 'btn-disabled': !canWrite }" @click.stop="$emit('delete', g)">{{ t('apis.del') }}</button>
+          <DeniedButton class="btn btn-xs btn-ghost px-1" :title="t('apis.attachTitle')" :denied="!canWrite" :denied-reason="deniedText" @click.stop="$emit('attach', g)">{{ t('apis.attachBtn') }}</DeniedButton>
+          <DeniedButton class="btn btn-xs btn-ghost px-1" :title="t('apis.rename')" :denied="!canWrite" :denied-reason="deniedText" @click.stop="$emit('rename', g)">{{ t('apis.rename') }}</DeniedButton>
+          <DeniedButton class="btn btn-xs btn-ghost px-1 text-error" :title="t('apis.delGroupTitle')" :denied="!canWrite" :denied-reason="deniedText" @click.stop="$emit('delete', g)">{{ t('apis.del') }}</DeniedButton>
         </span>
       </li>
     </ul>
@@ -56,12 +57,14 @@
 // local; all mutations are delegated through emits (orchestrator owns the API calls).
 import { computed, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import DeniedButton from '../../ui/DeniedButton.vue'
 import type { ApiGroup, RepoGroupLink, RepoItem } from './types'
 
 const props = defineProps<{
   groups: ApiGroup[]
   currentId: number | null
   canWrite: boolean
+  deniedText: string
   repos: RepoItem[]
   repoLinks: RepoGroupLink[]
 }>()

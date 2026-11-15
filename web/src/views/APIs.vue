@@ -13,14 +13,14 @@
         <h3 class="font-bold text-lg mb-2">{{ t('apis.emptyNoGroupsTitle') }}</h3>
         <p class="text-sm text-base-content/60 mb-4">{{ t('apis.emptyNoGroupsDesc') }}</p>
         <div class="flex justify-center gap-2">
-          <button class="btn btn-primary btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="createGroup">{{ t('apis.createGroup') }}</button>
-          <button class="btn btn-outline btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openImport"><Icon name="upload" :size="16" />{{ t('apis.emptyImportEntry') }}</button>
+          <DeniedButton class="btn btn-primary btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="createGroup">{{ t('apis.createGroup') }}</DeniedButton>
+          <DeniedButton class="btn btn-outline btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="openImport"><Icon name="upload" :size="16" />{{ t('apis.emptyImportEntry') }}</DeniedButton>
         </div>
       </div>
 
       <div v-else class="flex flex-col lg:flex-row gap-4 items-stretch">
         <GroupAside
-          :groups="groups" :current-id="currentId" :can-write="canWrite" :repos="repos" :repo-links="repoLinks"
+          :groups="groups" :current-id="currentId" :can-write="canWrite" :denied-text="deniedText" :repos="repos" :repo-links="repoLinks"
           @select="selectGroup" @create="createGroup" @rename="renameGroup" @delete="delGroup" @attach="openAttach"
         />
         <div class="flex-1 min-w-0 w-full">
@@ -57,6 +57,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import Icon from '../ui/Icon.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { useAuth } from '../stores/auth'
 import { rbacDeniedText } from '../ui/labels'
 import GroupAside from './apis/GroupAside.vue'
@@ -90,12 +91,13 @@ const groupModal = ref<InstanceType<typeof GroupModal>>()
 const attachModal = ref<InstanceType<typeof AttachModal>>()
 
 // ---------- Groups ----------
+// Permission guards are gone from these handlers: every write entry (toolbar/aside/table/
+// empty-state) is a DeniedButton in the child components, which intercepts a denied click
+// with an explaining toast before the event reaches here (disabled-semantics matrix).
 function createGroup() {
-  if (!canWrite.value) return
   groupModal.value?.open()
 }
 function renameGroup(g: ApiGroup) {
-  if (!canWrite.value) return
   groupModal.value?.open(g)
 }
 // Create success: select the new group + attached/unattached toast (dual copy kept); rename/failure: refresh only
@@ -109,7 +111,6 @@ function onGroupSaved(gid: number | null, attached: number | null) {
   refresh()
 }
 async function delGroup(g: ApiGroup) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('apis.delGroupConfirm', { name: g.name, n: g.apis.length }), t('apis.delGroupTitle'), { tone: 'danger' }))) return
   try {
     await api.delete(`/knot/groups/${g.id}`)
@@ -120,7 +121,6 @@ async function delGroup(g: ApiGroup) {
 
 // ---------- Attach (P1-2 single edit entry; mapping re-fetched on every open to stay fresh) ----------
 async function openAttach(g: ApiGroup) {
-  if (!canWrite.value) return
   await refresh().catch(() => undefined)
   const attached = new Set(repoLinks.value.filter((l) => l.group_id === g.id).map((l) => l.repo_id))
   attachModal.value?.open(g, repos.value.filter((r) => attached.has(r.id)).map((r) => r.id))
@@ -130,17 +130,14 @@ async function openAttach(g: ApiGroup) {
 // The toolbar only renders with groups present, so openCreate always has candidates;
 // the group itself is still an explicit required pick inside the modal (AC-B4).
 function openCreate() {
-  if (!canWrite.value) return
   apiForm.value?.openCreate(currentId.value)
 }
 async function del(row: ApiItem) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('apis.delApiConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   await api.delete(`/knot/apis/${row.id}`)
   refresh()
 }
 async function dup(row: ApiItem) {
-  if (!canWrite.value) return
   try {
     await api.post(`/knot/apis/${row.id}/duplicate`)
     toast(t('apis.dupToast'), 'success')
@@ -150,7 +147,6 @@ async function dup(row: ApiItem) {
 
 // ---------- Import ----------
 function openImport() {
-  if (!canWrite.value) return
   importModal.value?.open()
 }
 </script>

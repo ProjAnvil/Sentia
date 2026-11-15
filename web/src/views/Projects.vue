@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('proj.create') }}</button>
+      >{{ t('proj.create') }}</DeniedButton>
     </div>
     <!-- Four-state contract (review #2): failure previously rendered as the empty-guide row,
          misleading an outage for "no data". Skeleton/error wrap the table; empty guide only
@@ -17,7 +17,7 @@
       <table class="table table-zebra">
         <thead><tr><th>ID</th><th>{{ t('proj.colName') }}</th><th>{{ t('proj.colGroup') }}</th><th>{{ t('proj.colFeatureCount') }}</th><th>{{ t('proj.colRepoCount') }}</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="!list.length"><td colspan="6" class="text-center text-base-content/40 py-8">{{ t('proj.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" @click="openCreate">{{ t('proj.create') }}</button></td></tr>
+          <tr v-if="!list.length"><td colspan="6" class="text-center text-base-content/40 py-8">{{ t('proj.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('proj.create') }}</DeniedButton></td></tr>
           <tr
             v-for="row in list"
             :key="row.id"
@@ -33,9 +33,9 @@
               <button class="link link-hover" :title="t('proj.viewRepos', { name: row.name })" @click="goRepos(row)">{{ row.repo_count }}</button>
             </td>
             <td class="text-right whitespace-nowrap">
-              <button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openEdit(row)">{{ t('proj.edit') }}</button>
+              <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('proj.edit') }}</DeniedButton>
               <button class="btn btn-xs btn-ghost text-primary" @click="openMembers(row)">{{ t('proj.members') }}</button>
-              <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="del(row)">{{ t('proj.del') }}</button>
+              <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('proj.del') }}</DeniedButton>
             </td>
           </tr>
         </tbody>
@@ -96,7 +96,7 @@
               <td>{{ m.user?.name || `#${m.user_id}` }}</td>
               <td><span class="badge badge-sm badge-ghost">{{ m.role }}</span></td>
               <td class="text-right">
-                <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="removeMember(m)">{{ t('proj.removeBtn') }}</button>
+                <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="removeMember(m)">{{ t('proj.removeBtn') }}</DeniedButton>
               </td>
             </tr>
             <tr v-if="membersLoading"><td colspan="3" class="text-center py-4"><span class="loading loading-sm"></span></td></tr>
@@ -117,7 +117,7 @@
           <legend class="fieldset-legend">{{ t('proj.colRole') }}</legend>
           <input v-model="memberForm.role" class="input input-bordered w-full" placeholder="owner/member" />
         </fieldset>
-        <button class="btn btn-primary" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="addMember">{{ t('proj.addBtn') }}</button>
+        <DeniedButton class="btn btn-primary" :denied="!canWrite" :denied-reason="deniedText" @click="addMember">{{ t('proj.addBtn') }}</DeniedButton>
       </div>
       <div class="modal-action">
         <button class="btn" @click="memberDlg = false">{{ t('proj.close') }}</button>
@@ -134,6 +134,7 @@ import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { useForm } from '../ui/useForm'
@@ -229,14 +230,14 @@ const { form, errors, run, reset } = useForm(
 function goRepos(row: any) {
   router.push({ path: '/materials/repos', query: { project: String(row.id) } })
 }
+// No permission guards: every write entry is a DeniedButton, which intercepts a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
-  if (!canWrite.value) return
   // '开发' fallback matches the DB group-name seed (see the useForm initial-state ruling)
   reset({ group_name: groups.value[0]?.name || '开发' })
   dlg.value = true
 }
 function openEdit(row: any) {
-  if (!canWrite.value) return
   reset({ ...row })
   dlg.value = true
 }
@@ -253,7 +254,6 @@ async function save() {
   })
 }
 async function del(row: any) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('proj.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/projects/${row.id}`)
@@ -285,7 +285,6 @@ async function loadMembers() {
   members.value = data
 }
 async function addMember() {
-  if (!canWrite.value) return
   if (!memberForm.value.user_id) { toast(t('proj.errPickUser'), 'warning'); return }
   try {
     await api.post(`/projects/${memberProject.value.id}/members`, {
@@ -297,7 +296,6 @@ async function addMember() {
   } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
 }
 async function removeMember(m: any) {
-  if (!canWrite.value) return
   const name = m.user?.name || `#${m.user_id}`
   if (!(await confirmDialog(t('proj.removeConfirm', { name }), undefined, { tone: 'danger' }))) return
   try {

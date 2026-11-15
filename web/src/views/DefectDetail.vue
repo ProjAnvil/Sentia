@@ -32,18 +32,19 @@
             </div>
             <!-- Flow button group per the state machine (spec §11): server rejects illegal edges with 409 -->
             <div class="flex items-center gap-2 ml-auto flex-wrap">
-              <button
+              <DeniedButton
                 v-for="b in flowButtons"
                 :key="b.to"
                 class="btn btn-sm"
-                :class="[b.cls, { 'btn-disabled': !canWrite }]"
-                :title="canWrite ? undefined : deniedText"
+                :class="b.cls"
+                :denied="!canWrite"
+                :denied-reason="deniedText"
                 :disabled="transitioning === b.to"
                 @click="transition(b.to)"
               >
                 <span v-if="transitioning === b.to" class="loading loading-spinner loading-sm"></span>
                 {{ b.label }}
-              </button>
+              </DeniedButton>
             </div>
           </div>
 
@@ -84,12 +85,12 @@
           <div class="card-body p-5">
             <div class="flex items-center justify-between mb-1">
               <h4 class="font-semibold">{{ t('defect.detailsTitle') }}</h4>
-              <button
+              <DeniedButton
                 class="btn btn-xs btn-ghost"
-                :class="{ 'btn-disabled': !canWrite }"
-                :title="canWrite ? undefined : deniedText"
+                :denied="!canWrite"
+                :denied-reason="deniedText"
                 @click="openEdit"
-              >{{ t('defect.edit') }}</button>
+              >{{ t('defect.edit') }}</DeniedButton>
             </div>
             <dl class="text-sm space-y-3">
               <div>
@@ -220,6 +221,7 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { jumpEntity } from '../ui/jump'
 import {
   DEFECT_SEVERITIES,
@@ -289,8 +291,10 @@ const flowButtons = computed<FlowBtn[]>(() => {
 })
 
 const transitioning = ref('')
+// No permission guards: flow/edit entries are DeniedButtons, which intercept a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 async function transition(to: string) {
-  if (!canWrite.value || transitioning.value) return
+  if (transitioning.value) return
   transitioning.value = to
   try {
     await transitionDefect(id.value, to)
@@ -319,7 +323,7 @@ const { form, errors, submitting, run, reset } = useForm(
 )
 
 function openEdit() {
-  if (!canWrite.value || !defect.value) return
+  if (!defect.value) return
   reset({
     title: defect.value.title,
     severity: defect.value.severity,

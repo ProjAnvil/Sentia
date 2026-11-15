@@ -13,10 +13,16 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{
-  title: string
-  desc: string
-  backTo?: { text: string; to: string }
-  alert?: boolean
-}>()
+// alert defaults to true: without the explicit default, Vue's Boolean-prop casting makes an
+// ABSENT alert prop false, silently flipping every inline data-404 to role=status (broke the
+// defect deep-link e2e; only the static route-level 404 opts out with :alert="false").
+withDefaults(
+  defineProps<{
+    title: string
+    desc: string
+    backTo?: { text: string; to: string }
+    alert?: boolean
+  }>(),
+  { alert: true },
+)
 </script>

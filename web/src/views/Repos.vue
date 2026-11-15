@@ -1,19 +1,19 @@
 <template>
   <div>
     <div class="flex justify-end gap-2 mb-3">
-      <button
+      <DeniedButton
         class="btn btn-primary btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="openCreate"
-      >{{ t('repo.add') }}</button>
+      >{{ t('repo.add') }}</DeniedButton>
       <!-- Scan import (RepoScan P0): batch registration via directory probing -->
-      <button
+      <DeniedButton
         class="btn btn-sm"
-        :class="{ 'btn-disabled': !canWrite }"
-        :title="canWrite ? undefined : deniedText"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
         @click="scanDlg = true"
-      >{{ t('repo.scanBtn') }}</button>
+      >{{ t('repo.scanBtn') }}</DeniedButton>
     </div>
 
     <DataTable
@@ -37,13 +37,14 @@
             <template v-if="row.project_id">{{ row.project_name }}</template>
             <!-- Project-unlinked badge (§4.1/§4.2): shown only in the "all projects" view; click to attach -->
             <template v-else>
-              <button
+              <DeniedButton
                 v-if="isAllProjects"
                 class="badge badge-ghost badge-sm text-base-content/50 hover:badge-warning"
-                :class="{ 'btn-disabled': !canWrite }"
+                :denied="!canWrite"
+                :denied-reason="deniedText"
                 :title="canWrite ? t('repo.unlinkedTitle') : deniedText"
                 @click="openAttachProject(row)"
-              >{{ unlinkedProjectLabel }}</button>
+              >{{ unlinkedProjectLabel }}</DeniedButton>
               <span v-else class="text-xs text-base-content/40">—</span>
             </template>
           </td>
@@ -69,16 +70,16 @@
           <td>{{ row.db_count }}</td>
           <td class="text-right whitespace-nowrap">
             <!-- P2-8: always-on top actions + more▾; A5: row-level long-task disable guards re-entry -->
-            <button
+            <DeniedButton
               class="btn btn-xs btn-ghost text-primary"
-              :class="{ 'btn-disabled': !canWrite }"
-              :title="canWrite ? undefined : deniedText"
+              :denied="!canWrite"
+              :denied-reason="deniedText"
               :data-testid="`repo-scan-${row.id}`"
               :disabled="scanningId === row.id"
               @click="scan(row)"
             >
               <span v-if="scanningId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('repo.perceptionIndex') }}
-            </button>
+            </DeniedButton>
             <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
               <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" :aria-label="t('repo.moreAria')">{{ t('repo.more') }}</button>
               <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
@@ -147,8 +148,8 @@
       </template>
       <template #empty="{ sourceTotal }">
         <template v-if="sourceTotal === 0">
-          {{ t('repo.emptyGuide') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="openCreate">{{ t('repo.add') }}</button>
-          {{ t('repo.or') }}<button class="btn btn-xs btn-ghost text-primary" :class="{ 'btn-disabled': !canWrite }" @click="scanDlg = true">{{ t('repo.scanBtn') }}</button>
+          {{ t('repo.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('repo.add') }}</DeniedButton>
+          {{ t('repo.or') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="scanDlg = true">{{ t('repo.scanBtn') }}</DeniedButton>
         </template>
         <template v-else>
           {{ t('repo.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('repo.clearSearch') }}</button>
@@ -287,6 +288,7 @@ import { useAsyncPage } from '../ui/useAsyncPage'
 import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import ScanImportDialog from '../ui/ScanImportDialog.vue'
 import ScanStatusInline from '../ui/ScanStatusInline.vue'
 import FolderPicker from '../ui/FolderPicker.vue'
@@ -370,8 +372,9 @@ const { form, errors, submitting: savingForm, run, reset } = useForm(
   { id: null as number | null, project_id: null as number | null, name: '', url: '', token: '', branch_strategy: '', default_branch: 'main', description: '' },
 )
 
+// No permission guard here: the toolbar/empty-state entries are DeniedButtons, which
+// intercept a denied click with an explaining toast before this handler can run.
 function openCreate() {
-  if (!canWrite.value) return
   reset({ project_id: projects.value[0]?.id ?? null, default_branch: 'main' })
   dlg.value = true
 }
@@ -622,7 +625,6 @@ const attachErr = ref('')
 const attaching = ref(false)
 
 function openAttachProject(row: any) {
-  if (!canWrite.value) return
   attachRepo.value = row
   attachProjectId.value = 0
   attachErr.value = ''

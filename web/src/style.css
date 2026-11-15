@@ -69,6 +69,17 @@
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 
+/* ---------- RBAC denied buttons (UIUX mode-debt C, DeniedButton.vue) ----------
+ * daisyUI maps .btn:is(.btn-disabled, :disabled, [disabled], [aria-disabled=true]) to
+ * pointer-events:none. For a state-disabled button that is correct (out of interaction),
+ * but a permission-denied button (aria-disabled + toast) must STAY activatable — the click
+ * is the trigger for the explaining toast. Unlayered on purpose: unlayered rules beat the
+ * daisyUI @layer utilities regardless of specificity, and :not(:disabled) keeps a
+ * pass-through state disable (saving/busy) fully authoritative. */
+.btn.btn-denied:not(:disabled) {
+  pointer-events: auto;
+}
+
 /* toast enter/exit 150ms (P2-3) */
 .toast-item {
   animation: toast-in 150ms ease-out;

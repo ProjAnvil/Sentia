@@ -99,15 +99,15 @@
             :disabled="!canChat"
             @keydown.enter.exact.prevent="onEnterKey"
           ></textarea>
-          <button
+          <DeniedButton
             class="btn btn-primary"
-            :class="{ 'btn-disabled': !canChat }"
-            :title="canChat ? undefined : deniedText"
+            :denied="!canChat"
+            :denied-reason="deniedText"
             :disabled="streaming"
             @click="send()"
           >
             <span v-if="streaming" class="loading loading-spinner loading-sm"></span>{{ t('chat.send') }}
-          </button>
+          </DeniedButton>
         </div>
         <p class="text-xs text-base-content/50 mt-2">{{ t('chat.footnote') }}</p>
       </div>
@@ -122,6 +122,7 @@ import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
 import { jumpEntity } from '../ui/jump'
+import DeniedButton from '../ui/DeniedButton.vue'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
