@@ -179,7 +179,7 @@
                           :title="t('fd.rejectShardTitle')"
                           :aria-label="t('fd.rejectShardAria')"
                         >
-                          <option :value="0">{{ REJECT_SHARD_NONE }}</option>
+                          <option :value="0">{{ t('label.shard.rejectNone') }}</option>
                           <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">B4:SR{{ sr.id }} · {{ sr.repo_name }} {{ sr.title }}</option>
                         </select>
                         <button class="btn btn-error btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, false)">{{ t('fd.reject') }}</button>
@@ -287,7 +287,7 @@
                       :title="t('fd.planShardTitle')"
                       :aria-label="t('fd.planShardAria')"
                     >
-                      <option :value="0">{{ SPEC_LEGACY_GROUP_LABEL }}{{ t('fd.planLegacyOpt') }}</option>
+                      <option :value="0">{{ t('label.shard.legacyGroup') }}{{ t('fd.planLegacyOpt') }}</option>
                       <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">{{ sr.repo_name }} · {{ sr.title }}</option>
                     </select>
                     <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? t('common.cancel') : t('fd.edit') }}</button>
@@ -861,7 +861,7 @@ import { useForm } from '../ui/useForm'
 import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
   testResultName, releaseStatusName, releaseStatusBadgeClass, rbacDeniedText, repoSourceName,
-  requirementLayerName, REJECT_SHARD_NONE, SPEC_LEGACY_GROUP_LABEL, groupName,
+  requirementLayerName, groupName,
   pipelineStatusName, pipelineStatusBadgeClass,
 } from '../ui/labels'
 import { fmtDate } from '../ui/format'

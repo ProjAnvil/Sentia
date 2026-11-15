@@ -1251,4 +1251,44 @@ export default {
     stale: 'Session expired — sign in again and retry',
     logout: 'Sign out',
   },
+  // Status/term labels (batch3 task C): mirrors zh-CN's label.* key for key (parity gate);
+  // entries whose zh counterparts were Chinese-only constants (shard terms, unlinked badge)
+  // get English translations here — previously they rendered Chinese in EN locale.
+  label: {
+    featureState: {
+      draft: 'Draft', specified: 'Specified', planned: 'Planned',
+      in_test: 'In Test', accepted: 'Accepted', released: 'Released', archived: 'Archived',
+    },
+    runStatus: {
+      running: 'Running', waiting_gate: 'Awaiting approval', paused: 'Paused',
+      failed: 'Failed', done: 'Done', rejected: 'Rejected',
+    },
+    nodeStatus: {
+      pending: 'Pending', running: 'Running', waiting_gate: 'Awaiting approval',
+      done: 'Done', failed: 'Failed', rejected: 'Rejected',
+    },
+    pipelineStatus: {
+      queued: 'Queued', dispatching: 'Running', coding: 'Running', testing: 'Running', reporting: 'Running',
+      waiting_review: 'In Review', paused: 'Paused', success: 'Success', failed: 'Failed',
+      cancelled: 'Cancelled', rejected: 'Rejected',
+    },
+    testResult: { pass: 'Pass', fail: 'Fail', none: 'Not run' },
+    defectSeverity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },
+    defectStatus: {
+      open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix",
+    },
+    tplKind: { spec: 'Spec template', plan: 'Plan template', testcase: 'Test case template', release: 'Release template' },
+    releaseStatus: { draft: 'Draft', archived: 'Archived' },
+    recordType: { frozen_spec: 'Spec Freeze', release_pkg: 'Release Package' },
+    indexed: { done: 'Indexed', pending: 'Pending index' },
+    requirementLayer: { business: 'Business requirement', system: 'System requirement' },
+    repoSource: { declared: 'PRD declared', derived: 'From requirement' },
+    scanRowStatus: {
+      registered: 'Registered', fresh: 'New', duplicate: 'Duplicate',
+      root: 'Root', noRemote: 'No remote', noGit: 'Non-git',
+    },
+    shard: { legacyGroup: 'Unsharded (legacy)', rejectNone: 'Whole node (no shard)' },
+    unlinkedProject: 'Unlinked project',
+    rbacDenied: 'Requires "{names}" permission. Contact an administrator.',
+  },
 }

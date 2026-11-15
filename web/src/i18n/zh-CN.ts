@@ -1249,4 +1249,44 @@ export default {
     stale: '登录已过期，请重新登录后再试',
     logout: '退出登录',
   },
+  // Status/term labels (batch3 task C): values moved byte-for-byte from ui/labels.ts's zh
+  // tables; labels.ts keeps the single-source display functions and resolves them through
+  // label.*. The zh bytes are the labels.spec / feature-archive e2e baseline — do not reword.
+  label: {
+    featureState: {
+      draft: '草稿', specified: '已出 spec', planned: '已排期',
+      in_test: '测试中', accepted: '已验收', released: '已发布', archived: '已归档',
+    },
+    runStatus: {
+      running: '运行中', waiting_gate: '等待审批', paused: '已暂停',
+      failed: '失败', done: '已完成', rejected: '已驳回',
+    },
+    nodeStatus: {
+      pending: '待执行', running: '执行中', waiting_gate: '等待审批',
+      done: '已完成', failed: '失败', rejected: '已驳回',
+    },
+    pipelineStatus: {
+      queued: '排队中', dispatching: '运行中', coding: '运行中', testing: '运行中', reporting: '运行中',
+      waiting_review: '等审核', paused: '已暂停', success: '成功', failed: '失败',
+      cancelled: '已取消', rejected: '已驳回',
+    },
+    testResult: { pass: '通过', fail: '失败', none: '未执行' },
+    defectSeverity: { blocker: '阻塞', major: '严重', minor: '一般' },
+    defectStatus: {
+      open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复',
+    },
+    tplKind: { spec: 'spec 模板', plan: 'plan 模板', testcase: '用例模板', release: '发布模板' },
+    releaseStatus: { draft: '草稿', archived: '已归档' },
+    recordType: { frozen_spec: 'spec 冻结', release_pkg: '发布包' },
+    indexed: { done: '已入索引', pending: '待索引' },
+    requirementLayer: { business: '业务需求', system: '系统需求' },
+    repoSource: { declared: 'PRD 声明', derived: '条目挂靠' },
+    scanRowStatus: {
+      registered: '已注册', fresh: '新发现', duplicate: '本次重复',
+      root: '根目录', noRemote: '无远程', noGit: '非 git',
+    },
+    shard: { legacyGroup: '未分片（legacy）', rejectNone: '整节点（不分片）' },
+    unlinkedProject: '未关联项目',
+    rbacDenied: '需要「{names}」权限，可联系管理员',
+  },
 }

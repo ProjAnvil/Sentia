@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// specGroups imports SPEC_LEGACY_GROUP_LABEL from labels → i18n → DOM globals at load.
+// specGroups imports specLegacyGroupLabel from labels → i18n → DOM globals at load.
 import { describe, it, expect } from 'vitest'
 import { groupSpecVersions, specGroupLabel, type SpecVerRow } from '../specGroups'
-import { SPEC_LEGACY_GROUP_LABEL } from '../labels'
+import { specLegacyGroupLabel } from '../labels'
+import { i18n } from '../../i18n'
 
 const row = (v: Partial<SpecVerRow>): SpecVerRow => ({
   version: 1,
@@ -68,7 +69,18 @@ describe('specGroupLabel', () => {
   it('the legacy group (srId 0) uses the unified constant label', () => {
     expect(
       specGroupLabel({ srId: 0, repoId: 0, repoName: '', title: '', versions: [] }),
-    ).toBe(SPEC_LEGACY_GROUP_LABEL)
-    expect(SPEC_LEGACY_GROUP_LABEL).toBe('未分片（legacy）')
+    ).toBe(specLegacyGroupLabel())
+    expect(specLegacyGroupLabel()).toBe('未分片（legacy）')
+  })
+
+  it('specLegacyGroupLabel follows the active locale (batch3 task C: was a Chinese-only constant)', () => {
+    expect(specLegacyGroupLabel()).toBe('未分片（legacy）')
+    i18n.global.locale.value = 'en-US'
+    try {
+      expect(specLegacyGroupLabel()).toBe('Unsharded (legacy)')
+      expect(specGroupLabel({ srId: 0, repoId: 0, repoName: '', title: '', versions: [] })).toBe('Unsharded (legacy)')
+    } finally {
+      i18n.global.locale.value = 'zh-CN'
+    }
   })
 })

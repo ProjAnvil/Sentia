@@ -83,21 +83,21 @@
               </td>
               <td class="text-xs whitespace-nowrap">{{ it.branch ? `${it.branch} · ${it.head.slice(0, 8)}` : '—' }}</td>
               <td class="whitespace-nowrap">
-                <span v-if="it.registered" class="badge badge-ghost badge-sm">{{ scanRowStatusNames.registered }}</span>
-                <span v-else-if="it.duplicate" class="badge badge-ghost badge-sm">{{ scanRowStatusNames.duplicate }}</span>
-                <span v-else class="badge badge-success badge-sm">{{ scanRowStatusNames.fresh }}</span>
-                <span v-if="it.is_root" class="badge badge-info badge-sm ml-1">{{ scanRowStatusNames.root }}</span>
+                <span v-if="it.registered" class="badge badge-ghost badge-sm">{{ scanRowStatusName('registered') }}</span>
+                <span v-else-if="it.duplicate" class="badge badge-ghost badge-sm">{{ scanRowStatusName('duplicate') }}</span>
+                <span v-else class="badge badge-success badge-sm">{{ scanRowStatusName('fresh') }}</span>
+                <span v-if="it.is_root" class="badge badge-info badge-sm ml-1">{{ scanRowStatusName('root') }}</span>
                 <span v-if="it.stack" class="badge badge-ghost badge-sm ml-1">{{ it.stack }}</span>
                 <span
                   v-if="!it.has_git && !it.registered && !it.duplicate"
                   class="badge badge-warning badge-sm ml-1"
                   :title="t('scan.noGitTitle')"
-                >{{ scanRowStatusNames.noGit }}</span>
+                >{{ scanRowStatusName('noGit') }}</span>
                 <span
                   v-else-if="!it.remote_url && !it.registered && !it.duplicate"
                   class="badge badge-warning badge-sm ml-1"
                   :title="t('scan.noRemoteTitle')"
-                >{{ scanRowStatusNames.noRemote }}</span>
+                >{{ scanRowStatusName('noRemote') }}</span>
               </td>
               <td v-if="hasResult" class="text-xs whitespace-nowrap">
                 <span v-if="it._done" class="text-success">{{ t('scan.done') }}</span>
@@ -139,7 +139,7 @@ import { toast } from './feedback'
 import AppModal from './AppModal.vue'
 import FolderPicker from './FolderPicker.vue'
 import { useLongTask } from './useLongTask'
-import { scanRowStatusNames } from './labels'
+import { scanRowStatusName } from './labels'
 
 const { t } = useI18n()
 

@@ -44,7 +44,7 @@
                 :denied-reason="deniedText"
                 :title="canWrite ? t('repo.unlinkedTitle') : deniedText"
                 @click="openAttachProject(row)"
-              >{{ unlinkedProjectLabel }}</DeniedButton>
+              >{{ t('label.unlinkedProject') }}</DeniedButton>
               <span v-else class="text-xs text-base-content/40">—</span>
             </template>
           </td>
@@ -306,7 +306,7 @@ import { useRepoScan, type RepoScanState, type ScanResult } from '../ui/useRepoS
 import { useForm } from '../ui/useForm'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
-import { rbacDeniedText, unlinkedProjectLabel } from '../ui/labels'
+import { rbacDeniedText } from '../ui/labels'
 
 // Code-browsing drawer (Task 4A): defineAsyncComponent code-splitting — shiki only enters that async chunk
 const RepoBrowser = defineAsyncComponent(() => import('../ui/RepoBrowser.vue'))

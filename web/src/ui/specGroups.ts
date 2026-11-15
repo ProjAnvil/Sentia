@@ -2,7 +2,7 @@
 // stays a flat list (rows carry system_requirement_id / repo_id / repo_name / title,
 // 0/NULL = the feature-level full legacy row from before sharding); grouping of the response is filled in by the frontend — this module unifies
 // grouping and group-header copy, reused by the FeatureDetail Spec tab and the PipelinesNew wizard.
-import { SPEC_LEGACY_GROUP_LABEL } from './labels'
+import { specLegacyGroupLabel } from './labels'
 
 export interface SpecVerRow {
   version: number
@@ -50,5 +50,5 @@ export function groupSpecVersions(rows: SpecVerRow[] | null | undefined): SpecGr
 export function specGroupLabel(g: SpecGroup): string {
   return g.srId > 0
     ? `${g.repoName || `repo#${g.repoId}`} · ${g.title || `SR${g.srId}`}`
-    : SPEC_LEGACY_GROUP_LABEL
+    : specLegacyGroupLabel()
 }
