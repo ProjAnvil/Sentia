@@ -460,6 +460,17 @@ async function load() {
     const env = Array.isArray(data) ? { items: data, total: data.length } : data || {}
     list.value = env.items || []
     total.value = env.total ?? list.value.length
+    // Last-page clamp (client-mode parity): a delete/shrink can leave the current page out
+    // of range (empty items with total>0) — without this, the empty slot renders the
+    // filtered-empty copy with no filters active and a dead clear button. Reset to the last
+    // valid page; the page watcher refetches once (this response is superseded via the seq,
+    // and a same-value assignment can never loop because the clamp only fires when
+    // page > totalPages).
+    const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value))
+    if (!list.value.length && total.value > 0 && page.value > lastPage) {
+      page.value = lastPage
+      return
+    }
   } catch (e) {
     if (my === fetchSeq) error.value = e
   } finally {
@@ -780,9 +791,11 @@ async function perceive(row: any) {
 
 // Once the list is ready, adopt in-flight tasks — D3 convergence: the sweep rides the
 // DataTable page-rows-change hook (see handlePageRows below), so only the RENDERED page's
-// rows are probed, never the whole repo total. Rows already checked idle are memoized to
-// keep page flips from re-probing the same repos.
+// rows are probed, never the whole repo total. Rows already checked idle are memoized (both
+// sweeps) to keep page flips and list refreshes (delete/terminal reloads) from re-probing
+// the same repos.
 const perceiveChecked = new Set<number>()
+const scanChecked = new Set<number>()
 
 onUnmounted(() => {
   perceiveDisposed = true // set the sentinel before clearing timers: in-flight GET responses hit no-ops the whole way
@@ -794,11 +807,17 @@ onUnmounted(() => {
 // over the visible rows restore the inline running state for scans this page didn't start
 // (reload / other tab / another user). Terminal entries adopt as the row's inline last
 // outcome with the one-shot adoptedUnseen mention (see the useRepoScan onTerminal handler).
-// useRepoScan.adopt itself skips rows that already hold state, so revisited pages only
-// re-probe rows whose answer was idle (cheap _silent GETs).
+// useRepoScan.adopt skips rows that already hold state; the scanChecked memo additionally
+// stops every list refresh from re-probing rows whose earlier answer was idle (perceive
+// parity). Rows that were idle and later START running elsewhere are picked up on the next
+// remount — same trade the perceive memo already makes.
 function handlePageRows(rows: any[]) {
   if (!rows.length) return
-  adoptScans(rows)
+  const freshScans = rows.filter((row: any) => !scanChecked.has(row.id))
+  if (freshScans.length) {
+    freshScans.forEach((row: any) => scanChecked.add(row.id))
+    adoptScans(freshScans)
+  }
   rows.forEach(async (row: any) => {
     if (perceiveDisposed || perceiveStates.value[row.id] || perceiveChecked.has(row.id)) return
     perceiveChecked.add(row.id)

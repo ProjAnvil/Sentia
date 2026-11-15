@@ -36,12 +36,15 @@ const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock('vue-router', () => ({ useRoute: () => routeMock, useRouter: () => routerMock }))
 
 import { api } from '../../api/http'
+import { confirmDialog } from '../../ui/feedback'
 import Repos from '../Repos.vue'
 import { useAuth } from '../../stores/auth'
 import { currentProjectId } from '../../stores/project'
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
+const apiDelete = api.delete as unknown as ReturnType<typeof vi.fn>
+const confirmMock = confirmDialog as unknown as ReturnType<typeof vi.fn>
 
 // jsdom shims (useDesignsCrud.spec / RedisKeys.spec precedents)
 beforeAll(() => {
@@ -116,6 +119,8 @@ beforeEach(() => {
   pagesQ = [{ items: [repoRow(1), repoRow(2), repoRow(3)], total: 53 }]
   lastServed = { items: [], total: 0 }
   progressById = {}
+  confirmMock.mockResolvedValue(false)
+  apiDelete.mockResolvedValue({ data: {} })
 })
 
 describe('Repos — server envelope fetch (D3 / T1 ruling)', () => {
@@ -239,6 +244,31 @@ describe('Repos — filtered empty state', () => {
   })
 })
 
+describe('Repos — last-page clamp after data shrink (server mode)', () => {
+  it('deleting the last row of the last page refetches the last valid page instead of a dead filtered-empty', async () => {
+    confirmMock.mockResolvedValue(true)
+    const page1 = Array.from({ length: 20 }, (_, i) => repoRow(i + 1))
+    pagesQ = [{ items: page1, total: 21 }]
+    const w = await mountPage()
+    await flushPromises()
+    pagesQ.push({ items: [repoRow(21)], total: 21 })
+    await w.findAll('nav button').find((b) => b.text() === '2')!.trigger('click')
+    await flushPromises()
+    expect(w.findAll('tbody tr')).toHaveLength(1) // repo-21 alone on the last page
+    // the delete reload lands out-of-range: page=2 with total shrunk to 20 → empty items
+    pagesQ.push({ items: [], total: 20 }, { items: page1, total: 20 })
+    await w.findAll('tbody tr')[0].findAll('button').find((b) => b.text() === '删除')!.trigger('click')
+    await flushPromises()
+    // client-mode parity: clamp to the last valid page and refetch it once
+    expect(apiDelete).toHaveBeenCalledWith('/repos/21')
+    expect(lastReposParams().page).toBe(1)
+    expect(w.findAll('tbody tr')).toHaveLength(20)
+    // no dead filtered-empty state ("no matches + clear" with no filters active)
+    expect(w.text()).not.toContain('没有匹配的代码库')
+    w.unmount()
+  })
+})
+
 describe('Repos — adopt convergence: only the visible page is probed (Review Focus 4)', () => {
   it('mount probes scan progress + perception latest for the visible rows only, page turns probe the new page', async () => {
     const w = await mountPage()
@@ -250,6 +280,21 @@ describe('Repos — adopt convergence: only the visible page is probed (Review F
     await flushPromises()
     expect(progressCalls()).toHaveLength(5)
     expect(latestCalls()).toHaveLength(5)
+    w.unmount()
+  })
+
+  it('a list refresh (delete reload) does not re-probe already-checked rows — idle adopt memo', async () => {
+    confirmMock.mockResolvedValue(true)
+    const w = await mountPage()
+    await flushPromises()
+    expect(progressCalls()).toHaveLength(3)
+    pagesQ.push({ items: [repoRow(1), repoRow(2), repoRow(3)], total: 53 }) // reload lands the same rows
+    await w.findAll('tbody tr')[0].findAll('button').find((b) => b.text() === '删除')!.trigger('click')
+    await flushPromises()
+    // the reload re-emits the same rows via page-rows-change; the idle rows must not be
+    // re-probed (perceive has perceiveChecked — the scan side needs the same memo)
+    expect(progressCalls()).toHaveLength(3)
+    expect(latestCalls()).toHaveLength(3)
     w.unmount()
   })
 })
