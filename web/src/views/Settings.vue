@@ -1,8 +1,27 @@
 <template>
-  <div class="flex items-start gap-6 flex-1 min-w-0">
+  <div class="flex flex-col md:flex-row md:items-start gap-3 md:gap-6 flex-1 min-w-0">
+    <!-- UIUX-J mobile: <md the aside stacks too tall on phones — the same menu items
+         become a horizontal scrolling strip pinned above the section content -->
+    <nav
+      v-if="menu.length"
+      class="flex overflow-x-auto md:hidden bg-base-100 border border-base-300 rounded-lg px-1"
+      :aria-label="t('common.settingsSections')"
+    >
+      <router-link
+        v-for="item in menu"
+        :key="item.path"
+        :to="item.path"
+        class="shrink-0 whitespace-nowrap px-3 py-2 text-sm"
+        :class="{ 'text-primary font-medium': isActive(item.path), 'opacity-50': item.denied }"
+        :aria-disabled="item.denied ? 'true' : undefined"
+        :title="item.denied || undefined"
+      >{{ item.name }}</router-link>
+    </nav>
+
     <!-- Section sub-nav: items from GET /menus (RBAC v2 DR8 — invisible sections are not rendered);
-         static fallback when /menus is unavailable (show all; missing write permissions grayed out) -->
-    <aside class="w-56 shrink-0 bg-base-100 border border-base-300 rounded-lg shadow-sm py-2">
+         static fallback when /menus is unavailable (show all; missing write permissions grayed out).
+         UIUX-J mobile: the left rail renders from md up only (the strip above covers <md) -->
+    <aside class="hidden md:block w-56 shrink-0 bg-base-100 border border-base-300 rounded-lg shadow-sm py-2">
       <div class="px-4 pt-2 pb-1 text-xs font-semibold text-base-content/50">{{ t('common.settingsSections') }}</div>
       <nav class="menu px-2 gap-1" :aria-label="t('common.settingsSections')">
         <li v-for="item in menu" :key="item.path">

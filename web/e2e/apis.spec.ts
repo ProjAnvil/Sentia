@@ -317,3 +317,33 @@ test('表头全选 checkbox 有可访问名', async ({ page }) => {
   await page.goto('/apis')
   await expect(page.getByRole('checkbox', { name: '全选' }).first()).toBeVisible()
 })
+
+// UIUX-H busy 态：编辑入口先 GET /knot/apis/:id 拉参数树再开弹窗——慢响应下此前无任何
+// 反馈（可连点重复发请求）。单飞锁：点击后该行按钮 disabled + spinner，弹窗打开即释放。
+test('编辑按钮 busy 态：慢 GET 下 disabled + spinner，完成后编辑弹窗打开', async ({ page }) => {
+  await login(page, DEV)
+  await gotoApis(page)
+
+  // 延迟 500ms 后 fulfill 转交真实响应（route.fetch 必须转交——裸 fetch 会让请求永久挂起）
+  await page.route(/\/api\/knot\/apis\/\d+$/, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue()
+      return
+    }
+    const resp = await route.fetch()
+    await page.waitForTimeout(500)
+    await route.fulfill({ response: resp })
+  })
+
+  const editBtn = tableRows(page).first().getByRole('button', { name: '编辑', exact: true })
+  await editBtn.click()
+
+  // busy 窗口内：按钮真 disabled + spinner 可见（连点被锁死）
+  await expect(editBtn).toBeDisabled()
+  await expect(editBtn.locator('.loading')).toBeVisible()
+
+  // GET 落地：编辑弹窗打开（编辑接口标题）
+  const box = page.locator('dialog[open] .modal-box')
+  await expect(box).toContainText('编辑接口')
+  await expect(editBtn).toBeEnabled()
+})

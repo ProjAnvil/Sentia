@@ -1,7 +1,7 @@
 <template>
   <div class="grid grid-cols-12 gap-4 h-[calc(100vh-120px)]">
-    <!-- Session list -->
-    <div class="col-span-3 card bg-base-100 shadow-sm flex flex-col min-h-0">
+    <!-- Session list (UIUX-J mobile: <lg the sidebar collapses — the select below switches) -->
+    <div class="col-span-3 card bg-base-100 shadow-sm hidden lg:flex flex-col min-h-0">
       <div class="p-3 border-b border-base-300">
         <button class="btn btn-primary btn-sm w-full" @click="newSession">{{ t('chat.newSession') }}</button>
       </div>
@@ -30,7 +30,19 @@
     </div>
 
     <!-- Chat main area -->
-    <div class="col-span-9 card bg-base-100 shadow-sm flex flex-col min-h-0">
+    <div class="col-span-12 lg:col-span-9 card bg-base-100 shadow-sm flex flex-col min-h-0">
+      <!-- UIUX-J mobile: <lg session switching rides this select (same openSession handler
+           as the list; options = every stored session; the placeholder session has no row) -->
+      <div class="lg:hidden p-3 border-b border-base-300">
+        <select
+          v-model.number="currentSession"
+          class="select select-bordered select-sm w-full"
+          :aria-label="t('chat.sessionSelect')"
+          @change="openSession(currentSession)"
+        >
+          <option v-for="s in sessions" :key="s.id" :value="s.id">{{ s.title || t('chat.sessionTitle', { id: s.id }) }}</option>
+        </select>
+      </div>
       <!-- B7: opening-session loading skeleton (3 bubble-shaped gray blocks) / failure ErrorState (compact) -->
       <div v-if="opening" class="flex-1 overflow-y-auto p-4 space-y-4" role="status" :aria-label="t('chat.loadingAria')">
         <div class="chat chat-start"><div class="chat-bubble bg-base-200 skeleton h-10 w-3/5"></div></div>

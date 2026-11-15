@@ -19,6 +19,8 @@ vi.mock('../../api/http', () => ({
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: '7' }, query: {} }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  // Route-level dirty guard (UIUX-G closeout) registers through this hook in setup
+  onBeforeRouteLeave: () => {},
 }))
 
 import FeatureDetail from '../FeatureDetail.vue'

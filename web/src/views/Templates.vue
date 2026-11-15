@@ -277,8 +277,9 @@ async function save() {
           toast(t('tpl.toastMeta', { version: data.version }), 'success')
         }
       } else {
+        // Create success is silent (success-toast layering): the modal closes and the
+        // list reloads — the immediate visible change is the feedback itself.
         await api.post('/templates', { ...form })
-        toast(t('tpl.toastCreated'), 'success')
       }
       dlg.value = false
       reload()

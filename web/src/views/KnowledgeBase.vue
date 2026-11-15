@@ -184,13 +184,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { renderMarkdown } from '../ui/markdown'
 import { useDebouncedSearch } from '../ui/useDebouncedSearch'
+import { useDirtyConfirm } from '../ui/useDirtyConfirm'
 import { confirmDialog, toast } from '../ui/feedback'
 import { rbacDeniedText } from '../ui/labels'
 import { useProject } from '../stores/project'
@@ -391,9 +392,34 @@ function setKb(next: KBRepoDocs[]) {
   if (data.value) data.value = { ...data.value, kb: next }
 }
 
-function confirmDiscard(): Promise<boolean> {
-  return confirmDialog(t('kb.editingDirtyConfirm'), t('kb.editDocTitle'), { tone: 'danger' })
+// Discard guard (UIUX-G closeout): migrated onto the shared composable with the
+// KB-specific copy as overrides (kb.editDocTitle / kb.editingDirtyConfirm replace
+// the common.discard* defaults). Call sites keep their explicit dirty checks —
+// the composable re-checks isDirty, so a clean state resolves true without a dialog.
+const { confirmDiscard } = useDirtyConfirm({
+  isDirty: () => dirty.value,
+  title: () => t('kb.editDocTitle'),
+  message: () => t('kb.editingDirtyConfirm'),
+})
+
+// Route-level guard (UIUX-G closeout): in-page switches already asked through
+// confirmDiscard; leaving the page (sidebar link / browser back) dropped the
+// draft silently. Cancel the navigation unless the user confirms the discard.
+onBeforeRouteLeave(async () => {
+  if (!(await confirmDiscard())) return false
+})
+
+// Full-page unload (tab close / reload) with a dirty draft: the router cannot
+// intercept this, so a native beforeunload prompt is the only guard. Component-
+// scoped — mounted only while dirty, removed on cleanup.
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  e.preventDefault()
 }
+watch(dirty, (d) => {
+  if (d) window.addEventListener('beforeunload', onBeforeUnload)
+  else window.removeEventListener('beforeunload', onBeforeUnload)
+})
+onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 // Shared guard: before overwriting/leaving an unsaved session, ask once
 async function maybeDiscardThen(fn: () => void) {

@@ -226,17 +226,19 @@
           <div class="card bg-base-100 shadow-sm">
             <div class="card-body p-5">
               <div class="flex items-center gap-2 mb-2 flex-wrap">
-                <!-- B1: tabs role=tablist + arrow-key switching -->
-                <div ref="tablistEl" role="tablist" class="tabs tabs-bordered" @keydown="onTablistKeydown">
-                  <button
-                    v-for="tb in tabs"
-                    :key="tb.key"
-                    role="tab"
-                    class="tab"
-                    :aria-selected="tab === tb.key"
-                    :class="{ 'tab-active': tab === tb.key }"
-                    @click="tab = tb.key"
-                  >{{ tabLabel(tb) }}</button>
+                <!-- B1: tabs role=tablist + arrow-key switching; UIUX-J mobile: overflow scrolls inside this box -->
+                <div class="overflow-x-auto">
+                  <div ref="tablistEl" role="tablist" class="tabs tabs-bordered" @keydown="onTablistKeydown">
+                    <button
+                      v-for="tb in tabs"
+                      :key="tb.key"
+                      role="tab"
+                      class="tab"
+                      :aria-selected="tab === tb.key"
+                      :class="{ 'tab-active': tab === tb.key }"
+                      @click="tab = tb.key"
+                    >{{ tabLabel(tb) }}</button>
+                  </div>
                 </div>
                 <div class="ml-auto flex items-center gap-1 flex-wrap">
                   <template v-if="tab === 'spec'">
@@ -835,7 +837,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
@@ -921,6 +923,13 @@ const specDraftBase = ref('')
 const planDraftBase = ref('')
 const specDirty = useDirtyConfirm({ isDirty: () => editingSpec.value && specDraft.value !== specDraftBase.value })
 const planDirty = useDirtyConfirm({ isDirty: () => editingPlan.value && planDraft.value !== planDraftBase.value })
+// Route-level dirty guard (UIUX-G closeout): aggregates the spec and plan guards —
+// leaving the page asks before dropping an unsaved draft (in-page tab switches
+// already ask through the same composables).
+onBeforeRouteLeave(async () => {
+  if (!(await specDirty.confirmDiscard())) return false
+  if (!(await planDirty.confirmDiscard())) return false
+})
 const specVersions = ref<any[]>([])
 const specViewVer = ref<number | null>(null)
 const specView = ref('')

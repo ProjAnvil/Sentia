@@ -157,7 +157,6 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { createDefect, listDefects, type Defect } from '../api/defects'
-import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
@@ -264,7 +263,6 @@ async function save() {
         steps: form.steps,
         expected: form.expected,
       })
-      toast(t('defect.createdToast'), 'success')
       dlg.value = false
       reload()
     } catch {

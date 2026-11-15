@@ -150,12 +150,12 @@ test.describe('知识库页', () => {
     await expect(editor).toBeVisible()
     await expect(page.locator('.md-body')).toHaveCount(0)
 
-    // dirty 才可保存：btn-disabled class 守卫（daisyUI 语义，按钮仍渲染）
+    // dirty 才可保存：真 :disabled（状态语义——dirty/saving 是瞬态，非权限拒绝；禁用三语义归位）
     const saveBtn = page.getByRole('button', { name: '保存', exact: true })
-    await expect(saveBtn).toHaveClass(/btn-disabled/)
+    await expect(saveBtn).toBeDisabled()
     const original = await editor.inputValue()
     await editor.fill(`${original}\n\n# e2e-edit-marker`)
-    await expect(saveBtn).not.toHaveClass(/btn-disabled/)
+    await expect(saveBtn).toBeEnabled()
 
     // dirty 下切 tab → confirmDialog；取消留在编辑态（内容不丢）
     await page.getByRole('tab', { name: 'SUMMARY' }).click()
@@ -250,7 +250,7 @@ test.describe('知识库页', () => {
     await page.getByRole('button', { name: '重新生成', exact: true }).click()
     await dlg.getByRole('button', { name: '重新生成', exact: true }).click()
     await expect(page.getByRole('button', { name: /生成中/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: '删除', exact: true })).toHaveClass(/btn-disabled/)
+    await expect(page.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
 
     // 完成：toast + 文档刷新（手工编辑被机器产物覆盖）
     await expectToast(page, '已重新生成 core-banking 的文档')
@@ -261,7 +261,7 @@ test.describe('知识库页', () => {
     await expect(page.locator('.md-body')).not.toContainText('e2e-edit-marker')
   })
 
-  test('DEV 只读（全局 kb:write=false）：管理按钮渲染但 btn-disabled；FILE_INDEX 无编辑入口', async ({ page }) => {
+  test('DEV 只读（全局 kb:write=false）：管理按钮渲染但 denied（aria-disabled+视觉）；FILE_INDEX 无编辑入口', async ({ page }) => {
     await login(page, DEV)
     await page.goto('/knowledge-base')
 
@@ -274,20 +274,71 @@ test.describe('知识库页', () => {
     await expect(list.locator('li.menu-title')).toHaveCount(0)
     await list.locator('button', { hasText: 'core-banking' }).click()
 
-    // 管理簇存在但 btn-disabled + denied tooltip（rbacDeniedText(['kb:write'])，与 APIs 页 PM 只读同范式）
+    // 管理簇存在但 denied：aria-disabled + btn-disabled 视觉 + denied tooltip（rbacDeniedText(['kb:write'])；
+    // 禁用三语义归位——权限拒绝可聚焦可激活，激活给 warning toast，与 rbac.spec 的 PM/repos 范式一致）
     const edit = page.getByRole('button', { name: '编辑', exact: true })
     const del = page.getByRole('button', { name: '删除', exact: true })
     const regen = page.getByRole('button', { name: '重新生成', exact: true })
     for (const btn of [edit, del, regen]) {
       await expect(btn).toBeVisible()
+      await expect(btn).toHaveAttribute('aria-disabled', 'true')
       await expect(btn).toHaveClass(/btn-disabled/)
     }
     await expect(edit).toHaveAttribute('title', '需要「管理知识库」权限，可联系管理员')
+    // 激活解释而非静默：点击 denied 按钮出 warning toast，无请求发出
+    let fired = false
+    page.on('request', (r) => {
+      if (r.method() !== 'GET') fired = true
+    })
+    await edit.click({ force: true })
+    await expectToast(page, /权限/)
+    await page.waitForTimeout(300)
+    expect(fired).toBe(false)
 
     // D-KB1：FILE_INDEX 是机器产物——只读之外也无手工编辑入口（删除/重生成保留）
     await page.getByRole('tab', { name: 'FILE_INDEX' }).click()
     await expect(page.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
     await expect(del).toBeVisible()
     await expect(regen).toBeVisible()
+  })
+
+  // ---------- UIUX-G closeout (2026-11-15): route-level dirty guard ----------
+  // In-page guards (tab/repo/project switches) existed; leaving the page via the
+  // sidebar dropped the draft silently. The guard now lives at the route level
+  // (onBeforeRouteLeave) so every navigation path asks first.
+  async function openDirtyEditor(page: import('@playwright/test').Page) {
+    await login(page, ADMIN)
+    await page.goto('/knowledge-base')
+    await page.getByRole('navigation', { name: '代码库列表' }).locator('button', { hasText: 'core-banking' }).click()
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const editor = page.getByRole('textbox', { name: '编辑文档' })
+    await expect(editor).toBeVisible()
+    await editor.fill('# e2e-dirty-route-leave-marker')
+  }
+
+  test('dirty 编辑经侧栏离开：确认弹窗 → 取消留在 /knowledge-base 且草稿保留', async ({ page }) => {
+    await openDirtyEditor(page)
+
+    // 侧栏点击其他页 → 路由离开被守卫拦下：confirmDialog 出现
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '业务需求', exact: true }).click()
+    const dlg = page.locator('dialog.modal[open]')
+    await expect(dlg).toContainText('未保存')
+
+    // 取消：URL 留在 /knowledge-base，编辑态与草稿值原样保留
+    await dlg.getByRole('button', { name: '取消' }).click()
+    await expect(page).toHaveURL(/\/knowledge-base$/)
+    await expect(page.getByRole('textbox', { name: '编辑文档' })).toHaveValue('# e2e-dirty-route-leave-marker')
+  })
+
+  test('dirty 编辑经侧栏离开：确认 → 放弃草稿并离开 /knowledge-base', async ({ page }) => {
+    await openDirtyEditor(page)
+
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '业务需求', exact: true }).click()
+    const dlg = page.locator('dialog.modal[open]')
+    await expect(dlg).toContainText('未保存')
+
+    // 确认放弃：导航放行 → URL 离开知识库
+    await dlg.getByRole('button', { name: '确定' }).click()
+    await expect(page).toHaveURL(/\/features$/)
   })
 })

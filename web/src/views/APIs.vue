@@ -31,7 +31,8 @@
           <ApiTable
             v-model="checkedIds" :rows="rows" :search-mode="searchMode" :keyword="keyword" :total="searchTotal"
             :shown="searchRows.length" :truncated="truncated" :can-write="canWrite" :denied-text="deniedText"
-            @jump-group="jumpToGroup" @edit="(row) => apiForm?.openEdit(row)" @dup="dup" @del="del"
+            :editing-id="editingId" :acting-id="actingId"
+            @jump-group="jumpToGroup" @edit="openEdit" @dup="dup" @del="del"
           />
         </div>
       </div>
@@ -132,17 +133,43 @@ async function openAttach(g: ApiGroup) {
 function openCreate() {
   apiForm.value?.openCreate(currentId.value)
 }
+// Single-flight edit lock (UIUX-H): openEdit awaits GET /knot/apis/:id (the parameter
+// trees only live there) before the modal opens — the clicked row's edit button spins
+// and disables for the whole fetch, mirroring Repos' scanningId pattern.
+const editingId = ref<number | null>(null)
+async function openEdit(row: ApiItem) {
+  if (editingId.value !== null) return
+  editingId.value = row.id
+  try {
+    await apiForm.value?.openEdit(row)
+  } finally {
+    editingId.value = null
+  }
+}
+// Row-level action lock (PM): delete/duplicate are double-click prone during their
+// awaits (confirm dialog / POST) — one in-flight action per row, buttons disable.
+const actingId = ref<number | null>(null)
 async function del(row: ApiItem) {
+  if (actingId.value !== null) return
   if (!(await confirmDialog(t('apis.delApiConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
-  await api.delete(`/knot/apis/${row.id}`)
-  refresh()
+  actingId.value = row.id
+  try {
+    await api.delete(`/knot/apis/${row.id}`)
+    refresh()
+  } finally {
+    actingId.value = null
+  }
 }
 async function dup(row: ApiItem) {
+  if (actingId.value !== null) return
+  actingId.value = row.id
   try {
     await api.post(`/knot/apis/${row.id}/duplicate`)
     toast(t('apis.dupToast'), 'success')
     refresh()
-  } catch (e) { toast(errMsg(e), 'error') }
+  } catch (e) { toast(errMsg(e), 'error') } finally {
+    actingId.value = null
+  }
 }
 
 // ---------- Import ----------

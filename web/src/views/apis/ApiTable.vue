@@ -28,9 +28,30 @@
           </td>
           <td class="max-w-[16rem]"><span v-if="row.note" class="text-xs text-base-content/60 line-clamp-1" :title="row.note">{{ row.note }}</span></td>
           <td class="text-right whitespace-nowrap">
-            <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="$emit('edit', row)">{{ t('apis.edit') }}</DeniedButton>
-            <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="$emit('dup', row)">{{ t('apis.dup') }}</DeniedButton>
-            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="$emit('del', row)">{{ t('apis.del') }}</DeniedButton>
+            <!-- UIUX-H/PM busy states: editingId spins the edit button while openEdit's
+                 GET /knot/apis/:id fetches the parameter trees; actingId locks del/dup
+                 against double clicks. Real :disabled — transient states, not denials. -->
+            <DeniedButton
+              class="btn btn-xs btn-ghost text-primary"
+              :denied="!canWrite"
+              :denied-reason="deniedText"
+              :disabled="editingId === row.id"
+              @click="$emit('edit', row)"
+            ><span v-if="editingId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('apis.edit') }}</DeniedButton>
+            <DeniedButton
+              class="btn btn-xs btn-ghost"
+              :denied="!canWrite"
+              :denied-reason="deniedText"
+              :disabled="actingId === row.id"
+              @click="$emit('dup', row)"
+            >{{ t('apis.dup') }}</DeniedButton>
+            <DeniedButton
+              class="btn btn-xs btn-ghost text-error"
+              :denied="!canWrite"
+              :denied-reason="deniedText"
+              :disabled="actingId === row.id"
+              @click="$emit('del', row)"
+            >{{ t('apis.del') }}</DeniedButton>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -60,6 +81,10 @@ const props = defineProps<{
   truncated: boolean
   canWrite: boolean
   deniedText: string
+  /** row whose edit fetch (GET /knot/apis/:id) is in flight — its edit button spins */
+  editingId: number | null
+  /** row with a del/dup mutation in flight — its action buttons disable (double-click lock) */
+  actingId: number | null
 }>()
 
 defineEmits<{

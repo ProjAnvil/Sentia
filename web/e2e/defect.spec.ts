@@ -102,9 +102,9 @@ test.describe('缺陷管理', () => {
     await login(page, PM)
     await page.goto('/defects')
 
-    // product 组无 defect:write（S9 seed：testing/development/admin）→ btn-disabled + denied tooltip.
-    // daisyUI btn-disabled sets pointer-events:none, so the button is unclickable at the CSS level
-    // (the openCreate guard is defense-in-depth on top).
+    // product 组无 defect:write（S9 seed：testing/development/admin）→ denied 按钮范式
+    // （禁用三语义归位）：aria-disabled + btn-disabled 视觉 + denied tooltip，激活时
+    // toast 解释且不发请求（点击语义由 rbac.spec 的 aria-disabled 用例覆盖）。
     const btn = page.getByRole('button', { name: '新建缺陷' })
     await expect(btn).toHaveClass(/btn-disabled/)
     await expect(btn).toHaveAttribute('title', /管理缺陷/)

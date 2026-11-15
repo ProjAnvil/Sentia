@@ -21,7 +21,8 @@ test.describe('toast x modal top-layer', () => {
           body: JSON.stringify({ code: 'VALIDATION_INVALID_PARAM', error: 'mock create failure' }),
         })
       } else {
-        await route.fetch()
+        // fetch() alone does NOT hand the response back to the page — always fulfill
+        await route.fulfill({ response: await route.fetch() })
       }
     })
 

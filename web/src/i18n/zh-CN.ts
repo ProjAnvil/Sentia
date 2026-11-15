@@ -297,7 +297,6 @@ export default {
     description: '问题描述', preconditions: '前置条件', steps: '复现步骤', expected: '预期结果',
     cancel: '取消', createBtn: '创建',
     errTitle: '请输入标题', errSeverity: '请选择严重度', errFeature: '请选择关联功能',
-    createdToast: '缺陷已创建',
     // Detail page: error/not-found states, linkage chips, meta line, sections, edit dialog, transition toast
     loadFailed: '缺陷详情加载失败', retry: '重试', backToList: '返回缺陷列表',
     notFoundTitle: '找不到该缺陷', notFoundDesc: '该缺陷可能已被删除，或链接不正确。',
@@ -375,7 +374,6 @@ export default {
     errName: '请输入名称', errContent: '请输入内容', errRolloutMin: '灰度不能小于 0', errRolloutMax: '灰度不能大于 100',
     toastNewVer: '模板 {name} 已保存为新版本 v{version}',
     toastMeta: '模板设置已更新（版本不变 v{version}）',
-    toastCreated: '模板已创建',
     // i18n P1 Task 1: variable-placeholder syntax chip (literal {{ }} escaped per vue-i18n special-char syntax)
     varSyntax: "{'{'}{'{'}变量{'}'}{'}'}",
   },
@@ -467,7 +465,6 @@ export default {
     requiredHint: '* 为必填', description: 'PRD 描述', noSprint: '（不挂迭代）',
     createBtn: '创建',
     errProject: '请选择项目', errTitle: '请输入标题',
-    createdToast: '已创建',
     stepCreate: '创建功能', stepParse: '解析 PRD', stepRun: '启动 Workflow',
     busyCreate: '创建功能中…', busyParse: '解析 PRD 中…', busyRun: '启动 Workflow 中…', kickoffBtn: '开工',
     retry: '重试', retryParse: '重试解析', retryRun: '重试启动',
@@ -534,6 +531,7 @@ export default {
   // Chat page: sessions sidebar / message area / composer (i18n P1 Task 2)
   chat: {
     newSession: '新会话',
+    sessionSelect: '切换会话',
     placeholderHint: '首条消息发送后落库', placeholderTitle: '新会话（未发送）',
     sessionTitle: '会话 #{id}',
     loadingAria: '加载会话消息中',

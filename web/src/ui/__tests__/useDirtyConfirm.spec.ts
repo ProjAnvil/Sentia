@@ -34,4 +34,34 @@ describe('useDirtyConfirm (UIUX-G)', () => {
     // Destructive semantics: the discard confirm is always danger-toned.
     expect(mocked).toHaveBeenNthCalledWith(1, expect.any(String), expect.any(String), { tone: 'danger' })
   })
+
+  // UIUX-G closeout: KnowledgeBase migrates onto the composable with its own
+  // kb.editDocTitle / kb.editingDirtyConfirm copy; the overrides are getters so
+  // the locale at confirm time wins (not the locale at composable setup time).
+  it('title/message overrides replace the common.discard* defaults (lazily, at confirm time)', async () => {
+    mocked.mockResolvedValue(true)
+    let msg = 'first-copy'
+    const { confirmDiscard } = useDirtyConfirm({
+      isDirty: () => true,
+      title: () => 'Custom title',
+      message: () => msg,
+    })
+    await confirmDiscard()
+    expect(mocked).toHaveBeenLastCalledWith('first-copy', 'Custom title', { tone: 'danger' })
+
+    // The getters are re-evaluated per call — a locale switch between confirms shows new copy.
+    msg = 'second-copy'
+    await confirmDiscard()
+    expect(mocked).toHaveBeenLastCalledWith('second-copy', 'Custom title', { tone: 'danger' })
+  })
+
+  it('overrides never fire the getters while clean (no dialog, no locale work)', async () => {
+    const title = vi.fn(() => 't')
+    const message = vi.fn(() => 'm')
+    const { confirmDiscard } = useDirtyConfirm({ isDirty: () => false, title, message })
+    await expect(confirmDiscard()).resolves.toBe(true)
+    expect(mocked).not.toHaveBeenCalled()
+    expect(title).not.toHaveBeenCalled()
+    expect(message).not.toHaveBeenCalled()
+  })
 })

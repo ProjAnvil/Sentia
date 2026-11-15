@@ -10,12 +10,20 @@ import { confirmDialog } from './feedback'
 
 export interface UseDirtyConfirmOptions {
   isDirty: () => boolean
+  // Copy overrides (UIUX-G closeout): callers whose guard guards a specific
+  // document (KnowledgeBase's four-doc editor) pass their own title/message.
+  // Getters, evaluated lazily at confirm time so a locale switch between setup
+  // and the dialog is honored; omitted = common.discard* defaults (FeatureDetail).
+  title?: () => string
+  message?: () => string
 }
 
 export function useDirtyConfirm(opts: UseDirtyConfirmOptions) {
   async function confirmDiscard(): Promise<boolean> {
     if (!opts.isDirty()) return true
-    return confirmDialog(i18n.global.t('common.discardConfirm'), i18n.global.t('common.discardTitle'), { tone: 'danger' })
+    const message = opts.message?.() ?? i18n.global.t('common.discardConfirm')
+    const title = opts.title?.() ?? i18n.global.t('common.discardTitle')
+    return confirmDialog(message, title, { tone: 'danger' })
   }
   return { confirmDiscard }
 }

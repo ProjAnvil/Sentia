@@ -11,14 +11,13 @@ test.describe('模板版本化编辑', () => {
     const v1Content = 'e2e 版本化测试 v1 内容'
     const v2Content = 'e2e 版本化测试 v2 内容（修改后）'
 
-    // 1) 新建模板 → v1
+    // 1) 新建模板 → v1（创建成功静默：弹窗关闭 + 列表落行即反馈，success-toast 分层口径）
     await page.getByRole('button', { name: '新建模板' }).click()
     const modal = page.locator('dialog[open]')
     await expect(modal).toContainText('新建模板')
     await modal.locator('fieldset:has(legend:text("名称")) input').fill(name)
     await modal.locator('fieldset:has-text("内容") textarea').fill(v1Content)
     await modal.getByRole('button', { name: '保存' }).click()
-    await expect(page.locator('.toast').filter({ hasText: '模板已创建' })).toBeVisible()
     await expect(modal).toHaveCount(0)
 
     const rowOf = (version: string) => page.locator(`table tbody tr:has-text("${name}") td:text-is("v${version}")`)
@@ -53,13 +52,13 @@ test.describe('模板版本化编辑', () => {
     const v1 = '# v1 标题\n\n- 需求 {{feature_title}}\n- 日期 {{date}}'
     const v2 = '# v2 标题（改）\n\n- 需求 {{feature_title}}'
 
-    // 1) 新建 v1（md + 变量占位符）
+    // 1) 新建 v1（md + 变量占位符；创建成功静默——弹窗关闭即反馈）
     await page.getByRole('button', { name: '新建模板' }).click()
     const modal = page.locator('dialog[open]')
     await modal.locator('fieldset:has(legend:text("名称")) input').fill(name)
     await modal.locator('fieldset:has-text("内容") textarea').fill(v1)
     await modal.getByRole('button', { name: '保存' }).click()
-    await expect(page.locator('.toast').filter({ hasText: '模板已创建' })).toBeVisible()
+    await expect(modal).toHaveCount(0)
 
     // 2) 编辑：左右分栏（源码 / 实时预览），预览渲染出 md 标题与变量高亮
     await page.locator(`table tbody tr:has-text("${name}")`).getByRole('button', { name: '编辑' }).click()

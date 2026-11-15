@@ -110,8 +110,18 @@
                 </li>
                 <!-- Browse-code drawer (Task 4A): read-only action, no canWrite gate (same as "file/KB") -->
                 <li><button style="min-height: 36px" @click="openCodeBrowser(row)">{{ t('repoBrowser.browse') }}</button></li>
-                <li><button style="min-height: 36px" @click="showFiles(row)">{{ t('repo.filesBtn') }}</button></li>
-                <li><button style="min-height: 36px" @click="showKB(row)">KB</button></li>
+                <!-- UIUX-H busy: file/KB fetch their payload before the modal opens — the
+                     clicked item disables and spins until it lands (busyMenuId single-flight) -->
+                <li>
+                  <button style="min-height: 36px" :disabled="busyMenuId === row.id" @click="showFiles(row)">
+                    <span v-if="busyMenuId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('repo.filesBtn') }}
+                  </button>
+                </li>
+                <li>
+                  <button style="min-height: 36px" :disabled="busyMenuId === row.id" @click="showKB(row)">
+                    <span v-if="busyMenuId === row.id" class="loading loading-spinner loading-xs"></span>KB
+                  </button>
+                </li>
                 <li><button style="min-height: 36px" :class="{ 'text-primary': canWrite }" :disabled="!canWrite" @click="openEdit(row)">{{ t('repo.edit') }}</button></li>
                 <li class="border-t border-base-200"><button class="text-error" style="min-height: 36px" :disabled="!canWrite" @click="del(row)">{{ t('repo.del') }}</button></li>
               </ul>
@@ -650,11 +660,21 @@ async function saveAttachProject() {
   }
 }
 
+// UIUX-H busy: the More menu's file/KB entries await their payload before the modal
+// opens — this single-flight lock disables the clicked item (with a spinner) so a slow
+// GET reads as busy instead of a dead click (same shape as scanningId above).
+const busyMenuId = ref<number | null>(null)
 async function showFiles(row: any) {
-  current.value = row
-  const { data } = await api.get(`/repos/${row.id}/files`)
-  files.value = data
-  fileDlg.value = true
+  if (busyMenuId.value !== null) return
+  busyMenuId.value = row.id
+  try {
+    current.value = row
+    const { data } = await api.get(`/repos/${row.id}/files`)
+    files.value = data
+    fileDlg.value = true
+  } finally {
+    busyMenuId.value = null
+  }
 }
 
 // ---------- Code-browsing drawer (Task 4A): open/close controlled by this component; RepoBrowser only takes repoId ----------
@@ -666,11 +686,17 @@ function openCodeBrowser(row: any) {
   codeDlg.value = true
 }
 async function showKB(row: any) {
-  current.value = row
-  const { data } = await api.get(`/repos/${row.id}/kb`)
-  kbDocs.value = data
-  kbTab.value = data[0]?.kind || ''
-  kbDlg.value = true
+  if (busyMenuId.value !== null) return
+  busyMenuId.value = row.id
+  try {
+    current.value = row
+    const { data } = await api.get(`/repos/${row.id}/kb`)
+    kbDocs.value = data
+    kbTab.value = data[0]?.kind || ''
+    kbDlg.value = true
+  } finally {
+    busyMenuId.value = null
+  }
 }
 async function del(row: any) {
   if (!canWrite.value) return

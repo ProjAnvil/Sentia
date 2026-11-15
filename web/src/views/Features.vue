@@ -203,7 +203,6 @@ async function create() {
     try {
       const { data } = await api.post('/features', form)
       dlg.value = false
-      toast(t('feat.createdToast'), 'success')
       router.push(`/features/${data.id}`)
     } catch (e) {
       toast(errMsg(e), 'error')

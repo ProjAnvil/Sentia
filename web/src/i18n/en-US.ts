@@ -298,7 +298,6 @@ export default {
     description: 'Description', preconditions: 'Preconditions', steps: 'Steps to reproduce', expected: 'Expected result',
     cancel: 'Cancel', createBtn: 'Create',
     errTitle: 'Title is required', errSeverity: 'Select a severity', errFeature: 'Select a feature',
-    createdToast: 'Defect created',
     // Detail page: error/not-found states, linkage chips, meta line, sections, edit dialog, transition toast
     loadFailed: 'Failed to load defect', retry: 'Retry', backToList: 'Back to defects',
     notFoundTitle: 'Defect not found', notFoundDesc: 'It may have been deleted, or the link is incorrect.',
@@ -375,8 +374,8 @@ export default {
     pvTitle: 'Template Preview',
     errName: 'Name is required', errContent: 'Content is required', errRolloutMin: 'Rollout cannot be below 0', errRolloutMax: 'Rollout cannot exceed 100',
     toastNewVer: 'Template {name} saved as new version v{version}',
-    toastMeta: 'Template settings updated (version unchanged v{version})',
-    toastCreated: 'Template created',
+    toastMeta: 'Template settings updated (version unchanged, v{version})',
+
     // i18n P1 Task 1: variable-placeholder syntax chip (literal {{ }} escaped per vue-i18n special-char syntax)
     varSyntax: "{'{'}{'{'}variable{'}'}{'}'}",
   },
@@ -468,7 +467,6 @@ export default {
     requiredHint: '* Required', description: 'PRD Description', noSprint: '(no sprint)',
     createBtn: 'Create',
     errProject: 'Select a project', errTitle: 'Title is required',
-    createdToast: 'Created',
     stepCreate: 'Create feature', stepParse: 'Parse PRD', stepRun: 'Start workflow',
     busyCreate: 'Creating feature…', busyParse: 'Parsing PRD…', busyRun: 'Starting workflow…', kickoffBtn: 'Start',
     retry: 'Retry', retryParse: 'Retry parse', retryRun: 'Retry start',
@@ -535,6 +533,7 @@ export default {
   // Chat page: sessions sidebar / message area / composer (i18n P1 Task 2)
   chat: {
     newSession: 'New chat',
+    sessionSelect: 'Switch session',
     placeholderHint: 'Stored once the first message is sent', placeholderTitle: 'New chat (not sent)',
     sessionTitle: 'Chat #{id}',
     loadingAria: 'Loading chat messages',
