@@ -17,7 +17,19 @@
 - Go 测试 store.OpenPlain;分页参数缺省=旧形状零破坏(既有调用点不切换的必须仍绿)。
 - modern-web-guidance 落点(D6):checkbox 原生+label 嵌套+indeterminate;table wrapper `role=region tabindex=0 aria-label`;summary `aria-live=polite`。
 
-## Review Focus
+### Task 9: 跨平台硬化(GOOS=windows 门禁)
+
+**Files:**
+- Modify: `internal/scvrun/*.go`(unix syscall 拆 build tag;Windows 侧降级)、`Makefile`(build-windows target)、其余审计命中点
+- Test: `internal/scvrun/platform_test.go`(降级语义)+ 既有套
+
+**Interfaces:** `GOOS=windows go build ./...` 全仓通过;`make build-windows` 门禁;scvrun Windows 构建产物=Detect 找不到二进制→ENV_INCOMPLETE 既有降级路径,unix 行为零变化。审计清单落报告:os.UserHomeDir 全替换裸 HOME、exec 命令三端参数化(mklink/git/scv)、长路径 `\\?\`(文件 API+MCP 读)、CRLF 敏感点、盘符绝对路径。
+
+- [ ] RED:platform 降级测试(Windows 构建语义用 build-tag 文件注入测试)+ `GOOS=windows go build ./...` 失败证据(修前)。
+- [ ] GREEN:拆分+修复+审计项。
+- [ ] `go test ./... && GOOS=windows go build ./... && make build-windows`。
+- [ ] Commit `feat(scvrun): cross-platform build tags + windows build gate (user ruling 11-16)`。
+
 
 1. envelope 双形状误判(无参=数组/有参=对象)——消费方与 e2e 全量兜底 — 测试进 T1/T2。
 2. 过滤变化未重置 page=1(深页过滤成空) — T4/T7 测试。
