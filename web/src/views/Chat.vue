@@ -52,11 +52,17 @@
             :class="[m.role === 'user' ? 'chat-bubble-primary' : '', m.failed ? 'opacity-70' : '']"
           >{{ m.content }}</div>
           <div v-if="m.citations?.length" class="mt-1 space-y-0.5">
+            <!-- Keyboard reachability (review #3): the session rows above already use the
+                 role=button + Enter/Space pattern; citations get the same treatment. -->
             <div
               v-for="(c, j) in m.citations"
               :key="j"
+              role="button"
+              tabindex="0"
               class="text-xs text-primary cursor-pointer hover:underline"
               @click="jump(c)"
+              @keydown.enter.prevent="jump(c)"
+              @keydown.space.prevent="jump(c)"
             >[{{ Number(j) + 1 }}] {{ c.title }}（{{ c.entity_type }}#{{ c.entity_id }}）</div>
           </div>
           <div v-if="m.impacts?.length" class="mt-1">
@@ -65,9 +71,13 @@
               <span
                 v-for="(it, k) in m.impacts.slice(0, 12)"
                 :key="k"
+                role="button"
+                tabindex="0"
                 class="badge badge-xs badge-outline cursor-pointer"
                 :title="t('chat.impactHint', { type: it.type, id: it.id, depth: it.depth })"
                 @click="jumpEntity(router, it.type, it.id, it.name)"
+                @keydown.enter.prevent="jumpEntity(router, it.type, it.id, it.name)"
+                @keydown.space.prevent="jumpEntity(router, it.type, it.id, it.name)"
               >{{ it.name }}</span>
               <span v-if="m.impacts.length > 12" class="badge badge-xs">+{{ m.impacts.length - 12 }}</span>
             </div>

@@ -608,7 +608,7 @@ export default {
     createApi: 'New API',
     importBtn: 'Import',
     exportBtn: 'Export',
-    searchNotice: '{total} results for "{kw}"',
+    searchNotice: '{total} results for "{kw}"', selectAll: 'Select all',
     searchTruncated: ' — showing the first {shown}; refine the keyword',
     searchJump: '. Click a group name to jump to that group',
     colName: 'Name', colType: 'Type', colMethodPath: 'Method / Path', colNote: 'Note',

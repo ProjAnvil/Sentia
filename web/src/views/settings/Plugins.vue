@@ -19,7 +19,8 @@
       <div class="card-body p-0">
         <PageSkeleton v-if="loadingPlugins" variant="table" :count="4" />
         <ErrorState v-else-if="loadError" :error="loadError" :title="t('plugin.loadFailed')" @retry="loadAll" />
-        <table v-else class="table table-zebra">
+        <div v-else class="overflow-x-auto">
+        <table class="table table-zebra">
           <thead>
             <tr>
               <th>{{ t('plugin.colName') }}</th>
@@ -71,6 +72,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
     </div>
 

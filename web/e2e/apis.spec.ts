@@ -310,3 +310,10 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     await expect(tableRows(page)).toHaveCount(3) // 首选分组 payment：网关路由转发 + 创建支付单 + 支付回调
   })
 })
+
+// 全选 checkbox 可访问名（review #16）：表头 checkbox 此前对读屏器是无名复选框。
+test('表头全选 checkbox 有可访问名', async ({ page }) => {
+  await login(page, PM)
+  await page.goto('/apis')
+  await expect(page.getByRole('checkbox', { name: '全选' }).first()).toBeVisible()
+})

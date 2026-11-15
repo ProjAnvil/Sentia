@@ -11,14 +11,14 @@
       <thead>
         <tr>
           <th class="w-8">
-            <input type="checkbox" class="checkbox checkbox-xs" :checked="allChecked" :disabled="!rows.length" @change="toggleAll" />
+            <input type="checkbox" class="checkbox checkbox-xs" :aria-label="t('apis.selectAll')" :checked="allChecked" :disabled="!rows.length" @change="toggleAll" />
           </th>
           <th>{{ t('apis.colName') }}</th><th>{{ t('apis.colType') }}</th><th>{{ t('apis.colMethodPath') }}</th><th v-if="searchMode">{{ t('apis.groups') }}</th><th>{{ t('apis.colNote') }}</th><th></th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="row.id">
-          <td><input v-model="checkedIds" type="checkbox" class="checkbox checkbox-xs" :value="row.id" /></td>
+          <td><input v-model="checkedIds" type="checkbox" class="checkbox checkbox-xs" :value="row.id" :aria-label="row.name" /></td>
           <td>{{ row.name }}</td>
           <td><span class="badge badge-xs badge-ghost">{{ row.type }}</span></td>
           <td><code class="text-xs">{{ row.method ? row.method + ' ' : '' }}{{ row.endpoint }}</code></td>

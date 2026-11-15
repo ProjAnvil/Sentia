@@ -544,7 +544,7 @@ function openDiff() {
 async function act(action: string) {
   if (acting.value) return
   if (action === 'cancel') {
-    const ok = await confirmDialog(t('pd.cancelConfirmText'), t('pd.cancelConfirmTitle'))
+    const ok = await confirmDialog(t('pd.cancelConfirmText'), t('pd.cancelConfirmTitle'), { tone: 'danger' })
     if (!ok) return
   }
   acting.value = true

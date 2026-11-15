@@ -607,7 +607,7 @@ export default {
     createApi: '新建接口',
     importBtn: '导入',
     exportBtn: '导出',
-    searchNotice: '搜索「{kw}」共 {total} 条',
+    searchNotice: '搜索「{kw}」共 {total} 条', selectAll: '全选',
     searchTruncated: '，仅显示前 {shown} 条，可细化关键词',
     searchJump: '；点击分组名可跳转到该分组',
     colName: '名称', colType: '类型', colMethodPath: '方法 / 路径', colNote: '备注',
