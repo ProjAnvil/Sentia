@@ -1500,10 +1500,10 @@ func DefaultDataDir() string {
 }
 
 // repoLocalPath resolves the local path of a repo (D6): a local-path repo (URL not remote, existing
-// LocalPath wins as the link target) is linked into DataDir/repos/<id> via gitutil.EnsureLink and the
-// link path is returned — legacy rows that predate linking are linked lazily on first touch (backfill),
-// and the DB LocalPath keeps recording the ORIGINAL path (never the link) so repeated calls stay
-// idempotent; a remote git URL ignores the DB LocalPath and always CloneOrPulls into DataDir/repos/<id>
+// LocalPath wins as the link target, absolutized before linking) is linked into DataDir/repos/<id> via
+// gitutil.EnsureLink and the link path is returned — legacy rows that predate linking are linked lazily
+// on first touch (backfill), and the DB LocalPath keeps recording the ORIGINAL path (never the link) so
+// repeated calls stay idempotent; a remote git URL ignores the DB LocalPath and always CloneOrPulls into DataDir/repos/<id>
 // then writes it back — short-circuiting on the first-cloned LocalPath would freeze the baseline of
 // SenseRepo/dispatched perception forever (force semantics: every perception pulls the remote tip first).
 func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
@@ -1519,10 +1519,17 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 			// linking to "" (a dangling link would read as a successful empty scan).
 			return "", nil
 		}
+		// Absolutize the target before linking: os.Symlink stores it verbatim, and a storable
+		// relative URL/LocalPath would become a relative link resolved against the link's own
+		// directory (<DataDir>/repos, not the process CWD) — pointing reads at the wrong tree.
+		abs, err := filepath.Abs(target)
+		if err != nil {
+			return "", fmt.Errorf("resolve repo path %q to absolute: %w", target, err)
+		}
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return "", fmt.Errorf("create repos dir: %w", err)
 		}
-		if err := gitutil.EnsureLink(dir, target); err != nil {
+		if err := gitutil.EnsureLink(dir, abs); err != nil {
 			return "", err
 		}
 		return dir, nil

@@ -107,6 +107,91 @@ func TestRepoLocalPathLocalRepoLinked(t *testing.T) {
 	}
 }
 
+// TestRepoLocalPathRelativeTargetAbsolutized: a storable RELATIVE local URL must be absolutized
+// before linking — os.Symlink stores the target verbatim, so a relative link would resolve against
+// <DataDir>/repos/<id>'s directory (not the process CWD) and point at the wrong tree.
+func TestRepoLocalPathRelativeTargetAbsolutized(t *testing.T) {
+	cwd := t.TempDir()
+	rel := "fixture-repo"
+	fixture := filepath.Join(cwd, rel)
+	if err := os.MkdirAll(fixture, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture, "README.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd) // repo rows may carry relative paths; resolve them like the process would
+	s, st, _ := repoLocalFixture(t)
+	p := &model.Project{Name: "proj"}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	r := &model.Repo{ProjectID: p.ID, Name: "rel-svc", URL: rel} // relative local path
+	if err := st.CreateRepo(r, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	want := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", r.ID))
+	got, err := s.repoLocalPath(r)
+	if err != nil {
+		t.Fatalf("repoLocalPath: %v", err)
+	}
+	if got != want {
+		t.Fatalf("repoLocalPath = %q, want %q", got, want)
+	}
+	target, err := os.Readlink(got)
+	if err != nil {
+		t.Fatalf("Readlink(%q): %v (expected a link)", got, err)
+	}
+	if !filepath.IsAbs(target) {
+		t.Fatalf("link target = %q, want an absolute path", target)
+	}
+	if target != fixture {
+		t.Fatalf("link target = %q, want %q", target, fixture)
+	}
+	// Resolved, the link lands on the fixture and serves its content.
+	gotResolved, err := filepath.EvalSymlinks(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantResolved, err := filepath.EvalSymlinks(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotResolved != wantResolved {
+		t.Fatalf("EvalSymlinks(link) = %q, want %q", gotResolved, wantResolved)
+	}
+	if b, err := os.ReadFile(filepath.Join(got, "README.md")); err != nil || string(b) != "hello" {
+		t.Fatalf("read through link: %q, %v", b, err)
+	}
+}
+
+// TestRepoLocalPathEmptyTarget: a repo row with neither URL nor LocalPath keeps the legacy contract
+// — ("", nil), no link created — so the caller fails the native chain with "repo path is empty".
+func TestRepoLocalPathEmptyTarget(t *testing.T) {
+	s, st, _ := repoLocalFixture(t)
+	p := &model.Project{Name: "proj"}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	r := &model.Repo{ProjectID: p.ID, Name: "empty-svc", URL: ""}
+	if err := st.CreateRepo(r, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.repoLocalPath(r)
+	if err != nil {
+		t.Fatalf("repoLocalPath: %v", err)
+	}
+	if got != "" {
+		t.Fatalf("repoLocalPath = %q, want empty", got)
+	}
+	// No link side effect for an empty row.
+	if _, err := os.Lstat(filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", r.ID))); !os.IsNotExist(err) {
+		t.Fatalf("expected no link at repos/%d, stat err = %v", r.ID, err)
+	}
+}
+
 // TestDefaultDataDirHome: the default data dir is ~/.sentia built via filepath.Join over
 // os.UserHomeDir — never a literal "~/" string (D8, Windows-compatible).
 func TestDefaultDataDirHome(t *testing.T) {
