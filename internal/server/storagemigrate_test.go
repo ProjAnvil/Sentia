@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -258,6 +259,71 @@ func TestMigrateFailsCleanly(t *testing.T) {
 	}
 	if got := s.storageRoot(); got != dirA {
 		t.Fatalf("storageRoot() after a failed migration = %q, want the old root %q", got, dirA)
+	}
+}
+
+// TestMigrateReloadFailureReportsAppliedCutover: a graph-reload failure AFTER
+// the moves must not misreport the migration as failed — the cutover is
+// already applied (storage.dataDir points at the new root and the subtrees
+// live there), so the failed state's error must say exactly that (T5 review:
+// reverting the setting would strand the moved data; the truth is "moved and
+// applied, only the reload failed, recovers on refresh/restart"). The reload
+// failure is injected end-to-end: the vg snapshot is corrupted (the moved file
+// cannot load) and the material rows are emptied (the from-SQLite rebuild
+// yields an empty graph while the pre-reload graph served nodes), so even the
+// automatic Refresh() retry cannot recover and the slot settles failed.
+func TestMigrateReloadFailureReportsAppliedCutover(t *testing.T) {
+	s, st, app, token, dirA := migrateTestApp(t)
+	if preNodes, _ := s.G.Stats(); preNodes < 1 {
+		t.Fatal("fixture graph has no nodes; the reload-failure injection needs a non-empty graph")
+	}
+	// Injection seam 1: empty the material rows AFTER the graph built (the
+	// open graph keeps its nodes; a rebuild produces an empty graph).
+	if err := st.DB().Exec("DELETE FROM repos").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Exec("DELETE FROM projects").Error; err != nil {
+		t.Fatal(err)
+	}
+	// Injection seam 2: corrupt the snapshot so the moved vg cannot load and
+	// Reopen falls back to the (now empty) rebuild.
+	if err := os.WriteFile(filepath.Join(dirA, "materials.vg"), []byte("not a vectra snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": target})
+	if code != fiber.StatusAccepted {
+		t.Fatalf("POST migrate = %d %s (want 202: the moves succeed, only the reload fails)", code, raw)
+	}
+	m := migrateStateOf(t, app, token)
+	if state, _ := m["state"].(string); state != "failed" {
+		t.Fatalf("migration state = %q (want failed; the reload could not recover)", m["state"])
+	}
+	errObj, _ := m["error"].(map[string]any)
+	if errObj == nil || errObj["code"] != "STORAGE_MIGRATION_FAILED" {
+		t.Fatalf("failed state error = %v, want code STORAGE_MIGRATION_FAILED", m["error"])
+	}
+	msg, _ := errObj["message"].(string)
+	if !strings.Contains(msg, "storage.dataDir is applied") {
+		t.Fatalf("error message must state the applied cutover, got %q", msg)
+	}
+	if !strings.Contains(msg, "reload") {
+		t.Fatalf("error message must name the graph reload as the failing step, got %q", msg)
+	}
+	// The cutover holds (NOT reverted): the setting, the hot consumers and the
+	// moved files all live at the target — reverting would strand them.
+	if got := st.GetSetting("storage.dataDir"); got != target {
+		t.Fatalf("storage.dataDir = %q after the reload failure, want the applied %q (no revert)", got, target)
+	}
+	if got := s.storageRoot(); got != target {
+		t.Fatalf("storageRoot() = %q after the reload failure, want %q", got, target)
+	}
+	if _, err := os.Stat(filepath.Join(target, "repos")); err != nil {
+		t.Fatalf("moved subtree missing at the target: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "materials.vg")); err != nil {
+		t.Fatalf("moved vg missing at the target: %v", err)
 	}
 }
 

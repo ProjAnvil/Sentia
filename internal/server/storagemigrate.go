@@ -175,7 +175,13 @@ func precheckMigrateTarget(srcRoot, target string, needed int64) string {
 		if !fi.IsDir() {
 			return "target exists and is not a directory"
 		}
-		if entries, err := os.ReadDir(target); err != nil || len(entries) > 0 {
+		// Distinguish the two ReadDir outcomes: unreadable is a permissions
+		// problem, non-empty is an occupancy problem (T5 review minor).
+		entries, rerr := os.ReadDir(target)
+		if rerr != nil {
+			return "target directory is not readable"
+		}
+		if len(entries) > 0 {
 			return "target directory is not empty"
 		}
 	}
@@ -259,11 +265,15 @@ func subtreeSize(path string) int64 {
 
 // runStorageMigration is the background move (one goroutine per accepted
 // POST): create the target, re-enumerate the items (the authoritative set —
-// entries may have appeared since the precheck), move each one, then write
-// storage.dataDir and hot-swap the open graph. Failures settle the slot on
-// failed with the raw error (no auto-rollback by design, spec D7); already
-// moved items stay moved. A panic is contained: it settles the slot instead of
-// killing the process (review focus: never panic).
+// entries may have appeared since the precheck), move each one, then verify
+// the vg landed (pure filesystem check, before the cutover), apply the cutover
+// (storage.dataDir) and hot-swap the open graph. Failures BEFORE the cutover
+// settle failed with the raw error and nothing applied; failures AFTER it
+// (graph reload only) settle failed with an error that states the cutover is
+// applied — the setting is never reverted post-move (that would strand the
+// moved subtrees at a root nothing points at; T5 review ruling). No
+// auto-rollback of moved items by design (spec D7). A panic is contained: it
+// settles the slot instead of killing the process (review focus: never panic).
 func (s *Server) runStorageMigration(srcRoot, target string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -291,38 +301,70 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 		m := moved
 		s.migrateSet(func(slot *storageMigrationSlot) { slot.Moved = m })
 	}
-	// Subtree moved: switch the setting first (every per-use consumer
-	// re-reads it hot), then explicitly reload the open graph (a setting
-	// change alone never swaps it).
-	if err := s.St.SetSetting(settingStorageDataDir, target); err != nil {
-		s.migrateFail(fmt.Errorf("write storage.dataDir setting: %w", err))
-		return
-	}
+	// Pure filesystem verification BEFORE the cutover (T4 carry-forward
+	// landing check): a moved vg must exist at the target. It needs no reload,
+	// so it runs pre-SetSetting — failing here is a genuine move failure and
+	// the setting stays untouched (nothing is applied).
 	vgMoved := false
 	for _, it := range items {
 		if it.name == materialsVGFile {
 			vgMoved = true
 		}
 	}
+	if vgMoved {
+		if _, err := os.Stat(filepath.Join(target, materialsVGFile)); err != nil {
+			s.migrateFail(fmt.Errorf("graph snapshot missing at the target after the move: %w", err))
+			return
+		}
+	}
+	// CUTOVER: from this SetSetting on, every per-use consumer resolves under
+	// the new root and the move itself has already succeeded. A later failure
+	// can NOT revert the setting — the subtrees live at the target now and
+	// pointing storageRoot back at the emptied old root would strand them
+	// (T5 review ruling) — so failures past this point must say in their
+	// error that the cutover is applied.
+	if err := s.St.SetSetting(settingStorageDataDir, target); err != nil {
+		s.migrateFail(fmt.Errorf("write storage.dataDir setting: %w", err))
+		return
+	}
 	var preNodes int
 	if s.G != nil {
 		preNodes, _ = s.G.Stats()
 	}
 	s.reloadGraph()
-	// T4 carry-forward (binding): Graph.Reopen reports no error — a rebuild
-	// failure inside it leaves the graph silently empty. The done-state
-	// verifies the OUTCOME instead of trusting the handle: the vg must exist
-	// at the new root (the moved file, or the snapshot a from-SQLite rebuild
-	// saved), and a graph that served nodes before must still serve nodes.
-	if vgMoved || s.G != nil {
-		if _, err := os.Stat(filepath.Join(target, materialsVGFile)); err != nil {
-			s.migrateFail(fmt.Errorf("graph snapshot missing at the new storage root after reload: %w", err))
-			return
+	// Post-cutover verification (T4 carry-forward): Graph.Reopen reports no
+	// error — a rebuild failure inside it leaves the graph silently empty. The
+	// vg must exist at the new root (the moved file, or the snapshot a
+	// from-SQLite rebuild saved) and a graph that served nodes before must
+	// still serve nodes after. One automatic Refresh() retry clears a
+	// transient rebuild failure (wholesale rebuild + snapshot save at the
+	// already-applied root) before the slot settles.
+	verifyReload := func() error {
+		if vgMoved || s.G != nil {
+			if _, err := os.Stat(filepath.Join(target, materialsVGFile)); err != nil {
+				return fmt.Errorf("graph snapshot missing at the new storage root: %w", err)
+			}
 		}
+		if s.G != nil {
+			if nodes, _ := s.G.Stats(); preNodes > 0 && nodes == 0 {
+				return errors.New("material graph is empty after the reload")
+			}
+		}
+		return nil
 	}
-	if s.G != nil {
-		if nodes, _ := s.G.Stats(); preNodes > 0 && nodes == 0 {
-			s.migrateFail(errors.New("graph reload left the material graph empty"))
+	if verr := verifyReload(); verr != nil {
+		if s.G != nil {
+			s.G.Refresh()
+		}
+		if verr2 := verifyReload(); verr2 != nil {
+			// Truthful post-cutover failure: the data migration SUCCEEDED and
+			// storage.dataDir IS applied — only the graph reload failed. The
+			// applied-cutover fact is front-loaded so the message cap cannot
+			// cut it, and the setting is deliberately NOT reverted.
+			s.migrateFail(fmt.Errorf(
+				"data migration succeeded and storage.dataDir is applied to the new root; "+
+					"only the graph reload failed (%v; after one refresh retry: %v); "+
+					"the material graph recovers on the next refresh or restart", verr, verr2))
 			return
 		}
 	}
