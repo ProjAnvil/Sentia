@@ -1,0 +1,91 @@
+<script setup lang="ts">
+// Plan tab (§9.4 g, batch3 task E step 8): plan document view/edit — inject-based
+// tab (FeatureDetailKey): artifacts / sysreqs / runs / nodes, permissions and
+// load() ride the ctx. editingPlan / planDraft / the useDirtyConfirm discard
+// guard, the save-target shard state (planShardSR) and the B5 shard version list
+// (planShards — read from the latest B5 node's OutputJSON.plans) moved in
+// verbatim from the shell; the tab-toolbar entries stay in the shell and forward
+// through the exposed ref (CasesTab openCreate precedent), with planShardSR
+// proxied for the shard select's v-model and editingPlan for button state.
+// confirmDiscard is exposed for the shell's route-level dirty guard (UIUX-G).
+import { computed, inject, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { errMsg } from '../../../api/http'
+import { savePlan as savePlanApi } from '../../../api/features'
+import { toast } from '../../../ui/feedback'
+import { useDirtyConfirm } from '../../../ui/useDirtyConfirm'
+import { FeatureDetailKey } from '../useFeatureDetail'
+
+const { t } = useI18n()
+const { fid, artifacts, sysreqs, runs, nodes, canWrite, load } = inject(FeatureDetailKey)!
+
+// Edit state
+const editingPlan = ref(false)
+const planDraft = ref('')
+// UIUX-G dirty-guard baseline: captured when editing starts; the draft is dirty
+// when it drifted from its baseline. Cancel goes through the discard confirm
+// instead of silently dropping the draft.
+const planDraftBase = ref('')
+const planDirty = useDirtyConfirm({ isDirty: () => editingPlan.value && planDraft.value !== planDraftBase.value })
+
+// plan shard: target shard for saves (0 = legacy full) + the B5 shard version list (read-only display)
+const planShardSR = ref(0)
+const planShards = computed<any[]>(() => {
+  for (const r of runs.value) {
+    for (const n of nodes.value[r.id] || []) {
+      if (n.node_id !== 'B5' || !n.output_json) continue
+      try {
+        const out = JSON.parse(n.output_json)
+        if (Array.isArray(out.plans) && out.plans.length) return out.plans
+      } catch { /* silently ignore invalid JSON */ }
+    }
+  }
+  return []
+})
+function planShardLabel(p: any): string {
+  const srId = Number(p?.system_requirement_id) || 0
+  if (!srId) return t('fd.planShardLegacy', { version: p?.plan_version ?? '?' })
+  const sr = sysreqs.value.find((s: any) => s.id === srId)
+  const name = sr ? `${sr.repo_name} · ${sr.title}` : `SR${srId}`
+  return t('fd.planShardLabel', { name, version: p?.plan_version ?? '?' })
+}
+
+async function editPlan() {
+  if (!canWrite.value) return
+  if (!editingPlan.value) {
+    planDraft.value = artifacts.value.plan || ''
+    planDraftBase.value = planDraft.value
+    editingPlan.value = true
+    return
+  }
+  if (!(await planDirty.confirmDiscard())) return // cancel with unsaved edits (UIUX-G)
+  editingPlan.value = false
+}
+async function savePlan() {
+  try {
+    const body: { content: string; system_requirement_id?: number } = { content: planDraft.value }
+    if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // symmetric B5 shard (§9.4 g)
+    const { data } = await savePlanApi(fid.value, body)
+    toast(t('fd.planSavedToast', { version: data.version }), 'success')
+    editingPlan.value = false
+    load()
+  } catch (e) { toast(errMsg(e), 'error') }
+}
+
+defineExpose({ planShardSR, editingPlan, editPlan, savePlan, confirmDiscard: planDirty.confirmDiscard })
+</script>
+
+<template>
+  <!-- §9.4 g: B5 shard plan version list (reads the latest B5 node's OutputJSON.plans;
+       the backend has no standalone plan-version endpoint, this is a read-only view of shard version numbers) -->
+  <div v-if="planShards.length" class="flex flex-wrap gap-1.5 mb-2">
+    <span
+      v-for="p in planShards"
+      :key="p.system_requirement_id"
+      class="badge badge-xs badge-ghost font-mono"
+      :title="planShardLabel(p)"
+    >{{ planShardLabel(p) }}</span>
+  </div>
+  <textarea v-if="editingPlan" v-model="planDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
+  <pre v-else class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || t('fd.none') }}</pre>
+</template>

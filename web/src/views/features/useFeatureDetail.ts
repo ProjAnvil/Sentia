@@ -70,18 +70,18 @@ export interface FeatureDetailCtx {
   sprintPick: Ref<number>
   /** PRD-level declared repo ids, written by applyPage (FeatureHeaderCard, step 10) */
   featureRepoIds: Ref<number[]>
-  /** spec shard grouping + the current group's version list (SpecTab, step 9) */
+  /** spec shard grouping + the current group's version list — stays ctx-shared: the shell toolbar (group/version selects) and SpecTab both consume it */
   specGroups: ComputedRef<SpecGroup[]>
   groupVersions: ComputedRef<SpecGroup['versions']>
-  /** the legacy full group is read-only in the shard era (SpecTab, step 9) */
+  /** the legacy full group is read-only in the shard era — consumed by the shell toolbar and SpecTab */
   legacyReadonly: ComputedRef<boolean>
   /** entry-level inferred repo map from B2 requirement_repos (FeatureHeaderCard, step 10) */
   derivedRepos: ComputedRef<Map<number, string>>
   /** repo display name: current repo.name first, B2 snapshot name fallback (FeatureHeaderCard, step 10) */
   repoNameOf: (id: number) => string
-  /** system requirements grouped by repo, backend order preserved (SysreqTab, step 7; AcceptanceTab reads it too) */
+  /** system requirements grouped by repo, backend order preserved — stays ctx-shared: both SysreqTab and AcceptanceTab consume it */
   sysreqGroups: ComputedRef<{ repoId: number; repoName: string; items: any[] }[]>
-  /** requirement-entry ambiguity lookup (SysreqTab, step 7) */
+  /** requirement-entry ambiguity lookup — stays ctx-shared: both SysreqTab and AcceptanceTab consume it */
   reqAmbiguity: (rid: number) => string
 }
 
@@ -91,7 +91,7 @@ export const FeatureDetailKey: InjectionKey<FeatureDetailCtx> = Symbol('FeatureD
 export interface FeatureDetailHooks {
   /** post-apply side effects (workflow diff baselines + polling sync); folds into useWorkflowRuns, step 11 */
   onApplied?: () => void
-  /** compare-mode base/target reset after the spec view lands (diff state moves with SpecTab, step 9) */
+  /** compare-mode base/target reset after the spec view lands; the shell forwards it into SpecTab's exposed onSpecViewSynced (the diff state lives there since step 9) */
   onSpecViewSynced?: () => void
 }
 

@@ -311,39 +311,15 @@
                 </div>
               </div>
 
-              <!-- §9.4 g: B5 shard plan version list (reads the latest B5 node's OutputJSON.plans;
-                   the backend has no standalone plan-version endpoint, this is a read-only view of shard version numbers) -->
-              <div v-if="tab === 'plan' && planShards.length" class="flex flex-wrap gap-1.5 mb-2">
-                <span
-                  v-for="p in planShards"
-                  :key="p.system_requirement_id"
-                  class="badge badge-xs badge-ghost font-mono"
-                  :title="planShardLabel(p)"
-                >{{ planShardLabel(p) }}</span>
-              </div>
-
-              <!-- A2: spec compare mode (base→target + ⇄ swap + DiffView), in-group version compare -->
-              <template v-if="tab === 'spec' && compareMode">
-                <div class="flex items-center gap-2 flex-wrap text-xs">
-                  <select v-model.number="diffBase" class="select select-bordered select-xs w-28" :aria-label="t('fd.diffBaseAria')">
-                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
-                  </select>
-                  <span>→</span>
-                  <select v-model.number="diffTarget" class="select select-bordered select-xs w-28" :aria-label="t('fd.diffTargetAria')">
-                    <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
-                  </select>
-                  <button class="btn btn-xs btn-ghost" :title="t('fd.swapTitle')" @click="swapDiff">{{ t('fd.swap') }}</button>
-                </div>
-                <p v-if="diffCollapsedHint" class="text-xs text-base-content/50 mt-1">{{ t('fd.diffCollapsedHint') }}</p>
-                <div class="transition-all duration-200 ease-out mt-2">
-                  <DiffView :lines="diffLines" :empty-text="t('common.diffEmpty')" />
-                </div>
-              </template>
-
-              <textarea v-else-if="tab === 'spec' && editingSpec" v-model="specDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
-              <textarea v-else-if="tab === 'plan' && editingPlan" v-model="planDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
-              <pre v-else-if="tab === 'spec'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ specView }}</pre>
-              <pre v-else-if="tab === 'plan'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || t('fd.none') }}</pre>
+              <!-- Spec tab (batch3 task E step 9): compare mode / edit draft / version view
+                   + the spec-frozen badge live in tabs/SpecTab.vue (inject-based; it consumes
+                   the ctx's specGroupSR/specViewVer/specView — deep-link consumption stays in
+                   useFeatureDetail); the toolbar entries above forward through the tab ref. -->
+              <SpecTab v-if="tab === 'spec'" ref="specTabRef" />
+              <!-- Plan tab (batch3 task E step 8): view/edit + the B5 shard badge list
+                   live in tabs/PlanTab.vue (inject-based; planShards reads ctx.runs/nodes);
+                   the toolbar entries above forward through the tab ref. -->
+              <PlanTab v-else-if="tab === 'plan'" ref="planTabRef" />
               <!-- Exploration tab (batch3 task E step 4): read-only B3 artifact view —
                    inject-based component; the template block moved in verbatim. -->
               <ExplorationTab v-else-if="tab === 'exploration'" />
@@ -353,66 +329,10 @@
                    template block and the matrix computeds moved in verbatim. -->
               <AcceptanceTab v-else-if="tab === 'acceptance'" />
 
-              <!-- System requirements tab (§9.3): microservice-level requirement units grouped by repo; input to B4 shard generation -->
-              <div v-if="tab === 'sysreq'">
-                <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
-                  <span class="badge badge-sm badge-ghost">{{ requirementLayerName('system') }} {{ sysreqs.length }}</span>
-                  <span class="badge badge-sm badge-ghost">{{ t('fd.statRepos', { n: sysreqGroups.length }) }}</span>
-                </div>
-                <div class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
-                  <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
-                    <div class="flex items-center gap-2 mb-1">
-                      <button
-                        class="link link-hover text-xs font-semibold"
-                        :title="t('fd.viewRepo', { name: g.repoName })"
-                        @click="jumpEntity(router, 'repo', g.repoId, g.repoName)"
-                      >{{ g.repoName }}</button>
-                      <span class="badge badge-xs badge-ghost">{{ t('fd.countN', { n: g.items.length }) }}</span>
-                    </div>
-                    <table class="table table-sm">
-                      <thead><tr><th>{{ t('fd.colTitle') }}</th><th class="w-44">{{ t('fd.colTrace') }}</th><th>{{ t('fd.colDesc') }}</th><th class="w-24"></th></tr></thead>
-                      <tbody>
-                        <tr v-for="sr in g.items" :key="sr.id">
-                          <td class="text-xs">
-                            {{ sr.title }}
-                            <!-- §9.4: chip of this shard's latest spec version; click jumps to the Spec tab's matching group -->
-                            <button
-                              v-if="shardSpecMap.get(sr.id)"
-                              class="badge badge-xs font-mono ml-1 hover:badge-primary"
-                              :class="shardSpecMap.get(sr.id)!.frozen ? 'badge-outline' : 'badge-warning'"
-                              :title="t('fd.shardSpecTitle', { version: shardSpecMap.get(sr.id)!.version, state: shardSpecMap.get(sr.id)!.frozen ? t('fd.specFrozenParen') : t('fd.specNotFrozenParen') })"
-                              @click="jumpEntity(router, 'spec', Number(fid), sr.title, { sr: String(sr.id) })"
-                            >spec v{{ shardSpecMap.get(sr.id)!.version }}</button>
-                          </td>
-                          <td class="text-xs">
-                            <template v-if="sr.requirement_id">
-                              {{ sr.requirement_title || `#${sr.requirement_id}` }}
-                              <span v-if="reqAmbiguity(sr.requirement_id)" class="text-warning" :title="t('fd.ambiguityTitle', { text: reqAmbiguity(sr.requirement_id) })">⚠</span>
-                            </template>
-                            <span v-else class="text-base-content/40">{{ t('fd.technicalReq') }}</span>
-                          </td>
-                          <td class="text-xs max-w-48 truncate" :title="sr.description">{{ sr.description || '—' }}</td>
-                          <td class="text-right whitespace-nowrap">
-                            <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openSysreq(sr)">{{ t('fd.edit') }}</button>
-                            <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delSysreq(sr)">{{ t('fd.del') }}</button>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-                <!-- Empty-state policy (§8.5/§9.8): empty attach = nothing to generate; guide back to B2, no silent heuristic filling -->
-                <p v-if="!sysreqGroups.length" class="text-sm text-base-content/40 py-6 text-center">
-                  {{ t('fd.sysreqEmptyPrefix') }}
-                  <button
-                    class="btn btn-xs btn-ghost text-primary"
-                    :class="{ 'btn-disabled': !canWrite || !hasRequirementRepos }"
-                    :title="!hasRequirementRepos ? t('fd.noReqReposTitle') : (canWrite ? undefined : deniedText)"
-                    @click="generateDefaults"
-                  >{{ t('fd.generateDefaultsShort') }}</button>
-                  <span v-if="!hasRequirementRepos" class="block mt-1 text-xs">{{ t('fd.noReqRepos') }}</span>
-                </p>
-              </div>
+              <!-- System requirements tab (§9.3, batch3 task E step 7): repo-grouped system-requirement
+                   rows + the spec-version chips + the SysreqModal child live in tabs/SysreqTab.vue
+                   (inject-based); the toolbar entries above forward through the tab ref. -->
+              <SysreqTab v-if="tab === 'sysreq'" ref="sysreqTabRef" />
 
                 <!-- Cases tab (C2, batch3 task E step 4): rows + inline result select +
                      the TestCaseDialog child live in tabs/CasesTab.vue (inject-based);
@@ -434,7 +354,6 @@
                    remount covers the feature-switch reset). The create entry emits upward —
                    the shell keeps routing to /pipelines/new?feature=<fid>. -->
               <ExecTab v-if="tab === 'exec'" :key="String(fid)" :feature-id="fid" @open-create="router.push(`/pipelines/new?feature=${fid}`)" />
-              <span v-if="tab === 'spec' && artifacts.spec_frozen" class="badge badge-sm badge-info ml-2">{{ t('fd.specFrozenBadge') }}</span>
             </div>
           </div>
         </div>
@@ -537,56 +456,6 @@
       </div>
     </AppModal>
 
-    <!-- System requirement create/edit (§9.3): feature required field hidden (it's the current PRD), repo required,
-         requirement optional dropdown (ambiguous entries marked with ⚠) -->
-    <AppModal :open="sysreqDlg" :title="sysreqForm.id ? t('fd.sysreqEdit') : t('fd.sysreqNew')" @close="sysreqDlg = false">
-      <div class="space-y-3">
-        <p class="text-xs text-base-content/40 -mt-2">{{ t('fd.requiredHint', { title: feature?.title }) }}</p>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">{{ t('fd.fieldRepo') }}<span class="text-error" aria-hidden="true">*</span></legend>
-          <select
-            v-model="sysreqForm.repo_id"
-            class="select select-bordered w-full"
-            :class="{ 'select-error': sysreqErrors.repo_id }"
-            :aria-invalid="!!sysreqErrors.repo_id"
-            :aria-describedby="sysreqErrors.repo_id ? 'err-sysreq-repo' : undefined"
-          >
-            <option disabled :value="0">{{ t('fd.pickRepo') }}</option>
-            <option v-for="r in allRepos" :key="r.id" :value="r.id">{{ r.name }}</option>
-          </select>
-          <p v-if="sysreqErrors.repo_id" id="err-sysreq-repo" class="text-xs text-error mt-1" role="alert">{{ sysreqErrors.repo_id }}</p>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">{{ t('fd.title') }}<span class="text-error" aria-hidden="true">*</span></legend>
-          <input
-            v-model="sysreqForm.title"
-            class="input input-bordered w-full"
-            :class="{ 'input-error': sysreqErrors.title }"
-            :aria-invalid="!!sysreqErrors.title"
-            :aria-describedby="sysreqErrors.title ? 'err-sysreq-title' : undefined"
-          />
-          <p v-if="sysreqErrors.title" id="err-sysreq-title" class="text-xs text-error mt-1" role="alert">{{ sysreqErrors.title }}</p>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">{{ t('fd.fieldTrace') }}</legend>
-          <select v-model="sysreqForm.requirement_id" class="select select-bordered w-full" :aria-label="t('fd.fieldTraceAria')">
-            <option :value="0">{{ t('fd.noReqOption') }}</option>
-            <option v-for="r in requirements" :key="r.id" :value="r.id">
-              {{ r.title }}<template v-if="r.ambiguity">{{ t('fd.ambiguityTag') }}</template>
-            </option>
-          </select>
-          <p class="text-xs text-base-content/40 mt-1">{{ t('fd.traceHint', { layer: requirementLayerName('business') }) }}</p>
-        </fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.desc') }}</legend><textarea v-model="sysreqForm.description" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
-      </div>
-      <div class="modal-action">
-        <button class="btn" @click="sysreqDlg = false">{{ t('common.cancel') }}</button>
-        <button class="btn btn-primary" :disabled="sysreqSaving" @click="saveSysreq">
-          <span v-if="sysreqSaving" class="loading loading-spinner loading-sm"></span>{{ t('fd.save') }}
-        </button>
-      </div>
-    </AppModal>
-
     <!-- Delivery-archive record detail (knowledge-archive T8): lazy content, featureId-keyed cache -->
     <ArchiveRecordModal :open="archiveDlg" :feature-id="fid" :record="archiveRecord" @close="archiveDlg = false" />
   </div>
@@ -603,19 +472,16 @@ import {
   updateFeature, advanceFeature, uploadPrd, replaceFeatureRepos,
   listFeatureRuns, createFeatureRun, getRunNodes, pauseRun as pauseRunApi, resumeRun as resumeRunApi,
   approveNode, rejectNode, rerunNode, branchNode, updateRequirement, deleteRequirement,
-  replaceRequirementRepos, saveSpec as saveSpecApi, savePlan as savePlanApi,
-  createSysreq, updateSysreq, deleteSysreq, generateDefaultSysreqs,
+  replaceRequirementRepos,
   graphImpact, listReposForLink,
 } from '../api/features'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
-import { useDirtyConfirm } from '../ui/useDirtyConfirm'
 import { usePolling } from '../ui/usePolling'
 import { useLongTask } from '../ui/useLongTask'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
-import DiffView from '../ui/DiffView.vue'
 import ArchiveTab from './features/ArchiveTab.vue'
 import ArchiveRecordModal from './features/ArchiveRecordModal.vue'
 import ExecTab from './features/tabs/ExecTab.vue'
@@ -623,16 +489,17 @@ import ExplorationTab from './features/tabs/ExplorationTab.vue'
 import CasesTab from './features/tabs/CasesTab.vue'
 import ReleasesTab from './features/tabs/ReleasesTab.vue'
 import AcceptanceTab from './features/tabs/AcceptanceTab.vue'
+import SysreqTab from './features/tabs/SysreqTab.vue'
+import PlanTab from './features/tabs/PlanTab.vue'
+import SpecTab from './features/tabs/SpecTab.vue'
 import { useFeatureDetail } from './features/useFeatureDetail'
 import type { FeatureRecord } from './features/types'
-import { lineDiff, diffCollapsed } from '../ui/diff'
 import { jumpEntity } from '../ui/jump'
 import { specGroupLabel } from '../ui/specGroups'
-import { useForm } from '../ui/useForm'
 import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
   repoSourceName,
-  requirementLayerName, groupName,
+  groupName,
 } from '../ui/labels'
 
 const route = useRoute()
@@ -640,18 +507,21 @@ const router = useRouter()
 const { t } = useI18n()
 // Shell engine (batch3 task E step 2): page load + applyPage, shared refs, permissions,
 // tab registry, spec group view and deep-link consumption live in useFeatureDetail; the
-// hooks keep the still-local workflow/diff state reacting to applyPage exactly as before.
+// hooks keep the still-local workflow baselines reacting to applyPage and forward the
+// spec compare-default reset into SpecTab.
 const {
-  fid, feature, runs, nodes, requirements, artifacts, specVersions, sysreqs, allRepos, sprints,
+  fid, feature, runs, nodes, requirements, artifacts, sysreqs, allRepos, sprints,
   canWrite, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
   loading, error, notFound, load,
-  tab, tabs, specGroupSR, specViewVer, specView, syncSpecView,
+  tab, tabs, specGroupSR, specViewVer,
   pageData, activeRun, workflowCard, sprintPick, featureRepoIds,
   specGroups, groupVersions, legacyReadonly,
-  derivedRepos, repoNameOf, sysreqGroups, reqAmbiguity,
+  derivedRepos, repoNameOf,
 } = useFeatureDetail({
   onApplied: () => { resetBaselines(); syncPolling() },
-  onSpecViewSynced: resetDiffDefaults,
+  // the compare-default reset lives in SpecTab (step 9); forwarded through the tab
+  // ref — a no-op while the spec tab is unmounted (the diff state dies with it)
+  onSpecViewSynced: () => specTabRef.value?.onSpecViewSynced(),
 })
 const advanceTo = ref('')
 const advancing = ref(false)
@@ -664,64 +534,37 @@ function tabLabel(tb: { key: string; name: string; i18nKey?: string }): string {
 }
 const allStates = ['draft', 'specified', 'planned', 'in_test', 'accepted', 'released', 'archived']
 
-// Edit state
-const editingSpec = ref(false)
-const editingPlan = ref(false)
-const specDraft = ref('')
-const planDraft = ref('')
-// UIUX-G dirty-guard baselines: captured when editing starts; the draft is
-// dirty when it drifted from its baseline. Cancel and tab switches while
-// dirty go through the discard confirm instead of silently dropping the draft.
-const specDraftBase = ref('')
-const planDraftBase = ref('')
-const specDirty = useDirtyConfirm({ isDirty: () => editingSpec.value && specDraft.value !== specDraftBase.value })
-const planDirty = useDirtyConfirm({ isDirty: () => editingPlan.value && planDraft.value !== planDraftBase.value })
-// Route-level dirty guard (UIUX-G closeout): aggregates the spec and plan guards —
-// leaving the page asks before dropping an unsaved draft (in-page tab switches
-// already ask through the same composables).
+// Spec / plan tab state (batch3 task E steps 8-9): the editing drafts + dirty
+// guards, the compare state and the save actions live in tabs/SpecTab.vue /
+// tabs/PlanTab.vue (inject-based); the tab-toolbar entries stay here and forward
+// through the tab refs (CasesTab openCreate precedent — each tab is mounted
+// exactly when its toolbar shows), with editingSpec/editingPlan proxied out for
+// button state and planShardSR proxying the shard select's v-model.
+const specTabRef = ref<InstanceType<typeof SpecTab>>()
+const compareMode = computed(() => specTabRef.value?.compareMode ?? false)
+const editingSpec = computed(() => specTabRef.value?.editingSpec ?? false)
+function onSpecGroupChange() { specTabRef.value?.onSpecGroupChange() }
+function viewSpecVersion() { specTabRef.value?.viewSpecVersion() }
+function toggleCompare() { specTabRef.value?.toggleCompare() }
+function editSpec() { specTabRef.value?.editSpec() }
+function saveSpec() { specTabRef.value?.saveSpec() }
+const planTabRef = ref<InstanceType<typeof PlanTab>>()
+const planShardSR = computed({
+  get: () => planTabRef.value?.planShardSR ?? 0,
+  set: (v: number) => { if (planTabRef.value) planTabRef.value.planShardSR = v },
+})
+const editingPlan = computed(() => planTabRef.value?.editingPlan ?? false)
+function editPlan() { planTabRef.value?.editPlan() }
+function savePlan() { planTabRef.value?.savePlan() }
+// Route-level dirty guard (UIUX-G closeout): aggregates the in-tab guards —
+// leaving the page asks before dropping an unsaved draft. An unmounted tab owns
+// no draft (nothing to guard), so the mounted check passes cleanly; the negated
+// optional-chain form would invert that (await undefined is falsy) and block
+// every leave — pinned by the feature-detail e2e.
 onBeforeRouteLeave(async () => {
-  if (!(await specDirty.confirmDiscard())) return false
-  if (!(await planDirty.confirmDiscard())) return false
+  if (specTabRef.value && !(await specTabRef.value.confirmDiscard())) return false
+  if (planTabRef.value && !(await planTabRef.value.confirmDiscard())) return false
 })
-
-// System requirement → that shard's latest spec version row (for sysreq tab chips / matrix display)
-const shardSpecMap = computed(() => {
-  const m = new Map<number, any>()
-  for (const v of specVersions.value) {
-    const srId = Number(v.system_requirement_id) || 0
-    if (srId <= 0) continue
-    const cur = m.get(srId)
-    if (!cur || v.version > cur.version) m.set(srId, v)
-  }
-  return m
-})
-
-// plan shard: target shard for saves (0 = legacy full) + the B5 shard version list (read-only display)
-const planShardSR = ref(0)
-const planShards = computed<any[]>(() => {
-  for (const r of runs.value) {
-    for (const n of nodes.value[r.id] || []) {
-      if (n.node_id !== 'B5' || !n.output_json) continue
-      try {
-        const out = JSON.parse(n.output_json)
-        if (Array.isArray(out.plans) && out.plans.length) return out.plans
-      } catch { /* silently ignore invalid JSON */ }
-    }
-  }
-  return []
-})
-function planShardLabel(p: any): string {
-  const srId = Number(p?.system_requirement_id) || 0
-  if (!srId) return t('fd.planShardLegacy', { version: p?.plan_version ?? '?' })
-  const sr = sysreqs.value.find((s: any) => s.id === srId)
-  const name = sr ? `${sr.repo_name} · ${sr.title}` : `SR${srId}`
-  return t('fd.planShardLabel', { name, version: p?.plan_version ?? '?' })
-}
-
-// A2: spec compare mode (base=second-newest, target=newest)
-const compareMode = ref(false)
-const diffBase = ref<number | null>(null)
-const diffTarget = ref<number | null>(null)
 
 const prdDlg = ref(false)
 const prdFile = ref<HTMLInputElement>()
@@ -758,17 +601,14 @@ function openArchiveRecord(r: FeatureRecord) {
 const declareDlg = ref(false)
 const declarePick = ref<number[]>([])
 const declaring = ref(false)
-// System-requirement entities (§9.3)
-const sysreqDlg = ref(false)
-const sysreqSaving = ref(false)
-const generating = ref(false)
-const { form: sysreqForm, errors: sysreqErrors, run: runSysreqForm, reset: resetSysreqForm } = useForm(
-  {
-    title: [{ type: 'required', msg: t('fd.errTitleRequired') }],
-    repo_id: [{ type: 'custom', msg: t('fd.errRepoRequired'), check: (v) => Number(v) > 0 }],
-  },
-  { id: null as number | null, repo_id: 0, requirement_id: 0, title: '', description: '' },
-)
+// System-requirements tab (batch3 task E step 7): rows, the SysreqModal child and the create/edit/
+// delete/generate-defaults actions live in tabs/SysreqTab.vue (inject-based). The toolbar entries
+// stay here and forward through the tab ref (CasesTab openCreate precedent — mounted exactly when
+// the buttons show), with `generating` proxied out for the toolbar spinner.
+const sysreqTabRef = ref<InstanceType<typeof SysreqTab>>()
+function openSysreq() { sysreqTabRef.value?.openCreate() }
+function generateDefaults() { sysreqTabRef.value?.generateDefaults() }
+const generating = computed(() => sysreqTabRef.value?.generating ?? false)
 
 // D: pause/resume re-entrancy guard
 const acting = ref(false)
@@ -800,44 +640,7 @@ function onTablistKeydown(e: KeyboardEvent) {
   btns[next]?.click()
 }
 
-// ---------- A2: spec version compare (in-group basis) ----------
-function specContentOf(v: number | null): string {
-  return groupVersions.value.find((x) => x.version === v)?.content ?? ''
-}
-// syncSpecView lives in the ctx (useFeatureDetail); the compare-base reset rides its onSpecViewSynced hook
-async function onSpecGroupChange() {
-  // The draft belongs to the original group; switching groups cancels editing —
-  // through the discard guard while dirty (UIUX-G: never drop silently).
-  if (!(await specDirty.confirmDiscard())) return
-  editingSpec.value = false
-  syncSpecView()
-}
-function resetDiffDefaults() {
-  // defaults: base=second-newest, target=newest (in-group)
-  diffTarget.value = groupVersions.value[0]?.version ?? null
-  diffBase.value = groupVersions.value[1]?.version ?? diffTarget.value
-}
-async function toggleCompare() {
-  if (!compareMode.value && !(await specDirty.confirmDiscard())) return // entering compare cancels a dirty draft (UIUX-G)
-  compareMode.value = !compareMode.value
-  if (compareMode.value) {
-    resetDiffDefaults()
-    editingSpec.value = false
-  }
-}
-function swapDiff() {
-  const b = diffBase.value
-  diffBase.value = diffTarget.value
-  diffTarget.value = b
-}
-const diffLines = computed(() => {
-  if (!compareMode.value || diffBase.value == null || diffTarget.value == null) return []
-  return lineDiff(specContentOf(diffBase.value), specContentOf(diffTarget.value))
-})
-const diffCollapsedHint = computed(() => {
-  if (!compareMode.value || diffBase.value == null || diffTarget.value == null) return false
-  return diffCollapsed(specContentOf(diffBase.value), specContentOf(diffTarget.value))
-})
+// Spec compare/edit actions live in tabs/SpecTab.vue (step 9); the toolbar forwards through specTabRef.
 
 // ---------- C2: test-case create/edit ----------
 function openCaseCreate() {
@@ -1224,125 +1027,9 @@ async function saveDeclare() {
   }
 }
 
-// ---------- System requirements tab (§9.3) ----------
-// Default-split availability judged by whether the requirement entry (B2 requirement_repos) already has attachments
-const hasRequirementRepos = computed(() => requirements.value.some((r) => (r.repos || []).length))
-
-// sysreqGroups / reqAmbiguity moved into the ctx with step 6 (AcceptanceTab reads
-// them; they fold into SysreqTab at step 7).
-
-function openSysreq(sr?: any) {
-  if (!canWrite.value) return
-  if (sr) {
-    resetSysreqForm({
-      id: sr.id,
-      repo_id: sr.repo_id,
-      requirement_id: sr.requirement_id || 0,
-      title: sr.title,
-      description: sr.description || '',
-    })
-  } else {
-    resetSysreqForm({ repo_id: 0, requirement_id: 0, title: '', description: '' })
-  }
-  sysreqDlg.value = true
-}
-
-async function saveSysreq() {
-  await runSysreqForm(async () => {
-    sysreqSaving.value = true
-    try {
-      const body = {
-        title: sysreqForm.title,
-        description: sysreqForm.description,
-        repo_id: sysreqForm.repo_id,
-        requirement_id: sysreqForm.requirement_id || 0, // 0 = technical requirement with no matching entry
-      }
-      if (sysreqForm.id) await updateSysreq(sysreqForm.id, body)
-      else await createSysreq(fid.value, body)
-      sysreqDlg.value = false
-      toast(t('fd.sysreqSavedToast'), 'success')
-      load()
-    } catch (e) { toast(errMsg(e), 'error') }
-    finally { sysreqSaving.value = false }
-  })
-}
-
-async function delSysreq(sr: any) {
-  if (!canWrite.value) return
-  if (!(await confirmDialog(t('fd.delSysreqConfirm', { title: sr.title }), t('fd.delSysreqTitle'), { tone: 'danger' }))) return
-  try {
-    await deleteSysreq(sr.id)
-    toast(t('fd.deletedToast'), 'success')
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-
-// One-click default split (§9.3): requirement × repo expanded 1:1 to fill gaps, idempotent; has confirmation (generating entities is a write)
-async function generateDefaults() {
-  if (!canWrite.value || generating.value) return
-  const ok = await confirmDialog(
-    t('fd.generateConfirmBody'),
-    t('fd.generateConfirmTitle'),
-  )
-  if (!ok) return
-  generating.value = true
-  try {
-    // Endpoint spelling follows the backend's actual route (the /generate-defaults subpath, not the spec's colon form)
-    const { data } = await generateDefaultSysreqs(fid.value)
-    toast(data?.created != null ? t('fd.generatedToast', { n: data.created }) : t('fd.generatedFallbackToast'), 'success')
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-  finally { generating.value = false }
-}
-
-// ---------- spec / plan editing (§9.4: shard-era saves carry system_requirement_id) ----------
-async function editSpec() {
-  if (!canWrite.value) return
-  if (!editingSpec.value) {
-    // The draft starts from the currently viewed version (group's newest / selected version)
-    specDraft.value = specView.value || artifacts.value.spec || ''
-    specDraftBase.value = specDraft.value
-    editingSpec.value = true
-    return
-  }
-  if (!(await specDirty.confirmDiscard())) return // cancel with unsaved edits (UIUX-G)
-  editingSpec.value = false
-}
-async function saveSpec() {
-  try {
-    const body: { content: string; system_requirement_id?: number } = { content: specDraft.value }
-    if (specGroupSR.value > 0) body.system_requirement_id = specGroupSR.value // 0/omitted = legacy full group
-    const { data } = await saveSpecApi(fid.value, body)
-    toast(t('fd.specSavedToast', { version: data.version }), 'success')
-    editingSpec.value = false
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-function viewSpecVersion() {
-  const v = groupVersions.value.find((x) => x.version === specViewVer.value)
-  if (v) specView.value = v.content
-}
-async function editPlan() {
-  if (!canWrite.value) return
-  if (!editingPlan.value) {
-    planDraft.value = artifacts.value.plan || ''
-    planDraftBase.value = planDraft.value
-    editingPlan.value = true
-    return
-  }
-  if (!(await planDirty.confirmDiscard())) return // cancel with unsaved edits (UIUX-G)
-  editingPlan.value = false
-}
-async function savePlan() {
-  try {
-    const body: { content: string; system_requirement_id?: number } = { content: planDraft.value }
-    if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // symmetric B5 shard (§9.4 g)
-    const { data } = await savePlanApi(fid.value, body)
-    toast(t('fd.planSavedToast', { version: data.version }), 'success')
-    editingPlan.value = false
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
+// Spec/plan editing + system-requirement create/edit/delete/generate-defaults live in
+// tabs/SpecTab.vue / tabs/PlanTab.vue / tabs/SysreqTab.vue (steps 7-9); the toolbars
+// forward through the tab refs.
 
 // ---------- Impact surface ----------
 async function showImpact(type: string, id: number) {

@@ -1,5 +1,21 @@
-import { test, expect } from '@playwright/test'
-import { login, PM } from './helpers'
+import { test, expect, type Page } from '@playwright/test'
+import { login, PM, authHeaders } from './helpers'
+
+// Spec tab e2e seeding (batch3 task E step 9): a fresh shard + two spec versions are
+// planted through the API (POST system-requirements + PUT /spec with system_requirement_id).
+// Spec version rows have no DELETE endpoint, so rerun safety rides on Date.now-unique titles
+// (group labels snapshot the SR title; stale groups from earlier runs never collide) plus a
+// prefix-based SR cleanup mirroring system-requirements.spec.ts.
+const SPEC_E2E_PREFIX = 'e2e 对比分片'
+async function cleanupE2eSpecShards(page: Page) {
+  const h = await authHeaders(page)
+  const list = (await page.request.get('/api/system-requirements', { headers: h }).then((r) => r.json())) as any[]
+  for (const sr of Array.isArray(list) ? list : []) {
+    if (String(sr.title || '').startsWith(SPEC_E2E_PREFIX)) {
+      await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
+    }
+  }
+}
 
 test.describe('功能详情', () => {
   test('无效 id：NotFoundState 出现且「返回功能列表」可用', async ({ page }) => {
@@ -58,5 +74,68 @@ test.describe('功能详情', () => {
     await dlg.getByRole('button', { name: '取消' }).click()
     await expect(page).toHaveURL(/\/features\/\d+$/)
     await expect(page.locator('textarea.font-mono')).toHaveValue('# e2e-fd-dirty-route-leave-marker')
+  })
+
+  // Step-9 split coverage (§9.4 shard groups + A2 compare): the group/version selects
+  // and the compare entry live in the shell toolbar; SpecTab owns the compare UI.
+  test('spec 分组切换 + 版本对比：shard 组选择 → 版本下拉/对比可见，compare 渲染 diff；legacy 组只读', async ({ page }) => {
+    await login(page, PM)
+    await cleanupE2eSpecShards(page)
+    const h = await authHeaders(page)
+    const title = `${SPEC_E2E_PREFIX} ${Date.now()}`
+
+    // demo: feature「对公账户余额查询」+ repo core-banking (system-requirements.spec seeding pattern)
+    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feature = feats.find((f: any) => f.title === '对公账户余额查询')
+    expect(feature).toBeTruthy()
+    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repo = repos.find((r: any) => r.name === 'core-banking')
+    const sr = await page.request
+      .post(`/api/features/${feature.id}/system-requirements`, { headers: h, data: { repo_id: repo.id, title } })
+      .then((r) => r.json())
+    expect(sr.id).toBeTruthy()
+    // two versions inside the shard (PUT /spec carries system_requirement_id)
+    await page.request.put(`/api/features/${feature.id}/spec`, {
+      headers: h,
+      data: { content: `# ${title}\n\nline SAME\nline OLD`, system_requirement_id: sr.id },
+    })
+    await page.request.put(`/api/features/${feature.id}/spec`, {
+      headers: h,
+      data: { content: `# ${title}\n\nline SAME\nline NEW`, system_requirement_id: sr.id },
+    })
+
+    try {
+      // spec tab is the default; land on the seeded shard group (§9.4 label: repo · SR title)
+      await page.goto(`/features/${feature.id}`)
+      const groupSel = page.getByRole('combobox', { name: 'spec 分组（系统需求分片）' })
+      await expect(groupSel).toBeVisible()
+      await groupSel.selectOption({ label: `core-banking · ${title}` })
+
+      // ≥2 versions in the group → the version select + compare entry appear
+      const versionSel = page.locator('select.w-28').first()
+      await expect(versionSel).toBeVisible()
+      await expect(versionSel.locator('option')).toHaveCount(2)
+
+      // A2 compare: base=second-newest(v1), target=newest(v2); DiffView renders the line diff
+      await page.getByRole('button', { name: '对比', exact: true }).click()
+      await expect(page.getByRole('combobox', { name: '对比基准版本' })).toHaveValue('1')
+      await expect(page.getByRole('combobox', { name: '对比目标版本' })).toHaveValue('2')
+      await expect(page.getByRole('button', { name: '⇄ 交换' })).toBeVisible()
+      await expect(page.locator('.text-error').filter({ hasText: 'line OLD' })).toBeVisible()
+      await expect(page.locator('.text-success').filter({ hasText: 'line NEW' })).toBeVisible()
+
+      // exit compare first (compareMode also hides the edit entry), then switch to the
+      // legacy full group (§9.4 a): readonly hint shows, the toolbar edit entry disappears
+      // (scope to the tab toolbar — the requirements table carries its own 编辑 buttons)
+      await page.getByRole('button', { name: '退出对比', exact: true }).click()
+      await groupSel.selectOption({ label: '未分片（legacy）' })
+      const toolbar = page.getByRole('tablist').locator('../..') // tablist → overflow box → toolbar
+      await expect(page.getByText('legacy 只读', { exact: true })).toBeVisible()
+      await expect(toolbar.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
+    } finally {
+      // drop the seeded SR so the later system-requirements.spec empty-state assertion
+      // still sees a clean global list (spec version rows carry no DELETE endpoint)
+      await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
+    }
   })
 })
