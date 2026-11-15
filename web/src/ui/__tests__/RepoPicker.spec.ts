@@ -57,10 +57,13 @@ const row = (id: number, over: Record<string, any> = {}) => ({
   ...over,
 })
 let pool: any[] = []
+// Pages whose next fetch must REJECT once (load-more failure path; cleared on fire)
+let failPages: Set<number> = new Set()
 
 beforeEach(() => {
   vi.clearAllMocks()
   pool = Array.from({ length: 120 }, (_, i) => row(i + 1))
+  failPages = new Set()
   apiGet.mockImplementation((url: string, cfg?: any) => {
     if (url !== '/repos') return Promise.resolve({ data: [] })
     const p = cfg?.params || {}
@@ -69,6 +72,7 @@ beforeEach(() => {
     if (p.project_id) rows = rows.filter((r) => r.project_id === p.project_id)
     const size = p.size || 50
     const page = p.page || 1
+    if (failPages.delete(page)) return Promise.reject({ response: { data: { error: 'boom' } } })
     return Promise.resolve({
       data: { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size },
     })
@@ -131,6 +135,17 @@ describe('RepoPicker — fetch orchestration', () => {
     expect(lastCfg().params).toEqual({ page: 1, size: 50, q: 'repo-100' }) // filters persist across the session
     expect(listCbs(w)).toHaveLength(1) // substring hit: repo-100 only
   })
+
+  it('mounting directly with open:true works (T5 review TDZ): fetches page 1, seeds chips, no throw', async () => {
+    // regression: the open watch runs {immediate:true} during setup — it must not touch
+    // selection state declared later in the script (ReferenceError before the fix)
+    const w = mountPicker({ open: true, modelValue: [1] })
+    await flushPromises()
+    expect(reposCalls()).toHaveLength(1)
+    expect(listCbs(w)).toHaveLength(50)
+    expect(w.find('button[aria-label="移除 repo-1"]').exists()).toBe(true) // chip seeded from modelValue
+    expect((listCbs(w)[0].element as HTMLInputElement).checked).toBe(true)
+  })
 })
 
 describe('RepoPicker — debounced search', () => {
@@ -184,6 +199,23 @@ describe('RepoPicker — load-more', () => {
     expect(w.findAll('button').some((b) => b.text().includes('加载更多'))).toBe(false)
     expect(reposCalls().map(([, c]: any[]) => c.params.page)).toEqual([1, 2, 3])
   })
+
+  it('a failed load-more keeps the rows, shows an inline notice, and retries clean (T5 review)', async () => {
+    failPages.add(2) // first page-2 fetch rejects; the retry succeeds
+    const w = mountPicker({ open: true })
+    await flushPromises()
+    expect(listCbs(w)).toHaveLength(50)
+    const more = () => w.findAll('button').find((b) => b.text().includes('加载更多'))!
+    await more().trigger('click')
+    await flushPromises()
+    expect(listCbs(w)).toHaveLength(50) // append failed → loaded rows stay
+    expect(w.text()).toContain('列表加载失败') // inline notice (fetch is _silent: no toast path)
+    await more().trigger('click') // button re-enabled after the failure → retry
+    await flushPromises()
+    expect(reposCalls()).toHaveLength(3)
+    expect(listCbs(w)).toHaveLength(100)
+    expect(w.text()).not.toContain('列表加载失败') // notice cleared on the successful retry
+  })
 })
 
 describe('RepoPicker — chips (multi)', () => {
@@ -217,6 +249,13 @@ describe('RepoPicker — chips (multi)', () => {
     expect(w.find('button[aria-label="移除 repo-1"]').exists()).toBe(false)
     expect(w.emitted('update:modelValue')!.at(-1)).toEqual([[]])
     expect(w.text()).toContain('已选 0')
+  })
+
+  it('a selected id never loaded in this session chips as #id (nameMap knows only loaded rows)', async () => {
+    const w = mountPicker({ open: true, modelValue: [999] })
+    await flushPromises()
+    expect(w.find('button[aria-label="移除 #999"]').exists()).toBe(true)
+    expect(w.text()).toContain('已选 1')
   })
 
   it('selected count is announced politely (aria-live) and checking a row emits the array', async () => {

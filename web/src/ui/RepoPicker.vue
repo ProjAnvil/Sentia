@@ -68,6 +68,13 @@
           <span v-if="loading" class="loading loading-spinner loading-xs"></span>
           {{ t('repopicker.loadMore') }} {{ t('repopicker.moreN', { n: items.length, total }) }}
         </button>
+        <!-- Append-failure notice (T5 review): the fetch is _silent, and the empty-list
+             error copy above only renders when there are no rows — without this, a failed
+             load-more on a populated list gave zero feedback. Rows stay; the button above
+             re-enables (loading=false) so the same click retries the same page. -->
+        <p v-if="error && items.length" role="alert" class="text-xs text-error mt-1 text-center">
+          {{ t('table.loadFailed') }}
+        </p>
       </template>
     </div>
 
@@ -217,18 +224,10 @@ watch([q, projectId], () => {
   if (props.open) reload()
 })
 
-// ---------- Open orchestration ----------
-watch(
-  () => props.open,
-  (open) => {
-    if (!open) return
-    seedSelection()
-    reload()
-  },
-  { immediate: true },
-)
-
 // ---------- Selection (live v-model) ----------
+// Declared BEFORE the open watch below: that watch runs {immediate:true} during setup,
+// so it must not touch selection state in its TDZ (T5 review: mounting with open:true
+// threw "Cannot access 'seeding' before initialization").
 const selectedIds = ref<number[]>([]) // multi working set
 const selectedId = ref<number>(0) // single working id
 let seeding = false // seeding on open re-assigns the drafts — that must not echo an
@@ -259,6 +258,17 @@ const chips = computed(() => selectedIds.value.map((id) => ({ id, name: nameMap.
 function removeChip(id: number) {
   selectedIds.value = selectedIds.value.filter((x) => x !== id)
 }
+
+// ---------- Open orchestration ----------
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) return
+    seedSelection()
+    reload()
+  },
+  { immediate: true },
+)
 
 // ---------- Tri-state select-all over the LOADED ids (see template ruling comment) ----------
 const loadedIds = computed(() => items.value.map((r) => r.id))
