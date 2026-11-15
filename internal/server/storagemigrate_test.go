@@ -1,0 +1,364 @@
+// storagemigrate_test.go: the D7 background storage-subtree migration — POST
+// /api/settings/storage/migrate prechecks the target (parent exists/writable,
+// free space, target empty-or-nonexistent -> 400 STORAGE_DATADIR_INVALID) and
+// starts the in-memory migration slot (scanProgress precedent); the goroutine
+// moves repos/, scv/ and materials.vg via os.Rename (cross-volume failures fall
+// back to copy+verify+delete), then writes storage.dataDir and reloads the
+// graph. GET /api/settings/storage/migration is always 200 with the slot state.
+// The vg done-state is verified on disk (os.Stat at the new root), never by
+// trusting the graph handle. Store uses OpenPlain (no vec0 in the test binary,
+// see mcpserver_test.go).
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"sentia/internal/graph"
+	"sentia/internal/model"
+	"sentia/internal/store"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+// migrateTestApp builds a full-stack app whose startup root dirA holds the DB,
+// the seeded storage subtree (repos/<id>/..., scv/...) and a real materials.vg
+// snapshot (the graph builds with a non-empty store, so the vg carries nodes
+// and the post-migration reload is observable). graphPath is set the way New()
+// sets it so the migration moves the authoritative open-graph path.
+func migrateTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string, string) {
+	t.Helper()
+	dirA := t.TempDir()
+	st, err := store.OpenPlain(filepath.Join(dirA, "migrate.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.SeedGroupsOnly(); err != nil {
+		t.Fatal(err)
+	}
+	u, err := st.CreateUser("migrate@test.local", "migrate", "pass123", true, nil, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := st.CreateSession(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed materials before the graph opens so the snapshot has nodes.
+	p := &model.Project{Name: "migrate-proj"}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	repo := &model.Repo{ProjectID: p.ID, Name: "migrate-svc", URL: t.TempDir()}
+	if err := st.CreateRepo(repo, ""); err != nil {
+		t.Fatal(err)
+	}
+	// The storage subtree: a repo working-copy dir and an scv snapshot file.
+	if err := os.MkdirAll(filepath.Join(dirA, "repos", fmt.Sprintf("%d", repo.ID)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirA, "repos", fmt.Sprintf("%d", repo.ID), "README.md"), []byte("repo file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dirA, "scv"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirA, "scv", fmt.Sprintf("r%d.vg", repo.ID)), []byte("structure snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vg := filepath.Join(dirA, "materials.vg")
+	gr := graph.New(st, vg)
+	t.Cleanup(func() { gr.Close() })
+	s := &Server{St: st, DataDir: dirA, G: gr}
+	s.graphPath = vg
+	return s, st, s.Handler(), token, dirA
+}
+
+// migrateStateOf polls GET /api/settings/storage/migration until the slot
+// leaves running (or the deadline expires) and returns the decoded state map.
+func migrateStateOf(t *testing.T, app *fiber.App, token string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		code, raw := designReq(t, app, token, http.MethodGet, "/api/settings/storage/migration", nil)
+		if code != fiber.StatusOK {
+			t.Fatalf("GET migration = %d %s (want 200: the endpoint is always 200)", code, raw)
+		}
+		m := map[string]any{}
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatalf("migration state %q is not JSON: %v", raw, err)
+		}
+		if state, _ := m["state"].(string); state != "running" {
+			return m
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("migration slot never left the running state")
+	return nil
+}
+
+// TestMigrateSameVolume: tmpdir -> tmpdir2 on one volume (the os.Rename fast
+// path): POST is 202, polling reaches done with every item moved, the files
+// land under the new root, the old root keeps only the DB (sentia.db never
+// moves), storage.dataDir is written and the graph reopens at the new root.
+func TestMigrateSameVolume(t *testing.T) {
+	s, st, app, token, dirA := migrateTestApp(t)
+	dirB := t.TempDir()
+	nodesBefore, _ := s.G.Stats()
+	if nodesBefore < 1 {
+		t.Fatal("fixture graph has no nodes; the reload assertion below needs a non-empty graph")
+	}
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": dirB})
+	if code != fiber.StatusAccepted {
+		t.Fatalf("POST migrate = %d %s (want 202: prechecks pass and the move is background)", code, raw)
+	}
+	m := migrateStateOf(t, app, token)
+	if state, _ := m["state"].(string); state != "done" {
+		t.Fatalf("migration state = %v (want done; error %v)", m["state"], m["error"])
+	}
+	if moved, _ := m["moved"].(float64); moved != 3 {
+		t.Fatalf("moved = %v (want 3: repos/, scv/, materials.vg)", m["moved"])
+	}
+	if total, _ := m["total"].(float64); total != 3 {
+		t.Fatalf("total = %v (want 3)", m["total"])
+	}
+	if _, hasErr := m["error"]; hasErr {
+		t.Fatalf("done state carries an error: %v", m["error"])
+	}
+
+	// The files landed under the new root with their content intact.
+	if b, err := os.ReadFile(filepath.Join(dirB, "repos", "1", "README.md")); err != nil || string(b) != "repo file" {
+		t.Fatalf("repos file at the new root: %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dirB, "scv", "r1.vg")); err != nil || string(b) != "structure snapshot" {
+		t.Fatalf("scv file at the new root: %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dirB, "materials.vg")); err != nil {
+		t.Fatalf("materials.vg did not land at the new root: %v", err)
+	}
+	// The old root is emptied of the subtree and keeps only the DB (by design
+	// sentia.db never moves with the storage.dataDir setting).
+	for _, name := range []string{"repos", "scv", "materials.vg"} {
+		if _, err := os.Lstat(filepath.Join(dirA, name)); !os.IsNotExist(err) {
+			t.Fatalf("old root still holds %s after a rename-path migration: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dirA, "migrate.db")); err != nil {
+		t.Fatalf("the DB must stay at the startup root: %v", err)
+	}
+	// The setting is written and every consumer resolves under the new root.
+	if got := st.GetSetting("storage.dataDir"); got != dirB {
+		t.Fatalf("storage.dataDir = %q, want %q", got, dirB)
+	}
+	if got := s.storageRoot(); got != dirB {
+		t.Fatalf("storageRoot() after migration = %q, want %q", got, dirB)
+	}
+	if got := s.graphPath; got != filepath.Join(dirB, "materials.vg") {
+		t.Fatalf("graphPath after migration = %q, want %q", got, filepath.Join(dirB, "materials.vg"))
+	}
+	// The reloaded graph is not silently empty (T4 carry-forward: verify the
+	// graph, not just the file).
+	if nodes, _ := s.G.Stats(); nodes != nodesBefore {
+		t.Fatalf("reloaded graph has %d nodes, want the pre-migration %d", nodes, nodesBefore)
+	}
+}
+
+// TestMigrateRejectsNonEmptyTarget: a target holding any entry fails the
+// precheck synchronously with 400 STORAGE_DATADIR_INVALID, no slot starts
+// (GET stays idle) and the source subtree is untouched.
+func TestMigrateRejectsNonEmptyTarget(t *testing.T) {
+	_, st, app, token, dirA := migrateTestApp(t)
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "stray.txt"), []byte("occupied"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": target})
+	if code != fiber.StatusBadRequest {
+		t.Fatalf("POST migrate = %d %s (want 400: a non-empty target fails the precheck)", code, raw)
+	}
+	body := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		t.Fatalf("response %q is not the {{error,code}} contract: %v", raw, err)
+	}
+	if body["code"] != "STORAGE_DATADIR_INVALID" {
+		t.Fatalf("error code = %q, want STORAGE_DATADIR_INVALID", body["code"])
+	}
+
+	gcode, graw := designReq(t, app, token, http.MethodGet, "/api/settings/storage/migration", nil)
+	if gcode != fiber.StatusOK {
+		t.Fatalf("GET migration = %d %s (want 200 always)", gcode, graw)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal([]byte(graw), &m); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := m["state"].(string); state != "idle" {
+		t.Fatalf("state after a rejected POST = %q, want idle (no slot started)", state)
+	}
+	if got := st.GetSetting("storage.dataDir"); got != "" {
+		t.Fatalf("storage.dataDir = %q after a rejected migration, want empty", got)
+	}
+	if _, err := os.Stat(filepath.Join(dirA, "repos")); err != nil {
+		t.Fatalf("source subtree disturbed by a rejected migration: %v", err)
+	}
+}
+
+// TestMigrateFailsCleanly: a target the process cannot write into (chmod
+// read+execute only) passes the precheck (the parent stays writable, the
+// directory itself is empty) but the move fails: the slot settles on failed
+// with a non-empty error (STORAGE_MIGRATION_FAILED carrying the raw OS error),
+// the original files are untouched and the setting is NOT written.
+func TestMigrateFailsCleanly(t *testing.T) {
+	s, st, app, token, dirA := migrateTestApp(t)
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(target, 0o700) })
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": target})
+	if code != fiber.StatusAccepted {
+		t.Fatalf("POST migrate = %d %s (want 202: the read-only target passes the parent-based precheck)", code, raw)
+	}
+	m := migrateStateOf(t, app, token)
+	if state, _ := m["state"].(string); state != "failed" {
+		t.Fatalf("migration state = %q (want failed)", m["state"])
+	}
+	errObj, _ := m["error"].(map[string]any)
+	if errObj == nil {
+		t.Fatalf("failed state carries no error object: %v", m)
+	}
+	if errObj["code"] != "STORAGE_MIGRATION_FAILED" {
+		t.Fatalf("error code = %v, want STORAGE_MIGRATION_FAILED", errObj["code"])
+	}
+	if msg, _ := errObj["message"].(string); msg == "" {
+		t.Fatal("error message is empty; the raw OS error must surface")
+	}
+
+	// Originals untouched and no setting write: the instance keeps running
+	// against the old root (no auto-rollback because nothing moved).
+	for _, name := range []string{"repos", "scv", "materials.vg"} {
+		if _, err := os.Lstat(filepath.Join(dirA, name)); err != nil {
+			t.Fatalf("original %s disturbed by the failed migration: %v", name, err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dirA, "repos", "1", "README.md")); err != nil || string(b) != "repo file" {
+		t.Fatalf("original repo file corrupted: %q, %v", b, err)
+	}
+	if got := st.GetSetting("storage.dataDir"); got != "" {
+		t.Fatalf("storage.dataDir = %q after a failed migration, want empty", got)
+	}
+	if got := s.storageRoot(); got != dirA {
+		t.Fatalf("storageRoot() after a failed migration = %q, want the old root %q", got, dirA)
+	}
+}
+
+// TestMigrateRejectsWhileRunning: a second POST while the slot is running is
+// rejected 409 (the CONFLICT generic carries the LOCKED-style semantics; the
+// running slot itself is untouched).
+func TestMigrateRejectsWhileRunning(t *testing.T) {
+	s, _, app, token, _ := migrateTestApp(t)
+	s.migrateMu.Lock()
+	s.migrateSlot = &storageMigrationSlot{State: "running", Target: "/tmp/elsewhere", Started: time.Now()}
+	s.migrateMu.Unlock()
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": t.TempDir()})
+	if code != fiber.StatusConflict {
+		t.Fatalf("POST migrate while running = %d %s (want 409)", code, raw)
+	}
+	body := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["code"] != "CONFLICT" {
+		t.Fatalf("error code = %q, want CONFLICT", body["code"])
+	}
+	// The running slot survives the rejected POST.
+	s.migrateMu.Lock()
+	state, target := s.migrateSlot.State, s.migrateSlot.Target
+	s.migrateMu.Unlock()
+	if state != "running" || target != "/tmp/elsewhere" {
+		t.Fatalf("running slot disturbed by the rejected POST: %q %q", state, target)
+	}
+}
+
+// TestMigrateCopyFallback: the cross-volume fallback (rename fails with EXDEV
+// or, on Windows, a different error) copies the item, verifies every file
+// byte-for-byte (hash compare) and only then removes the source — exercised
+// directly at unit level because a second volume is not available in tests.
+func TestMigrateCopyFallback(t *testing.T) {
+	s, _, _, _, _ := migrateTestApp(t)
+	src := t.TempDir()
+	dst := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("alpha"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "nested", "b.txt"), []byte("beta"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A symlink inside the tree (repos/<id> entries for local repos are links).
+	linked := t.TempDir()
+	if err := os.Symlink(linked, filepath.Join(src, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	var bytes int64
+	onBytes := func(n int64) { bytes += n }
+	if err := s.copyMigrateItem(migrateItem{name: "repos", src: src, dst: filepath.Join(dst, "repos"), dir: true}, onBytes); err != nil {
+		t.Fatalf("copyMigrateItem: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "repos", "nested", "b.txt")); err != nil || string(b) != "beta" {
+		t.Fatalf("copied file content: %q, %v", b, err)
+	}
+	if target, err := os.Readlink(filepath.Join(dst, "repos", "link")); err != nil || target != linked {
+		t.Fatalf("symlink not reproduced at the destination: %q, %v", target, err)
+	}
+	if bytes != int64(len("alpha")+len("beta")) {
+		t.Fatalf("byte progress = %d, want %d", bytes, len("alpha")+len("beta"))
+	}
+	if _, err := os.Lstat(src); !os.IsNotExist(err) {
+		t.Fatalf("source removed before verification passed, or not removed after: %v", err)
+	}
+}
+
+// TestMigrateCopyDetectsCorruption: the verifier is the safety net of the
+// copy fallback — the delete-source step runs only after a full verify, so a
+// destination that does not match the source must fail verification.
+func TestMigrateCopyDetectsCorruption(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("truth"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dst, "a.txt"), []byte("truth"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyTree(src, dst); err != nil {
+		t.Fatalf("verifyTree rejected an identical destination: %v", err)
+	}
+	// Same-length corruption is caught (the hash, not the size, decides).
+	if err := os.WriteFile(filepath.Join(dst, "a.txt"), []byte("TAMPER"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyTree(src, dst); err == nil {
+		t.Fatal("verifyTree accepted a same-length tampered destination")
+	}
+	// A missing destination file is a verification failure too.
+	if err := os.Remove(filepath.Join(dst, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyTree(src, dst); err == nil {
+		t.Fatal("verifyTree accepted a destination missing a file")
+	}
+}

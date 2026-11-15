@@ -17,7 +17,9 @@ package errcode
 // SCV engine integration (2026-11-14) appends the SCV_ family (+8), the
 // scvembed agent-mode doc generation (2026-11-15) appends the two docgen
 // failure codes (+2), and the rembed spec §7 (2026-11-14) appends the
-// embedding provider guard (+1): 53 + 8 + 2 + 1 = 64 codes registered.
+// embedding provider guard (+1): 53 + 8 + 2 + 1 = 64 codes registered. The
+// design-auto-perception spec D6 (2026-11-15) adds the clone-budget guard
+// (+1) and D7 adds the storage-migration pair (+2): 64 + 1 + 2 = 67 registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -124,6 +126,12 @@ const (
 	// repo.cloneTimeoutSeconds fails the registration with this code and the
 	// repo row is not persisted.
 	REPO_CLONE_TIMEOUT Code = "REPO_CLONE_TIMEOUT"
+	// Design-auto-perception spec D7 (2026-11-15) appends the storage-subtree
+	// migration pair (+2): 65 + 2 = 67 registered. The first code is the
+	// synchronous POST /settings/storage/migrate precheck rejection; the second
+	// is the async move failure surfaced by GET /settings/storage/migration.
+	STORAGE_DATADIR_INVALID  Code = "STORAGE_DATADIR_INVALID"
+	STORAGE_MIGRATION_FAILED Code = "STORAGE_MIGRATION_FAILED"
 )
 
 func init() {
@@ -347,4 +355,17 @@ func init() {
 	// complete within repo.cloneTimeoutSeconds (default 300); {url} is the
 	// remote that could not be cloned in time.
 	Register(REPO_CLONE_TIMEOUT, 504, "repo clone timed out: {url}")
+
+	// --- Design-auto-perception D7 (2026-11-15) ---
+
+	// server/storagemigrate.go handleStorageMigrate: the storage.dataDir target
+	// failed the synchronous precheck — parent missing/not writable, target not
+	// empty, overlap with the current root, or insufficient free space;
+	// {reason} is the English precheck detail.
+	Register(STORAGE_DATADIR_INVALID, 400, "invalid storage data directory: {reason}")
+	// server/storagemigrate.go background migration: a move/copy/verify/
+	// set-setting/reload step failed. The move is async, so the code rides the
+	// GET /settings/storage/migration error field with the raw error string
+	// (POST only fails synchronously on precheck/409); {err} is that raw error.
+	Register(STORAGE_MIGRATION_FAILED, 500, "storage migration failed: {err}")
 }

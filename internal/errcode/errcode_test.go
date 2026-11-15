@@ -100,16 +100,20 @@ var specTable = []struct {
 	{"EMBED_PROVIDER_INVALID", 400, "invalid embed provider {provider} (want local or rembed)"},
 	// design-auto-perception D6 (2026-11-15): registration clone budget guard
 	{"REPO_CLONE_TIMEOUT", 504, "repo clone timed out: {url}"},
+	// design-auto-perception D7 (2026-11-15): storage-subtree migration pair
+	{"STORAGE_DATADIR_INVALID", 400, "invalid storage data directory: {reason}"},
+	{"STORAGE_MIGRATION_FAILED", 500, "storage migration failed: {err}"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 65 codes (48 spec-table + 2 defect rows + 3 onboarding
+// spec list: exactly the 67 codes (48 spec-table + 2 defect rows + 3 onboarding
 // USER_ rows + 8 SCV engine rows + 2 scvembed docgen rows + 1 rembed embedding
-// row + 1 design-auto-perception clone-budget row), each with the
-// spec's HTTP status and verbatim message template, and well-formed placeholders.
+// row + 1 design-auto-perception clone-budget row + 2 design-auto-perception
+// storage-migration rows), each with the spec's HTTP status and verbatim
+// message template, and well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 65 {
-		t.Fatalf("hardcoded spec table must hold 65 codes, got %d", len(specTable))
+	if len(specTable) != 67 {
+		t.Fatalf("hardcoded spec table must hold 67 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

@@ -147,6 +147,9 @@ export default {
     EMBED_PROVIDER_INVALID: 'Invalid provider. Please choose from the list',
     // design-auto-perception D6: registration clone exceeded its time budget
     REPO_CLONE_TIMEOUT: 'Registration clone timed out: the repo could not be cloned in time',
+    // design-auto-perception D7: storage data directory migration pair
+    STORAGE_DATADIR_INVALID: 'Invalid storage directory: parent missing or not writable, target not empty, insufficient space, or overlapping the current root',
+    STORAGE_MIGRATION_FAILED: 'Storage migration failed — see the raw error in the migration status',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

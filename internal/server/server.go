@@ -86,6 +86,14 @@ type Server struct {
 	// repos/scv consumers). graphMu guards graphPath and the reload swap.
 	graphMu   sync.Mutex
 	graphPath string
+	// migrateSlot is the storage-subtree migration slot (D7, storagemigrate.go):
+	// the in-memory state of the background move started by POST
+	// /settings/storage/migrate and served by GET /settings/storage/migration
+	// (scanProgress precedent — one slot per process, terminal states kept
+	// until the next accepted POST). migrateMu guards the pointer and every
+	// field; the GET handler serves a copy, never a pointer into the slot.
+	migrateMu   sync.Mutex
+	migrateSlot *storageMigrationSlot
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
@@ -512,6 +520,12 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/settings", s.handleListSettings)
 	api.Put("/settings", s.handlePutSetting)
 	api.Post("/settings/test-llm", s.handleTestLLM)
+	// Storage-subtree migration (D7, storagemigrate.go): POST prechecks the
+	// storage.dataDir target (400 STORAGE_DATADIR_INVALID) and starts the
+	// background slot (202); GET is the always-200 poll (idle synthesized when
+	// no migration has run, handleScanProgress precedent).
+	api.Post("/settings/storage/migrate", s.handleStorageMigrate)
+	api.Get("/settings/storage/migration", s.handleStorageMigration)
 
 	// First-use onboarding
 	api.Get("/onboarding", s.handleOnboarding)

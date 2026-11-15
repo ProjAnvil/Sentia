@@ -147,6 +147,9 @@ export default {
     EMBED_PROVIDER_INVALID: '提供方无效，请从下拉列表中选择',
     // design-auto-perception D6: registration clone exceeded its time budget
     REPO_CLONE_TIMEOUT: '注册克隆超时：代码库未能在限定时间内完成克隆',
+    // design-auto-perception D7: storage data directory migration pair
+    STORAGE_DATADIR_INVALID: '数据目录无效：父目录不存在或不可写、目标目录非空、空间不足或与当前根重叠',
+    STORAGE_MIGRATION_FAILED: '数据目录迁移失败，请在迁移状态中查看原始错误',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {
