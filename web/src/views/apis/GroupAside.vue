@@ -15,7 +15,7 @@
         class="group flex items-start gap-1 px-2 py-1.5 rounded cursor-pointer hover:bg-base-200 focus-visible:bg-base-200"
         :class="g.id === currentId ? 'bg-primary/10' : ''"
         @click="$emit('select', g.id)"
-        @keydown.enter.prevent="$emit('select', g.id)"
+        @keydown.enter.self.prevent="$emit('select', g.id)"
       >
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-1">

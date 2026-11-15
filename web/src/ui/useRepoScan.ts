@@ -84,7 +84,7 @@ export interface RepoScanState {
   // 150-poll cap hit while the POST is still awaited
   gaveUpPoll: boolean
   // 25min sync-await budget exceeded while the POST is still pending (spec §4): neutral
-  // "wait timed out, the scan may still running" copy — never a failure state; polling
+  // "wait timed out, the scan may still be running" copy — never a failure state; polling
   // and the POST await both continue, and the flag clears when the POST settles.
   waitCap: boolean
   // PM-P0-5 (2026-11-15 review wave): this terminal was reached outside the session
@@ -92,6 +92,33 @@ export interface RepoScanState {
   // locked run) — the view mentions it once (Repos.vue toasts done/failed) and calls
   // clearUnseen. Own-session terminals keep their existing toast path in presentScan.
   adoptedUnseen?: boolean
+}
+
+// Cross-visit mention dedup (final-review C1): terminal progress entries
+// persist server-side until the repo's next scan, and every /repos remount
+// reruns the adopt sweep — without a record of which scan was already
+// mentioned, each visit would re-toast every repo that ever scanned. The
+// latest mentioned started_at per repo lives in localStorage; a terminal is
+// "unseen" only when its started_at differs from the recorded one.
+const SEEN_KEY = 'sentia_scan_seen'
+function seenStartKey(repoId: number, startedAt: string | undefined): boolean {
+  if (!startedAt) return false
+  try {
+    const seen: Record<string, string> = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}')
+    return seen[String(repoId)] === startedAt
+  } catch {
+    return false
+  }
+}
+function markStartSeen(repoId: number, startedAt: string | undefined) {
+  if (!startedAt) return
+  try {
+    const seen: Record<string, string> = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}')
+    seen[String(repoId)] = startedAt
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen))
+  } catch {
+    /* storage unavailable (private mode) — degrade to per-mount mentions */
+  }
 }
 
 // ---------- Polling parameters (scan-frontend spec §4; perceive precedent) ----------
@@ -417,6 +444,10 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
           return
         }
         if (data?.state === 'done' || data?.state === 'failed' || data?.state === 'skipped') {
+          // Mention only the first mount that sees THIS scan (started_at dedup,
+          // final-review C1); a missing started_at degrades to always-mention.
+          const unseen = !seenStartKey(row.id, data.started_at)
+          if (unseen) markStartSeen(row.id, data.started_at)
           states.value[row.id] = {
             ...freshState(!!data.force, false),
             phase: data.state,
@@ -426,7 +457,7 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
             degraded: data.degraded || [],
             errorCode: data.error?.code || '',
             errorMessage: data.error?.message || '',
-            adoptedUnseen: true,
+            adoptedUnseen: unseen,
           }
           hooks.onTerminal?.(row.id, states.value[row.id])
         }

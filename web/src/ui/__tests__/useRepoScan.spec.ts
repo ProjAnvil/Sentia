@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // useRepoScan.spec.ts — the per-repo scan state machine (SCV P1a Task 5):
 // stage folding, poll scheduling (1.5s first GET / 2s fixed / 4s→8s backoff / 150 cap),
 // POST-responses-as-single-source-of-truth, locked adoption, page-load adopt sweep and
@@ -262,6 +263,39 @@ describe('useRepoScan state machine', () => {
     s.clearUnseen(12)
     expect(s.stateOf(12)).toMatchObject({ phase: 'failed' })
     expect(s.stateOf(12)?.adoptedUnseen).toBeFalsy()
+  })
+
+  // Final review C1: terminal entries persist server-side until the repo's next
+  // scan, and /repos remounts rerun the adopt sweep — the mention must dedupe
+  // across visits by started_at (localStorage), or every page visit re-toasts
+  // every repo that ever scanned.
+  it('terminal mention dedupes across mounts by started_at: same scan is mentioned once, a new scan again', async () => {
+    localStorage.clear()
+    const startedAt = '2026-11-15T02:40:00Z'
+    mockApi()
+    const first = useRepoScan()
+    first.adopt([{ id: 21 }])
+    gets[0].resolve({ data: { state: 'done', stages: ['cloning'], started_at: startedAt } })
+    await flush()
+    expect(first.stateOf(21)).toMatchObject({ phase: 'done', adoptedUnseen: true })
+
+    // Second mount (fresh composable) sees the SAME persisted terminal — inline
+    // state still adopts, but the one-shot mention must not re-arm.
+    mockApi()
+    const second = useRepoScan()
+    second.adopt([{ id: 21 }])
+    gets[0].resolve({ data: { state: 'done', stages: ['cloning'], started_at: startedAt } })
+    await flush()
+    expect(second.stateOf(21)).toMatchObject({ phase: 'done', own: false })
+    expect(second.stateOf(21)?.adoptedUnseen).toBeFalsy()
+
+    // A NEW scan (different started_at) of the same repo is mentioned again.
+    mockApi()
+    const third = useRepoScan()
+    third.adopt([{ id: 21 }])
+    gets[0].resolve({ data: { state: 'done', stages: ['cloning'], started_at: '2026-11-15T03:40:00Z' } })
+    await flush()
+    expect(third.stateOf(21)).toMatchObject({ phase: 'done', adoptedUnseen: true })
   })
 
   it('dispose sentinel: in-flight poll responses after dispose never mutate state or reschedule', async () => {

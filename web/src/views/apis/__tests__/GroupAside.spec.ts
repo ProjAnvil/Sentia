@@ -30,6 +30,14 @@ describe('GroupAside keyboard/touch reachability (UIUX-P1)', () => {
     expect(w.emitted('select')?.[0]).toEqual([1])
   })
 
+  it('Enter on an inner action button must NOT bubble into row select (final-review I1)', async () => {
+    const w = mountAside()
+    const del = w.findAll('button').find((b) => b.text() === '删除')
+    expect(del).toBeTruthy()
+    await del!.trigger('keydown', { key: 'Enter' })
+    expect(w.emitted('select')).toBeUndefined()
+  })
+
   it('row actions carry the touch fallback class (no hover required to reach them)', () => {
     const w = mountAside()
     // The action cluster is the only span wrapping buttons (attach/rename/delete).

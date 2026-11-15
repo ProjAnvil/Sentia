@@ -399,12 +399,22 @@ async function save() {
 // this layer keeps the scanningId single-flight lock + the useLongTask hint ladder and fires the
 // terminal toasts from the state start() resolves with (toasts only for runs this session triggered).
 const scanningId = ref<number | null>(null)
+// Final-review M1: the adopt sweep can fire onTerminal for many rows at once —
+// collapse the row refreshes into one microtask so a 20-row list mounts with
+// one GET /repos, not 20 concurrent identical ones.
+let scanReloadQueued = false
 const { stateOf: scanStateOf, start: startScan, adopt: adoptScans, clearUnseen } = useRepoScan({
   // Refresh row counts + the D-2 structure badge after every terminal; a terminal this
   // session didn't trigger (adopt sweep / live-polled adopted run) additionally gets its
   // one-shot mention (PM-P0-5) — the scan finished while this page wasn't watching.
   onTerminal: (repoId: number, st: { phase: string; adoptedUnseen?: boolean }) => {
-    load()
+    if (!scanReloadQueued) {
+      scanReloadQueued = true
+      queueMicrotask(() => {
+        scanReloadQueued = false
+        load()
+      })
+    }
     if (!st?.adoptedUnseen) return
     if (st.phase === 'done' || st.phase === 'failed') {
       const name = (list.value || []).find((r: any) => r.id === repoId)?.name || `#${repoId}`
@@ -596,7 +606,7 @@ onUnmounted(() => {
 // SCV P1a Task 5 + PM-P0-5 — page-load scan adopt sweep (perceive precedent): once the list is
 // ready, silent progress GETs over the visible rows restore the inline running state for scans
 // this page didn't start (reload / other tab / another user). Terminal entries adopt as the
-// row's inline last outcome with the one-shot adoptedUnseen mention (see onAdoptedUnseen).
+// row's inline last outcome with the one-shot adoptedUnseen mention (see the useRepoScan onTerminal handler).
 let scansAdopted = false
 watch(list, (rows) => {
   if (scansAdopted || !rows.length) return
