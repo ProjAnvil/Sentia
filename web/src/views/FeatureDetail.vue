@@ -604,64 +604,11 @@
                    card open(record) → the T8 detail modal below -->
               <ArchiveTab v-else-if="tab === 'records'" :feature-id="fid" @open="openArchiveRecord" />
 
-              <!-- Executions tab (sidebar IA §4): this feature's agent pipelines — #id/branch,
-                   stage dots (daisyUI status), status badge, time; row click → PipelineDetail;
-                   5s polling while the tab is active (same contract as PipelineDetail) -->
-              <div v-if="tab === 'exec'">
-                <div v-if="execLoading && !execPipelines.length" class="py-10 text-center">
-                  <span class="loading loading-spinner loading-md"></span>
-                </div>
-                <p v-else-if="execError" class="text-sm text-error py-6 text-center">
-                  {{ t('sysreq.execLoadFailed') }}
-                  <button class="btn btn-xs btn-ghost text-primary" @click="fetchExecPipelines()">{{ t('sysreq.retry') }}</button>
-                </p>
-                <template v-else>
-                  <table class="table table-zebra table-sm">
-                    <thead>
-                      <tr>
-                        <th>{{ t('sysreq.execColPipeline') }}</th>
-                        <th>{{ t('sysreq.execColStage') }}</th>
-                        <th>{{ t('sysreq.execColStatus') }}</th>
-                        <th>{{ t('sysreq.execColTime') }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr
-                        v-for="p in execPipelines"
-                        :key="p.id"
-                        class="cursor-pointer hover:bg-base-200"
-                        tabindex="0"
-                        :aria-label="t('fd.viewPipeline', { id: p.id })"
-                        :title="t('fd.viewPipeline', { id: p.id })"
-                        @click="router.push(`/pipelines/${p.id}`)"
-                        @keydown.enter="router.push(`/pipelines/${p.id}`)"
-                      >
-                        <td>
-                          <div class="font-mono text-xs">#{{ p.id }}</div>
-                          <div class="text-xs text-base-content/60 truncate max-w-48" :title="p.branch_name">{{ p.branch_name }}</div>
-                        </td>
-                        <td>
-                          <div class="flex items-center gap-1.5">
-                            <span
-                              v-for="(st, i) in PIPELINE_STAGES"
-                              :key="st"
-                              class="status"
-                              :class="stageDotClass(p, i)"
-                              :title="pipelineStageName(st)"
-                            ></span>
-                          </div>
-                        </td>
-                        <td><span class="badge badge-sm" :class="pipelineStatusBadgeClass(p.status)">{{ pipelineStatusName(p.status) }}</span></td>
-                        <td class="text-xs">{{ fmtDate(p.created_at) }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <p v-if="!execPipelines.length" class="text-sm text-base-content/40 py-6 text-center">
-                    {{ t('sysreq.execEmpty') }}
-                    <button class="btn btn-xs btn-ghost text-primary" @click="router.push(`/pipelines/new?feature=${fid}`)">{{ t('sysreq.execNew') }}</button>
-                  </p>
-                </template>
-              </div>
+              <!-- Executions tab (sidebar IA §4): self-contained step-3 component (own fetch +
+                   5s polling; the polling lifecycle rides this v-if mount/unmount, :key=fid
+                   remount covers the feature-switch reset). The create entry emits upward —
+                   the shell keeps routing to /pipelines/new?feature=<fid>. -->
+              <ExecTab v-if="tab === 'exec'" :key="String(fid)" :feature-id="fid" @open-create="router.push(`/pipelines/new?feature=${fid}`)" />
               <span v-if="tab === 'spec' && artifacts.spec_frozen" class="badge badge-sm badge-info ml-2">{{ t('fd.specFrozenBadge') }}</span>
             </div>
           </div>
@@ -839,10 +786,20 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { api, errMsg } from '../api/http'
+import { errMsg } from '../api/http'
+// Feature-domain endpoints live in api/features (batch3 task E step 1); aliases avoid
+// clashing with same-named local action functions (they migrate out with later steps).
+import {
+  updateFeature, advanceFeature, uploadPrd, replaceFeatureRepos,
+  listFeatureRuns, createFeatureRun, getRunNodes, pauseRun as pauseRunApi, resumeRun as resumeRunApi,
+  approveNode, rejectNode, rerunNode, branchNode, updateRequirement, deleteRequirement,
+  replaceRequirementRepos, saveSpec as saveSpecApi, savePlan as savePlanApi,
+  createSysreq, updateSysreq, deleteSysreq, generateDefaultSysreqs,
+  updateRelease as updateReleaseApi, archiveRelease as archiveReleaseApi, updateTestCaseResult,
+  graphImpact, listReposForLink,
+} from '../api/features'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import { useDirtyConfirm } from '../ui/useDirtyConfirm'
-import { useAsyncPage } from '../ui/useAsyncPage'
 import { usePolling } from '../ui/usePolling'
 import { useLongTask } from '../ui/useLongTask'
 import PageSkeleton from '../ui/PageSkeleton.vue'
@@ -853,63 +810,46 @@ import DiffView from '../ui/DiffView.vue'
 import TestCaseDialog from '../ui/TestCaseDialog.vue'
 import ArchiveTab from './features/ArchiveTab.vue'
 import ArchiveRecordModal from './features/ArchiveRecordModal.vue'
+import ExecTab from './features/tabs/ExecTab.vue'
+import { useFeatureDetail } from './features/useFeatureDetail'
 import type { FeatureRecord } from './features/types'
 import { lineDiff, diffCollapsed } from '../ui/diff'
 import { jumpEntity } from '../ui/jump'
-import { groupSpecVersions, specGroupLabel, type SpecGroup } from '../ui/specGroups'
+import { specGroupLabel } from '../ui/specGroups'
 import { useForm } from '../ui/useForm'
 import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
-  testResultName, releaseStatusName, releaseStatusBadgeClass, rbacDeniedText, repoSourceName,
+  testResultName, releaseStatusName, releaseStatusBadgeClass, repoSourceName,
   requirementLayerName, groupName,
-  pipelineStatusName, pipelineStatusBadgeClass,
 } from '../ui/labels'
-import { fmtDate } from '../ui/format'
-import { PIPELINE_STAGES, pipelineStageName, stageDotClass } from '../ui/pipelineStage'
-import { useAuth } from '../stores/auth'
-
-const auth = useAuth()
-// RBAC v2 DR6: the PRD chain (entries/attach/spec/plan/shard) belongs to prd:write; the dual check covers status-advancement feature:write entries
-const canWrite = computed(() => auth.can('feature:write') && auth.can('prd:write'))
-const canConfirm = computed(() => auth.can('gate:confirm'))
-const canTestCase = computed(() => auth.can('testcase:write'))
-const deniedText = rbacDeniedText(['feature:write'])
-const confirmDeniedText = rbacDeniedText(['gate:confirm'])
-const caseDeniedText = rbacDeniedText(['testcase:write'])
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const fid = computed(() => route.params.id as string)
-const feature = ref<any>(null)
-const runs = ref<any[]>([])
-const nodes = ref<Record<number, any[]>>({})
-const requirements = ref<any[]>([])
-const artifacts = ref<any>({})
+// Shell engine (batch3 task E step 2): page load + applyPage, shared refs, permissions,
+// tab registry, spec group view and deep-link consumption live in useFeatureDetail; the
+// hooks keep the still-local workflow/diff state reacting to applyPage exactly as before.
+const {
+  fid, feature, runs, nodes, requirements, artifacts, specVersions, sysreqs, allRepos, sprints,
+  canWrite, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
+  loading, error, notFound, load,
+  tab, tabs, specGroupSR, specViewVer, specView, syncSpecView,
+  pageData, activeRun, workflowCard, sprintPick, featureRepoIds,
+  specGroups, groupVersions, legacyReadonly,
+} = useFeatureDetail({
+  onApplied: () => { resetBaselines(); syncPolling() },
+  onSpecViewSynced: resetDiffDefaults,
+})
 const advanceTo = ref('')
 const advancing = ref(false)
-const activeRun = ref<number | null>(null)
 const rejectTargets = ref<Record<string, string>>({})
 // §9.4 c: B4 rejection shard (0 = whole node; reject_target assembled as B4:SR{id})
 const rejectSRs = ref<Record<string, number>>({})
-const tab = ref('spec')
-// Tab labels render via tabLabel(tb): i18nKey wins; `name` is a non-rendered fallback kept in English
-const tabs = [
-  { key: 'spec', name: 'Spec' }, { key: 'sysreq', name: 'System Reqs', i18nKey: 'fd.tabSysreq' },
-  { key: 'plan', name: 'Plan' }, { key: 'exploration', name: 'Exploration', i18nKey: 'fd.tabExploration' },
-  { key: 'acceptance', name: 'Acceptance', i18nKey: 'fd.tabAcceptance' }, { key: 'cases', name: 'Cases', i18nKey: 'fd.tabCases' },
-  { key: 'releases', name: 'Releases', i18nKey: 'fd.tabReleases' },
-  // knowledge-archive spec §5: delivery archive tab — read-only frozen specs + release packages (T7 component, T8 modal)
-  { key: 'records', name: 'Records', i18nKey: 'fd.tabRecords' },
-  // sidebar IA §4: executions tab — this feature's agent pipelines (global list lives at /system-requirements)
-  { key: 'exec', name: 'Exec', i18nKey: 'sysreq.execTab' },
-]
 // Tab label: legacy tabs keep their zh baseline; the S6 tab carries an i18n key (zh+en dictionaries).
 function tabLabel(tb: { key: string; name: string; i18nKey?: string }): string {
   return tb.i18nKey ? t(tb.i18nKey) : tb.name
 }
 const allStates = ['draft', 'specified', 'planned', 'in_test', 'accepted', 'released', 'archived']
-const allRepos = ref<any[]>([])
 
 // Edit state
 const editingSpec = ref(false)
@@ -930,20 +870,6 @@ onBeforeRouteLeave(async () => {
   if (!(await specDirty.confirmDiscard())) return false
   if (!(await planDirty.confirmDiscard())) return false
 })
-const specVersions = ref<any[]>([])
-const specViewVer = ref<number | null>(null)
-const specView = ref('')
-
-// ---------- Spec shard grouping (§9.4 b/§9.8: backend returns flat, frontend groups by system requirement) ----------
-// Current group: 0 = legacy full group; >0 = system-requirement shard id. version increments within a shard;
-// version lookups always happen within the group (version numbers may repeat across groups).
-const specGroupSR = ref(0)
-const specGroups = computed<SpecGroup[]>(() => groupSpecVersions(specVersions.value))
-const specGroup = computed(() => specGroups.value.find((g) => g.srId === specGroupSR.value) || null)
-const groupVersions = computed(() => specGroup.value?.versions || [])
-// The legacy full group is read-only (§9.4 a: existing NULL rows kept read-only); purely legacy features (no
-// shards) keep the original editing channel to avoid regression.
-const legacyReadonly = computed(() => specGroupSR.value === 0 && specGroups.value.some((g) => g.srId > 0))
 
 // System requirement → that shard's latest spec version row (for sysreq tab chips / matrix display)
 const shardSpecMap = computed(() => {
@@ -1013,62 +939,14 @@ function openArchiveRecord(r: FeatureRecord) {
   archiveDlg.value = true
 }
 
-// ---------- Executions tab (sidebar IA §4): this feature's agent pipelines ----------
-// Data: the existing GET /pipelines list filtered client-side by feature_id (zero backend change;
-// _skipProject keeps the filter independent of the global project switcher). While the tab is
-// active it polls every 5s (usePolling, same visibility/backoff contract as PipelineDetail).
-const execPipelines = ref<any[]>([])
-const execLoading = ref(false)
-const execError = ref<any>(null)
-const execPolling = usePolling(async () => {
-  await fetchExecPipelines(true)
-})
-async function fetchExecPipelines(silent = false) {
-  if (!silent) {
-    execLoading.value = true
-    execError.value = null
-  }
-  try {
-    const { data } = await api.get('/pipelines', { _silent: true, _skipProject: true })
-    execPipelines.value = (data.pipelines || []).filter((p: any) => p.feature_id === Number(fid.value))
-  } catch (e: any) {
-    if (!silent) execError.value = e
-  } finally {
-    if (!silent) execLoading.value = false
-  }
-}
-watch(
-  tab,
-  (tb) => {
-    if (tb === 'exec') {
-      if (!execPipelines.value.length) fetchExecPipelines()
-      execPolling.start()
-    } else {
-      execPolling.stop()
-    }
-  },
-  { immediate: true },
-)
-// Same-component param change (/features/A → /features/B) never remounts the page, so watching
-// tab alone would keep feature A's rows on screen until the next poll tick: reset and refetch on
-// fid change (S6 review minor). fetchExecPipelines reads fid at call time, so it filters by the new id.
-watch(fid, () => {
-  execPipelines.value = []
-  execError.value = null
-  if (tab.value === 'exec') fetchExecPipelines()
-})
+// Executions tab state (sidebar IA §4) lives in tabs/ExecTab.vue (step 3): self-fetch +
+// 5s polling keyed on mount; the shell only routes its openCreate entry.
 
 // ---------- Link chain (§4.5/§9.2/§9.3) ----------
-// Sprint re-attach dropdown (PUT /features/:id with the full body updates iteration_id)
-const sprints = ref<any[]>([])
-const sprintPick = ref(0)
-// PRD-level microservice declarations (feature_repos): GET/PUT /features/:id/repos
-const featureRepoIds = ref<number[]>([])
 const declareDlg = ref(false)
 const declarePick = ref<number[]>([])
 const declaring = ref(false)
 // System-requirement entities (§9.3)
-const sysreqs = ref<any[]>([])
 const sysreqDlg = ref(false)
 const sysreqSaving = ref(false)
 const generating = ref(false)
@@ -1082,7 +960,6 @@ const { form: sysreqForm, errors: sysreqErrors, run: runSysreqForm, reset: reset
 
 // D: pause/resume re-entrancy guard
 const acting = ref(false)
-const workflowCard = ref<HTMLElement>()
 const tablistEl = ref<HTMLElement>()
 
 const stepClass = (n: any) => {
@@ -1098,60 +975,6 @@ const nextStates = computed(() => {
   return allStates.slice(allStates.indexOf(feature.value.state) + 1)
 })
 const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2) } catch { return s } }
-
-// ---------- Page four states (P0-1) ----------
-// Main request + dependent requests (runs/requirements/artifacts/specs) keep Promise.all semantics:
-// any failure puts the whole page into ErrorState, and one retry refetches everything. Route param changes auto-reload via skeleton.
-const { data: pageData, loading, error, notFound, reload: load } = useAsyncPage(async () => {
-  const id = route.params.id as string
-  // The link-chain trio is fetched together: feature_repos (declarations), system requirements, and all repos (name resolution and the declaration dropdown;
-  // _skipProject: exempt from the global project switcher's filter, so cross-project PRDs can still see declarable microservices).
-  // The two new endpoints are non-fatal (catch resolves to empty): a 404 on the feature itself still goes to NotFound, the link area degrades to empty,
-  // never escalating new-endpoint errors into a whole-page failure.
-  const [{ data: f }, { data: rs }, { data: reqs }, { data: art }, { data: sv }, { data: fr }, { data: srs }, { data: ars }] = await Promise.all([
-    api.get(`/features/${id}`, { _silent: true }),
-    api.get(`/features/${id}/runs`, { _silent: true }),
-    api.get(`/features/${id}/requirements`, { _silent: true }),
-    api.get(`/features/${id}/artifacts`, { _silent: true }),
-    api.get(`/features/${id}/specs`, { _silent: true }),
-    api.get(`/features/${id}/repos`, { _silent: true }).catch(() => ({ data: null as any })),
-    api.get(`/features/${id}/system-requirements`, { _silent: true }).catch(() => ({ data: null as any })),
-    api.get('/repos', { _silent: true, _skipProject: true }),
-  ])
-  const nodesMap: Record<number, any[]> = {}
-  for (const r of rs || []) {
-    const { data } = await api.get(`/runs/${r.id}/nodes`, { _silent: true })
-    nodesMap[r.id] = data || []
-  }
-  return { f, rs, reqs, art, sv, fr, srs, ars, nodesMap }
-}, { watchDeps: () => route.params.id })
-
-watch(pageData, (d) => { if (d) applyPage(d) })
-
-function applyPage(d: typeof pageData.value) {
-  feature.value = d.f
-  runs.value = d.rs || []
-  nodes.value = d.nodesMap || {}
-  requirements.value = d.reqs || []
-  artifacts.value = d.art
-  specVersions.value = d.sv || []
-  featureRepoIds.value = d.fr?.repoIds || []
-  sysreqs.value = d.srs || []
-  allRepos.value = d.ars || []
-  sprintPick.value = d.f?.iteration_id || 0
-  ensureSprints() // re-attach dropdown options (silent, all iterations)
-  // Group validity: current group → first shard group → legacy group (the shard era focuses shards by default),
-  // the view lands on that group's newest version; version increments within a shard, lookups always stay in-group.
-  if (!specGroups.value.some((g) => g.srId === specGroupSR.value)) {
-    specGroupSR.value = specGroups.value.find((g) => g.srId > 0)?.srId ?? specGroups.value[0]?.srId ?? 0
-  }
-  syncSpecView()
-  if (!runs.value.some((r) => r.id === activeRun.value)) activeRun.value = runs.value[0]?.id ?? null
-  resetBaselines()
-  syncPolling()
-  consumePendingRun() // ?run= deep link (P1-7 / C3)
-  consumePendingSpec() // ?tab=spec&sr= group deep link (§9.4)
-}
 
 // ---------- B1: tabs arrow-key switching ----------
 function onTablistKeydown(e: KeyboardEvent) {
@@ -1169,13 +992,7 @@ function onTablistKeydown(e: KeyboardEvent) {
 function specContentOf(v: number | null): string {
   return groupVersions.value.find((x) => x.version === v)?.content ?? ''
 }
-// Land the view on the current group's newest version and reset the compare base (shared by group switch / page reload)
-function syncSpecView() {
-  const vs = groupVersions.value
-  specViewVer.value = vs[0]?.version ?? null
-  specView.value = vs[0]?.content ?? ''
-  resetDiffDefaults()
-}
+// syncSpecView lives in the ctx (useFeatureDetail); the compare-base reset rides its onSpecViewSynced hook
 async function onSpecGroupChange() {
   // The draft belongs to the original group; switching groups cancels editing —
   // through the discard guard while dirty (UIUX-G: never drop silently).
@@ -1276,7 +1093,7 @@ async function approveB7() {
   if (!run || !canConfirm.value) return
   try {
     // Gate "approve" skips confirmation: the button itself is the explicit approval action (same as the existing decide() convention)
-    await api.post(`/runs/${run.id}/nodes/B7/approve`, { comment: t('fd.gateApproveComment') })
+    await approveNode(run.id, 'B7', t('fd.gateApproveComment'))
     toast(t('fd.b7ApprovedToast'), 'success')
     refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1287,7 +1104,7 @@ async function rejectB7() {
   const value = await promptDialog(t('fd.rejectLabel'), t('fd.rejectB7PromptTitle'), '', true)
   if (value === null) return
   try {
-    await api.post(`/runs/${run.id}/nodes/B7/reject`, { comment: value, reject_target: 'B6' })
+    await rejectNode(run.id, 'B7', { comment: value, reject_target: 'B6' })
     toast(t('fd.b7RejectedToast'), 'success')
     refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1333,7 +1150,7 @@ function syncPolling() {
 // onRunChanged callbacks (once SSE is ready, subscribe's onEvent dispatches to the same set).
 async function pollOnce() {
   const id = route.params.id as string
-  const { data: rs } = await api.get(`/features/${id}/runs`, { _silent: true })
+  const { data: rs } = await listFeatureRuns(id)
   const newRuns: any[] = rs || []
   for (const r of newRuns) {
     const prev = runPrevStatus.value[r.id]
@@ -1343,7 +1160,7 @@ async function pollOnce() {
   runs.value = newRuns
   const ar = activeRun.value
   if (ar != null && newRuns.some((r) => r.id === ar)) {
-    const { data: ns } = await api.get(`/runs/${ar}/nodes`, { _silent: true })
+    const { data: ns } = await getRunNodes(ar)
     const newNodes: any[] = ns || []
     for (const n of newNodes) {
       const key = `${ar}:${n.node_id}`
@@ -1395,7 +1212,7 @@ watch(autoRefresh, (v) => {
 watch(activeRun, async (rid) => {
   if (rid == null || !pageData.value) return
   try {
-    const { data: ns } = await api.get(`/runs/${rid}/nodes`, { _silent: true })
+    const { data: ns } = await getRunNodes(rid)
     nodes.value[rid] = ns || []
     for (const n of ns || []) nodePrevStatus.value[`${rid}:${n.node_id}`] = n.status
   } catch { /* silent: the next polling cycle covers it */ }
@@ -1445,7 +1262,7 @@ async function pauseRun() {
   if (!run || acting.value || !canWrite.value) return
   acting.value = true
   try {
-    await api.post(`/runs/${run.id}/pause`)
+    await pauseRunApi(run.id)
     toast(t('fd.pausedToast', { id: run.id }), 'success')
     refreshAfterOp()
   } catch {
@@ -1460,7 +1277,7 @@ async function resumeRun() {
   if (!run || acting.value || !canWrite.value) return
   acting.value = true
   try {
-    await api.post(`/runs/${run.id}/resume`)
+    await resumeRunApi(run.id)
     toast(t('fd.resumedToast', { id: run.id }), 'success')
     polling.start() // after resume the run is active again: restore polling immediately
     refreshAfterOp()
@@ -1492,7 +1309,7 @@ const activePinsTitle = computed(() => tplPinsTitle(activeRunRow.value) || undef
 async function startRun() {
   if (!canWrite.value) return
   try {
-    await api.post(`/features/${fid.value}/runs`, {})
+    await createFeatureRun(fid.value)
     toast(t('fd.startedToast'), 'success')
     polling.start() // enter polling after launch, not a one-off bare load
     polling.tick()
@@ -1505,7 +1322,7 @@ async function decide(runId: number, node: string, approve: boolean) {
   try {
     if (approve) {
       // Gate "approve" skips confirmation: the button itself is the explicit approval action (explicitly decided in spec §5.2)
-      await api.post(`/runs/${runId}/nodes/${node}/approve`, { comment: t('fd.gateApproveComment') })
+      await approveNode(runId, node, t('fd.gateApproveComment'))
     } else {
       const value = await promptDialog(t('fd.rejectLabel'), t('fd.rejectNodeTitle', { node }), '', true)
       if (value === null) return
@@ -1513,7 +1330,7 @@ async function decide(runId: number, node: string, approve: boolean) {
       const target = rejectTargets.value[node] || ''
       const srPick = rejectSRs.value[node] || 0
       const reject_target = target === 'B4' && srPick > 0 ? `B4:SR${srPick}` : target
-      await api.post(`/runs/${runId}/nodes/${node}/reject`, { comment: value, reject_target })
+      await rejectNode(runId, node, { comment: value, reject_target })
     }
     refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1526,14 +1343,14 @@ function nodesBefore(node: any) {
 
 async function rerun(runId: number, node: string) {
   if (!canWrite.value) return
-  try { await api.post(`/runs/${runId}/nodes/${node}/rerun`); refreshAfterOp() }
+  try { await rerunNode(runId, node); refreshAfterOp() }
   catch (e) { toast(errMsg(e), 'error') }
 }
 
 async function branch(runId: number, node: string) {
   if (!canWrite.value) return
   try {
-    const { data } = await api.post(`/runs/${runId}/nodes/${node}/branch`)
+    const { data } = await branchNode(runId, node)
     toast(t('fd.branchedToast', { id: data.run_id }), 'success')
     refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1553,7 +1370,7 @@ async function advance() {
   if (!ok) return
   advancing.value = true
   try {
-    await api.post(`/features/${fid.value}/advance`, { to })
+    await advanceFeature(fid.value, to)
     advanceTo.value = ''
     toast(t('fd.advancedToast', { state: featureStateName(to) }), 'success')
     load()
@@ -1564,7 +1381,7 @@ async function advance() {
 async function saveCaseResult(row: any) {
   if (!canTestCase.value) return
   try {
-    await api.put(`/test-cases/${row.id}`, row)
+    await updateTestCaseResult(row.id, row)
     toast(t('fd.savedToast'), 'success')
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -1579,7 +1396,7 @@ async function archiveRelease(rel: any) {
   if (!ok) return
   archiving.value = rel.id
   try {
-    await api.post(`/releases/${rel.id}/archive`)
+    await archiveReleaseApi(rel.id)
     toast(t('fd.archivedToast', { version: rel.version }), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1593,7 +1410,7 @@ const prdTask = useLongTask(async () => {
   if (file) form.append('file', file)
   else if (prdUrl.value) form.append('url', prdUrl.value)
   else { toast(t('fd.prdMissingToast'), 'warning'); return }
-  const { data } = await api.post(`/features/${fid.value}/prd`, form)
+  const { data } = await uploadPrd(fid.value, form)
   toast(t('fd.prdParsedToast', { n: data.chars }), 'success')
   prdDlg.value = false
   prdUrl.value = ''
@@ -1608,7 +1425,7 @@ function editReq(r: any) {
 }
 async function saveReq() {
   try {
-    await api.put(`/requirements/${reqForm.value.id}`, reqForm.value)
+    await updateRequirement(reqForm.value.id, reqForm.value)
     reqDlg.value = false
     load()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1617,7 +1434,7 @@ async function delReq(r: any) {
   if (!canWrite.value) return
   if (!(await confirmDialog(t('fd.delReqConfirm', { title: r.title }), undefined, { tone: 'danger' }))) return
   try {
-    await api.delete(`/requirements/${r.id}`)
+    await deleteRequirement(r.id)
     load()
   } catch (e) { toast(errMsg(e), 'error') }
 }
@@ -1626,7 +1443,7 @@ async function editRepos(r: any) {
   try {
     currentReq.value = r
     if (!allRepos.value.length) {
-      const { data } = await api.get('/repos', { _skipProject: true })
+      const { data } = await listReposForLink()
       allRepos.value = data
     }
     repoPick.value = (r.repos || []).map((x: any) => x.repo_id)
@@ -1640,7 +1457,7 @@ async function saveRepos() {
     return { repo_id: id, repo_name: r?.name || '', reason: repoReason.value || t('fd.manualReason') }
   })
   try {
-    await api.put(`/requirements/${currentReq.value.id}/repos`, repos)
+    await replaceRequirementRepos(currentReq.value.id, repos)
     repoDlg.value = false
     toast(t('fd.attachSavedToast'), 'success')
     load()
@@ -1648,14 +1465,7 @@ async function saveRepos() {
 }
 
 // ---------- Link chain: project/sprint chips + iteration re-attach (§4.5) ----------
-// Re-attach dropdown options: all iterations (_skipProject, exempt from the global switcher's filter; the feature may not be in the currently selected project)
-async function ensureSprints() {
-  if (sprints.value.length) return
-  try {
-    const { data } = await api.get('/sprints', { _skipProject: true, _silent: true })
-    sprints.value = data || []
-  } catch { /* silent: dropdown options retry on next load, don't break the detail page */ }
-}
+// Re-attach dropdown options (ensureSprints) live in useFeatureDetail; sprints arrives via ctx.
 
 // Iteration re-attach: PUT /features/:id is a full update (project_id/title/description/iteration_id),
 // so the complete feature body must be sent to keep other fields from being zeroed. Reuses the confirm pattern (reversible action + consequence note).
@@ -1669,7 +1479,7 @@ async function changeSprint() {
     return
   }
   try {
-    await api.put(`/features/${fid.value}`, { ...feature.value, iteration_id: to })
+    await updateFeature(fid.value, { ...feature.value, iteration_id: to })
     toast(t('fd.sprintUpdatedToast'), 'success')
     load()
   } catch (e) {
@@ -1716,7 +1526,7 @@ function openDeclare() {
 async function saveDeclare() {
   declaring.value = true
   try {
-    await api.put(`/features/${fid.value}/repos`, { repoIds: declarePick.value })
+    await replaceFeatureRepos(fid.value, declarePick.value)
     declareDlg.value = false
     toast(t('fd.declareSavedToast'), 'success')
     load()
@@ -1776,8 +1586,8 @@ async function saveSysreq() {
         repo_id: sysreqForm.repo_id,
         requirement_id: sysreqForm.requirement_id || 0, // 0 = technical requirement with no matching entry
       }
-      if (sysreqForm.id) await api.put(`/system-requirements/${sysreqForm.id}`, body)
-      else await api.post(`/features/${fid.value}/system-requirements`, body)
+      if (sysreqForm.id) await updateSysreq(sysreqForm.id, body)
+      else await createSysreq(fid.value, body)
       sysreqDlg.value = false
       toast(t('fd.sysreqSavedToast'), 'success')
       load()
@@ -1790,7 +1600,7 @@ async function delSysreq(sr: any) {
   if (!canWrite.value) return
   if (!(await confirmDialog(t('fd.delSysreqConfirm', { title: sr.title }), t('fd.delSysreqTitle'), { tone: 'danger' }))) return
   try {
-    await api.delete(`/system-requirements/${sr.id}`)
+    await deleteSysreq(sr.id)
     toast(t('fd.deletedToast'), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1807,7 +1617,7 @@ async function generateDefaults() {
   generating.value = true
   try {
     // Endpoint spelling follows the backend's actual route (the /generate-defaults subpath, not the spec's colon form)
-    const { data } = await api.post(`/features/${fid.value}/system-requirements/generate-defaults`)
+    const { data } = await generateDefaultSysreqs(fid.value)
     toast(data?.created != null ? t('fd.generatedToast', { n: data.created }) : t('fd.generatedFallbackToast'), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
@@ -1831,7 +1641,7 @@ async function saveSpec() {
   try {
     const body: { content: string; system_requirement_id?: number } = { content: specDraft.value }
     if (specGroupSR.value > 0) body.system_requirement_id = specGroupSR.value // 0/omitted = legacy full group
-    const { data } = await api.put(`/features/${fid.value}/spec`, body)
+    const { data } = await saveSpecApi(fid.value, body)
     toast(t('fd.specSavedToast', { version: data.version }), 'success')
     editingSpec.value = false
     load()
@@ -1856,7 +1666,7 @@ async function savePlan() {
   try {
     const body: { content: string; system_requirement_id?: number } = { content: planDraft.value }
     if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // symmetric B5 shard (§9.4 g)
-    const { data } = await api.put(`/features/${fid.value}/plan`, body)
+    const { data } = await savePlanApi(fid.value, body)
     toast(t('fd.planSavedToast', { version: data.version }), 'success')
     editingPlan.value = false
     load()
@@ -1871,7 +1681,7 @@ function editRelease(rel: any) {
 }
 async function saveRelease() {
   try {
-    await api.put(`/releases/${relForm.value.id}`, relForm.value)
+    await updateReleaseApi(relForm.value.id, relForm.value)
     relDlg.value = false
     toast(t('fd.relSavedToast'), 'success')
     load()
@@ -1881,65 +1691,13 @@ async function saveRelease() {
 // ---------- Impact surface ----------
 async function showImpact(type: string, id: number) {
   try {
-    const { data } = await api.get('/graph/impact', { params: { entity_type: type, entity_id: id, depth: 2 } })
+    const { data } = await graphImpact(type, id, 2)
     impacts.value = data
     impactTitle.value = `${type}#${id}`
     impactDlg.value = true
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// ---------- P1-7 / C3: ?run= deep-links to activeRun and scrolls to the Workflow card ----------
-// Record pending before the page finishes loading; consume it once applyPage has data (the query may arrive before the data)
-let pendingRunQuery = 0
-watch(
-  () => route.query.run,
-  (q) => {
-    const runId = Number(Array.isArray(q) ? q[0] : q)
-    if (runId > 0) pendingRunQuery = runId
-    consumePendingRun()
-  },
-  { immediate: true },
-)
-
-function consumePendingRun() {
-  if (!pendingRunQuery) return
-  if (!runs.value.some((r) => r.id === pendingRunQuery)) return // data not ready; retry after applyPage
-  activeRun.value = pendingRunQuery
-  pendingRunQuery = 0
-  workflowCard.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  router.replace({ query: {} })
-}
-
-// ---------- System requirement → spec group deep link (§9.4: ?tab=spec&sr=<system-requirement id>) ----------
-// Entry via jumpEntity(router, 'spec', featureId, title, { sr }); same pattern as ?run=:
-// the query may arrive before the data; record pending first, consume after applyPage (other query keys preserved).
-let pendingSpecSR = 0
-let pendingTab = ''
-watch(
-  () => [route.query.tab, route.query.sr],
-  ([t, s]) => {
-    const tq = Array.isArray(t) ? t[0] : t
-    const sr = Number(Array.isArray(s) ? s[0] : s)
-    pendingTab = typeof tq === 'string' ? tq : ''
-    pendingSpecSR = sr > 0 ? sr : 0
-    if (pageData.value) consumePendingSpec()
-  },
-  { immediate: true },
-)
-function consumePendingSpec() {
-  if (!pageData.value) return
-  if (pendingTab && tabs.some((x) => x.key === pendingTab)) tab.value = pendingTab
-  if (pendingSpecSR > 0) {
-    // Switch only if the group exists (when spec hasn't generated shards yet, land on the default group instead of stalling navigation)
-    if (specGroups.value.some((g) => g.srId === pendingSpecSR)) specGroupSR.value = pendingSpecSR
-    syncSpecView()
-  }
-  if (!pendingTab && !pendingSpecSR) return
-  pendingTab = ''
-  pendingSpecSR = 0
-  const q = { ...route.query } as Record<string, any>
-  delete q.tab
-  delete q.sr
-  router.replace({ query: q })
-}
+// Deep-link consumption (?run= / ?tab=spec&sr=) lives in useFeatureDetail (plan §6.3:
+// permanently shell-level); the query watchers and pending state moved with it.
 </script>

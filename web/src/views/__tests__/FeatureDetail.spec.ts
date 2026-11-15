@@ -16,9 +16,13 @@ vi.mock('../../api/http', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   errMsg: vi.fn((e: any) => e?.response?.data?.error || e?.message || 'api error'),
 }))
+// Mutable route state: the deep-link tests below plant ?run= / ?tab&sr= queries before
+// mount; the component must consume them once the page data lands (§9.4 / P1-7).
+const routeMock = vi.hoisted(() => ({ params: { id: '7' }, query: {} as Record<string, string> }))
+const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { id: '7' }, query: {} }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRoute: () => routeMock,
+  useRouter: () => routerMock,
   // Route-level dirty guard (UIUX-G closeout) registers through this hook in setup
   onBeforeRouteLeave: () => {},
 }))
@@ -49,6 +53,7 @@ const DETAIL = { ...LIST_RECORD, content: '# 对公账户余额查询 spec v2\n\
 
 beforeEach(() => {
   vi.clearAllMocks()
+  routeMock.query = {}
   ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
     if (path === '/features/7')
       return Promise.resolve({
@@ -107,5 +112,64 @@ describe('FeatureDetail records tab (T8 smoke)', () => {
     await flushPromises()
     expect(api.get).toHaveBeenCalledWith('/features/7/records/2', { _silent: true })
     expect(w.find('[data-testid="archive-record-content"]').element.textContent).toBe(DETAIL.content)
+  })
+})
+
+// Deep-link contracts (batch3 task E step 2 characterization): ?run= and ?tab&sr= may
+// arrive before the data is ready; consumption must live at the shell layer and fire
+// once applyPage lands. These pin the behavior before the useFeatureDetail extraction.
+describe('FeatureDetail deep links', () => {
+  it('?tab=sysreq&sr= preselects the sysreq tab and consumes the query once data lands', async () => {
+    // sr 99 matches no shard group: the group switch is skipped, but the tab lands and the query is still consumed
+    routeMock.query = { tab: 'sysreq', sr: '99' }
+    const w = mountDetail()
+    await flushPromises()
+    const sysreqTab = w.findAll('[role="tab"]').find((b) => b.text() === '系统需求')
+    expect(sysreqTab).toBeDefined()
+    expect(sysreqTab!.attributes('aria-selected')).toBe('true')
+    expect(routerMock.replace).toHaveBeenCalledWith({ query: {} })
+    w.unmount()
+  })
+
+  it('?sr=<existing shard> switches the spec view onto that group and lands its newest version', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+      if (path === '/features/7/specs')
+        return Promise.resolve({
+          data: [
+            { version: 2, content: 'shard-body-v2', frozen: true, system_requirement_id: 3, repo_id: 1, repo_name: 'core-banking', title: '余额查询分片' },
+            { version: 1, content: 'shard-body-v1', frozen: false, system_requirement_id: 3, repo_id: 1, repo_name: 'core-banking', title: '余额查询分片' },
+          ],
+        })
+      return Promise.resolve({ data: [] })
+    })
+    routeMock.query = { sr: '3' }
+    const w = mountDetail()
+    await flushPromises()
+    // group switch → syncSpecView lands the newest version's content
+    expect(w.find('pre.text-xs').text()).toContain('shard-body-v2')
+    expect(routerMock.replace).toHaveBeenCalledWith({ query: {} })
+    w.unmount()
+  })
+
+  it('?run= deep-links the active run and clears the query once data lands', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+      if (path === '/features/7')
+        return Promise.resolve({
+          data: { id: 7, title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 0, description: '描述' },
+        })
+      if (path === '/features/7/runs') return Promise.resolve({ data: [{ id: 5, status: 'done' }] })
+      return Promise.resolve({ data: [] })
+    })
+    routeMock.query = { run: '5' }
+    const w = mountDetail()
+    await flushPromises()
+    expect(routerMock.replace).toHaveBeenCalledWith({ query: {} })
+    const runItem = w.findAll('ul.menu a').find((a) => a.text().includes('Run #5'))
+    expect(runItem).toBeDefined()
+    expect(runItem!.classes()).toContain('active')
+    // Note: workflowCard.scrollIntoView fires only when the content branch is already
+    // rendered (applyPage runs pre-flush, so a first-load deep link finds the ref unset).
+    // That timing quirk is preserved as-is by the extraction — not pinned here.
+    w.unmount()
   })
 })

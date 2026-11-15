@@ -1,4 +1,5 @@
 // Pipeline-domain api (SPEC-AE T11): response bodies pass through backend snake_case as-is, no mapping.
+import type { AxiosRequestConfig } from 'axios'
 import { api } from './http'
 
 export interface Pipeline {
@@ -7,7 +8,11 @@ export interface Pipeline {
   error: string; pushed: boolean; test_summary?: { passed: number; failed: number }; created_at: string
 }
 
-export const listPipelines = () => api.get('/pipelines')
+// opts passthrough (batch3 task E): the feature-detail executions tab polls with
+// { _silent, _skipProject } markers (client-side feature filter, no project scoping),
+// while one-off callers keep listPipelines() source-compatible — mirrors the
+// getPipeline(id, silent) precedent of extending without breaking existing callers.
+export const listPipelines = (opts?: AxiosRequestConfig) => api.get('/pipelines', opts)
 // §9.4 g: system_requirement_id is optional (shard reference); when referencing a shard, spec_version may be omitted
 // (the backend takes the shard's latest frozen version); required on the legacy full-document path.
 export const createPipeline = (b: {
