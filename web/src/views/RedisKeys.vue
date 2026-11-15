@@ -180,7 +180,7 @@ async function save() {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('rk.deleteConfirm', { key: row.key_pattern })))) return
+  if (!(await confirmDialog(t('rk.deleteConfirm', { key: row.key_pattern }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/redis-keys/${row.id}`)
     reload()

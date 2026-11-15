@@ -1606,7 +1606,7 @@ async function saveReq() {
 }
 async function delReq(r: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('fd.delReqConfirm', { title: r.title })))) return
+  if (!(await confirmDialog(t('fd.delReqConfirm', { title: r.title }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/requirements/${r.id}`)
     load()
@@ -1779,7 +1779,7 @@ async function saveSysreq() {
 
 async function delSysreq(sr: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('fd.delSysreqConfirm', { title: sr.title }), t('fd.delSysreqTitle')))) return
+  if (!(await confirmDialog(t('fd.delSysreqConfirm', { title: sr.title }), t('fd.delSysreqTitle'), { tone: 'danger' }))) return
   try {
     await api.delete(`/system-requirements/${sr.id}`)
     toast(t('fd.deletedToast'), 'success')

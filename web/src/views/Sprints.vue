@@ -252,7 +252,7 @@ async function save() {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('sprint.deleteConfirm', { name: row.name })))) return
+  if (!(await confirmDialog(t('sprint.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/sprints/${row.id}`)
     reload()

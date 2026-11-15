@@ -343,7 +343,7 @@ async function onToggle(p: PluginItem, e: Event) {
 
 async function onUninstall(p: PluginItem) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('plugin.uninstallConfirm'), t('plugin.uninstallTitle', { name: p.name })))) return
+  if (!(await confirmDialog(t('plugin.uninstallConfirm'), t('plugin.uninstallTitle', { name: p.name }), { tone: 'danger' }))) return
   try {
     await uninstallPlugin(p.id)
     toast(t('plugin.uninstalledToast', { name: p.name }), 'success')
@@ -369,7 +369,7 @@ async function refreshCatalog() {
 async function onRemoveRegistry() {
   const reg = registries.value.find((r) => r.id === registryId.value)
   if (!reg) return
-  if (!(await confirmDialog(t('plugin.removeSourceConfirm', { name: reg.name }), t('plugin.removeSourceTitle')))) return
+  if (!(await confirmDialog(t('plugin.removeSourceConfirm', { name: reg.name }), t('plugin.removeSourceTitle'), { tone: 'danger' }))) return
   try {
     await deleteRegistry(reg.id)
     toast(t('plugin.sourceRemovedToast'), 'success')

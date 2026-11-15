@@ -299,7 +299,7 @@ async function showSnaps(row: any) {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('db.deleteConfirm', { name: row.name })))) return
+  if (!(await confirmDialog(t('db.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   await api.delete(`/databases/${row.id}`)
   reload()
 }

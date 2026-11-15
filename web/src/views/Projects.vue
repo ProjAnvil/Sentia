@@ -230,7 +230,7 @@ async function save() {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('proj.deleteConfirm', { name: row.name })))) return
+  if (!(await confirmDialog(t('proj.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   await api.delete(`/projects/${row.id}`)
   load()
 }
@@ -269,7 +269,7 @@ async function addMember() {
 async function removeMember(m: any) {
   if (!canWrite.value) return
   const name = m.user?.name || `#${m.user_id}`
-  if (!(await confirmDialog(t('proj.removeConfirm', { name })))) return
+  if (!(await confirmDialog(t('proj.removeConfirm', { name }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/projects/${memberProject.value.id}/members/${m.user_id}`)
     loadMembers()

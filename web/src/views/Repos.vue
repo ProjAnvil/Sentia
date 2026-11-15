@@ -662,7 +662,7 @@ async function showKB(row: any) {
 }
 async function del(row: any) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('repo.deleteConfirm', { name: row.name })))) return
+  if (!(await confirmDialog(t('repo.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/repos/${row.id}`)
     load()

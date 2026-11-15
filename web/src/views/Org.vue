@@ -348,7 +348,7 @@ async function toggleMenuVis(role: string, key: string, checked: boolean) {
 
 async function resetMenuVis() {
   if (!canMatrix.value) return
-  if (!(await confirmDialog(t('org.mvResetConfirm'), t('org.resetAll')))) return
+  if (!(await confirmDialog(t('org.mvResetConfirm'), t('org.resetAll'), { tone: 'danger' }))) return
   try {
     await api.post('/menu-visibility/reset')
     toast(t('org.mvResetDone'), 'success')
@@ -429,7 +429,7 @@ async function editGroups(row: any) {
 // and stays viewable via the credential cell until first-login completion.
 async function resetPwd(row: any) {
   if (!canOrg.value) return
-  if (!(await confirmDialog(t('org.resetPwdTitle', { name: row.name })))) return
+  if (!(await confirmDialog(t('org.resetPwdTitle', { name: row.name }), undefined, { tone: 'danger' }))) return
   try {
     const { data } = await api.post(`/users/${row.id}/password`, { generate_password: true })
     toast(`${t('org.resetDone')} ${data.initial_password}`, 'success')
@@ -438,7 +438,7 @@ async function resetPwd(row: any) {
 }
 async function del(row: any) {
   if (!canOrg.value) return
-  if (!(await confirmDialog(t('org.deleteConfirm', { name: row.name })))) return
+  if (!(await confirmDialog(t('org.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   await api.delete(`/users/${row.id}`)
   load()
 }

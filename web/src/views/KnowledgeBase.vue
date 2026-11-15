@@ -488,6 +488,7 @@ async function regen() {
   const repoName = activeRepo.value.repo_name
   const ok = await confirmDialog(t('kb.regenConfirm', { repo: repoName }), t('kb.regenTitle'), {
     confirmText: t('kb.actionRegenerate'),
+    tone: 'danger', // overwrites manual edits (kb:write) — destructive despite the "regenerate" name
   })
   if (!ok) return
   // Regeneration overwrites everything, manual edits included — drop any edit session on this repo

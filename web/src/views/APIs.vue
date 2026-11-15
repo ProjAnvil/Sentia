@@ -110,7 +110,7 @@ function onGroupSaved(gid: number | null, attached: number | null) {
 }
 async function delGroup(g: ApiGroup) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('apis.delGroupConfirm', { name: g.name, n: g.apis.length }), t('apis.delGroupTitle')))) return
+  if (!(await confirmDialog(t('apis.delGroupConfirm', { name: g.name, n: g.apis.length }), t('apis.delGroupTitle'), { tone: 'danger' }))) return
   try {
     await api.delete(`/knot/groups/${g.id}`)
     toast(t('apis.groupDeletedToast'), 'success')
@@ -135,7 +135,7 @@ function openCreate() {
 }
 async function del(row: ApiItem) {
   if (!canWrite.value) return
-  if (!(await confirmDialog(t('apis.delApiConfirm', { name: row.name })))) return
+  if (!(await confirmDialog(t('apis.delApiConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
   await api.delete(`/knot/apis/${row.id}`)
   refresh()
 }

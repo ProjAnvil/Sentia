@@ -124,7 +124,7 @@ async function setResult(row: any, result: string) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 async function del(row: any) {
-  if (!(await confirmDialog(t('tc.deleteConfirm', { title: row.title })))) return
+  if (!(await confirmDialog(t('tc.deleteConfirm', { title: row.title }), undefined, { tone: 'danger' }))) return
   try {
     await api.delete(`/test-cases/${row.id}`)
     reload()
