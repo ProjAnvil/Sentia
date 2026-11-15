@@ -37,9 +37,10 @@
           <!-- Requirements card (batch3 task E step 10 decision: stays in the shell —
                appendix labels it medium-coupled; after ReqModal/ReposModal extraction
                the residual block is a read-mostly table plus three thin open/delete
-               handlers sharing canWrite/deniedText/allRepos/load with the shell wiring,
-               so a separate RequirementsCard would add an inject component + spec with
-               no behavior gain). -->
+               handlers sharing allRepos/load with the shell wiring (the row buttons are
+               DeniedButtons, so no permission guards ride the handlers), so a separate
+               RequirementsCard would add an inject component + spec with no behavior
+               gain). -->
           <div class="card bg-base-100 shadow-sm">
             <div class="card-body p-5">
               <h4 class="font-semibold mb-2">{{ t('fd.reqTitle') }}</h4>
@@ -54,9 +55,9 @@
                     </td>
                     <td>{{ r.case_count }}</td>
                     <td class="whitespace-nowrap text-right">
-                      <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? t('fd.attachHint') : deniedText" @click="editRepos(r)">{{ t('fd.attach') }}</button>
-                      <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="editReq(r)">{{ t('fd.edit') }}</button>
-                      <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delReq(r)">{{ t('fd.del') }}</button>
+                      <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" :title="canWrite ? t('fd.attachHint') : deniedText" @click="editRepos(r)">{{ t('fd.attach') }}</DeniedButton>
+                      <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="editReq(r)">{{ t('fd.edit') }}</DeniedButton>
+                      <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="delReq(r)">{{ t('fd.del') }}</DeniedButton>
                     </td>
                   </tr>
                 </tbody>
@@ -105,19 +106,20 @@
                   </template>
                   <!-- System requirements tab toolbar (§9.3): default split + create -->
                   <template v-if="tab === 'sysreq'">
-                    <button
+                    <DeniedButton
                       class="btn btn-xs"
-                      :class="{ 'btn-disabled': !canWrite }"
+                      :denied="!canWrite"
+                      :denied-reason="deniedText"
                       :disabled="generating"
                       :title="canWrite ? t('fd.generateTitle') : deniedText"
                       @click="generateDefaults"
-                    ><span v-if="generating" class="loading loading-spinner loading-xs"></span>{{ t('fd.generateDefaults') }}</button>
-                    <button
+                    ><span v-if="generating" class="loading loading-spinner loading-xs"></span>{{ t('fd.generateDefaults') }}</DeniedButton>
+                    <DeniedButton
                       class="btn btn-xs btn-primary"
-                      :class="{ 'btn-disabled': !canWrite }"
-                      :title="canWrite ? undefined : deniedText"
+                      :denied="!canWrite"
+                      :denied-reason="deniedText"
                       @click="openSysreq()"
-                    >{{ t('fd.sysreqNew') }}</button>
+                    >{{ t('fd.sysreqNew') }}</DeniedButton>
                   </template>
                   <template v-if="tab === 'plan'">
                     <!-- §9.4 g: plans shard symmetrically — pick the shard to write when saving a new version (0 = legacy full) -->
@@ -135,13 +137,13 @@
                     <button v-if="editingPlan" class="btn btn-xs btn-primary" @click="savePlan">{{ t('fd.saveNewVersion') }}</button>
                   </template>
                   <!-- C2: "new test case" on the cases tab header -->
-                  <button
+                  <DeniedButton
                     v-if="tab === 'cases'"
                     class="btn btn-xs btn-primary"
-                    :class="{ 'btn-disabled': !canTestCase }"
-                    :title="canTestCase ? undefined : caseDeniedText"
+                    :denied="!canTestCase"
+                    :denied-reason="caseDeniedText"
                     @click="openCaseCreate"
-                  >{{ t('tc.create') }}</button>
+                  >{{ t('tc.create') }}</DeniedButton>
                   <!-- sidebar IA §4: executions tab header — new pipeline preselects this feature (PipelinesNew ?feature=) -->
                   <button
                     v-if="tab === 'exec'"
@@ -193,7 +195,7 @@
                    rows + the ReleaseModal child + the danger-confirmed archive action
                    live in tabs/ReleasesTab.vue; archiving is a two-way prop (spinner id),
                    reload refetches the page payload. -->
-              <ReleasesTab v-if="tab === 'releases'" v-model:archiving="archiving" :releases="artifacts.releases" :can-write="canWrite" :denied-text="deniedText" @reload="load" />
+              <ReleasesTab v-if="tab === 'releases'" v-model:archiving="archiving" :releases="artifacts.releases" :can-write="canWrite" :denied-text="deniedText" :can-confirm="canConfirm" :confirm-denied-text="confirmDeniedText" @reload="load" />
 
               <!-- Delivery archive (knowledge-archive spec §5): self-contained T7 tab (own fetch/state);
                    card open(record) → the T8 detail modal below -->
@@ -229,6 +231,7 @@ import { errMsg } from '../api/http'
 import { deleteRequirement, listReposForLink } from '../api/features'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useDirtyConfirm } from '../ui/useDirtyConfirm'
+import DeniedButton from '../ui/DeniedButton.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
@@ -260,7 +263,7 @@ const { t } = useI18n()
 const ctx = useFeatureDetail()
 const {
   fid, feature, requirements, artifacts, sysreqs, allRepos,
-  canWrite, canTestCase, deniedText, caseDeniedText,
+  canWrite, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
   loading, error, notFound, load,
   tab, tabs, specGroupSR, specViewVer,
   workflowCard,
@@ -374,13 +377,13 @@ function openCaseCreate() {
 // FeatureHeaderCard + their modals (batch3 task E steps 10-11).
 
 // ---------- Requirement entries ----------
+// No canWrite guards: every entry above is a DeniedButton, which intercepts a denied
+// click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function editReq(r: any) {
-  if (!canWrite.value) return
   reqRow.value = r
   reqDlg.value = true
 }
 async function delReq(r: any) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('fd.delReqConfirm', { title: r.title }), undefined, { tone: 'danger' }))) return
   try {
     await deleteRequirement(r.id)
@@ -388,7 +391,6 @@ async function delReq(r: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 async function editRepos(r: any) {
-  if (!canWrite.value) return
   try {
     // lazy allRepos fallback: applyPage normally fills the ctx cache (both attach and
     // declare dropdowns read it); the modal drafts picks from the row on open

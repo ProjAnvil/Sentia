@@ -178,10 +178,11 @@ describe('AcceptanceTab', () => {
     expect(approveIdle.classes()).not.toContain('btn-disabled')
     expect(approveIdle.attributes('title')).toBe('B7 未处于等待审批状态')
 
-    // gate present but canConfirm false: btn-disabled + denied title (the native disabled
-    // attr rides b7GateRun only — RBAC denial is class-level, the codebase-wide pattern)
+    // gate present but canConfirm false: aria-disabled + btn-disabled + denied title (the native
+    // disabled attr rides b7GateRun only — state and permission never share one expression)
     const denied = mountTab({ ...SHARDED, ...GATE, canConfirm: false })
     const rejectDenied = denied.w.findAll('button').find((b) => b.text() === '驳回至 B6（重新生成用例）')!
+    expect(rejectDenied.attributes('aria-disabled')).toBe('true')
     expect(rejectDenied.classes()).toContain('btn-disabled')
     expect(rejectDenied.attributes('disabled')).toBeUndefined()
     expect(rejectDenied.attributes('title')).toBe('无审批权限')

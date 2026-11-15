@@ -127,18 +127,25 @@ describe('WorkflowCard', () => {
     expect(steps[3].text()).toContain('boom') // node error
   })
 
-  it('waiting_gate row: approve/reject gated by canConfirm (btn-disabled + denied title), branch always available', async () => {
+  it('waiting_gate row: approve/reject gated by canConfirm (aria-disabled + btn-disabled + denied title), branch always available', async () => {
     const { w, wf } = mountCard({ canConfirm: false })
     const approve = w.findAll('button').find((b) => b.text() === '通过')!
     const reject = w.findAll('button').find((b) => b.text() === '驳回')!
+    expect(approve.attributes('aria-disabled')).toBe('true')
     expect(approve.classes()).toContain('btn-disabled')
     expect(approve.attributes('title')).toBe('无审批权限')
+    expect(reject.attributes('aria-disabled')).toBe('true')
     expect(reject.attributes('title')).toBe('无审批权限')
+    // denied activation is swallowed by the DeniedButton wrapper: the layer's decide never fires
+    await approve.trigger('click')
+    expect(wf.decide).not.toHaveBeenCalled()
     await w.findAll('button').find((b) => b.text() === '分叉')!.trigger('click')
     expect(wf.branch).toHaveBeenCalledWith(5, 'B5')
 
     const ok = mountCard({ canConfirm: true })
-    await ok.w.findAll('button').find((b) => b.text() === '通过')!.trigger('click')
+    const okApprove = ok.w.findAll('button').find((b) => b.text() === '通过')!
+    expect(okApprove.attributes('aria-disabled')).toBeUndefined()
+    await okApprove.trigger('click')
     expect((ok.wf as any).decide).toHaveBeenCalledWith(5, 'B5', true)
   })
 
@@ -155,8 +162,11 @@ describe('WorkflowCard', () => {
   it('failed node renders the rerun action gated by canWrite', async () => {
     const denied = mountCard({ canWrite: false })
     const rerunBtn = denied.w.findAll('button').find((b) => b.text() === '重跑此步')!
+    expect(rerunBtn.attributes('aria-disabled')).toBe('true')
     expect(rerunBtn.classes()).toContain('btn-disabled')
     expect(rerunBtn.attributes('title')).toBe('无编辑权限')
+    await rerunBtn.trigger('click')
+    expect(denied.wf.rerun).not.toHaveBeenCalled()
 
     const { w, wf } = mountCard()
     await w.findAll('button').find((b) => b.text() === '重跑此步')!.trigger('click')

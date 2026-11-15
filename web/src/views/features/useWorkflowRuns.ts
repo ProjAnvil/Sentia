@@ -73,7 +73,7 @@ export const WorkflowRunsKey: InjectionKey<WorkflowRuns> = Symbol('WorkflowRuns'
 
 export function useWorkflowRuns(ctx: FeatureDetailCtx): WorkflowRuns {
   const { t } = useI18n()
-  const { fid, runs, nodes, canWrite, canConfirm, load, pageData, activeRun } = ctx
+  const { fid, runs, nodes, canWrite, load, pageData, activeRun } = ctx
 
   // D: pause/resume re-entrancy guard
   const acting = ref(false)
@@ -236,6 +236,11 @@ export function useWorkflowRuns(ctx: FeatureDetailCtx): WorkflowRuns {
   const activeRunRow = computed(() => runs.value.find((r) => r.id === activeRun.value) || null)
 
   // ---------- D: pause / resume ----------
+  // Permission guards: pause/resume/branch keep theirs — their buttons still express denial
+  // through the native :disabled mix (acting || !canWrite), so the handlers remain the gate.
+  // start/decide/rerun carry no guards anymore: their only entries are the split family's
+  // DeniedButtons (header start, WorkflowCard gate pair + rerun), which intercept a denied
+  // click with an explaining toast before the action layer can run (disabled-semantics matrix).
   async function pause() {
     const run = activeRunRow.value
     if (!run || acting.value || !canWrite.value) return
@@ -285,7 +290,6 @@ export function useWorkflowRuns(ctx: FeatureDetailCtx): WorkflowRuns {
   const activeSpecPin = computed(() => activePins.value.spec?.version ?? null)
 
   async function start() {
-    if (!canWrite.value) return
     try {
       await createFeatureRun(fid.value)
       toast(t('fd.startedToast'), 'success')
@@ -295,8 +299,6 @@ export function useWorkflowRuns(ctx: FeatureDetailCtx): WorkflowRuns {
   }
 
   async function decide(runId: number, node: string, approve: boolean) {
-    if (!approve && !canConfirm.value) return
-    if (approve && !canConfirm.value) return
     try {
       if (approve) {
         // Gate "approve" skips confirmation: the button itself is the explicit approval action (explicitly decided in spec §5.2)
@@ -320,7 +322,6 @@ export function useWorkflowRuns(ctx: FeatureDetailCtx): WorkflowRuns {
   }
 
   async function rerun(runId: number, node: string) {
-    if (!canWrite.value) return
     try { await rerunNode(runId, node); refreshAfterOp() }
     catch (e) { toast(errMsg(e), 'error') }
   }

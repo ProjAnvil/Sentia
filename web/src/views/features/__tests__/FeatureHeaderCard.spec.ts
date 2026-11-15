@@ -158,15 +158,20 @@ describe('FeatureHeaderCard', () => {
     expect(dispatch.attributes('title')).toBe('spec 未冻结')
   })
 
-  it('RBAC: canWrite=false → btn-disabled class + denied title on start/upload/declare, select disabled', async () => {
+  it('RBAC: canWrite=false → aria-disabled + btn-disabled class + denied title on start/upload/declare, select disabled', async () => {
     const { w } = mountCard({ canWrite: false })
     const start = w.findAll('button').find((b) => b.text() === '启动 Workflow')!
+    expect(start.attributes('aria-disabled')).toBe('true')
     expect(start.classes()).toContain('btn-disabled')
     expect(start.attributes('title')).toBe('无编辑权限')
     expect(w.find('select.select-xs').attributes('disabled')).toBeDefined()
     const declare = w.findAll('button').find((b) => b.text() === '声明')!
+    expect(declare.attributes('aria-disabled')).toBe('true')
     expect(declare.classes()).toContain('btn-disabled')
     expect(declare.attributes('title')).toBe('无编辑权限')
+    const upload = w.findAll('button').find((b) => b.text() === '上传 PRD')!
+    expect(upload.attributes('aria-disabled')).toBe('true')
+    expect(upload.classes()).toContain('btn-disabled')
   })
 
   it('advance: pick target → danger confirm → advanceFeature, toast + load; advance button disabled until picked', async () => {

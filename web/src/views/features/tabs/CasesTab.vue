@@ -12,6 +12,7 @@ import { errMsg } from '../../../api/http'
 import { updateTestCaseResult } from '../../../api/features'
 import { toast } from '../../../ui/feedback'
 import TestCaseDialog from '../../../ui/TestCaseDialog.vue'
+import DeniedButton from '../../../ui/DeniedButton.vue'
 import { testResultName } from '../../../ui/labels'
 import { FeatureDetailKey } from '../useFeatureDetail'
 
@@ -22,8 +23,10 @@ const { fid, artifacts, canTestCase, caseDeniedText, load } = inject(FeatureDeta
 const caseDlg = ref(false)
 const editingCaseId = ref<number | null>(null)
 
+// openCreate carries no canTestCase guard: its only entry is the shell toolbar's
+// DeniedButton, which intercepts a denied click with an explaining toast first.
+// saveCaseResult keeps its guard — its entry is the inline result select (native state disable).
 function openCreate() {
-  if (!canTestCase.value) return
   editingCaseId.value = null
   caseDlg.value = true
 }
@@ -57,12 +60,12 @@ async function saveCaseResult(row: any) {
             </select>
           </td>
           <td class="text-right">
-            <button
+            <DeniedButton
               class="btn btn-xs btn-ghost"
-              :class="{ 'btn-disabled': !canTestCase }"
-              :title="canTestCase ? undefined : caseDeniedText"
+              :denied="!canTestCase"
+              :denied-reason="caseDeniedText"
               @click="editingCaseId = c.id; caseDlg = true"
-            >{{ t('fd.edit') }}</button>
+            >{{ t('fd.edit') }}</DeniedButton>
           </td>
         </tr>
       </tbody>

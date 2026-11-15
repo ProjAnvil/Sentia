@@ -75,6 +75,7 @@ describe('CasesTab', () => {
     const deniedSelect = denied.find('select')
     expect(deniedSelect.attributes('disabled')).toBeDefined()
     const deniedBtn = denied.findAll('tbody button').find((b) => b.text() === '编辑')!
+    expect(deniedBtn.attributes('aria-disabled')).toBe('true')
     expect(deniedBtn.classes()).toContain('btn-disabled')
     expect(deniedBtn.attributes('title')).toBe('无用例写权限')
 
@@ -111,14 +112,19 @@ describe('CasesTab', () => {
     expect(load).toHaveBeenCalledTimes(1) // close alone never reloads
   })
 
-  it('exposed openCreate: opens the create dialog when allowed, no-op when canTestCase is false', async () => {
+  it('exposed openCreate: opens the create dialog unguarded — the denied gate is the shell toolbar DeniedButton (disabled-semantics matrix)', async () => {
     const allowed = mountTab({ canTestCase: true })
     await (allowed.w.vm as any).openCreate()
     expect(allowed.w.find('.tcd-stub').attributes('data-open')).toBe('true')
     expect(allowed.w.find('.tcd-stub').attributes('data-case-id')).toBe('null')
 
+    // openCreate carries no canTestCase guard anymore: its only caller is the shell
+    // toolbar's DeniedButton (aria-disabled + toast interception). The tab-side
+    // expression is the row edit button — denied activation never opens the dialog.
     const denied = mountTab({ canTestCase: false })
-    await (denied.w.vm as any).openCreate()
+    const deniedEdit = denied.w.findAll('tbody button').find((b) => b.text() === '编辑')!
+    expect(deniedEdit.attributes('aria-disabled')).toBe('true')
+    await deniedEdit.trigger('click')
     expect(denied.w.find('.tcd-stub').attributes('data-open')).toBe('false')
   })
 })

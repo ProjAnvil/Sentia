@@ -17,6 +17,7 @@ import { approveNode, rejectNode } from '../../../api/features'
 import { toast, promptDialog } from '../../../ui/feedback'
 import { testResultName } from '../../../ui/labels'
 import { jumpEntity } from '../../../ui/jump'
+import DeniedButton from '../../../ui/DeniedButton.vue'
 import { FeatureDetailKey } from '../useFeatureDetail'
 import { WorkflowRunsKey } from '../useWorkflowRuns'
 
@@ -92,9 +93,12 @@ const b7GateRun = computed(() =>
   runs.value.find((r) => (nodes.value[r.id] || []).some((n: any) => n.node_id === 'B7' && n.status === 'waiting_gate')) || null,
 )
 
+// No canConfirm guards below: both entries are DeniedButtons, which intercept a denied
+// click with an explaining toast first (disabled-semantics matrix); the !run clause stays
+// because the native :disabled rides b7GateRun alone (state, not permission).
 async function approveB7() {
   const run = b7GateRun.value
-  if (!run || !canConfirm.value) return
+  if (!run) return
   try {
     // Gate "approve" skips confirmation: the button itself is the explicit approval action (same as the existing decide() convention)
     await approveNode(run.id, 'B7', t('fd.gateApproveComment'))
@@ -104,7 +108,7 @@ async function approveB7() {
 }
 async function rejectB7() {
   const run = b7GateRun.value
-  if (!run || !canConfirm.value) return
+  if (!run) return
   const value = await promptDialog(t('fd.rejectLabel'), t('fd.rejectB7PromptTitle'), '', true)
   if (value === null) return
   try {
@@ -246,20 +250,22 @@ async function rejectB7() {
     </template>
     <!-- Inline gate approval: accept / reject back to B6 -->
     <div class="flex items-center justify-between mt-3 flex-wrap gap-2">
-      <button
+      <DeniedButton
         class="btn btn-error btn-outline btn-sm"
-        :class="{ 'btn-disabled': !canConfirm }"
+        :denied="!canConfirm"
+        :denied-reason="confirmDeniedText"
         :disabled="!b7GateRun"
         :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? t('fd.b7NotWaiting') : t('fd.rejectB7Title'))"
         @click="rejectB7"
-      >{{ t('fd.rejectB7Btn') }}</button>
-      <button
+      >{{ t('fd.rejectB7Btn') }}</DeniedButton>
+      <DeniedButton
         class="btn btn-success btn-sm"
-        :class="{ 'btn-disabled': !canConfirm }"
+        :denied="!canConfirm"
+        :denied-reason="confirmDeniedText"
         :disabled="!b7GateRun"
         :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? t('fd.b7NotWaiting') : undefined)"
         @click="approveB7"
-      >{{ t('fd.approveB7Btn') }}</button>
+      >{{ t('fd.approveB7Btn') }}</DeniedButton>
     </div>
     <!-- AI conclusions and risks (collapsible, hidden when absent; no markdown rendering, zero deps) -->
     <details v-if="artifacts.acceptance" class="collapse collapse-arrow bg-base-200 rounded mt-3">

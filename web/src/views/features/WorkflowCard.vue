@@ -11,6 +11,7 @@
 import { computed, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { runStatusName, nodeStatusName, nodeStatusBadgeClass, groupName } from '../../ui/labels'
+import DeniedButton from '../../ui/DeniedButton.vue'
 import { FeatureDetailKey } from './useFeatureDetail'
 import { WorkflowRunsKey } from './useWorkflowRuns'
 
@@ -94,7 +95,7 @@ const activePinsTitle = computed(() => tplPinsTitle(activeRunRow.value) || undef
                 <div v-if="n.gate_comment" class="text-xs text-warning mt-1">{{ t('fd.gateComment', { comment: n.gate_comment }) }}</div>
                 <div v-if="n.error" class="text-xs text-error mt-1">{{ n.error }}</div>
                 <div v-if="n.status === 'waiting_gate'" class="flex gap-2 mt-2 flex-wrap items-center">
-                  <button class="btn btn-success btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, true)">{{ t('fd.approve') }}</button>
+                  <DeniedButton class="btn btn-success btn-xs" :denied="!canConfirm" :denied-reason="confirmDeniedText" @click="decide(activeRun!, n.node_id, true)">{{ t('fd.approve') }}</DeniedButton>
                   <select v-model="rejectTargets[n.node_id]" class="select select-bordered select-xs w-32">
                     <option value="">{{ t('fd.rejectNone') }}</option>
                     <!-- v-for alias `nd`: the i18n `t` must not be shadowed inside this option list -->
@@ -111,11 +112,11 @@ const activePinsTitle = computed(() => tplPinsTitle(activeRunRow.value) || undef
                     <option :value="0">{{ t('label.shard.rejectNone') }}</option>
                     <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">B4:SR{{ sr.id }} · {{ sr.repo_name }} {{ sr.title }}</option>
                   </select>
-                  <button class="btn btn-error btn-xs" :class="{ 'btn-disabled': !canConfirm }" :title="canConfirm ? undefined : confirmDeniedText" @click="decide(activeRun!, n.node_id, false)">{{ t('fd.reject') }}</button>
+                  <DeniedButton class="btn btn-error btn-xs" :denied="!canConfirm" :denied-reason="confirmDeniedText" @click="decide(activeRun!, n.node_id, false)">{{ t('fd.reject') }}</DeniedButton>
                   <button class="btn btn-xs" @click="branch(activeRun!, n.node_id)">{{ t('fd.branch') }}</button>
                 </div>
                 <div v-if="n.status === 'failed' || n.status === 'rejected'" class="mt-2">
-                  <button class="btn btn-xs" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="rerun(activeRun!, n.node_id)">{{ t('fd.rerun') }}</button>
+                  <DeniedButton class="btn btn-xs" :denied="!canWrite" :denied-reason="deniedText" @click="rerun(activeRun!, n.node_id)">{{ t('fd.rerun') }}</DeniedButton>
                 </div>
                 <pre v-if="n.output_json && n.output_json !== '{}'" class="text-xs bg-base-200 rounded p-2 mt-1 max-h-28 overflow-auto">{{ pretty(n.output_json) }}</pre>
               </div>

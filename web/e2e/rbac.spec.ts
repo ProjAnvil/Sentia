@@ -3,7 +3,7 @@
 // S1 起 projects/repos/databases 三菜单 required_action=material:write（scope=global）：
 // 仅 admin/project_admin 组可见——owner/maintainer 项目叠加不再放行（D4 收窄，全局判定不吃叠加）。
 import { test, expect } from '@playwright/test'
-import { login, PM, DEV, ARCH, PADMIN, ADMIN, authHeaders, expectToast } from './helpers'
+import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, authHeaders, expectToast } from './helpers'
 
 test.describe('RBAC v2', () => {
   test('dev：PRD 上传与用例编辑 403（prd:write/testcase:write=false）', async ({ page }) => {
@@ -145,5 +145,127 @@ test.describe('RBAC v2', () => {
 
     await page.waitForTimeout(300)
     expect(writes).toEqual([])
+  })
+
+  // 禁用三语义 · FeatureDetail 家族（batch3 终审 I-1+I-2，ee328e8 随拆分迁移的欠账）：
+  // 拆分（E1-E4）后旧模式（btn-disabled class + handler 静默 return）残留在 7 个新文件里，
+  // 且发布单归档按钮完全无权限表达。角色选型（对照 D 矩阵 + A7 读侧中间件）：gate:confirm 在
+  // 全局矩阵里被每个可读 feature 的角色持有，唯一无此行的 project_admin 又被「每个 GET 需
+  // feature:read」挡在页面外——故由 ADMIN 临时把 testing 组的 gate:confirm 行翻为 false，
+  // QA 即同时满足 canWrite=false（prd:write=false，FD 双检）与 canConfirm=false 且页面可读。
+  // 抽 3 个代表点位钉住 aria-disabled 语义：header 状态推进（canWrite）、工作流 gate 审批
+  // （canConfirm）、发布单归档（I-2：后端 POST /releases/:id/archive 的权限码是 gate:confirm
+  // → 对齐 ctx.canConfirm，不是 canWrite）。
+  test('qa：功能详情家族写按钮 aria-disabled（推进/gate 审批/发布单归档），激活 toast 且零写请求', async ({ page }) => {
+    // ---- 造数（ADMIN API）：专用 feature，工作流推进到 B8——留下一个等待中的 gate（gate 按钮）
+    // 和一条 draft 发布单（归档按钮只在 draft 行渲染）。无 LLM 时引擎按规则降级（D6），ConfirmGate
+    // 同步 Resume，逐 gate 审批是确定性的；admin 走 gateRoleAllowed 的 is_admin 直通。
+    await login(page, ADMIN)
+    const adminH = await authHeaders(page)
+    const projects = await page.request.get('/api/projects', { headers: adminH }).then((r) => r.json())
+    const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
+    const created = await page.request
+      .post('/api/features', {
+        headers: adminH,
+        data: { title: 'fd-denied-expression-e2e', description: 'rbac e2e：FD 家族禁用三语义断言专用', project_id: jiade?.id ?? 0 },
+      })
+      .then((r) => r.json())
+    const fid = created.id
+    const { run_id: runId } = await page.request
+      .post(`/api/features/${fid}/runs`, { headers: adminH, data: {} })
+      .then((r) => r.json())
+    // 逐个审批当前等待 gate（B1..B7）；B8 节点执行会落 draft 发布单，其 gate 留在等待态
+    for (let i = 0; i < 7; i++) {
+      const nodes: any[] = await page.request.get(`/api/runs/${runId}/nodes`, { headers: adminH }).then((r) => r.json())
+      const gate = nodes.find((n) => n.status === 'waiting_gate')
+      if (!gate || gate.node_id === 'B8') break
+      const res = await page.request
+        .post(`/api/runs/${runId}/nodes/${gate.node_id}/approve`, { headers: adminH, data: { comment: 'rbac e2e' } })
+      expect(res.ok(), `gate ${gate.node_id} approve`).toBeTruthy()
+    }
+    const rels: any[] = await page.request
+      .get('/api/releases', { headers: adminH, params: { feature_id: String(fid) } })
+      .then((r) => r.json())
+    expect(rels.some((r) => r.status === 'draft')).toBe(true)
+    // 矩阵翻转（matrix:write=admin）：testing.gate:confirm=false —— finally 里用同一 admin 头恢复
+    const flip = await page.request
+      .put('/api/matrix', { headers: adminH, data: { role: 'testing', action: 'gate:confirm', allowed: false } })
+    expect(flip.ok()).toBeTruthy()
+
+    // ---- 断言面（QA 深链进详情页；写请求围栏记录期间的一切 mutating 请求）
+    await login(page, QA)
+    const writes: string[] = []
+    page.on('request', (r) => {
+      if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(r.method())) writes.push(`${r.method()} ${r.url()}`)
+    })
+    // 关闭「权限」类 toast 清场（FeedbackHost 对同文案去重合并，逐点位激活间需关闭）
+    async function closeDeniedToasts() {
+      const denied = page.locator('[role="status"]').filter({ hasText: /权限/ })
+      for (let i = 0; i < await denied.count(); i++) {
+        await denied.nth(i).getByRole('button', { name: '关闭' }).click()
+      }
+      await expect(denied).toHaveCount(0)
+    }
+
+    try {
+      await page.goto(`/features/${fid}`)
+
+      // 点位 1：工作流 gate 审批（WorkflowCard，canConfirm=false）——aria-disabled + btn-disabled
+      const approve = page.getByRole('button', { name: '通过', exact: true })
+      const reject = page.getByRole('button', { name: '驳回', exact: true })
+      await expect(approve).toBeVisible()
+      await expect(approve).toHaveAttribute('aria-disabled', 'true')
+      await expect(approve).toHaveClass(/btn-disabled/)
+      await expect(reject).toHaveAttribute('aria-disabled', 'true')
+      // aria-disabled 保持可聚焦：Enter 激活得到原因 toast（rbacDeniedText 含权限码名），非静默
+      await approve.focus()
+      await page.keyboard.press('Enter')
+      await expectToast(page, /需要「审批 gate」权限/)
+      await closeDeniedToasts()
+
+      // 点位 2：header 状态推进（FeatureHeaderCard，canWrite=false）。先选目标解除状态禁用
+      // （native :disabled 是状态语义，权限拒绝不得混入），再断言纯权限层表达
+      const advanceSel = page.locator('select.select-sm.w-44')
+      const optionCount = await advanceSel.locator('option').count()
+      test.skip(optionCount <= 1, '功能状态已达终点，无可推进目标')
+      await advanceSel.selectOption({ index: 1 })
+      const advance = page.getByRole('button', { name: /推进到「/ })
+      await expect(advance).toHaveAttribute('aria-disabled', 'true')
+      await expect(advance).toHaveClass(/btn-disabled/)
+      await advance.focus()
+      await page.keyboard.press('Enter')
+      await expectToast(page, /需要「编辑功能与流程」权限/)
+      await expect(page.locator('dialog.modal[open]')).toHaveCount(0) // 危险确认弹窗不得打开
+      await closeDeniedToasts()
+
+      // 点位 3：发布单归档（ReleasesTab，I-2：后端 gate=gate:confirm）。危险确认弹窗是归档的
+      // 唯一前置——被拒用户连弹窗都不应打开（此前只读用户点开会一路走到 POST → 403）
+      await page.getByRole('tab', { name: '发布单' }).click()
+      const archive = page.getByRole('button', { name: '归档', exact: true })
+      await expect(archive).toBeVisible()
+      await expect(archive).toHaveAttribute('aria-disabled', 'true')
+      await expect(archive).toHaveClass(/btn-disabled/)
+      await archive.focus()
+      await page.keyboard.press('Enter')
+      await expectToast(page, /需要「审批 gate」权限/)
+      await expect(page.locator('dialog.modal[open]')).toHaveCount(0)
+      // 同族顺带钉住：发布单编辑（canWrite）也是 aria-disabled 表达（限定在含归档按钮的
+      // draft 行内——需求条目表里还有同名「编辑」按钮，避免 strict mode 冲突）
+      const draftRow = page.locator('div.mb-3').filter({ has: page.getByRole('button', { name: '归档', exact: true }) })
+      await expect(draftRow.getByRole('button', { name: '编辑', exact: true })).toHaveAttribute('aria-disabled', 'true')
+
+      await page.waitForTimeout(300)
+      expect(writes).toEqual([]) // 全程零写请求：拒绝表达在前端截住，从不到达后端
+    } finally {
+      // 清理共享后端状态（同一 admin 会话头；串行共享后端，留给后续用例干净的 demo 数据）：
+      // 删除专用 feature（级联清掉 B4 自动生成的系统需求分片，否则 /system-requirements 的
+      // demo 空态断言会命中残留行），并恢复被翻转的矩阵行。
+      await page.request
+        .delete(`/api/features/${fid}`, { headers: adminH })
+        .then((r) => expect(r.ok()).toBeTruthy())
+      await page.request
+        .put('/api/matrix', { headers: adminH, data: { role: 'testing', action: 'gate:confirm', allowed: true } })
+        .then((r) => expect(r.ok()).toBeTruthy())
+    }
   })
 })

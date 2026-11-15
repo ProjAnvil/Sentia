@@ -17,6 +17,7 @@ import { deleteSysreq, generateDefaultSysreqs } from '../../../api/features'
 import { toast, confirmDialog } from '../../../ui/feedback'
 import { jumpEntity } from '../../../ui/jump'
 import { requirementLayerName } from '../../../ui/labels'
+import DeniedButton from '../../../ui/DeniedButton.vue'
 import { FeatureDetailKey } from '../useFeatureDetail'
 import SysreqModal from '../modals/SysreqModal.vue'
 
@@ -47,14 +48,15 @@ const shardSpecMap = computed(() => {
 // Default-split availability judged by whether the requirement entry (B2 requirement_repos) already has attachments
 const hasRequirementRepos = computed(() => requirements.value.some((r) => (r.repos || []).length))
 
+// No canWrite guards: every entry (row buttons here + the shell toolbar pair, both
+// DeniedButtons) intercepts a denied click with an explaining toast before these
+// handlers can run (disabled-semantics matrix). generateDefaults keeps its state guard.
 function openSysreq(sr?: any) {
-  if (!canWrite.value) return
   sysreqRow.value = sr || null
   sysreqDlg.value = true
 }
 
 async function delSysreq(sr: any) {
-  if (!canWrite.value) return
   if (!(await confirmDialog(t('fd.delSysreqConfirm', { title: sr.title }), t('fd.delSysreqTitle'), { tone: 'danger' }))) return
   try {
     await deleteSysreq(sr.id)
@@ -65,7 +67,7 @@ async function delSysreq(sr: any) {
 
 // One-click default split (§9.3): requirement × repo expanded 1:1 to fill gaps, idempotent; has confirmation (generating entities is a write)
 async function generateDefaults() {
-  if (!canWrite.value || generating.value) return
+  if (generating.value) return
   const ok = await confirmDialog(
     t('fd.generateConfirmBody'),
     t('fd.generateConfirmTitle'),
@@ -125,8 +127,8 @@ defineExpose({ openCreate: openSysreq, generateDefaults, generating })
               </td>
               <td class="text-xs max-w-48 truncate" :title="sr.description">{{ sr.description || '—' }}</td>
               <td class="text-right whitespace-nowrap">
-                <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="openSysreq(sr)">{{ t('fd.edit') }}</button>
-                <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="delSysreq(sr)">{{ t('fd.del') }}</button>
+                <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openSysreq(sr)">{{ t('fd.edit') }}</DeniedButton>
+                <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="delSysreq(sr)">{{ t('fd.del') }}</DeniedButton>
               </td>
             </tr>
           </tbody>
@@ -136,12 +138,16 @@ defineExpose({ openCreate: openSysreq, generateDefaults, generating })
     <!-- Empty-state policy (§8.5/§9.8): empty attach = nothing to generate; guide back to B2, no silent heuristic filling -->
     <p v-if="!sysreqGroups.length" class="text-sm text-base-content/40 py-6 text-center">
       {{ t('fd.sysreqEmptyPrefix') }}
-      <button
+      <!-- Two disable semantics stay split: no attached repos is a state condition (native
+           :disabled + its own hint title); lacking feature:write is permission denial (denied). -->
+      <DeniedButton
         class="btn btn-xs btn-ghost text-primary"
-        :class="{ 'btn-disabled': !canWrite || !hasRequirementRepos }"
-        :title="!hasRequirementRepos ? t('fd.noReqReposTitle') : (canWrite ? undefined : deniedText)"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="!hasRequirementRepos"
+        :title="!hasRequirementRepos ? t('fd.noReqReposTitle') : (!canWrite ? deniedText : undefined)"
         @click="generateDefaults"
-      >{{ t('fd.generateDefaultsShort') }}</button>
+      >{{ t('fd.generateDefaultsShort') }}</DeniedButton>
       <span v-if="!hasRequirementRepos" class="block mt-1 text-xs">{{ t('fd.noReqRepos') }}</span>
     </p>
     <SysreqModal

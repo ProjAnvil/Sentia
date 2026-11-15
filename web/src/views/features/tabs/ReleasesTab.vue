@@ -4,31 +4,44 @@
 // tab has no ctx). archiving is a two-way prop (update:archiving): the spinner id
 // stays in the shell's ref while the danger-confirmed archive action lives here.
 // The edit action opens the ReleaseModal child; its saved bubbles up as reload.
+// Batch3 final review I-2: the archive action gates on gate:confirm (the backend's
+// POST /releases/:id/archive permission code), so canConfirm/confirmDeniedText ride
+// along too — expressed as a DeniedButton plus a handler guard (double-locked).
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errMsg } from '../../../api/http'
 import { archiveRelease as archiveReleaseApi } from '../../../api/features'
 import { toast, confirmDialog } from '../../../ui/feedback'
+import DeniedButton from '../../../ui/DeniedButton.vue'
 import ReleaseModal from '../modals/ReleaseModal.vue'
 import { releaseStatusName, releaseStatusBadgeClass } from '../../../ui/labels'
 
 const props = withDefaults(
-  defineProps<{ releases?: any[]; archiving?: number | null; canWrite?: boolean; deniedText?: string }>(),
-  { releases: () => [], archiving: null, canWrite: false, deniedText: '' },
+  defineProps<{
+    releases?: any[]
+    archiving?: number | null
+    canWrite?: boolean
+    deniedText?: string
+    canConfirm?: boolean
+    confirmDeniedText?: string
+  }>(),
+  { releases: () => [], archiving: null, canWrite: false, deniedText: '', canConfirm: false, confirmDeniedText: '' },
 )
 const emit = defineEmits<{ reload: []; 'update:archiving': [number | null] }>()
 const { t } = useI18n()
 
 const relDlg = ref(false)
 const relRow = ref<any>(null)
+// No canWrite guard: the row edit entry is a DeniedButton, which intercepts a denied
+// click with an explaining toast before this handler can run (disabled-semantics matrix).
 function editRelease(rel: any) {
-  if (!props.canWrite) return
   relRow.value = rel
   relDlg.value = true
 }
 
 // Archive the release (danger confirm: locked read-only, irreversible)
 async function archiveRelease(rel: any) {
+  if (!props.canConfirm) return // backend gate: POST /releases/:id/archive requires gate:confirm
   const ok = await confirmDialog(
     t('fd.archiveConfirmBody'),
     t('fd.archiveConfirmTitle', { version: rel.version }),
@@ -51,10 +64,19 @@ async function archiveRelease(rel: any) {
       <div class="flex items-center gap-2">
         <b>{{ rel.version }}</b>
         <span class="badge badge-xs" :class="releaseStatusBadgeClass(rel.status)">{{ releaseStatusName(rel.status) }}</span>
-        <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="editRelease(rel)">{{ t('fd.edit') }}</button>
-        <button v-if="rel.status === 'draft'" class="btn btn-xs btn-ghost text-primary" :disabled="archiving === rel.id" @click="archiveRelease(rel)">
+        <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="editRelease(rel)">{{ t('fd.edit') }}</DeniedButton>
+        <!-- I-2: archive's backend permission code is gate:confirm (not feature:write), so the
+             denial rides canConfirm/confirmDeniedText; archiving-id stays a native state disable. -->
+        <DeniedButton
+          v-if="rel.status === 'draft'"
+          class="btn btn-xs btn-ghost text-primary"
+          :denied="!canConfirm"
+          :denied-reason="confirmDeniedText"
+          :disabled="archiving === rel.id"
+          @click="archiveRelease(rel)"
+        >
           <span v-if="archiving === rel.id" class="loading loading-spinner loading-xs"></span>{{ t('fd.archive') }}
-        </button>
+        </DeniedButton>
       </div>
       <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-2 mt-1 max-h-40 overflow-auto">{{ rel.release_note }}</pre>
     </div>

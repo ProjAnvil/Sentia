@@ -46,9 +46,16 @@ const RELS = [
   { id: 4, version: 'v1.1.0', status: 'archived', release_note: '历史说明' },
 ]
 
-function mountTab(props?: { releases?: any[]; canWrite?: boolean; deniedText?: string; archiving?: number | null }) {
+function mountTab(props?: {
+  releases?: any[]
+  canWrite?: boolean
+  deniedText?: string
+  canConfirm?: boolean
+  confirmDeniedText?: string
+  archiving?: number | null
+}) {
   return mount(ReleasesTab, {
-    props: { releases: RELS, canWrite: true, ...props },
+    props: { releases: RELS, canWrite: true, canConfirm: true, ...props },
     global: { plugins: [i18n], stubs: { ReleaseModal: ReleaseModalStub } },
   })
 }
@@ -135,5 +142,24 @@ describe('ReleasesTab', () => {
     const btn = w.findAll('button').find((b) => b.text() === '归档')!
     expect(btn.attributes('disabled')).toBeDefined()
     expect(btn.find('.loading.loading-spinner').exists()).toBe(true)
+  })
+
+  // I-2 (batch3 final review): the archive action's backend permission code is gate:confirm
+  // (internal/server handleArchiveRelease), not canWrite. canConfirm=false gets the full
+  // DeniedButton semantics (aria-disabled + btn-disabled + reason title) and the activation
+  // is swallowed at the component: the danger confirm never opens (previously a read-only
+  // user would sail through the dialog into POST -> 403) and zero requests fire.
+  it('archive: canConfirm-denied keeps aria-disabled + btn-disabled + gate reason, activation swallowed (no confirm dialog, no request)', async () => {
+    const w = mountTab({ canConfirm: false, confirmDeniedText: '无审批权限' })
+    const archiveBtn = w.findAll('button').find((b) => b.text() === '归档')!
+    expect(archiveBtn.attributes('aria-disabled')).toBe('true')
+    expect(archiveBtn.classes()).toContain('btn-disabled')
+    expect(archiveBtn.attributes('title')).toBe('无审批权限')
+    await archiveBtn.trigger('click')
+    await flushPromises()
+    expect(confirmDialog).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(w.emitted('reload')).toBeUndefined()
+    expect(w.emitted('update:archiving')).toBeUndefined()
   })
 })

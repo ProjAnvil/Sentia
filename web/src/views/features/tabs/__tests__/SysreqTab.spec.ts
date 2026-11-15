@@ -129,12 +129,15 @@ describe('SysreqTab', () => {
     const empty = mountTab({ requirements: [{ id: 1, title: '余额查询' }] })
     expect(empty.w.text()).toContain('暂无系统需求——')
     const btn = empty.w.findAll('button').find((b) => b.text() === '按需求条目一键默认拆分')!
-    expect(btn.classes()).toContain('btn-disabled') // nothing attached: guided back to B2
+    // nothing attached is a state condition: native :disabled + its own hint title
+    // (permission denial rides the denied prop and is not under test here)
+    expect(btn.attributes('disabled')).toBeDefined()
+    expect(btn.attributes('title')).toBe('需求条目尚未挂靠微服务，请先在 B2 确认挂靠')
     expect(empty.w.text()).toContain('需求条目尚未挂靠微服务，请先在 B2 确认挂靠。')
 
     const attached = mountTab({ requirements: [{ id: 1, title: '余额查询', repos: [{ repo_id: 101, repo_name: 'core-banking' }] }] })
     const btn2 = attached.w.findAll('button').find((b) => b.text() === '按需求条目一键默认拆分')!
-    expect(btn2.classes()).not.toContain('btn-disabled')
+    expect(btn2.attributes('disabled')).toBeUndefined()
     expect(attached.w.text()).not.toContain('请先在 B2 确认挂靠。')
   })
 
@@ -194,19 +197,27 @@ describe('SysreqTab', () => {
     expect(w.find('dialog[open]').exists()).toBe(false)
   })
 
-  it('row edit opens the modal prefilled; canWrite=false keeps buttons class-disabled and openCreate a no-op', async () => {
+  it('row edit opens the modal prefilled; canWrite=false keeps buttons aria-disabled and swallows activation', async () => {
     const { w } = mountTab({ sysreqs: SYSREQS, requirements: [{ id: 1, title: '余额查询' }] })
     await w.findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
     await flushPromises()
     expect(w.find('dialog[open] h3').text()).toBe('编辑系统需求')
     expect((w.find('dialog[open] input.input').element as HTMLInputElement).value).toBe('余额查询-分片')
 
+    // denied rows: DeniedButton semantics (aria-disabled + btn-disabled + reason title);
+    // the click never reaches openCreate — the exposed method itself is unguarded because
+    // its other entry (the shell toolbar pair) is a DeniedButton too (disabled-semantics matrix)
     const denied = mountTab({ sysreqs: SYSREQS, requirements: [], canWrite: false })
     const editBtn = denied.w.findAll('button').find((b) => b.text() === '编辑')!
+    const delBtn = denied.w.findAll('button').find((b) => b.text() === '删除')!
+    expect(editBtn.attributes('aria-disabled')).toBe('true')
     expect(editBtn.classes()).toContain('btn-disabled')
     expect(editBtn.attributes('title')).toBe('无编辑权限')
-    await denied.w.vm.openCreate()
+    expect(delBtn.attributes('aria-disabled')).toBe('true')
+    await editBtn.trigger('click')
+    await delBtn.trigger('click')
     await flushPromises()
     expect(denied.w.find('dialog[open]').exists()).toBe(false)
+    expect(confirmDialog).not.toHaveBeenCalled()
   })
 })

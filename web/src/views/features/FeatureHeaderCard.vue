@@ -19,6 +19,7 @@ import { jumpEntity } from '../../ui/jump'
 import {
   featureStateName, featureStateBadgeClass, repoSourceName,
 } from '../../ui/labels'
+import DeniedButton from '../../ui/DeniedButton.vue'
 import { FeatureDetailKey } from './useFeatureDetail'
 import PrdModal from './modals/PrdModal.vue'
 import ImpactModal from './modals/ImpactModal.vue'
@@ -40,8 +41,10 @@ const nextStates = computed(() => {
   if (!feature.value) return []
   return allStates.slice(allStates.indexOf(feature.value.state) + 1)
 })
+// No canWrite guards on advance/openDeclare: their only entries are the DeniedButtons
+// below, which intercept a denied click with an explaining toast (disabled-semantics matrix).
+// changeSprint keeps its guard — its entry is the sprint select (a native state disable).
 async function advance() {
-  if (!canWrite.value) return
   const to = advanceTo.value
   if (!to) return
   const cur = feature.value?.state
@@ -101,7 +104,6 @@ const microRepos = computed(() => {
 
 const declareDlg = ref(false)
 function openDeclare() {
-  if (!canWrite.value) return
   declareDlg.value = true
 }
 
@@ -164,33 +166,34 @@ function showImpact(type: string, id: number) {
             <span v-else class="text-[10px] text-base-content/40">{{ repoSourceName(m.declared ? 'declared' : 'derived') }}</span>
           </span>
           <span v-if="!microRepos.length" class="text-xs text-base-content/40 py-1">{{ t('fd.microEmpty') }}</span>
-          <button
+          <DeniedButton
             class="btn btn-xs btn-ghost"
-            :class="{ 'btn-disabled': !canWrite }"
+            :denied="!canWrite"
+            :denied-reason="deniedText"
             :title="canWrite ? t('fd.declareBtnTitle') : deniedText"
             @click="openDeclare"
-          >{{ t('fd.declare') }}</button>
+          >{{ t('fd.declare') }}</DeniedButton>
         </div>
       </div>
       <div class="flex items-center gap-2 mt-3 flex-wrap">
-        <button
+        <DeniedButton
           class="btn btn-primary btn-sm"
-          :class="{ 'btn-disabled': !canWrite }"
-          :title="!canWrite ? deniedText : undefined"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
           :disabled="runs.some((r: any) => r.status === 'running' || r.status === 'waiting_gate')"
           @click="emit('start-run')"
-        >{{ t('fd.startWorkflow') }}</button>
+        >{{ t('fd.startWorkflow') }}</DeniedButton>
         <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? t('fd.specNotFrozen') : undefined" @click="router.push('/pipelines/new?feature=' + fid)">{{ t('fd.dispatch') }}</button>
-        <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="prdDlg = true">{{ t('fd.uploadPrd') }}</button>
+        <DeniedButton class="btn btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="prdDlg = true">{{ t('fd.uploadPrd') }}</DeniedButton>
         <!-- Status advancement (two-step): pick the target in the select first, button copy follows, then click and confirm via danger -->
         <select v-model="advanceTo" class="select select-bordered select-sm w-44">
           <option value="">{{ t('fd.advancePlaceholder') }}</option>
           <option v-for="s in nextStates" :key="s" :value="s">{{ featureStateName(s) }}</option>
         </select>
-        <button class="btn btn-sm" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" :disabled="!advanceTo || advancing" @click="advance">
+        <DeniedButton class="btn btn-sm" :denied="!canWrite" :denied-reason="deniedText" :disabled="!advanceTo || advancing" @click="advance">
           <span v-if="advancing" class="loading loading-spinner loading-sm"></span>
           {{ advanceTo ? t('fd.advanceTo', { state: featureStateName(advanceTo) }) : t('fd.advance') }}
-        </button>
+        </DeniedButton>
       </div>
     </div>
   </div>
