@@ -98,16 +98,18 @@ var specTable = []struct {
 	{"SCV_STAGE_TIMEOUT", 504, "SCV document stage exceeded its time budget"},
 	// rembed spec §7 (2026-11-14): embedding provider enum guard on PUT /settings
 	{"EMBED_PROVIDER_INVALID", 400, "invalid embed provider {provider} (want local or rembed)"},
+	// design-auto-perception D6 (2026-11-15): registration clone budget guard
+	{"REPO_CLONE_TIMEOUT", 504, "repo clone timed out: {url}"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 64 codes (48 spec-table + 2 defect rows + 3 onboarding
+// spec list: exactly the 65 codes (48 spec-table + 2 defect rows + 3 onboarding
 // USER_ rows + 8 SCV engine rows + 2 scvembed docgen rows + 1 rembed embedding
-// row), each with the
+// row + 1 design-auto-perception clone-budget row), each with the
 // spec's HTTP status and verbatim message template, and well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 64 {
-		t.Fatalf("hardcoded spec table must hold 64 codes, got %d", len(specTable))
+	if len(specTable) != 65 {
+		t.Fatalf("hardcoded spec table must hold 65 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

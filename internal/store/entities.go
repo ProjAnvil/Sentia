@@ -1202,6 +1202,11 @@ var KnownSettings = map[string]struct {
 	// llm.embed_model is free text (a Hugging Face repo id, e.g. intfloat/multilingual-e5-small).
 	"llm.embed_provider": {false, "Embedding Provider"},
 	"llm.embed_model":    {false, "Embedding Model"},
+	// Registration clone budget (design-auto-perception D6): seconds POST /repos
+	// may spend cloning a remote repo before the registration fails with
+	// REPO_CLONE_TIMEOUT; empty/invalid falls back to 300 (parsed server-side,
+	// agent.max_budget_usd precedent).
+	"repo.cloneTimeoutSeconds": {false, "Repo Clone Timeout (seconds)"},
 }
 
 // SetSetting writes a setting; secret items are encrypted. Empty value = delete.

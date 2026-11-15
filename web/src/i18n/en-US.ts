@@ -41,6 +41,8 @@ export default {
     agent: {
       cli_path: 'Claude CLI path', model: 'Agent model', max_budget_usd: 'Budget per run (USD)',
     },
+    // design-auto-perception D6: registration clone budget (seconds)
+    repo: { cloneTimeoutSeconds: 'Repo clone timeout (seconds)' },
   },
   common: {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',
@@ -141,6 +143,8 @@ export default {
     SCV_STAGE_TIMEOUT: 'A document exceeded its generation budget',
     // rembed spec §8: embedding provider enum rejection (G9 toast copy)
     EMBED_PROVIDER_INVALID: 'Invalid provider. Please choose from the list',
+    // design-auto-perception D6: registration clone exceeded its time budget
+    REPO_CLONE_TIMEOUT: 'Registration clone timed out: the repo could not be cloned in time',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

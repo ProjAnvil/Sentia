@@ -24,6 +24,7 @@ import (
 	"runtime/debug"
 
 	"github.com/ProjAnvil/knot/backend"
+	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -1184,12 +1185,39 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	// D6 registration is synchronous: the repo row must not survive a failed materialization.
+	// The target dir is <DataDir>/repos/<id> and GORM assigns the ID on insert, so the guarded
+	// flow is insert -> materialize -> delete-on-failure — from the API's viewpoint the row never
+	// existed (a DeleteRepo failure is logged, not fatal: the orphaned row keeps the repoLocalPath
+	// backfill channel as its safety net).
 	if err := s.St.CreateRepo(&body.Repo, tokenEnc); err != nil {
 		return bodyErr(c, err)
 	}
+	if err := s.materializeRepoCopy(&body.Repo, body.Token); err != nil {
+		if delErr := s.St.DeleteRepo(body.Repo.ID); delErr != nil {
+			log.Printf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr)
+		}
+		// Never leave this registration's dir behind; RemoveAll on a link unlinks only the link
+		// (the linked original tree is untouched).
+		if rmErr := os.RemoveAll(filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", body.Repo.ID))); rmErr != nil {
+			log.Printf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errcode.Fail(c, errcode.REPO_CLONE_TIMEOUT, body.Repo.URL)
+		}
+		if !gitutil.IsRemoteURL(body.Repo.URL) {
+			// Link-side failure: the given local path cannot be linked (same family as the
+			// directory guards of scan/FS browse).
+			return errcode.FailWrap(c, err, errcode.VALIDATION_INVALID_PARAM, "repo path cannot be linked: "+err.Error())
+		}
+		// The remote answered with a definitive git-level refusal (not-found/auth), not a timeout.
+		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
+	}
 	s.St.Audit(u.ID, u.Name, "repo.create", "repo", body.Repo.ID, body.Repo.Name)
 	// A2-2 auto-perception after registration: one async trigger (reuses the manual-scan SenseRepo logic;
-	// cloning a large repo can take minutes, so it must not stretch the register response). Failures are only logged; a manual scan can retry.
+	// cloning a large repo can take minutes, so it must not stretch the register response). The D6
+	// synchronous materialization above already produced the local copy, so this finds it in place and
+	// the CloneOrPull inside repoLocalPath degenerates to a fast pull. Failures are only logged; a manual scan can retry.
 	go func(repoID int64) {
 		senseSem <- struct{}{}
 		defer func() { <-senseSem }()
@@ -1203,6 +1231,121 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		s.touchGraph()
 	}(body.Repo.ID)
 	return c.JSON(body.Repo)
+}
+
+// settingRepoCloneTimeout is the settings key bounding the synchronous registration clone
+// (design-auto-perception D6); the stored value is seconds, default "300".
+const settingRepoCloneTimeout = "repo.cloneTimeoutSeconds"
+
+// defaultRepoCloneTimeout bounds a registration clone when the setting is unset/invalid.
+const defaultRepoCloneTimeout = 300 * time.Second
+
+// repoCloneTimeoutSeconds parses repo.cloneTimeoutSeconds; empty/invalid/non-positive values
+// fall back to the 300s default (agent.max_budget_usd precedent: settings rows are free text,
+// the parser owns the guard).
+func repoCloneTimeoutSeconds(v string) time.Duration {
+	if v == "" {
+		return defaultRepoCloneTimeout
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 {
+		return defaultRepoCloneTimeout
+	}
+	return time.Duration(n) * time.Second
+}
+
+// cloneRetryBackoff paces budget-bounded clone retries; it doubles per round up to
+// cloneRetryBackoffMax so a long budget cannot spin the loop hot.
+const (
+	cloneRetryBackoff    = 100 * time.Millisecond
+	cloneRetryBackoffMax = 5 * time.Second
+)
+
+// cloneRemoteWithBudget clones url into dir under a wall-clock budget (D6: registration is
+// synchronous, so "did not complete within the budget" IS the timeout contract). A transfer
+// still running at the deadline is aborted by the context and classified as such; an
+// unreachable remote (connection refused answers in ~ms) is retried with backoff — the
+// equivalent of git's own reconnect behavior — until the budget lapses, so the outcome is the
+// same REPO_CLONE_TIMEOUT either way. A definitive git-level refusal (repository not found /
+// auth rejected: the remote ANSWERED) fails fast instead of burning the budget. Every retry
+// starts from a clean directory: a partial .git left by an aborted attempt breaks PlainOpen.
+func cloneRemoteWithBudget(dir, url, token string, budget time.Duration) error {
+	// A stale link at dir (ID reuse after a row delete) must never be cloned THROUGH into the
+	// tree it points at; RemoveAll unlinks the link itself, its target stays untouched.
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove stale link %s: %w", dir, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	backoff := cloneRetryBackoff
+	for {
+		err := gitutil.CloneOrPullCtx(ctx, dir, url, token)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return err // budget lapsed mid-transfer
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// Budget lapsed in the instant between the failure and the check: chain the
+			// deadline so the classification stays "timeout" (never a stray upstream 502).
+			return fmt.Errorf("clone %s: %w (%v)", url, ctxErr, err)
+		}
+		if isDefinitiveCloneRefusal(err) {
+			return err // the remote answered; retrying cannot change the answer
+		}
+		// Transient failure: drop the partial copy and retry within the budget.
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			return fmt.Errorf("remove partial clone %s: %w", dir, rmErr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > cloneRetryBackoffMax {
+			backoff = cloneRetryBackoffMax
+		}
+	}
+}
+
+// isDefinitiveCloneRefusal reports whether err is the remote git service itself refusing the
+// operation (404 repository, 401/403 auth, empty repo) as opposed to the remote being
+// unreachable — a definitive answer cannot change by retrying, so registration fails fast
+// with the generic upstream code instead of timing out.
+func isDefinitiveCloneRefusal(err error) bool {
+	return errors.Is(err, transport.ErrRepositoryNotFound) ||
+		errors.Is(err, transport.ErrEmptyRemoteRepository) ||
+		errors.Is(err, transport.ErrAuthenticationRequired) ||
+		errors.Is(err, transport.ErrAuthorizationFailed) ||
+		errors.Is(err, transport.ErrInvalidAuthMethod)
+}
+
+// materializeRepoCopy materializes the repo's local copy at registration time (D6): a remote
+// URL clones synchronously into <DataDir>/repos/<id> under the clone budget; a local path is
+// linked there through repoLocalPath (single source of the linking discipline: absolutized
+// target, idempotent, empty path keeps the legacy no-link contract). The repo ID names the
+// target dir and GORM assigns it on insert, so this runs after CreateRepo inside the guarded
+// delete-on-failure flow of handleCreateRepo.
+func (s *Server) materializeRepoCopy(repo *model.Repo, token string) error {
+	dir := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", repo.ID))
+	if !gitutil.IsRemoteURL(repo.URL) {
+		_, err := s.repoLocalPath(repo)
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return fmt.Errorf("create repos dir: %w", err)
+	}
+	budget := repoCloneTimeoutSeconds(s.St.GetSetting(settingRepoCloneTimeout))
+	if err := cloneRemoteWithBudget(dir, repo.URL, token, budget); err != nil {
+		return err
+	}
+	// Record the clone location like repoLocalPath's remote branch does, so the row is
+	// self-describing even before the first perception touches it.
+	return s.St.UpdateRepoLocalPath(repo.ID, dir)
 }
 
 // ---------- Scan onboarding (RepoScan P0) ----------

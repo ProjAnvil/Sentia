@@ -41,6 +41,8 @@ export default {
     agent: {
       cli_path: 'Claude CLI 路径', model: '执行模型', max_budget_usd: '单次执行预算 USD',
     },
+    // design-auto-perception D6: registration clone budget (seconds)
+    repo: { cloneTimeoutSeconds: '注册克隆超时（秒）' },
   },
   common: {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',
@@ -141,6 +143,8 @@ export default {
     SCV_STAGE_TIMEOUT: '单份文档生成超时',
     // rembed spec §8: embedding provider enum rejection (G9 toast copy)
     EMBED_PROVIDER_INVALID: '提供方无效，请从下拉列表中选择',
+    // design-auto-perception D6: registration clone exceeded its time budget
+    REPO_CLONE_TIMEOUT: '注册克隆超时：代码库未能在限定时间内完成克隆',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {

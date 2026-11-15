@@ -118,6 +118,12 @@ const (
 	// values outside {local, rembed} with this code (i18n key
 	// err.EMBED_PROVIDER_INVALID).
 	EMBED_PROVIDER_INVALID Code = "EMBED_PROVIDER_INVALID"
+	// Design-auto-perception spec D6 (2026-11-15) appends the registration-time
+	// clone budget guard (+1): 64 + 1 = 65 registered. POST /repos clones remote
+	// repos synchronously; a clone that cannot complete within
+	// repo.cloneTimeoutSeconds fails the registration with this code and the
+	// repo row is not persisted.
+	REPO_CLONE_TIMEOUT Code = "REPO_CLONE_TIMEOUT"
 )
 
 func init() {
@@ -334,4 +340,11 @@ func init() {
 	// server.go handlePutSetting: llm.embed_provider enum guard; the {provider}
 	// arg is the rejected value, the enum literals come from internal/embed.
 	Register(EMBED_PROVIDER_INVALID, 400, "invalid embed provider {provider} (want local or rembed)")
+
+	// --- Design-auto-perception D6 (2026-11-15) ---
+
+	// server.go handleCreateRepo: the synchronous registration clone did not
+	// complete within repo.cloneTimeoutSeconds (default 300); {url} is the
+	// remote that could not be cloned in time.
+	Register(REPO_CLONE_TIMEOUT, 504, "repo clone timed out: {url}")
 }
