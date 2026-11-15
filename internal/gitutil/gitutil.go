@@ -2,8 +2,11 @@
 package gitutil
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 
 	git "github.com/go-git/go-git/v5"
@@ -20,8 +23,57 @@ func IsRemoteURL(url string) bool {
 		strings.HasPrefix(url, "git@") || strings.HasPrefix(url, "ssh://") || strings.HasSuffix(url, ".git")
 }
 
+// EnsureLink makes dir a link to target (symlink on unix, junction on Windows).
+// It is idempotent: when dir already links to target it returns nil. When dir
+// exists but points elsewhere (or is a regular path) an error is returned so an
+// existing entry is never silently replaced.
+func EnsureLink(dir, target string) error {
+	if runtime.GOOS == "windows" {
+		return ensureLinkWindows(dir, target)
+	}
+	if existing, err := os.Readlink(dir); err == nil {
+		if existing == target {
+			return nil
+		}
+		return fmt.Errorf("link %s already points to %s, want %s", dir, existing, target)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("read link %s: %w", dir, err)
+	}
+	return os.Symlink(target, dir)
+}
+
+// ensureLinkWindows creates or verifies a directory junction with mklink /J:
+// creating symlinks on Windows requires administrator privileges, junctions do not.
+// Junction targets read back through os.Readlink may carry the \\?\ volume prefix,
+// which is stripped before comparing with the requested target.
+func ensureLinkWindows(dir, target string) error {
+	if existing, err := os.Readlink(dir); err == nil {
+		if strings.TrimPrefix(existing, `\\?\`) == target {
+			return nil
+		}
+		return fmt.Errorf("link %s already points to %s, want %s", dir, existing, target)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("read link %s: %w", dir, err)
+	}
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", dir, target).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("mklink junction %s -> %s: %w: %s", dir, target, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // CloneOrPull clones a remote repository to a local path (pulls latest when it already exists).
 func CloneOrPull(path, url, token string) error {
+	return CloneOrPullCtx(context.Background(), path, url, token)
+}
+
+// CloneOrPullCtx is CloneOrPull with context propagation: transport operations are
+// aborted when ctx expires or is cancelled, and the context error (deadline
+// exceeded / cancelled) is chained into the returned error.
+func CloneOrPullCtx(ctx context.Context, path, url, token string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("clone/pull %s: %w", url, err)
+	}
 	if _, err := os.Stat(path); err == nil {
 		repo, err := git.PlainOpen(path)
 		if err != nil {
@@ -35,17 +87,32 @@ func CloneOrPull(path, url, token string) error {
 		if token != "" {
 			opts.Auth = &githttp.BasicAuth{Username: "sentia", Password: token}
 		}
-		err = wt.Pull(opts)
+		err = wt.PullContext(ctx, opts)
 		if err == git.NoErrAlreadyUpToDate {
 			return nil
 		}
-		return err
+		if err != nil {
+			return wrapCtxErr(ctx, "pull", url, err)
+		}
+		return nil
 	}
 	opts := &git.CloneOptions{URL: url, Depth: 100}
 	if token != "" {
 		opts.Auth = &githttp.BasicAuth{Username: "sentia", Password: token}
 	}
-	_, err := git.PlainClone(path, false, opts)
+	if _, err := git.PlainCloneContext(ctx, path, false, opts); err != nil {
+		return wrapCtxErr(ctx, "clone", url, err)
+	}
+	return nil
+}
+
+// wrapCtxErr keeps the underlying go-git error but, when ctx expired or was
+// cancelled in the meantime, also chains the context error so callers can detect
+// the timeout via errors.Is(err, context.DeadlineExceeded).
+func wrapCtxErr(ctx context.Context, op, url string, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("%s %s: %w; %w", op, url, err, cerr)
+	}
 	return err
 }
 
