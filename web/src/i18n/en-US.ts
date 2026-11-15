@@ -874,6 +874,18 @@ export default {
       senseSave: 'Save',
       senseSavedToast: 'Saved',
     },
+    // Embed model download slot (design-auto-perception D9, modeldownload.go): progress and
+    // outcome copy for the background rembed fetch polled via GET /settings/embed-model
+    embedModel: {
+      downloading: 'Downloading embedding model {model}…',
+      determinate: '{percent}% · {bytes} / {total}',
+      indeterminate: '{bytes} downloaded (total size unknown)',
+      doneToast: 'Embedding model download complete and active',
+      done: 'Embedding model {model} is ready and active',
+      failedTitle: 'Embedding model download failed',
+      retry: 'Retry',
+      discarded: 'Download discarded: the embedding settings changed while it was running; the model was not activated',
+    },
     // Data directory card (design-auto-perception D7): current-path display + locked note + migration wizard
     storage: {
       legend: 'Data Directory',

@@ -872,6 +872,18 @@ export default {
       senseSave: '保存',
       senseSavedToast: '已保存',
     },
+    // Embed model download slot (design-auto-perception D9, modeldownload.go): progress and
+    // outcome copy for the background rembed fetch polled via GET /settings/embed-model
+    embedModel: {
+      downloading: '正在下载嵌入模型 {model}…',
+      determinate: '{percent}% · {bytes} / {total}',
+      indeterminate: '已下载 {bytes}（总大小未知）',
+      doneToast: '嵌入模型下载完成，已生效',
+      done: '嵌入模型 {model} 已就绪并生效',
+      failedTitle: '嵌入模型下载失败',
+      retry: '重试',
+      discarded: '本次下载已放弃：下载期间嵌入设置已变更，模型未启用',
+    },
     // Data directory card (design-auto-perception D7): current-path display + locked note + migration wizard
     storage: {
       legend: '数据目录',
