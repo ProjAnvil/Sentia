@@ -5293,6 +5293,15 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 		body.Value != embed.ProviderLocal && body.Value != embed.ProviderRembed {
 		return errcode.Fail(c, errcode.EMBED_PROVIDER_INVALID, body.Value)
 	}
+	// storage.dataDir is migration-flow-only (D7, final review I2): a direct PUT would
+	// repoint the storage root without moving any data — every consumer then reads and
+	// writes an empty tree while the real subtrees stay stranded at the old root. The
+	// POST /settings/storage/migrate flow owns the key (it moves the subtrees before the
+	// cutover), so any direct write — setting OR clearing — is rejected here.
+	if body.Key == settingStorageDataDir {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"storage.dataDir cannot be written directly; use POST /api/settings/storage/migrate (it moves the data subtrees before repointing the root)")
+	}
 	if err := s.St.SetSetting(body.Key, body.Value); err != nil {
 		return bodyErr(c, err)
 	}

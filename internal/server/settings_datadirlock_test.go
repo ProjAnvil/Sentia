@@ -10,6 +10,7 @@ package server
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"sentia/internal/graph"
@@ -21,8 +22,10 @@ import (
 
 // dataDirLockApp builds a minimal full-stack app (designTestApp shape) with an
 // explicit startup DataDir, so both sides of the lock comparison are pinned by
-// the test rather than the runner's environment.
-func dataDirLockApp(t *testing.T, dataDir string) (*fiber.App, string) {
+// the test rather than the runner's environment. The store is returned too: the
+// PUT-guard test asserts the stored value directly (and plants a
+// migration-written row the way the migration flow itself writes).
+func dataDirLockApp(t *testing.T, dataDir string) (*fiber.App, string, *store.Store) {
 	t.Helper()
 	st, err := store.OpenPlain(t.TempDir()+"/datadirlock.db", nil)
 	if err != nil {
@@ -43,7 +46,7 @@ func dataDirLockApp(t *testing.T, dataDir string) (*fiber.App, string) {
 	gr := graph.New(st, "")
 	t.Cleanup(func() { gr.Close() })
 	s := &Server{St: st, DataDir: dataDir, G: gr}
-	return s.Handler(), token
+	return s.Handler(), token, st
 }
 
 // lockRowOf GETs /api/settings and returns the derived row's value plus whether
@@ -78,7 +81,7 @@ func lockRowOf(t *testing.T, app *fiber.App, token string) (string, bool) {
 // TestListSettingsDataDirLocked: an explicitly overridden startup DataDir (any
 // --data / SENTIA_DATA value other than DefaultDataDir()) locks the card.
 func TestListSettingsDataDirLocked(t *testing.T) {
-	app, token := dataDirLockApp(t, t.TempDir())
+	app, token, _ := dataDirLockApp(t, t.TempDir())
 	value, dataDirRow := lockRowOf(t, app, token)
 	if value != "true" {
 		t.Fatalf("storage.dataDirLocked = %q (want \"true\": startup DataDir was overridden)", value)
@@ -91,7 +94,7 @@ func TestListSettingsDataDirLocked(t *testing.T) {
 // TestListSettingsDataDirUnlocked: the default startup root (~/.sentia) leaves
 // the card editable.
 func TestListSettingsDataDirUnlocked(t *testing.T) {
-	app, token := dataDirLockApp(t, DefaultDataDir())
+	app, token, _ := dataDirLockApp(t, DefaultDataDir())
 	value, _ := lockRowOf(t, app, token)
 	if value != "false" {
 		t.Fatalf("storage.dataDirLocked = %q (want \"false\": startup DataDir is the default)", value)
@@ -101,12 +104,52 @@ func TestListSettingsDataDirUnlocked(t *testing.T) {
 // TestPutSettingDataDirLockedRejected: the derived flag is not a KnownSettings
 // key, so a direct PUT cannot fake the lock state.
 func TestPutSettingDataDirLockedRejected(t *testing.T) {
-	app, token := dataDirLockApp(t, DefaultDataDir())
+	app, token, _ := dataDirLockApp(t, DefaultDataDir())
 	code, _ := designReq(t, app, token, "PUT", "/api/settings", map[string]any{"key": "storage.dataDirLocked", "value": "true"})
 	if code == fiber.StatusOK {
 		t.Fatal("PUT storage.dataDirLocked = 200 (want non-200: the flag is derived, not stored)")
 	}
 	if value, _ := lockRowOf(t, app, token); value != "false" {
 		t.Fatalf("storage.dataDirLocked = %q after a rejected PUT (want \"false\")", value)
+	}
+}
+
+// TestPutSettingStorageDataDirRejected (final review I2): storage.dataDir is
+// migration-flow-only — a direct PUT would repoint the storage root without moving
+// any data (the subtrees strand at the old root). Both writing and clearing through
+// PUT /api/settings are rejected with a 400 pointing at POST
+// /settings/storage/migrate, and the stored value is untouched; a pre-existing
+// value survives the rejected write attempt too.
+func TestPutSettingStorageDataDirRejected(t *testing.T) {
+	app, token, st := dataDirLockApp(t, t.TempDir())
+
+	code, raw := designReq(t, app, token, "PUT", "/api/settings", map[string]any{"key": "storage.dataDir", "value": t.TempDir()})
+	if code != fiber.StatusBadRequest {
+		t.Fatalf("PUT storage.dataDir = %d %s (want 400)", code, raw)
+	}
+	if !strings.Contains(raw, "/api/settings/storage/migrate") {
+		t.Fatalf("rejection body %q must point at POST /api/settings/storage/migrate", raw)
+	}
+	if got := st.GetSetting("storage.dataDir"); got != "" {
+		t.Fatalf("storage.dataDir = %q after a rejected PUT (want untouched empty)", got)
+	}
+
+	// Clearing is equally forbidden: an empty PUT would reset the root to the startup
+	// DataDir and strand whatever the migration already moved.
+	code, raw = designReq(t, app, token, "PUT", "/api/settings", map[string]any{"key": "storage.dataDir", "value": ""})
+	if code != fiber.StatusBadRequest {
+		t.Fatalf("PUT storage.dataDir (clear) = %d %s (want 400)", code, raw)
+	}
+
+	// A pre-existing (migration-written) value must survive a rejected direct write.
+	if err := st.SetSetting("storage.dataDir", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	code, _ = designReq(t, app, token, "PUT", "/api/settings", map[string]any{"key": "storage.dataDir", "value": "/elsewhere"})
+	if code != fiber.StatusBadRequest {
+		t.Fatalf("PUT storage.dataDir over existing value = %d (want 400)", code)
+	}
+	if got := st.GetSetting("storage.dataDir"); got == "" || got == "/elsewhere" {
+		t.Fatalf("storage.dataDir = %q after a rejected PUT (want the pre-existing migration value)", got)
 	}
 }
