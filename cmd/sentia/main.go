@@ -44,12 +44,12 @@ func main() {
 }
 
 func usage() {
-	fmt.Println("Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data ./data]\n  sentia demo  [--data ./data]   预置 Jiade 银行演示数据\n  sentia agent [--data ./data] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）")
+	fmt.Println("Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data ~/.sentia]\n  sentia demo  [--data ~/.sentia]   预置 Jiade 银行演示数据\n  sentia agent [--data ~/.sentia] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）\n（--data 默认 ~/.sentia，可用 SENTIA_DATA 或 --data 覆盖）")
 }
 
 func demoCmd() {
 	fs := flag.NewFlagSet("demo", flag.ExitOnError)
-	dataDir := fs.String("data", envOr("SENTIA_DATA", "./data"), "数据目录")
+	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
 	_ = fs.Parse(os.Args[2:])
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		log.Fatal(err)
@@ -90,7 +90,7 @@ func demoCmd() {
 func serve() {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", envOr("SENTIA_ADDR", ":8321"), "监听地址")
-	dataDir := fs.String("data", envOr("SENTIA_DATA", "./data"), "数据目录")
+	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
 	_ = fs.Parse(os.Args[2:])
 
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {

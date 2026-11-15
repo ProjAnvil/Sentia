@@ -1488,18 +1488,45 @@ func (s *Server) handleRepoGroupLinks(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// repoLocalPath resolves the local path of a repo: local-path repos are used directly (existing LocalPath
-// wins); a remote git URL ignores the DB LocalPath and always CloneOrPulls into DataDir/repos/<id>
+// DefaultDataDir returns the default data directory, ~/.sentia, built with filepath.Join over
+// os.UserHomeDir so it resolves on every platform — never a literal "~/" string (D8). When the home
+// directory cannot be determined (degenerate environments) it falls back to the legacy "./data".
+func DefaultDataDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "./data"
+	}
+	return filepath.Join(home, ".sentia")
+}
+
+// repoLocalPath resolves the local path of a repo (D6): a local-path repo (URL not remote, existing
+// LocalPath wins as the link target) is linked into DataDir/repos/<id> via gitutil.EnsureLink and the
+// link path is returned — legacy rows that predate linking are linked lazily on first touch (backfill),
+// and the DB LocalPath keeps recording the ORIGINAL path (never the link) so repeated calls stay
+// idempotent; a remote git URL ignores the DB LocalPath and always CloneOrPulls into DataDir/repos/<id>
 // then writes it back — short-circuiting on the first-cloned LocalPath would freeze the baseline of
 // SenseRepo/dispatched perception forever (force semantics: every perception pulls the remote tip first).
 func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
-	if !gitutil.IsRemoteURL(repo.URL) {
-		if repo.LocalPath != "" {
-			return repo.LocalPath, nil
-		}
-		return repo.URL, nil
-	}
 	dir := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", repo.ID))
+	if !gitutil.IsRemoteURL(repo.URL) {
+		target := repo.LocalPath
+		if target == "" {
+			target = repo.URL
+		}
+		if target == "" {
+			// Empty original path keeps the legacy contract: return an empty root so the
+			// caller (senseRepo) fails the native chain with "repo path is empty" instead of
+			// linking to "" (a dangling link would read as a successful empty scan).
+			return "", nil
+		}
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return "", fmt.Errorf("create repos dir: %w", err)
+		}
+		if err := gitutil.EnsureLink(dir, target); err != nil {
+			return "", err
+		}
+		return dir, nil
+	}
 	token, err := s.Vault.Decrypt(repo.TokenEnc)
 	if err != nil {
 		return "", err
@@ -1515,8 +1542,8 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 
 // repoRoot resolves the local working-copy root by repoID — the single entry point for MCP tools (mcpserver.go)
 // and the file APIs, sharing the same repoLocalPath rules as SenseRepo (single source of truth:
-// local repos use LocalPath/URL directly; remote repos CloneOrPull into DataDir/repos/<id>
-// and write back), so call sites cannot drift by assembling DataDir paths themselves.
+// local repos are linked into DataDir/repos/<id>; remote repos CloneOrPull there), so call sites
+// cannot drift by assembling DataDir paths themselves.
 func (s *Server) repoRoot(repoID int64) (string, error) {
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
