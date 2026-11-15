@@ -664,19 +664,121 @@ func (s *Store) ListFeaturesBySprint(sprintID int64) ([]model.Feature, error) {
 	return s.listFeatures(0, sprintID)
 }
 
-func (s *Store) listFeatures(projectID, sprintID int64) ([]model.Feature, error) {
-	out := []model.Feature{}
-	q := s.db.Table("features AS f").
+// featureListQuery builds the shared features list projection (project and
+// sprint name backfills) over the aliased features table.
+func (s *Store) featureListQuery() *gorm.DB {
+	return s.db.Table("features AS f").
 		Select("f.*, p.name AS project_name, sp.name AS sprint_name").
 		Joins("JOIN projects p ON p.id = f.project_id").
 		Joins("LEFT JOIN sprints sp ON sp.id = f.iteration_id")
-	if projectID > 0 {
-		q = q.Where("f.project_id = ?", projectID)
+}
+
+// applyFeatureListScope adds the row filters shared by the count and page
+// halves of the paginated read (and the legacy list): project scope, the title
+// q LIKE and the status filter (an exact match on the model's lifecycle
+// `state` column — the query param keeps the cross-list "status" name per
+// spec D1). An empty projectIDs slice means "no project filter"; callers
+// representing an empty RBAC union must short-circuit BEFORE reaching here
+// (see ListFeaturesPageScoped).
+func applyFeatureListScope(db *gorm.DB, projectIDs []int64, search, state string) *gorm.DB {
+	if len(projectIDs) > 0 {
+		db = db.Where("f.project_id IN ?", projectIDs)
 	}
+	if search != "" {
+		db = db.Where(`f.title LIKE ? ESCAPE '\'`, "%"+likeEscape(search)+"%")
+	}
+	if state != "" {
+		db = db.Where("f.state = ?", state)
+	}
+	return db
+}
+
+// featureProjectIDs normalizes the single-project filter shape of
+// ListFeatures into the shared scope's slice convention (0/absent = no filter).
+func featureProjectIDs(projectID int64) []int64 {
+	if projectID > 0 {
+		return []int64{projectID}
+	}
+	return nil
+}
+
+// featureRow is the scan target for the shared features list projection:
+// Feature's project/sprint name fields carry gorm:"-"; Scan does not map them
+// (the same legacy always-empty projection bug the repos list had), so they
+// ride as tagged columns and are backfilled after the single round trip.
+type featureRow struct {
+	model.Feature
+	ProjectName string `gorm:"column:project_name"`
+	SprintName  string `gorm:"column:sprint_name"`
+}
+
+func (r featureRow) toFeature() model.Feature {
+	r.Feature.ProjectName = r.ProjectName
+	r.Feature.SprintName = r.SprintName
+	return r.Feature
+}
+
+// backfillFeatureRows copies the projected names from scan rows into model
+// values. Always returns a non-nil slice so JSON encodes an empty page as []
+// rather than null.
+func backfillFeatureRows(rows []featureRow) []model.Feature {
+	out := make([]model.Feature, len(rows))
+	for i := range rows {
+		out[i] = rows[i].toFeature()
+	}
+	return out
+}
+
+func (s *Store) listFeatures(projectID, sprintID int64) ([]model.Feature, error) {
+	q := s.featureListQuery()
 	if sprintID > 0 {
 		q = q.Where("f.iteration_id = ?", sprintID)
 	}
-	return out, q.Order("f.id DESC").Scan(&out).Error
+	rows := []featureRow{}
+	err := applyFeatureListScope(q, featureProjectIDs(projectID), "", "").
+		Order("f.id DESC").Scan(&rows).Error
+	return backfillFeatureRows(rows), err
+}
+
+// ListFeaturesPage is the paginated /features read side (scale-readiness spec
+// D1/§3): the same rows and project semantics as ListFeatures plus the title
+// q LIKE and the status filter, fixed updated_at DESC ordering (id DESC
+// tiebreak) and a separate COUNT under the identical WHERE. projectID 0 = all.
+func (s *Store) ListFeaturesPage(projectID int64, q, status string, page, size int) ([]model.Feature, int64, error) {
+	return s.listFeaturesPage(featureProjectIDs(projectID), q, status, page, size)
+}
+
+// ListFeaturesPageScoped is the RBAC variant for regular users: the union of
+// their member projects (DR4 parity with the legacy per-project loop in
+// handleFeatures). An empty slice yields an empty page — never the unfiltered
+// set; a nil slice is deliberately treated the same as empty for safety.
+func (s *Store) ListFeaturesPageScoped(projectIDs []int64, q, status string, page, size int) ([]model.Feature, int64, error) {
+	if len(projectIDs) == 0 {
+		return []model.Feature{}, 0, nil
+	}
+	return s.listFeaturesPage(projectIDs, q, status, page, size)
+}
+
+// listFeaturesPage is the shared core of the two paginated reads: one COUNT
+// (the INNER JOIN projects is kept — it hides orphaned features from the list,
+// so the count must agree with the page) plus the LIMIT/OFFSET page over the
+// identical WHERE, ordered updated_at DESC.
+func (s *Store) listFeaturesPage(projectIDs []int64, search, state string, page, size int) ([]model.Feature, int64, error) {
+	pq := PageQuery{Page: page, Size: size}.Normalize()
+
+	var total int64
+	if err := applyFeatureListScope(
+		s.db.Table("features AS f").Joins("JOIN projects p ON p.id = f.project_id"),
+		projectIDs, search, state).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	rows := []featureRow{}
+	err := applyFeatureListScope(s.featureListQuery(), projectIDs, search, state).
+		Order("f.updated_at DESC, f.id DESC").
+		Limit(pq.Size).Offset(pq.Offset()).
+		Scan(&rows).Error
+	return backfillFeatureRows(rows), total, err
 }
 
 // AdvanceFeature advances the state machine; an illegal transition returns an error and records an audit.
@@ -695,8 +797,12 @@ func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error 
 		return fmt.Errorf("feature state %s does not allow %s: %w", f.State, to, ErrFeatureStateInvalid)
 	}
 	from := f.State
+	// updated_at is stamped explicitly (UTC Now(), the UpdateFeature/TransitionDefect
+	// precedent): relying on GORM's auto-touch would store the local time zone's offset,
+	// and the paginated list's fixed updated_at DESC ordering compares stored strings —
+	// mixed offsets would misorder rows across zone boundaries.
 	if err := s.db.Model(&model.Feature{}).Where("id = ?", id).
-		Update("state", to).Error; err != nil {
+		Updates(map[string]any{"state": to, "updated_at": Now()}).Error; err != nil {
 		return err
 	}
 	s.Audit(userID, byUser, "feature.state", "feature", id, fmt.Sprintf("%s → %s", from, to))

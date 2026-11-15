@@ -73,33 +73,108 @@ func (s *Store) GetDefect(id int64) (*model.Defect, error) {
 	return &d, nil
 }
 
-// ListDefects lists defects with optional status/severity/feature filters; projectID>0 narrows
-// by project through the feature join (same semantics as /features and ListTestCases). Newest first.
-func (s *Store) ListDefects(status, severity string, featureID, projectID int64) ([]model.Defect, error) {
-	rows := []defectRow{}
-	q := s.db.Table("defects AS d").
+// defectListQuery builds the shared defects list projection (feature-title and
+// repo-name backfills, the same columns GetDefect selects) over the aliased
+// defects table.
+func (s *Store) defectListQuery() *gorm.DB {
+	return s.db.Table("defects AS d").
 		Select("d.*, f.title AS feature_title, COALESCE(r.name, '') AS repo_name").
 		Joins("LEFT JOIN features f ON f.id = d.feature_id").
 		Joins("LEFT JOIN repos r ON r.id = d.repo_id")
+}
+
+// applyDefectListScope adds the row filters shared by the count and page
+// halves of the paginated read (and the legacy list): the existing
+// status/severity/feature_id filters, the project scope through the feature
+// join, and the title q LIKE. An empty projectIDs slice means "no project
+// filter"; callers representing an empty RBAC union must short-circuit BEFORE
+// reaching here (see ListDefectsPageScoped).
+func applyDefectListScope(db *gorm.DB, status, severity string, featureID int64, projectIDs []int64, search string) *gorm.DB {
 	if status != "" {
-		q = q.Where("d.status = ?", status)
+		db = db.Where("d.status = ?", status)
 	}
 	if severity != "" {
-		q = q.Where("d.severity = ?", severity)
+		db = db.Where("d.severity = ?", severity)
 	}
 	if featureID > 0 {
-		q = q.Where("d.feature_id = ?", featureID)
+		db = db.Where("d.feature_id = ?", featureID)
 	}
-	if projectID > 0 {
+	if len(projectIDs) > 0 {
 		// WHERE on the LEFT JOINed feature column keeps only rows with a matching project.
-		q = q.Where("f.project_id = ?", projectID)
+		db = db.Where("f.project_id IN ?", projectIDs)
 	}
-	err := q.Order("d.id DESC").Scan(&rows).Error
+	if search != "" {
+		like := "%" + likeEscape(search) + "%"
+		db = db.Where(`d.title LIKE ? ESCAPE '\'`, like)
+	}
+	return db
+}
+
+// defectProjectIDs normalizes the single-project filter shape of ListDefects
+// into the shared scope's slice convention (0/absent = no filter).
+func defectProjectIDs(projectID int64) []int64 {
+	if projectID > 0 {
+		return []int64{projectID}
+	}
+	return nil
+}
+
+// ListDefects lists defects with optional status/severity/feature filters; projectID>0 narrows
+// by project through the feature join (same semantics as /features and ListTestCases). Newest first.
+// Legacy full read for the bare-array /defects shape; the paginated counterpart is ListDefectsPage.
+func (s *Store) ListDefects(status, severity string, featureID, projectID int64) ([]model.Defect, error) {
+	rows := []defectRow{}
+	err := applyDefectListScope(s.defectListQuery(), status, severity, featureID, defectProjectIDs(projectID), "").
+		Order("d.id DESC").Scan(&rows).Error
 	out := make([]model.Defect, len(rows))
 	for i := range rows {
 		out[i] = rows[i].toDefect()
 	}
 	return out, err
+}
+
+// ListDefectsPage is the paginated /defects read side (scale-readiness spec
+// D1/§3): the same rows and filters as ListDefects plus the title q LIKE,
+// fixed updated_at DESC ordering (id DESC tiebreak) and a separate COUNT under
+// the identical WHERE. projectID 0 = all projects.
+func (s *Store) ListDefectsPage(status, severity string, featureID, projectID int64, q string, page, size int) ([]model.Defect, int64, error) {
+	return s.listDefectsPage(status, severity, featureID, defectProjectIDs(projectID), q, page, size)
+}
+
+// ListDefectsPageScoped is the RBAC variant for regular users: the union of
+// their member projects (DR4 parity with the legacy per-project loop in
+// handleDefects). An empty slice yields an empty page — never the unfiltered
+// set; a nil slice is deliberately treated the same as empty for safety.
+func (s *Store) ListDefectsPageScoped(status, severity string, featureID int64, projectIDs []int64, q string, page, size int) ([]model.Defect, int64, error) {
+	if len(projectIDs) == 0 {
+		return []model.Defect{}, 0, nil
+	}
+	return s.listDefectsPage(status, severity, featureID, projectIDs, q, page, size)
+}
+
+// listDefectsPage is the shared core of the two paginated reads: one COUNT
+// (features join included — the project scope filters through it) plus the
+// LIMIT/OFFSET page over the identical WHERE, ordered updated_at DESC.
+func (s *Store) listDefectsPage(status, severity string, featureID int64, projectIDs []int64, search string, page, size int) ([]model.Defect, int64, error) {
+	pq := PageQuery{Page: page, Size: size}.Normalize()
+
+	var total int64
+	if err := applyDefectListScope(
+		s.db.Table("defects AS d").Joins("LEFT JOIN features f ON f.id = d.feature_id"),
+		status, severity, featureID, projectIDs, search).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	rows := []defectRow{}
+	err := applyDefectListScope(s.defectListQuery(), status, severity, featureID, projectIDs, search).
+		Order("d.updated_at DESC, d.id DESC").
+		Limit(pq.Size).Offset(pq.Offset()).
+		Scan(&rows).Error
+	out := make([]model.Defect, len(rows))
+	for i := range rows {
+		out[i] = rows[i].toDefect()
+	}
+	return out, total, err
 }
 
 // TransitionDefect moves a defect along the state machine (sidebar IA spec §11): legal edges

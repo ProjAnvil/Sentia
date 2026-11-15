@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -4003,30 +4004,87 @@ func (s *Server) handleDeleteSprint(c *fiber.Ctx) error {
 
 // ---------- A9 feature ----------
 
+// handleFeatures lists features; ?project_id= scopes (DR4), ?sprint_id= switches to the
+// sprint export list (Sprints.vue).
+//
+// Scale-readiness spec D1/§3 progressive envelope (Task 2): with none of
+// page/size/q/status the response keeps the legacy bare-array shape — the
+// existing callers (Features.vue, Sprints.vue, the feature-select dialogs)
+// send at most project_id/sprint_id today, so those stay pure filters and
+// NEVER flip the shape (an EMPTY-string trigger value counts as absent, the
+// Task 1 ruling). Any one of page/size/q/status — all NEW params on this
+// endpoint — switches to the {items,total,page,size} envelope.
 func (s *Server) handleFeatures(c *fiber.Ctx) error {
 	if sid, _ := strconv.ParseInt(c.Query("sprint_id"), 10, 64); sid > 0 {
+		// Legacy sprint export list (small bounded table): always the bare array.
 		list, err := s.St.ListFeaturesBySprint(sid)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		return c.JSON(list)
 	}
-	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	ids, all := s.scopeProjectList(c, q)
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, projectID)
+	if c.Query("page") != "" || c.Query("size") != "" || c.Query("q") != "" || c.Query("status") != "" {
+		return s.handleFeaturesPage(c, all, ids, projectID)
+	}
 	out := []model.Feature{}
 	if all {
-		l, err := s.St.ListFeatures(q)
+		l, err := s.St.ListFeatures(projectID)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		out = l
 	} else {
-		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of member projects
 			l, _ := s.St.ListFeatures(id)
 			out = append(out, l...)
 		}
 	}
 	return c.JSON(out)
+}
+
+// featuresPageResp is the /features progressive envelope (scale-readiness
+// spec §3): {items: [...Feature], total, page, size} — total counts the
+// filtered set under the same WHERE as the page.
+type featuresPageResp struct {
+	Items []model.Feature `json:"items"`
+	Total int64           `json:"total"`
+	Page  int             `json:"page"`
+	Size  int             `json:"size"`
+}
+
+// handleFeaturesPage serves the envelope shape: q and the project scope narrow
+// in SQL via store.ListFeaturesPage (ListFeaturesPageScoped for the DR4
+// member-project union), fixed updated_at DESC ordering, page/size normalized
+// through the shared PageQuery. The status filter maps onto the model's
+// lifecycle `state` column (the query param keeps the cross-list "status"
+// name per spec D1); an unknown value is a 400, never a silent match-nothing
+// (the Task 1 structure_status ruling).
+func (s *Server) handleFeaturesPage(c *fiber.Ctx, all bool, ids []int64, projectID int64) error {
+	state := c.Query("status")
+	if state != "" && !slices.Contains(model.FeatureStates, state) {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			fmt.Sprintf("status must be one of %s, got %q", strings.Join(model.FeatureStates, "|"), state))
+	}
+	page, _ := strconv.Atoi(c.Query("page")) // parse errors fall through to the defaults
+	size, _ := strconv.Atoi(c.Query("size"))
+	pq := store.PageQuery{Page: page, Size: size}.Normalize()
+
+	var (
+		rows  []model.Feature
+		total int64
+		err   error
+	)
+	if all {
+		rows, total, err = s.St.ListFeaturesPage(projectID, c.Query("q"), state, pq.Page, pq.Size)
+	} else {
+		rows, total, err = s.St.ListFeaturesPageScoped(ids, c.Query("q"), state, pq.Page, pq.Size)
+	}
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(featuresPageResp{Items: rows, Total: total, Page: pq.Page, Size: pq.Size})
 }
 
 func (s *Server) handleGetFeature(c *fiber.Ctx) error {
