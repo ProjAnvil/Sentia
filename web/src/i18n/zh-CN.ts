@@ -55,6 +55,9 @@ export default {
     cancel: '取消', ok: '确定',
     // i18n P1 Task 6: confirmDialog defaults (ui/feedback.ts — zh bytes identical to the retired hardcodes)
     confirmTitle: '确认',
+    // UIUX-G: useDirtyConfirm's discard guard (danger-toned)
+    discardTitle: '放弃未保存的修改？',
+    discardConfirm: '当前编辑内容尚未保存，离开或取消将丢失这些修改。',
     // i18n P1 Task 6: diff.ts >3000-line collapse row (zh byte-identical; named-arg {n})
     loading: '正在加载，请稍候', diffEmpty: '两个版本内容相同',
     diffFolded: '⋯ 中段 {n} 行已折叠（内容较长）⋯',

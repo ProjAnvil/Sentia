@@ -839,6 +839,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
+import { useDirtyConfirm } from '../ui/useDirtyConfirm'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { usePolling } from '../ui/usePolling'
 import { useLongTask } from '../ui/useLongTask'
@@ -913,6 +914,13 @@ const editingSpec = ref(false)
 const editingPlan = ref(false)
 const specDraft = ref('')
 const planDraft = ref('')
+// UIUX-G dirty-guard baselines: captured when editing starts; the draft is
+// dirty when it drifted from its baseline. Cancel and tab switches while
+// dirty go through the discard confirm instead of silently dropping the draft.
+const specDraftBase = ref('')
+const planDraftBase = ref('')
+const specDirty = useDirtyConfirm({ isDirty: () => editingSpec.value && specDraft.value !== specDraftBase.value })
+const planDirty = useDirtyConfirm({ isDirty: () => editingPlan.value && planDraft.value !== planDraftBase.value })
 const specVersions = ref<any[]>([])
 const specViewVer = ref<number | null>(null)
 const specView = ref('')
@@ -1159,8 +1167,11 @@ function syncSpecView() {
   specView.value = vs[0]?.content ?? ''
   resetDiffDefaults()
 }
-function onSpecGroupChange() {
-  editingSpec.value = false // the draft belongs to the original group; switching groups cancels editing
+async function onSpecGroupChange() {
+  // The draft belongs to the original group; switching groups cancels editing —
+  // through the discard guard while dirty (UIUX-G: never drop silently).
+  if (!(await specDirty.confirmDiscard())) return
+  editingSpec.value = false
   syncSpecView()
 }
 function resetDiffDefaults() {
@@ -1168,7 +1179,8 @@ function resetDiffDefaults() {
   diffTarget.value = groupVersions.value[0]?.version ?? null
   diffBase.value = groupVersions.value[1]?.version ?? diffTarget.value
 }
-function toggleCompare() {
+async function toggleCompare() {
+  if (!compareMode.value && !(await specDirty.confirmDiscard())) return // entering compare cancels a dirty draft (UIUX-G)
   compareMode.value = !compareMode.value
   if (compareMode.value) {
     resetDiffDefaults()
@@ -1794,11 +1806,17 @@ async function generateDefaults() {
 }
 
 // ---------- spec / plan editing (§9.4: shard-era saves carry system_requirement_id) ----------
-function editSpec() {
+async function editSpec() {
   if (!canWrite.value) return
-  // The draft starts from the currently viewed version (group's newest / selected version)
-  if (!editingSpec.value) specDraft.value = specView.value || artifacts.value.spec || ''
-  editingSpec.value = !editingSpec.value
+  if (!editingSpec.value) {
+    // The draft starts from the currently viewed version (group's newest / selected version)
+    specDraft.value = specView.value || artifacts.value.spec || ''
+    specDraftBase.value = specDraft.value
+    editingSpec.value = true
+    return
+  }
+  if (!(await specDirty.confirmDiscard())) return // cancel with unsaved edits (UIUX-G)
+  editingSpec.value = false
 }
 async function saveSpec() {
   try {
@@ -1814,10 +1832,16 @@ function viewSpecVersion() {
   const v = groupVersions.value.find((x) => x.version === specViewVer.value)
   if (v) specView.value = v.content
 }
-function editPlan() {
+async function editPlan() {
   if (!canWrite.value) return
-  if (!editingPlan.value) planDraft.value = artifacts.value.plan || ''
-  editingPlan.value = !editingPlan.value
+  if (!editingPlan.value) {
+    planDraft.value = artifacts.value.plan || ''
+    planDraftBase.value = planDraft.value
+    editingPlan.value = true
+    return
+  }
+  if (!(await planDirty.confirmDiscard())) return // cancel with unsaved edits (UIUX-G)
+  editingPlan.value = false
 }
 async function savePlan() {
   try {
