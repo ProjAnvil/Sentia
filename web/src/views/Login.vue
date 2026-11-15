@@ -4,16 +4,19 @@
       <div class="card-body">
         <h2 class="card-title text-2xl">Sentia</h2>
         <p class="text-sm text-base-content/60 -mt-1">{{ t('common.tagline') }}</p>
-        <!-- Semantic sign-in form (review P1, autofill-sign-in-form): visible labels + autocomplete
-             tokens + type=email + required let password managers autofill and mobile keyboards adapt.
-             Placeholders stay for the existing e2e getByPlaceholder selectors. -->
+        <!-- Semantic sign-in form (review P1, autofill-sign-in-form + final I-2): visible labels +
+             autocomplete tokens + inputmode=email + required let password managers autofill and
+             mobile keyboards adapt. Deliberately NOT type="email": account identifiers are not
+             format-enforced (Org invite only requires presence; the backend validates nothing),
+             so the native email check would lock out non-email accounts. -->
         <form class="mt-4 space-y-3" @submit.prevent="submit">
           <div class="space-y-1">
             <label for="login-email" class="text-sm font-medium">{{ t('common.email') }}</label>
             <input
               id="login-email"
               v-model="email"
-              type="email"
+              type="text"
+              inputmode="email"
               name="email"
               autocomplete="username"
               spellcheck="false"

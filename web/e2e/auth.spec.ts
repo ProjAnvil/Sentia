@@ -27,14 +27,15 @@ test.describe('登录', () => {
   })
 })
 
-// 登录表单语义（review P1 2026-11-15，autofill-sign-in-form）：密码管理器/自动填充依赖
-// label 关联 + autocomplete 令牌 + type=email；此前仅 placeholder 兼任标签。
+// 登录表单语义（review P1 2026-11-15，autofill-sign-in-form + 终审 I-2）：密码管理器/自动填充
+// 依赖 label 关联 + autocomplete 令牌；标识框用 inputmode=email 提供移动键盘但不用 type=email
+// 原生校验——系统不强制 email 格式（Org 建号仅 required、后端不校验），原生校验会锁死非邮箱账号。
 test.describe('登录表单语义', () => {
   test('label 关联 + autocomplete 令牌 + email 键盘', async ({ page }) => {
     await page.goto('/login')
 
     const email = page.locator('#login-email')
-    await expect(email).toHaveAttribute('type', 'email')
+    await expect(email).toHaveAttribute('inputmode', 'email')
     await expect(email).toHaveAttribute('autocomplete', 'username')
     await expect(email).toHaveAttribute('required', '')
     await expect(page.locator('label[for="login-email"]')).toBeVisible()
@@ -43,5 +44,16 @@ test.describe('登录表单语义', () => {
     await expect(pw).toHaveAttribute('autocomplete', 'current-password')
     await expect(pw).toHaveAttribute('required', '')
     await expect(page.locator('label[for="login-password"]')).toBeVisible()
+  })
+
+  test('非邮箱格式的账号标识可提交并到达后端（不被原生校验拦截）', async ({ page }) => {
+    await page.goto('/login')
+    await page.locator('#login-email').fill('not-an-email')
+    await page.locator('#login-password').fill('whatever')
+    await page.getByRole('button', { name: '登录' }).click()
+
+    // 原生校验拦截 → 无请求无 toast；到达后端 → AUTH_INVALID_CREDENTIALS toast
+    await expect(page.locator('.toast [data-code="AUTH_INVALID_CREDENTIALS"]')).toBeVisible()
+    await expect(page).toHaveURL(/\/login$/)
   })
 })
