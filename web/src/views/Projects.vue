@@ -8,7 +8,12 @@
         @click="openCreate"
       >{{ t('proj.create') }}</button>
     </div>
-    <div class="card bg-base-100 shadow-sm">
+    <!-- Four-state contract (review #2): failure previously rendered as the empty-guide row,
+         misleading an outage for "no data". Skeleton/error wrap the table; empty guide only
+         renders when a successful load returned zero rows. -->
+    <PageSkeleton v-if="loading" variant="table" :count="4" />
+    <ErrorState v-else-if="error" :error="error" @retry="reload" />
+    <div v-else class="card bg-base-100 shadow-sm overflow-x-auto">
       <table class="table table-zebra">
         <thead><tr><th>ID</th><th>{{ t('proj.colName') }}</th><th>{{ t('proj.colGroup') }}</th><th>{{ t('proj.colFeatureCount') }}</th><th>{{ t('proj.colRepoCount') }}</th><th></th></tr></thead>
         <tbody>
@@ -94,7 +99,8 @@
                 <button class="btn btn-xs btn-ghost text-error" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="removeMember(m)">{{ t('proj.removeBtn') }}</button>
               </td>
             </tr>
-            <tr v-if="!members.length"><td colspan="3" class="text-center opacity-50">{{ t('proj.noMembers') }}</td></tr>
+            <tr v-if="membersLoading"><td colspan="3" class="text-center py-4"><span class="loading loading-sm"></span></td></tr>
+            <tr v-else-if="!members.length"><td colspan="3" class="text-center opacity-50">{{ t('proj.noMembers') }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -127,6 +133,9 @@ import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
+import PageSkeleton from '../ui/PageSkeleton.vue'
+import ErrorState from '../ui/ErrorState.vue'
+import { useAsyncPage } from '../ui/useAsyncPage'
 import { useForm } from '../ui/useForm'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -160,8 +169,19 @@ onUnmounted(() => {
 const canWrite = computed(() => auth.can('feature:write'))
 const deniedText = rbacDeniedText(['feature:write'])
 
-const list = ref<any[]>([])
-const groups = ref<any[]>([])
+// Four-state data source (review #2): _silent per the useAsyncPage contract — failures
+// surface through ErrorState, not toasts. list/groups read off the page data.
+const { data, loading, error, reload } = useAsyncPage(async () => {
+  const [{ data: p }, { data: g }] = await Promise.all([
+    api.get('/projects', { _silent: true }),
+    api.get('/groups', { _silent: true }),
+  ])
+  // After the project set changes (create/delete), sync the top-bar switcher dropdown
+  projectStore.ensureLoaded(true)
+  return { list: p || [], groups: g || [] }
+})
+const list = computed(() => data.value?.list || [])
+const groups = computed(() => data.value?.groups || [])
 const dlg = ref(false)
 const saving = ref(false)
 
@@ -170,6 +190,8 @@ const memberDlg = ref(false)
 const memberProject = ref<any>(null)
 const members = ref<any[]>([])
 const users = ref<any[]>([])
+// Review #9: the empty row used to flash while the fetch was in flight — gate it on load state
+const membersLoading = ref(false)
 const memberForm = ref<{ user_id: number | ''; role: string }>({ user_id: '', role: 'member' })
 // The dropdown lists only non-members, avoiding a silent upsert role change on selection
 const candidateUsers = computed(() =>
@@ -193,14 +215,6 @@ const { form, errors, run, reset } = useForm(
   { id: null as number | null, name: '', description: '', group_name: '开发', start_date: '', end_date: '' },
 )
 
-async function load() {
-  const [{ data }, { data: g }] = await Promise.all([api.get('/projects'), api.get('/groups')])
-  list.value = data
-  groups.value = g
-  // After the project set changes (create/delete), sync the top-bar switcher dropdown
-  projectStore.ensureLoaded(true)
-}
-
 // Jump to that project's repo list: ?project= is adopted by the Layout syncer as the globally selected project (§4.2)
 function goRepos(row: any) {
   router.push({ path: '/materials/repos', query: { project: String(row.id) } })
@@ -223,7 +237,7 @@ async function save() {
       if (form.id) await api.put(`/projects/${form.id}`, form)
       else await api.post('/projects', form)
       dlg.value = false
-      load()
+      reload()
     } catch (e) { toast(errMsg(e), 'error') }
     finally { saving.value = false }
   })
@@ -231,8 +245,10 @@ async function save() {
 async function del(row: any) {
   if (!canWrite.value) return
   if (!(await confirmDialog(t('proj.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
-  await api.delete(`/projects/${row.id}`)
-  load()
+  try {
+    await api.delete(`/projects/${row.id}`)
+  } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
+  reload()
 }
 
 async function openMembers(row: any) {
@@ -240,8 +256,9 @@ async function openMembers(row: any) {
   memberForm.value = { user_id: '', role: 'member' }
   members.value = []
   users.value = []
+  membersLoading.value = true
   memberDlg.value = true
-  try {
+    try {
     const [{ data: m }, { data: u }] = await Promise.all([
       api.get(`/projects/${row.id}/members`), api.get('/users'),
     ])
@@ -249,6 +266,7 @@ async function openMembers(row: any) {
     members.value = m
     users.value = u
   } catch (e) { toast(errMsg(e), 'error') }
+  finally { membersLoading.value = false }
 }
 async function loadMembers() {
   const { data } = await api.get(`/projects/${memberProject.value.id}/members`)
@@ -275,5 +293,4 @@ async function removeMember(m: any) {
     loadMembers()
   } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
 }
-onMounted(load)
 </script>
