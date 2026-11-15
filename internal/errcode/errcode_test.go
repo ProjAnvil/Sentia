@@ -105,18 +105,22 @@ var specTable = []struct {
 	{"STORAGE_MIGRATION_FAILED", 500, "storage migration failed: {err}"},
 	// design-auto-perception D9 (2026-11-15): async embed-model download failure
 	{"EMBED_MODEL_DOWNLOAD_FAILED", 500, "embed model download failed: {err}"},
+	// design-auto-perception §4.2 (2026-11-15): perceive-batch dispatch pair
+	{"PERCEPTION_BATCH_EMPTY", 400, "perception batch accepted no repos: all skipped or denied"},
+	{"PERCEPTION_BATCH_NOT_FOUND", 404, "perception batch not found"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 68 codes (48 spec-table + 2 defect rows + 3 onboarding
+// spec list: exactly the 70 codes (48 spec-table + 2 defect rows + 3 onboarding
 // USER_ rows + 8 SCV engine rows + 2 scvembed docgen rows + 1 rembed embedding
 // row + 1 design-auto-perception clone-budget row + 2 design-auto-perception
-// storage-migration rows + 1 design-auto-perception embed-model download row),
+// storage-migration rows + 1 design-auto-perception embed-model download row +
+// 2 design-auto-perception perceive-batch rows),
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 68 {
-		t.Fatalf("hardcoded spec table must hold 68 codes, got %d", len(specTable))
+	if len(specTable) != 70 {
+		t.Fatalf("hardcoded spec table must hold 70 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

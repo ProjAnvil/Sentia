@@ -156,6 +156,9 @@ export default {
     STORAGE_MIGRATION_FAILED: 'Storage migration failed — see the raw error in the migration status',
     // design-auto-perception D9: async embed-model download failure (GET /settings/embed-model error field)
     EMBED_MODEL_DOWNLOAD_FAILED: 'Embed model download failed — see the raw error in the download status',
+    // design-auto-perception §4.2: perceive-batch dispatch pair
+    PERCEPTION_BATCH_EMPTY: 'Nothing to perceive: every repository was skipped or denied',
+    PERCEPTION_BATCH_NOT_FOUND: 'Perception batch not found',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

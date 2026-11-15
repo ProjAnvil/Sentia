@@ -156,6 +156,9 @@ export default {
     STORAGE_MIGRATION_FAILED: '数据目录迁移失败，请在迁移状态中查看原始错误',
     // design-auto-perception D9: async embed-model download failure (GET /settings/embed-model error field)
     EMBED_MODEL_DOWNLOAD_FAILED: '嵌入模型下载失败，请在下载进度中查看原始错误',
+    // design-auto-perception §4.2: perceive-batch dispatch pair
+    PERCEPTION_BATCH_EMPTY: '无可探查的代码库：全部被跳过或无权限',
+    PERCEPTION_BATCH_NOT_FOUND: '探查批次不存在',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {

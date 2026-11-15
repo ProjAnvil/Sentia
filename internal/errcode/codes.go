@@ -21,6 +21,8 @@ package errcode
 // design-auto-perception spec D6 (2026-11-15) adds the clone-budget guard
 // (+1) and D7 adds the storage-migration pair (+2): 64 + 1 + 2 = 67 registered.
 // D9 (2026-11-15) appends the embed-model download failure (+1): 68 registered.
+// The design-auto-perception batch endpoints (2026-11-15, spec §4.2) append the
+// perception-batch pair (+2): 68 + 2 = 70 registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -139,6 +141,13 @@ const (
 	// failure (PUT /settings only ever rejects synchronously on the provider
 	// enum guard).
 	EMBED_MODEL_DOWNLOAD_FAILED Code = "EMBED_MODEL_DOWNLOAD_FAILED"
+	// Design-auto-perception spec §4.2 (2026-11-15) appends the perceive-batch
+	// dispatch pair (+2): 68 + 2 = 70 registered. POST /api/perceive-batch maps
+	// "nothing was accepted" to the first code; GET /api/perception/batch/:id
+	// (and an append-retry into a stale batch id) maps a missing batch to the
+	// second.
+	PERCEPTION_BATCH_EMPTY     Code = "PERCEPTION_BATCH_EMPTY"
+	PERCEPTION_BATCH_NOT_FOUND Code = "PERCEPTION_BATCH_NOT_FOUND"
 )
 
 func init() {
@@ -381,4 +390,15 @@ func init() {
 	// storage migration: the code rides the GET /settings/embed-model error
 	// field with the raw failure; {err} is that raw error.
 	Register(EMBED_MODEL_DOWNLOAD_FAILED, 500, "embed model download failed: {err}")
+
+	// --- Design-auto-perception batch endpoints (spec §4.2, 2026-11-15) ---
+
+	// server.go handlePerceiveBatch: no repo of the batch was dispatched — every
+	// member was either skipped by the queued/running re-entry guard or denied by
+	// the per-repo entity:write precheck. A fresh batch that accepts nothing
+	// mints no batch id, so there is nothing to poll.
+	Register(PERCEPTION_BATCH_EMPTY, 400, "perception batch accepted no repos: all skipped or denied")
+	// server.go handlePerceptionBatchView (unknown batch id) and
+	// handlePerceiveBatch (append-retry into a batch id no task carries).
+	Register(PERCEPTION_BATCH_NOT_FOUND, 404, "perception batch not found")
 }

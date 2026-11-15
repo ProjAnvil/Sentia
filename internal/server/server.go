@@ -391,6 +391,11 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/repos/:id/perceive", s.handlePerceiveRepo)
 	// Perception-task read side (Task 10 UI polling): latest task status/result.
 	api.Get("/repos/:id/perception/latest", s.handleLatestPerception)
+	// Batch perception dispatch + aggregate status (design-auto-perception spec §4.2, Task 12):
+	// POST /perceive-batch fans one perception task per repo into a batch (append-retry when
+	// batch_id is set); GET /perception/batch/:id is the polling aggregate for the design pages.
+	api.Post("/perceive-batch", s.handlePerceiveBatch)
+	api.Get("/perception/batch/:id", s.handlePerceptionBatchView)
 	api.Get("/repos/:id/files", s.handleRepoFiles)
 	// Single-file content read (UI file viewer): read side; login + read-side RBAC suffice
 	api.Get("/repos/:id/file", s.handleRepoFile)
@@ -2502,6 +2507,30 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	return c.JSON(result)
 }
 
+// parsePerceptionKinds validates and dedupes the kinds payload shared by the single-repo and
+// batch perception dispatch endpoints (design-auto-perception spec §4.2): a non-empty subset of
+// enum/database/redis_key. The empty list and unknown values are error material; callers map
+// both onto 400 VALIDATION_INVALID_PARAM.
+func parsePerceptionKinds(raw []string) ([]string, error) {
+	seen := make(map[string]bool, len(raw))
+	kinds := make([]string, 0, len(raw))
+	for _, k := range raw {
+		switch k {
+		case string(store.DesignKindEnum), string(store.DesignKindDatabase), string(store.DesignKindRedisKey):
+		default:
+			return nil, fmt.Errorf("unknown perception kind: %s", k)
+		}
+		if !seen[k] {
+			seen[k] = true
+			kinds = append(kinds, k)
+		}
+	}
+	if len(kinds) == 0 {
+		return nil, errors.New("kinds must not be empty")
+	}
+	return kinds, nil
+}
+
 // handlePerceiveRepo enqueues one AI perception run (Task 8): kinds must be non-empty and a deduped
 // subset of enum/database/redis_key; a queued/running task on the same repo -> 409;
 // success returns 202 {task_id}. Tasks are executed by the perception consumer wired up in Task 9.
@@ -2517,21 +2546,9 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_BODY, err)
 	}
-	seen := make(map[string]bool, len(body.Kinds))
-	kinds := make([]string, 0, len(body.Kinds))
-	for _, k := range body.Kinds {
-		switch k {
-		case string(store.DesignKindEnum), string(store.DesignKindDatabase), string(store.DesignKindRedisKey):
-		default:
-			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "unknown perception kind: "+k)
-		}
-		if !seen[k] {
-			seen[k] = true
-			kinds = append(kinds, k)
-		}
-	}
-	if len(kinds) == 0 {
-		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kinds must not be empty")
+	kinds, err := parsePerceptionKinds(body.Kinds)
+	if err != nil {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, err)
 	}
 	taskID, err := s.St.EnqueuePerception(id, kinds)
 	if err != nil {
@@ -2543,6 +2560,173 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	}
 	s.St.Audit(u.ID, u.Name, "repo.perceive", "repo", id, fmt.Sprintf("task=%d kinds=%v", taskID, kinds))
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"task_id": taskID})
+}
+
+// batchSkipForbidden is the server-layer skip reason for repos the caller may not write (the
+// per-repo entity:write + project-overlay precheck). The store's re-entry guard emits "running".
+const batchSkipForbidden = "forbidden"
+
+// handlePerceiveBatch dispatches a multi-repo AI perception batch (spec §4.2, Task 12).
+// repo_ids XOR all selects the member set (all=true narrows by project_id; 0/absent = every
+// instance repo). Each repo passes the SAME entity:write + project-overlay gate as
+// handlePerceiveRepo, but a denial becomes skipped[{reason:"forbidden"}] instead of a 403 so a
+// mixed batch still dispatches (partial acceptance is the normal shape). batch_id > 0 appends
+// the retry into that existing batch. Nothing accepted -> 400 PERCEPTION_BATCH_EMPTY (a fresh
+// batch mints no id); an append-retry into a batch no task carries -> 404
+// PERCEPTION_BATCH_NOT_FOUND. No disk precheck: a repo whose clone is still materializing
+// queues normally — clone-on-demand belongs to the consumer (D6, Review Focus 5).
+func (s *Server) handlePerceiveBatch(c *fiber.Ctx) error {
+	var body struct {
+		RepoIDs   []int64  `json:"repo_ids"`
+		All       bool     `json:"all"`
+		ProjectID int64    `json:"project_id"`
+		Kinds     []string `json:"kinds"`
+		BatchID   int64    `json:"batch_id"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if (len(body.RepoIDs) > 0) == body.All {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"exactly one of repo_ids or all=true must be set")
+	}
+	kinds, err := parsePerceptionKinds(body.Kinds)
+	if err != nil {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, err)
+	}
+	if body.BatchID < 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "batch_id must be a positive integer")
+	}
+	repoIDs := body.RepoIDs
+	if body.All {
+		repos, err := s.St.ListRepos(body.ProjectID)
+		if err != nil {
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+		}
+		repoIDs = make([]int64, 0, len(repos))
+		for _, r := range repos {
+			repoIDs = append(repoIDs, r.ID)
+		}
+	}
+	// Per-repo precheck mirroring handlePerceiveRepo's gate (AllowedWithProject over
+	// projectOfRepo), evaluated without the per-denial rbac.denied audit rows a hard 403 would
+	// write — a large batch of foreign repos reports one perception.batch audit entry instead.
+	// A repo row deleted mid-flight resolves to project 0: non-writers get the forbidden skip;
+	// global writers enqueue a task the consumer will fail on the missing repo (tolerated and
+	// retryable on the read side, same family as Review Focus 5).
+	u := userOf(c)
+	skipped := []store.SkipReason{}
+	allowed := make([]int64, 0, len(repoIDs))
+	for _, id := range repoIDs {
+		if !s.St.AllowedWithProject(u, "entity:write", s.projectOfRepo(id)) {
+			skipped = append(skipped, store.SkipReason{RepoID: id, Reason: batchSkipForbidden})
+			continue
+		}
+		allowed = append(allowed, id)
+	}
+	if len(allowed) == 0 {
+		return errcode.Fail(c, errcode.PERCEPTION_BATCH_EMPTY)
+	}
+	newBatchID, accepted, runningSkipped, err := s.St.EnqueuePerceptionBatch(allowed, kinds, body.BatchID)
+	if err != nil {
+		// Append-retry into a batch id no task carries (stale UI id): ErrNotFound by construction.
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.PERCEPTION_BATCH_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	skipped = append(skipped, runningSkipped...)
+	if len(accepted) == 0 {
+		// Every member hit the queued/running guard; a fresh batch accepted nothing, so no
+		// batch id exists to poll.
+		return errcode.Fail(c, errcode.PERCEPTION_BATCH_EMPTY)
+	}
+	s.St.Audit(u.ID, u.Name, "perception.batch", "perception_batch", newBatchID,
+		fmt.Sprintf("batch=%d accepted=%d skipped=%d kinds=%v", newBatchID, len(accepted), len(skipped), kinds))
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+		"batch_id": newBatchID,
+		"accepted": accepted,
+		"skipped":  skipped,
+	})
+}
+
+// perceptionRepoViewDTO serializes store.PerceptionRepoView for the wire with the T11-review
+// contract: zero StartedAt/FinishedAt are omitted entirely (a queued member has neither) and
+// Error renders as null until a member has actually failed.
+type perceptionRepoViewDTO struct {
+	RepoID     int64              `json:"repo_id"`
+	Name       string             `json:"name"`
+	Status     string             `json:"status"`
+	TaskID     int64              `json:"task_id"`
+	Drafts     map[string]int     `json:"drafts"`
+	DraftIDs   map[string][]int64 `json:"draft_ids"`
+	StartedAt  *time.Time         `json:"started_at,omitempty"`
+	FinishedAt *time.Time         `json:"finished_at,omitempty"`
+	Error      *string            `json:"error"`
+}
+
+// perceptionBatchViewDTO is the batch aggregate the design pages poll. Note: an in-flight retry
+// legitimately flips state partial_failed -> running (latest-task basis) — intended, not a bug.
+type perceptionBatchViewDTO struct {
+	State   string                  `json:"state"`
+	Total   int                     `json:"total"`
+	ByState map[string]int          `json:"by_state"`
+	Repos   []perceptionRepoViewDTO `json:"repos"`
+}
+
+// handlePerceptionBatchView serves GET /api/perception/batch/:id (login + the group read-side
+// gate, like every other GET): the BatchView aggregate for UI polling. The id is validated
+// positive explicitly (400 VALIDATION_INVALID_PARAM) before hitting the store — BatchView's
+// ErrNotFound covers <= 0 by construction, but the caller deserves the validation code, not a
+// 404 — and a genuinely missing batch maps to 404 PERCEPTION_BATCH_NOT_FOUND.
+func (s *Server) handlePerceptionBatchView(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil || id <= 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "batch id must be a positive integer")
+	}
+	view, err := s.St.BatchView(id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.PERCEPTION_BATCH_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(toPerceptionBatchDTO(view))
+}
+
+// toPerceptionBatchDTO maps the store view onto the wire DTO: zero times -> nil -> omitted;
+// empty error -> nil -> null. Draft maps pass through (always non-nil objects from BatchView).
+func toPerceptionBatchDTO(v *store.PerceptionBatchView) perceptionBatchViewDTO {
+	out := perceptionBatchViewDTO{
+		State:   v.State,
+		Total:   v.Total,
+		ByState: v.ByState,
+		Repos:   make([]perceptionRepoViewDTO, 0, len(v.Repos)),
+	}
+	for _, r := range v.Repos {
+		dto := perceptionRepoViewDTO{
+			RepoID:   r.RepoID,
+			Name:     r.Name,
+			Status:   r.Status,
+			TaskID:   r.TaskID,
+			Drafts:   r.Drafts,
+			DraftIDs: r.DraftIDs,
+		}
+		if !r.StartedAt.IsZero() {
+			started := r.StartedAt
+			dto.StartedAt = &started
+		}
+		if !r.FinishedAt.IsZero() {
+			finished := r.FinishedAt
+			dto.FinishedAt = &finished
+		}
+		if r.Error != "" {
+			errText := r.Error
+			dto.Error = &errText
+		}
+		out.Repos = append(out.Repos, dto)
+	}
+	return out
 }
 
 // handleLatestPerception read side (Task 9 routes / Task 10 UI polling): the most recent
