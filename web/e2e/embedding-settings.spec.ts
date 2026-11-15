@@ -62,7 +62,9 @@ test.describe('Embedding 设置卡', () => {
       // Legal values only: provider stays local (rembed would download a model on restart)
       await page.getByLabel('Embedding 提供方').selectOption('local')
       await page.getByLabel('Embedding 模型').fill(model)
-      await page.getByRole('button', { name: '保存' }).click()
+      // Scoped to the Embedding group: the sense-interval card (D9) added a second 保存
+      // button to the same page, so a page-wide name match is now ambiguous.
+      await page.getByRole('group', { name: 'Embedding' }).getByRole('button', { name: '保存' }).click()
 
       // Success toast carries the restart wording (M2 explicit save)
       await expectToast(page, /重启服务后生效/)
@@ -105,7 +107,7 @@ test.describe('Embedding 设置卡', () => {
     await page.goto('/settings/general')
     await expect(page.getByRole('group', { name: 'Embedding' })).toBeVisible()
 
-    await page.getByRole('button', { name: '保存' }).click()
+    await page.getByRole('group', { name: 'Embedding' }).getByRole('button', { name: '保存' }).click()
 
     // 403 PERM_DENIED funnels through the coded-toast channel (err.PERM_DENIED copy + data-code)
     await expectToast(page, /无权限/)

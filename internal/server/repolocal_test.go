@@ -207,3 +207,49 @@ func TestDefaultDataDirHome(t *testing.T) {
 		t.Fatalf("DefaultDataDir() = %q starts with a literal ~", got)
 	}
 }
+
+// TestSenseRepoIndexesLinkedLocalRepo (Task 16 regression): repoLocalPath hands SenseRepo the
+// storage LINK, and WalkDir does not follow a symlinked root — pre-fix the walk indexed one
+// bogus "." file the size of the link target and the code-browser / knowledge-base FILE_INDEX
+// e2e specs went empty. The scan must resolve the link and index the real tree underneath.
+func TestSenseRepoIndexesLinkedLocalRepo(t *testing.T) {
+	s, st, fixture := repoLocalFixture(t)
+	fakeRedisVecTable(t, st)
+	st.SetEmbedder(&stubRembedEmbedder{version: "rembed:link-test"})
+	if err := os.MkdirAll(filepath.Join(fixture, "cmd", "svc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture, "cmd", "svc", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := &model.Project{Name: "proj"}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	r := &model.Repo{ProjectID: p.ID, Name: "linked-svc", URL: fixture}
+	if err := st.CreateRepo(r, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := s.SenseRepo(r.ID, true, "")
+	if err != nil {
+		t.Fatalf("SenseRepo: %v", err)
+	}
+	if got, _ := stats["files"].(int); got != 2 {
+		t.Fatalf("indexed files = %v (%v), want 2 (README.md + cmd/svc/main.go)", stats["files"], got)
+	}
+	files, err := st.ListRepoFiles(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]bool{}
+	for _, f := range files {
+		paths[f.Path] = true
+	}
+	if !paths["README.md"] || !paths["cmd/svc/main.go"] {
+		t.Fatalf("indexed paths = %v, want README.md and cmd/svc/main.go", paths)
+	}
+	if paths["."] {
+		t.Fatalf("indexed paths = %v: the symlinked root itself must never be indexed as a \".\" file", paths)
+	}
+}

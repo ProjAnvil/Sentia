@@ -1973,6 +1973,14 @@ func (s *Server) senseRepo(repoID int64, force bool, lang string) (map[string]an
 	if root == "" {
 		return nil, errors.New("repo path is empty")
 	}
+	// repoLocalPath hands back the storage LINK (<root>/repos/<id>) for local repos, and
+	// the WalkDir below does not follow a symlinked root: it lstats the link itself and
+	// indexes one bogus "." file the size of the target path. Resolve the link to the real
+	// tree before indexing (file reads via repoRoot follow the link naturally; the walk
+	// does not — regression pinned by the code-browser/knowledge-base e2e specs).
+	if resolved, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = resolved
+	}
 	head, _ := gitutil.HeadHash(root)
 	s.scanSetHead(repoID, head)
 	// Outer skip (A2-2): HEAD unchanged + an existing index skips the native

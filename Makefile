@@ -80,6 +80,17 @@ cover: ## 语句覆盖率基线：写 coverage.out（已 gitignore），输出�
 cover-web: ## 前端单测覆盖率：vitest --coverage（@vitest/coverage-v8）
 	cd web && npm run test:unit:coverage
 
+# design-auto-perception P0 gate (plan Task 16): aggregate statement coverage of the
+# touched backend packages (perception / gitutil / server — server subsumes the
+# storagemigrate + modeldownload work landed inside internal/server), measured across
+# every internal test package via -coverpkg. Run with -count=1: cached runs do not
+# rewrite the cross-package profile (same reason the plain `cover` target uses it).
+COVERPKG := ./internal/perception,./internal/gitutil,./internal/server
+
+.PHONY: cover-p0
+cover-p0: ## P0 门禁：perception/gitutil/server 聚合语句覆盖率（-coverpkg 跨测试包合并）
+	go test -count=1 ./internal/... -coverpkg=$(COVERPKG) -cover
+
 # ---- 错误码门禁（docs/specs/2026-11-12-error-code-system-spec.md §8/§9） ----
 # 四项检查全部要求零命中，任一命中即非零退出。余量（有意保留、非零白名单）：
 #  [3] *_test.go 中 err.Error() 仅允许：11 处英文子串断言（agent_shard/agent/
