@@ -75,6 +75,14 @@ export interface FeatureDetailCtx {
   groupVersions: ComputedRef<SpecGroup['versions']>
   /** the legacy full group is read-only in the shard era (SpecTab, step 9) */
   legacyReadonly: ComputedRef<boolean>
+  /** entry-level inferred repo map from B2 requirement_repos (FeatureHeaderCard, step 10) */
+  derivedRepos: ComputedRef<Map<number, string>>
+  /** repo display name: current repo.name first, B2 snapshot name fallback (FeatureHeaderCard, step 10) */
+  repoNameOf: (id: number) => string
+  /** system requirements grouped by repo, backend order preserved (SysreqTab, step 7; AcceptanceTab reads it too) */
+  sysreqGroups: ComputedRef<{ repoId: number; repoName: string; items: any[] }[]>
+  /** requirement-entry ambiguity lookup (SysreqTab, step 7) */
+  reqAmbiguity: (rid: number) => string
 }
 
 export const FeatureDetailKey: InjectionKey<FeatureDetailCtx> = Symbol('FeatureDetailCtx')
@@ -266,6 +274,40 @@ export function useFeatureDetail(hooks?: FeatureDetailHooks): FeatureDetailCtx {
     router.replace({ query: q })
   }
 
+  // ---------- Link-chain derived state (moved from the shell with step 6; future homes in the annotations) ----------
+  // Entry-level inference source: requirements[].repos (B2 requirement_repos)
+  const derivedRepos = computed(() => {
+    const m = new Map<number, string>()
+    for (const r of requirements.value) {
+      for (const rr of r.repos || []) m.set(rr.repo_id, rr.repo_name)
+    }
+    return m
+  })
+
+  function repoNameOf(id: number): string {
+    // Prefer the current repo.name (renames take effect immediately); the B2 snapshot name is only a fallback for deleted repos
+    return allRepos.value.find((r) => r.id === id)?.name || derivedRepos.value.get(id) || `#${id}`
+  }
+
+  // System requirements grouped by repo (§9.3; backend return order preserved; no in-group sorting)
+  const sysreqGroups = computed(() => {
+    const groups: { repoId: number; repoName: string; items: any[] }[] = []
+    const idx = new Map<number, number>()
+    for (const sr of sysreqs.value) {
+      const rid = sr.repo_id || 0
+      if (!idx.has(rid)) {
+        idx.set(rid, groups.length)
+        groups.push({ repoId: rid, repoName: sr.repo_name || repoNameOf(rid), items: [] })
+      }
+      groups[idx.get(rid)!].items.push(sr)
+    }
+    return groups
+  })
+
+  function reqAmbiguity(rid: number): string {
+    return requirements.value.find((r) => r.id === rid)?.ambiguity || ''
+  }
+
   const ctx: FeatureDetailCtx = {
     fid, feature, runs, nodes, requirements, artifacts, specVersions, sysreqs, allRepos, sprints,
     canWrite, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
@@ -274,6 +316,7 @@ export function useFeatureDetail(hooks?: FeatureDetailHooks): FeatureDetailCtx {
     specGroupSR, specViewVer, specView, syncSpecView,
     pageData, activeRun, workflowCard, sprintPick, featureRepoIds,
     specGroups, groupVersions, legacyReadonly,
+    derivedRepos, repoNameOf, sysreqGroups, reqAmbiguity,
   }
   provide(FeatureDetailKey, ctx)
   return ctx

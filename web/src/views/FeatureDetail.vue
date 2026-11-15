@@ -344,161 +344,14 @@
               <textarea v-else-if="tab === 'plan' && editingPlan" v-model="planDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
               <pre v-else-if="tab === 'spec'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ specView }}</pre>
               <pre v-else-if="tab === 'plan'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || t('fd.none') }}</pre>
-              <pre v-else-if="tab === 'exploration'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.exploration || t('fd.none') }}</pre>
+              <!-- Exploration tab (batch3 task E step 4): read-only B3 artifact view —
+                   inject-based component; the template block moved in verbatim. -->
+              <ExplorationTab v-else-if="tab === 'exploration'" />
 
-              <!-- C1/§9.4 f: B7 acceptance report = structured matrix (default) + AI conclusion (collapsible).
-                   With system requirements → top-level rows = system requirements (grouped by repo) + requirement-entry summary +
-                   the entry-level legacy test-case section; without, falls back to the requirement-entry matrix (same basis as the B7 engine). -->
-              <div v-else-if="tab === 'acceptance'" class="transition-all duration-200 ease-out">
-                <!-- Stats bar -->
-                <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
-                  <span class="badge badge-sm badge-ghost">{{ matrixSharded ? t('fd.statReqSharded', { n: sysreqs.length }) : t('fd.statReqLegacy', { n: requirements.length }) }}</span>
-                  <span class="badge badge-sm badge-success">{{ t('fd.statCovered', { n: coveredCount }) }}</span>
-                  <span class="badge badge-sm" :class="uncoveredCount ? 'badge-warning' : 'badge-ghost'">{{ t('fd.statUncovered', { n: uncoveredCount }) }}</span>
-                  <span class="badge badge-sm badge-success">{{ t('fd.statPass', { n: resultCount.pass }) }}</span>
-                  <span class="badge badge-sm" :class="resultCount.fail ? 'badge-error' : 'badge-ghost'">{{ t('fd.statFail', { n: resultCount.fail }) }}</span>
-                  <span class="badge badge-sm badge-ghost">{{ t('fd.statNone', { n: resultCount.none }) }}</span>
-                </div>
-                <p v-if="!requirements.length && !sysreqs.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('fd.acceptNoReq') }}</p>
-                <!-- Shard matrix: top-level rows = system requirements, grouped by repo -->
-                <div v-else-if="matrixSharded" class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
-                  <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
-                    <div class="flex items-center gap-2 mb-1">
-                      <button
-                        class="link link-hover text-xs font-semibold"
-                        :title="t('fd.viewRepo', { name: g.repoName })"
-                        @click="jumpEntity(router, 'repo', g.repoId, g.repoName)"
-                      >{{ g.repoName }}</button>
-                      <span class="badge badge-xs badge-ghost">{{ t('fd.countN', { n: g.items.length }) }}</span>
-                    </div>
-                    <table class="table table-sm">
-                      <thead><tr><th>{{ t('fd.colSysreq') }}</th><th>{{ t('fd.colCasesResult') }}</th><th class="w-20">{{ t('fd.colCoverage') }}</th></tr></thead>
-                      <tbody>
-                        <tr
-                          v-for="m in shardRows(g)"
-                          :key="m.sr.id"
-                          :class="m.cases.length ? (m.hasFail ? 'bg-error/5' : '') : 'bg-warning/10'"
-                        >
-                          <td class="text-xs align-top">
-                            {{ m.sr.title }}
-                            <span v-if="m.sr.requirement_id" class="text-base-content/40" :title="t('fd.traceTitle', { title: m.sr.requirement_title || '#' + m.sr.requirement_id })">（{{ m.sr.requirement_title || `#${m.sr.requirement_id}` }}）</span>
-                            <span v-if="reqAmbiguity(m.sr.requirement_id)" class="text-warning" :title="t('fd.ambiguityTitle', { text: reqAmbiguity(m.sr.requirement_id) })">⚠</span>
-                          </td>
-                          <td class="align-top">
-                            <span v-if="!m.cases.length" class="text-xs text-base-content/40">{{ t('fd.noCases') }}</span>
-                            <div v-else class="flex flex-wrap gap-1">
-                              <span
-                                v-for="c in m.cases"
-                                :key="c.id"
-                                class="badge badge-sm"
-                                :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
-                                :title="c.env_runtime || t('fd.envUnmarked')"
-                              >{{ c.title }} · {{ testResultName(c.result) }}</span>
-                            </div>
-                          </td>
-                          <td class="align-top">
-                            <span v-if="m.cases.length" class="badge badge-sm badge-success">{{ t('fd.covered') }}</span>
-                            <span v-else class="badge badge-sm badge-warning">{{ t('fd.uncovered') }}</span>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-                <!-- Matrix (legacy fallback): requirements × test_cases computed frontend-side -->
-                <div v-else class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
-                  <table class="table table-sm">
-                    <thead><tr><th>{{ t('fd.colReq') }}</th><th>{{ t('fd.colCasesResult') }}</th><th class="w-20">{{ t('fd.colCoverage') }}</th></tr></thead>
-                    <tbody>
-                      <tr
-                        v-for="m in matrix"
-                        :key="m.req.id"
-                        :class="m.cases.length ? (m.hasFail ? 'bg-error/5' : '') : 'bg-warning/10'"
-                      >
-                        <td class="text-xs align-top">
-                          {{ m.req.title }}
-                          <span v-if="m.req.ambiguity" class="text-warning" :title="m.req.ambiguity">⚠</span>
-                        </td>
-                        <td class="align-top">
-                          <span v-if="!m.cases.length" class="text-xs text-base-content/40">{{ t('fd.noCases') }}</span>
-                          <div v-else class="flex flex-wrap gap-1">
-                            <span
-                              v-for="c in m.cases"
-                              :key="c.id"
-                              class="badge badge-sm"
-                              :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
-                              :title="c.env_runtime || t('fd.envUnmarked')"
-                            >{{ c.title }} · {{ testResultName(c.result) }}</span>
-                          </div>
-                        </td>
-                        <td class="align-top">
-                          <span v-if="m.cases.length" class="badge badge-sm badge-success">{{ t('fd.covered') }}</span>
-                          <span v-else class="badge badge-sm badge-warning">{{ t('fd.uncovered') }}</span>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <!-- Requirement-entry summary (one level up from shards) + entry-level legacy test-case section -->
-                <template v-if="matrixSharded">
-                  <div class="mt-3">
-                    <h5 class="text-xs font-semibold mb-1">{{ t('fd.reqSummaryTitle') }}</h5>
-                    <ul class="text-xs space-y-1">
-                      <li v-for="s in reqSummary" :key="s.req.id" class="flex items-center gap-1 flex-wrap">
-                        <span>{{ s.req.title }}</span>
-                        <span v-if="s.req.ambiguity" class="text-warning" :title="s.req.ambiguity">⚠</span>
-                        <span class="text-base-content/50">：{{ s.total ? t('fd.reqSummaryLine', { total: s.total, covered: s.covered }) : t('fd.reqSummaryNone') }}</span>
-                      </li>
-                      <li v-if="!reqSummary.length" class="text-base-content/40">{{ t('fd.acceptNoReqParen') }}</li>
-                    </ul>
-                  </div>
-                  <div v-if="legacyMatrix.length" class="mt-3">
-                    <h5 class="text-xs font-semibold mb-1">{{ t('fd.legacyCasesTitle') }}</h5>
-                    <table class="table table-sm">
-                      <tbody>
-                        <tr v-for="m in legacyMatrix" :key="m.req.id" :class="m.hasFail ? 'bg-error/5' : ''">
-                          <td class="text-xs w-40 align-top">{{ m.req.title }}</td>
-                          <td class="align-top">
-                            <div class="flex flex-wrap gap-1">
-                              <span
-                                v-for="c in m.cases"
-                                :key="c.id"
-                                class="badge badge-sm"
-                                :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'"
-                                :title="c.env_runtime || t('fd.envUnmarked')"
-                              >{{ c.title }} · {{ testResultName(c.result) }}</span>
-                            </div>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </template>
-                <!-- Inline gate approval: accept / reject back to B6 -->
-                <div class="flex items-center justify-between mt-3 flex-wrap gap-2">
-                  <button
-                    class="btn btn-error btn-outline btn-sm"
-                    :class="{ 'btn-disabled': !canConfirm }"
-                    :disabled="!b7GateRun"
-                    :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? t('fd.b7NotWaiting') : t('fd.rejectB7Title'))"
-                    @click="rejectB7"
-                  >{{ t('fd.rejectB7Btn') }}</button>
-                  <button
-                    class="btn btn-success btn-sm"
-                    :class="{ 'btn-disabled': !canConfirm }"
-                    :disabled="!b7GateRun"
-                    :title="!canConfirm ? confirmDeniedText : (!b7GateRun ? t('fd.b7NotWaiting') : undefined)"
-                    @click="approveB7"
-                  >{{ t('fd.approveB7Btn') }}</button>
-                </div>
-                <!-- AI conclusions and risks (collapsible, hidden when absent; no markdown rendering, zero deps) -->
-                <details v-if="artifacts.acceptance" class="collapse collapse-arrow bg-base-200 rounded mt-3">
-                  <summary class="collapse-title text-sm font-medium py-2">{{ t('fd.aiSummaryTitle') }}</summary>
-                  <div class="collapse-content">
-                    <pre class="text-xs whitespace-pre-wrap">{{ artifacts.acceptance }}</pre>
-                  </div>
-                </details>
-              </div>
+              <!-- Acceptance tab (C1/§9.4 f, batch3 task E step 6): the B7 report matrix +
+                   inline gate approval live in tabs/AcceptanceTab.vue (inject-based); the
+                   template block and the matrix computeds moved in verbatim. -->
+              <AcceptanceTab v-else-if="tab === 'acceptance'" />
 
               <!-- System requirements tab (§9.3): microservice-level requirement units grouped by repo; input to B4 shard generation -->
               <div v-if="tab === 'sysreq'">
@@ -561,44 +414,16 @@
                 </p>
               </div>
 
-                <!-- cases tab: "edit" on rows; the dialog is TestCaseDialog -->
-              <div v-if="tab === 'cases'">
-                <table class="table table-zebra table-sm">
-                  <thead><tr><th>{{ t('fd.colCase') }}</th><th class="w-28">{{ t('fd.colResult') }}</th><th class="w-16"></th></tr></thead>
-                  <tbody>
-                    <tr v-for="c in artifacts.test_cases || []" :key="c.id">
-                      <td class="text-xs">{{ c.title }}</td>
-                      <td>
-                        <select v-model="c.result" class="select select-bordered select-xs w-full" :disabled="!canTestCase" @change="saveCaseResult(c)">
-                          <option value="">{{ testResultName('') }}</option><option value="pass">{{ testResultName('pass') }}</option><option value="fail">{{ testResultName('fail') }}</option>
-                        </select>
-                      </td>
-                      <td class="text-right">
-                        <button
-                          class="btn btn-xs btn-ghost"
-                          :class="{ 'btn-disabled': !canTestCase }"
-                          :title="canTestCase ? undefined : caseDeniedText"
-                          @click="editingCaseId = c.id; caseDlg = true"
-                        >{{ t('fd.edit') }}</button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div v-if="tab === 'releases'">
-                <div v-for="rel in artifacts.releases || []" :key="rel.id" class="mb-3">
-                  <div class="flex items-center gap-2">
-                    <b>{{ rel.version }}</b>
-                    <span class="badge badge-xs" :class="releaseStatusBadgeClass(rel.status)">{{ releaseStatusName(rel.status) }}</span>
-                    <button class="btn btn-xs btn-ghost" :class="{ 'btn-disabled': !canWrite }" :title="canWrite ? undefined : deniedText" @click="editRelease(rel)">{{ t('fd.edit') }}</button>
-                    <button v-if="rel.status === 'draft'" class="btn btn-xs btn-ghost text-primary" :disabled="archiving === rel.id" @click="archiveRelease(rel)">
-                      <span v-if="archiving === rel.id" class="loading loading-spinner loading-xs"></span>{{ t('fd.archive') }}
-                    </button>
-                  </div>
-                  <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-2 mt-1 max-h-40 overflow-auto">{{ rel.release_note }}</pre>
-                </div>
-                <p v-if="!(artifacts.releases || []).length" class="text-xs text-base-content/40">{{ t('fd.none') }}</p>
-              </div>
+                <!-- Cases tab (C2, batch3 task E step 4): rows + inline result select +
+                     the TestCaseDialog child live in tabs/CasesTab.vue (inject-based);
+                     saved → ctx.load(). The toolbar create entry stays here and
+                     forwards through the tab ref (mounted exactly when the button shows). -->
+                <CasesTab v-if="tab === 'cases'" ref="casesTabRef" />
+              <!-- Releases tab (batch3 task E step 5): props-style tab (appendix §4) —
+                   rows + the ReleaseModal child + the danger-confirmed archive action
+                   live in tabs/ReleasesTab.vue; archiving is a two-way prop (spinner id),
+                   reload refetches the page payload. -->
+              <ReleasesTab v-if="tab === 'releases'" v-model:archiving="archiving" :releases="artifacts.releases" :can-write="canWrite" :denied-text="deniedText" @reload="load" />
 
               <!-- Delivery archive (knowledge-archive spec §5): self-contained T7 tab (own fetch/state);
                    card open(record) → the T8 detail modal below -->
@@ -661,18 +486,6 @@
       <div class="modal-action">
         <button class="btn" @click="repoDlg = false">{{ t('common.cancel') }}</button>
         <button class="btn btn-primary" @click="saveRepos">{{ t('fd.save') }}</button>
-      </div>
-    </AppModal>
-
-    <!-- Release editing (AppModal) -->
-    <AppModal :open="relDlg" :title="t('fd.relEditTitle', { version: relForm.version || '' })" @close="relDlg = false">
-      <div class="space-y-3">
-        <fieldset class="fieldset"><legend class="fieldset-legend">Release Note</legend><textarea v-model="relForm.release_note" class="textarea textarea-bordered w-full" rows="6"></textarea></fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.fieldRollback') }}</legend><textarea v-model="relForm.rollback_note" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
-      </div>
-      <div class="modal-action">
-        <button class="btn" @click="relDlg = false">{{ t('common.cancel') }}</button>
-        <button class="btn btn-primary" @click="saveRelease">{{ t('fd.save') }}</button>
       </div>
     </AppModal>
 
@@ -774,9 +587,6 @@
       </div>
     </AppModal>
 
-    <!-- C2: test-case edit dialog (presetFeatureId=current feature) -->
-    <TestCaseDialog :open="caseDlg" :case-id="editingCaseId" :preset-feature-id="Number(fid)" @close="caseDlg = false" @saved="onCaseSaved" />
-
     <!-- Delivery-archive record detail (knowledge-archive T8): lazy content, featureId-keyed cache -->
     <ArchiveRecordModal :open="archiveDlg" :feature-id="fid" :record="archiveRecord" @close="archiveDlg = false" />
   </div>
@@ -795,7 +605,6 @@ import {
   approveNode, rejectNode, rerunNode, branchNode, updateRequirement, deleteRequirement,
   replaceRequirementRepos, saveSpec as saveSpecApi, savePlan as savePlanApi,
   createSysreq, updateSysreq, deleteSysreq, generateDefaultSysreqs,
-  updateRelease as updateReleaseApi, archiveRelease as archiveReleaseApi, updateTestCaseResult,
   graphImpact, listReposForLink,
 } from '../api/features'
 import { toast, promptDialog, confirmDialog } from '../ui/feedback'
@@ -807,10 +616,13 @@ import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
 import DiffView from '../ui/DiffView.vue'
-import TestCaseDialog from '../ui/TestCaseDialog.vue'
 import ArchiveTab from './features/ArchiveTab.vue'
 import ArchiveRecordModal from './features/ArchiveRecordModal.vue'
 import ExecTab from './features/tabs/ExecTab.vue'
+import ExplorationTab from './features/tabs/ExplorationTab.vue'
+import CasesTab from './features/tabs/CasesTab.vue'
+import ReleasesTab from './features/tabs/ReleasesTab.vue'
+import AcceptanceTab from './features/tabs/AcceptanceTab.vue'
 import { useFeatureDetail } from './features/useFeatureDetail'
 import type { FeatureRecord } from './features/types'
 import { lineDiff, diffCollapsed } from '../ui/diff'
@@ -819,7 +631,7 @@ import { specGroupLabel } from '../ui/specGroups'
 import { useForm } from '../ui/useForm'
 import {
   featureStateName, featureStateBadgeClass, runStatusName, nodeStatusName, nodeStatusBadgeClass,
-  testResultName, releaseStatusName, releaseStatusBadgeClass, repoSourceName,
+  repoSourceName,
   requirementLayerName, groupName,
 } from '../ui/labels'
 
@@ -836,6 +648,7 @@ const {
   tab, tabs, specGroupSR, specViewVer, specView, syncSpecView,
   pageData, activeRun, workflowCard, sprintPick, featureRepoIds,
   specGroups, groupVersions, legacyReadonly,
+  derivedRepos, repoNameOf, sysreqGroups, reqAmbiguity,
 } = useFeatureDetail({
   onApplied: () => { resetBaselines(); syncPolling() },
   onSpecViewSynced: resetDiffDefaults,
@@ -919,16 +732,15 @@ const repoDlg = ref(false)
 const repoPick = ref<number[]>([])
 const repoReason = ref('')
 const currentReq = ref<any>(null)
-const relDlg = ref(false)
-const relForm = ref<any>({})
 const impactDlg = ref(false)
 const impacts = ref<any[]>([])
 const impactTitle = ref('')
+// Releases tab (step 5): the archive spinner id — a two-way prop of tabs/ReleasesTab
 const archiving = ref<number | null>(null)
 
-// C2: test-case dialog
-const caseDlg = ref(false)
-const editingCaseId = ref<number | null>(null)
+// C2: test-case dialog + result select live in tabs/CasesTab.vue (step 4); the
+// toolbar create entry forwards through the tab ref (mounted exactly when the button shows).
+const casesTabRef = ref<InstanceType<typeof CasesTab>>()
 
 // knowledge-archive T8: delivery-archive record modal (lazy full content + per-record cache;
 // Esc/backdrop/close all flip archiveDlg via the modal's close emit)
@@ -1027,98 +839,9 @@ const diffCollapsedHint = computed(() => {
   return diffCollapsed(specContentOf(diffBase.value), specContentOf(diffTarget.value))
 })
 
-// ---------- C1/§9.4 f: B7 acceptance matrix (computed frontend-side, same basis as the B7 engine) ----------
-// With system requirements → the aggregation key becomes bySysReq: top-level rows = system requirements (grouped by repo, rendered via
-// sysreqGroups + shardRows), plus a requirement-entry summary and the entry-level legacy test-case section; without system requirements
-// it falls back to byReq for compatibility (matrix, unchanged behavior).
-const allCases = computed<any[]>(() => artifacts.value.test_cases || [])
-const matrixSharded = computed(() => sysreqs.value.length > 0)
-function shardCases(srId: number): any[] {
-  return allCases.value.filter((c: any) => Number(c.system_requirement_id) === srId)
-}
-// System-requirement rows within a repo group (system requirement × test case)
-function shardRows(g: { items: any[] }) {
-  return g.items.map((sr: any) => {
-    const cases = shardCases(sr.id)
-    return { sr, cases, hasFail: cases.some((c: any) => c.result === 'fail') }
-  })
-}
-// Requirement-entry summary: entry → shard count / covered shard count
-const reqSummary = computed(() =>
-  requirements.value.map((r) => {
-    const srs = sysreqs.value.filter((sr: any) => sr.requirement_id === r.id)
-    const covered = srs.filter((sr: any) => shardCases(sr.id).length > 0).length
-    return { req: r, total: srs.length, covered }
-  }),
-)
-// Entry-level legacy test cases (migration-window leftovers not yet attached to shards), keeping the entry × test-case basis
-const legacyMatrix = computed(() =>
-  requirements.value
-    .map((r) => {
-      const cases = allCases.value.filter((c: any) => !Number(c.system_requirement_id) && c.requirement_id === r.id)
-      return { req: r, cases, hasFail: cases.some((c: any) => c.result === 'fail') }
-    })
-    .filter((m) => m.cases.length),
-)
-// Legacy fallback matrix (when the feature has no system requirements)
-const matrix = computed(() =>
-  requirements.value.map((r) => {
-    const cases = allCases.value.filter((c: any) => c.requirement_id === r.id)
-    return { req: r, cases, hasFail: cases.some((c: any) => c.result === 'fail') }
-  }),
-)
-const coveredCount = computed(() =>
-  matrixSharded.value
-    ? sysreqs.value.filter((sr: any) => shardCases(sr.id).length > 0).length
-    : matrix.value.filter((m) => m.cases.length).length,
-)
-const uncoveredCount = computed(() =>
-  matrixSharded.value ? sysreqs.value.length - coveredCount.value : matrix.value.length - coveredCount.value,
-)
-const resultCount = computed(() => {
-  const all: any[] = artifacts.value.test_cases || []
-  return {
-    pass: all.filter((c) => c.result === 'pass').length,
-    fail: all.filter((c) => c.result === 'fail').length,
-    none: all.filter((c) => !c.result).length,
-  }
-})
-// Runs with a B7 node in waiting_gate (the enable condition for approve/reject buttons)
-const b7GateRun = computed(() =>
-  runs.value.find((r) => (nodes.value[r.id] || []).some((n: any) => n.node_id === 'B7' && n.status === 'waiting_gate')) || null,
-)
-
-async function approveB7() {
-  const run = b7GateRun.value
-  if (!run || !canConfirm.value) return
-  try {
-    // Gate "approve" skips confirmation: the button itself is the explicit approval action (same as the existing decide() convention)
-    await approveNode(run.id, 'B7', t('fd.gateApproveComment'))
-    toast(t('fd.b7ApprovedToast'), 'success')
-    refreshAfterOp()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-async function rejectB7() {
-  const run = b7GateRun.value
-  if (!run || !canConfirm.value) return
-  const value = await promptDialog(t('fd.rejectLabel'), t('fd.rejectB7PromptTitle'), '', true)
-  if (value === null) return
-  try {
-    await rejectNode(run.id, 'B7', { comment: value, reject_target: 'B6' })
-    toast(t('fd.b7RejectedToast'), 'success')
-    refreshAfterOp()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-
 // ---------- C2: test-case create/edit ----------
 function openCaseCreate() {
-  if (!canTestCase.value) return
-  editingCaseId.value = null
-  caseDlg.value = true
-}
-function onCaseSaved() {
-  caseDlg.value = false
-  load()
+  casesTabRef.value?.openCreate()
 }
 
 // ---------- Workflow polling (P0-2) ----------
@@ -1378,31 +1101,6 @@ async function advance() {
   finally { advancing.value = false }
 }
 
-async function saveCaseResult(row: any) {
-  if (!canTestCase.value) return
-  try {
-    await updateTestCaseResult(row.id, row)
-    toast(t('fd.savedToast'), 'success')
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-
-// Archive the release (danger confirm: locked read-only, irreversible)
-async function archiveRelease(rel: any) {
-  const ok = await confirmDialog(
-    t('fd.archiveConfirmBody'),
-    t('fd.archiveConfirmTitle', { version: rel.version }),
-    { tone: 'danger', confirmText: t('fd.archiveConfirmBtn') },
-  )
-  if (!ok) return
-  archiving.value = rel.id
-  try {
-    await archiveReleaseApi(rel.id)
-    toast(t('fd.archivedToast', { version: rel.version }), 'success')
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-  finally { archiving.value = null }
-}
-
 // ---------- PRD upload (A5: useLongTask adds the elapsed counter) ----------
 const prdTask = useLongTask(async () => {
   const form = new FormData()
@@ -1489,20 +1187,9 @@ async function changeSprint() {
 }
 
 // ---------- Microservice declaration area (§9.2): declarations ∪ inference union display ----------
-// Entry-level inference source: requirements[].repos (B2 requirement_repos)
-const derivedRepos = computed(() => {
-  const m = new Map<number, string>()
-  for (const r of requirements.value) {
-    for (const rr of r.repos || []) m.set(rr.repo_id, rr.repo_name)
-  }
-  return m
-})
+// derivedRepos / repoNameOf moved into the ctx with step 6 (AcceptanceTab reads them;
+// they fold into FeatureHeaderCard at step 10).
 const derivedRepoIds = computed(() => new Set(derivedRepos.value.keys()))
-
-function repoNameOf(id: number): string {
-  // Prefer the current repo.name (renames take effect immediately); the B2 snapshot name is only a fallback for deleted repos
-  return allRepos.value.find((r) => r.id === id)?.name || derivedRepos.value.get(id) || `#${id}`
-}
 
 // Union: PRD-level declarations (feature_repos) first, then the remainder from entry inference; sorted by name for stable display
 const microRepos = computed(() => {
@@ -1541,24 +1228,8 @@ async function saveDeclare() {
 // Default-split availability judged by whether the requirement entry (B2 requirement_repos) already has attachments
 const hasRequirementRepos = computed(() => requirements.value.some((r) => (r.repos || []).length))
 
-// Grouped by repo (backend return order preserved; no in-group sorting)
-const sysreqGroups = computed(() => {
-  const groups: { repoId: number; repoName: string; items: any[] }[] = []
-  const idx = new Map<number, number>()
-  for (const sr of sysreqs.value) {
-    const rid = sr.repo_id || 0
-    if (!idx.has(rid)) {
-      idx.set(rid, groups.length)
-      groups.push({ repoId: rid, repoName: sr.repo_name || repoNameOf(rid), items: [] })
-    }
-    groups[idx.get(rid)!].items.push(sr)
-  }
-  return groups
-})
-
-function reqAmbiguity(rid: number): string {
-  return requirements.value.find((r) => r.id === rid)?.ambiguity || ''
-}
+// sysreqGroups / reqAmbiguity moved into the ctx with step 6 (AcceptanceTab reads
+// them; they fold into SysreqTab at step 7).
 
 function openSysreq(sr?: any) {
   if (!canWrite.value) return
@@ -1669,21 +1340,6 @@ async function savePlan() {
     const { data } = await savePlanApi(fid.value, body)
     toast(t('fd.planSavedToast', { version: data.version }), 'success')
     editingPlan.value = false
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-
-// ---------- Releases ----------
-function editRelease(rel: any) {
-  if (!canWrite.value) return
-  relForm.value = { ...rel }
-  relDlg.value = true
-}
-async function saveRelease() {
-  try {
-    await updateReleaseApi(relForm.value.id, relForm.value)
-    relDlg.value = false
-    toast(t('fd.relSavedToast'), 'success')
     load()
   } catch (e) { toast(errMsg(e), 'error') }
 }
