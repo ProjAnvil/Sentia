@@ -338,8 +338,11 @@ func TestModelDownloadDiscardedOnProviderSwitchAway(t *testing.T) {
 	if e == nil {
 		t.Fatalf("discarded state carries no error object: %v", m)
 	}
-	if msg, _ := e["message"].(string); !strings.Contains(msg, "discarded") {
-		t.Fatalf("error message %q must say the model was discarded", msg)
+	// Cross-layer contract: the web UI's discard-benign detection matches this exact
+	// substring (web/src/views/settings/General.vue), so rewording the Go message
+	// silently regresses the card to error styling — pin the wording here.
+	if msg, _ := e["message"].(string); !strings.Contains(msg, "loaded but discarded") {
+		t.Fatalf("error message %q must contain the pinned substring \"loaded but discarded\"", msg)
 	}
 	if !closed.Load() {
 		t.Fatal("the loaded model was not closed on discard — leaked embedder")
