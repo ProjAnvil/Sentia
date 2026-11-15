@@ -84,7 +84,7 @@
             rows="2"
             :placeholder="t('chat.askPh')"
             :disabled="!canChat"
-            @keydown.enter.exact.prevent="send()"
+            @keydown.enter.exact.prevent="onEnterKey"
           ></textarea>
           <button
             class="btn btn-primary"
@@ -156,6 +156,15 @@ async function openSession(id: number) {
   } finally {
     opening.value = false
   }
+}
+
+// IME guard (PM-P0-4): while a Chinese/Japanese/Korean IME is composing, the
+// Enter that confirms the candidate must not send the half-composed text —
+// `keydown.enter.exact` fires for it too (keyCode 229 carries no modifier
+// distinction). e.isComposing is the standard signal across Chromium/FF/Safari.
+function onEnterKey(e: KeyboardEvent) {
+  if (e.isComposing) return
+  void send()
 }
 
 async function send(q0?: string) {
