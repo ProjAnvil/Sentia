@@ -188,6 +188,28 @@ export default {
     errName: '请输入名称', errCode: '请输入代码标识', errRepo: '请选择所属代码库', errJson: 'JSON 格式不正确',
     rejectTitle: '拒绝设计', rejectText: '拒绝后将删除该设计：{name}',
     deleteTitle: '删除设计', deleteTextEnum: '删除枚举设计 {name}？', deleteTextDatabase: '删除数据库设计 {name}？',
+    deleteTextRedis: '删除缓存设计 {name}？',
+    // AI batch perception toolbar/status strip (design-auto-perception §5.1-5.5, Task 15);
+    // keys mirror spec §5.5 (actionAllProject/draftsBadge/skippedBadge/failedBadge are the
+    // shape additions the wireframes need on top of that list)
+    perceive: {
+      action: 'AI 探查', actionAll: '全部仓库 ({n})', actionAllProject: '项目内全部仓库 ({n})',
+      running: '正在探查', runningCount: '{i}/{n} 仓 · 新草稿 {drafts}',
+      draftsBadge: '新草稿 {n}', skippedBadge: '跳过 {n}', failedBadge: '失败 {n}',
+      doneSummary: '探查完成', viewDrafts: '查看草稿', filterDraft: '仅看草稿',
+      confirmAll: '全部确认 ({n})',
+      confirmAllTitle: '确认本次探查的全部草稿？',
+      confirmAllText: '将确认本次探查产生的 {n} 条：{repos}。页面其他草稿不受影响。',
+      confirmedAll: '已确认 {confirmed} 条，跳过 {skipped} 条',
+      dismiss: '关闭',
+      retryFailed: '重试失败仓库', failedPartial: '{n} 个仓库探查失败',
+      noRepo: '暂无可探查的代码库，请先注册代码库',
+      statusAria: 'AI 探查状态', deniedHint: '无权限',
+      pollGiveup: '进度长时间未返回，已停止轮询；任务仍在后台进行',
+      lockedTip: '该仓库已有探查任务在进行',
+      allFailed: '全部仓库探查失败', retryAll: '重试全部',
+      pollSlowdown: '耗时较长，后台继续，完成后自动刷新',
+    },
   },
   // AI perception design (Task 10): Repos inline dispatch + latest polling + draft jump
   perceive: {
@@ -611,14 +633,13 @@ export default {
     create: '录入 Key 设计', searchPh: '搜索 Key / 场景',
     colKey: 'Key 模式', colValueStruct: 'Value 结构', colSerialization: '序列化', colScenario: '使用场景',
     colRepo: '代码库', colFeature: '关联功能',
-    del: '删除',
+    // del/deleteConfirm retired: the migration rides DraftActionsCell + designs.deleteTextRedis
     emptyGuide: '还没有缓存设计——', register: '注册',
     emptyFiltered: '没有匹配的缓存设计，可能已被删除', clearSearch: '清除搜索',
-    entryTitle: '录入 Redis Key 设计', requiredHint: '* 为必填',
+    entryTitle: '录入 Redis Key 设计', editTitle: '编辑 Redis Key 设计', requiredHint: '* 为必填',
     featureOptional: '关联功能（可选）', noFeature: '不关联',
     save: '保存',
     errKey: '请输入 Key 模式', errScenario: '请输入使用场景',
-    deleteConfirm: '删除 {key}？',
   },
   // APIs page (i18n P1 Task 3): group sidebar / entry-point redesign / create-edit / import-export / attach modals
   // (apis-redesign 2026-11-13: zero-group empty card + two-step import wizard keys)

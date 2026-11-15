@@ -1,24 +1,51 @@
 <template>
   <div>
-    <div class="flex justify-end mb-3">
-      <DeniedButton
-        class="btn btn-primary btn-sm"
-        :denied="!canWrite"
-        :denied-reason="deniedText"
-        @click="openCreate"
-      >{{ t('designs.createDatabase') }}</DeniedButton>
-    </div>
+    <!-- Batch perception strip (spec 5.2/5.3): running per-repo badges or the terminal
+         summary + confirm-all; rendered only while a batch is known and not dismissed -->
+    <PerceiveStatusStrip
+      v-if="stripVisible && phase !== 'idle'"
+      v-model:draft-filter-on="draftOnly"
+      :phase="phase"
+      :per-repo="perRepo"
+      :summary="summary"
+      :repos="perceiveRepos"
+      :poll-slowdown="pollSlowdown"
+      :error="perceiveError"
+      :confirming="confirming"
+      @dismiss="onDismissStrip"
+      @confirm-all="onConfirmAll"
+      @retry-failed="retryFailed()"
+    />
 
     <DataTable
       v-model:page="page"
       v-model:keyword="keyword"
-      :rows="list"
+      :rows="rows"
       :loading="loading"
       :error="error"
       :columns="7"
       :searchable="{ placeholder: t('designs.searchDatabase'), predicate: matchRow }"
       @retry="reload"
     >
+      <template #toolbar>
+        <!-- AI batch perception entry (spec 5.1): beside the create button, one instance per page -->
+        <PerceiveToolbar
+          :repos="perceiveRepos"
+          :loading="reposLoading"
+          :phase="phase"
+          :can-write="canWrite"
+          :denied-text="deniedText"
+          :strip-visible="stripVisible"
+          @dispatch="onPerceive"
+          @restore="restoreStrip()"
+        />
+        <DeniedButton
+          class="btn btn-primary btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          @click="openCreate"
+        >{{ t('designs.createDatabase') }}</DeniedButton>
+      </template>
       <template #columns>
         <th>{{ t('designs.name') }}</th><th>{{ t('designs.description') }}</th><th>{{ t('designs.tables') }}</th><th>{{ t('designs.database') }}</th><th>{{ t('designs.repo') }}</th><th>{{ t('designs.status') }}</th><th></th>
       </template>
@@ -119,14 +146,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
+import { toast, confirmDialog } from '../ui/feedback'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
 import { useDesignsCrud } from './designs/useDesignsCrud'
+import { useDesignPerceive } from './designs/useDesignPerceive'
+import PerceiveToolbar from './designs/PerceiveToolbar.vue'
+import PerceiveStatusStrip from './designs/PerceiveStatusStrip.vue'
 import DesignStatusCell from './designs/DesignStatusCell.vue'
 import DraftActionsCell from './designs/DraftActionsCell.vue'
 
@@ -206,4 +237,70 @@ const repoName = (id: number) => repos.value.find((r) => r.id === id)?.name || '
 const dbName = (id: number) => (id ? databases.value.find((d) => d.id === id)?.name || '—' : '—')
 const matchRow = (row: any, kw: string) =>
   `${row.name} ${row.description || ''} ${repoName(row.repo_id)} ${dbName(row.database_id)}`.toLowerCase().includes(kw.toLowerCase())
+
+// ---------- Batch AI perception (design-auto-perception Task 15; composable = T14) ----------
+// ONE instance per page (polling/adopt/single-flight live inside it). The strip's chip
+// toggles the page-side draft filter below; the table keeps working while a poll runs.
+const {
+  repos: perceiveRepos, reposLoading, phase, perRepo, summary,
+  error: perceiveError, stripVisible, pollSlowdown,
+  dispatch, retryFailed, confirmAll, dismissStrip, restoreStrip,
+} = useDesignPerceive('database')
+
+const draftOnly = ref(false)
+// Client-side status filter bound to the strip chip/badge (spec §5.3) — the list itself
+// never reloads mid-poll; only the visible slice narrows.
+const rows = computed(() => (draftOnly.value ? list.value.filter((r) => r.status === 'draft') : list.value))
+
+// Empty selection guard (T14 binding): dispatch([]) would 400 PERCEPTION_BATCH_EMPTY —
+// the toolbar only ever emits 'all' or a non-empty single-repo id, but the page holds the
+// guard as the last line of defense.
+async function onPerceive(target: number[] | 'all') {
+  if (target !== 'all' && target.length === 0) return
+  await dispatch(target)
+}
+
+// Confirm-all (spec 5.3): confirmDialog default tone enumerating per-repo counts + the
+// "other drafts unaffected" note; the double-click guard is ours (T14 binding) — the
+// strip button disables while `confirming` spans the dialog AND the POST.
+const confirming = ref(false)
+async function onConfirmAll() {
+  if (confirming.value) return
+  confirming.value = true
+  try {
+    const withDrafts = perRepo.value.filter((r) => r.draft_ids.length > 0)
+    const n = withDrafts.reduce((s, r) => s + r.draft_ids.length, 0)
+    const byRepo = withDrafts.map((r) => `${r.name}×${r.draft_ids.length}`).join(' · ')
+    const ok = await confirmDialog(
+      t('designs.perceive.confirmAllText', { n, repos: byRepo }),
+      t('designs.perceive.confirmAllTitle'),
+      { confirmText: t('designs.perceive.confirmAll', { n }), cancelText: t('designs.cancel') },
+    )
+    if (!ok) return
+    const res = await confirmAll()
+    if (res) {
+      // {confirmed, skipped} both reported (spec v1.2: manual rejects make confirmed < N)
+      toast(t('designs.perceive.confirmedAll', { confirmed: res.confirmed, skipped: res.skipped }), 'success')
+      // The drained batch hides its filter row; drop the draft slice with it, or the
+      // freshly-confirmed list would read as empty (client-side filter, no other toggle).
+      draftOnly.value = false
+      reload()
+    }
+  } finally {
+    confirming.value = false
+  }
+}
+
+// Dismissing the terminal strip removes the only visible filter toggle with it — always
+// drop the draft slice so the table never ends up filtered with no way back.
+function onDismissStrip() {
+  draftOnly.value = false
+  dismissStrip()
+}
+
+// One reload when the batch settles (spec §5.2: the list never refreshes mid-poll to
+// avoid pagination jumps; adopt-terminal on mount lands here from 'idle' → no fetch).
+watch(phase, (nv, ov) => {
+  if ((nv === 'done' || nv === 'partial_failed') && ov === 'running') reload()
+})
 </script>

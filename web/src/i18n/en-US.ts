@@ -188,6 +188,28 @@ export default {
     errName: 'Name is required', errCode: 'Code is required', errRepo: 'Select a repo', errJson: 'Invalid JSON',
     rejectTitle: 'Reject design', rejectText: 'Rejecting deletes this design: {name}',
     deleteTitle: 'Delete design', deleteTextEnum: 'Delete enum design {name}?', deleteTextDatabase: 'Delete database design {name}?',
+    deleteTextRedis: 'Delete redis key design {name}?',
+    // AI batch perception toolbar/status strip (design-auto-perception §5.1-5.5, Task 15);
+    // keys mirror spec §5.5 (actionAllProject/draftsBadge/skippedBadge/failedBadge are the
+    // shape additions the wireframes need on top of that list)
+    perceive: {
+      action: 'AI Perceive', actionAll: 'All repositories ({n})', actionAllProject: 'All repositories in project ({n})',
+      running: 'Perceiving', runningCount: '{i}/{n} repos · {drafts} new drafts',
+      draftsBadge: 'new drafts {n}', skippedBadge: 'skipped {n}', failedBadge: 'failed {n}',
+      doneSummary: 'Perception complete', viewDrafts: 'View drafts', filterDraft: 'Drafts only',
+      confirmAll: 'Confirm all ({n})',
+      confirmAllTitle: 'Confirm every draft from this perception run?',
+      confirmAllText: 'This will confirm the {n} drafts created by this run: {repos}. Other drafts on this page are unaffected.',
+      confirmedAll: 'Confirmed {confirmed}, skipped {skipped}',
+      dismiss: 'Dismiss',
+      retryFailed: 'Retry failed repos', failedPartial: '{n} repos failed',
+      noRepo: 'No repositories to perceive yet — register a repository first',
+      statusAria: 'AI perception status', deniedHint: 'no permission',
+      pollGiveup: 'Progress has not returned for a long time; polling stopped, the task keeps running in the background',
+      lockedTip: 'A perception task is already running for this repo',
+      allFailed: 'Every repository failed', retryAll: 'Retry all',
+      pollSlowdown: 'This is taking a while; it keeps running in the background and the page refreshes when done',
+    },
   },
   // AI perception entry (Task 10): Repos row dispatch + latest polling + draft jump
   perceive: {
@@ -613,14 +635,13 @@ export default {
     create: 'Add Key Design', searchPh: 'Search key / scenario',
     colKey: 'Key Pattern', colValueStruct: 'Value Structure', colSerialization: 'Serialization', colScenario: 'Scenario',
     colRepo: 'Repo', colFeature: 'Feature',
-    del: 'Delete',
+    // del/deleteConfirm retired: the migration rides DraftActionsCell + designs.deleteTextRedis
     emptyGuide: 'No cache designs yet — ', register: 'Add one',
     emptyFiltered: 'No matching cache designs — they may have been deleted', clearSearch: 'Clear search',
-    entryTitle: 'Add Redis Key Design', requiredHint: '* Required',
+    entryTitle: 'Add Redis Key Design', editTitle: 'Edit Redis Key Design', requiredHint: '* Required',
     featureOptional: 'Feature (optional)', noFeature: 'None',
     save: 'Save',
     errKey: 'Key pattern is required', errScenario: 'Scenario is required',
-    deleteConfirm: 'Delete {key}?',
   },
   // APIs page (i18n P1 Task 3): group sidebar / entry-point redesign / create-edit / import-export / attach modals
   // (apis-redesign 2026-11-13: zero-group empty card + two-step import wizard keys)

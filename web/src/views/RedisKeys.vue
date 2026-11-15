@@ -1,27 +1,54 @@
 <template>
   <div>
-    <div class="flex justify-end mb-3">
-      <DeniedButton
-        class="btn btn-primary btn-sm"
-        :denied="!canWrite"
-        :denied-reason="deniedText"
-        @click="openCreate"
-      >{{ t('rk.create') }}</DeniedButton>
-    </div>
+    <!-- Batch perception strip (spec 5.2/5.3): running per-repo badges or the terminal
+         summary + confirm-all; rendered only while a batch is known and not dismissed -->
+    <PerceiveStatusStrip
+      v-if="stripVisible && phase !== 'idle'"
+      v-model:draft-filter-on="draftOnly"
+      :phase="phase"
+      :per-repo="perRepo"
+      :summary="summary"
+      :repos="perceiveRepos"
+      :poll-slowdown="pollSlowdown"
+      :error="perceiveError"
+      :confirming="confirming"
+      @dismiss="onDismissStrip"
+      @confirm-all="onConfirmAll"
+      @retry-failed="retryFailed()"
+    />
 
     <DataTable
       v-model:page="page"
       v-model:keyword="keyword"
-      :rows="list"
+      :rows="rows"
       :loading="loading"
       :error="error"
-      :columns="8"
+      :columns="9"
       :highlight-id="highlightId"
       :searchable="{ placeholder: t('rk.searchPh'), predicate: matchKey }"
       @retry="reload"
     >
+      <template #toolbar>
+        <!-- AI batch perception entry (spec §5.1/5.4): beside the create button, one instance per page -->
+        <PerceiveToolbar
+          :repos="perceiveRepos"
+          :loading="reposLoading"
+          :phase="phase"
+          :can-write="canWrite"
+          :denied-text="deniedText"
+          :strip-visible="stripVisible"
+          @dispatch="onPerceive"
+          @restore="restoreStrip()"
+        />
+        <DeniedButton
+          class="btn btn-primary btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          @click="openCreate"
+        >{{ t('rk.create') }}</DeniedButton>
+      </template>
       <template #columns>
-        <th>{{ t('rk.colKey') }}</th><th>TTL</th><th>{{ t('rk.colValueStruct') }}</th><th>{{ t('rk.colSerialization') }}</th><th>{{ t('rk.colScenario') }}</th><th>{{ t('rk.colRepo') }}</th><th>{{ t('rk.colFeature') }}</th><th></th>
+        <th>{{ t('rk.colKey') }}</th><th>TTL</th><th>{{ t('rk.colValueStruct') }}</th><th>{{ t('rk.colSerialization') }}</th><th>{{ t('rk.colScenario') }}</th><th>{{ t('rk.colRepo') }}</th><th>{{ t('rk.colFeature') }}</th><th>{{ t('designs.status') }}</th><th></th>
       </template>
       <template #row="{ row, highlighted }">
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
@@ -32,8 +59,17 @@
           <td class="max-w-64 truncate" :title="row.scenario">{{ row.scenario }}</td>
           <td>{{ row.repo_name }}</td>
           <td>{{ features.find(f => f.id === row.feature_id)?.title || '—' }}</td>
-          <td class="text-right">
-            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('rk.del') }}</DeniedButton>
+          <td><DesignStatusCell :status="row.status" :source="row.source" /></td>
+          <td class="text-right whitespace-nowrap">
+            <DraftActionsCell
+              :status="row.status"
+              :can-write="canWrite"
+              :denied-text="deniedText"
+              @confirm="confirmRow(row)"
+              @reject="rejectRow(row)"
+              @edit="openEdit(row)"
+              @delete="del(row)"
+            />
           </td>
         </tr>
       </template>
@@ -47,13 +83,15 @@
       </template>
     </DataTable>
 
-    <!-- Entry (AppModal + useForm: key, purpose required) -->
-    <AppModal :open="dlg" :title="t('rk.entryTitle')" @close="dlg = false">
+    <!-- Entry (AppModal + useForm: key, purpose required; edit locks repo ownership and the
+         natural key (repo_id, key_pattern) — the legacy PUT full-replaces content only) -->
+    <AppModal :open="dlg" :title="editing ? t('rk.editTitle') : t('rk.entryTitle')" @close="dlg = false">
       <div class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('rk.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('rk.colRepo') }}</legend>
-          <select v-model="form.repo_id" class="select select-bordered w-full">
+          <!-- repo ownership is immutable after create (PUT rejects repo_id changes), locked when editing -->
+          <select v-model="form.repo_id" class="select select-bordered w-full" :disabled="!!editing">
             <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
           </select>
         </fieldset>
@@ -66,6 +104,7 @@
         </fieldset>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('rk.colKey') }}<span class="text-error" aria-hidden="true">*</span></legend>
+          <!-- key_pattern is the natural key (repo_id, key_pattern), immutable after create -->
           <input
             v-model="form.key_pattern"
             class="input input-bordered w-full"
@@ -73,6 +112,7 @@
             :class="{ 'input-error': errors.key_pattern }"
             :aria-invalid="!!errors.key_pattern"
             :aria-describedby="errors.key_pattern ? 'err-key_pattern' : undefined"
+            :disabled="!!editing"
           />
           <p v-if="errors.key_pattern" id="err-key_pattern" class="text-xs text-error mt-1" role="alert">{{ t('rk.errKey') }}</p>
         </fieldset>
@@ -94,7 +134,7 @@
         </fieldset>
       </div>
       <div class="modal-action">
-        <button class="btn" @click="dlg = false">{{ t('common.cancel') }}</button>
+        <button class="btn" @click="dlg = false">{{ t('designs.cancel') }}</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
           <span v-if="saving" class="loading loading-spinner loading-sm"></span>{{ t('rk.save') }}
         </button>
@@ -104,30 +144,28 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { api, errMsg } from '../api/http'
+import { api } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
-import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
-import { rbacDeniedText } from '../ui/labels'
-import { useAuth } from '../stores/auth'
+import { useDesignsCrud } from './designs/useDesignsCrud'
+import { useDesignPerceive } from './designs/useDesignPerceive'
+import PerceiveToolbar from './designs/PerceiveToolbar.vue'
+import PerceiveStatusStrip from './designs/PerceiveStatusStrip.vue'
+import DesignStatusCell from './designs/DesignStatusCell.vue'
+import DraftActionsCell from './designs/DraftActionsCell.vue'
 
 const { t } = useI18n()
-const auth = useAuth()
-const canWrite = computed(() => auth.can('entity:write'))
-const deniedText = rbacDeniedText(['entity:write'])
 
 const route = useRoute()
 const router = useRouter()
 const page = ref(1)
 const keyword = ref('')
-const dlg = ref(false)
-const saving = ref(false)
 
 // P1-7 jump context (redis_key entity target page)
 const highlightId = ref<number | null>(null)
@@ -148,43 +186,130 @@ const { form, errors, run, reset } = useForm(
   { repo_id: null as number | null, feature_id: 0, key_pattern: '', ttl: '', value_struct: '', serialization: '', scenario: '' },
 )
 
-const { data, loading, error, reload } = useAsyncPage(async () => {
-  const [{ data: l }, { data: r }, { data: f }] = await Promise.all([
-    api.get('/redis-keys', { _silent: true }),
-    api.get('/repos', { _silent: true, _skipProject: true }),
-    api.get('/features', { _silent: true, _skipProject: true }),
-  ])
-  return { list: l || [], repos: r || [], features: f || [] }
+// List projection of GET /redis-keys (joins repo_name server-side; status/source power the
+// shared draft cells, spec §5.4)
+interface RedisKeyRow {
+  id: number
+  repo_id: number
+  repo_name: string
+  feature_id: number
+  key_pattern: string
+  ttl: string
+  value_struct: string
+  serialization: string
+  scenario: string
+  status: string
+  source: string
+}
+
+// Migrated onto useDesignsCrud (Task 15, spec §5.4): dialog state machine, draft
+// confirm/reject, delete and RBAC are the shared ones; the legacy domain stays explicit —
+// the 3-way load (keys + repos + features), the search predicate, and the PUT echo body
+// (repo_id/key_pattern immutable; status/source never travel: transitions go through
+// confirm/reject, §4.4).
+const crud = useDesignsCrud<RedisKeyRow>({
+  apiBase: '/redis-keys',
+  displayName: (row) => row.key_pattern,
+  i18nKeys: {
+    rejectText: 'designs.rejectText', rejectTitle: 'designs.rejectTitle',
+    deleteText: 'designs.deleteTextRedis', deleteTitle: 'designs.deleteTitle',
+  },
+  load: async (): Promise<{ list: RedisKeyRow[]; repos: any[]; features: any[] }> => {
+    const [{ data: l }, { data: r }, { data: f }] = await Promise.all([
+      api.get('/redis-keys', { _silent: true }),
+      api.get('/repos', { _silent: true, _skipProject: true }),
+      api.get('/features', { _silent: true, _skipProject: true }),
+    ])
+    return { list: l || [], repos: r || [], features: f || [] }
+  },
+  // PUT full replacement (legacy family): repo ownership and the natural key echo the row;
+  // content fields come from the form. status/source are server-managed (confirm/reject).
+  buildPutBody: (editing, form) => ({
+    id: editing.id,
+    repo_id: editing.repo_id,
+    key_pattern: editing.key_pattern,
+    feature_id: form.feature_id,
+    ttl: form.ttl,
+    value_struct: form.value_struct,
+    serialization: form.serialization,
+    scenario: form.scenario,
+  }),
+  reset,
+  createForm: () => ({ repo_id: repos.value[0]?.id ?? null }),
+  editForm: (row) => ({ repo_id: row.repo_id, feature_id: row.feature_id || 0, key_pattern: row.key_pattern, ttl: row.ttl || '', value_struct: row.value_struct || '', serialization: row.serialization || '', scenario: row.scenario || '' }),
 })
-const list = computed(() => data.value?.list || [])
+const { data, loading, error, reload, list, canWrite, deniedText, dlg, saving, editing, openCreate, openEdit, submit, confirmRow, rejectRow, del } = crud
+const save = () => submit(run, form)
+
 const repos = computed(() => data.value?.repos || [])
 const features = computed(() => data.value?.features || [])
 
 const matchKey = (row: any, kw: string) =>
   `${row.key_pattern} ${row.scenario || ''} ${row.repo_name || ''}`.toLowerCase().includes(kw.toLowerCase())
 
-// No permission guards: every write entry is a DeniedButton, which intercepts a denied
-// click with an explaining toast before these handlers can run (disabled-semantics matrix).
-function openCreate() {
-  reset({ repo_id: repos.value[0]?.id ?? null })
-  dlg.value = true
+// ---------- Batch AI perception (design-auto-perception Task 15; composable = T14) ----------
+// ONE instance per page (polling/adopt/single-flight live inside it). The strip's chip
+// toggles the page-side draft filter below; the table keeps working while a poll runs.
+const {
+  repos: perceiveRepos, reposLoading, phase, perRepo, summary,
+  error: perceiveError, stripVisible, pollSlowdown,
+  dispatch, retryFailed, confirmAll, dismissStrip, restoreStrip,
+} = useDesignPerceive('redis_key')
+
+const draftOnly = ref(false)
+// Client-side status filter bound to the strip chip/badge (spec §5.3) — the list itself
+// never reloads mid-poll; only the visible slice narrows.
+const rows = computed(() => (draftOnly.value ? list.value.filter((r) => r.status === 'draft') : list.value))
+
+// Empty selection guard (T14 binding): dispatch([]) would 400 PERCEPTION_BATCH_EMPTY —
+// the toolbar only ever emits 'all' or a non-empty single-repo id, but the page holds the
+// guard as the last line of defense.
+async function onPerceive(target: number[] | 'all') {
+  if (target !== 'all' && target.length === 0) return
+  await dispatch(target)
 }
-async function save() {
-  await run(async () => {
-    saving.value = true
-    try {
-      await api.post('/redis-keys', form)
-      dlg.value = false
-      reload()
-    } catch (e) { toast(errMsg(e), 'error') }
-    finally { saving.value = false }
-  })
-}
-async function del(row: any) {
-  if (!(await confirmDialog(t('rk.deleteConfirm', { key: row.key_pattern }), undefined, { tone: 'danger' }))) return
+
+// Confirm-all (spec 5.3): confirmDialog default tone enumerating per-repo counts + the
+// "other drafts unaffected" note; the double-click guard is ours (T14 binding) — the
+// strip button disables while `confirming` spans the dialog AND the POST.
+const confirming = ref(false)
+async function onConfirmAll() {
+  if (confirming.value) return
+  confirming.value = true
   try {
-    await api.delete(`/redis-keys/${row.id}`)
-    reload()
-  } catch (e) { toast(errMsg(e), 'error') }
+    const withDrafts = perRepo.value.filter((r) => r.draft_ids.length > 0)
+    const n = withDrafts.reduce((s, r) => s + r.draft_ids.length, 0)
+    const byRepo = withDrafts.map((r) => `${r.name}×${r.draft_ids.length}`).join(' · ')
+    const ok = await confirmDialog(
+      t('designs.perceive.confirmAllText', { n, repos: byRepo }),
+      t('designs.perceive.confirmAllTitle'),
+      { confirmText: t('designs.perceive.confirmAll', { n }), cancelText: t('designs.cancel') },
+    )
+    if (!ok) return
+    const res = await confirmAll()
+    if (res) {
+      // {confirmed, skipped} both reported (spec v1.2: manual rejects make confirmed < N)
+      toast(t('designs.perceive.confirmedAll', { confirmed: res.confirmed, skipped: res.skipped }), 'success')
+      // The drained batch hides its filter row; drop the draft slice with it, or the
+      // freshly-confirmed list would read as empty (client-side filter, no other toggle).
+      draftOnly.value = false
+      reload()
+    }
+  } finally {
+    confirming.value = false
+  }
 }
+
+// Dismissing the terminal strip removes the only visible filter toggle with it — always
+// drop the draft slice so the table never ends up filtered with no way back.
+function onDismissStrip() {
+  draftOnly.value = false
+  dismissStrip()
+}
+
+// One reload when the batch settles (spec §5.2: the list never refreshes mid-poll to
+// avoid pagination jumps; adopt-terminal on mount lands here from 'idle' → no fetch).
+watch(phase, (nv, ov) => {
+  if ((nv === 'done' || nv === 'partial_failed') && ov === 'running') reload()
+})
 </script>
