@@ -108,3 +108,19 @@ test.describe('侧栏导航', () => {
     await expect(page).toHaveURL(/\/sprints$/)
   })
 })
+
+// 路由 404 兜底（review P1 2026-11-15）：未知地址此前白屏（router 无 catch-all）。
+test.describe('路由 404 兜底', () => {
+  test('已登录：未知地址渲染 404 页并保留侧栏导航', async ({ page }) => {
+    await login(page, PM)
+    await page.goto('/no-such-page')
+    await expect(page.getByText('页面不存在')).toBeVisible()
+    // 渲染在 Layout 内：主导航仍在
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
+  })
+
+  test('未登录：未知地址被守卫送回 /login', async ({ page }) => {
+    await page.goto('/no-such-page')
+    await expect(page).toHaveURL(/\/login$/)
+  })
+})

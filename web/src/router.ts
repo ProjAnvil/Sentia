@@ -62,6 +62,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'org', redirect: '/settings/org' },
       { path: 'audit', redirect: '/settings/audit' },
       { path: 'projects', redirect: '/materials/projects' },
+      // Route-level 404 (review P1): inside Layout so logged-in users keep navigation;
+      // the auth guard still sends anonymous users to /login. Must stay LAST.
+      { path: '/:pathMatch(.*)*', component: () => import('./views/NotFound.vue') },
     ],
   },
   // Onboarding routes (spec UI §2.1): full-screen pages outside Layout.
@@ -71,6 +74,16 @@ const routes: RouteRecordRaw[] = [
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })
+
+// Post-deploy stale-chunk fallback (review P1): a lazy route import fails with one of these
+// messages after the app version that served the current document was replaced. A full
+// reload picks up the new asset set and re-lands on the intended route.
+router.onError((error, to) => {
+  const msg = String(error?.message || '')
+  if (to && /dynamically imported module|Importing a module script failed/i.test(msg)) {
+    window.location.assign(to.fullPath)
+  }
+})
 
 // Onboarding guard (spec UI §1): decision table lives in routerNav.ts (unit-tested
 // there). stores/auth has no static import back into this module (it pulls the

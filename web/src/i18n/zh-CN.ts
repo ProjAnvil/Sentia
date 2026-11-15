@@ -42,6 +42,7 @@ export default {
   },
   common: {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',
+    notFound: '页面不存在', notFoundDesc: '地址不存在或已被移动。', backHome: '返回首页',
     allProjects: '全部项目', manageProjects: '管理项目 →', projectScope: '全局项目范围',
     settingsSections: '设置分区', noSections: '当前角色无可访问的设置分区，如需配置请联系系统管理员。',
     openNav: '打开导航', activeGroup: '当前用户组',

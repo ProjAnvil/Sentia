@@ -42,6 +42,7 @@ export default {
   },
   common: {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',
+    notFound: 'Page not found', notFoundDesc: 'This address does not exist or has moved.', backHome: 'Back to home',
     allProjects: 'All projects', manageProjects: 'Manage projects →', projectScope: 'Global project scope',
     settingsSections: 'Sections', noSections: 'No settings sections available for your role. Contact an administrator.',
     openNav: 'Open navigation', activeGroup: 'Active group',
