@@ -4,16 +4,19 @@
 // the store on every call (a settings change is visible on the next call); the loop
 // body is exercised through its seams (interval / repos / sense / sleep) so no real
 // timer is ever started — a disabled round must not even list repos (it only parks at
-// the fixed check cadence), an enabled round scans every repo sequentially with
-// SenseRepo(id, false, "") semantics (the HEAD-unchanged skip is SenseRepo's own
-// concern, not the loop's), a failing repo is logged and the round continues, and a
-// setting flipped on later is picked up after the disabled check cadence. Store uses
-// OpenPlain (no vec0 in the test binary, see mcpserver_test.go).
+// the fixed check cadence), an enabled round parks for the interval FIRST and then
+// scans every repo sequentially with SenseRepo(id, false, "") semantics (the retired
+// scheduler's time.After order: no boot-time scan storm; the HEAD-unchanged skip is
+// SenseRepo's own concern, not the loop's), a failing repo is logged and the round
+// continues, and a setting flipped on later is picked up after the disabled check
+// cadence. Store uses OpenPlain (no vec0 in the test binary, see mcpserver_test.go).
 package server
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -151,48 +154,50 @@ func TestSenseLoopCancelledCtxIsNoop(t *testing.T) {
 }
 
 // TestSenseLoopEnabledRoundScansAllRepos (TestSenseLoopSkipsUnchanged in the brief):
-// an enabled round scans every repo sequentially with the exact SenseRepo(id, false,
-// "") call shape — the HEAD-unchanged skip lives inside SenseRepo, so the loop always
-// calls through and lets it decide. A failing repo is logged and the round continues
-// with the remaining repos; afterwards the loop parks for the configured interval.
+// an enabled round waits out the interval, then scans every repo sequentially with the
+// exact SenseRepo(id, false, "") call shape — the HEAD-unchanged skip lives inside
+// SenseRepo, so the loop always calls through and lets it decide. A failing repo is
+// logged and the round continues with the remaining repos. Wait-then-scan order (the
+// retired scheduler's time.After semantics): the interval park strictly precedes the
+// first scan of the round.
 func TestSenseLoopEnabledRoundScansAllRepos(t *testing.T) {
-	var calls []senseCall
-	var slept []time.Duration
+	var ops []string // interleaved park/scan order — pins wait-then-scan
 	deps := senseLoopDeps{
 		interval: func() time.Duration { return 5 * time.Minute },
 		repos: func() ([]model.Repo, error) {
 			return []model.Repo{{ID: 1}, {ID: 2}, {ID: 3}}, nil
 		},
 		sense: func(repoID int64, force bool, lang string) error {
-			calls = append(calls, senseCall{repoID, force, lang})
+			ops = append(ops, fmt.Sprintf("sense:%d:%v:%q", repoID, force, lang))
 			if repoID == 2 {
 				return errors.New("boom") // one repo fails; the round must continue
 			}
 			return nil
 		},
 		sleep: func(ctx context.Context, d time.Duration) bool {
-			slept = append(slept, d)
-			return false
+			ops = append(ops, fmt.Sprintf("sleep:%v", d))
+			return len(ops) == 1 // first park runs the round; the second exits the loop
 		},
 	}
 	runSenseLoop(context.Background(), deps)
-	want := []senseCall{{1, false, ""}, {2, false, ""}, {3, false, ""}}
-	if len(calls) != len(want) {
-		t.Fatalf("sense calls = %v, want %v (failure must not stop the round)", calls, want)
+	want := []string{
+		"sleep:5m0s", // wait out the interval BEFORE scanning (time.After semantics)
+		"sense:1:false:\"\"", "sense:2:false:\"\"", "sense:3:false:\"\"",
+		"sleep:5m0s", // park again for the next round (returns false → exit)
 	}
-	for i, c := range calls {
-		if c != want[i] {
-			t.Fatalf("sense call %d = %+v, want %+v", i, c, want[i])
+	if len(ops) != len(want) {
+		t.Fatalf("round ops = %v, want %v (failure must not stop the round)", ops, want)
+	}
+	for i := range want {
+		if ops[i] != want[i] {
+			t.Fatalf("round op %d = %q, want %q", i, ops[i], want[i])
 		}
-	}
-	if len(slept) != 1 || slept[0] != 5*time.Minute {
-		t.Fatalf("post-round sleeps = %v, want exactly one 5m park", slept)
 	}
 }
 
 // TestSenseLoopPicksUpEnablement: disabled rounds park at the check cadence without
-// exiting; once the setting flips on, the very next round scans (interval changes
-// apply next round — the resolver is re-read every round).
+// exiting; once the setting flips on, the round parks for the interval and then scans
+// (interval changes apply next round — the resolver is re-read every round).
 func TestSenseLoopPicksUpEnablement(t *testing.T) {
 	rounds := 0
 	scans := 0
@@ -212,27 +217,31 @@ func TestSenseLoopPicksUpEnablement(t *testing.T) {
 			return nil
 		},
 		sleep: func(ctx context.Context, d time.Duration) bool {
-			// Rounds 1-2 are disabled check parks; round 3's park ends the loop.
-			return rounds <= 2
+			// Parks 1-2 are the disabled checks (continue); park 3 waits out the enabled
+			// interval (continue → the scan runs); park 4 ends the loop.
+			return scans == 0
 		},
 	}
 	runSenseLoop(context.Background(), deps)
-	if rounds != 3 {
-		t.Fatalf("interval reads = %d, want 3 (two disabled checks + one enabled round)", rounds)
+	if rounds != 4 {
+		t.Fatalf("interval reads = %d, want 4 (two disabled checks + enabled wait + next read)", rounds)
 	}
 	if scans != 1 {
-		t.Fatalf("scans = %d, want 1 (the first enabled round scans)", scans)
+		t.Fatalf("scans = %d, want 1 (the first enabled round scans after its park)", scans)
 	}
 }
 
 // TestSenseLoopListFailureParks: a failed repo listing is logged and the round ends
-// without any scan call; the loop parks for the full interval and retries next round.
+// without any scan call; the next round (after another full interval park) retries.
 func TestSenseLoopListFailureParks(t *testing.T) {
 	sensed, slept := 0, 0
 	deps := senseLoopDeps{
 		interval: func() time.Duration { return 5 * time.Minute },
 		repos: func() ([]model.Repo, error) {
-			return nil, errors.New("db gone")
+			if slept == 0 {
+				return nil, errors.New("db gone")
+			}
+			return nil, nil
 		},
 		sense: func(repoID int64, force bool, lang string) error {
 			sensed++
@@ -240,15 +249,15 @@ func TestSenseLoopListFailureParks(t *testing.T) {
 		},
 		sleep: func(ctx context.Context, d time.Duration) bool {
 			slept++
-			return false
+			return slept < 2
 		},
 	}
 	runSenseLoop(context.Background(), deps)
 	if sensed != 0 {
 		t.Fatalf("scans after list failure = %d, want 0", sensed)
 	}
-	if slept != 1 {
-		t.Fatalf("parks after list failure = %d, want 1", slept)
+	if slept != 2 {
+		t.Fatalf("parks = %d, want 2 (interval before the failed round + before the retry read)", slept)
 	}
 }
 
@@ -269,7 +278,7 @@ func TestSenseLoopStopsBetweenRepos(t *testing.T) {
 			}
 			return nil
 		},
-		sleep: func(ctx context.Context, d time.Duration) bool { return false },
+		sleep: func(ctx context.Context, d time.Duration) bool { return true },
 	}
 	runSenseLoop(ctx, deps)
 	if len(calls) != 1 || calls[0] != 1 {
@@ -304,5 +313,59 @@ func TestSenseLoopProductionWiring(t *testing.T) {
 	cancel()
 	if deps.sleep(ctx, time.Hour) {
 		t.Fatal("production sleep on done ctx = true, want false (immediate stop, no waiting)")
+	}
+}
+
+// TestSenseSeamScvFailureLoggedOnSuccess (final review C1): a successful SenseRepo
+// round must hand its stats to LogScvStepFailure with the "sense-loop" scope — SCV
+// step failures ride inside stats as partial success and the unattended loop must not
+// swallow them (register call-site precedent) — and schedule the graph rebuild. A
+// failed round triggers neither side effect and propagates the error.
+func TestSenseSeamScvFailureLoggedOnSuccess(t *testing.T) {
+	stats := map[string]any{"scv": map[string]any{"error": map[string]any{"step": "structure"}}}
+	var scanArgs []senseCall
+	var logged []struct {
+		scope  string
+		repoID int64
+		stats  map[string]any
+	}
+	touched := 0
+	sealed := senseSeam(
+		func(repoID int64, force bool, lang string) (map[string]any, error) {
+			scanArgs = append(scanArgs, senseCall{repoID, force, lang})
+			if repoID == 2 {
+				return nil, errors.New("boom")
+			}
+			return stats, nil
+		},
+		func(scope string, repoID int64, st map[string]any) {
+			logged = append(logged, struct {
+				scope  string
+				repoID int64
+				stats  map[string]any
+			}{scope, repoID, st})
+		},
+		func() { touched++ },
+	)
+	if err := sealed(1, false, ""); err != nil {
+		t.Fatalf("seam on successful scan = %v, want nil", err)
+	}
+	if err := sealed(2, false, ""); err == nil {
+		t.Fatal("seam on failed scan = nil, want the propagated error")
+	}
+	want := []senseCall{{1, false, ""}, {2, false, ""}}
+	if len(scanArgs) != len(want) {
+		t.Fatalf("scan calls = %v, want %v", scanArgs, want)
+	}
+	for i, c := range scanArgs {
+		if c != want[i] {
+			t.Fatalf("scan call %d = %+v, want %+v", i, c, want[i])
+		}
+	}
+	if len(logged) != 1 || logged[0].scope != "sense-loop" || logged[0].repoID != 1 || !reflect.DeepEqual(logged[0].stats, stats) {
+		t.Fatalf("scv log calls = %+v, want exactly one (\"sense-loop\", repo 1, the SenseRepo stats)", logged)
+	}
+	if touched != 1 {
+		t.Fatalf("graph touches = %d, want 1 (success only)", touched)
 	}
 }

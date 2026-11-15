@@ -5,14 +5,15 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"sentia/internal/chatbot"
 	"sentia/internal/demo"
-	"sentia/internal/gitutil"
 	"sentia/internal/graph"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
@@ -112,6 +113,9 @@ func serve() {
 	migrateEnvSetting(st, "SENTIA_LLM_KEY", "llm.key")
 	migrateEnvSetting(st, "SENTIA_LLM_MODEL", "llm.model")
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
+	// One-time migration onto the sense loop's hot settings key (final review C1) — must
+	// run before Server.Run starts the loop, which reads the key every round.
+	migrateSenseIntervalSetting(st)
 	// Default admin (created on first startup; password overridable via SENTIA_ADMIN_PASSWORD).
 	adminPass := envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
@@ -149,35 +153,18 @@ func serve() {
 	}
 	// Rebuild the graph after Knot table creation and legacy API migration (at first startup graph.New precedes engine table creation/migration).
 	g.Refresh()
-	// Scheduler: daily environment probing (A11); periodic repo HEAD change checks with incremental
-	// perception (A2-2; interval configurable via repo.sense_interval / SENTIA_REPO_SENSE_INTERVAL,
-	// default 10m; SenseRepo auto-skips repos with unchanged HEAD — no rebuild without changes).
+	// Scheduler: daily environment probing (A11) — nothing else. The periodic repo-sense
+	// arm that used to live here (final review C1) was retired: the server-side sense
+	// loop (Server.Run -> runSenseLoop, driven by the hot repo.senseIntervalMinutes
+	// setting, migrated above) is the single periodic scanner; keeping this arm too ran
+	// two concurrent scanners over every repo.
 	go func() {
 		probeTicker := time.NewTicker(24 * time.Hour)
 		defer probeTicker.Stop()
-		for {
-			select {
-			case <-probeTicker.C:
-				if results := probe.RunAll(srvProbeDisabled(st)); len(results) > 0 {
-					if err := st.ReplaceProbes(results); err != nil {
-						log.Println("scheduled probe failed: ", err)
-					}
-				}
-			case <-time.After(repoSenseInterval(st)):
-				repos, err := st.ListRepos(0)
-				if err != nil {
-					continue
-				}
-				for _, r := range repos {
-					if r.LocalPath != "" || gitutil.IsRemoteURL(r.URL) {
-						stats, err := srv.SenseRepo(r.ID, false, "")
-						if err != nil {
-							log.Printf("repo %d incremental perception failed: %v", r.ID, err)
-							continue
-						}
-						// SCV failures are partial success — logged here, never fatal (D-2 surfaces them later).
-						server.LogScvStepFailure("sense", r.ID, stats)
-					}
+		for range probeTicker.C {
+			if results := probe.RunAll(srvProbeDisabled(st)); len(results) > 0 {
+				if err := st.ReplaceProbes(results); err != nil {
+					log.Println("scheduled probe failed: ", err)
 				}
 			}
 		}
@@ -218,22 +205,41 @@ func srvProbeDisabled(st *store.Store) []string {
 	return strings.Split(v, ",")
 }
 
-// repoSenseInterval: A2-2 background incremental perception interval — the repo.sense_interval setting wins
-// (configurable in the settings page, duration like 5m/30s), the SENTIA_REPO_SENSE_INTERVAL environment
-// variable is the fallback, default 10m; empty/invalid/non-positive all fall back to the default.
-func repoSenseInterval(st *store.Store) time.Duration {
-	const def = 10 * time.Minute
-	v := st.GetSetting("repo.sense_interval")
-	if v == "" {
-		v = os.Getenv("SENTIA_REPO_SENSE_INTERVAL")
+// migrateSenseIntervalSetting performs the one-time migration onto the hot sense-loop key
+// repo.senseIntervalMinutes (final review C1): the pre-branch scheduler read the legacy
+// repo.sense_interval setting (a duration string) with SENTIA_REPO_SENSE_INTERVAL as its env
+// fallback and a 10m default, and that scheduler is now retired in favor of the server-side
+// runSenseLoop driven by the new key. Precedence: an existing new-key value always wins — the
+// literal "0" is an explicit opt-out and must survive; else the legacy setting; else the env;
+// else the shipped default "10" (the pre-branch deployment was always-on at 10m, so an
+// unconfigured instance must stay on, not silently disable). Legacy duration strings convert
+// to whole minutes, sub-minute intervals rounding up (the new key is integer minutes and "0"
+// would disable); invalid/non-positive legacy values meant the 10m default under the old
+// resolver and fall through the same way.
+func migrateSenseIntervalSetting(st *store.Store) {
+	const newKey = "repo.senseIntervalMinutes"
+	if st.GetSetting(newKey) != "" {
+		return
 	}
-	if v == "" {
-		return def
+	for _, src := range []struct{ name, val string }{
+		{"repo.sense_interval", st.GetSetting("repo.sense_interval")},
+		{"SENTIA_REPO_SENSE_INTERVAL", os.Getenv("SENTIA_REPO_SENSE_INTERVAL")},
+	} {
+		if src.val == "" {
+			continue
+		}
+		d, err := time.ParseDuration(src.val)
+		if err != nil || d <= 0 {
+			continue
+		}
+		mins := int(math.Ceil(d.Minutes()))
+		if mins < 1 {
+			mins = 1
+		}
+		_ = st.SetSetting(newKey, strconv.Itoa(mins))
+		log.Printf("setting %s migrated from %s (%s = %d minute(s))", newKey, src.name, src.val, mins)
+		return
 	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d <= 0 {
-		log.Printf("invalid repo perception interval %q, falling back to default %s", v, def)
-		return def
-	}
-	return d
+	_ = st.SetSetting(newKey, "10")
+	log.Printf("setting %s defaulted to 10 (pre-branch scheduler default: always-on 10m)", newKey)
 }

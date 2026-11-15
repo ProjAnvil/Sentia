@@ -176,12 +176,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	return s, nil
 }
 
-// notifyGateWebhook pushes a gate.pending event to ci.webhook (skipped when unset).
+// notifyGateWebhook pushes a gate.pending event to the ci.webhook setting (skipped when
+// unset). The setting is the only source at runtime: a legacy SENTIA_CI_WEBHOOK env is
+// migrated onto it once at boot (cmd/sentia migrateEnvSetting), never read here.
 func (s *Server) notifyGateWebhook(featureID int64, nodeID, title string) {
 	url := s.St.GetSetting("ci.webhook")
-	if url == "" {
-		url = os.Getenv("SENTIA_CI_WEBHOOK")
-	}
 	if url == "" {
 		return
 	}
@@ -1308,8 +1307,11 @@ func repoCloneTimeoutSeconds(v string) time.Duration {
 
 // settingRepoSenseInterval is the settings key driving the periodic sense loop
 // (design-auto-perception D9): minutes between unattended re-scans of every repo;
-// default "0" = disabled. There is deliberately no SENTIA_REPO_SENSE_INTERVAL env —
-// the audit confirmed no predecessor to migrate, the setting is the only source.
+// default "0" = disabled. The setting is the only runtime source; the pre-branch
+// repo.sense_interval setting and SENTIA_REPO_SENSE_INTERVAL env are migrated onto it
+// once at boot (cmd/sentia migrateSenseIntervalSetting, final review C1 — that same
+// ruling also retired main.go's duplicate scheduler, leaving this loop the only
+// periodic scanner).
 const settingRepoSenseInterval = "repo.senseIntervalMinutes"
 
 // senseLoopDisabledPoll is the re-check cadence while repo.senseIntervalMinutes is
@@ -1353,16 +1355,31 @@ func (s *Server) senseLoopDeps() senseLoopDeps {
 	return senseLoopDeps{
 		interval: func() time.Duration { return senseInterval(s.St) },
 		repos:    func() ([]model.Repo, error) { return s.St.ListRepos(0) },
-		sense: func(repoID int64, force bool, lang string) error {
-			_, err := s.SenseRepo(repoID, force, lang)
-			if err == nil {
-				// Material may have changed (handleScanRepo / post-registration
-				// auto-perception precedent): schedule the debounced graph rebuild.
-				s.touchGraph()
-			}
-			return err
-		},
-		sleep: senseLoopSleep,
+		sense:    senseSeam(s.SenseRepo, LogScvStepFailure, s.touchGraph),
+		sleep:    senseLoopSleep,
+	}
+}
+
+// senseSeam adapts one SenseRepo call into the loop's sense seam (final review C1): on
+// success the embedded SCV step failures are logged — SenseRepo reports them as partial
+// success inside stats and the unattended loop must not swallow them (the register
+// call-site precedent, LogScvStepFailure("register", ...)) — and the debounced graph
+// rebuild is scheduled (material may have changed, handleScanRepo precedent). On error
+// neither side effect fires; the error propagates and the loop logs and continues.
+// scan/logger/touch are parameters so the success/failure branches are unit-testable
+// without a repo fixture.
+func senseSeam(
+	scan func(repoID int64, force bool, lang string) (map[string]any, error),
+	scvLog func(scope string, repoID int64, stats map[string]any),
+	touch func(),
+) func(repoID int64, force bool, lang string) error {
+	return func(repoID int64, force bool, lang string) error {
+		stats, err := scan(repoID, force, lang)
+		if err == nil {
+			scvLog("sense-loop", repoID, stats)
+			touch()
+		}
+		return err
 	}
 }
 
@@ -1380,10 +1397,13 @@ func senseLoopSleep(ctx context.Context, d time.Duration) bool {
 
 // runSenseLoop is the periodic repo sense loop body (D9). Each round hot-reads the
 // interval — 0 parks the loop at the fixed check cadence instead of exiting, so an
-// interval configured later applies on the next check; when enabled, every repo is
-// re-scanned sequentially via SenseRepo(id, false, "") — the HEAD-unchanged skip
-// inside SenseRepo keeps unchanged repos cheap, and force=false is what makes that
-// path active. Scan failures are only logged and the round continues (the next round
+// interval configured later applies on the next check; when enabled, the loop first
+// parks for the interval and then re-scans every repo sequentially via SenseRepo(id,
+// false, "") — wait-then-scan is the retired main.go scheduler's time.After semantics
+// (first scan one interval after boot, no boot-time scan storm), preserved because the
+// migration default keeps legacy deployments always-on. The HEAD-unchanged skip inside
+// SenseRepo keeps unchanged repos cheap, and force=false is what makes that path
+// active. Scan failures are only logged and the round continues (the next round
 // retries); repo scanning is deliberately sequential, no per-repo parallelism. ctx
 // cancellation stops the loop promptly, including between two repos.
 func runSenseLoop(ctx context.Context, d senseLoopDeps) {
@@ -1394,6 +1414,9 @@ func runSenseLoop(ctx context.Context, d senseLoopDeps) {
 				return
 			}
 			continue
+		}
+		if !d.sleep(ctx, interval) {
+			return
 		}
 		repos, err := d.repos()
 		if err != nil {
@@ -1406,9 +1429,6 @@ func runSenseLoop(ctx context.Context, d senseLoopDeps) {
 			if err := d.sense(r.ID, false, ""); err != nil {
 				log.Printf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err)
 			}
-		}
-		if !d.sleep(ctx, interval) {
-			return
 		}
 	}
 }
@@ -4081,12 +4101,12 @@ func (s *Server) finalizeRelease(featureID int64) {
 	s.fireWebhook(rel.ID)
 }
 
-// fireWebhook delivers the release event to SENTIA_CI_WEBHOOK (async; delivery state persisted for retries).
+// fireWebhook delivers the release event to the ci.webhook setting (async; delivery state
+// persisted for retries). The setting is the only source at runtime: a legacy
+// SENTIA_CI_WEBHOOK env is migrated onto it once at boot (cmd/sentia migrateEnvSetting),
+// never read here.
 func (s *Server) fireWebhook(releaseID int64) {
 	url := s.St.GetSetting("ci.webhook")
-	if url == "" {
-		url = os.Getenv("SENTIA_CI_WEBHOOK") // fallback for legacy deployments
-	}
 	if url == "" {
 		_ = s.St.SetReleaseWebhookStatus(releaseID, "未配置 CI Webhook（设置页配置）")
 		return
