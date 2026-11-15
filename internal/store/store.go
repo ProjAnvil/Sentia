@@ -5,6 +5,7 @@ package store
 import (
 	"fmt"
 	"log"
+	"sync/atomic"
 	"time"
 
 	sentiavc "github.com/asg017/sqlite-vec-go-bindings/ncruces"
@@ -36,10 +37,19 @@ var gormLogger = gormlogger.New(
 
 // Store is the persistence layer of Sentia. The material graph and the RAG index share one SQLite database (PRD D1).
 type Store struct {
-	db    *gorm.DB
-	Emb   Embedder
+	db *gorm.DB
+	// emb is the active embedder. It is swapped AT RUNTIME by the D9 model
+	// download slot (server/modeldownload.go) while index reads and searches
+	// are in flight, so access is atomic: a bare field swap would be a data
+	// race (T8 review). Boxed because atomic.Pointer needs one stable pointee
+	// type — atomic.Value would panic across the different concrete embedder
+	// types that share this interface (local, rembed, test stubs).
+	emb   atomic.Pointer[embedderBox]
 	vault *secrets.Vault
 }
+
+// embedderBox wraps one Embedder for atomic.Pointer storage.
+type embedderBox struct{ emb Embedder }
 
 // SetVault injects the credential encryptor (for storing settings secrets).
 func (s *Store) SetVault(v *secrets.Vault) { s.vault = v }
@@ -51,12 +61,24 @@ type Embedder interface {
 }
 
 // SetEmbedder injects (or swaps) the embedder after open — the settings-driven provider reload
-// shape. The retrieval domain (EmbedderVersion) follows the active embedder.
-func (s *Store) SetEmbedder(emb Embedder) { s.Emb = emb }
+// shape. The retrieval domain (EmbedderVersion) follows the active embedder. The swap is atomic
+// (D9 hot reload swaps from a background goroutine while readers run); readers must go through
+// Embedder, never the field.
+func (s *Store) SetEmbedder(emb Embedder) { s.emb.Store(&embedderBox{emb}) }
+
+// Embedder returns the active embedder (nil before one is injected). Every
+// read side (index writes, searches, version checks) goes through here so a
+// concurrent SetEmbedder swap is race-free.
+func (s *Store) Embedder() Embedder {
+	if b := s.emb.Load(); b != nil {
+		return b.emb
+	}
+	return nil
+}
 
 // EmbedderVersion reports the active retrieval domain: the writing embedder's version, or the
 // local-v1 fallback when it is nil or pre-versioning. Index writes and searches are both keyed on it.
-func (s *Store) EmbedderVersion() string { return embedderVersion(s.Emb) }
+func (s *Store) EmbedderVersion() string { return embedderVersion(s.Embedder()) }
 
 // Open opens (creating if needed) the SQLite database and runs migrations.
 func Open(path string, emb Embedder) (*Store, error) {
@@ -72,7 +94,8 @@ func Open(path string, emb Embedder) (*Store, error) {
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(4) // SQLite has a single writer; avoid WAL contention
-	s := &Store{db: db, Emb: emb}
+	s := &Store{db: db}
+	s.SetEmbedder(emb)
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
@@ -105,7 +128,8 @@ func OpenPlain(path string, emb Embedder) (*Store, error) {
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(4)
-	s := &Store{db: db, Emb: emb}
+	s := &Store{db: db}
+	s.SetEmbedder(emb)
 	if err := s.migrateBase(); err != nil {
 		return nil, err
 	}

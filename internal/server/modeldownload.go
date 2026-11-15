@@ -21,7 +21,11 @@
 // follows via the VersionedEmbedder contract, so stale vectors are re-embedded
 // lazily by domain, not by this task). A switch away from rembed swaps the
 // local hash embedder back in synchronously (no download involved; the
-// settings never lie about the active provider — D9's hot-reload principle).
+// settings never lie about the active provider — D9's hot-reload principle)
+// — and an in-flight download whose target went away that way is DISCARDED
+// (closed, never swapped in; T8 review). Runner chaining after a settled
+// attempt is ownership-guarded by slot identity so two runners can never
+// double-run one ref (T8 review).
 package server
 
 import (
@@ -174,18 +178,21 @@ func (s *Server) maybeStartEmbedModelDownload() {
 // time: while a download runs, a newer trigger is NOT lost — the runner
 // re-reads the settings after it settles and chains to the newest target —
 // but it is also not interruptible (the HTTP stream cannot be aborted
-// mid-file without risking a torn cache entry).
+// mid-file without risking a torn cache entry). The spawned runner owns the
+// slot it is handed; slot identity (pointer) is what later tells it apart
+// from a newer runner.
 func (s *Server) startEmbedModelDownload(ref string) {
 	s.embedModelMu.Lock()
 	if s.embedModelSlot != nil && s.embedModelSlot.State == embedModelStateDownloading {
 		s.embedModelMu.Unlock()
 		return
 	}
-	s.embedModelSlot = &modelDownloadSlot{
+	slot := &modelDownloadSlot{
 		State: embedModelStateDownloading, Model: ref, Started: time.Now(),
 	}
+	s.embedModelSlot = slot
 	s.embedModelMu.Unlock()
-	go s.runEmbedModelDownload(ref)
+	go s.runEmbedModelDownload(ref, slot)
 }
 
 // runEmbedModelDownload is the background task: download+load the ref, then
@@ -193,30 +200,56 @@ func (s *Server) startEmbedModelDownload(ref string) {
 // settling — success OR failure — the settings are re-read: a target that
 // changed while this task ran chains into the next iteration immediately
 // (two rapid PUTs, e.g. provider then model from one settings save, must not
-// strand the second). A panic is contained: it settles the slot instead of
-// killing the process (runStorageMigration precedent).
-func (s *Server) runEmbedModelDownload(firstRef string) {
-	ref := firstRef
+// strand the second). Chaining is ownership-guarded (embedModelChainNext):
+// a newer runner spawned after this runner's slot settled owns the target
+// now, and this one must stop instead of double-running it. A panic is
+// contained: it settles the slot instead of killing the process
+// (runStorageMigration precedent).
+func (s *Server) runEmbedModelDownload(firstRef string, firstSlot *modelDownloadSlot) {
+	ref, mySlot := firstRef, firstSlot
 	for {
-		s.runEmbedModelDownloadOne(ref)
-		next := s.embedModelTargetRef()
-		if next == "" || next == ref || s.St.EmbedderVersion() == rembedVersionDomain(next) {
+		s.runEmbedModelDownloadOne(ref, mySlot)
+		next := s.embedModelChainNext(mySlot, ref)
+		if next == "" {
 			return
 		}
 		ref = next
 		s.embedModelMu.Lock()
-		s.embedModelSlot = &modelDownloadSlot{
+		mySlot = &modelDownloadSlot{
 			State: embedModelStateDownloading, Model: ref, Started: time.Now(),
 		}
+		s.embedModelSlot = mySlot
 		s.embedModelMu.Unlock()
 	}
 }
 
-// runEmbedModelDownloadOne is one download+load+swap attempt for a single ref.
-func (s *Server) runEmbedModelDownloadOne(ref string) {
+// embedModelChainNext decides the chaining step after one settled attempt:
+// the next ref to download, or "" when this runner must stop. The settings
+// re-read happens OUTSIDE embedModelMu (no DB IO under the slot lock), but
+// the ownership decision is taken under it: startEmbedModelDownload replaces
+// s.embedModelSlot exactly when it spawns a newer runner, so if the settled
+// slot is no longer the current pointer, a newer runner owns the target and
+// chaining here would double-run it (duplicate fetch, leaked model,
+// contradictory terminal state — T8 review).
+func (s *Server) embedModelChainNext(settled *modelDownloadSlot, ref string) string {
+	next := s.embedModelTargetRef()
+	if next == "" || next == ref || s.St.EmbedderVersion() == rembedVersionDomain(next) {
+		return ""
+	}
+	s.embedModelMu.Lock()
+	defer s.embedModelMu.Unlock()
+	if s.embedModelSlot != settled {
+		return "" // superseded by a newer runner; the target is its job now
+	}
+	return next
+}
+
+// runEmbedModelDownloadOne is one download+load+swap attempt for a single
+// ref, settling the runner-owned slot.
+func (s *Server) runEmbedModelDownloadOne(ref string, mySlot *modelDownloadSlot) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.embedModelFail(fmt.Errorf("model download panic: %v", r))
+			s.embedModelFail(mySlot, fmt.Errorf("model download panic: %v", r))
 		}
 	}()
 	loader := s.embedModelLoad
@@ -224,48 +257,63 @@ func (s *Server) runEmbedModelDownloadOne(ref string) {
 		loader = defaultEmbedModelLoader
 	}
 	emb, err := loader(ref, func(bytes, total int64) {
-		s.embedModelSet(func(slot *modelDownloadSlot) { slot.Bytes, slot.Total = bytes, total })
+		s.embedModelSet(mySlot, func(slot *modelDownloadSlot) { slot.Bytes, slot.Total = bytes, total })
 	})
 	if err != nil {
-		s.embedModelFail(err)
+		s.embedModelFail(mySlot, err)
+		return
+	}
+	// Provider-switch discard (T8 review): the settings may have moved off
+	// rembed — or to another ref — while the download ran. A PUT of
+	// llm.embed_provider=local has already swapped the local embedder in, so
+	// swapping this model in NOW would resurrect a provider the user just
+	// switched away from. Close and discard instead; the slot settles failed
+	// with the reason, and the chain step (if the target merely moved to a
+	// new ref) fetches the newest one.
+	if s.embedModelTargetRef() != ref {
+		if c, ok := emb.(interface{ Close() error }); ok {
+			_ = c.Close()
+		}
+		s.embedModelFail(mySlot, fmt.Errorf(
+			"model %q loaded but discarded: the embed settings changed (llm.embed_provider left rembed or the model ref moved) while the download was running", ref))
 		return
 	}
 	// The atomic swap-in: until this instant every Embed call kept using the
 	// old provider; from here on new work picks up the new model and the
-	// retrieval domain (rembed:<ref>) follows it. NOTE (pre-existing shape,
-	// ledger for final review): Store.Emb readers do not lock, so the swap
-	// races with in-flight Embed calls in a narrow window; SetEmbedder is the
-	// brief's designated consume and the boot path swaps the same way.
+	// retrieval domain (rembed:<ref>) follows it. SetEmbedder stores through
+	// an atomic pointer (store.Embedder), so concurrent Embed calls are
+	// race-free.
 	s.St.SetEmbedder(emb)
 	doneRef := ref
-	s.embedModelSet(func(slot *modelDownloadSlot) {
+	s.embedModelSet(mySlot, func(slot *modelDownloadSlot) {
 		slot.State = embedModelStateDone
 		slot.Model = doneRef
 	})
 }
 
-// embedModelSet mutates the running slot under the lock (no-op once the slot
-// is no longer the running one — migrateSet precedent).
-func (s *Server) embedModelSet(fn func(slot *modelDownloadSlot)) {
+// embedModelSet mutates the runner-owned slot under the lock; a no-op once
+// the slot is no longer current or no longer running (migrateSet precedent,
+// tightened to slot identity by the T8 review).
+func (s *Server) embedModelSet(slot *modelDownloadSlot, fn func(*modelDownloadSlot)) {
 	s.embedModelMu.Lock()
 	defer s.embedModelMu.Unlock()
-	if s.embedModelSlot != nil && s.embedModelSlot.State == embedModelStateDownloading {
-		fn(s.embedModelSlot)
+	if s.embedModelSlot == slot && slot.State == embedModelStateDownloading {
+		fn(slot)
 	}
 }
 
-// embedModelFail settles the running slot on failed with the flattened raw
-// error string, coded EMBED_MODEL_DOWNLOAD_FAILED — the async failure
+// embedModelFail settles the runner-owned slot on failed with the flattened
+// raw error string, coded EMBED_MODEL_DOWNLOAD_FAILED — the async failure
 // surface: the PUT never fails for download problems, everything is read via
 // GET (STORAGE_MIGRATION_FAILED precedent).
-func (s *Server) embedModelFail(err error) {
+func (s *Server) embedModelFail(slot *modelDownloadSlot, err error) {
 	s.embedModelMu.Lock()
 	defer s.embedModelMu.Unlock()
-	if s.embedModelSlot == nil || s.embedModelSlot.State != embedModelStateDownloading {
+	if s.embedModelSlot != slot || slot.State != embedModelStateDownloading {
 		return
 	}
-	s.embedModelSlot.State = embedModelStateFailed
-	s.embedModelSlot.Err = &scanErr{
+	slot.State = embedModelStateFailed
+	slot.Err = &scanErr{
 		Code:    string(errcode.EMBED_MODEL_DOWNLOAD_FAILED),
 		Message: flattenErrMessage(err.Error()),
 	}

@@ -2,7 +2,8 @@
 // General.storage.spec.ts: Settings → General Data directory card (design-auto-perception D7,
 // Task 6) — the current path renders read-only with the stored storage.dataDir value (empty →
 // follow-the-startup-root copy); storage.dataDirLocked=true (startup --data/SENTIA_DATA override)
-// drops the Modify button and shows the explanation copy instead; otherwise「修改」opens the
+// drops the Modify button and shows the explanation copy instead; otherwise the Modify ("xiugai")
+// button opens the
 // wizard modal (AppModal) whose confirm POSTs /settings/storage/migrate _silent — 400
 // STORAGE_DATADIR_INVALID and 409 CONFLICT surface inline via errMsg (the real errText
 // data-code channel, same mock shape as General.embedding.spec) — then polls

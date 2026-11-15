@@ -14,6 +14,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -274,5 +275,111 @@ func TestModelDownloadFailureKeepsOld(t *testing.T) {
 	}
 	if got := st.EmbedderVersion(); got != "rembed:old/model" {
 		t.Fatalf("EmbedderVersion after the retried failure = %q, want rembed:old/model", got)
+	}
+}
+
+// closableStubRembed is stubRembedEmbedder plus a Close recorder, for the
+// discard path: the loaded model must be closed, not leaked.
+type closableStubRembed struct {
+	stubRembedEmbedder
+	closed *atomic.Bool
+}
+
+func (e *closableStubRembed) Close() error { e.closed.Store(true); return nil }
+
+// TestModelDownloadDiscardedOnProviderSwitchAway (T8 review): a download in
+// flight when the provider switches away from rembed must NOT swap its model
+// in afterwards — the PUT already swapped the local embedder in, and a late
+// rembed swap would resurrect a provider the user just turned off. The
+// finished model is closed (discarded) and the slot settles failed with the
+// discard reason.
+func TestModelDownloadDiscardedOnProviderSwitchAway(t *testing.T) {
+	s, st, app, token := designTestApp(t)
+
+	release := make(chan struct{})
+	var closed atomic.Bool
+	s.embedModelLoad = func(ref string, progress func(bytes, total int64)) (store.Embedder, error) {
+		progress(25, 50)
+		<-release // hold the download open so the provider switch lands mid-flight
+		return &closableStubRembed{stubRembedEmbedder{version: "rembed:" + ref}, &closed}, nil
+	}
+
+	code, _ := putSetting(t, app, token, "llm.embed_provider", "rembed")
+	if code != fiber.StatusOK {
+		t.Fatalf("PUT provider rembed: status %d, want 200", code)
+	}
+	// Wait until the loader is inside the download (progress landed).
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		m := embedModelGet(t, app, token)
+		if state, _ := m["state"].(string); state == "downloading" && embedModelNum(t, m, "bytes") == 25 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slot never showed downloading 25/50 (last: %v)", m)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Mid-download provider switch away: the local embedder swaps in now.
+	code, _ = putSetting(t, app, token, "llm.embed_provider", "local")
+	if code != fiber.StatusOK {
+		t.Fatalf("PUT provider local mid-download: status %d, want 200", code)
+	}
+	if got := st.EmbedderVersion(); got != store.LocalEmbedderVersion {
+		t.Fatalf("EmbedderVersion after switching to local = %q, want %q", got, store.LocalEmbedderVersion)
+	}
+
+	// The download finishes: the loaded model is closed and discarded, never
+	// swapped in — the local embedder stays active.
+	close(release)
+	m := embedModelWait(t, app, token, "failed")
+	e, _ := m["error"].(map[string]any)
+	if e == nil {
+		t.Fatalf("discarded state carries no error object: %v", m)
+	}
+	if msg, _ := e["message"].(string); !strings.Contains(msg, "discarded") {
+		t.Fatalf("error message %q must say the model was discarded", msg)
+	}
+	if !closed.Load() {
+		t.Fatal("the loaded model was not closed on discard — leaked embedder")
+	}
+	if got := st.EmbedderVersion(); got != store.LocalEmbedderVersion {
+		t.Fatalf("EmbedderVersion after the discarded download = %q, want the local %q (no late rembed swap)", got, store.LocalEmbedderVersion)
+	}
+}
+
+// TestEmbedModelChainNextOwnershipGuard (T8 review): after a runner settles
+// its slot, chaining to the newest target is allowed ONLY while that slot is
+// still the current one. A newer runner spawned in the settle→chain window
+// replaces s.embedModelSlot, and pointer identity must stop the old runner
+// from double-running the ref.
+func TestEmbedModelChainNextOwnershipGuard(t *testing.T) {
+	s, st, _, _ := designTestApp(t)
+	if err := st.SetSetting("llm.embed_provider", "rembed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSetting("llm.embed_model", "org/b"); err != nil {
+		t.Fatal(err)
+	}
+	mySlot := &modelDownloadSlot{State: embedModelStateDone, Model: "org/a"}
+	s.embedModelSlot = mySlot
+
+	// Owner of the current slot, settings moved to a new ref: chain to it.
+	if got := s.embedModelChainNext(mySlot, "org/a"); got != "org/b" {
+		t.Fatalf("chainNext as owner = %q, want org/b", got)
+	}
+	// Superseded: a newer runner replaced the slot pointer — no chaining.
+	s.embedModelSlot = &modelDownloadSlot{State: embedModelStateDownloading, Model: "org/b"}
+	if got := s.embedModelChainNext(mySlot, "org/a"); got != "" {
+		t.Fatalf("chainNext after supersession = %q, want \"\" (a newer runner owns the target)", got)
+	}
+	// Owner again but the target is unchanged: stop.
+	s.embedModelSlot = mySlot
+	if err := st.SetSetting("llm.embed_model", "org/a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.embedModelChainNext(mySlot, "org/a"); got != "" {
+		t.Fatalf("chainNext with an unchanged target = %q, want \"\"", got)
 	}
 }

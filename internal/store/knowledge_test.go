@@ -240,7 +240,7 @@ func TestIndexKnowledgeRecordNoBackfillOnFailure(t *testing.T) {
 	}
 
 	// Embedder backend down: the index write must surface the error ...
-	s.Emb = errEmbedder{}
+	s.SetEmbedder(errEmbedder{})
 	if err := s.IndexKnowledgeRecord(rec); err == nil {
 		t.Fatal("IndexKnowledgeRecord with failing embedder: want error, got nil")
 	}
@@ -254,7 +254,7 @@ func TestIndexKnowledgeRecordNoBackfillOnFailure(t *testing.T) {
 	}
 
 	// No embedder injected at all (OpenPlain + nil): silent skip returning nil, still no backfill.
-	s.Emb = nil
+	s.SetEmbedder(nil)
 	if err := s.IndexKnowledgeRecord(&row); err != nil {
 		t.Fatalf("Emb==nil: want nil error, got %v", err)
 	}
@@ -289,7 +289,7 @@ func fakeVecTable(t *testing.T, s *Store) {
 func TestIndexKnowledgeRecordSuccessBackfills(t *testing.T) {
 	s := openKnowledgeStore(t)
 	fakeVecTable(t, s)
-	s.Emb = okEmbedder{}
+	s.SetEmbedder(okEmbedder{})
 	rec := &model.KnowledgeRecord{
 		SourceType: "release_pkg", SourceID: 5, FeatureID: 4,
 		Title: "release v9", Content: "note", Checksum: "ok1", EmbedderVer: LocalEmbedderVersion,
@@ -325,7 +325,7 @@ func TestIndexKnowledgeRecordSuccessBackfills(t *testing.T) {
 func TestSweepPendingIndexRecordsCountsIndexed(t *testing.T) {
 	s := openKnowledgeStore(t)
 	fakeVecTable(t, s)
-	s.Emb = okEmbedder{}
+	s.SetEmbedder(okEmbedder{})
 	done := &model.KnowledgeRecord{
 		SourceType: "frozen_spec", SourceID: 1, FeatureID: 4,
 		Title: "t1", Content: "c1", Checksum: "s1", EmbedderVer: LocalEmbedderVersion,
@@ -375,7 +375,7 @@ func TestSweepPendingIndexRecords(t *testing.T) {
 	}
 
 	// Every index attempt fails (embedder down): n=0, no error, and both rows stay pending.
-	s.Emb = errEmbedder{}
+	s.SetEmbedder(errEmbedder{})
 	n, err := s.SweepPendingIndexRecords()
 	if err != nil {
 		t.Fatal(err)

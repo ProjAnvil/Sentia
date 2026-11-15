@@ -154,6 +154,8 @@ export default {
     // design-auto-perception D7: storage data directory migration pair
     STORAGE_DATADIR_INVALID: '数据目录无效：父目录不存在或不可写、目标目录非空、空间不足或与当前根重叠',
     STORAGE_MIGRATION_FAILED: '数据目录迁移失败，请在迁移状态中查看原始错误',
+    // design-auto-perception D9: async embed-model download failure (GET /settings/embed-model error field)
+    EMBED_MODEL_DOWNLOAD_FAILED: '嵌入模型下载失败，请在下载进度中查看原始错误',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {

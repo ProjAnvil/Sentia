@@ -86,7 +86,7 @@ func (s *Store) LatestFrozenSpecShards(featureID int64) ([]FrozenSpecRow, error)
 // indexed_at NULL so the compensation sweep retries). Without an injected embedder it is a silent
 // no-op returning nil — still no backfill, because nothing was indexed.
 func (s *Store) IndexKnowledgeRecord(rec *model.KnowledgeRecord) error {
-	if s.Emb == nil {
+	if s.Embedder() == nil {
 		return nil
 	}
 	if err := s.IndexEntity(ChunkSource{
@@ -109,7 +109,7 @@ func (s *Store) IndexKnowledgeRecord(rec *model.KnowledgeRecord) error {
 // goes through IndexKnowledgeRecord one by one. A single failure is logged and skipped so one bad
 // row cannot block the rest; n counts only records actually indexed this pass.
 func (s *Store) SweepPendingIndexRecords() (n int, err error) {
-	if s.Emb == nil {
+	if s.Embedder() == nil {
 		return 0, nil // no embedder: nothing can be indexed, rows stay pending
 	}
 	pending := []model.KnowledgeRecord{}

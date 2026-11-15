@@ -154,6 +154,8 @@ export default {
     // design-auto-perception D7: storage data directory migration pair
     STORAGE_DATADIR_INVALID: 'Invalid storage directory: parent missing or not writable, target not empty, insufficient space, or overlapping the current root',
     STORAGE_MIGRATION_FAILED: 'Storage migration failed — see the raw error in the migration status',
+    // design-auto-perception D9: async embed-model download failure (GET /settings/embed-model error field)
+    EMBED_MODEL_DOWNLOAD_FAILED: 'Embed model download failed — see the raw error in the download status',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {
