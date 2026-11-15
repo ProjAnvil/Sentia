@@ -94,6 +94,17 @@ type Server struct {
 	// field; the GET handler serves a copy, never a pointer into the slot.
 	migrateMu   sync.Mutex
 	migrateSlot *storageMigrationSlot
+	// embedModelSlot is the rembed model download slot (D9, modeldownload.go):
+	// the in-memory state of the background download+load started by an
+	// llm.embed_provider/llm.embed_model PUT and served by GET
+	// /settings/embed-model (storageMigrationSlot precedent). embedModelMu
+	// guards the pointer and every field; the GET handler serves a copy.
+	// embedModelLoad is the loader seam (scvembed startRunField precedent):
+	// nil -> the production download+load; tests swap in a scripted loader.
+	// It is read per attempt and must be installed before serving.
+	embedModelMu   sync.Mutex
+	embedModelSlot *modelDownloadSlot
+	embedModelLoad embedModelLoader
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
@@ -526,6 +537,10 @@ func (s *Server) Handler() *fiber.App {
 	// no migration has run, handleScanProgress precedent).
 	api.Post("/settings/storage/migrate", s.handleStorageMigrate)
 	api.Get("/settings/storage/migration", s.handleStorageMigration)
+	// Rembed model download (D9, modeldownload.go): GET is the always-200
+	// poll of the background download+load slot started by an embed settings
+	// PUT (idle synthesized when no download has run).
+	api.Get("/settings/embed-model", s.handleEmbedModelProgress)
 
 	// First-use onboarding
 	api.Get("/onboarding", s.handleOnboarding)
@@ -4757,6 +4772,14 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 		s.St.Audit(u.ID, u.Name, "settings.clear", "setting", 0, body.Key)
 	} else {
 		s.St.Audit(u.ID, u.Name, "settings.update", "setting", 0, body.Key)
+	}
+	// D9 (modeldownload.go): a provider switch to rembed or a model ref
+	// change while rembed is active starts the background model download; a
+	// switch away from rembed swaps the local embedder back in. The PUT only
+	// persists the setting — the download outcome and the swap-in are read
+	// via GET /settings/embed-model.
+	if body.Key == "llm.embed_provider" || body.Key == "llm.embed_model" {
+		s.maybeStartEmbedModelDownload()
 	}
 	return c.JSON(fiber.Map{"ok": true})
 }

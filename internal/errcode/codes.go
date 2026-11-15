@@ -20,6 +20,7 @@ package errcode
 // embedding provider guard (+1): 53 + 8 + 2 + 1 = 64 codes registered. The
 // design-auto-perception spec D6 (2026-11-15) adds the clone-budget guard
 // (+1) and D7 adds the storage-migration pair (+2): 64 + 1 + 2 = 67 registered.
+// D9 (2026-11-15) appends the embed-model download failure (+1): 68 registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -132,6 +133,12 @@ const (
 	// is the async move failure surfaced by GET /settings/storage/migration.
 	STORAGE_DATADIR_INVALID  Code = "STORAGE_DATADIR_INVALID"
 	STORAGE_MIGRATION_FAILED Code = "STORAGE_MIGRATION_FAILED"
+	// Design-auto-perception spec D9 (2026-11-15) appends the embed-model
+	// download failure (+1): 67 + 1 = 68 registered. The download is async, so
+	// the code rides the GET /settings/embed-model error field with the raw
+	// failure (PUT /settings only ever rejects synchronously on the provider
+	// enum guard).
+	EMBED_MODEL_DOWNLOAD_FAILED Code = "EMBED_MODEL_DOWNLOAD_FAILED"
 )
 
 func init() {
@@ -368,4 +375,10 @@ func init() {
 	// GET /settings/storage/migration error field with the raw error string
 	// (POST only fails synchronously on precheck/409); {err} is that raw error.
 	Register(STORAGE_MIGRATION_FAILED, 500, "storage migration failed: {err}")
+
+	// server/modeldownload.go background rembed model download: the weights
+	// fetch, the model load or the dimension guard failed. Async like the
+	// storage migration: the code rides the GET /settings/embed-model error
+	// field with the raw failure; {err} is that raw error.
+	Register(EMBED_MODEL_DOWNLOAD_FAILED, 500, "embed model download failed: {err}")
 }
