@@ -4597,9 +4597,24 @@ func (s *Server) handleGraphImpact(c *fiber.Ctx) error {
 
 // ---------- Platform settings and onboarding ----------
 
-// handleListSettings: all known settings (secrets masked). Readable by any logged-in user.
+// handleListSettings: all known settings (secrets masked), plus the derived
+// storage.dataDirLocked flag. Readable by any logged-in user.
 func (s *Server) handleListSettings(c *fiber.Ctx) error {
-	return c.JSON(s.St.ListSettings())
+	rows := s.St.ListSettings()
+	// D7: storage.dataDirLocked is a per-request derived flag, not a stored
+	// setting — the startup DataDir was explicitly overridden (--data /
+	// SENTIA_DATA away from DefaultDataDir()), so the General tab renders the
+	// data-directory card read-only with an explanation instead of a Modify
+	// button. It rides the list response as an extra row (additive: existing
+	// key-filtered consumers ignore it) and is deliberately absent from
+	// KnownSettings, so PUT /settings can never write it (SetSetting rejects
+	// unknown keys).
+	locked := s.DataDir != DefaultDataDir()
+	rows = append(rows, store.SettingView{
+		Key: "storage.dataDirLocked", Name: "Storage Data Directory Locked",
+		Set: locked, Value: strconv.FormatBool(locked),
+	})
+	return c.JSON(rows)
 }
 
 // handlePutSetting writes a setting (admin only). An empty value deletes the item.
