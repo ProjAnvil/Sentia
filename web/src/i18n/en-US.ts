@@ -190,6 +190,8 @@ export default {
     resultDoneNoGraph: 'Structure graph not generated; run perception indexing again to produce it',
     resultSkipped: 'No changes; file index and structure graph are up to date',
     skippedToast: 'No changes — this scan was skipped',
+    adoptDone: 'Scan of "{name}" finished',
+    adoptFailed: 'Scan of "{name}" failed',
     degradedEngineNote: 'Structure graph not generated (SCV engine not installed); the file index and code profile were generated as usual',
     degradedPartialToast: 'Some capabilities were not produced',
     badgeGraph: 'Graph',

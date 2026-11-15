@@ -190,6 +190,8 @@ export default {
     resultDoneNoGraph: '结构图未生成，可再次发起感知索引补齐',
     resultSkipped: '内容无变更，文件索引与结构图均为最新',
     skippedToast: '内容无变更，本次感知已跳过',
+    adoptDone: '「{name}」的扫描已完成',
+    adoptFailed: '「{name}」的扫描失败',
     degradedEngineNote: '结构图未生成（SCV 引擎未安装）；文件索引与代码档案已照常生成',
     degradedPartialToast: '部分能力未产出',
     badgeGraph: '结构图',

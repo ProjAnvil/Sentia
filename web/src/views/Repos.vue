@@ -399,8 +399,19 @@ async function save() {
 // this layer keeps the scanningId single-flight lock + the useLongTask hint ladder and fires the
 // terminal toasts from the state start() resolves with (toasts only for runs this session triggered).
 const scanningId = ref<number | null>(null)
-const { stateOf: scanStateOf, start: startScan, adopt: adoptScans } = useRepoScan({
-  onTerminal: () => load(), // refresh row counts + the D-2 structure badge after every terminal
+const { stateOf: scanStateOf, start: startScan, adopt: adoptScans, clearUnseen } = useRepoScan({
+  // Refresh row counts + the D-2 structure badge after every terminal; a terminal this
+  // session didn't trigger (adopt sweep / live-polled adopted run) additionally gets its
+  // one-shot mention (PM-P0-5) — the scan finished while this page wasn't watching.
+  onTerminal: (repoId: number, st: { phase: string; adoptedUnseen?: boolean }) => {
+    load()
+    if (!st?.adoptedUnseen) return
+    if (st.phase === 'done' || st.phase === 'failed') {
+      const name = (list.value || []).find((r: any) => r.id === repoId)?.name || `#${repoId}`
+      toast(st.phase === 'done' ? t('scv.adoptDone', { name }) : t('scv.adoptFailed', { name }), st.phase === 'done' ? 'success' : 'error')
+    }
+    clearUnseen(repoId) // skipped terminals render inline only — the mention is consumed silently
+  },
 })
 const { run: runScan, hint: scanHint, elapsed: scanElapsed } = useLongTask(async (row: any, force: boolean) => {
   const st = await startScan(row.id, force)
@@ -582,10 +593,10 @@ onUnmounted(() => {
   perceiveTimers.clear()
 })
 
-// SCV P1a Task 5 — page-load scan adopt sweep (perceive precedent): once the list is ready,
-// silent progress GETs over the visible rows restore the inline running state for scans this
-// page didn't start (reload / other tab / another user). Terminal entries are last-scan
-// residue, not live runs — useRepoScan.adopt deliberately skips them.
+// SCV P1a Task 5 + PM-P0-5 — page-load scan adopt sweep (perceive precedent): once the list is
+// ready, silent progress GETs over the visible rows restore the inline running state for scans
+// this page didn't start (reload / other tab / another user). Terminal entries adopt as the
+// row's inline last outcome with the one-shot adoptedUnseen mention (see onAdoptedUnseen).
 let scansAdopted = false
 watch(list, (rows) => {
   if (scansAdopted || !rows.length) return

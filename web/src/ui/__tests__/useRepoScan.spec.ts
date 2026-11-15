@@ -232,7 +232,7 @@ describe('useRepoScan state machine', () => {
     expect((await p)?.phase).toBe('done') // the await itself never gave up
   })
 
-  it('adopts running rows on page load (inline state + polling) and ignores terminal residue', async () => {
+  it('adopts running rows on page load (inline state + polling); terminal residue adopts inline with adoptedUnseen', async () => {
     mockApi()
     const s = useRepoScan()
     s.adopt([{ id: 7 }, { id: 8 }])
@@ -240,13 +240,28 @@ describe('useRepoScan state machine', () => {
     gets[1].resolve({ data: { state: 'done', stages: ['cloning'] } })
     await flush()
     expect(s.stateOf(7)).toMatchObject({ phase: 'running', own: false, force: true, hasProgress: true })
-    expect(s.stateOf(8)).toBeNull() // terminal entries are last-scan residue, not live rows
+    // PM-P0-5: a terminal from the page-load sweep is cross-session residue, but it is still the
+    // repo's last outcome — render it inline (persistently visible) and flag it adoptedUnseen so
+    // the view can mention it once (Repos.vue toasts done/failed, clears the flag).
+    expect(s.stateOf(8)).toMatchObject({ phase: 'done', own: false, adoptedUnseen: true })
 
-    await vi.advanceTimersByTimeAsync(2000) // adopted row keeps polling
+    await vi.advanceTimersByTimeAsync(2000) // adopted running row keeps polling; the terminal row never polls
     expect(api.get).toHaveBeenCalledTimes(3)
     gets[2].resolve({ data: { state: 'skipped', stages: ['cloning'] } })
     await flush()
     expect(s.stateOf(7)?.phase).toBe('skipped')
+  })
+
+  it('clearUnseen drops the adoptedUnseen flag without touching the terminal state (one-shot mention)', async () => {
+    mockApi()
+    const s = useRepoScan()
+    s.adopt([{ id: 12 }])
+    gets[0].resolve({ data: { state: 'failed', stages: ['cloning'], error: { code: 'SCV_RUN_FAILED', message: 'boom' } } })
+    await flush()
+    expect(s.stateOf(12)).toMatchObject({ phase: 'failed', own: false, adoptedUnseen: true, errorCode: 'SCV_RUN_FAILED' })
+    s.clearUnseen(12)
+    expect(s.stateOf(12)).toMatchObject({ phase: 'failed' })
+    expect(s.stateOf(12)?.adoptedUnseen).toBeFalsy()
   })
 
   it('dispose sentinel: in-flight poll responses after dispose never mutate state or reschedule', async () => {

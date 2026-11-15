@@ -84,9 +84,14 @@ export interface RepoScanState {
   // 150-poll cap hit while the POST is still awaited
   gaveUpPoll: boolean
   // 25min sync-await budget exceeded while the POST is still pending (spec §4): neutral
-  // "wait timed out, the scan may still be running" copy — never a failure state; polling
+  // "wait timed out, the scan may still running" copy — never a failure state; polling
   // and the POST await both continue, and the flag clears when the POST settles.
   waitCap: boolean
+  // PM-P0-5 (2026-11-15 review wave): this terminal was reached outside the session
+  // that triggered the run (page-load adopt sweep, or live polling of an adopted/
+  // locked run) — the view mentions it once (Repos.vue toasts done/failed) and calls
+  // clearUnseen. Own-session terminals keep their existing toast path in presentScan.
+  adoptedUnseen?: boolean
 }
 
 // ---------- Polling parameters (scan-frontend spec §4; perceive precedent) ----------
@@ -225,6 +230,9 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
       errorMessage: data.error?.message || '',
       gaveUpPoll: false,
       waitCap: false,
+      // A run this session did not trigger (locked/adopted) just landed its
+      // terminal live under our polling — mention-worthy once (PM-P0-5).
+      adoptedUnseen: !prev?.own ? true : undefined,
     }
     states.value[repoId] = st
     hooks.onTerminal?.(repoId, st)
@@ -384,29 +392,54 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
 
   // Page-load adopt sweep over the visible rows (perceive precedent): a
   // running progress entry restores the inline running state + polling across
-  // reloads/tabs/other sessions. Terminal entries are last-scan residue, not
-  // live runs — deliberately not adopted.
+  // reloads/tabs/other sessions. A TERMINAL entry (PM-P0-5, 2026-11-15 review
+  // wave) adopts as the row's inline last outcome — persistently visible, no
+  // polling — with adoptedUnseen so the view mentions it once; previously it
+  // was dropped as "residue" and a scan finished elsewhere vanished silently.
+  // idle (restart / never scanned) still adopts nothing.
   function adopt(rows: { id: number }[]) {
     rows.forEach(async (row) => {
       if (disposed || states.value[row.id]) return
       try {
         const { data } = await api.get<ScanProgress>(`/repos/${row.id}/scan/progress`, { _silent: true })
         if (disposed || states.value[row.id]) return
-        if (data?.state !== 'running') return
-        states.value[row.id] = {
-          ...freshState(!!data.force, false),
-          hasProgress: true,
-          stage: data.stage || '',
-          stages: data.stages || [],
-          degraded: data.degraded || [],
+        if (data?.state === 'running') {
+          states.value[row.id] = {
+            ...freshState(!!data.force, false),
+            hasProgress: true,
+            stage: data.stage || '',
+            stages: data.stages || [],
+            degraded: data.degraded || [],
+          }
+          const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null, capTimer: null }
+          runs.set(row.id, run)
+          schedulePoll(row.id, run, SCAN_POLL_MS, 1)
+          return
         }
-        const run: ScanRun = { polls: 0, fails: 0, timer: null, firstTimer: null, capTimer: null }
-        runs.set(row.id, run)
-        schedulePoll(row.id, run, SCAN_POLL_MS, 1)
+        if (data?.state === 'done' || data?.state === 'failed' || data?.state === 'skipped') {
+          states.value[row.id] = {
+            ...freshState(!!data.force, false),
+            phase: data.state,
+            hasProgress: true,
+            stage: '',
+            stages: data.stages || [],
+            degraded: data.degraded || [],
+            errorCode: data.error?.code || '',
+            errorMessage: data.error?.message || '',
+            adoptedUnseen: true,
+          }
+          hooks.onTerminal?.(row.id, states.value[row.id])
+        }
       } catch {
         /* no progress entry — idle is a normal answer, ignore */
       }
     })
+  }
+
+  // clearUnseen drops the one-shot mention flag; the terminal stays inline.
+  function clearUnseen(repoId: number) {
+    const st = states.value[repoId]
+    if (st) states.value[repoId] = { ...st, adoptedUnseen: false }
   }
 
   function dispose() {
@@ -416,5 +449,5 @@ export function useRepoScan(hooks: { onTerminal?: (repoId: number, state: RepoSc
   }
   onUnmounted(dispose)
 
-  return { states, stateOf, start, retry: start, adopt, dispose }
+  return { states, stateOf, start, retry: start, adopt, clearUnseen, dispose }
 }
