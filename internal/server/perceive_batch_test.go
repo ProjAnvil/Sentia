@@ -6,12 +6,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
+	gormlogger "gorm.io/gorm/logger"
 
 	"sentia/internal/errcode"
 	"sentia/internal/model"
@@ -432,7 +436,7 @@ func TestPerceiveBatchCloneInFlightQueuesNormally(t *testing.T) {
 }
 
 // TestPerceiveBatchValidation: repo_ids XOR all, kinds whitelist/emptiness, negative batch_id,
-// all=true over an empty instance, and the auth gate.
+// negative project_id, all=true over an empty instance, and the auth gate.
 func TestPerceiveBatchValidation(t *testing.T) {
 	_, st, app, token := designTestApp(t)
 	_, repos := batchProject(t, st, "validation", 1)
@@ -446,6 +450,7 @@ func TestPerceiveBatchValidation(t *testing.T) {
 		"missing kinds":              {"repo_ids": []int64{id}},
 		"unknown kind":               {"repo_ids": []int64{id}, "kinds": []string{"enum", "bogus"}},
 		"negative batch_id":          {"repo_ids": []int64{id}, "kinds": []string{"enum"}, "batch_id": -1},
+		"negative project_id":        {"all": true, "project_id": -1, "kinds": []string{"enum"}},
 	} {
 		code, _, raw := batchPost(t, app, token, payload)
 		if code != fiber.StatusBadRequest || !jsonCodeEquals(raw, string(errcode.VALIDATION_INVALID_PARAM)) {
@@ -477,4 +482,80 @@ func jsonCodeEquals(raw, code string) bool {
 		return false
 	}
 	return body.Code == code
+}
+
+// countingLogger counts executed SQL statements through gorm's Trace hook (one call per
+// statement) — the measurement device for the precheck query-budget test. Log output is
+// swallowed: the counted windows assert statement counts, not logs.
+type countingLogger struct{ n int64 }
+
+func (c *countingLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return c }
+func (c *countingLogger) Info(context.Context, string, ...any)             {}
+func (c *countingLogger) Warn(context.Context, string, ...any)             {}
+func (c *countingLogger) Error(context.Context, string, ...any)            {}
+func (c *countingLogger) Trace(context.Context, time.Time, func() (string, int64), error) {
+	atomic.AddInt64(&c.n, 1)
+}
+
+// TestPerceiveBatchPrecheckQueryBudget (T12 review): the permission precheck must stay O(1)
+// per DISTINCT project, never per repo. The counted window is an overlay-only user (no global
+// entity:write) dispatching six repos of one foreign project — everything comes back forbidden,
+// so the enqueue/audit writes stay out of the window and only auth + precheck statements count.
+// Pre-fix the loop fanned out ~5 statements per repo (per-id GetRepo + per-repo group/matrix/
+// overlay lookups ≈ 30+ for six repos); the fix costs one hoisted global check, one WHERE id IN
+// projects lookup and one memoized overlay probe.
+func TestPerceiveBatchPrecheckQueryBudget(t *testing.T) {
+	_, st, app, _ := designTestApp(t)
+	_, foreign := batchProject(t, st, "budget", 6)
+	u, err := st.CreateUser("budget@test.local", "budget", "pass123", false,
+		[]string{"product"}, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := st.CreateSession(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	counter := &countingLogger{}
+	db := st.DB()
+	prev := db.Logger
+	db.Logger = counter
+	code, _, raw := batchPost(t, app, token,
+		map[string]any{"repo_ids": foreign, "kinds": []string{"enum"}})
+	got := atomic.LoadInt64(&counter.n)
+	db.Logger = prev
+
+	if code != fiber.StatusBadRequest || !jsonCodeEquals(raw, "PERCEPTION_BATCH_EMPTY") {
+		t.Fatalf("all-forbidden dispatch: status=%d body=%s, want 400 PERCEPTION_BATCH_EMPTY", code, raw)
+	}
+	// Expected shape: 2 auth lookups (session + user) + global Allowed (groups + matrix count)
+	// + ProjectsOfRepos (1 WHERE id IN) + one overlay probe for the single project
+	// (AllowedWithProject re-runs the global pair, projectRoleOf + overlay count) ≈ 9; the
+	// bound keeps one statement of slack — anything per-repo blows far past it.
+	t.Logf("precheck statements: %d (6 repos, 1 project)", got)
+	if got > 10 {
+		t.Fatalf("precheck executed %d statements for 6 repos in 1 project, want <= 10", got)
+	}
+}
+
+// TestProjectsOfRepos pins the store helper itself: one map covering exactly the requested
+// ids; missing repos and the empty input degrade to absent/empty (project 0 semantics).
+func TestProjectsOfRepos(t *testing.T) {
+	_, st, _, _ := designTestApp(t)
+	projA, reposA := batchProject(t, st, "helper-a", 2)
+	_, reposB := batchProject(t, st, "helper-b", 1)
+
+	got := st.ProjectsOfRepos([]int64{reposA[0], reposA[1], reposB[0], 999999})
+	if len(got) != 3 {
+		t.Fatalf("ProjectsOfRepos = %v, want exactly the 3 existing repos", got)
+	}
+	for _, id := range reposA {
+		if got[id] != projA {
+			t.Fatalf("project of repo %d = %d, want %d", id, got[id], projA)
+		}
+	}
+	if empty := st.ProjectsOfRepos(nil); len(empty) != 0 {
+		t.Fatalf("ProjectsOfRepos(nil) = %v, want empty", empty)
+	}
 }

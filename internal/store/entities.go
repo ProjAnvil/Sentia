@@ -97,6 +97,28 @@ func (s *Store) GetRepo(id int64) (*model.Repo, error) {
 	return &r, nil
 }
 
+// ProjectsOfRepos maps repo ids to their project ids in ONE query (WHERE id IN), the batch
+// counterpart of per-repo GetRepo lookups (T12 review: no per-id round trips). Repos missing
+// from the map — deleted between list and dispatch — read as project 0 at the caller, exactly
+// like a GetRepo miss; an unreadable table degrades to the empty map (repoNames style).
+func (s *Store) ProjectsOfRepos(repoIDs []int64) map[int64]int64 {
+	out := map[int64]int64{}
+	if len(repoIDs) == 0 {
+		return out
+	}
+	var rows []struct {
+		ID        int64
+		ProjectID int64
+	}
+	if err := s.db.Table("repos").Select("id, project_id").Where("id IN ?", repoIDs).Scan(&rows).Error; err != nil {
+		return out
+	}
+	for _, r := range rows {
+		out[r.ID] = r.ProjectID
+	}
+	return out
+}
+
 // ListRepos lists repos; projectID>0 filters by project (project switcher, spec §4.1:
 // 0/absent = all; a concrete project filters strictly). LEFT JOIN projects: repos without a project
 // (project_id=0) stay visible in the "all" view (ProjectName empty; the frontend adds a badge).

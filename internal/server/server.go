@@ -2568,7 +2568,8 @@ const batchSkipForbidden = "forbidden"
 
 // handlePerceiveBatch dispatches a multi-repo AI perception batch (spec §4.2, Task 12).
 // repo_ids XOR all selects the member set (all=true narrows by project_id; 0/absent = every
-// instance repo). Each repo passes the SAME entity:write + project-overlay gate as
+// instance repo; a negative project_id is a 400). Each repo passes the SAME entity:write +
+// project-overlay gate as
 // handlePerceiveRepo, but a denial becomes skipped[{reason:"forbidden"}] instead of a 403 so a
 // mixed batch still dispatches (partial acceptance is the normal shape). batch_id > 0 appends
 // the retry into that existing batch. Nothing accepted -> 400 PERCEPTION_BATCH_EMPTY (a fresh
@@ -2597,32 +2598,62 @@ func (s *Server) handlePerceiveBatch(c *fiber.Ctx) error {
 	if body.BatchID < 0 {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "batch_id must be a positive integer")
 	}
-	repoIDs := body.RepoIDs
+	if body.ProjectID < 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id must be a positive integer")
+	}
+	// Member set + per-member project ids: all=true reuses the ListRepos rows (ProjectID rides
+	// along, no per-id lookups); repo_ids resolves all projects in ONE WHERE id IN query. A
+	// repo row deleted mid-flight reads as project 0 — the same miss semantics projectOfRepo
+	// had (T12 review: no per-repo GetRepo fan-out).
+	type member struct {
+		repo    int64
+		project int64
+	}
+	members := []member{}
 	if body.All {
 		repos, err := s.St.ListRepos(body.ProjectID)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
-		repoIDs = make([]int64, 0, len(repos))
 		for _, r := range repos {
-			repoIDs = append(repoIDs, r.ID)
+			members = append(members, member{repo: r.ID, project: r.ProjectID})
+		}
+	} else {
+		projects := s.St.ProjectsOfRepos(body.RepoIDs)
+		for _, id := range body.RepoIDs {
+			members = append(members, member{repo: id, project: projects[id]})
 		}
 	}
-	// Per-repo precheck mirroring handlePerceiveRepo's gate (AllowedWithProject over
-	// projectOfRepo), evaluated without the per-denial rbac.denied audit rows a hard 403 would
-	// write — a large batch of foreign repos reports one perception.batch audit entry instead.
-	// A repo row deleted mid-flight resolves to project 0: non-writers get the forbidden skip;
-	// global writers enqueue a task the consumer will fail on the missing repo (tolerated and
-	// retryable on the read side, same family as Review Focus 5).
+	// Permission precheck mirroring handlePerceiveRepo's gate, without the per-denial
+	// rbac.denied audit rows a hard 403 would write — a large batch of foreign repos reports
+	// one perception.batch audit entry instead. One hoisted global decision first: a globally
+	// entity:write caller passes every member with zero further queries (AllowedWithProject
+	// would otherwise re-run the group/matrix lookups per repo). Otherwise the overlay runs
+	// once per DISTINCT project (memoized) — the decision depends only on (user, action,
+	// project). Non-writers get the forbidden skip; a deleted repo under a global writer
+	// enqueues a task the consumer fails on the missing repo (tolerated and retryable on the
+	// read side, same family as Review Focus 5).
 	u := userOf(c)
 	skipped := []store.SkipReason{}
-	allowed := make([]int64, 0, len(repoIDs))
-	for _, id := range repoIDs {
-		if !s.St.AllowedWithProject(u, "entity:write", s.projectOfRepo(id)) {
-			skipped = append(skipped, store.SkipReason{RepoID: id, Reason: batchSkipForbidden})
-			continue
+	allowed := make([]int64, 0, len(members))
+	if s.St.Allowed(u, "entity:write") {
+		for _, m := range members {
+			allowed = append(allowed, m.repo)
 		}
-		allowed = append(allowed, id)
+	} else {
+		overlayOK := map[int64]bool{}
+		for _, m := range members {
+			ok, decided := overlayOK[m.project]
+			if !decided {
+				ok = s.St.AllowedWithProject(u, "entity:write", m.project)
+				overlayOK[m.project] = ok
+			}
+			if !ok {
+				skipped = append(skipped, store.SkipReason{RepoID: m.repo, Reason: batchSkipForbidden})
+				continue
+			}
+			allowed = append(allowed, m.repo)
+		}
 	}
 	if len(allowed) == 0 {
 		return errcode.Fail(c, errcode.PERCEPTION_BATCH_EMPTY)
