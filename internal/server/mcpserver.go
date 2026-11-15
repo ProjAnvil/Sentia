@@ -320,32 +320,32 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 		if err != nil {
 			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] enum requires code (natural key): %v", err), nil
 		}
-		action, err := s.St.UpsertDesignDraft(store.DesignKindEnum, &model.EnumDesign{
+		id, action, err := s.St.UpsertDesignDraft(store.DesignKindEnum, &model.EnumDesign{
 			RepoID: repoID, Code: code,
 			Name:        req.GetString("name", ""),
 			Description: req.GetString("description", ""),
 			ValuesJSON:  req.GetString("values_json", ""),
 			Source:      "ai",
 		})
-		return mcpUpsertResult(action, err)
+		return mcpUpsertResult(kind, action, id, err)
 	case store.DesignKindDatabase:
 		name, err := req.RequireString("name")
 		if err != nil {
 			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] database requires name (natural key): %v", err), nil
 		}
-		action, err := s.St.UpsertDesignDraft(store.DesignKindDatabase, &model.DatabaseDesign{
+		id, action, err := s.St.UpsertDesignDraft(store.DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repoID, Name: name,
 			Description: req.GetString("description", ""),
 			TablesJSON:  req.GetString("tables_json", ""),
 			Source:      "ai",
 		})
-		return mcpUpsertResult(action, err)
+		return mcpUpsertResult(kind, action, id, err)
 	case store.DesignKindRedisKey:
 		pattern, err := req.RequireString("key_pattern")
 		if err != nil {
 			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] redis_key requires key_pattern (natural key): %v", err), nil
 		}
-		action, err := s.St.UpsertDesignDraft(store.DesignKindRedisKey, &model.RedisKeyDesign{
+		id, action, err := s.St.UpsertDesignDraft(store.DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID:        repoID,
 			KeyPattern:    pattern,
 			TTL:           req.GetString("ttl", ""),
@@ -354,7 +354,7 @@ func (s *Server) mcpDesignUpsertDraft(ctx context.Context, req mcp.CallToolReque
 			Scenario:      req.GetString("scenario", ""),
 			Source:        "ai",
 		})
-		return mcpUpsertResult(action, err)
+		return mcpUpsertResult(kind, action, id, err)
 	default:
 		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] kind must be enum|database|redis_key, got %q", kind), nil
 	}
@@ -383,12 +383,14 @@ func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.C
 	return nil
 }
 
-// mcpUpsertResult uniformly converts store upsert results into tool returns.
-func mcpUpsertResult(action string, err error) (*mcp.CallToolResult, error) {
+// mcpUpsertResult uniformly converts store upsert results into tool returns. Task 11: the payload
+// carries {action, kind, id} — the perception draft sink (eventRecorder) parses kind+id back out of
+// this JSON for strict draft-id attribution (id=0 on skipped_confirmed: no draft written).
+func mcpUpsertResult(kind, action string, id int64, err error) (*mcp.CallToolResult, error) {
 	if err != nil {
 		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to write draft: %v", err), nil
 	}
-	return mcp.NewToolResultJSON(map[string]any{"action": action})
+	return mcp.NewToolResultJSON(map[string]any{"action": action, "kind": kind, "id": id})
 }
 
 // mcpDesignListDrafts: listing of the three design-draft kinds (status=draft only). redis_keys

@@ -41,6 +41,14 @@ export default {
     agent: {
       cli_path: 'Claude CLI path', model: 'Agent model', max_budget_usd: 'Budget per run (USD)',
     },
+    // design-auto-perception D6: registration clone budget (seconds)
+    repo: {
+      cloneTimeoutSeconds: 'Repo clone timeout (seconds)',
+      // design-auto-perception D9: periodic sense loop cadence (minutes, 0 = off)
+      senseIntervalMinutes: 'Repo sense interval (minutes)',
+    },
+    // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
+    storage: { dataDir: 'Storage data directory' },
   },
   common: {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',
@@ -141,6 +149,18 @@ export default {
     SCV_STAGE_TIMEOUT: 'A document exceeded its generation budget',
     // rembed spec §8: embedding provider enum rejection (G9 toast copy)
     EMBED_PROVIDER_INVALID: 'Invalid provider. Please choose from the list',
+    // design-auto-perception D6: registration clone exceeded its time budget
+    REPO_CLONE_TIMEOUT: 'Registration clone timed out: the repo could not be cloned in time',
+    // design-auto-perception D7: storage data directory migration pair
+    STORAGE_DATADIR_INVALID: 'Invalid storage directory: parent missing or not writable, target not empty, insufficient space, or overlapping the current root',
+    STORAGE_MIGRATION_FAILED: 'Storage migration failed — see the raw error in the migration status',
+    // design-auto-perception D9: async embed-model download failure (GET /settings/embed-model error field)
+    EMBED_MODEL_DOWNLOAD_FAILED: 'Embed model download failed — see the raw error in the download status',
+    // design-auto-perception §4.2: perceive-batch dispatch pair
+    PERCEPTION_BATCH_EMPTY: 'Nothing to perceive: every repository was skipped or denied',
+    PERCEPTION_BATCH_NOT_FOUND: 'Perception batch not found',
+    // design-auto-perception D2: batch design confirmation empty guard
+    DESIGN_CONFIRM_BATCH_EMPTY: 'Nothing to confirm: no design ids supplied or allowed',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {
@@ -168,6 +188,28 @@ export default {
     errName: 'Name is required', errCode: 'Code is required', errRepo: 'Select a repo', errJson: 'Invalid JSON',
     rejectTitle: 'Reject design', rejectText: 'Rejecting deletes this design: {name}',
     deleteTitle: 'Delete design', deleteTextEnum: 'Delete enum design {name}?', deleteTextDatabase: 'Delete database design {name}?',
+    deleteTextRedis: 'Delete redis key design {name}?',
+    // AI batch perception toolbar/status strip (design-auto-perception §5.1-5.5, Task 15);
+    // keys mirror spec §5.5 (actionAllProject/draftsBadge/skippedBadge/failedBadge are the
+    // shape additions the wireframes need on top of that list)
+    perceive: {
+      action: 'AI Perceive', actionAll: 'All repositories ({n})', actionAllProject: 'All repositories in project ({n})',
+      running: 'Perceiving', runningCount: '{i}/{n} repos · {drafts} new drafts',
+      draftsBadge: 'new drafts {n}', skippedBadge: 'skipped {n}', failedBadge: 'failed {n}',
+      doneSummary: 'Perception complete', viewDrafts: 'View drafts', filterDraft: 'Drafts only',
+      confirmAll: 'Confirm all ({n})',
+      confirmAllTitle: 'Confirm every draft from this perception run?',
+      confirmAllText: 'This will confirm the {n} drafts created by this run: {repos}. Other drafts on this page are unaffected.',
+      confirmedAll: 'Confirmed {confirmed}, skipped {skipped}',
+      dismiss: 'Dismiss',
+      retryFailed: 'Retry failed repos', failedPartial: '{n} repos failed',
+      noRepo: 'No repositories to perceive yet — register a repository first',
+      statusAria: 'AI perception status', deniedHint: 'no permission',
+      pollGiveup: 'Progress has not returned for a long time; polling stopped, the task keeps running in the background',
+      lockedTip: 'A perception task is already running for this repo',
+      allFailed: 'Every repository failed', retryAll: 'Retry all',
+      pollSlowdown: 'This is taking a while; it keeps running in the background and the page refreshes when done',
+    },
   },
   // AI perception entry (Task 10): Repos row dispatch + latest polling + draft jump
   perceive: {
@@ -593,14 +635,13 @@ export default {
     create: 'Add Key Design', searchPh: 'Search key / scenario',
     colKey: 'Key Pattern', colValueStruct: 'Value Structure', colSerialization: 'Serialization', colScenario: 'Scenario',
     colRepo: 'Repo', colFeature: 'Feature',
-    del: 'Delete',
+    // del/deleteConfirm retired: the migration rides DraftActionsCell + designs.deleteTextRedis
     emptyGuide: 'No cache designs yet — ', register: 'Add one',
     emptyFiltered: 'No matching cache designs — they may have been deleted', clearSearch: 'Clear search',
-    entryTitle: 'Add Redis Key Design', requiredHint: '* Required',
+    entryTitle: 'Add Redis Key Design', editTitle: 'Edit Redis Key Design', requiredHint: '* Required',
     featureOptional: 'Feature (optional)', noFeature: 'None',
     save: 'Save',
     errKey: 'Key pattern is required', errScenario: 'Scenario is required',
-    deleteConfirm: 'Delete {key}?',
   },
   // APIs page (i18n P1 Task 3): group sidebar / entry-point redesign / create-edit / import-export / attach modals
   // (apis-redesign 2026-11-13: zero-group empty card + two-step import wizard keys)
@@ -852,6 +893,47 @@ export default {
       providerLocal: 'Local',
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
+      // Periodic perception card (design-auto-perception D9): sense-loop cadence, 0 = off
+      senseLegend: 'Periodic Perception',
+      senseHint: 'Automatically re-scan all services at a fixed interval to keep their indexes fresh',
+      senseHotHint: 'Minutes between scans; 0 disables the periodic scan. Changes apply on the next loop round without a restart',
+      senseSave: 'Save',
+      senseSavedToast: 'Saved',
+    },
+    // Embed model download slot (design-auto-perception D9, modeldownload.go): progress and
+    // outcome copy for the background rembed fetch polled via GET /settings/embed-model
+    embedModel: {
+      downloading: 'Downloading embedding model {model}…',
+      determinate: '{percent}% · {bytes} / {total}',
+      indeterminate: '{bytes} downloaded (total size unknown)',
+      doneToast: 'Embedding model download complete and active',
+      done: 'Embedding model {model} is ready and active',
+      failedTitle: 'Embedding model download failed',
+      retry: 'Retry',
+      discarded: 'Download discarded: the embedding settings changed while it was running; the model was not activated',
+    },
+    // Data directory card (design-auto-perception D7): current-path display + locked note + migration wizard
+    storage: {
+      legend: 'Data Directory',
+      hint: 'Root of the data subtree (repos / scv / snapshots); when unset it follows the startup root (default ~/.sentia)',
+      current: 'Current directory',
+      followStartup: 'Following the startup root',
+      lockedNote: 'The data directory is pinned by the startup override (--data or the SENTIA_DATA environment variable) and cannot be changed here; adjust the startup configuration to relocate it',
+      modify: 'Modify',
+      wizardTitle: 'Migrate Data Directory',
+      wizardHint: 'Enter a new absolute path: the parent must exist and be writable, the target must be empty or nonexistent, and it must not overlap the current root. Cross-volume moves copy in the background and can take minutes.',
+      pathLabel: 'New directory (absolute path)',
+      pathPlaceholder: '/data/sentia',
+      confirm: 'Start migration',
+      cancel: 'Cancel',
+      progressTitle: 'Migrating the data subtree…',
+      progressCount: 'Moved {moved}/{total} items · {bytes}',
+      doneToast: 'Data directory migration complete; switched to the new directory',
+      failedTitle: 'Migration failed',
+      failedHint: 'Before retrying, pick a fresh target or empty it; partially moved content is not rolled back automatically.',
+      lostCopy: 'Migration state lost (the service may have restarted); check both data directories and retry',
+      retry: 'Retry',
+      close: 'Close',
     },
   },
   // Settings → Integrations (i18n P1 Task 3): LLM card / CI webhook card

@@ -97,6 +97,28 @@ func (s *Store) GetRepo(id int64) (*model.Repo, error) {
 	return &r, nil
 }
 
+// ProjectsOfRepos maps repo ids to their project ids in ONE query (WHERE id IN), the batch
+// counterpart of per-repo GetRepo lookups (T12 review: no per-id round trips). Repos missing
+// from the map — deleted between list and dispatch — read as project 0 at the caller, exactly
+// like a GetRepo miss; an unreadable table degrades to the empty map (repoNames style).
+func (s *Store) ProjectsOfRepos(repoIDs []int64) map[int64]int64 {
+	out := map[int64]int64{}
+	if len(repoIDs) == 0 {
+		return out
+	}
+	var rows []struct {
+		ID        int64
+		ProjectID int64
+	}
+	if err := s.db.Table("repos").Select("id, project_id").Where("id IN ?", repoIDs).Scan(&rows).Error; err != nil {
+		return out
+	}
+	for _, r := range rows {
+		out[r.ID] = r.ProjectID
+	}
+	return out
+}
+
 // ListRepos lists repos; projectID>0 filters by project (project switcher, spec §4.1:
 // 0/absent = all; a concrete project filters strictly). LEFT JOIN projects: repos without a project
 // (project_id=0) stay visible in the "all" view (ProjectName empty; the frontend adds a badge).
@@ -1202,6 +1224,20 @@ var KnownSettings = map[string]struct {
 	// llm.embed_model is free text (a Hugging Face repo id, e.g. intfloat/multilingual-e5-small).
 	"llm.embed_provider": {false, "Embedding Provider"},
 	"llm.embed_model":    {false, "Embedding Model"},
+	// Registration clone budget (design-auto-perception D6): seconds POST /repos
+	// may spend cloning a remote repo before the registration fails with
+	// REPO_CLONE_TIMEOUT; empty/invalid falls back to 300 (parsed server-side,
+	// agent.max_budget_usd precedent).
+	"repo.cloneTimeoutSeconds": {false, "Repo Clone Timeout (seconds)"},
+	// Periodic sense interval (design-auto-perception D9): minutes between unattended
+	// re-scans of every repo by the server-side sense loop; the stored value is minutes,
+	// default "0" = disabled. Read hot (once per loop round, no restart needed); non-secret.
+	"repo.senseIntervalMinutes": {false, "Repo Sense Interval (minutes)"},
+	// Storage root override (design-auto-perception D7): when set to a non-empty
+	// absolute path, the path-joining storage consumers (repos dir, scv home,
+	// materials.vg) resolve under it instead of the startup data directory; empty
+	// = follow the startup root. Read hot (per use); non-secret.
+	"storage.dataDir": {false, "Storage Data Directory"},
 }
 
 // SetSetting writes a setting; secret items are encrypted. Empty value = delete.

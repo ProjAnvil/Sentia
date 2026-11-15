@@ -76,3 +76,38 @@ func TestRembedVersionCachedModel(t *testing.T) {
 		t.Errorf("Version() = %q, want %q", got, want)
 	}
 }
+
+// TestDownloadToCacheOfflinePaths covers the D9 pre-download's pre-network
+// branches only (no Hugging Face egress in CI): a local-directory ref needs
+// no download (nil), a non-id/non-path ref is refused, and rembed's
+// local-path heuristic — an org/name whose parent segment IS a local
+// directory must fail as a missing local path, not silently turn into
+// network egress — is mirrored.
+func TestDownloadToCacheOfflinePaths(t *testing.T) {
+	// A local directory ref: nothing to pre-download.
+	dir := t.TempDir()
+	if err := DownloadToCache(dir, nil); err != nil {
+		t.Fatalf("DownloadToCache(local dir %q) = %v, want nil", dir, err)
+	}
+	// Neither a local path nor an org/name id.
+	if err := DownloadToCache("not-a-model-id", nil); err == nil {
+		t.Fatal("DownloadToCache(garbage) = nil, want an error naming the ref")
+	} else if !strings.Contains(err.Error(), "not-a-model-id") {
+		t.Errorf("error should name the rejected ref, got: %v", err)
+	}
+	// Parent-directory heuristic: "models/missing" with ./models present is a
+	// missing LOCAL path, and the error must say so (use the hf: hint). The
+	// heuristic is CWD-relative like rembed's, so the test parks itself in a
+	// temp dir first.
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("models", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := DownloadToCache("models/missing", nil)
+	if err == nil {
+		t.Fatal("DownloadToCache(missing local path) = nil, want the local-path error")
+	}
+	if !strings.Contains(err.Error(), "local path") {
+		t.Errorf("error should explain the local-path assumption, got: %v", err)
+	}
+}

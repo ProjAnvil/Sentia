@@ -75,14 +75,14 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 	repo := designsRepo(t, s, "order-svc")
 
 	t.Run("enum", func(t *testing.T) {
-		a, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
+		_, a, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 			RepoID: repo.ID, Code: "OrderStatus", Name: "订单状态",
 			Description: "v1", ValuesJSON: `[{"value":0}]`, Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
 			t.Fatalf("首次应 created, got %q err=%v", a, err)
 		}
-		a, err = s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
+		_, a, err = s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 			RepoID: repo.ID, Code: "OrderStatus", Name: "订单状态",
 			Description: "v2", ValuesJSON: `[{"value":0},{"value":1}]`, Source: "ai",
 		})
@@ -106,13 +106,13 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 	})
 
 	t.Run("database", func(t *testing.T) {
-		a, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
+		_, a, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repo.ID, Name: "订单库", Description: "v1", TablesJSON: `{"t":1}`, Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
 			t.Fatalf("首次应 created, got %q err=%v", a, err)
 		}
-		a, err = s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
+		_, a, err = s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repo.ID, Name: "订单库", Description: "v2", TablesJSON: `{"t":2}`, Source: "ai",
 		})
 		if err != nil || a != UpsertActionReplaced {
@@ -132,14 +132,14 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 	})
 
 	t.Run("redis_key", func(t *testing.T) {
-		a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		_, a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: repo.ID, KeyPattern: "order:{id}:cache", TTL: "60s",
 			ValueStruct: "string", Serialization: "json", Scenario: "v1", Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
 			t.Fatalf("首次应 created, got %q err=%v", a, err)
 		}
-		a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		_, a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: repo.ID, KeyPattern: "order:{id}:cache", TTL: "120s",
 			ValueStruct: "hash", Serialization: "json", Scenario: "v2", Source: "ai",
 		})
@@ -170,7 +170,7 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 	repo := designsRepo(t, s, "pay-svc")
 
 	t.Run("enum", func(t *testing.T) {
-		if _, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
+		if _, _, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 			RepoID: repo.ID, Code: "PayChannel", Description: "v1", Source: "ai",
 		}); err != nil {
 			t.Fatal(err)
@@ -178,7 +178,7 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 		if err := s.ConfirmDesign(DesignKindEnum, 1); err != nil {
 			t.Fatal(err)
 		}
-		a, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
+		_, a, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 			RepoID: repo.ID, Code: "PayChannel", Description: "AI 重写", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
@@ -194,7 +194,7 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 	})
 
 	t.Run("database", func(t *testing.T) {
-		if _, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
+		if _, _, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repo.ID, Name: "支付库", Description: "v1", Source: "ai",
 		}); err != nil {
 			t.Fatal(err)
@@ -202,7 +202,7 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 		if err := s.ConfirmDesign(DesignKindDatabase, 1); err != nil {
 			t.Fatal(err)
 		}
-		a, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
+		_, a, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repo.ID, Name: "支付库", Description: "AI 重写", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
@@ -215,7 +215,7 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 	})
 
 	t.Run("redis_key", func(t *testing.T) {
-		if _, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		if _, _, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: repo.ID, KeyPattern: "pay:{id}:bal", Scenario: "v1", Source: "ai",
 		}); err != nil {
 			t.Fatal(err)
@@ -223,7 +223,7 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 		if err := s.ConfirmDesign(DesignKindRedisKey, 1); err != nil {
 			t.Fatal(err)
 		}
-		a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		_, a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: repo.ID, KeyPattern: "pay:{id}:bal", Scenario: "AI 重写", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
@@ -243,7 +243,7 @@ func TestConfirmDesign(t *testing.T) {
 	repo := designsRepo(t, s, "svc")
 
 	t.Run("enum draft to confirmed", func(t *testing.T) {
-		if _, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
+		if _, _, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 			RepoID: repo.ID, Code: "C1", Source: "ai",
 		}); err != nil {
 			t.Fatal(err)
@@ -259,7 +259,7 @@ func TestConfirmDesign(t *testing.T) {
 	})
 
 	t.Run("database draft to confirmed", func(t *testing.T) {
-		if _, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
+		if _, _, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repo.ID, Name: "DB1", Source: "ai",
 		}); err != nil {
 			t.Fatal(err)
@@ -274,7 +274,7 @@ func TestConfirmDesign(t *testing.T) {
 	})
 
 	t.Run("redis_key draft to confirmed", func(t *testing.T) {
-		if _, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		if _, _, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: repo.ID, KeyPattern: "k:{id}", Source: "ai",
 		}); err != nil {
 			t.Fatal(err)
@@ -422,20 +422,20 @@ func TestRedisKeyBackfill(t *testing.T) {
 			t.Fatal("存量有重复时不应建唯一索引")
 		}
 		// Duplicate-key old rows are already backfilled confirmed: same-key upsert → skipped_confirmed (query-based decision).
-		a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		_, a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "user:{id}:profile", Scenario: "AI", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
 			t.Fatalf("重复存量行回填 confirmed 后同键应 skipped_confirmed, got %q err=%v", a, err)
 		}
 		// The full draft upsert flow still works on a DB without the index (query-based, created→replaced).
-		a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		_, a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "biz:{id}:hot", Scenario: "v1", Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
 			t.Fatalf("新键应 created, got %q err=%v", a, err)
 		}
-		a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		_, a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "biz:{id}:hot", Scenario: "v2", Source: "ai",
 		})
 		if err != nil || a != UpsertActionReplaced {
@@ -456,7 +456,7 @@ func TestMigrationIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Put one row of draft business data to verify the second migration pass does not touch it.
-	if _, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
+	if _, _, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 		RepoID: 1, Code: "Stable", Description: "草稿", Source: "ai",
 	}); err != nil {
 		t.Fatal(err)

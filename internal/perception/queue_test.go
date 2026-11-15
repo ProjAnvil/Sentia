@@ -7,6 +7,7 @@ package perception
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -269,7 +270,8 @@ func TestFailStalePerceptions(t *testing.T) {
 }
 
 // TestStartConsumer consumer-goroutine full flow (fake run): claim → run →
-// FinishPerception (done on success / failed + message on error); exits after ctx cancel.
+// FinishPerception (done + the run's result JSON persisted on success / failed + message on
+// error — the Task 11 run contract); exits after ctx cancel.
 func TestStartConsumer(t *testing.T) {
 	s := openQueueStore(t)
 	for _, repo := range []int64{1, 2, 3} {
@@ -279,12 +281,12 @@ func TestStartConsumer(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	processed := make(chan int64, 3)
-	done := StartConsumer(ctx, s, func(_ context.Context, task *model.PerceptionTask) error {
+	done := StartConsumer(ctx, s, func(_ context.Context, task *model.PerceptionTask) (string, error) {
 		processed <- task.ID
 		if task.RepoID == 3 {
-			return errors.New("agent exploded")
+			return "", errors.New("agent exploded")
 		}
-		return nil
+		return fmt.Sprintf(`{"task_id":%d,"drafts":{"enum":[%d]}}`, task.ID, 100+task.ID), nil
 	})
 	for range 3 {
 		select {
@@ -312,6 +314,18 @@ func TestStartConsumer(t *testing.T) {
 	}
 	if got.Status != "failed" || got.Result != "agent exploded" {
 		t.Fatalf("失败任务落库: status=%q result=%q", got.Status, got.Result)
+	}
+	// Success path: the run's returned result JSON is persisted verbatim (Task 11).
+	for _, repo := range []int64{1, 2} {
+		okTask, err := s.LatestPerception(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`{"task_id":%d,"drafts":{"enum":[%d]}}`, okTask.ID, 100+okTask.ID)
+		if okTask.Status != "done" || okTask.Result != want {
+			t.Fatalf("成功任务应落 run 返回的 result JSON: repo=%d status=%q result=%q want=%q",
+				repo, okTask.Status, okTask.Result, want)
+		}
 	}
 	cancel()
 	select {
@@ -353,12 +367,12 @@ func TestStartConsumerRecoversPanic(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	processed := make(chan int64, 2)
-	done := StartConsumer(ctx, s, func(_ context.Context, task *model.PerceptionTask) error {
+	done := StartConsumer(ctx, s, func(_ context.Context, task *model.PerceptionTask) (string, error) {
 		processed <- task.ID
 		if task.RepoID == 1 {
 			panic("agent exploded catastrophically")
 		}
-		return nil
+		return "", nil
 	})
 	for range 2 {
 		select {

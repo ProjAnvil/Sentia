@@ -1,12 +1,17 @@
 // Package store: AI perception queue (Task 8) — enqueueing onto the perception_tasks table
 // (re-entry guard), single-statement atomic claim, and terminal-state finalization. Independent of agent_pipelines
 // (spec: the perception queue and execution pipelines never touch each other). The consumer goroutine lives in internal/perception.
+// Task 11 adds batch orchestration on top: multi-repo batch enqueueing with append-retry and the
+// aggregated BatchView (per-repo status + strictly attributed draft ids).
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -123,4 +128,260 @@ func (s *Store) LatestPerception(repoID int64) (*model.PerceptionTask, error) {
 		return nil, err
 	}
 	return &t, nil
+}
+
+// ---------- Task 11: batch orchestration ----------
+
+// SkipReasonRunning: the re-entry-guard skip reason — a queued/running row already exists for the
+// repo. (The server layer adds "forbidden" for RBAC-denied repos before reaching the store.)
+const SkipReasonRunning = "running"
+
+// Batch-state literals of PerceptionBatchView.State.
+const (
+	BatchStateRunning       = "running"        // members still queued/running, nothing failed
+	BatchStateDone          = "done"           // every member terminal and successful
+	BatchStatePartialFailed = "partial_failed" // at least one failed member (mixed or all-failed)
+)
+
+// SkipReason: one repo excluded from a perception batch, with a machine-readable reason.
+type SkipReason struct {
+	RepoID int64  `json:"repo_id"`
+	Reason string `json:"reason"`
+}
+
+// PerceptionRepoView: one repo's aggregated slice of a batch — the latest task drives Status/TaskID/
+// StartedAt/FinishedAt/Error, while Drafts/DraftIDs aggregate the drafts attributed by EVERY task of
+// that repo in the batch (append-retry keeps first-run drafts visible).
+type PerceptionRepoView struct {
+	RepoID     int64              `json:"repo_id"`
+	Name       string             `json:"name"`
+	Status     string             `json:"status"`
+	TaskID     int64              `json:"task_id"`
+	Drafts     map[string]int     `json:"drafts"`
+	DraftIDs   map[string][]int64 `json:"draft_ids"`
+	StartedAt  time.Time          `json:"started_at"`
+	FinishedAt time.Time          `json:"finished_at"`
+	Error      string             `json:"error"`
+}
+
+// PerceptionBatchView: the aggregated batch projection for UI polling (GET /api/perception/batch/:id,
+// Task 12). Total counts DISTINCT repos (append-retry adds task rows, never inflates the total);
+// ByState counts repos by their latest task's status.
+type PerceptionBatchView struct {
+	State   string               `json:"state"` // running|done|partial_failed
+	Total   int                  `json:"total"`
+	ByState map[string]int       `json:"by_state"`
+	Repos   []PerceptionRepoView `json:"repos"`
+}
+
+// EnqueuePerceptionBatch enqueues one perception task per repo into a batch (Task 11).
+// batchID > 0 means append-retry into that existing batch (its members aggregate in one BatchView);
+// batchID == 0 mints the next batch id from the table's own sequence (MAX(batch_id)+1, computed
+// inside the same transaction — safe under SQLite's single writer). All inserts run in ONE
+// transaction, each repo guarded by the same single-statement INSERT..WHERE NOT EXISTS as
+// EnqueuePerception: a repo with a queued/running row is skipped with reason "running" instead of
+// failing the call. When a fresh batch accepts nothing, newBatchID comes back 0 (no phantom id to
+// poll); appending into a nonexistent batch is ErrNotFound.
+func (s *Store) EnqueuePerceptionBatch(repoIDs []int64, kinds []string, batchID int64) (newBatchID int64, accepted []int64, skipped []SkipReason, err error) {
+	if len(repoIDs) == 0 {
+		return 0, nil, nil, errors.New("store: repoIDs must not be empty")
+	}
+	if len(kinds) == 0 {
+		return 0, nil, nil, errors.New("store: kinds must not be empty")
+	}
+	for _, k := range kinds {
+		if _, err := DesignKind(k).table(); err != nil {
+			return 0, nil, nil, fmt.Errorf("store: unknown perception kind %q", k)
+		}
+	}
+	for _, id := range repoIDs {
+		if id <= 0 {
+			return 0, nil, nil, fmt.Errorf("store: repoID must be positive, got %d", id)
+		}
+	}
+	joined := strings.Join(kinds, ",")
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		target := batchID
+		if target > 0 {
+			// Append-retry: the batch must already exist (a stale UI id is rejected loudly
+			// instead of silently splitting the batch).
+			var n int64
+			if err := tx.Model(&model.PerceptionTask{}).Where("batch_id = ?", target).Count(&n).Error; err != nil {
+				return err
+			}
+			if n == 0 {
+				return fmt.Errorf("store: perception batch %d not found: %w", target, ErrNotFound)
+			}
+		} else {
+			var maxBatch int64
+			if err := tx.Raw(`SELECT COALESCE(MAX(batch_id), 0) FROM perception_tasks`).Scan(&maxBatch).Error; err != nil {
+				return err
+			}
+			target = maxBatch + 1
+		}
+		for _, repoID := range repoIDs {
+			var id int64
+			if err := tx.Raw(`INSERT INTO perception_tasks (repo_id, kinds, status, batch_id, created_at)
+				SELECT ?, ?, ?, ?, ?
+				WHERE NOT EXISTS (
+					SELECT 1 FROM perception_tasks
+					WHERE repo_id = ? AND status IN (?, ?))
+				RETURNING id`,
+				repoID, joined, perceptionStatusQueued, target, Now(),
+				repoID, perceptionStatusQueued, perceptionStatusRunning).Scan(&id).Error; err != nil {
+				return err
+			}
+			if id == 0 {
+				skipped = append(skipped, SkipReason{RepoID: repoID, Reason: SkipReasonRunning})
+				continue
+			}
+			accepted = append(accepted, repoID)
+		}
+		if len(accepted) == 0 && batchID <= 0 {
+			// Nothing was inserted for a fresh batch: do not hand out a phantom batch id.
+			target = 0
+		}
+		newBatchID = target
+		return nil
+	})
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	return newBatchID, accepted, skipped, nil
+}
+
+// BatchView aggregates a batch for polling: one PerceptionRepoView per distinct repo (the latest
+// task drives the live status; drafts aggregate across all of the repo's tasks in the batch, so an
+// append-retry never hides first-run drafts). Draft ids are parsed defensively from each task's
+// Result JSON "drafts" field — a FAILED task's Result is plain text, so an unmarshal failure simply
+// means "no drafts", never an error — then filtered to rows still status='draft' at query time
+// (confirmed/rejected/deleted ids drop out naturally). No rows for the batch -> ErrNotFound.
+func (s *Store) BatchView(batchID int64) (*PerceptionBatchView, error) {
+	var tasks []model.PerceptionTask
+	if err := s.db.Where("batch_id = ?", batchID).Order("id").Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	if len(tasks) == 0 {
+		return nil, fmt.Errorf("store: perception batch %d not found: %w", batchID, ErrNotFound)
+	}
+
+	// Group task rows per repo, keeping insertion (id) order for the latest-task pick.
+	byRepo := map[int64][]model.PerceptionTask{}
+	repoIDs := []int64{}
+	for _, t := range tasks {
+		if _, ok := byRepo[t.RepoID]; !ok {
+			repoIDs = append(repoIDs, t.RepoID)
+		}
+		byRepo[t.RepoID] = append(byRepo[t.RepoID], t)
+	}
+	names := s.repoNames(repoIDs)
+
+	view := &PerceptionBatchView{
+		State:   BatchStateRunning,
+		ByState: map[string]int{},
+		Repos:   make([]PerceptionRepoView, 0, len(repoIDs)),
+	}
+	sort.Slice(repoIDs, func(i, j int) bool { return repoIDs[i] < repoIDs[j] })
+	for _, repoID := range repoIDs {
+		rows := byRepo[repoID]
+		latest := rows[len(rows)-1]
+		rv := PerceptionRepoView{
+			RepoID:    repoID,
+			Name:      names[repoID],
+			Status:    latest.Status,
+			TaskID:    latest.ID,
+			Drafts:    map[string]int{},
+			DraftIDs:  map[string][]int64{},
+			StartedAt: latest.StartedAt,
+			Error:     "",
+		}
+		if latest.Status == perceptionStatusFailed {
+			rv.Error = latest.Result
+			rv.FinishedAt = latest.FinishedAt
+		} else if latest.Status == perceptionStatusDone {
+			rv.FinishedAt = latest.FinishedAt
+		}
+		// Union the drafts attributed by every task of this repo in the batch (deduped, sorted).
+		collected := map[string]map[int64]bool{}
+		for _, t := range rows {
+			if t.Result == "" {
+				continue
+			}
+			var parsed struct {
+				Drafts map[string][]int64 `json:"drafts"`
+			}
+			if err := json.Unmarshal([]byte(t.Result), &parsed); err != nil {
+				continue // plain-text failure message (or malformed payload): no drafts attributed
+			}
+			for kind, ids := range parsed.Drafts {
+				if collected[kind] == nil {
+					collected[kind] = map[int64]bool{}
+				}
+				for _, id := range ids {
+					collected[kind][id] = true
+				}
+			}
+		}
+		rv.DraftIDs = s.filterStillDraft(collected)
+		for kind, ids := range rv.DraftIDs {
+			rv.Drafts[kind] = len(ids)
+		}
+		view.ByState[rv.Status]++
+		view.Repos = append(view.Repos, rv)
+	}
+
+	// Derived state: any failed member -> partial_failed (mixed or all-failed family);
+	// otherwise all-done -> done, else still running.
+	if view.ByState[perceptionStatusFailed] > 0 {
+		view.State = BatchStatePartialFailed
+	} else if view.ByState[perceptionStatusDone] == len(view.Repos) {
+		view.State = BatchStateDone
+	}
+	view.Total = len(view.Repos)
+	return view, nil
+}
+
+// filterStillDraft narrows collected draft ids to rows that still exist with status='draft'
+// (confirmed/rejected/deleted ids drop out naturally); unknown kinds resolve to no table and are
+// dropped entirely. Returned slices are sorted ascending for stable responses.
+func (s *Store) filterStillDraft(collected map[string]map[int64]bool) map[string][]int64 {
+	out := map[string][]int64{}
+	for kind, idSet := range collected {
+		table, err := DesignKind(kind).table()
+		if err != nil || len(idSet) == 0 {
+			continue
+		}
+		ids := make([]int64, 0, len(idSet))
+		for id := range idSet {
+			ids = append(ids, id)
+		}
+		var alive []int64
+		if err := s.db.Table(table).Where("id IN ?", ids).Where("status = ?", designStatusDraft).
+			Pluck("id", &alive).Error; err != nil {
+			continue // unresolvable ids surface as none — the view stays conservative
+		}
+		sort.Slice(alive, func(i, j int) bool { return alive[i] < alive[j] })
+		out[kind] = alive
+	}
+	return out
+}
+
+// repoNames joins repo names for the given ids (missing repos — deleted after the batch ran —
+// map to "" instead of failing the whole view).
+func (s *Store) repoNames(repoIDs []int64) map[int64]string {
+	names := map[int64]string{}
+	if len(repoIDs) == 0 {
+		return names
+	}
+	var rows []struct {
+		ID   int64
+		Name string
+	}
+	if err := s.db.Table("repos").Select("id, name").Where("id IN ?", repoIDs).Scan(&rows).Error; err != nil {
+		return names
+	}
+	for _, r := range rows {
+		names[r.ID] = r.Name
+	}
+	return names
 }

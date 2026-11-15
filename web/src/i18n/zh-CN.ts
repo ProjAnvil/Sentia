@@ -41,6 +41,14 @@ export default {
     agent: {
       cli_path: 'Claude CLI 路径', model: '执行模型', max_budget_usd: '单次执行预算 USD',
     },
+    // design-auto-perception D6: registration clone budget (seconds)
+    repo: {
+      cloneTimeoutSeconds: '注册克隆超时（秒）',
+      // design-auto-perception D9: periodic sense loop cadence (minutes, 0 = off)
+      senseIntervalMinutes: '周期感知间隔（分钟）',
+    },
+    // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
+    storage: { dataDir: '存储数据目录' },
   },
   common: {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',
@@ -141,6 +149,18 @@ export default {
     SCV_STAGE_TIMEOUT: '单份文档生成超时',
     // rembed spec §8: embedding provider enum rejection (G9 toast copy)
     EMBED_PROVIDER_INVALID: '提供方无效，请从下拉列表中选择',
+    // design-auto-perception D6: registration clone exceeded its time budget
+    REPO_CLONE_TIMEOUT: '注册克隆超时：代码库未能在限定时间内完成克隆',
+    // design-auto-perception D7: storage data directory migration pair
+    STORAGE_DATADIR_INVALID: '数据目录无效：父目录不存在或不可写、目标目录非空、空间不足或与当前根重叠',
+    STORAGE_MIGRATION_FAILED: '数据目录迁移失败，请在迁移状态中查看原始错误',
+    // design-auto-perception D9: async embed-model download failure (GET /settings/embed-model error field)
+    EMBED_MODEL_DOWNLOAD_FAILED: '嵌入模型下载失败，请在下载进度中查看原始错误',
+    // design-auto-perception §4.2: perceive-batch dispatch pair
+    PERCEPTION_BATCH_EMPTY: '无可探查的代码库：全部被跳过或无权限',
+    PERCEPTION_BATCH_NOT_FOUND: '探查批次不存在',
+    // design-auto-perception D2: batch design confirmation empty guard
+    DESIGN_CONFIRM_BATCH_EMPTY: '无可确认的设计：未提交任何设计或全部无权限',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {
@@ -168,6 +188,28 @@ export default {
     errName: '请输入名称', errCode: '请输入代码标识', errRepo: '请选择所属代码库', errJson: 'JSON 格式不正确',
     rejectTitle: '拒绝设计', rejectText: '拒绝后将删除该设计：{name}',
     deleteTitle: '删除设计', deleteTextEnum: '删除枚举设计 {name}？', deleteTextDatabase: '删除数据库设计 {name}？',
+    deleteTextRedis: '删除缓存设计 {name}？',
+    // AI batch perception toolbar/status strip (design-auto-perception §5.1-5.5, Task 15);
+    // keys mirror spec §5.5 (actionAllProject/draftsBadge/skippedBadge/failedBadge are the
+    // shape additions the wireframes need on top of that list)
+    perceive: {
+      action: 'AI 探查', actionAll: '全部仓库 ({n})', actionAllProject: '项目内全部仓库 ({n})',
+      running: '正在探查', runningCount: '{i}/{n} 仓 · 新草稿 {drafts}',
+      draftsBadge: '新草稿 {n}', skippedBadge: '跳过 {n}', failedBadge: '失败 {n}',
+      doneSummary: '探查完成', viewDrafts: '查看草稿', filterDraft: '仅看草稿',
+      confirmAll: '全部确认 ({n})',
+      confirmAllTitle: '确认本次探查的全部草稿？',
+      confirmAllText: '将确认本次探查产生的 {n} 条：{repos}。页面其他草稿不受影响。',
+      confirmedAll: '已确认 {confirmed} 条，跳过 {skipped} 条',
+      dismiss: '关闭',
+      retryFailed: '重试失败仓库', failedPartial: '{n} 个仓库探查失败',
+      noRepo: '暂无可探查的代码库，请先注册代码库',
+      statusAria: 'AI 探查状态', deniedHint: '无权限',
+      pollGiveup: '进度长时间未返回，已停止轮询；任务仍在后台进行',
+      lockedTip: '该仓库已有探查任务在进行',
+      allFailed: '全部仓库探查失败', retryAll: '重试全部',
+      pollSlowdown: '耗时较长，后台继续，完成后自动刷新',
+    },
   },
   // AI perception design (Task 10): Repos inline dispatch + latest polling + draft jump
   perceive: {
@@ -591,14 +633,13 @@ export default {
     create: '录入 Key 设计', searchPh: '搜索 Key / 场景',
     colKey: 'Key 模式', colValueStruct: 'Value 结构', colSerialization: '序列化', colScenario: '使用场景',
     colRepo: '代码库', colFeature: '关联功能',
-    del: '删除',
+    // del/deleteConfirm retired: the migration rides DraftActionsCell + designs.deleteTextRedis
     emptyGuide: '还没有缓存设计——', register: '注册',
     emptyFiltered: '没有匹配的缓存设计，可能已被删除', clearSearch: '清除搜索',
-    entryTitle: '录入 Redis Key 设计', requiredHint: '* 为必填',
+    entryTitle: '录入 Redis Key 设计', editTitle: '编辑 Redis Key 设计', requiredHint: '* 为必填',
     featureOptional: '关联功能（可选）', noFeature: '不关联',
     save: '保存',
     errKey: '请输入 Key 模式', errScenario: '请输入使用场景',
-    deleteConfirm: '删除 {key}？',
   },
   // APIs page (i18n P1 Task 3): group sidebar / entry-point redesign / create-edit / import-export / attach modals
   // (apis-redesign 2026-11-13: zero-group empty card + two-step import wizard keys)
@@ -850,6 +891,47 @@ export default {
       providerLocal: '本地（local）',
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
+      // Periodic perception card (design-auto-perception D9): sense-loop cadence, 0 = off
+      senseLegend: '周期感知',
+      senseHint: '按固定间隔自动重新感知全部服务，保持索引新鲜',
+      senseHotHint: '间隔单位为分钟，0 表示关闭；修改后下一轮循环即生效，无需重启',
+      senseSave: '保存',
+      senseSavedToast: '已保存',
+    },
+    // Embed model download slot (design-auto-perception D9, modeldownload.go): progress and
+    // outcome copy for the background rembed fetch polled via GET /settings/embed-model
+    embedModel: {
+      downloading: '正在下载嵌入模型 {model}…',
+      determinate: '{percent}% · {bytes} / {total}',
+      indeterminate: '已下载 {bytes}（总大小未知）',
+      doneToast: '嵌入模型下载完成，已生效',
+      done: '嵌入模型 {model} 已就绪并生效',
+      failedTitle: '嵌入模型下载失败',
+      retry: '重试',
+      discarded: '本次下载已放弃：下载期间嵌入设置已变更，模型未启用',
+    },
+    // Data directory card (design-auto-perception D7): current-path display + locked note + migration wizard
+    storage: {
+      legend: '数据目录',
+      hint: '数据子树（repos / scv / 快照）的根目录；未设置时跟随启动根目录（默认 ~/.sentia）',
+      current: '当前目录',
+      followStartup: '跟随启动根目录',
+      lockedNote: '数据目录已由启动参数（--data 或环境变量 SENTIA_DATA）指定，无法在界面中修改；如需迁移请调整启动配置',
+      modify: '修改',
+      wizardTitle: '迁移数据目录',
+      wizardHint: '输入新的绝对路径：父目录需存在且可写、目标目录须为空或不存在、且不得与当前根重叠。跨卷迁移为后台复制，可能耗时数分钟。',
+      pathLabel: '新目录（绝对路径）',
+      pathPlaceholder: '/data/sentia',
+      confirm: '开始迁移',
+      cancel: '取消',
+      progressTitle: '正在迁移数据子树…',
+      progressCount: '已迁移 {moved}/{total} 项 · {bytes}',
+      doneToast: '数据目录迁移完成，已切换到新目录',
+      failedTitle: '迁移失败',
+      failedHint: '重试前请更换目标目录或将其清空；已开始搬移的内容不会自动回滚。',
+      lostCopy: '迁移状态丢失（服务可能已重启）；请检查两端数据目录后重试',
+      retry: '重试',
+      close: '关闭',
     },
   },
   // Settings → Integrations (i18n P1 Task 3): LLM card / CI webhook card

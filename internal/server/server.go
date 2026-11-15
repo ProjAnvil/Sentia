@@ -24,6 +24,7 @@ import (
 	"runtime/debug"
 
 	"github.com/ProjAnvil/knot/backend"
+	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -79,6 +80,31 @@ type Server struct {
 	// scan.
 	scanMu   sync.Mutex
 	scanProg map[int64]*scanProgress
+	// graphPath is the materials.vg snapshot path under the effective storage root (D7):
+	// derived at New and re-derived by reloadGraph only — the vg path is read at open/reload
+	// time, so a storage.dataDir change alone never swaps the open graph (unlike the per-use
+	// repos/scv consumers). graphMu guards graphPath and the reload swap.
+	graphMu   sync.Mutex
+	graphPath string
+	// migrateSlot is the storage-subtree migration slot (D7, storagemigrate.go):
+	// the in-memory state of the background move started by POST
+	// /settings/storage/migrate and served by GET /settings/storage/migration
+	// (scanProgress precedent — one slot per process, terminal states kept
+	// until the next accepted POST). migrateMu guards the pointer and every
+	// field; the GET handler serves a copy, never a pointer into the slot.
+	migrateMu   sync.Mutex
+	migrateSlot *storageMigrationSlot
+	// embedModelSlot is the rembed model download slot (D9, modeldownload.go):
+	// the in-memory state of the background download+load started by an
+	// llm.embed_provider/llm.embed_model PUT and served by GET
+	// /settings/embed-model (storageMigrationSlot precedent). embedModelMu
+	// guards the pointer and every field; the GET handler serves a copy.
+	// embedModelLoad is the loader seam (scvembed startRunField precedent):
+	// nil -> the production download+load; tests swap in a scripted loader.
+	// It is read per attempt and must be installed before serving.
+	embedModelMu   sync.Mutex
+	embedModelSlot *modelDownloadSlot
+	embedModelLoad embedModelLoader
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
@@ -103,6 +129,10 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 			// settings-page changes take effect on the next scan, no restart.
 			NewModel: func() (language.ChatModel, error) { return perception.NewChatModel(st) },
 		})}
+	// D7: the Server owns the materials.vg path. cmd/sentia opens the initial graph with
+	// MaterialsGraphPath so both sides resolve identically (storage.dataDir wins over the
+	// startup DataDir); reloadGraph re-derives it after the storage migration moves the file.
+	s.graphPath = MaterialsGraphPath(st, dataDir)
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
 	// are kept as-is and only bound to registry codes here — exits without an explicit code
 	// still resolve to one via Respond's second-level decoding. Idempotent: re-registering the same sentinel is a no-op.
@@ -146,12 +176,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	return s, nil
 }
 
-// notifyGateWebhook pushes a gate.pending event to ci.webhook (skipped when unset).
+// notifyGateWebhook pushes a gate.pending event to the ci.webhook setting (skipped when
+// unset). The setting is the only source at runtime: a legacy SENTIA_CI_WEBHOOK env is
+// migrated onto it once at boot (cmd/sentia migrateEnvSetting), never read here.
 func (s *Server) notifyGateWebhook(featureID int64, nodeID, title string) {
 	url := s.St.GetSetting("ci.webhook")
-	if url == "" {
-		url = os.Getenv("SENTIA_CI_WEBHOOK")
-	}
 	if url == "" {
 		return
 	}
@@ -361,6 +390,11 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/repos/:id/perceive", s.handlePerceiveRepo)
 	// Perception-task read side (Task 10 UI polling): latest task status/result.
 	api.Get("/repos/:id/perception/latest", s.handleLatestPerception)
+	// Batch perception dispatch + aggregate status (design-auto-perception spec §4.2, Task 12):
+	// POST /perceive-batch fans one perception task per repo into a batch (append-retry when
+	// batch_id is set); GET /perception/batch/:id is the polling aggregate for the design pages.
+	api.Post("/perceive-batch", s.handlePerceiveBatch)
+	api.Get("/perception/batch/:id", s.handlePerceptionBatchView)
 	api.Get("/repos/:id/files", s.handleRepoFiles)
 	// Single-file content read (UI file viewer): read side; login + read-side RBAC suffice
 	api.Get("/repos/:id/file", s.handleRepoFile)
@@ -393,11 +427,19 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/databases/:id/diffs", s.handleDiffs)
 	api.Get("/redis-keys", s.handleRedisKeys)
 	api.Post("/redis-keys", s.handleCreateRedisKey)
+	api.Put("/redis-keys/:id", s.handleUpdateRedisKey)
 	api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
+	// Legacy redis-keys confirm/reject (spec D5 §4.4, Task 10): same semantics as the generic
+	// design routes below (draft->confirmed / hard delete) plus the vector-index side effects.
+	api.Post("/redis-keys/:id/confirm", s.handleConfirmRedisKey)
+	api.Post("/redis-keys/:id/reject", s.handleRejectRedisKey)
 	// Design materials v2 (Task 6): enum / database design CRUD + confirm/reject.
 	// One handler set dispatches to two tables via the kind parameter; redis_key designs keep the legacy endpoints above.
 	s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
 	s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
+	// Batch design confirmation (spec D2, Task 13): explicit id list grouped by kind, one
+	// transaction across the three design tables, idempotent draft->confirmed transitions.
+	api.Post("/designs/confirm-batch", s.handleConfirmDesignBatch)
 
 	// A5 Test cases
 	api.Get("/test-cases", s.handleTestCases)
@@ -501,6 +543,16 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/settings", s.handleListSettings)
 	api.Put("/settings", s.handlePutSetting)
 	api.Post("/settings/test-llm", s.handleTestLLM)
+	// Storage-subtree migration (D7, storagemigrate.go): POST prechecks the
+	// storage.dataDir target (400 STORAGE_DATADIR_INVALID) and starts the
+	// background slot (202); GET is the always-200 poll (idle synthesized when
+	// no migration has run, handleScanProgress precedent).
+	api.Post("/settings/storage/migrate", s.handleStorageMigrate)
+	api.Get("/settings/storage/migration", s.handleStorageMigration)
+	// Rembed model download (D9, modeldownload.go): GET is the always-200
+	// poll of the background download+load slot started by an embed settings
+	// PUT (idle synthesized when no download has run).
+	api.Get("/settings/embed-model", s.handleEmbedModelProgress)
 
 	// First-use onboarding
 	api.Get("/onboarding", s.handleOnboarding)
@@ -1157,7 +1209,7 @@ func (s *Server) scvStructureHome() (home string, up bool) {
 	if s.scv != nil && s.scv.Home != "" {
 		return s.scv.Home, s.scv.Available()
 	}
-	return filepath.Join(s.DataDir, "scv"), false
+	return s.scvHome(), false
 }
 
 // senseSem caps the concurrency of post-registration async perception (avoids clone/index IO storms when batch-registering via scan onboarding).
@@ -1184,12 +1236,39 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	// D6 registration is synchronous: the repo row must not survive a failed materialization.
+	// The target dir is <storageRoot>/repos/<id> (repoDir) and GORM assigns the ID on insert, so the guarded
+	// flow is insert -> materialize -> delete-on-failure — from the API's viewpoint the row never
+	// existed (a DeleteRepo failure is logged, not fatal: the orphaned row keeps the repoLocalPath
+	// backfill channel as its safety net).
 	if err := s.St.CreateRepo(&body.Repo, tokenEnc); err != nil {
 		return bodyErr(c, err)
 	}
+	if err := s.materializeRepoCopy(&body.Repo, body.Token); err != nil {
+		if delErr := s.St.DeleteRepo(body.Repo.ID); delErr != nil {
+			log.Printf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr)
+		}
+		// Never leave this registration's dir behind; RemoveAll on a link unlinks only the link
+		// (the linked original tree is untouched).
+		if rmErr := os.RemoveAll(s.repoDir(body.Repo.ID)); rmErr != nil {
+			log.Printf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errcode.Fail(c, errcode.REPO_CLONE_TIMEOUT, body.Repo.URL)
+		}
+		if !gitutil.IsRemoteURL(body.Repo.URL) {
+			// Link-side failure: the given local path cannot be linked (same family as the
+			// directory guards of scan/FS browse).
+			return errcode.FailWrap(c, err, errcode.VALIDATION_INVALID_PARAM, "repo path cannot be linked: "+err.Error())
+		}
+		// The remote answered with a definitive git-level refusal (not-found/auth), not a timeout.
+		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
+	}
 	s.St.Audit(u.ID, u.Name, "repo.create", "repo", body.Repo.ID, body.Repo.Name)
 	// A2-2 auto-perception after registration: one async trigger (reuses the manual-scan SenseRepo logic;
-	// cloning a large repo can take minutes, so it must not stretch the register response). Failures are only logged; a manual scan can retry.
+	// cloning a large repo can take minutes, so it must not stretch the register response). The D6
+	// synchronous materialization above already produced the local copy, so this finds it in place and
+	// the CloneOrPull inside repoLocalPath degenerates to a fast pull. Failures are only logged; a manual scan can retry.
 	go func(repoID int64) {
 		senseSem <- struct{}{}
 		defer func() { <-senseSem }()
@@ -1203,6 +1282,249 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		s.touchGraph()
 	}(body.Repo.ID)
 	return c.JSON(body.Repo)
+}
+
+// settingRepoCloneTimeout is the settings key bounding the synchronous registration clone
+// (design-auto-perception D6); the stored value is seconds, default "300".
+const settingRepoCloneTimeout = "repo.cloneTimeoutSeconds"
+
+// defaultRepoCloneTimeout bounds a registration clone when the setting is unset/invalid.
+const defaultRepoCloneTimeout = 300 * time.Second
+
+// repoCloneTimeoutSeconds parses repo.cloneTimeoutSeconds; empty/invalid/non-positive values
+// fall back to the 300s default (agent.max_budget_usd precedent: settings rows are free text,
+// the parser owns the guard).
+func repoCloneTimeoutSeconds(v string) time.Duration {
+	if v == "" {
+		return defaultRepoCloneTimeout
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 {
+		return defaultRepoCloneTimeout
+	}
+	return time.Duration(n) * time.Second
+}
+
+// settingRepoSenseInterval is the settings key driving the periodic sense loop
+// (design-auto-perception D9): minutes between unattended re-scans of every repo;
+// default "0" = disabled. The setting is the only runtime source; the pre-branch
+// repo.sense_interval setting and SENTIA_REPO_SENSE_INTERVAL env are migrated onto it
+// once at boot (cmd/sentia migrateSenseIntervalSetting, final review C1 — that same
+// ruling also retired main.go's duplicate scheduler, leaving this loop the only
+// periodic scanner).
+const settingRepoSenseInterval = "repo.senseIntervalMinutes"
+
+// senseLoopDisabledPoll is the re-check cadence while repo.senseIntervalMinutes is
+// disabled: the loop must not exit (a later settings change applies on the next
+// check), so it parks for this fixed span and re-reads the setting.
+const senseLoopDisabledPoll = time.Minute
+
+// senseInterval hot-reads repo.senseIntervalMinutes (through the store on every call,
+// never cached — a settings-page change is visible on the next loop round without a
+// restart). "0"/unset/invalid/non-positive values disable the loop (0); a positive
+// integer is minutes (repoCloneTimeoutSeconds precedent: settings rows are free text,
+// the parser owns the guard — only the fallback differs, 0 vs the clone budget).
+func senseInterval(st *store.Store) time.Duration {
+	return parseSenseInterval(st.GetSetting(settingRepoSenseInterval))
+}
+
+// parseSenseInterval is senseInterval's pure value half.
+func parseSenseInterval(v string) time.Duration {
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Minute
+}
+
+// senseLoopDeps carries the sense loop's injectable seams. Production wires the
+// store-backed implementations (Server.senseLoopDeps); unit tests substitute all
+// four so no real timer or store round trip is needed.
+type senseLoopDeps struct {
+	interval func() time.Duration                              // hot settings read, once per round
+	repos    func() ([]model.Repo, error)                      // repo list source
+	sense    func(repoID int64, force bool, lang string) error // one repo scan (SenseRepo shape)
+	sleep    func(ctx context.Context, d time.Duration) bool   // ctx-aware park; false = ctx done
+}
+
+// senseLoopDeps wires the production seams over the server.
+func (s *Server) senseLoopDeps() senseLoopDeps {
+	return senseLoopDeps{
+		interval: func() time.Duration { return senseInterval(s.St) },
+		repos:    func() ([]model.Repo, error) { return s.St.ListRepos(0) },
+		sense:    senseSeam(s.SenseRepo, LogScvStepFailure, s.touchGraph),
+		sleep:    senseLoopSleep,
+	}
+}
+
+// senseSeam adapts one SenseRepo call into the loop's sense seam (final review C1): on
+// success the embedded SCV step failures are logged — SenseRepo reports them as partial
+// success inside stats and the unattended loop must not swallow them (the register
+// call-site precedent, LogScvStepFailure("register", ...)) — and the debounced graph
+// rebuild is scheduled (material may have changed, handleScanRepo precedent). On error
+// neither side effect fires; the error propagates and the loop logs and continues.
+// scan/logger/touch are parameters so the success/failure branches are unit-testable
+// without a repo fixture.
+func senseSeam(
+	scan func(repoID int64, force bool, lang string) (map[string]any, error),
+	scvLog func(scope string, repoID int64, stats map[string]any),
+	touch func(),
+) func(repoID int64, force bool, lang string) error {
+	return func(repoID int64, force bool, lang string) error {
+		stats, err := scan(repoID, force, lang)
+		if err == nil {
+			scvLog("sense-loop", repoID, stats)
+			touch()
+		}
+		return err
+	}
+}
+
+// senseLoopSleep parks for d unless ctx is done first; false tells the loop to exit.
+func senseLoopSleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// runSenseLoop is the periodic repo sense loop body (D9). Each round hot-reads the
+// interval — 0 parks the loop at the fixed check cadence instead of exiting, so an
+// interval configured later applies on the next check; when enabled, the loop first
+// parks for the interval and then re-scans every repo sequentially via SenseRepo(id,
+// false, "") — wait-then-scan is the retired main.go scheduler's time.After semantics
+// (first scan one interval after boot, no boot-time scan storm), preserved because the
+// migration default keeps legacy deployments always-on. The HEAD-unchanged skip inside
+// SenseRepo keeps unchanged repos cheap, and force=false is what makes that path
+// active. Scan failures are only logged and the round continues (the next round
+// retries); repo scanning is deliberately sequential, no per-repo parallelism. ctx
+// cancellation stops the loop promptly, including between two repos.
+func runSenseLoop(ctx context.Context, d senseLoopDeps) {
+	for ctx.Err() == nil {
+		interval := d.interval()
+		if interval <= 0 {
+			if !d.sleep(ctx, senseLoopDisabledPoll) {
+				return
+			}
+			continue
+		}
+		if !d.sleep(ctx, interval) {
+			return
+		}
+		repos, err := d.repos()
+		if err != nil {
+			log.Printf("sense loop: repo list failed (next round retries): %v", err)
+		}
+		for _, r := range repos {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := d.sense(r.ID, false, ""); err != nil {
+				log.Printf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err)
+			}
+		}
+	}
+}
+
+// cloneRetryBackoff paces budget-bounded clone retries; it doubles per round up to
+// cloneRetryBackoffMax so a long budget cannot spin the loop hot.
+const (
+	cloneRetryBackoff    = 100 * time.Millisecond
+	cloneRetryBackoffMax = 5 * time.Second
+)
+
+// cloneRemoteWithBudget clones url into dir under a wall-clock budget (D6: registration is
+// synchronous, so "did not complete within the budget" IS the timeout contract). A transfer
+// still running at the deadline is aborted by the context and classified as such; an
+// unreachable remote (connection refused answers in ~ms) is retried with backoff — the
+// equivalent of git's own reconnect behavior — until the budget lapses, so the outcome is the
+// same REPO_CLONE_TIMEOUT either way. A definitive git-level refusal (repository not found /
+// auth rejected: the remote ANSWERED) fails fast instead of burning the budget. Every retry
+// starts from a clean directory: a partial .git left by an aborted attempt breaks PlainOpen.
+func cloneRemoteWithBudget(dir, url, token string, budget time.Duration) error {
+	// A stale link at dir (ID reuse after a row delete) must never be cloned THROUGH into the
+	// tree it points at; RemoveAll unlinks the link itself, its target stays untouched.
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove stale link %s: %w", dir, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	backoff := cloneRetryBackoff
+	for {
+		err := gitutil.CloneOrPullCtx(ctx, dir, url, token)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return err // budget lapsed mid-transfer
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// Budget lapsed in the instant between the failure and the check: chain the
+			// deadline so the classification stays "timeout" (never a stray upstream 502).
+			return fmt.Errorf("clone %s: %w (%v)", url, ctxErr, err)
+		}
+		if isDefinitiveCloneRefusal(err) {
+			return err // the remote answered; retrying cannot change the answer
+		}
+		// Transient failure: drop the partial copy and retry within the budget.
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			return fmt.Errorf("remove partial clone %s: %w", dir, rmErr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > cloneRetryBackoffMax {
+			backoff = cloneRetryBackoffMax
+		}
+	}
+}
+
+// isDefinitiveCloneRefusal reports whether err is the remote git service itself refusing the
+// operation (404 repository, 401/403 auth, empty repo) as opposed to the remote being
+// unreachable — a definitive answer cannot change by retrying, so registration fails fast
+// with the generic upstream code instead of timing out.
+func isDefinitiveCloneRefusal(err error) bool {
+	return errors.Is(err, transport.ErrRepositoryNotFound) ||
+		errors.Is(err, transport.ErrEmptyRemoteRepository) ||
+		errors.Is(err, transport.ErrAuthenticationRequired) ||
+		errors.Is(err, transport.ErrAuthorizationFailed) ||
+		errors.Is(err, transport.ErrInvalidAuthMethod)
+}
+
+// materializeRepoCopy materializes the repo's local copy at registration time (D6): a remote
+// URL clones synchronously into <storageRoot>/repos/<id> (repoDir) under the clone budget; a local path is
+// linked there through repoLocalPath (single source of the linking discipline: absolutized
+// target, idempotent, empty path keeps the legacy no-link contract). The repo ID names the
+// target dir and GORM assigns it on insert, so this runs after CreateRepo inside the guarded
+// delete-on-failure flow of handleCreateRepo.
+func (s *Server) materializeRepoCopy(repo *model.Repo, token string) error {
+	dir := s.repoDir(repo.ID)
+	if !gitutil.IsRemoteURL(repo.URL) {
+		_, err := s.repoLocalPath(repo)
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return fmt.Errorf("create repos dir: %w", err)
+	}
+	budget := repoCloneTimeoutSeconds(s.St.GetSetting(settingRepoCloneTimeout))
+	if err := cloneRemoteWithBudget(dir, repo.URL, token, budget); err != nil {
+		return err
+	}
+	// Record the clone location like repoLocalPath's remote branch does, so the row is
+	// self-describing even before the first perception touches it.
+	return s.St.UpdateRepoLocalPath(repo.ID, dir)
 }
 
 // ---------- Scan onboarding (RepoScan P0) ----------
@@ -1488,18 +1810,127 @@ func (s *Server) handleRepoGroupLinks(c *fiber.Ctx) error {
 	return c.JSON(out)
 }
 
-// repoLocalPath resolves the local path of a repo: local-path repos are used directly (existing LocalPath
-// wins); a remote git URL ignores the DB LocalPath and always CloneOrPulls into DataDir/repos/<id>
+// DefaultDataDir returns the default data directory, ~/.sentia, built with filepath.Join over
+// os.UserHomeDir so it resolves on every platform — never a literal "~/" string (D8). When the home
+// directory cannot be determined (degenerate environments) it falls back to the legacy "./data".
+func DefaultDataDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "./data"
+	}
+	return filepath.Join(home, ".sentia")
+}
+
+// settingStorageDataDir is the settings key (D7) overriding the startup data directory for
+// the path-joining storage consumers: a non-empty ABSOLUTE path wins, anything else falls
+// back to the startup DataDir (empty = follow the startup root).
+const settingStorageDataDir = "storage.dataDir"
+
+// materialsVGFile is the material graph snapshot file name under the storage root.
+const materialsVGFile = "materials.vg"
+
+// resolveStorageRoot resolves the effective storage root (D7): the storage.dataDir setting
+// wins while it is a non-empty ABSOLUTE path — a relative value would resolve against the
+// process CWD (rejected per the filepath discipline, D8) — anything else falls back to the
+// startup dataDir. Reads the store on every call so setting changes apply without a restart.
+func resolveStorageRoot(st *store.Store, dataDir string) string {
+	if v := st.GetSetting(settingStorageDataDir); v != "" && filepath.IsAbs(v) {
+		return v
+	}
+	return dataDir
+}
+
+// storageRoot returns the effective storage root for the path-joining consumers (repos dir,
+// scv home, materials.vg): the storage.dataDir setting (non-empty absolute) wins over the
+// startup DataDir, re-read from the DB on every call — a settings change takes effect on the
+// next use, no restart. NOT for the store/vault themselves (they live at the startup DataDir
+// and never move at runtime) and not for the open graph (its vg path is read at open/reload
+// time only, see reloadGraph).
+func (s *Server) storageRoot() string {
+	return resolveStorageRoot(s.St, s.DataDir)
+}
+
+// MaterialsGraphPath returns the materials.vg snapshot path under the effective storage root
+// (D7). Exported so cmd/sentia opens the initial graph at the same path the Server later
+// reloads to — main.go keeps constructing the graph, the path derivation lives server-side.
+// The path is read at open/reload time only: changing storage.dataDir does not hot-swap the
+// open graph (reloadGraph does, explicitly).
+func MaterialsGraphPath(st *store.Store, dataDir string) string {
+	return filepath.Join(resolveStorageRoot(st, dataDir), materialsVGFile)
+}
+
+// repoDir returns the local-copy dir of a repo, <storageRoot>/repos/<id> (D7): the single
+// path assembler for the repos tree (T3 review flagged the join being repeated in ~3 places
+// — registration rollback, materialization, and lazy resolution must not drift). Routed
+// through storageRoot() so the storage.dataDir setting relocates every consumer at once;
+// read per use (hot).
+func (s *Server) repoDir(id int64) string {
+	return filepath.Join(s.storageRoot(), "repos", fmt.Sprintf("%d", id))
+}
+
+// scvHome returns the SCV structure home, <storageRoot>/scv (D7): shared by the structure
+// read side (scvStructureHome) and the agent-mode engine branch so snapshots always resolve
+// under the effective root. Read per use (hot). (The scvembed Deps.Home and scvrun.Detect
+// are bound at construction time — the exec-engine detection stays startup-pinned by design.)
+func (s *Server) scvHome() string {
+	return filepath.Join(s.storageRoot(), "scv")
+}
+
+// reloadGraph re-derives the materials.vg path from storageRoot() and reopens the graph
+// there (D7): the old engine handle is closed WITHOUT saving to the old path (the T5
+// storage migration moves the vg file before calling this; saving would recreate a stray
+// copy at the old root) and the graph loads the snapshot at the new root, rebuilding from
+// SQLite when it is not there yet. Explicit-only — a storage.dataDir change alone never
+// hot-swaps the open graph (the vg path is read at open/reload time). The *graph.Graph
+// handle is unchanged (Graph.Reopen swaps the engine graph under its own lock): every
+// holder — the chatbot bot, cmd/sentia's deferred Close — keeps a valid, saving handle;
+// replacing the instance would strand them on a closed graph.
+func (s *Server) reloadGraph() {
+	s.graphMu.Lock()
+	defer s.graphMu.Unlock()
+	if s.G == nil {
+		return
+	}
+	s.graphPath = MaterialsGraphPath(s.St, s.DataDir)
+	s.G.Reopen(s.graphPath)
+}
+
+// repoLocalPath resolves the local path of a repo (D6): a local-path repo (URL not remote, existing
+// LocalPath wins as the link target, absolutized before linking) is linked into storageRoot()/repos/<id>
+// (repoDir) via gitutil.EnsureLink and the link path is returned — legacy rows that predate linking are
+// linked lazily on first touch (backfill), and the DB LocalPath keeps recording the ORIGINAL path (never
+// the link) so repeated calls stay idempotent; a remote git URL ignores the DB LocalPath and always
+// CloneOrPulls into repoDir
 // then writes it back — short-circuiting on the first-cloned LocalPath would freeze the baseline of
 // SenseRepo/dispatched perception forever (force semantics: every perception pulls the remote tip first).
 func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
+	dir := s.repoDir(repo.ID)
 	if !gitutil.IsRemoteURL(repo.URL) {
-		if repo.LocalPath != "" {
-			return repo.LocalPath, nil
+		target := repo.LocalPath
+		if target == "" {
+			target = repo.URL
 		}
-		return repo.URL, nil
+		if target == "" {
+			// Empty original path keeps the legacy contract: return an empty root so the
+			// caller (senseRepo) fails the native chain with "repo path is empty" instead of
+			// linking to "" (a dangling link would read as a successful empty scan).
+			return "", nil
+		}
+		// Absolutize the target before linking: os.Symlink stores it verbatim, and a storable
+		// relative URL/LocalPath would become a relative link resolved against the link's own
+		// directory (<storageRoot>/repos, not the process CWD) — pointing reads at the wrong tree.
+		abs, err := filepath.Abs(target)
+		if err != nil {
+			return "", fmt.Errorf("resolve repo path %q to absolute: %w", target, err)
+		}
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return "", fmt.Errorf("create repos dir: %w", err)
+		}
+		if err := gitutil.EnsureLink(dir, abs); err != nil {
+			return "", err
+		}
+		return dir, nil
 	}
-	dir := filepath.Join(s.DataDir, "repos", fmt.Sprintf("%d", repo.ID))
 	token, err := s.Vault.Decrypt(repo.TokenEnc)
 	if err != nil {
 		return "", err
@@ -1515,8 +1946,8 @@ func (s *Server) repoLocalPath(repo *model.Repo) (string, error) {
 
 // repoRoot resolves the local working-copy root by repoID — the single entry point for MCP tools (mcpserver.go)
 // and the file APIs, sharing the same repoLocalPath rules as SenseRepo (single source of truth:
-// local repos use LocalPath/URL directly; remote repos CloneOrPull into DataDir/repos/<id>
-// and write back), so call sites cannot drift by assembling DataDir paths themselves.
+// local repos are linked into storageRoot()/repos/<id>; remote repos CloneOrPull there), so call sites
+// cannot drift by assembling DataDir paths themselves.
 func (s *Server) repoRoot(repoID int64) (string, error) {
 	repo, err := s.St.GetRepo(repoID)
 	if err != nil {
@@ -1561,6 +1992,14 @@ func (s *Server) senseRepo(repoID int64, force bool, lang string) (map[string]an
 	}
 	if root == "" {
 		return nil, errors.New("repo path is empty")
+	}
+	// repoLocalPath hands back the storage LINK (<root>/repos/<id>) for local repos, and
+	// the WalkDir below does not follow a symlinked root: it lstats the link itself and
+	// indexes one bogus "." file the size of the target path. Resolve the link to the real
+	// tree before indexing (file reads via repoRoot follow the link naturally; the walk
+	// does not — regression pinned by the code-browser/knowledge-base e2e specs).
+	if resolved, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = resolved
 	}
 	head, _ := gitutil.HeadHash(root)
 	s.scanSetHead(repoID, head)
@@ -1748,7 +2187,7 @@ func (s *Server) runScvAgent(repoID int64, root string, force bool, lang string)
 	if lang == "" {
 		lang = "zh"
 	}
-	home := filepath.Join(s.DataDir, "scv")
+	home := s.scvHome()
 	res, err := s.scvEmbed.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, lang, func(ev scvrun.Event) {
 		switch ev.Type {
 		case "stage_started":
@@ -2099,6 +2538,30 @@ func (s *Server) handleScanRepo(c *fiber.Ctx) error {
 	return c.JSON(result)
 }
 
+// parsePerceptionKinds validates and dedupes the kinds payload shared by the single-repo and
+// batch perception dispatch endpoints (design-auto-perception spec §4.2): a non-empty subset of
+// enum/database/redis_key. The empty list and unknown values are error material; callers map
+// both onto 400 VALIDATION_INVALID_PARAM.
+func parsePerceptionKinds(raw []string) ([]string, error) {
+	seen := make(map[string]bool, len(raw))
+	kinds := make([]string, 0, len(raw))
+	for _, k := range raw {
+		switch k {
+		case string(store.DesignKindEnum), string(store.DesignKindDatabase), string(store.DesignKindRedisKey):
+		default:
+			return nil, fmt.Errorf("unknown perception kind: %s", k)
+		}
+		if !seen[k] {
+			seen[k] = true
+			kinds = append(kinds, k)
+		}
+	}
+	if len(kinds) == 0 {
+		return nil, errors.New("kinds must not be empty")
+	}
+	return kinds, nil
+}
+
 // handlePerceiveRepo enqueues one AI perception run (Task 8): kinds must be non-empty and a deduped
 // subset of enum/database/redis_key; a queued/running task on the same repo -> 409;
 // success returns 202 {task_id}. Tasks are executed by the perception consumer wired up in Task 9.
@@ -2114,21 +2577,9 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_BODY, err)
 	}
-	seen := make(map[string]bool, len(body.Kinds))
-	kinds := make([]string, 0, len(body.Kinds))
-	for _, k := range body.Kinds {
-		switch k {
-		case string(store.DesignKindEnum), string(store.DesignKindDatabase), string(store.DesignKindRedisKey):
-		default:
-			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "unknown perception kind: "+k)
-		}
-		if !seen[k] {
-			seen[k] = true
-			kinds = append(kinds, k)
-		}
-	}
-	if len(kinds) == 0 {
-		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kinds must not be empty")
+	kinds, err := parsePerceptionKinds(body.Kinds)
+	if err != nil {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, err)
 	}
 	taskID, err := s.St.EnqueuePerception(id, kinds)
 	if err != nil {
@@ -2140,6 +2591,204 @@ func (s *Server) handlePerceiveRepo(c *fiber.Ctx) error {
 	}
 	s.St.Audit(u.ID, u.Name, "repo.perceive", "repo", id, fmt.Sprintf("task=%d kinds=%v", taskID, kinds))
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"task_id": taskID})
+}
+
+// batchSkipForbidden is the server-layer skip reason for repos the caller may not write (the
+// per-repo entity:write + project-overlay precheck). The store's re-entry guard emits "running".
+const batchSkipForbidden = "forbidden"
+
+// handlePerceiveBatch dispatches a multi-repo AI perception batch (spec §4.2, Task 12).
+// repo_ids XOR all selects the member set (all=true narrows by project_id; 0/absent = every
+// instance repo; a negative project_id is a 400). Each repo passes the SAME entity:write +
+// project-overlay gate as
+// handlePerceiveRepo, but a denial becomes skipped[{reason:"forbidden"}] instead of a 403 so a
+// mixed batch still dispatches (partial acceptance is the normal shape). batch_id > 0 appends
+// the retry into that existing batch. Nothing accepted -> 400 PERCEPTION_BATCH_EMPTY (a fresh
+// batch mints no id); an append-retry into a batch no task carries -> 404
+// PERCEPTION_BATCH_NOT_FOUND. No disk precheck: a repo whose clone is still materializing
+// queues normally — clone-on-demand belongs to the consumer (D6, Review Focus 5).
+func (s *Server) handlePerceiveBatch(c *fiber.Ctx) error {
+	var body struct {
+		RepoIDs   []int64  `json:"repo_ids"`
+		All       bool     `json:"all"`
+		ProjectID int64    `json:"project_id"`
+		Kinds     []string `json:"kinds"`
+		BatchID   int64    `json:"batch_id"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if (len(body.RepoIDs) > 0) == body.All {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"exactly one of repo_ids or all=true must be set")
+	}
+	kinds, err := parsePerceptionKinds(body.Kinds)
+	if err != nil {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, err)
+	}
+	if body.BatchID < 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "batch_id must be a positive integer")
+	}
+	if body.ProjectID < 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id must be a positive integer")
+	}
+	// Member set + per-member project ids: all=true reuses the ListRepos rows (ProjectID rides
+	// along, no per-id lookups); repo_ids resolves all projects in ONE WHERE id IN query. A
+	// repo row deleted mid-flight reads as project 0 — the same miss semantics projectOfRepo
+	// had (T12 review: no per-repo GetRepo fan-out).
+	type member struct {
+		repo    int64
+		project int64
+	}
+	members := []member{}
+	if body.All {
+		repos, err := s.St.ListRepos(body.ProjectID)
+		if err != nil {
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+		}
+		for _, r := range repos {
+			members = append(members, member{repo: r.ID, project: r.ProjectID})
+		}
+	} else {
+		projects := s.St.ProjectsOfRepos(body.RepoIDs)
+		for _, id := range body.RepoIDs {
+			members = append(members, member{repo: id, project: projects[id]})
+		}
+	}
+	// Permission precheck mirroring handlePerceiveRepo's gate, without the per-denial
+	// rbac.denied audit rows a hard 403 would write — a large batch of foreign repos reports
+	// one perception.batch audit entry instead. One hoisted global decision first: a globally
+	// entity:write caller passes every member with zero further queries (AllowedWithProject
+	// would otherwise re-run the group/matrix lookups per repo). Otherwise the overlay runs
+	// once per DISTINCT project (memoized) — the decision depends only on (user, action,
+	// project). Non-writers get the forbidden skip; a deleted repo under a global writer
+	// enqueues a task the consumer fails on the missing repo (tolerated and retryable on the
+	// read side, same family as Review Focus 5).
+	u := userOf(c)
+	skipped := []store.SkipReason{}
+	allowed := make([]int64, 0, len(members))
+	if s.St.Allowed(u, "entity:write") {
+		for _, m := range members {
+			allowed = append(allowed, m.repo)
+		}
+	} else {
+		overlayOK := map[int64]bool{}
+		for _, m := range members {
+			ok, decided := overlayOK[m.project]
+			if !decided {
+				ok = s.St.AllowedWithProject(u, "entity:write", m.project)
+				overlayOK[m.project] = ok
+			}
+			if !ok {
+				skipped = append(skipped, store.SkipReason{RepoID: m.repo, Reason: batchSkipForbidden})
+				continue
+			}
+			allowed = append(allowed, m.repo)
+		}
+	}
+	if len(allowed) == 0 {
+		return errcode.Fail(c, errcode.PERCEPTION_BATCH_EMPTY)
+	}
+	newBatchID, accepted, runningSkipped, err := s.St.EnqueuePerceptionBatch(allowed, kinds, body.BatchID)
+	if err != nil {
+		// Append-retry into a batch id no task carries (stale UI id): ErrNotFound by construction.
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.PERCEPTION_BATCH_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	skipped = append(skipped, runningSkipped...)
+	if len(accepted) == 0 {
+		// Every member hit the queued/running guard; a fresh batch accepted nothing, so no
+		// batch id exists to poll.
+		return errcode.Fail(c, errcode.PERCEPTION_BATCH_EMPTY)
+	}
+	s.St.Audit(u.ID, u.Name, "perception.batch", "perception_batch", newBatchID,
+		fmt.Sprintf("batch=%d accepted=%d skipped=%d kinds=%v", newBatchID, len(accepted), len(skipped), kinds))
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+		"batch_id": newBatchID,
+		"accepted": accepted,
+		"skipped":  skipped,
+	})
+}
+
+// perceptionRepoViewDTO serializes store.PerceptionRepoView for the wire with the T11-review
+// contract: zero StartedAt/FinishedAt are omitted entirely (a queued member has neither) and
+// Error renders as null until a member has actually failed.
+type perceptionRepoViewDTO struct {
+	RepoID     int64              `json:"repo_id"`
+	Name       string             `json:"name"`
+	Status     string             `json:"status"`
+	TaskID     int64              `json:"task_id"`
+	Drafts     map[string]int     `json:"drafts"`
+	DraftIDs   map[string][]int64 `json:"draft_ids"`
+	StartedAt  *time.Time         `json:"started_at,omitempty"`
+	FinishedAt *time.Time         `json:"finished_at,omitempty"`
+	Error      *string            `json:"error"`
+}
+
+// perceptionBatchViewDTO is the batch aggregate the design pages poll. Note: an in-flight retry
+// legitimately flips state partial_failed -> running (latest-task basis) — intended, not a bug.
+type perceptionBatchViewDTO struct {
+	State   string                  `json:"state"`
+	Total   int                     `json:"total"`
+	ByState map[string]int          `json:"by_state"`
+	Repos   []perceptionRepoViewDTO `json:"repos"`
+}
+
+// handlePerceptionBatchView serves GET /api/perception/batch/:id (login + the group read-side
+// gate, like every other GET): the BatchView aggregate for UI polling. The id is validated
+// positive explicitly (400 VALIDATION_INVALID_PARAM) before hitting the store — BatchView's
+// ErrNotFound covers <= 0 by construction, but the caller deserves the validation code, not a
+// 404 — and a genuinely missing batch maps to 404 PERCEPTION_BATCH_NOT_FOUND.
+func (s *Server) handlePerceptionBatchView(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil || id <= 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "batch id must be a positive integer")
+	}
+	view, err := s.St.BatchView(id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.PERCEPTION_BATCH_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(toPerceptionBatchDTO(view))
+}
+
+// toPerceptionBatchDTO maps the store view onto the wire DTO: zero times -> nil -> omitted;
+// empty error -> nil -> null. Draft maps pass through (always non-nil objects from BatchView).
+func toPerceptionBatchDTO(v *store.PerceptionBatchView) perceptionBatchViewDTO {
+	out := perceptionBatchViewDTO{
+		State:   v.State,
+		Total:   v.Total,
+		ByState: v.ByState,
+		Repos:   make([]perceptionRepoViewDTO, 0, len(v.Repos)),
+	}
+	for _, r := range v.Repos {
+		dto := perceptionRepoViewDTO{
+			RepoID:   r.RepoID,
+			Name:     r.Name,
+			Status:   r.Status,
+			TaskID:   r.TaskID,
+			Drafts:   r.Drafts,
+			DraftIDs: r.DraftIDs,
+		}
+		if !r.StartedAt.IsZero() {
+			started := r.StartedAt
+			dto.StartedAt = &started
+		}
+		if !r.FinishedAt.IsZero() {
+			finished := r.FinishedAt
+			dto.FinishedAt = &finished
+		}
+		if r.Error != "" {
+			errText := r.Error
+			dto.Error = &errText
+		}
+		out.Repos = append(out.Repos, dto)
+	}
+	return out
 }
 
 // handleLatestPerception read side (Task 9 routes / Task 10 UI polling): the most recent
@@ -2461,12 +3110,118 @@ func (s *Server) handleCreateRedisKey(c *fiber.Ctx) error {
 	if err := s.St.CreateRedisKey(&k); err != nil {
 		return bodyErr(c, err)
 	}
-	s.St.IndexEntity(store.ChunkSource{EntityType: "redis_key", EntityID: k.ID,
-		Title: "Redis key " + k.KeyPattern,
-		Text:  fmt.Sprintf("key=%s ttl=%s value=%s 序列化=%s 场景=%s feature_id=%d", k.KeyPattern, k.TTL, k.ValueStruct, k.Serialization, k.Scenario, k.FeatureID)})
+	s.indexRedisKey(&k)
 	s.St.Audit(u.ID, u.Name, "rediskey.create", "redis_key", k.ID, k.KeyPattern)
 	s.touchGraph()
 	return c.JSON(k)
+}
+
+// indexRedisKey (re)writes the vector-index entry of a redis key design (delete-then-insert semantics
+// live in IndexEntity). Shared by the legacy create and the Task-10 PUT so the index text format has
+// exactly one source.
+func (s *Server) indexRedisKey(k *model.RedisKeyDesign) {
+	s.St.IndexEntity(store.ChunkSource{EntityType: "redis_key", EntityID: k.ID,
+		Title: "Redis key " + k.KeyPattern,
+		Text:  fmt.Sprintf("key=%s ttl=%s value=%s 序列化=%s 场景=%s feature_id=%d", k.KeyPattern, k.TTL, k.ValueStruct, k.Serialization, k.Scenario, k.FeatureID)})
+}
+
+// handleUpdateRedisKey full-replaces a redis key design's content fields (legacy-family PUT, spec
+// D5 §4.4): same body as POST create, isomorphic to handleUpdateDesign — entity:write + project
+// overlay judged against the current repo's project, repo ownership and the natural key
+// (repo_id, key_pattern) immutable, status/source untouched (status transitions go through
+// confirm/reject; a confirmed row stays editable, same as the generic designs). The vector index is
+// re-synced to the persisted content after the update.
+func (s *Server) handleUpdateRedisKey(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	cur := s.getDesignOr404(c, store.DesignKindRedisKey, id)
+	if cur == nil {
+		return nil
+	}
+	u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+	if err != nil {
+		return err
+	}
+	var k model.RedisKeyDesign
+	if err := c.BodyParser(&k); err != nil {
+		return bodyErr(c, err)
+	}
+	// Repo ownership must not change via PUT (same guard as handleUpdateDesign): authorization is
+	// judged against the current repo's project, and a swap would land writes in an unauthorized project.
+	if _, curRepoID := redisKeyRowRef(cur); k.RepoID != curRepoID {
+		return bodyErr(c, errors.New("changing the owning repo is not allowed"))
+	}
+	k.ID = id
+	if err := s.St.UpdateDesign(store.DesignKindRedisKey, &k); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
+		}
+		return bodyErr(c, err)
+	}
+	// Index sync off the persisted row: the update keeps the natural key, so the title/key segment
+	// comes from the current row and the content fields from the submitted body.
+	curKey, _ := redisKeyRowRef(cur)
+	k.KeyPattern = curKey
+	s.indexRedisKey(&k)
+	s.St.Audit(u.ID, u.Name, "design.update", "redis_key", id, "")
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleConfirmRedisKey finalizes a redis key draft (same shape as handleConfirmDesign, redis kind):
+// status draft -> confirmed and the DEFINES(repo->redis_key) edge lands via the rebuild. Confirming
+// an already-confirmed row rewrites the same status — an idempotent success, not an error.
+func (s *Server) handleConfirmRedisKey(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	cur := s.getDesignOr404(c, store.DesignKindRedisKey, id)
+	if cur == nil {
+		return nil
+	}
+	u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+	if err != nil {
+		return err
+	}
+	if err := s.St.ConfirmDesign(store.DesignKindRedisKey, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
+		}
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	name, _ := redisKeyRowRef(cur)
+	s.St.Audit(u.ID, u.Name, "design.confirm", "redis_key", id, name)
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleRejectRedisKey: rejection = hard delete (discard a draft or revert a confirmed entry, same
+// as the generic handleRejectDesign) plus the legacy delete's index side effect — the vector-index
+// entry is removed with RemoveIndex and the DEFINES edge disappears via the rebuild; missing -> 404.
+func (s *Server) handleRejectRedisKey(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	cur := s.getDesignOr404(c, store.DesignKindRedisKey, id)
+	if cur == nil {
+		return nil
+	}
+	u, err := s.requireProject(c, "entity:write", s.projectOfDesign(cur))
+	if err != nil {
+		return err
+	}
+	if err := s.St.DeleteDesign(store.DesignKindRedisKey, id); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.RemoveIndex("redis_key", id)
+	name, _ := redisKeyRowRef(cur)
+	s.St.Audit(u.ID, u.Name, "design.reject", "redis_key", id, name)
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// redisKeyRowRef: (key_pattern, repo_id) digest of a redis-key design row — the redis analogue of
+// designRowRef (zeros on a type mismatch; getDesignOr404 guarantees the type for this kind).
+func redisKeyRowRef(row any) (name string, repoID int64) {
+	if r, ok := row.(*model.RedisKeyDesign); ok {
+		return r.KeyPattern, r.RepoID
+	}
+	return "", 0
 }
 
 func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
@@ -2734,6 +3489,175 @@ func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
 		s.touchGraph()
 		return c.JSON(fiber.Map{"ok": true})
 	}
+}
+
+// Per-id design.confirm audit details of the batch endpoint: the outcome of the id inside the
+// batch (the single-confirm family audits the design name; the batch summary row carries the
+// aggregate instead).
+const (
+	confirmOutcomeConfirmed = "confirmed"
+	confirmOutcomeSkipped   = "skipped"
+)
+
+// handleConfirmDesignBatch finalizes many design drafts in ONE transaction (spec D2, Task 13):
+// POST /api/designs/confirm-batch {items:[{kind, ids}]}, kind ∈ enum|database|redis_key. Every id
+// passes the SAME entity:write + project-overlay gate as the single confirms, resolved with
+// batched lookups (one id+repo projection per kind, one ProjectsOfRepos, one memoized overlay
+// decision per DISTINCT project; a globally entitled caller skips the lookups entirely). A denied
+// id is excluded and reported in the forbidden breakdown instead of failing the request — the
+// T12 perceive-batch family rule (partial acceptance, no per-denial rbac.denied rows): a 403
+// mid-batch would abort legitimately confirmable rows, so forbidden ids are skipped with the
+// breakdown carrying the detail. The store runs the idempotent bulk form — WHERE id IN (...)
+// AND status='draft' — so already-confirmed/nonexistent ids come back skipped and a concurrent
+// single confirm on the same id cannot double-transition (Review Focus 2). skipped counts every
+// non-confirmed id (already-confirmed, nonexistent, forbidden); nothing eligible at all (empty
+// items, all-empty id lists, every id denied) -> 400 DESIGN_CONFIRM_BATCH_EMPTY, the T12
+// all-denied-is-empty behavior. After commit: one design.confirm audit row per eligible id
+// (detail = outcome), one design.confirm_batch summary (counts + kinds), ONE touchGraph.
+func (s *Server) handleConfirmDesignBatch(c *fiber.Ctx) error {
+	var body struct {
+		Items []struct {
+			Kind string  `json:"kind"`
+			IDs  []int64 `json:"ids"`
+		} `json:"items"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	// Merge same-kind items and dedupe ids within a kind (duplicate submits count once); ids
+	// under different kinds are different rows and stay separate. kindsOrder keeps the request's
+	// first-appearance order so audits and the summary are deterministic.
+	kindOf := map[string]store.DesignKind{
+		string(store.DesignKindEnum):     store.DesignKindEnum,
+		string(store.DesignKindDatabase): store.DesignKindDatabase,
+		string(store.DesignKindRedisKey): store.DesignKindRedisKey,
+	}
+	requested := map[store.DesignKind][]int64{}
+	seen := map[store.DesignKind]map[int64]bool{}
+	kindsOrder := []store.DesignKind{}
+	for _, it := range body.Items {
+		kind, ok := kindOf[it.Kind]
+		if !ok {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("unknown design kind %q", it.Kind))
+		}
+		if _, first := requested[kind]; !first {
+			requested[kind] = []int64{}
+			seen[kind] = map[int64]bool{}
+			kindsOrder = append(kindsOrder, kind)
+		}
+		for _, id := range it.IDs {
+			if id <= 0 {
+				return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+					"design ids must be positive integers")
+			}
+			if seen[kind][id] {
+				continue
+			}
+			seen[kind][id] = true
+			requested[kind] = append(requested[kind], id)
+		}
+	}
+	total := 0
+	for _, ids := range requested {
+		total += len(ids)
+	}
+	if total == 0 {
+		return errcode.Fail(c, errcode.DESIGN_CONFIRM_BATCH_EMPTY)
+	}
+	// Per-item gate, T12 shape: one hoisted global decision (zero lookups for global writers),
+	// else batched row lookups + one memoized overlay probe per DISTINCT project. A design row
+	// deleted mid-flight reads as project 0 — the same miss semantics projectOfDesign had.
+	u := userOf(c)
+	allowed := map[store.DesignKind][]int64{}
+	forbidden := []int64{}
+	if s.St.Allowed(u, "entity:write") {
+		for kind, ids := range requested {
+			allowed[kind] = ids
+		}
+	} else {
+		refs := map[store.DesignKind][]store.DesignRef{}
+		repoIDs := []int64{}
+		for _, kind := range kindsOrder {
+			r, err := s.St.ListDesignRefs(kind, requested[kind])
+			if err != nil {
+				return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+			}
+			refs[kind] = r
+			for _, ref := range r {
+				repoIDs = append(repoIDs, ref.RepoID)
+			}
+		}
+		projects := s.St.ProjectsOfRepos(repoIDs)
+		overlayOK := map[int64]bool{}
+		for _, kind := range kindsOrder {
+			repoOf := make(map[int64]int64, len(refs[kind])) // design id -> repo id
+			for _, ref := range refs[kind] {
+				repoOf[ref.ID] = ref.RepoID
+			}
+			for _, id := range requested[kind] {
+				project := int64(0)
+				if repoID, ok := repoOf[id]; ok {
+					project = projects[repoID]
+				}
+				ok, decided := overlayOK[project]
+				if !decided {
+					ok = s.St.AllowedWithProject(u, "entity:write", project)
+					overlayOK[project] = ok
+				}
+				if !ok {
+					forbidden = append(forbidden, id)
+					continue
+				}
+				allowed[kind] = append(allowed[kind], id)
+			}
+		}
+	}
+	eligible := 0
+	for _, ids := range allowed {
+		eligible += len(ids)
+	}
+	if eligible == 0 {
+		// Every id was denied (T12 family: an all-denied batch is empty, not 403).
+		return errcode.Fail(c, errcode.DESIGN_CONFIRM_BATCH_EMPTY)
+	}
+	confirmedSets, err := s.St.ConfirmDesignBatch(allowed)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	// skipped covers every requested id that is not confirmed: already-confirmed, nonexistent,
+	// and forbidden alike (the forbidden breakdown lists the denied subset).
+	confirmed := 0
+	for _, set := range confirmedSets {
+		confirmed += len(set)
+	}
+	kinds := make([]string, 0, len(kindsOrder))
+	for _, k := range kindsOrder {
+		kinds = append(kinds, string(k))
+	}
+	for _, kind := range kindsOrder {
+		ids := allowed[kind]
+		if len(ids) == 0 {
+			continue
+		}
+		confirmedSet := map[int64]bool{}
+		for _, id := range confirmedSets[kind] {
+			confirmedSet[id] = true
+		}
+		entityType := designEntityType(kind)
+		for _, id := range ids {
+			detail := confirmOutcomeSkipped
+			if confirmedSet[id] {
+				detail = confirmOutcomeConfirmed
+			}
+			s.St.Audit(u.ID, u.Name, "design.confirm", entityType, id, detail)
+		}
+	}
+	s.St.Audit(u.ID, u.Name, "design.confirm_batch", "design_batch", 0,
+		fmt.Sprintf("confirmed=%d skipped=%d forbidden=%d kinds=%v",
+			confirmed, total-confirmed, len(forbidden), kinds))
+	s.touchGraph() // ONE rebuild: every DEFINES edge of the batch lands together
+	return c.JSON(fiber.Map{"confirmed": confirmed, "skipped": total - confirmed, "forbidden": forbidden})
 }
 
 // designRowID: row primary key (used as the audit entity_id).
@@ -3177,12 +4101,12 @@ func (s *Server) finalizeRelease(featureID int64) {
 	s.fireWebhook(rel.ID)
 }
 
-// fireWebhook delivers the release event to SENTIA_CI_WEBHOOK (async; delivery state persisted for retries).
+// fireWebhook delivers the release event to the ci.webhook setting (async; delivery state
+// persisted for retries). The setting is the only source at runtime: a legacy
+// SENTIA_CI_WEBHOOK env is migrated onto it once at boot (cmd/sentia migrateEnvSetting),
+// never read here.
 func (s *Server) fireWebhook(releaseID int64) {
 	url := s.St.GetSetting("ci.webhook")
-	if url == "" {
-		url = os.Getenv("SENTIA_CI_WEBHOOK") // fallback for legacy deployments
-	}
 	if url == "" {
 		_ = s.St.SetReleaseWebhookStatus(releaseID, "未配置 CI Webhook（设置页配置）")
 		return
@@ -4055,9 +4979,11 @@ func (s *Server) Run() error {
 	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the
 	// process lifetime; the model is constructed per task so settings-page changes take effect immediately. Principal is the
 	// system principal: write tools (entity:write, spec §5.1) are authorized accordingly in the tool ctx.
+	// Task 11 run contract: run returns (resultJSON, error); the consumer persists the summary JSON
+	// (incl. attributed draft ids) into perception_tasks.result.
 	consumerCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) error {
+	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) (string, error) {
 		return perception.RunPerception(ctx, task, perception.Deps{
 			St:        s.St,
 			MCPServer: s.MCPServer(),
@@ -4067,6 +4993,11 @@ func (s *Server) Run() error {
 			},
 		})
 	})
+	// Periodic repo sense loop (design-auto-perception D9): re-scans every repo at the
+	// repo.senseIntervalMinutes cadence (0 = parked at the re-check cadence, disabled).
+	// Shares the consumer's process-lifetime ctx; the interval is hot-read each round,
+	// so settings-page changes apply without a restart.
+	go runSenseLoop(consumerCtx, s.senseLoopDeps())
 	return s.Handler().Listen(s.Addr)
 }
 
@@ -4321,9 +5252,24 @@ func (s *Server) handleGraphImpact(c *fiber.Ctx) error {
 
 // ---------- Platform settings and onboarding ----------
 
-// handleListSettings: all known settings (secrets masked). Readable by any logged-in user.
+// handleListSettings: all known settings (secrets masked), plus the derived
+// storage.dataDirLocked flag. Readable by any logged-in user.
 func (s *Server) handleListSettings(c *fiber.Ctx) error {
-	return c.JSON(s.St.ListSettings())
+	rows := s.St.ListSettings()
+	// D7: storage.dataDirLocked is a per-request derived flag, not a stored
+	// setting — the startup DataDir was explicitly overridden (--data /
+	// SENTIA_DATA away from DefaultDataDir()), so the General tab renders the
+	// data-directory card read-only with an explanation instead of a Modify
+	// button. It rides the list response as an extra row (additive: existing
+	// key-filtered consumers ignore it) and is deliberately absent from
+	// KnownSettings, so PUT /settings can never write it (SetSetting rejects
+	// unknown keys).
+	locked := s.DataDir != DefaultDataDir()
+	rows = append(rows, store.SettingView{
+		Key: "storage.dataDirLocked", Name: "Storage Data Directory Locked",
+		Set: locked, Value: strconv.FormatBool(locked),
+	})
+	return c.JSON(rows)
 }
 
 // handlePutSetting writes a setting (admin only). An empty value deletes the item.
@@ -4347,6 +5293,15 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 		body.Value != embed.ProviderLocal && body.Value != embed.ProviderRembed {
 		return errcode.Fail(c, errcode.EMBED_PROVIDER_INVALID, body.Value)
 	}
+	// storage.dataDir is migration-flow-only (D7, final review I2): a direct PUT would
+	// repoint the storage root without moving any data — every consumer then reads and
+	// writes an empty tree while the real subtrees stay stranded at the old root. The
+	// POST /settings/storage/migrate flow owns the key (it moves the subtrees before the
+	// cutover), so any direct write — setting OR clearing — is rejected here.
+	if body.Key == settingStorageDataDir {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"storage.dataDir cannot be written directly; use POST /api/settings/storage/migrate (it moves the data subtrees before repointing the root)")
+	}
 	if err := s.St.SetSetting(body.Key, body.Value); err != nil {
 		return bodyErr(c, err)
 	}
@@ -4354,6 +5309,14 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 		s.St.Audit(u.ID, u.Name, "settings.clear", "setting", 0, body.Key)
 	} else {
 		s.St.Audit(u.ID, u.Name, "settings.update", "setting", 0, body.Key)
+	}
+	// D9 (modeldownload.go): a provider switch to rembed or a model ref
+	// change while rembed is active starts the background model download; a
+	// switch away from rembed swaps the local embedder back in. The PUT only
+	// persists the setting — the download outcome and the swap-in are read
+	// via GET /settings/embed-model.
+	if body.Key == "llm.embed_provider" || body.Key == "llm.embed_model" {
+		s.maybeStartEmbedModelDownload()
 	}
 	return c.JSON(fiber.Map{"ok": true})
 }

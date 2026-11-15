@@ -73,16 +73,20 @@ func NewChatModel(st *store.Store) (language.ChatModel, error) {
 
 // RunPerception assembles and runs one perception-agent round: discover tools over InProcess against the same MCP instance,
 // template-center Kind=perception default template (built-in fallback when unseeded) + runtime blocks as the system
-// prompt; the event middleware records calls. Errors are persisted by the consumer (StartConsumer) as task
-// failed + result. When deps.Principal is non-nil it is injected into the tool ctx at the connection point —
-// write tools (entity:write) decide by it; without injection they deny (fail-closed).
-func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) error {
+// prompt; the event middleware records calls. Returns the summary result JSON (task/repo/kinds ids,
+// model/tool call counts, and Task 11's "drafts":{kind:[ids]} — the draft ids attributed by
+// design_upsert_draft tool results); the consumer (StartConsumer) persists it into
+// perception_tasks.result on success. Errors return ("", err) and are persisted by the consumer as
+// task failed + the error message as result. When deps.Principal is non-nil it is injected into the
+// tool ctx at the connection point — write tools (entity:write) decide by it; without injection
+// they deny (fail-closed).
+func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) (string, error) {
 	if deps.NewModel == nil {
-		return errors.New("perception: NewModel not injected")
+		return "", errors.New("perception: NewModel not injected")
 	}
 	chatModel, err := deps.NewModel()
 	if err != nil {
-		return fmt.Errorf("perception task %d failed to start: %w", task.ID, err)
+		return "", fmt.Errorf("perception task %d failed to start: %w", task.ID, err)
 	}
 	if deps.Principal != nil {
 		ctx = store.WithMCPPrincipal(ctx, deps.Principal)
@@ -93,12 +97,12 @@ func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) e
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("MCP InProcess connection failed: %w", err)
+		return "", fmt.Errorf("MCP InProcess connection failed: %w", err)
 	}
 	defer func() { _ = adapter.Close() }()
 	tools, err := adapter.LoadTools(ctx)
 	if err != nil {
-		return fmt.Errorf("MCP tool discovery failed: %w", err)
+		return "", fmt.Errorf("MCP tool discovery failed: %w", err)
 	}
 
 	rec := newEventRecorder(deps.St, task.ID)
@@ -112,19 +116,20 @@ func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) e
 		agents.WithAgentRecursionLimit(limit),
 	)
 	if err != nil {
-		return fmt.Errorf("CreateReactAgent assembly failed (model must support function calling): %w", err)
+		return "", fmt.Errorf("CreateReactAgent assembly failed (model must support function calling): %w", err)
 	}
 	if _, err := agent.Invoke(ctx, []messages.Message{messages.Human("请开始感知。")}); err != nil {
-		return fmt.Errorf("perception agent execution failed: %w", err)
+		return "", fmt.Errorf("perception agent execution failed: %w", err)
 	}
 
-	mc, tc := rec.snapshot()
+	mc, tc, drafts := rec.snapshot()
 	summary, _ := json.Marshal(map[string]any{
 		"task_id": task.ID, "repo_id": task.RepoID, "kinds": task.Kinds,
 		"model_calls": mc, "tool_calls": tc,
+		"drafts": drafts,
 	})
 	deps.St.Audit(0, "perception", EventDone, "perception", task.ID, string(summary))
-	return nil
+	return string(summary), nil
 }
 
 // systemPrompt assembles the system prompt: the template center's Kind=perception default template (built-in

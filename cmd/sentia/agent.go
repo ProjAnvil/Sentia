@@ -15,12 +15,13 @@ import (
 
 	"sentia/internal/agent"
 	"sentia/internal/secrets"
+	"sentia/internal/server"
 	"sentia/internal/store"
 )
 
 func agentCmd() {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	dataDir := fs.String("data", envOr("SENTIA_DATA", "./data"), "数据目录")
+	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
 	interval := fs.String("interval", "5s", "无任务时的轮询间隔（如 5s、1m）")
 	once := fs.Bool("once", false, "跑一轮认领即退（测试/冒烟用）")
 	_ = fs.Parse(os.Args[2:])

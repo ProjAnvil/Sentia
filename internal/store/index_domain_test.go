@@ -10,7 +10,9 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // stubEmbedder is a plain Embedder (no Version method). It stands in for embed.LocalEmbedder,
@@ -79,6 +81,60 @@ func TestStoreEmbedderVersionAndSetEmbedder(t *testing.T) {
 	s.SetEmbedder(&stubEmbedder{dim: 384})
 	if got := s.EmbedderVersion(); got != LocalEmbedderVersion {
 		t.Fatalf("plain embedder: EmbedderVersion() = %q, want %q", got, LocalEmbedderVersion)
+	}
+}
+
+// TestSetEmbedderConcurrentSwap is the T8-review race regression: the D9
+// model-download slot swaps the embedder from a background goroutine while
+// index reads run, so SetEmbedder vs Embedder/EmbedderVersion must be
+// race-free (atomic pointer — a bare field swap trips the race detector
+// here). Writers alternate between the different concrete stub types and nil
+// precisely because the atomic.Value route would panic on the type change.
+func TestSetEmbedderConcurrentSwap(t *testing.T) {
+	s := openDomainStore(t, &stubEmbedder{dim: 384})
+	var wg sync.WaitGroup
+	for w := 0; w < 2; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 500; i++ {
+				switch (w + i) % 3 {
+				case 0:
+					s.SetEmbedder(nil)
+				case 1:
+					s.SetEmbedder(&stubEmbedder{dim: 384})
+				default:
+					s.SetEmbedder(&stubVersionedEmbedder{stubEmbedder{384}, "rembed:race"})
+				}
+			}
+		}(w)
+	}
+	for r := 0; r < 2; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 2000; i++ {
+				if emb := s.Embedder(); emb != nil {
+					if _, err := emb.Embed("race probe"); err != nil {
+						t.Errorf("Embed: %v", err)
+						return
+					}
+				}
+				_ = s.EmbedderVersion()
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("concurrent swap test hung")
+	}
+	// Sanity: the atomic still resolves a final embedder.
+	s.SetEmbedder(&stubVersionedEmbedder{stubEmbedder{384}, "rembed:final"})
+	if got := s.EmbedderVersion(); got != "rembed:final" {
+		t.Fatalf("final EmbedderVersion() = %q, want rembed:final", got)
 	}
 }
 

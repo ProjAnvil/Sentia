@@ -75,10 +75,14 @@ func splitChunks(text string, size int) []string {
 // the phase-2 re-embed backfill migrates them).
 // Skips vector indexing when no Embedder is injected (a database built via OpenPlain, e.g. cross-package tests).
 func (s *Store) IndexEntity(src ChunkSource) error {
-	if s.Emb == nil {
+	// One snapshot for the whole operation: the embedder is swappable at
+	// runtime (D9), so the version stamp and every vector must come from the
+	// same generation even if a swap lands mid-index.
+	emb := s.Embedder()
+	if emb == nil {
 		return nil
 	}
-	ver := s.EmbedderVersion()
+	ver := embedderVersion(emb)
 	roles := "[]"
 	if len(src.AllowedRoles) > 0 {
 		b, _ := json.Marshal(src.AllowedRoles)
@@ -97,7 +101,7 @@ func (s *Store) IndexEntity(src ChunkSource) error {
 		}
 		tx.Where("entity_type = ? AND entity_id = ? AND embedder_ver = ?", src.EntityType, src.EntityID, ver).Delete(&model.VecChunk{})
 		for _, ch := range chunks {
-			vec, err := s.Emb.Embed(src.Title + "\n" + ch)
+			vec, err := emb.Embed(src.Title + "\n" + ch)
 			if err != nil {
 				return err
 			}
@@ -147,7 +151,11 @@ func (s *Store) Search(query string, userGroups []string, boostTypes []string, k
 	if k <= 0 {
 		k = 8
 	}
-	qv, err := s.Emb.Embed(query)
+	// Snapshot embedder + domain together: the query vector and the domain
+	// filter must agree even if a runtime swap lands between them.
+	emb := s.Embedder()
+	ver := embedderVersion(emb)
+	qv, err := emb.Embed(query)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +165,7 @@ func (s *Store) Search(query string, userGroups []string, boostTypes []string, k
 	}
 	rows, err := s.db.Raw(`SELECT c.id, c.entity_type, c.entity_id, c.title, c.chunk_text, c.allowed_roles, v.distance
 	  FROM vec_chunks_vec v JOIN vec_chunks c ON c.id = v.rowid
-	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type != 'chat' AND `+domainFilter(s.EmbedderVersion())+`
+	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type != 'chat' AND `+domainFilter(ver)+`
 	  ORDER BY v.distance`, blob, k*4).Rows()
 	if err != nil {
 		return nil, err
@@ -207,7 +215,10 @@ func (s *Store) SearchInSession(sessionID int64, query string, k int) ([]SearchC
 	if k <= 0 {
 		k = 3
 	}
-	qv, err := s.Emb.Embed(query)
+	// Snapshot embedder + domain together (Search precedent).
+	emb := s.Embedder()
+	ver := embedderVersion(emb)
+	qv, err := emb.Embed(query)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +228,7 @@ func (s *Store) SearchInSession(sessionID int64, query string, k int) ([]SearchC
 	}
 	rows, err := s.db.Raw(`SELECT c.id, c.entity_id, c.title, c.chunk_text, v.distance
 	  FROM vec_chunks_vec v JOIN vec_chunks c ON c.id = v.rowid
-	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type = 'chat' AND `+domainFilter(s.EmbedderVersion())+`
+	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type = 'chat' AND `+domainFilter(ver)+`
 	    AND c.entity_id IN (SELECT id FROM chat_messages WHERE session_id = ?)
 	  ORDER BY v.distance`, blob, k*2, sessionID).Rows()
 	if err != nil {
@@ -248,7 +259,10 @@ func (s *Store) IndexChatMessage(msgID int64, content string) {
 	if strings.TrimSpace(content) == "" {
 		return
 	}
-	vec, err := s.Emb.Embed(content)
+	// Snapshot embedder + domain together (Search precedent).
+	emb := s.Embedder()
+	ver := embedderVersion(emb)
+	vec, err := emb.Embed(content)
 	if err != nil {
 		return
 	}
@@ -258,7 +272,7 @@ func (s *Store) IndexChatMessage(msgID int64, content string) {
 	}
 	// Stamped with the active domain: SearchInSession filters on it, so an unstamped chat chunk
 	// (embedder_ver = '') would be invisible to in-session memory retrieval.
-	chunk := model.VecChunk{EntityType: "chat", EntityID: msgID, Title: "会话消息", ChunkText: content, AllowedRoles: "[]", EmbedderVer: s.EmbedderVersion(), CreatedAt: Now()}
+	chunk := model.VecChunk{EntityType: "chat", EntityID: msgID, Title: "会话消息", ChunkText: content, AllowedRoles: "[]", EmbedderVer: ver, CreatedAt: Now()}
 	if err := s.db.Create(&chunk).Error; err != nil {
 		return
 	}
@@ -345,7 +359,8 @@ func (s *Store) collectDomainChunks(from string) ([]domainChunk, error) {
 // back, leaving the to domain without half-written rows. Called by the startup assembly when the
 // configured provider's domain differs from the one on disk.
 func (s *Store) ReindexDomain(from, to string) error {
-	if s.Emb == nil {
+	emb := s.Embedder()
+	if emb == nil {
 		return fmt.Errorf("reindex %s -> %s: no embedder injected", from, to)
 	}
 	if from == to {
@@ -357,7 +372,7 @@ func (s *Store) ReindexDomain(from, to string) error {
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		for _, ch := range chunks {
-			vec, err := s.Emb.Embed(ch.Title + "\n" + ch.ChunkText)
+			vec, err := emb.Embed(ch.Title + "\n" + ch.ChunkText)
 			if err != nil {
 				return fmt.Errorf("embed %s/%d chunk: %w", ch.EntityType, ch.EntityID, err)
 			}

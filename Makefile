@@ -80,6 +80,31 @@ cover: ## 语句覆盖率基线：写 coverage.out（已 gitignore），输出�
 cover-web: ## 前端单测覆盖率：vitest --coverage（@vitest/coverage-v8）
 	cd web && npm run test:unit:coverage
 
+# design-auto-perception P0 gate (plan Task 16): aggregate statement coverage of the
+# touched backend packages (perception / gitutil / server — server subsumes the
+# storagemigrate + modeldownload work landed inside internal/server), measured across
+# every internal test package via -coverpkg. Run with -count=1: cached runs do not
+# rewrite the cross-package profile (same reason the plain `cover` target uses it).
+#
+# One -coverprofile over ./internal/... already accumulates every test package's run,
+# but as a raw concatenation: each test binary re-emits the FULL coverpkg block set,
+# so identical blocks appear once per binary. The profile is deduped in place (per
+# block, max hit count wins) before any arithmetic; `go tool cover -func` on the
+# merged profile prints the single aggregate figure, the awk loop adds the per-package
+# breakdown from the same merged profile (extras — the gate figure is the aggregate).
+COVERPKG := ./internal/perception,./internal/gitutil,./internal/server
+
+.PHONY: cover-p0
+cover-p0: ## P0 门禁：perception/gitutil/server 聚合语句覆盖率（-coverpkg 跨测试包合并）
+	go test -count=1 ./internal/... -coverpkg=$(COVERPKG) -coverprofile=coverage-p0.out
+	@head -1 coverage-p0.out > coverage-p0.tmp && \
+	tail -n +2 coverage-p0.out | sort -k1,1 -k3,3nr | awk '!seen[$$1]++' >> coverage-p0.tmp && \
+	mv coverage-p0.tmp coverage-p0.out
+	@echo "---- P0 aggregate statement coverage ($(COVERPKG)) ----"
+	@go tool cover -func=coverage-p0.out | tail -1
+	@echo "---- per-package breakdown (same merged profile) ----"
+	@awk 'NR>1 { split($$1, loc, ":"); n=split(loc[1], seg, "/"); pkg=seg[1]; for (i=2;i<n;i++) pkg=pkg "/" seg[i]; tot[pkg]+=$$2; if ($$3>0) cov[pkg]+=$$2 } END { for (p in tot) printf "%-42s %6.1f%%\n", p, 100*cov[p]/tot[p] }' coverage-p0.out | sort
+
 # ---- 错误码门禁（docs/specs/2026-11-12-error-code-system-spec.md §8/§9） ----
 # 四项检查全部要求零命中，任一命中即非零退出。余量（有意保留、非零白名单）：
 #  [3] *_test.go 中 err.Error() 仅允许：11 处英文子串断言（agent_shard/agent/

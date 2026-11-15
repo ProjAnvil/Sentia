@@ -49,6 +49,10 @@ type RunStore interface {
 	GetRepo(id int64) (*model.Repo, error)
 	RepoTokenEnc(id int64) (string, error)
 	UpdateRepoLocalPath(id int64, localPath string) error
+	// GetSetting reads a settings row; the runner consumes it for the effective storage
+	// root resolution (storage.dataDir, final review I1) — same settings surface the
+	// server side reads.
+	GetSetting(key string) string
 }
 
 // Compile-time check that the production store satisfies the runner dependency.
@@ -60,7 +64,7 @@ type Runner struct {
 	St       RunStore       // pipeline/event/repo persistence dependency
 	Executor Executor       // v1 single executor
 	Vault    *secrets.Vault // decrypts repo access tokens; nil = clone/push without auth
-	DataDir  string         // data root: <DataDir>/agent/{worktrees,plugins}, <DataDir>/repos/<repoID>
+	DataDir  string         // startup data root: <DataDir>/agent/{worktrees,plugins} and the storageRoot() fallback
 	Interval time.Duration  // poll interval when idle; <=0 takes 5s
 }
 
@@ -415,11 +419,27 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	return nil
 }
 
+// storageRoot resolves the runner's effective storage root (final review I1): the
+// storage.dataDir setting (a non-empty ABSOLUTE path) wins over the startup DataDir.
+// This is a minimal mirror of server.resolveStorageRoot — that one is package-private
+// and the server package imports this one, so sharing it directly would be an import
+// cycle; keep the two in sync when the resolution rules change. Without it the runner
+// kept joining the startup DataDir for remote-repo clones while the server, after a
+// storage migration, read and wrote the new root — the rows' local_path flipped
+// between the two roots on every alternated scan.
+func (r *Runner) storageRoot() string {
+	if v := r.St.GetSetting("storage.dataDir"); v != "" && filepath.IsAbs(v) {
+		return v
+	}
+	return r.DataDir
+}
+
 // repoLocalPath resolves a repo's local working-copy path (semantics mirror server.repoLocalPath without
 // depending back on the server package): a non-remote URL is itself a local path (existing LocalPath wins);
-// a remote repo ignores the DB LocalPath and always CloneOrPulls into <DataDir>/repos/<repoID> then writes back —
-// short-circuiting on the first-cloned LocalPath would freeze the baseline forever (every pipeline dispatch
-// must see the remote's latest HEAD).
+// a remote repo ignores the DB LocalPath and always CloneOrPulls into <storageRoot()>/repos/<repoID> then
+// writes back — the effective root follows the storage.dataDir setting so agent-mode and the server land
+// remote copies under the same tree (see storageRoot), and short-circuiting on the first-cloned LocalPath
+// would freeze the baseline forever (every pipeline dispatch must see the remote's latest HEAD).
 func (r *Runner) repoLocalPath(repo *model.Repo) (string, error) {
 	if !gitutil.IsRemoteURL(repo.URL) {
 		if repo.LocalPath != "" {
@@ -427,7 +447,7 @@ func (r *Runner) repoLocalPath(repo *model.Repo) (string, error) {
 		}
 		return repo.URL, nil
 	}
-	dir := filepath.Join(r.DataDir, "repos", strconv.FormatInt(repo.ID, 10))
+	dir := filepath.Join(r.storageRoot(), "repos", strconv.FormatInt(repo.ID, 10))
 	token, err := r.repoToken(repo)
 	if err != nil {
 		return "", err

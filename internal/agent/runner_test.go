@@ -42,6 +42,8 @@ type fakeRunStore struct {
 	// paused (simulating the API's PausePipeline landing exactly after the runner advanced to that stage,
 	// one-shot trigger). Covers the reporting-window race "after the last ctx perception point".
 	pauseBeforeStatus string
+	// settings backs GetSetting (the effective storage-root resolution reads storage.dataDir).
+	settings map[string]string
 }
 
 // op appends one ordering record.
@@ -69,7 +71,7 @@ func openRunnerStore(t *testing.T) *fakeRunStore {
 		&model.Defect{}, &model.DefectEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	return &fakeRunStore{db: db}
+	return &fakeRunStore{db: db, settings: map[string]string{}}
 }
 
 // fakeTerminal: the terminal-status set (consistent with store.pipelineTerminalStatuses).
@@ -249,6 +251,12 @@ func (f *fakeRunStore) RepoTokenEnc(id int64) (string, error) {
 
 func (f *fakeRunStore) UpdateRepoLocalPath(id int64, localPath string) error {
 	return f.db.Model(&model.Repo{}).Where("id = ?", id).Update("local_path", localPath).Error
+}
+
+// settings is the fake's settings surface (RunStore.GetSetting): an in-memory map, empty
+// string when unset — mirroring store.GetSetting's plain read semantics.
+func (f *fakeRunStore) GetSetting(key string) string {
+	return f.settings[key]
 }
 
 // ---------- Test environment assembly ----------

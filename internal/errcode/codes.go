@@ -17,7 +17,12 @@ package errcode
 // SCV engine integration (2026-11-14) appends the SCV_ family (+8), the
 // scvembed agent-mode doc generation (2026-11-15) appends the two docgen
 // failure codes (+2), and the rembed spec §7 (2026-11-14) appends the
-// embedding provider guard (+1): 53 + 8 + 2 + 1 = 64 codes registered.
+// embedding provider guard (+1): 53 + 8 + 2 + 1 = 64 codes registered. The
+// design-auto-perception spec D6 (2026-11-15) adds the clone-budget guard
+// (+1) and D7 adds the storage-migration pair (+2): 64 + 1 + 2 = 67 registered.
+// D9 (2026-11-15) appends the embed-model download failure (+1): 68 registered.
+// The design-auto-perception batch endpoints (2026-11-15, spec §4.2) append the
+// perception-batch pair (+2): 68 + 2 = 70 registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -118,6 +123,37 @@ const (
 	// values outside {local, rembed} with this code (i18n key
 	// err.EMBED_PROVIDER_INVALID).
 	EMBED_PROVIDER_INVALID Code = "EMBED_PROVIDER_INVALID"
+	// Design-auto-perception spec D6 (2026-11-15) appends the registration-time
+	// clone budget guard (+1): 64 + 1 = 65 registered. POST /repos clones remote
+	// repos synchronously; a clone that cannot complete within
+	// repo.cloneTimeoutSeconds fails the registration with this code and the
+	// repo row is not persisted.
+	REPO_CLONE_TIMEOUT Code = "REPO_CLONE_TIMEOUT"
+	// Design-auto-perception spec D7 (2026-11-15) appends the storage-subtree
+	// migration pair (+2): 65 + 2 = 67 registered. The first code is the
+	// synchronous POST /settings/storage/migrate precheck rejection; the second
+	// is the async move failure surfaced by GET /settings/storage/migration.
+	STORAGE_DATADIR_INVALID  Code = "STORAGE_DATADIR_INVALID"
+	STORAGE_MIGRATION_FAILED Code = "STORAGE_MIGRATION_FAILED"
+	// Design-auto-perception spec D9 (2026-11-15) appends the embed-model
+	// download failure (+1): 67 + 1 = 68 registered. The download is async, so
+	// the code rides the GET /settings/embed-model error field with the raw
+	// failure (PUT /settings only ever rejects synchronously on the provider
+	// enum guard).
+	EMBED_MODEL_DOWNLOAD_FAILED Code = "EMBED_MODEL_DOWNLOAD_FAILED"
+	// Design-auto-perception spec §4.2 (2026-11-15) appends the perceive-batch
+	// dispatch pair (+2): 68 + 2 = 70 registered. POST /api/perceive-batch maps
+	// "nothing was accepted" to the first code; GET /api/perception/batch/:id
+	// (and an append-retry into a stale batch id) maps a missing batch to the
+	// second.
+	PERCEPTION_BATCH_EMPTY     Code = "PERCEPTION_BATCH_EMPTY"
+	PERCEPTION_BATCH_NOT_FOUND Code = "PERCEPTION_BATCH_NOT_FOUND"
+	// Design-auto-perception spec D2 (2026-11-15) appends the batch design
+	// confirmation guard (+1): 70 + 1 = 71 registered. POST
+	// /api/designs/confirm-batch rejects a request carrying nothing eligible to
+	// confirm — no items, only empty id lists, or every id excluded by the
+	// per-item project-overlay precheck (i18n key err.DESIGN_CONFIRM_BATCH_EMPTY).
+	DESIGN_CONFIRM_BATCH_EMPTY Code = "DESIGN_CONFIRM_BATCH_EMPTY"
 )
 
 func init() {
@@ -334,4 +370,49 @@ func init() {
 	// server.go handlePutSetting: llm.embed_provider enum guard; the {provider}
 	// arg is the rejected value, the enum literals come from internal/embed.
 	Register(EMBED_PROVIDER_INVALID, 400, "invalid embed provider {provider} (want local or rembed)")
+
+	// --- Design-auto-perception D6 (2026-11-15) ---
+
+	// server.go handleCreateRepo: the synchronous registration clone did not
+	// complete within repo.cloneTimeoutSeconds (default 300); {url} is the
+	// remote that could not be cloned in time.
+	Register(REPO_CLONE_TIMEOUT, 504, "repo clone timed out: {url}")
+
+	// --- Design-auto-perception D7 (2026-11-15) ---
+
+	// server/storagemigrate.go handleStorageMigrate: the storage.dataDir target
+	// failed the synchronous precheck — parent missing/not writable, target not
+	// empty, overlap with the current root, or insufficient free space;
+	// {reason} is the English precheck detail.
+	Register(STORAGE_DATADIR_INVALID, 400, "invalid storage data directory: {reason}")
+	// server/storagemigrate.go background migration: a move/copy/verify/
+	// set-setting/reload step failed. The move is async, so the code rides the
+	// GET /settings/storage/migration error field with the raw error string
+	// (POST only fails synchronously on precheck/409); {err} is that raw error.
+	Register(STORAGE_MIGRATION_FAILED, 500, "storage migration failed: {err}")
+
+	// server/modeldownload.go background rembed model download: the weights
+	// fetch, the model load or the dimension guard failed. Async like the
+	// storage migration: the code rides the GET /settings/embed-model error
+	// field with the raw failure; {err} is that raw error.
+	Register(EMBED_MODEL_DOWNLOAD_FAILED, 500, "embed model download failed: {err}")
+
+	// --- Design-auto-perception batch endpoints (spec §4.2, 2026-11-15) ---
+
+	// server.go handlePerceiveBatch: no repo of the batch was dispatched — every
+	// member was either skipped by the queued/running re-entry guard or denied by
+	// the per-repo entity:write precheck. A fresh batch that accepts nothing
+	// mints no batch id, so there is nothing to poll.
+	Register(PERCEPTION_BATCH_EMPTY, 400, "perception batch accepted no repos: all skipped or denied")
+	// server.go handlePerceptionBatchView (unknown batch id) and
+	// handlePerceiveBatch (append-retry into a batch id no task carries).
+	Register(PERCEPTION_BATCH_NOT_FOUND, 404, "perception batch not found")
+
+	// --- Design-auto-perception batch design confirmation (spec D2, 2026-11-15) ---
+
+	// server.go handleConfirmDesignBatch: the request carried nothing eligible
+	// to confirm — no items, only empty id lists, or every id denied by the
+	// per-item entity:write + project-overlay precheck (the T12 perceive-batch
+	// family treats an all-denied batch as empty, not 403).
+	Register(DESIGN_CONFIRM_BATCH_EMPTY, 400, "design confirm batch is empty: no ids supplied or allowed")
 }
