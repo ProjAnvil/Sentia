@@ -15,12 +15,18 @@
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('apis.attachLegend') }}</legend>
         <p class="text-xs text-base-content/40 -mt-1 mb-1">{{ t('apis.attachOptionalHint') }}</p>
-        <div v-if="repos.length" class="flex flex-col max-h-48 overflow-y-auto rounded border border-base-200 divide-y divide-base-200">
-          <label v-for="r in repos" :key="r.id" class="label cursor-pointer justify-start gap-2 px-3 py-1">
-            <input v-model="groupRepoIds" type="checkbox" class="checkbox checkbox-xs" :value="r.id" />
-            <span class="label-text text-sm truncate">{{ r.name }}</span>
-          </label>
-        </div>
+        <!-- scale-readiness D4/T6: the inline full-list checkboxes are replaced by a
+             RepoPicker launcher (stacked dialog); this summary shows the COMMITTED ids —
+             picker confirm commits, picker cancel reverts (draft discarded). -->
+        <template v-if="repos.length">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" class="btn btn-outline btn-sm" @click="openRepoPicker">{{ t('apis.pickRepos') }}</button>
+            <span v-if="groupRepoIds.length" class="text-xs text-base-content/60">{{ t('apis.pickedN', { n: groupRepoIds.length }) }}</span>
+          </div>
+          <div v-if="pickedNames.length" class="flex flex-wrap gap-1 mt-2">
+            <span v-for="r in pickedNames" :key="r.id" class="badge badge-ghost badge-sm">{{ r.name }}</span>
+          </div>
+        </template>
         <p v-else class="text-xs text-base-content/40">{{ t('apis.noReposHint') }}</p>
       </fieldset>
     </div>
@@ -31,17 +37,29 @@
       </button>
     </div>
   </AppModal>
+  <!-- Stacked picker (native <dialog> top layer): searches the server list instead of the
+       page's full preloaded array. modelValue is a DRAFT — only confirm commits it. -->
+  <RepoPicker
+    :open="pickerOpen"
+    mode="multi"
+    :model-value="pickerDraft"
+    :title="t('apis.attachLegend')"
+    @update:model-value="pickerDraft = $event as number[]"
+    @confirm="commitPick"
+    @close="pickerOpen = false"
+  />
 </template>
 
 <script setup lang="ts">
 // One modal for create + rename (null groupEdit means create). The name goes through useForm;
 // repoIds stays separate. The create toast/selection stays with the orchestrator via the saved payload.
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../../api/http'
 import { useForm } from '../../ui/useForm'
 import { saveGroupAttach, attachNewGroup } from '../../ui/useGroupAttach'
 import AppModal from '../../ui/AppModal.vue'
+import RepoPicker from '../../ui/RepoPicker.vue'
 import type { ApiGroup, RepoGroupLink, RepoItem } from './types'
 
 const props = defineProps<{ repos: RepoItem[]; repoLinks: RepoGroupLink[] }>()
@@ -58,12 +76,34 @@ const { form: gForm, errors: groupErrors, run: runGroupSave, reset: resetGroup }
   { name: '' },
 )
 
+// ---------- RepoPicker draft (scale-readiness D4/T6) ----------
+// The picker edits a DRAFT copy; confirm commits it into groupRepoIds (what the save
+// posts), close/cancel discards it — the committed selection is the cancel-revert baseline.
+const pickerOpen = ref(false)
+const pickerDraft = ref<number[]>([])
+
+function openRepoPicker() {
+  pickerDraft.value = [...groupRepoIds.value]
+  pickerOpen.value = true
+}
+function commitPick(value: number[] | number) {
+  groupRepoIds.value = Array.isArray(value) ? [...value] : []
+  pickerOpen.value = false
+}
+
+// Committed-selection summary: names resolved from the page's repos prop (#id fallback for
+// links pointing outside the visible list — same fallback the picker chips use)
+const pickedNames = computed(() =>
+  groupRepoIds.value.map((id) => ({ id, name: props.repos.find((r) => r.id === id)?.name ?? `#${id}` })),
+)
+
 defineExpose({
   // open() = create (blank name, no attaches); open(group) = rename (name + current attaches prefilled)
   open(g?: ApiGroup) {
     groupEdit.value = g || null
     const attached = new Set(g ? props.repoLinks.filter((l) => l.group_id === g.id).map((l) => l.repo_id) : [])
     groupRepoIds.value = props.repos.filter((r) => attached.has(r.id)).map((r) => r.id)
+    pickerOpen.value = false
     resetGroup({ name: g?.name || '' })
     dlg.value = true
   },

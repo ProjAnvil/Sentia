@@ -69,22 +69,23 @@
       <div class="card-body p-5 space-y-4">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('pn.repoLegend') }}</legend>
-          <div v-if="loadingRepos" class="text-sm text-base-content/50 py-2 flex items-center gap-2">
-            <span class="loading loading-spinner loading-xs"></span>{{ t('pn.loadingRepos') }}
-          </div>
-          <p v-else-if="!repos.length" class="text-sm text-base-content/50 py-2">{{ t('pn.noRepos') }}</p>
-          <div v-else class="grid sm:grid-cols-2 gap-2">
-            <label
-              v-for="r in repos" :key="r.id"
-              class="cursor-pointer rounded border p-3 flex items-start gap-2"
-              :class="repoId === r.id ? 'border-primary bg-primary/5' : 'border-base-200'"
-            >
-              <input v-model="repoId" type="radio" class="radio radio-xs radio-primary mt-1" :value="r.id" @change="onRepoPick(r)" />
-              <div class="min-w-0">
-                <div class="text-sm font-medium truncate">{{ r.name }}</div>
-                <div class="text-xs text-base-content/50 truncate">{{ t('pn.defaultBranch', { branch: r.default_branch || '—' }) }}<template v-if="r.description"> · {{ r.description }}</template></div>
-              </div>
-            </label>
+          <!-- scale-readiness D4/T6: the full-list radio card grid is replaced by a
+               RepoPicker launcher (single mode, stacked dialog) — server search /
+               load-more locate a repo in ≤3 interactions at 100+ repos. The step keeps a
+               selected-repo summary line; the card grid's description detail folded into
+               the picker's line item (name). -->
+          <div class="flex items-center gap-3 flex-wrap">
+            <button type="button" class="btn btn-outline btn-sm" @click="repoPickerOpen = true">
+              {{ repoId ? t('pn.changeRepo') : t('pn.pickRepo') }}
+            </button>
+            <span v-if="loadingRepos" class="text-sm text-base-content/50 flex items-center gap-2">
+              <span class="loading loading-spinner loading-xs"></span>{{ t('pn.loadingRepos') }}
+            </span>
+            <template v-else-if="selectedRepo">
+              <span class="text-sm font-medium truncate">{{ selectedRepo.name }}</span>
+              <span class="text-xs text-base-content/50 truncate">{{ t('pn.defaultBranch', { branch: selectedRepo.default_branch || '—' }) }}</span>
+            </template>
+            <p v-else-if="!repos.length" class="text-sm text-base-content/50">{{ t('pn.noRepos') }}</p>
           </div>
         </fieldset>
         <fieldset class="fieldset">
@@ -192,6 +193,19 @@
         </DeniedButton>
       </div>
     </AppModal>
+
+    <!-- Step-2 repo picker (scale-readiness D4/T6): single mode; confirm passes the picked
+         id (cancel closes without touching repoId — one-way modelValue, no draft needed).
+         The wizard's own /repos prefetch (legacy bare array) keeps feeding the summary /
+         default-branch metadata; the picker fetches its searchable list server-side. -->
+    <RepoPicker
+      :open="repoPickerOpen"
+      mode="single"
+      :model-value="repoId ?? 0"
+      :title="t('pn.repoLegend')"
+      @confirm="onRepoConfirm"
+      @close="repoPickerOpen = false"
+    />
   </div>
 </template>
 
@@ -204,6 +218,7 @@ import { createPipeline, executors as fetchExecutors } from '../api/pipelines'
 import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import RepoPicker from '../ui/RepoPicker.vue'
 import { useForm } from '../ui/useForm'
 import { featureStateName, rbacDeniedText } from '../ui/labels'
 import { groupSpecVersions, specGroupLabel, type SpecGroup, type SpecVerRow } from '../ui/specGroups'
@@ -368,6 +383,18 @@ async function next() {
 function onRepoPick(r: RepoRow) {
   // The branch defaults to the selected repo's default branch (input re-validates errored fields; clears once fixed).
   baseBranch.value = r.default_branch || 'main'
+}
+
+// Step-2 RepoPicker confirm (single mode): the picker passes the picked id; the row's
+// metadata (default branch) comes from the wizard's own prefetched repos. Cancel never
+// lands here — repoId keeps the previously confirmed pick (cancel-revert by construction).
+const repoPickerOpen = ref(false)
+function onRepoConfirm(value: number[] | number) {
+  const id = typeof value === 'number' ? value : Number(value[0]) || 0
+  repoId.value = id || null
+  const r = repos.value.find((x) => x.id === id)
+  if (r) onRepoPick(r)
+  repoPickerOpen.value = false
 }
 
 async function loadExecutors() {

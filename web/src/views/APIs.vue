@@ -42,7 +42,7 @@
     <ImportModal ref="importModal" @imported="refresh" />
     <ExportModal ref="exportModal" :apis="apis" :checked-ids="checkedIds" />
     <GroupModal ref="groupModal" :repos="repos" :repo-links="repoLinks" @saved="onGroupSaved" />
-    <AttachModal ref="attachModal" :repos="repos" @saved="refresh" />
+    <AttachModal ref="attachModal" @saved="refresh" />
   </div>
 </template>
 

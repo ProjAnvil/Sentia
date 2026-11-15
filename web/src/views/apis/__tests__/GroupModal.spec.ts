@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+// GroupModal.spec.ts — scale-readiness D4 (Task 6): the create/rename modal's attach
+// fieldset adopts RepoPicker (multi) behind a launcher — the inline full-list checkbox
+// block is gone; the picker opens as a stacked dialog and its confirm COMMITS the
+// selection, its cancel reverts (the committed ids are what the save posts). Pins:
+//   - the raw checkbox list is replaced by launcher + committed-selection summary;
+//   - search filters the picker list server-side (GET /repos?q= envelope mock);
+//   - save payload equivalence (the regression guard), both flows byte-equal:
+//     · create → POST /knot/groups {name} then attachNewGroup per picked repo
+//       (GET current groups → PUT full write-back appending the new gid), exact order;
+//     · rename → PATCH /knot/groups/:id {name} then saveGroupAttach symmetric
+//       difference (detach PUT then attach PUT, other groups' links untouched);
+//   - picker cancel restores the committed selection (summary unchanged, later save
+//     posts the committed ids, not the canceled edits).
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import zh from '../../../i18n/zh-CN'
+
+vi.mock('../../../api/http', () => ({
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), patch: vi.fn() },
+  errMsg: vi.fn((e: any) => e?.response?.data?.error || e?.message || 'api error'),
+}))
+
+import { api } from '../../../api/http'
+import GroupModal from '../GroupModal.vue'
+
+const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
+const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
+const apiPut = api.put as unknown as ReturnType<typeof vi.fn>
+const apiPost = api.post as unknown as ReturnType<typeof vi.fn>
+const apiPatch = api.patch as unknown as ReturnType<typeof vi.fn>
+
+// jsdom shims for AppModal's native <dialog>.showModal() (RepoPicker.spec precedent)
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+  }
+})
+
+// ---------- Mock server ----------
+const repoRow = (id: number, name: string) => ({ id, name, project_id: 1, project_name: 'P1' })
+let pool: any[] = []
+// Current repo→group mapping (GET /repo-groups); group 7 = the edited group
+let repoGroups: { repo_id: number; group_id: number }[] = []
+let callLog: string[] = []
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  pool = [repoRow(1, 'alpha-core'), repoRow(2, 'beta-pay'), repoRow(3, 'gamma-risk'), repoRow(4, 'delta-io')]
+  repoGroups = [
+    { repo_id: 2, group_id: 7 },
+    { repo_id: 3, group_id: 7 },
+    { repo_id: 4, group_id: 8 }, // ANOTHER group's link — must never be touched
+  ]
+  callLog = []
+  apiGet.mockImplementation((url: string, cfg?: any) => {
+    callLog.push(`GET ${url}`)
+    if (url === '/repos') {
+      const p = cfg?.params || {}
+      let rows = pool
+      if (p.q) rows = rows.filter((r) => r.name.includes(p.q))
+      const size = p.size || 50
+      const page = p.page || 1
+      return Promise.resolve({ data: { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size } })
+    }
+    if (url === '/repo-groups') return Promise.resolve({ data: repoGroups })
+    if (/^\/repos\/\d+\/groups$/.test(url)) return Promise.resolve({ data: { groupIds: repoGroups.filter((l) => l.repo_id === Number(url.split('/')[2])).map((l) => l.group_id) } })
+    return Promise.resolve({ data: [] })
+  })
+  apiPut.mockImplementation((url: string, body: any) => {
+    callLog.push(`PUT ${url} ${JSON.stringify(body)}`)
+    return Promise.resolve({ data: {} })
+  })
+  apiPost.mockImplementation((url: string, body: any) => {
+    callLog.push(`POST ${url} ${JSON.stringify(body)}`)
+    return Promise.resolve({ data: { data: { id: 7 } } }) // created group id (knot envelope)
+  })
+  apiPatch.mockImplementation((url: string, body: any) => {
+    callLog.push(`PATCH ${url} ${JSON.stringify(body)}`)
+    return Promise.resolve({ data: {} })
+  })
+})
+
+function mountModal(): VueWrapper<any> {
+  return mount(GroupModal, {
+    props: {
+      repos: pool.map((r) => ({ id: r.id, name: r.name })),
+      repoLinks: repoGroups.map((l) => ({ repo_id: l.repo_id, group_id: l.group_id })),
+    },
+    global: { plugins: [i18n] },
+  })
+}
+const openModal = (w: VueWrapper<any>, g?: { id: number; name: string }) => (w.vm as any).open(g)
+
+// The picker is the LAST open dialog (stacked above the group modal)
+const picker = (w: VueWrapper<any>) => w.findAll('dialog[open]').at(-1)!
+const pickerCbs = (w: VueWrapper<any>) =>
+  picker(w).findAll('input[type="checkbox"]').filter(
+    (i) => !(i.element.closest('label')?.textContent || '').includes('全选已加载'),
+  )
+const pickerCbByName = (w: VueWrapper<any>, name: string) =>
+  pickerCbs(w).find((i) => (i.element.closest('label')?.textContent || '').includes(name))!
+const pickerBtn = (w: VueWrapper<any>, text: string) => picker(w).findAll('button').find((b) => b.text() === text)!
+const modalBtn = (w: VueWrapper<any>, text: string) => w.findAll('dialog[open]')[0].findAll('button').find((b) => b.text() === text)!
+const settleDebounce = () => new Promise((r) => setTimeout(r, 360)).then(() => flushPromises())
+
+async function openPicker(w: VueWrapper<any>) {
+  const launch = w.findAll('button').find((b) => b.text() === '选择代码库')!
+  expect(launch).toBeTruthy()
+  await launch.trigger('click')
+  await flushPromises()
+  expect(w.findAll('dialog[open]')).toHaveLength(2) // group modal + stacked picker
+}
+
+describe('GroupModal — RepoPicker adoption (multi, launcher + committed summary)', () => {
+  it('the inline checkbox list is gone; the picker opens stacked and its search filters server-side', async () => {
+    const w = mountModal()
+    openModal(w)
+    await flushPromises()
+    // raw full-list checkboxes are replaced by a launcher (empty summary initially)
+    expect(w.findAll('input[type="checkbox"]')).toHaveLength(0)
+    await openPicker(w)
+    expect(picker(w).find('input[type="search"]').exists()).toBe(true)
+    expect(pickerCbs(w)).toHaveLength(4)
+    // search narrows the list server-side (envelope mock slices by q)
+    await picker(w).find('input[type="search"]').setValue('alpha')
+    await settleDebounce()
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/repos').at(-1)![1].params).toEqual({ page: 1, size: 50, q: 'alpha' })
+    expect(pickerCbs(w)).toHaveLength(1) // alpha-core
+    await picker(w).find('input[type="search"]').setValue('') // immediate clear refetches
+    await flushPromises()
+    expect(pickerCbs(w)).toHaveLength(4)
+  })
+})
+
+describe('GroupModal — create flow payload byte-equal (attachNewGroup per-repo loop)', () => {
+  it('创建: POST {name} then GET+PUT per picked repo (append new gid); saved emits [gid, count]', async () => {
+    const w = mountModal()
+    openModal(w)
+    await flushPromises()
+    await openPicker(w)
+    await pickerCbByName(w, 'alpha-core').setValue(true)
+    await pickerCbByName(w, 'gamma-risk').setValue(true)
+    await pickerBtn(w, '保存').trigger('click')
+    await flushPromises()
+    expect(w.findAll('dialog[open]')).toHaveLength(1) // picker closed, group modal stays
+    expect(w.text()).toContain('已挂靠 2 个代码库') // committed summary
+    expect(w.text()).toContain('alpha-core') // committed names visible (badge summary)
+    // commit: name + 创建 → POST then per-repo append loop in pick order
+    await w.find('input[placeholder="如：订单服务"]').setValue('风控组')
+    await modalBtn(w, '创建').trigger('click')
+    await flushPromises()
+    expect(callLog).toEqual([
+      'GET /repos', // picker page 1 on open
+      'POST /knot/groups {"name":"风控组"}',
+      'GET /repos/1/groups', // attachNewGroup: read current groups
+      'PUT /repos/1/groups {"groupIds":[7]}', // append the new gid (full write-back)
+      'GET /repos/3/groups',
+      'PUT /repos/3/groups {"groupIds":[7]}',
+    ])
+    expect(w.emitted('saved')![0]).toEqual([7, 2]) // new gid + attached count
+    expect(w.findAll('dialog[open]')).toHaveLength(0) // closed after create
+  })
+})
+
+describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetric difference)', () => {
+  it('重命名 保存: PATCH {name} then mapping fetch + detach PUT before attach PUT; other groups untouched', async () => {
+    const w = mountModal()
+    openModal(w, { id: 7, name: '支付' }) // rename: prefilled name + attaches [2,3]
+    await flushPromises()
+    expect(w.text()).toContain('已挂靠 2 个代码库') // prefill from repoLinks
+    await openPicker(w)
+    // seeded checkboxes reflect the current attaches
+    expect((pickerCbByName(w, 'beta-pay').element as HTMLInputElement).checked).toBe(true)
+    expect((pickerCbByName(w, 'gamma-risk').element as HTMLInputElement).checked).toBe(true)
+    await pickerCbByName(w, 'gamma-risk').setValue(false) // detach 3
+    await pickerCbByName(w, 'alpha-core').setValue(true) // attach 1
+    await pickerBtn(w, '保存').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('已挂靠 2 个代码库') // still 2: swapped 3 for 1
+    await modalBtn(w, '保存').trigger('click') // rename footer button
+    await flushPromises()
+    // desired [2,1] vs current {2,3}: PATCH first, then detach 3 (mapping order), attach 1;
+    // repo4's group-8 link is never rewritten. Byte-equal to the pre-replacement flow.
+    expect(callLog).toEqual([
+      'GET /repos', // picker page 1 on open
+      'PATCH /knot/groups/7 {"name":"支付"}',
+      'GET /repo-groups',
+      'PUT /repos/3/groups {"groupIds":[]}', // cur [7] minus 7 → detach
+      'PUT /repos/1/groups {"groupIds":[7]}', // cur [] plus 7 → attach
+    ])
+    expect(w.emitted('saved')![0]).toEqual([null, null]) // rename path: refresh only
+    expect(w.findAll('dialog[open]')).toHaveLength(0)
+  })
+})
+
+describe('GroupModal — picker cancel restores the committed selection', () => {
+  it('取消 discards in-picker edits: summary unchanged, and the later save posts the committed ids only', async () => {
+    const w = mountModal()
+    openModal(w)
+    await flushPromises()
+    await openPicker(w)
+    await pickerCbByName(w, 'alpha-core').setValue(true)
+    await pickerCbByName(w, 'beta-pay').setValue(true)
+    await pickerBtn(w, '保存').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('已挂靠 2 个代码库')
+    // reopen and edit: uncheck 1, check 3 — then CANCEL
+    await openPicker(w)
+    await pickerCbByName(w, 'alpha-core').setValue(false)
+    await pickerCbByName(w, 'gamma-risk').setValue(true)
+    await pickerBtn(w, '取消').trigger('click')
+    await flushPromises()
+    expect(w.findAll('dialog[open]')).toHaveLength(1) // picker closed
+    // Scope to the group modal's dialog: a closed picker still renders its (hidden) DOM in
+    // jsdom, so wrapper-wide text would false-positive on the picker's own list.
+    const groupBox = w.findAll('dialog')[0]
+    expect(groupBox.text()).toContain('已挂靠 2 个代码库') // committed count survives the cancel
+    expect(groupBox.text()).toContain('alpha-core') // committed names, not the canceled edits
+    expect(groupBox.text()).toContain('beta-pay')
+    expect(groupBox.text()).not.toContain('gamma-risk')
+    // the later create posts ONLY the committed ids (1,2) — cancel reverted the draft
+    await w.find('input[placeholder="如：订单服务"]').setValue('组')
+    await modalBtn(w, '创建').trigger('click')
+    await flushPromises()
+    expect(callLog.filter((l) => l.startsWith('PUT'))).toEqual([
+      'PUT /repos/1/groups {"groupIds":[7]}',
+      'PUT /repos/2/groups {"groupIds":[7]}',
+    ])
+  })
+})

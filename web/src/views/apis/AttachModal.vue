@@ -1,37 +1,39 @@
 <template>
-  <!-- Attach editing (P1-2 single main entry): check repos, symmetric-difference write-back. -->
-  <AppModal :open="dlg" :title="t('apis.attachModalTitle', { name: attachGroup?.name || '' })" max-w="max-w-xl" @close="dlg = false">
-    <div class="max-h-[45vh] overflow-y-auto flex flex-col gap-1">
-      <label v-for="r in repos" :key="r.id" class="label cursor-pointer justify-start gap-2 py-1">
-        <input v-model="attachIds" type="checkbox" class="checkbox checkbox-sm checkbox-primary" :value="r.id" />
-        <span class="label-text">{{ r.name }}</span>
-      </label>
-      <div v-if="!repos.length" class="text-sm text-base-content/40 py-4 text-center">{{ t('apis.noReposHint') }}</div>
-    </div>
-    <!-- Save progress (symmetric-difference PUT per repo): attaching n/total… -->
-    <p v-if="attachProgress" class="mt-3 text-xs text-info">{{ t('apis.attachProgress', { done: attachProgress.done, total: attachProgress.total }) }}</p>
-    <p class="mt-3 text-xs text-base-content/50">{{ t('apis.attachSideEffect') }}</p>
-    <div class="modal-action">
-      <button class="btn" :disabled="attachSaving" @click="dlg = false">{{ t('common.cancel') }}</button>
-      <button class="btn btn-primary" :disabled="attachSaving" @click="saveAttach">
-        <span v-if="attachSaving" class="loading loading-spinner loading-sm"></span>{{ t('apis.save') }}
-      </button>
-    </div>
-  </AppModal>
+  <!-- Attach editing (P1-2 single main entry; scale-readiness D4/T6): RepoPicker (multi)
+       replaces the bare full-list checkbox grid — server search / load-more / cross-filter
+       chips at 100+ repos. The selection stays the FULL desired state; useGroupAttach
+       computes the symmetric difference and writes back one PUT per repo (stopping on
+       failure — the modal stays open so a retry resumes from the latest mapping).
+       Cancel-revert is this wrapper's job per the picker contract: snapshot the ids on
+       open, restore them when closing without a save. The progress line + side-effect
+       hint ride the picker's footer slot (no site copy lost to the swap). -->
+  <RepoPicker
+    :open="dlg"
+    mode="multi"
+    :model-value="attachIds"
+    :title="t('apis.attachModalTitle', { name: attachGroup?.name || '' })"
+    @update:model-value="attachIds = $event as number[]"
+    @confirm="saveAttach"
+    @close="cancelAttach"
+  >
+    <template #footer>
+      <!-- Save progress (symmetric-difference PUT per repo): attaching n/total… -->
+      <p v-if="attachProgress" class="mt-3 text-xs text-info">{{ t('apis.attachProgress', { done: attachProgress.done, total: attachProgress.total }) }}</p>
+      <p class="mt-3 text-xs text-base-content/50">{{ t('apis.attachSideEffect') }}</p>
+    </template>
+  </RepoPicker>
 </template>
 
 <script setup lang="ts">
-// The checkbox selection is the full desired state; useGroupAttach computes the symmetric
-// difference and writes back one PUT per repo (stopping on failure — the modal stays open
-// so a retry resumes from the latest mapping).
+// The checkbox selection (now the picker's) is the full desired state; useGroupAttach
+// computes the symmetric difference and writes back one PUT per repo. The picker fetches
+// its own server list, so the old `repos` prop (the page's full preloaded array) is gone.
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from '../../ui/feedback'
 import { saveGroupAttach } from '../../ui/useGroupAttach'
-import AppModal from '../../ui/AppModal.vue'
-import type { ApiGroup, RepoItem } from './types'
-
-defineProps<{ repos: RepoItem[] }>()
+import RepoPicker from '../../ui/RepoPicker.vue'
+import type { ApiGroup } from './types'
 
 const emit = defineEmits<{ saved: [] }>()
 
@@ -39,18 +41,30 @@ const { t } = useI18n()
 
 const dlg = ref(false)
 const attachGroup = ref<ApiGroup | null>(null)
-const attachIds = ref<number[]>([]) // modal checkboxes; an empty array is allowed = detach all
+const attachIds = ref<number[]>([]) // picker live selection; an empty array is allowed = detach all
 const attachSaving = ref(false)
 const attachProgress = ref<{ done: number; total: number } | null>(null)
+// Cancel-revert snapshot (picker contract): taken on open, restored on close-without-save
+let attachSnapshot: number[] = []
 
 defineExpose({
   open(group: ApiGroup, attachedIds: number[]) {
     attachGroup.value = group
     attachIds.value = [...attachedIds]
+    attachSnapshot = [...attachedIds]
     attachProgress.value = null
     dlg.value = true
   },
 })
+
+// 取消 / Esc / backdrop: revert the live edits to the open-time snapshot (the picker's
+// live v-model means the wrapper owns the restore). Mid-save closes are ignored — parity
+// with the old footer cancel being :disabled="attachSaving".
+function cancelAttach() {
+  if (attachSaving.value) return
+  attachIds.value = [...attachSnapshot]
+  dlg.value = false
+}
 
 async function saveAttach() {
   if (!attachGroup.value || attachSaving.value) return

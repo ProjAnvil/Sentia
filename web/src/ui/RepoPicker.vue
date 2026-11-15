@@ -78,6 +78,10 @@
       </template>
     </div>
 
+    <!-- Optional site chrome injected above the footer (T6: AttachModal's save-progress
+         line + side-effect hint ride here so adopting the picker loses no site copy). -->
+    <slot name="footer"></slot>
+
     <!-- Footer: tri-state select-all + actions.
          RULING (T5, recorded in the task report): the spec's 「全选当前过滤结果」 is
          unimplementable as written — with server-side filtering the client never holds
