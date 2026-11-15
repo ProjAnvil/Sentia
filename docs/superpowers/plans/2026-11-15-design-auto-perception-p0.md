@@ -206,7 +206,7 @@
 - [ ] **Step 2: 确认失败** — `go test ./internal/store/ ./internal/perception/ -run Batch -v`。
 - [ ] **Step 3: 实现** — AutoMigrate HasColumn 守卫加列(plans 分片先例);ResultJSON 回集按 Interfaces 三点。
 - [ ] **Step 4: 跑包全测** — `go test ./internal/store/ ./internal/perception/ ./internal/server/`。
-- [ ] **Step 5: Commit** — `git commit -m "feat(perception): batch_id orchestration,续批聚合 and strict draft-id attribution"`
+- [ ] **Step 5: Commit** — `git commit -m "feat(perception): batch_id orchestration, append-retry aggregation, strict draft-id attribution"`
 
 ### Task 12: perceive-batch 两端点
 
