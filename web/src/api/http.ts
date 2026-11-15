@@ -1,6 +1,5 @@
 import axios from 'axios'
 import { toast } from '../ui/feedback'
-import router from '../router'
 import { currentProjectId } from '../stores/project'
 import { i18n } from '../i18n'
 
@@ -39,13 +38,17 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (resp) => resp,
-  (err) => {
+  async (err) => {
     // Error-code passthrough (error-code spec §5.1): the code from the backend {"error","code"} is attached to the err
     // object, reused by errText translation and ErrorState's data-code rendering.
     const code: string | undefined = err.response?.data?.code
     if (code) (err as any).code = code
     if (err.response?.status === 401) {
       localStorage.removeItem('sentia_token')
+      // Dynamic import breaks the module-scope cycle router → stores/auth → api/http → router
+      // (the router.ts comment claiming cycle-freedom was only half true; fetchMe in stores/auth
+      // uses the same pattern). Only the 401 redirect needs the router instance.
+      const { default: router } = await import('../router')
       if (router.currentRoute.value.path !== '/login') router.push('/login')
     } else if (!err.config?._silent) {
       toast(errText(err, code), 'error', code)

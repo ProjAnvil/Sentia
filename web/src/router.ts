@@ -91,8 +91,9 @@ window.addEventListener('vite:preloadError', (e) => {
 })
 
 // Onboarding guard (spec UI §1): decision table lives in routerNav.ts (unit-tested
-// there). stores/auth has no static import back into this module (it pulls the
-// router dynamically in fetchMe), so this import is cycle-free at module scope.
+// there). Neither stores/auth (fetchMe) nor api/http (401 redirect) statically imports
+// this module back — both pull the router dynamically — so this import is cycle-free
+// at module scope (previously the http→router edge closed the loop).
 import { useAuth } from './stores/auth'
 import { decideNav, isStaleChunkError, onboardDismissed } from './routerNav'
 
