@@ -52,16 +52,20 @@ function mountTab(f: {
   const groupVersions = computed(() => specGroup.value?.versions || [])
   const specViewVer = ref<number | null>(null)
   const specView = ref('')
+  // step 11: syncSpecView increments this tick; SpecTab watches it to reset its compare defaults
+  const specViewSyncTick = ref(0)
   function syncSpecView() {
     const vs = groupVersions.value
     specViewVer.value = vs[0]?.version ?? null
     specView.value = vs[0]?.content ?? ''
+    specViewSyncTick.value++
   }
   syncSpecView()
   const canWrite = computed(() => f.canWrite ?? true)
   const load = vi.fn()
   const ctx = {
-    fid, artifacts, specGroupSR, specViewVer, specView, groupVersions, syncSpecView, canWrite, load,
+    fid, artifacts, specGroupSR, specViewVer, specView, groupVersions, syncSpecView, specViewSyncTick, canWrite, load,
+    draftDirty: { spec: false, plan: false },
   } as unknown as FeatureDetailCtx
   const w = mount(SpecTab, { global: { plugins: [i18n], provide: { [FeatureDetailKey as symbol]: ctx } } })
   return { w, load, ctx }
@@ -204,12 +208,12 @@ describe('SpecTab', () => {
     expect(await w.vm.confirmDiscard()).toBe(false)
   })
 
-  it('onSpecViewSynced (the ctx hook): resets the compare defaults onto the current group', async () => {
-    const { w } = mountTab()
+  it('specViewSyncTick (the ctx direct connection): each syncSpecView landing resets the compare defaults', async () => {
+    const { w, ctx } = mountTab()
     await w.vm.toggleCompare()
     // deliberately rotate away from the defaults via the ⇄ swap button
     await w.findAll('button').find((b) => b.text() === '⇄ 交换')!.trigger('click')
-    w.vm.onSpecViewSynced()
+    ctx.syncSpecView() // bumps specViewSyncTick → the tab's watch resets the defaults
     await nextTick() // the select bindings re-render on the next flush
     expect(w.vm.compareMode).toBe(true)
     const selects = w.findAll('select')

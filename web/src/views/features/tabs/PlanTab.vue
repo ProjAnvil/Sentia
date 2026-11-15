@@ -8,7 +8,7 @@
 // through the exposed ref (CasesTab openCreate precedent), with planShardSR
 // proxied for the shard select's v-model and editingPlan for button state.
 // confirmDiscard is exposed for the shell's route-level dirty guard (UIUX-G).
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errMsg } from '../../../api/http'
 import { savePlan as savePlanApi } from '../../../api/features'
@@ -17,16 +17,22 @@ import { useDirtyConfirm } from '../../../ui/useDirtyConfirm'
 import { FeatureDetailKey } from '../useFeatureDetail'
 
 const { t } = useI18n()
-const { fid, artifacts, sysreqs, runs, nodes, canWrite, load } = inject(FeatureDetailKey)!
+const ctx = inject(FeatureDetailKey)!
+const { fid, artifacts, sysreqs, runs, nodes, canWrite, load } = ctx
 
 // Edit state
 const editingPlan = ref(false)
 const planDraft = ref('')
 // UIUX-G dirty-guard baseline: captured when editing starts; the draft is dirty
 // when it drifted from its baseline. Cancel goes through the discard confirm
-// instead of silently dropping the draft.
+// instead of silently dropping the draft. The dirty flag also mirrors into the
+// ctx's draftDirty registry (step 12): the shell's route guard and beforeunload
+// aggregate there because template refs go null while this tab is KeepAlive-
+// deactivated (the cached draft still needs guarding).
 const planDraftBase = ref('')
-const planDirty = useDirtyConfirm({ isDirty: () => editingPlan.value && planDraft.value !== planDraftBase.value })
+const isDirty = computed(() => editingPlan.value && planDraft.value !== planDraftBase.value)
+const planDirty = useDirtyConfirm({ isDirty: () => isDirty.value })
+watch(isDirty, (v) => { ctx.draftDirty.plan = v }, { immediate: true })
 
 // plan shard: target shard for saves (0 = legacy full) + the B5 shard version list (read-only display)
 const planShardSR = ref(0)

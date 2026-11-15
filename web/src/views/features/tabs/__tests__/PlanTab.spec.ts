@@ -43,7 +43,7 @@ function mountTab(f: {
   const nodes = ref<Record<number, any[]>>(f.nodes ?? {})
   const canWrite = computed(() => f.canWrite ?? true)
   const load = vi.fn()
-  const ctx = { fid, artifacts, sysreqs, runs, nodes, canWrite, load } as unknown as FeatureDetailCtx
+  const ctx = { fid, artifacts, sysreqs, runs, nodes, canWrite, load, draftDirty: { spec: false, plan: false } } as unknown as FeatureDetailCtx
   const w = mount(PlanTab, { global: { plugins: [i18n], provide: { [FeatureDetailKey as symbol]: ctx } } })
   return { w, load }
 }

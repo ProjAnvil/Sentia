@@ -4,9 +4,9 @@
 // RBAC permissions, the B1 tab registry, the spec shard-group view state, and the
 // ?run= / ?tab=spec&sr= deep-link consumption (plan §6.3: the tab order and deep-link
 // consumption permanently live at the shell layer). FeatureDetail.vue instantiates
-// this once; the ctx is provided downstream via FeatureDetailKey (inject-based tabs
-// arrive with later split steps).
-import { computed, provide, ref, watch, type ComputedRef, type InjectionKey, type Ref } from 'vue'
+// this once; the ctx is provided downstream via FeatureDetailKey (inject-based tabs)
+// and feeds useWorkflowRuns (step 11), whose polling layer watches pageData directly.
+import { computed, provide, reactive, ref, watch, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAsyncPage } from '../../ui/useAsyncPage'
 import { groupSpecVersions, type SpecGroup } from '../../ui/specGroups'
@@ -59,41 +59,36 @@ export interface FeatureDetailCtx {
   specViewVer: Ref<number | null>
   specView: Ref<string>
   syncSpecView(): void
-  // ---- transitional shell bindings (each folds into its owning piece in a later step) ----
-  /** raw page payload; guards the shell's activeRun node-refetch watcher (useWorkflowRuns, step 11) */
+  /** increments on every syncSpecView landing — SpecTab watches it to reset its compare defaults (the former onSpecViewSynced hook, direct-connected since step 11) */
+  specViewSyncTick: Ref<number>
+  /** raw page payload — useWorkflowRuns watches it to reset diff baselines + sync polling after each applyPage (the former onApplied hook) */
   pageData: Ref<PagePayload | null>
-  /** workflow run selection — the ?run= deep link writes it (useWorkflowRuns, step 11) */
+  /** workflow run selection — written by the ?run= deep link consumption here and by useWorkflowRuns' menu/decisions */
   activeRun: Ref<number | null>
-  /** ?run= scroll target, bound via ref="workflowCard" in the template (useWorkflowRuns, step 11) */
+  /** ?run= scroll target, bound via ref="workflowCard" on the shell's grid wrapper */
   workflowCard: Ref<HTMLElement | undefined>
-  /** sprint re-attach select v-model, written by applyPage (FeatureHeaderCard, step 10) */
+  /** sprint re-attach select v-model, written by applyPage — consumed by FeatureHeaderCard */
   sprintPick: Ref<number>
-  /** PRD-level declared repo ids, written by applyPage (FeatureHeaderCard, step 10) */
+  /** PRD-level declared repo ids, written by applyPage — consumed by FeatureHeaderCard */
   featureRepoIds: Ref<number[]>
   /** spec shard grouping + the current group's version list — stays ctx-shared: the shell toolbar (group/version selects) and SpecTab both consume it */
   specGroups: ComputedRef<SpecGroup[]>
   groupVersions: ComputedRef<SpecGroup['versions']>
   /** the legacy full group is read-only in the shard era — consumed by the shell toolbar and SpecTab */
   legacyReadonly: ComputedRef<boolean>
-  /** entry-level inferred repo map from B2 requirement_repos (FeatureHeaderCard, step 10) */
+  /** entry-level inferred repo map from B2 requirement_repos — consumed by FeatureHeaderCard (and repoNameOf below) */
   derivedRepos: ComputedRef<Map<number, string>>
-  /** repo display name: current repo.name first, B2 snapshot name fallback (FeatureHeaderCard, step 10) */
+  /** repo display name: current repo.name first, B2 snapshot name fallback — consumed by FeatureHeaderCard and sysreqGroups */
   repoNameOf: (id: number) => string
   /** system requirements grouped by repo, backend order preserved — stays ctx-shared: both SysreqTab and AcceptanceTab consume it */
   sysreqGroups: ComputedRef<{ repoId: number; repoName: string; items: any[] }[]>
   /** requirement-entry ambiguity lookup — stays ctx-shared: both SysreqTab and AcceptanceTab consume it */
   reqAmbiguity: (rid: number) => string
+  /** draft-dirty registry of the KeepAlive-cached editors (spec/plan): each tab writes its key; the shell's route dirty guard and beforeunload aggregate it (template refs go null while a tab is deactivated, so refs can't carry this) */
+  draftDirty: { spec: boolean; plan: boolean }
 }
 
 export const FeatureDetailKey: InjectionKey<FeatureDetailCtx> = Symbol('FeatureDetailCtx')
-
-/** Shell-side hooks for state that still lives in FeatureDetail.vue at this split stage. */
-export interface FeatureDetailHooks {
-  /** post-apply side effects (workflow diff baselines + polling sync); folds into useWorkflowRuns, step 11 */
-  onApplied?: () => void
-  /** compare-mode base/target reset after the spec view lands; the shell forwards it into SpecTab's exposed onSpecViewSynced (the diff state lives there since step 9) */
-  onSpecViewSynced?: () => void
-}
 
 export interface PagePayload {
   f: any
@@ -107,7 +102,7 @@ export interface PagePayload {
   nodesMap: Record<number, any[]>
 }
 
-export function useFeatureDetail(hooks?: FeatureDetailHooks): FeatureDetailCtx {
+export function useFeatureDetail(): FeatureDetailCtx {
   const auth = useAuth()
   // RBAC v2 DR6: the PRD chain (entries/attach/spec/plan/shard) belongs to prd:write; the dual check covers status-advancement feature:write entries
   const canWrite = computed(() => auth.can('feature:write') && auth.can('prd:write'))
@@ -149,12 +144,16 @@ export function useFeatureDetail(hooks?: FeatureDetailHooks): FeatureDetailCtx {
 
   const specViewVer = ref<number | null>(null)
   const specView = ref('')
+  // SpecTab watches this tick to reset its compare defaults (the former onSpecViewSynced
+  // hook — a no-op while the tab is inactive since its diff state is local; under the
+  // shell's KeepAlive the watch stays live, matching the pre-split behavior)
+  const specViewSyncTick = ref(0)
   // Land the view on the current group's newest version and reset the compare base (shared by group switch / page reload)
   function syncSpecView() {
     const vs = groupVersions.value
     specViewVer.value = vs[0]?.version ?? null
     specView.value = vs[0]?.content ?? ''
-    hooks?.onSpecViewSynced?.()
+    specViewSyncTick.value++
   }
 
   // ---------- Page four states (P0-1) ----------
@@ -205,7 +204,6 @@ export function useFeatureDetail(hooks?: FeatureDetailHooks): FeatureDetailCtx {
     }
     syncSpecView()
     if (!runs.value.some((r) => r.id === activeRun.value)) activeRun.value = runs.value[0]?.id ?? null
-    hooks?.onApplied?.() // shell-side workflow baselines + polling sync (step 11 folds this into useWorkflowRuns)
     consumePendingRun() // ?run= deep link (P1-7 / C3)
     consumePendingSpec() // ?tab=spec&sr= group deep link (§9.4)
   }
@@ -308,15 +306,20 @@ export function useFeatureDetail(hooks?: FeatureDetailHooks): FeatureDetailCtx {
     return requirements.value.find((r) => r.id === rid)?.ambiguity || ''
   }
 
+  // Draft-dirty registry (step 12 KeepAlive follow-up): the cached editors mirror
+  // their dirty state here because their template refs vanish while deactivated.
+  const draftDirty = reactive({ spec: false, plan: false })
+
   const ctx: FeatureDetailCtx = {
     fid, feature, runs, nodes, requirements, artifacts, specVersions, sysreqs, allRepos, sprints,
     canWrite, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
     loading, error, notFound, load,
     tab, tabs,
-    specGroupSR, specViewVer, specView, syncSpecView,
+    specGroupSR, specViewVer, specView, syncSpecView, specViewSyncTick,
     pageData, activeRun, workflowCard, sprintPick, featureRepoIds,
     specGroups, groupVersions, legacyReadonly,
     derivedRepos, repoNameOf, sysreqGroups, reqAmbiguity,
+    draftDirty,
   }
   provide(FeatureDetailKey, ctx)
   return ctx

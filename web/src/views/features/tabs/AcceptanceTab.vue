@@ -5,10 +5,10 @@
 // B7 gate approval. Inject-based tab (FeatureDetailKey): requirements / sysreqs /
 // artifacts / runs / nodes, permissions, sysreqGroups and reqAmbiguity ride the
 // ctx; the matrix computeds moved in verbatim from the shell (only this tab's
-// template referenced them). approve/reject previously rode the shell's
-// refreshAfterOp (polling.tick fast path); until useWorkflowRuns (step 11)
-// exposes it, ctx.load() covers both polling modes — useAsyncPage never falls
-// back to the skeleton while data exists, so the refresh stays silent.
+// template referenced them). approve/reject refresh through the workflow layer's
+// refreshAfterOp fast path (step 11 B7 fast-path return: one polling tick while
+// live — no skeleton flash; the optional inject falls back to ctx.load() for
+// isolated mounts without the layer, e.g. unit tests).
 import { computed, inject } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -18,6 +18,7 @@ import { toast, promptDialog } from '../../../ui/feedback'
 import { testResultName } from '../../../ui/labels'
 import { jumpEntity } from '../../../ui/jump'
 import { FeatureDetailKey } from '../useFeatureDetail'
+import { WorkflowRunsKey } from '../useWorkflowRuns'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -25,6 +26,10 @@ const {
   requirements, sysreqs, artifacts, runs, nodes,
   canConfirm, confirmDeniedText, load, sysreqGroups, reqAmbiguity,
 } = inject(FeatureDetailKey)!
+const wf = inject(WorkflowRunsKey, null)
+// B7 fast path (step 11): the workflow layer's refreshAfterOp ticks the polling
+// cycle when live, else full-reloads — the shell's decide()/rerun() convention.
+const refreshAfterOp = () => (wf ? wf.refreshAfterOp() : load())
 
 // ---------- C1/§9.4 f: B7 acceptance matrix (computed frontend-side, same basis as the B7 engine) ----------
 // With system requirements → the aggregation key becomes bySysReq: top-level rows = system requirements (grouped by repo, rendered via
@@ -94,7 +99,7 @@ async function approveB7() {
     // Gate "approve" skips confirmation: the button itself is the explicit approval action (same as the existing decide() convention)
     await approveNode(run.id, 'B7', t('fd.gateApproveComment'))
     toast(t('fd.b7ApprovedToast'), 'success')
-    load()
+    refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
 }
 async function rejectB7() {
@@ -105,7 +110,7 @@ async function rejectB7() {
   try {
     await rejectNode(run.id, 'B7', { comment: value, reject_target: 'B6' })
     toast(t('fd.b7RejectedToast'), 'success')
-    load()
+    refreshAfterOp()
   } catch (e) { toast(errMsg(e), 'error') }
 }
 </script>

@@ -5,13 +5,15 @@
 // section, AI conclusion), the legacy requirement-entry fallback when no system
 // requirements exist, the B7 gate buttons' disabled states, and the
 // approve/reject flows (approve skips confirmation, reject prompts a required
-// comment and targets B6; both reload through ctx.load()).
+// comment and targets B6; since step 11 both refresh through the workflow
+// layer's refreshAfterOp fast path — ctx.load() only without the layer).
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { computed, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import zh from '../../../../i18n/zh-CN'
 import { FeatureDetailKey, type FeatureDetailCtx } from '../../useFeatureDetail'
+import { WorkflowRunsKey } from '../../useWorkflowRuns'
 
 vi.mock('../../../../api/http', () => ({
   api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -29,7 +31,9 @@ import { toast, promptDialog } from '../../../../ui/feedback'
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 
 // ctx fixture: same field set the tab injects; sysreqGroups mirrors the ctx's
-// grouping logic (backend order preserved, grouped by repo_id).
+// grouping logic (backend order preserved, grouped by repo_id). The workflow
+// layer rides along as a refreshAfterOp spy (the step-11 fast path); pass
+// noWorkflowLayer to exercise the ctx.load() fallback.
 function mountTab(f: {
   requirements?: any[]
   sysreqs?: any[]
@@ -38,6 +42,7 @@ function mountTab(f: {
   runs?: any[]
   nodes?: Record<number, any[]>
   canConfirm?: boolean
+  noWorkflowLayer?: boolean
 } = {}) {
   const requirements = ref<any[]>(f.requirements ?? [])
   const sysreqs = ref<any[]>(f.sysreqs ?? [])
@@ -46,6 +51,7 @@ function mountTab(f: {
   const nodes = ref<Record<number, any[]>>(f.nodes ?? {})
   const canConfirm = computed(() => f.canConfirm ?? true)
   const load = vi.fn()
+  const refreshAfterOp = vi.fn()
   const sysreqGroups = computed(() => {
     const groups: { repoId: number; repoName: string; items: any[] }[] = []
     const idx = new Map<number, number>()
@@ -64,8 +70,10 @@ function mountTab(f: {
     requirements, sysreqs, artifacts, runs, nodes, canConfirm,
     confirmDeniedText: '无审批权限', load, sysreqGroups, reqAmbiguity,
   } as unknown as FeatureDetailCtx
-  const w = mount(AcceptanceTab, { global: { plugins: [i18n], provide: { [FeatureDetailKey as symbol]: ctx } } })
-  return { w, load }
+  const provide: Record<symbol, any> = { [FeatureDetailKey as symbol]: ctx }
+  if (!f.noWorkflowLayer) provide[WorkflowRunsKey as symbol] = { refreshAfterOp }
+  const w = mount(AcceptanceTab, { global: { plugins: [i18n], provide } })
+  return { w, load, refreshAfterOp }
 }
 
 const SHARDED = {
@@ -179,8 +187,8 @@ describe('AcceptanceTab', () => {
     expect(rejectDenied.attributes('title')).toBe('无审批权限')
   })
 
-  it('approve B7: fires the approve endpoint without confirmation, toasts and reloads via ctx.load()', async () => {
-    const { w, load } = mountTab({ ...SHARDED, ...GATE })
+  it('approve B7: fires the approve endpoint without confirmation, toasts and refreshes via the workflow fast path', async () => {
+    const { w, load, refreshAfterOp } = mountTab({ ...SHARDED, ...GATE })
     const approve = w.findAll('button').find((b) => b.text() === '通过验收（B7 审批）→')!
     expect(approve.attributes('disabled')).toBeUndefined()
     await approve.trigger('click')
@@ -188,11 +196,12 @@ describe('AcceptanceTab', () => {
     expect(promptDialog).not.toHaveBeenCalled() // gate approve skips confirmation by convention
     expect(api.post).toHaveBeenCalledWith('/runs/5/nodes/B7/approve', { comment: '确认' })
     expect(toast).toHaveBeenCalledWith('B7 验收已通过，进入 B8 发布文档', 'success')
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(refreshAfterOp).toHaveBeenCalledTimes(1) // step-11 fast path: polling tick, not a bare load
+    expect(load).not.toHaveBeenCalled()
   })
 
-  it('reject B7: required-comment prompt; cancel sends nothing, confirm rejects back to B6 and reloads', async () => {
-    const { w, load } = mountTab({ ...SHARDED, ...GATE })
+  it('reject B7: required-comment prompt; cancel sends nothing, confirm rejects back to B6 and refreshes', async () => {
+    const { w, refreshAfterOp } = mountTab({ ...SHARDED, ...GATE })
     const reject = w.findAll('button').find((b) => b.text() === '驳回至 B6（重新生成用例）')!
     await reject.trigger('click')
     await flushPromises()
@@ -204,6 +213,15 @@ describe('AcceptanceTab', () => {
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/runs/5/nodes/B7/reject', { comment: '用例覆盖不足', reject_target: 'B6' })
     expect(toast).toHaveBeenCalledWith('已驳回至 B6：workflow 将重新生成测试用例', 'success')
+    expect(refreshAfterOp).toHaveBeenCalledTimes(1)
+  })
+
+  it('without the workflow layer (isolated mount): the B7 actions fall back to ctx.load()', async () => {
+    const { w, load } = mountTab({ ...SHARDED, ...GATE, noWorkflowLayer: true })
+    const approve = w.findAll('button').find((b) => b.text() === '通过验收（B7 审批）→')!
+    await approve.trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/runs/5/nodes/B7/approve', { comment: '确认' })
     expect(load).toHaveBeenCalledTimes(1)
   })
 })

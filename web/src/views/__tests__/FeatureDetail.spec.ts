@@ -173,3 +173,77 @@ describe('FeatureDetail deep links', () => {
     w.unmount()
   })
 })
+
+// KeepAlive (batch3 task E step 12): the shell caches SpecTab and PlanTab so editing
+// drafts survive tab switches (the E3 v-if-unmount regression fix). Both tabs ride
+// one wrapper; other tabs keep their mount/unmount lifecycle.
+describe('FeatureDetail KeepAlive draft survival', () => {
+  function tabButton(w: ReturnType<typeof mountDetail>, label: string) {
+    return w.findAll('[role="tab"]').find((b) => b.text() === label)!
+  }
+  // the editors' drafts render as font-mono textareas (the e2e selector; the
+  // always-mounted ReqModal also carries a plain textarea, so distinguish by class)
+  const draftArea = (w: ReturnType<typeof mountDetail>) => w.find('textarea.font-mono')
+
+  it('spec draft survives switching to the sysreq tab and back; plan draft likewise', async () => {
+    const w = mountDetail()
+    await flushPromises()
+
+    // spec tab (default): enter editing, type a draft
+    await w.findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
+    expect(draftArea(w).exists()).toBe(true)
+    await draftArea(w).setValue('# spec 草稿')
+
+    // away and back: the editing state and the draft survive (KeepAlive cache)
+    await tabButton(w, '系统需求').trigger('click')
+    await flushPromises()
+    expect(draftArea(w).exists()).toBe(false)
+    await tabButton(w, 'Spec').trigger('click')
+    await flushPromises()
+    expect(draftArea(w).exists()).toBe(true)
+    expect((draftArea(w).element as HTMLTextAreaElement).value).toBe('# spec 草稿')
+
+    // plan tab round trip: same survival
+    await tabButton(w, 'Plan').trigger('click')
+    await flushPromises()
+    await w.findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
+    await draftArea(w).setValue('# plan 草稿')
+    await tabButton(w, '系统需求').trigger('click')
+    await flushPromises()
+    await tabButton(w, 'Plan').trigger('click')
+    await flushPromises()
+    expect(draftArea(w).exists()).toBe(true)
+    expect((draftArea(w).element as HTMLTextAreaElement).value).toBe('# plan 草稿')
+    // the spec draft is still cached behind it (both tabs alive under the wrapper)
+    await tabButton(w, 'Spec').trigger('click')
+    await flushPromises()
+    expect((draftArea(w).element as HTMLTextAreaElement).value).toBe('# spec 草稿')
+
+    w.unmount()
+  })
+
+  it('beforeunload: only fires the native guard while a cached draft is dirty', async () => {
+    const w = mountDetail()
+    await flushPromises()
+    const fired = () => {
+      const ev = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent
+      window.dispatchEvent(ev)
+      return ev.defaultPrevented
+    }
+    expect(fired()).toBe(false) // clean state: no prompt
+
+    await w.findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
+    await draftArea(w).setValue('# 未保存草稿')
+    expect(fired()).toBe(true) // dirty spec draft: the native prompt engages
+
+    // deactivated but cached: switching tabs must keep guarding the draft
+    // (the guard aggregates through the ctx's draftDirty registry, not the
+    // deactivated tab's template ref, which goes null)
+    await tabButton(w, '系统需求').trigger('click')
+    await flushPromises()
+    expect(fired()).toBe(true)
+
+    w.unmount()
+    expect(fired()).toBe(false) // listener removed with the page
+  })
+})

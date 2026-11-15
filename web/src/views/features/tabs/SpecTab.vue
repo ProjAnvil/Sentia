@@ -7,11 +7,11 @@
 // groupVersions. The editing draft + useDirtyConfirm guard, the compare-mode
 // base/target state and the diff computeds moved in verbatim from the shell; the
 // tab-toolbar entries (group/version selects, compare/edit/save) stay in the shell
-// and forward through the exposed ref (CasesTab openCreate precedent). The ctx's
-// syncSpecView hook reaches the compare-default reset through the exposed
-// onSpecViewSynced (no-op while unmounted — the diff state dies with the tab);
-// confirmDiscard is exposed for the shell's route-level dirty guard (UIUX-G).
-import { computed, inject, ref } from 'vue'
+// and forward through the exposed ref (CasesTab openCreate precedent). The
+// compare-default reset connects to the ctx's specViewSyncTick directly (step 11:
+// the former onSpecViewSynced hook died); confirmDiscard is exposed for the
+// shell's route-level dirty guard (UIUX-G).
+import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errMsg } from '../../../api/http'
 import { saveSpec as saveSpecApi } from '../../../api/features'
@@ -22,16 +22,22 @@ import { lineDiff, diffCollapsed } from '../../../ui/diff'
 import { FeatureDetailKey } from '../useFeatureDetail'
 
 const { t } = useI18n()
-const { fid, artifacts, canWrite, load, specGroupSR, specViewVer, specView, groupVersions, syncSpecView } = inject(FeatureDetailKey)!
+const ctx = inject(FeatureDetailKey)!
+const { fid, artifacts, canWrite, load, specGroupSR, specViewVer, specView, groupVersions, syncSpecView, specViewSyncTick } = ctx
 
 // Edit state
 const editingSpec = ref(false)
 const specDraft = ref('')
 // UIUX-G dirty-guard baseline: captured when editing starts; the draft is dirty
 // when it drifted from its baseline. Cancel goes through the discard confirm
-// instead of silently dropping the draft.
+// instead of silently dropping the draft. The dirty flag also mirrors into the
+// ctx's draftDirty registry (step 12): the shell's route guard and beforeunload
+// aggregate there because template refs go null while this tab is KeepAlive-
+// deactivated (the cached draft still needs guarding).
 const specDraftBase = ref('')
-const specDirty = useDirtyConfirm({ isDirty: () => editingSpec.value && specDraft.value !== specDraftBase.value })
+const isDirty = computed(() => editingSpec.value && specDraft.value !== specDraftBase.value)
+const specDirty = useDirtyConfirm({ isDirty: () => isDirty.value })
+watch(isDirty, (v) => { ctx.draftDirty.spec = v }, { immediate: true })
 
 // A2: spec compare mode (base=second-newest, target=newest)
 const compareMode = ref(false)
@@ -105,10 +111,15 @@ function viewSpecVersion() {
   if (v) specView.value = v.content
 }
 
+// Compare-default reset on every syncSpecView landing (group switch / reload /
+// deep link) — direct tick watch instead of the former shell-forwarded hook. A
+// plain (non-immediate) watch: on a fresh mount the defaults only matter once
+// compare is entered, and toggleCompare resets them anyway.
+watch(specViewSyncTick, () => resetDiffDefaults())
+
 defineExpose({
   compareMode, editingSpec,
   onSpecGroupChange, viewSpecVersion, toggleCompare, editSpec, saveSpec,
-  onSpecViewSynced: resetDiffDefaults,
   confirmDiscard: specDirty.confirmDiscard,
 })
 </script>
