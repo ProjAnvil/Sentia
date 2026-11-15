@@ -10,9 +10,12 @@
       <li
         v-for="g in groups"
         :key="g.id"
-        class="group flex items-start gap-1 px-2 py-1.5 rounded cursor-pointer hover:bg-base-200"
+        role="button"
+        tabindex="0"
+        class="group flex items-start gap-1 px-2 py-1.5 rounded cursor-pointer hover:bg-base-200 focus-visible:bg-base-200"
         :class="g.id === currentId ? 'bg-primary/10' : ''"
         @click="$emit('select', g.id)"
+        @keydown.enter.prevent="$emit('select', g.id)"
       >
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-1">
@@ -28,8 +31,9 @@
             <span class="badge badge-xs" :class="flashOrphans ? 'badge-error' : 'badge-warning'">{{ t('apis.orphanBadge') }}</span>
           </div>
         </div>
-        <!-- P1-2: the single entry point for attach editing (hover action group) -->
-        <span class="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <!-- P1-2: the single entry point for attach editing (hover action group).
+             max-lg keeps the cluster visible on touch devices (no hover to reveal it). -->
+        <span class="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-lg:opacity-100 transition-opacity">
           <button class="btn btn-xs btn-ghost px-1" :title="t('apis.attachTitle')" :class="{ 'btn-disabled': !canWrite }" @click.stop="$emit('attach', g)">{{ t('apis.attachBtn') }}</button>
           <button class="btn btn-xs btn-ghost px-1" :title="t('apis.rename')" :class="{ 'btn-disabled': !canWrite }" @click.stop="$emit('rename', g)">{{ t('apis.rename') }}</button>
           <button class="btn btn-xs btn-ghost px-1 text-error" :title="t('apis.delGroupTitle')" :class="{ 'btn-disabled': !canWrite }" @click.stop="$emit('delete', g)">{{ t('apis.del') }}</button>

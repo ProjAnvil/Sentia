@@ -17,9 +17,12 @@
         <div
           v-for="s in sessions"
           :key="s.id"
-          class="px-3 py-2 rounded-lg text-sm cursor-pointer hover:bg-base-200"
+          role="button"
+          tabindex="0"
+          class="px-3 py-2 rounded-lg text-sm cursor-pointer hover:bg-base-200 focus-visible:bg-base-200"
           :class="{ 'bg-primary/10 font-medium': s.id === currentSession }"
           @click="openSession(s.id)"
+          @keydown.enter.prevent="openSession(s.id)"
         >
           {{ s.title || t('chat.sessionTitle', { id: s.id }) }}
         </div>

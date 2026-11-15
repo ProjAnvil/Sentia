@@ -143,7 +143,7 @@
             <div v-else class="flex gap-4">
               <ul class="menu w-40 shrink-0">
                 <li v-for="r in runs" :key="r.id">
-                  <a :class="{ active: activeRun === r.id }" :title="tplPinsTitle(r)" @click="activeRun = r.id">
+                  <a :class="{ active: activeRun === r.id }" :title="tplPinsTitle(r)" tabindex="0" @click="activeRun = r.id" @keydown.enter.prevent="activeRun = r.id">
                     <span class="flex-1">Run #{{ r.id }}</span>
                     <span v-if="r.status === 'paused'" class="badge badge-warning badge-xs">{{ runStatusName(r.status) }}</span>
                   </a>
