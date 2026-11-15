@@ -212,6 +212,111 @@ func TestMigrateRejectsNonEmptyTarget(t *testing.T) {
 	}
 }
 
+// TestMigrateRejectsNonAdminAndBadPath: the POST rejection branches that fire
+// before any precheck: a non-admin session gets 403 PERM_DENIED (the
+// handlePutSetting admin gate), an empty/blank path gets the generic 400
+// VALIDATION_INVALID_BODY, and a ~ path that ExpandPath cannot resolve (HOME
+// unset) gets 400 STORAGE_DATADIR_INVALID. Every rejection leaves the slot
+// idle — no background work may start from a rejected POST.
+func TestMigrateRejectsNonAdminAndBadPath(t *testing.T) {
+	_, st, app, token, _ := migrateTestApp(t)
+	plain, err := st.CreateUser("migrate-plain@test.local", "migrate-plain", "pass123", false, nil, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainToken, err := st.CreateSession(plain.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errBody := func(t *testing.T, raw string) map[string]string {
+		t.Helper()
+		body := map[string]string{}
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatalf("response %q is not the {{error,code}} contract: %v", raw, err)
+		}
+		return body
+	}
+
+	code, raw := designReq(t, app, plainToken, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": t.TempDir()})
+	if code != fiber.StatusForbidden {
+		t.Fatalf("non-admin POST migrate = %d %s (want 403: the endpoint is admin-only)", code, raw)
+	}
+	if body := errBody(t, raw); body["code"] != "PERM_DENIED" {
+		t.Fatalf("non-admin error code = %q, want PERM_DENIED", body["code"])
+	}
+
+	code, raw = designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": "   "})
+	if code != fiber.StatusBadRequest {
+		t.Fatalf("blank-path POST migrate = %d %s (want 400: a path is required)", code, raw)
+	}
+	if body := errBody(t, raw); body["code"] != "VALIDATION_INVALID_BODY" {
+		t.Fatalf("blank-path error code = %q, want VALIDATION_INVALID_BODY", body["code"])
+	}
+
+	// A ~/... path is unresolvable once HOME is unset: the ExpandPath failure is
+	// the synchronous STORAGE_DATADIR_INVALID exit (t.Setenv restores HOME after
+	// the test; nothing else on this path reads it).
+	t.Setenv("HOME", "")
+	code, raw = designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": "~/lost-home"})
+	if code != fiber.StatusBadRequest {
+		t.Fatalf("unresolvable-path POST migrate = %d %s (want 400: no absolute target, no migration)", code, raw)
+	}
+	if body := errBody(t, raw); body["code"] != "STORAGE_DATADIR_INVALID" {
+		t.Fatalf("unresolvable-path error code = %q, want STORAGE_DATADIR_INVALID", body["code"])
+	}
+
+	gcode, graw := designReq(t, app, token, http.MethodGet, "/api/settings/storage/migration", nil)
+	if gcode != fiber.StatusOK {
+		t.Fatalf("GET migration = %d %s (want 200 always)", gcode, graw)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal([]byte(graw), &m); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := m["state"].(string); state != "idle" {
+		t.Fatalf("state after rejected POSTs = %q, want idle (no slot ever started)", state)
+	}
+}
+
+// TestMigratePrecheckOverlapAndMissingParent: two precheck failure branches
+// beyond the non-empty target: a target nested inside the current storage root
+// would be moved along with its parent (overlap), and a target whose parent
+// directory does not exist cannot receive the subtree. Both are synchronous
+// 400 STORAGE_DATADIR_INVALID with the specific reason surfaced in the message.
+func TestMigratePrecheckOverlapAndMissingParent(t *testing.T) {
+	_, _, app, token, dirA := migrateTestApp(t)
+	parent := t.TempDir()
+	cases := []struct {
+		name   string
+		path   string
+		reason string
+	}{
+		{"target nested inside the current root", filepath.Join(dirA, "repos", "nested-root"), "target overlaps the current storage root"},
+		{"target parent does not exist", filepath.Join(parent, "no-such-dir", "newroot"), "parent directory does not exist"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": tc.path})
+			if code != fiber.StatusBadRequest {
+				t.Fatalf("POST migrate = %d %s (want 400: %s)", code, raw, tc.reason)
+			}
+			body := map[string]string{}
+			if err := json.Unmarshal([]byte(raw), &body); err != nil {
+				t.Fatalf("response %q is not the {{error,code}} contract: %v", raw, err)
+			}
+			if body["code"] != "STORAGE_DATADIR_INVALID" {
+				t.Fatalf("error code = %q, want STORAGE_DATADIR_INVALID", body["code"])
+			}
+			if !strings.Contains(body["error"], tc.reason) {
+				t.Fatalf("error message %q must name the failing precheck %q", body["error"], tc.reason)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(dirA, "repos")); err != nil {
+		t.Fatalf("source subtree disturbed by rejected migrations: %v", err)
+	}
+}
+
 // TestMigrateFailsCleanly: a target the process cannot write into (chmod
 // read+execute only) passes the precheck (the parent stays writable, the
 // directory itself is empty) but the move fails: the slot settles on failed

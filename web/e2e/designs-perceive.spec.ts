@@ -144,7 +144,8 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
       const body = route.request().postDataJSON()
       dispatchBodies.push(body)
       if (body.batch_id) retrySeen = true
-      await route.fulfill({ status: 202, json: { batch_id: BATCH_ID, accepted: [ok.id], skipped: [] } })
+      // The accepted repo mirrors the request: ok.id on the first dispatch, bad.id on the retry.
+      await route.fulfill({ status: 202, json: { batch_id: BATCH_ID, accepted: [body.batch_id ? bad.id : ok.id], skipped: [] } })
     })
     await page.route('**/api/perception/batch/*', async (route) => {
       // Before the retry: 1st poll running, then partial_failed (one done, one failed).

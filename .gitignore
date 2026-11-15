@@ -10,5 +10,6 @@ web/test-results/
 .sentia.pid
 test-results/
 coverage.out
+coverage-p0.out
 .superpowers/
 .worktrees/
