@@ -42,7 +42,10 @@ test.describe('toast x modal top-layer', () => {
     await expect(page.locator('.toast [data-code="VALIDATION_INVALID_PARAM"]')).toBeVisible()
     const box = await host.boundingBox()
     expect(box).toBeTruthy()
+    // Bottom-half AND right-quarter band: pins viewport anchoring (a dialog-anchored or
+    // centered placement fails the band even when the y>50% half alone would pass).
     expect(box!.y).toBeGreaterThan(page.viewportSize()!.height * 0.5)
+    expect(box!.x + box!.width).toBeGreaterThan(page.viewportSize()!.width * 0.75)
   })
 })
 

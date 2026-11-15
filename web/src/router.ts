@@ -81,13 +81,15 @@ const router = createRouter({ history: createWebHistory(), routes })
 // in routerNav.ts (unit-tested); vite:preloadError covers the __vitePreload wrapper path that
 // fires BEFORE the router ever sees an error (CSS preload failures).
 router.onError((error, to) => {
-  if (to && isStaleChunkError(String(error?.message || ''))) {
+  if (to && isStaleChunkError(String(error?.message || '')) && bumpStaleReloadCount(sessionStorage) <= STALE_RELOAD_LIMIT) {
     window.location.assign(to.fullPath)
   }
 })
 window.addEventListener('vite:preloadError', (e) => {
   e.preventDefault()
-  window.location.assign(router.currentRoute.value.fullPath)
+  if (bumpStaleReloadCount(sessionStorage) <= STALE_RELOAD_LIMIT) {
+    window.location.assign(router.currentRoute.value.fullPath)
+  }
 })
 
 // Onboarding guard (spec UI §1): decision table lives in routerNav.ts (unit-tested
@@ -95,7 +97,7 @@ window.addEventListener('vite:preloadError', (e) => {
 // this module back — both pull the router dynamically — so this import is cycle-free
 // at module scope (previously the http→router edge closed the loop).
 import { useAuth } from './stores/auth'
-import { decideNav, isStaleChunkError, onboardDismissed } from './routerNav'
+import { decideNav, isStaleChunkError, onboardDismissed, bumpStaleReloadCount, STALE_RELOAD_LIMIT } from './routerNav'
 
 router.beforeEach((to) => {
   const auth = useAuth()

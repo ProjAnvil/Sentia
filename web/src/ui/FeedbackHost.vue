@@ -68,13 +68,18 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { toasts, confirmQueue, settleConfirm, promptQueue, settlePrompt, dismiss, type Toast } from './feedback'
 
 // Top-layer adoption (review P1): move the host into the topmost open dialog while toasts exist.
-// Guarded notes: the host is also this component's template root — manual re-parenting is safe here
-// because FeedbackHost never unmounts (mounted once in App.vue).
+// Guarded notes: the host is the FIRST root of this component's three-root fragment — manual
+// re-parenting is safe because FeedbackHost never unmounts (mounted once in App.vue).
+// Ordering caveat (batch-1 final M-1): "topmost" is the LAST dialog[open] in document order,
+// which matches top-layer stacking for every current code path (confirm/prompt dialogs render
+// after page dialogs in App.vue). If two page modals ever open concurrently, revisit with a
+// show-order stack instead.
 const toastHost = ref<HTMLDivElement>()
 function adoptIntoTopDialog() {
   const host = toastHost.value
@@ -89,7 +94,15 @@ document.addEventListener('close', () => {
   // Microtask: let the dialog finish closing, then rescue the host before it is hidden away.
   queueMicrotask(adoptIntoTopDialog)
 }, true)
-watch(() => toasts.length, (n) => { if (n > 0) adoptIntoTopDialog() })
+// Deep watch (batch-1 final M-3): a dedup merge only bumps count (length unchanged), so a
+// length watch never re-adopted the host into a dialog opened after the first toast — the
+// merged failure stayed behind the backdrop for its remaining TTL.
+watch(toasts, () => { if (toasts.length > 0) adoptIntoTopDialog() }, { deep: true })
+// Route change (batch-1 final M-2): an open dialog unmounted by navigation emits no 'close'
+// event, taking the host (and any in-flight toast) down with the view. Re-adopt after each
+// navigation rescues it back to the body or into the new page's dialog.
+const route = useRoute()
+onMounted(() => watch(() => route.fullPath, () => adoptIntoTopDialog()))
 
 const { t } = useI18n()
 // The v-for="t in toasts" loop shadows the i18n t inside toast items — indirect through here.

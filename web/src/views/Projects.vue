@@ -127,7 +127,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
@@ -158,8 +158,18 @@ onMounted(() => {
     delete rest.focus
     delete rest.keyword
     router.replace({ query: rest })
-    nextTick(() => document.querySelector('[data-highlight]')?.scrollIntoView({ block: 'center' }))
-    highlightTimer = setTimeout(() => (highlightId.value = null), 1500)
+    // Final review M-1: rows only exist after the first successful load — a nextTick
+    // scroll fired into the skeleton and always missed. Scroll when data lands instead
+    // (watch fires after the table renders; still one-shot for this navigation).
+    const stop = watch(
+      () => data.value !== null,
+      (ready) => {
+        if (!ready) return
+        stop()
+        nextTick(() => document.querySelector('[data-highlight]')?.scrollIntoView({ block: 'center' }))
+      },
+    )
+    highlightTimer = setTimeout(() => (highlightId.value = null), 2500)
   }
 })
 onUnmounted(() => {
@@ -266,7 +276,9 @@ async function openMembers(row: any) {
     members.value = m
     users.value = u
   } catch (e) { toast(errMsg(e), 'error') }
-  finally { membersLoading.value = false }
+  // Guard by row.id (final review M-5): a stale openMembers(A) finishing after the user
+  // switched to project B must not clear B's loading flag and flash the empty row.
+  finally { if (memberProject.value?.id === row.id) membersLoading.value = false }
 }
 async function loadMembers() {
   const { data } = await api.get(`/projects/${memberProject.value.id}/members`)

@@ -311,8 +311,7 @@ export default {
   },
   // Org page (sidebar IA §12 + §14.7 Task 3): users/matrix tabs, invite dialog, menuvis cells
   org: {
-    usersTab: '人员', tabsLabel: '组织管理', noUsers: '暂无成员',
-
+    usersTab: '人员', tabsLabel: '组织管理', 
     matrixTab: '角色 × 动作矩阵',
     menuVisTab: '菜单可见性',
     invite: '邀请人员',

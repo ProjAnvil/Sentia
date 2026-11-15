@@ -3,10 +3,11 @@
 // plugins (vue/tailwindcss) and their pipelines stay untouched; vitest never
 // participates in `vite build`, keeping the dist byte-identical.
 // Default environment is node (pure functions only); spec files that pull in
-// modules touching DOM globals (labels/specGroups import i18n, which reads
+// modules touching DOM globals (labels/specGroups/format import i18n, which reads
 // localStorage and sets document.documentElement.lang at module load; useForm
 // focuses invalid fields via document.querySelector) opt in per-file with a
-// `// @vitest-environment jsdom` docblock.
+// `// @vitest-environment jsdom` docblock. format.ts joined the i18n importers with
+// the bilingual wait ladder (final review M-6 of batch 2).
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 

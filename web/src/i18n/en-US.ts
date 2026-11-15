@@ -312,8 +312,7 @@ export default {
   },
   // Org page (sidebar IA §12 + §14.7 Task 3): users/matrix tabs, invite dialog, menuvis cells
   org: {
-    usersTab: 'Members', tabsLabel: 'Organization', noUsers: 'No members yet',
-
+    usersTab: 'Members', tabsLabel: 'Organization', 
     matrixTab: 'Roles × Actions Matrix',
     menuVisTab: 'Menu Visibility',
     invite: 'Invite Member',

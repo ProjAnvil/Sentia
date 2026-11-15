@@ -62,7 +62,10 @@
     </div>
 
     <div v-else-if="tab === 'matrix'" class="card bg-base-100 shadow-sm overflow-x-auto">
-      <table class="table table-zebra table-sm">
+      <!-- Final review M-4: a failed page load used to render a header-only empty matrix
+           here (error read as "no data" again). Empty state mirrors the users tab. -->
+      <div v-if="!actions.length" class="text-center text-base-content/40 py-8">{{ t('org.noUsers') }}</div>
+      <table v-else class="table table-zebra table-sm">
         <thead><tr><th>{{ t('org.action') }}</th><th v-for="g in roles" :key="g" class="text-center">{{ groupName(g) }}</th></tr></thead>
         <tbody>
           <tr v-for="action in actions" :key="action">
@@ -450,11 +453,13 @@ async function editGroups(row: any) {
   if (value === null) return
   const wanted = value.split('|').filter(Boolean)
   const current = (row.groups || '').split('|').filter(Boolean)
-  for (const g of groupNames.value) {
-    const should = wanted.includes(g)
-    const has = current.includes(g)
-    if (should !== has) await api.post(`/users/${row.id}/groups`, { group: g, member: should })
-  }
+  try {
+    for (const g of groupNames.value) {
+      const should = wanted.includes(g)
+      const has = current.includes(g)
+      if (should !== has) await api.post(`/users/${row.id}/groups`, { group: g, member: should })
+    }
+  } catch { /* errors already toasted uniformly by the http interceptor */ }
   reload()
 }
 // Reset = reissue an initial password (spec §6.2): the server mints a fresh
@@ -472,7 +477,9 @@ async function resetPwd(row: any) {
 async function del(row: any) {
   if (!canOrg.value) return
   if (!(await confirmDialog(t('org.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
-  await api.delete(`/users/${row.id}`)
+  try {
+    await api.delete(`/users/${row.id}`)
+  } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
   reload()
 }
 </script>

@@ -77,3 +77,23 @@ describe('isStaleChunkError', () => {
     expect(isStaleChunkError('')).toBe(false)
   })
 })
+
+// Stale-chunk reload loop guard (batch-1 final M-4): a persistently broken deployment
+// must not make onError reload forever — budget of 3 per sessionStorage lifetime,
+// then the fallback stops (the page shows whatever error it can).
+import { bumpStaleReloadCount, STALE_RELOAD_LIMIT } from '../routerNav'
+
+describe('stale reload budget', () => {
+  it('increments and reports remaining budget', () => {
+    const store = new Map<string, string>()
+    const s = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    }
+    expect(bumpStaleReloadCount(s)).toBe(1)
+    expect(bumpStaleReloadCount(s)).toBe(2)
+    expect(bumpStaleReloadCount(s)).toBe(3)
+    expect(bumpStaleReloadCount(s)).toBe(4) // over budget — caller checks against LIMIT
+    expect(STALE_RELOAD_LIMIT).toBe(3)
+  })
+})

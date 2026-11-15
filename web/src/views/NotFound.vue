@@ -6,6 +6,7 @@
       :title="t('common.notFound')"
       :desc="t('common.notFoundDesc')"
       :back-to="{ text: t('common.backHome'), to: '/' }"
+      :alert="false"
     />
   </div>
 </template>

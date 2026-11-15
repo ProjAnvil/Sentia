@@ -53,3 +53,16 @@ export function dismissOnboard(): void {
 export function isStaleChunkError(message: string): boolean {
   return /dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(message)
 }
+
+/**
+ * Stale-chunk reload budget (batch-1 final M-4): a broken deployment would otherwise make
+ * the onError fallback reload in an infinite loop. Counts per session storage lifetime.
+ */
+export const STALE_RELOAD_LIMIT = 3
+const STALE_RELOAD_KEY = 'sentia_stale_reloads'
+
+export function bumpStaleReloadCount(store: Pick<Storage, 'getItem' | 'setItem'>): number {
+  const next = Number(store.getItem(STALE_RELOAD_KEY) || 0) + 1
+  store.setItem(STALE_RELOAD_KEY, String(next))
+  return next
+}
