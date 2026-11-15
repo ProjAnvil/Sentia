@@ -45,3 +45,31 @@ test.describe('toast x modal top-layer', () => {
     expect(box!.y).toBeGreaterThan(page.viewportSize()!.height * 0.5)
   })
 })
+
+// Toast manual dismiss (review #7, persistent-toast-notifications guide "DO provide an
+// explicit Close button"): error toasts live 8s with no way to clear them early.
+test('toast can be dismissed manually via its close button', async ({ page }) => {
+  await login(page, QA)
+  await page.route('**/api/defects', async (route) => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'VALIDATION_INVALID_PARAM', error: 'mock create failure' }) })
+    } else {
+      // fetch() alone does NOT hand the response back to the page — always fulfill
+      await route.fulfill({ response: await route.fetch() })
+    }
+  })
+  await page.goto('/defects')
+  await page.getByRole('button', { name: '新建缺陷' }).click()
+  const dlg = page.locator('dialog[open]')
+  await dlg.getByPlaceholder('如：余额查询接口偶发超时').fill('dismiss probe')
+  await dlg.locator('select').nth(0).selectOption({ index: 1 })
+  await dlg.locator('select').nth(1).selectOption({ index: 1 })
+  await dlg.getByRole('button', { name: '创建', exact: true }).click()
+
+  const item = page.locator('.toast [data-code="VALIDATION_INVALID_PARAM"]')
+  await expect(item).toBeVisible()
+  await item.getByRole('button', { name: '关闭' }).click()
+  await expect(item).toHaveCount(0)
+  // the dialog stays open for retry
+  await expect(dlg).toBeVisible()
+})

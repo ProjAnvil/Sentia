@@ -57,8 +57,9 @@ function clearTimer(id: number) {
   timers.delete(id)
 }
 
-// Fade out → remove (150ms transition; zeroed by CSS under prefers-reduced-motion)
-function dismiss(id: number, immediate = false) {
+// Fade out → remove (150ms transition; zeroed by CSS under prefers-reduced-motion).
+// Exported for the FeedbackHost close button (review #7: explicit manual dismiss).
+export function dismiss(id: number, immediate = false) {
   const t = toasts.find((x) => x.id === id)
   if (!t) return
   clearTimer(id)

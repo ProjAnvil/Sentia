@@ -49,7 +49,7 @@ export default {
     collapseSidebar: '收起侧栏', expandSidebar: '展开侧栏',
     requestFailed: '请求失败',
     // Member onboarding: credential copy affordances (UI spec §7.5)
-    copy: '复制', copied: '已复制',
+    copy: '复制', copied: '已复制', closeToast: '关闭',
     copyFailed: '无法访问剪贴板，请选中文本手动复制',
     show: '显示', hide: '隐藏',
     // i18n P1 Task 1: shared ui/ component copy (FeedbackHost prompt buttons / PageSkeleton aria / DiffView default / Login tagline / useLongTask elapsed hint)

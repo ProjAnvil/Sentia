@@ -1,4 +1,8 @@
 // Display formatting utilities (B5 dates / C3 wait durations), sibling of labels.ts.
+// i18n (labels.ts pattern): locale resolved at call time, components stay bilingual for free.
+import { i18n } from '../i18n'
+
+const isEN = () => i18n.global.locale.value === 'en-US'
 
 // Dates unified as YYYY-MM-DD (empty → —)
 export function fmtDate(v: any): string {
@@ -13,8 +17,15 @@ export function fmtDate(v: any): string {
 }
 
 // Gate wait duration (C3 ladder): <60s just now / n seconds; <60m n minutes; <24h n hours; ≥24h n days
+// Bilingual (review #4): the zh ladder previously leaked into en-US Dashboards.
 export function fmtWaitSeconds(sec: number): string {
   const s = Math.max(0, Math.floor(sec))
+  if (isEN()) {
+    if (s < 60) return s < 10 ? 'just now' : `${s} s`
+    if (s < 3600) return `${Math.floor(s / 60)} min`
+    if (s < 86400) return `${Math.floor(s / 3600)} h`
+    return `${Math.floor(s / 86400)} d`
+  }
   if (s < 60) return s < 10 ? '刚刚' : `${s} 秒`
   if (s < 3600) return `${Math.floor(s / 60)} 分钟`
   if (s < 86400) return `${Math.floor(s / 3600)} 小时`

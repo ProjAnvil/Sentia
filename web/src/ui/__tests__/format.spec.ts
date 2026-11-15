@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
 // format.ts — date/wait-duration formatting ladder (task 6).
-import { describe, it, expect } from 'vitest'
+// jsdom: the en-US branch spec imports ../../i18n, which reads localStorage at module load.
+import { describe, it, expect, afterEach } from 'vitest'
 import { fmtDate, fmtWaitSeconds, waitOverdue } from '../format'
 
 describe('fmtDate', () => {
@@ -61,5 +63,21 @@ describe('waitOverdue (≥24h warning threshold)', () => {
     expect(waitOverdue(86399)).toBe(false)
     expect(waitOverdue(86400)).toBe(true)
     expect(waitOverdue(10 * 86400)).toBe(true)
+  })
+})
+
+// Bilingual ladder (review #4 2026-11-15): fmtWaitSeconds hardcoded Chinese — en-US
+// Dashboards rendered "Waited 5 分钟". The en mirror follows labels.ts' isEN pattern.
+import { i18n } from '../../i18n'
+
+describe('fmtWaitSeconds en-US branch', () => {
+  afterEach(() => { i18n.global.locale.value = 'zh-CN' })
+  it('renders the English ladder under en-US', () => {
+    i18n.global.locale.value = 'en-US'
+    expect(fmtWaitSeconds(5)).toBe('just now')
+    expect(fmtWaitSeconds(30)).toBe('30 s')
+    expect(fmtWaitSeconds(90)).toBe('1 min')
+    expect(fmtWaitSeconds(3600)).toBe('1 h')
+    expect(fmtWaitSeconds(90000)).toBe('1 d')
   })
 })

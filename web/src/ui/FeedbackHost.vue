@@ -16,6 +16,9 @@
       <span class="whitespace-pre-wrap">{{ t.msg }}</span>
       <span v-if="t.count > 1" class="badge badge-sm badge-ghost font-mono">×{{ t.count }}</span>
       <button v-if="t.action" class="btn btn-xs btn-ghost" @click="onAction(t)">{{ t.action.label }}</button>
+      <!-- Manual dismiss (review #7, persistent-toast-notifications guide: provide an explicit
+           Close button — error toasts used to live 8s with no way to clear them). -->
+      <button class="btn btn-xs btn-ghost btn-square" :aria-label="closeToastLabel()" @click="dismiss(t.id)">✕</button>
     </div>
   </div>
 
@@ -67,7 +70,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { toasts, confirmQueue, settleConfirm, promptQueue, settlePrompt, type Toast } from './feedback'
+import { toasts, confirmQueue, settleConfirm, promptQueue, settlePrompt, dismiss, type Toast } from './feedback'
 
 // Top-layer adoption (review P1): move the host into the topmost open dialog while toasts exist.
 // Guarded notes: the host is also this component's template root — manual re-parenting is safe here
@@ -89,6 +92,8 @@ document.addEventListener('close', () => {
 watch(() => toasts.length, (n) => { if (n > 0) adoptIntoTopDialog() })
 
 const { t } = useI18n()
+// The v-for="t in toasts" loop shadows the i18n t inside toast items — indirect through here.
+const closeToastLabel = () => t('common.closeToast')
 
 function alertClass(type: string) {
   return { success: 'alert-success', error: 'alert-error', warning: 'alert-warning', info: 'alert-info' }[type] || 'alert-info'
