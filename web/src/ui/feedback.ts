@@ -38,6 +38,14 @@ const TOAST_DURATION: Record<Toast['type'], number> = {
   error: 8000,
 }
 const TOAST_MAX = 5
+
+// Echo window (UIUX-A): the axios interceptor and the view-level catch fire
+// one toast each for the SAME failed request within the same tick — that pair
+// is one logical failure, not two. Merges arriving inside this window refresh
+// the toast without incrementing the counter; a genuine repeat (human retry,
+// far above this interval) still counts. The ×2 badge was shown on every
+// operation failure before this.
+const ECHO_WINDOW = 150
 const DEDUP_WINDOW = 3000
 const LEAVE_MS = 150 // leave-transition duration (style.css .toast-item)
 
@@ -90,7 +98,7 @@ export function toast(
       && (t.code === code || !t.code || !code),
   )
   if (existing) {
-    existing.count++
+    if (now - existing.bornAt >= ECHO_WINDOW) existing.count++
     existing.bornAt = now
     if (!existing.code && code) existing.code = code
     armRemoval(existing, o?.duration ?? TOAST_DURATION[type])
