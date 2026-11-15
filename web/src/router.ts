@@ -11,6 +11,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'features/:id', component: () => import('./views/FeatureDetail.vue') },
       // System requirements page (sidebar IA §5): global list of feature×repo requirement units; ?view=executions = running view
       { path: 'system-requirements', component: () => import('./views/SystemRequirements.vue') },
+      // Workflows page (2026-11-15): the global B1-B8 run list — waiting gates first,
+      // expandable chain per run, gate assignment (approval itself stays on FeatureDetail)
+      { path: 'workflows', component: () => import('./views/Workflows.vue') },
       // sidebar IA §4: the global /pipelines list migrates into system-requirements' executions
       // view; the route redirects (old addresses/bookmarks keep working). /pipelines/new and
       // /pipelines/:id stay real routes (deep links + the FeatureDetail executions-tab entries).

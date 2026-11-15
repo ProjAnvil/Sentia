@@ -40,6 +40,22 @@ export function runStatusName(s: string): string {
   return labelT(`runStatus.${s}`, s)
 }
 
+// Run-status badge classes (workflows page rows; the value domain mirrors
+// nodeStatus plus the run-only `paused`): every badge class site-wide comes
+// from this file, so the mapping lives here next to runStatusName.
+export const runStatusClass: Record<string, string> = {
+  running: 'badge-soft badge-info',
+  waiting_gate: 'badge-soft badge-warning',
+  paused: 'badge-soft badge-warning',
+  done: 'badge-soft badge-success',
+  failed: 'badge-soft badge-error',
+  rejected: 'badge-soft badge-error',
+}
+
+export function runStatusBadgeClass(s: string): string {
+  return runStatusClass[s] || 'badge-soft'
+}
+
 export function nodeStatusName(s: string): string {
   return labelT(`nodeStatus.${s}`, s)
 }

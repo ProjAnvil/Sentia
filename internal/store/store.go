@@ -481,6 +481,9 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// menu row disables (routes /pipelines/new and /pipelines/:id stay; the row itself is kept for rollback).
 		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 7, Enabled: false},
 		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 8, Enabled: true},
+		// Workflows page (2026-11-15): the global B1-B8 run list lands after chat —
+		// feature:read visibility (every flow-bucket role), no new permission code.
+		{Key: "workflows", Label: "Workflows", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 9, Enabled: true},
 		// main.design — design management: apis → redis-keys → database-designs → enum-designs.
 		// Design materials v2 (Task 6) keep feature:read visibility; the write side stays on entity:write.
 		{Key: "apis", Label: "APIs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},

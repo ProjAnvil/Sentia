@@ -35,6 +35,8 @@ var iaMenuWant = map[string]wantMenuRow{
 	"releases":            {"main.flow", "project", "feature:read", 6, true},
 	"pipelines":           {"main.flow", "project", "feature:read", 7, false},
 	"chat":                {"main.flow", "project", "chat:use", 8, true},
+	// Workflows page (2026-11-15): the global B1-B8 run list after chat — feature:read, no new permission code.
+	"workflows": {"main.flow", "project", "feature:read", 9, true},
 	"apis":                {"main.design", "project", "feature:read", 1, true},
 	"redis-keys":          {"main.design", "project", "feature:read", 2, true},
 	"database-designs":    {"main.design", "project", "feature:read", 3, true},

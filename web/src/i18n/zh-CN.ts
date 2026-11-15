@@ -13,6 +13,8 @@ export default {
     group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境' },
     // S6-S10 page strings pre-landed: routes wire up in their own tasks (Layout filters via MENU_PATHS; keys without routes never dead-link)
     'system-requirements': '系统需求', 'knowledge-base': '知识库', defects: '缺陷管理',
+    // Workflows page (2026-11-15): the global B1-B8 run list
+    workflows: '工作流',
   },
   group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构', project_admin: '项目管理' },
   action: {
@@ -239,6 +241,33 @@ export default {
     execColPipeline: '流水线', execColStage: '阶段进度', execColStatus: '状态', execColTime: '时间',
     execEmpty: '该功能还没有执行流水线——把定稿 spec 派发给 Agent，自动完成编码、测试与报告。',
     execLoadFailed: '执行列表加载失败', retry: '重试',
+  },
+  // Workflows page (2026-11-15): the global B1-B8 run list — filters, row badges, assign dialog, chain step titles
+  workflows: {
+    filterAll: '全部', filterWaiting: '待确认', filterAria: '状态过滤',
+    runLabel: 'Run #{id}',
+    runCount: '共 {n} 个运行',
+    colFeature: '业务需求', colInitiator: '发起人', currentNode: '当前节点',
+    badgeMyGroup: '待我组确认', badgeAssignedToMe: '指派给我',
+    assigneeBadge: '指派给 {name}',
+    currentStep: '当前',
+    assign: '指派',
+    expand: '展开链路', collapse: '收起链路',
+    assignTitle: '指派确认人',
+    assignHint: '仅列出归属组（{group}）成员；指派是归属标记，不锁定其他成员审批。',
+    assignNone: '该组暂无可指派成员',
+    assignPick: '选择成员',
+    assignConfirm: '确认指派',
+    assignedToast: '已指派给 {name}',
+    emptyGuide: '还没有工作流运行——在业务需求中启动 workflow 后，这里汇总展示全局运行。',
+    goFeatures: '去业务需求',
+    emptyFiltered: '当前过滤条件下没有运行',
+    degraded: '实时刷新暂时不可用',
+    viewFeature: '查看业务需求「{title}」的工作流运行',
+    steps: {
+      B1: '上传产品文档', B2: '挂靠微服务', B3: '探索', B4: '生成 spec',
+      B5: '生成 plan', B6: '生成测试用例', B7: '验收', B8: '发布文档填写',
+    },
   },
   // Knowledge base page (sidebar IA §5, S7)
   kb: {

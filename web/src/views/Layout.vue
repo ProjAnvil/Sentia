@@ -364,7 +364,7 @@ watch(
 // Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend).
 // pipelines keeps its mapping only for the disabled registry row's potential rollback — its route redirects.
 const MENU_PATHS: Record<string, string> = {
-  features: '/features', 'system-requirements': '/system-requirements', pipelines: '/pipelines', apis: '/apis',
+  features: '/features', 'system-requirements': '/system-requirements', workflows: '/workflows', pipelines: '/pipelines', apis: '/apis',
   'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
   'test-cases': '/test-cases', defects: '/defects', sprints: '/sprints',
   releases: '/releases', chat: '/chat', 'knowledge-base': '/knowledge-base',
@@ -374,6 +374,7 @@ const MENU_PATHS: Record<string, string> = {
 const MENU_ICONS: Record<string, string> = {
   sprints: 'milestone', features: 'clipboard-list', 'system-requirements': 'layers', 'test-cases': 'flask-conical',
   defects: 'bug', releases: 'rocket', pipelines: 'workflow', chat: 'message-square', 'knowledge-base': 'book-open',
+  workflows: 'workflow',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
 }
@@ -397,6 +398,8 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   // S7: knowledge base requires feature:read (degraded-path users still see it; the page has its own four-state fallback)
   { key: 'knowledge-base', label: 'Knowledge Base', group: 'main.kb', sort: 1 },
   { key: 'chat', label: 'Chat', group: 'main.flow', sort: 7 },
+  // Workflows page (2026-11-15): feature:read like the rest of the flow bucket
+  { key: 'workflows', label: 'Workflows', group: 'main.flow', sort: 8 },
 ]
 
 interface NavItem {

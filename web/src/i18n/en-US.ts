@@ -13,6 +13,8 @@ export default {
     group: { flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment' },
     // Pre-landed for S6-S10 pages: routes arrive in their own tasks (Layout filters by MENU_PATHS, so keyless routes never dead-link)
     'system-requirements': 'System Requirements', 'knowledge-base': 'Knowledge Base', defects: 'Defects',
+    // Workflows page (2026-11-15): the global B1-B8 run list
+    workflows: 'Workflows',
   },
   group: { product: 'Product', development: 'Development', testing: 'Testing', operations: 'Operations', architect: 'Architect', project_admin: 'Project Admin' },
   action: {
@@ -239,6 +241,33 @@ export default {
     execColPipeline: 'Pipeline', execColStage: 'Stage', execColStatus: 'Status', execColTime: 'Time',
     execEmpty: 'No pipelines for this feature yet — dispatch the frozen spec to an agent for coding, tests and report.',
     execLoadFailed: 'Failed to load pipelines', retry: 'Retry',
+  },
+  // Workflows page (2026-11-15): the global B1-B8 run list — filters, row badges, assign dialog, chain step titles
+  workflows: {
+    filterAll: 'All', filterWaiting: 'Awaiting confirm', filterAria: 'Status filter',
+    runLabel: 'Run #{id}',
+    runCount: '{n} runs',
+    colFeature: 'Feature', colInitiator: 'Initiator', currentNode: 'Current node',
+    badgeMyGroup: 'Awaiting my group', badgeAssignedToMe: 'Assigned to me',
+    assigneeBadge: 'Assigned to {name}',
+    currentStep: 'Current',
+    assign: 'Assign',
+    expand: 'Expand chain', collapse: 'Collapse chain',
+    assignTitle: 'Assign confirmer',
+    assignHint: 'Only members of the owning group ({group}) are listed; assignment marks ownership and does not block others from confirming.',
+    assignNone: 'No assignable members in this group',
+    assignPick: 'Pick a member',
+    assignConfirm: 'Confirm assignment',
+    assignedToast: 'Assigned to {name}',
+    emptyGuide: 'No workflow runs yet — start a workflow on a feature and every run shows up here.',
+    goFeatures: 'Go to Features',
+    emptyFiltered: 'No runs under the current filter',
+    degraded: 'Live refresh temporarily unavailable',
+    viewFeature: 'View workflow runs of feature "{title}"',
+    steps: {
+      B1: 'Upload product docs', B2: 'Attach microservices', B3: 'Explore', B4: 'Generate spec',
+      B5: 'Generate plan', B6: 'Generate test cases', B7: 'Acceptance', B8: 'Release docs',
+    },
   },
   // Knowledge Base page (sidebar IA §5, S7)
   kb: {
