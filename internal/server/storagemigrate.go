@@ -293,7 +293,7 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 		s.migrateAddBytes(n)
 	}
 	for _, it := range items {
-		if err := s.moveMigrateItem(it, onBytes); err != nil {
+		if err := MoveTree(it.src, it.dst, onBytes); err != nil {
 			s.migrateFail(err)
 			return
 		}
@@ -377,22 +377,56 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 	})
 }
 
-// moveMigrateItem moves one item: the os.Rename fast path first; a
+// MoveTree moves one filesystem entry (a file, a directory tree, or a
+// symlink) from src to dst with the D7 move semantics — extracted as the
+// reusable primitive so the startup adoption of the legacy ./data
+// (adoptlegacy.go) moves with the exact same machinery as the storage
+// migration. The os.Rename fast path first; a "target exists" failure family
+// is a hard error (callers guarantee an absent destination — copying would
+// clobber), any other rename failure (unix EXDEV, Windows' different
+// cross-volume error, D8) falls back to copy+verify+delete. A failed copy
+// removes its partial destination so the entry never sits half-moved at the
+// target (the source stays intact). onBytes, when non-nil, receives byte
+// progress: the moved size on the rename fast path, the copied bytes during
+// the fallback.
+func MoveTree(src, dst string, onBytes func(int64)) error {
+	fi, err := os.Lstat(src)
+	if err != nil {
+		return fmt.Errorf("move %s: %w", filepath.Base(src), err)
+	}
+	it := migrateItem{
+		name: filepath.Base(src),
+		src:  src,
+		dst:  dst,
+		// A symlink root walks as a single entry and is reproduced as a link
+		// (repos/ roots may be links to their original path); a regular file
+		// root copies as one file.
+		dir: fi.IsDir() || fi.Mode()&os.ModeSymlink != 0,
+	}
+	if onBytes != nil {
+		it.size = subtreeSize(src)
+	}
+	return moveTreeItem(it, onBytes)
+}
+
+// moveTreeItem moves one item: the os.Rename fast path first; a
 // "target exists" failure is a hard error (the precheck guaranteed an empty
 // target, so something raced — copying would clobber), any other rename
 // failure (unix EXDEV, Windows' different cross-volume error, D8) falls back
 // to copy+verify+delete. A failed copy removes its partial destination so the
 // failed item never sits half-moved at the target (the source stays intact).
-func (s *Server) moveMigrateItem(it migrateItem, onBytes func(int64)) error {
+func moveTreeItem(it migrateItem, onBytes func(int64)) error {
 	err := os.Rename(it.src, it.dst)
 	if err == nil {
-		onBytes(it.size)
+		if onBytes != nil {
+			onBytes(it.size)
+		}
 		return nil
 	}
 	if isMigrateTargetExistsErr(err) {
 		return fmt.Errorf("move %s: %w", it.name, err)
 	}
-	if cerr := s.copyMigrateItem(it, onBytes); cerr != nil {
+	if cerr := copyTreeItem(it, onBytes); cerr != nil {
 		_ = os.RemoveAll(it.dst)
 		return fmt.Errorf("copy %s after rename failed (%v): %w", it.name, err, cerr)
 	}
@@ -413,12 +447,12 @@ func isMigrateTargetExistsErr(err error) bool {
 	return false
 }
 
-// copyMigrateItem is the cross-volume fallback for one item: copy the file or
+// copyTreeItem is the cross-volume fallback for one item: copy the file or
 // the tree (symlinks reproduced as links — repos/<id> entries for local repos
 // are links to their original path and must not be materialized), verify the
 // copy byte-for-byte, then remove the source. onBytes receives the copied-byte
 // progress (live slot updates in production, a plain accumulator in tests).
-func (s *Server) copyMigrateItem(it migrateItem, onBytes func(int64)) error {
+func copyTreeItem(it migrateItem, onBytes func(int64)) error {
 	if !it.dir {
 		n, err := copyFileChecked(it.src, it.dst)
 		if err != nil {

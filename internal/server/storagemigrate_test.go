@@ -466,7 +466,6 @@ func TestMigrateRejectsWhileRunning(t *testing.T) {
 // byte-for-byte (hash compare) and only then removes the source — exercised
 // directly at unit level because a second volume is not available in tests.
 func TestMigrateCopyFallback(t *testing.T) {
-	s, _, _, _, _ := migrateTestApp(t)
 	src := t.TempDir()
 	dst := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(src, "nested"), 0o755); err != nil {
@@ -486,8 +485,8 @@ func TestMigrateCopyFallback(t *testing.T) {
 
 	var bytes int64
 	onBytes := func(n int64) { bytes += n }
-	if err := s.copyMigrateItem(migrateItem{name: "repos", src: src, dst: filepath.Join(dst, "repos"), dir: true}, onBytes); err != nil {
-		t.Fatalf("copyMigrateItem: %v", err)
+	if err := copyTreeItem(migrateItem{name: "repos", src: src, dst: filepath.Join(dst, "repos"), dir: true}, onBytes); err != nil {
+		t.Fatalf("copyTreeItem: %v", err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dst, "repos", "nested", "b.txt")); err != nil || string(b) != "beta" {
 		t.Fatalf("copied file content: %q, %v", b, err)

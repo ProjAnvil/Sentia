@@ -93,6 +93,15 @@ func serve() {
 	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
 	_ = fs.Parse(os.Args[2:])
 
+	// One-shot adoption of a legacy ./data instance into the default data dir
+	// (platform hardening spec §1): must run BEFORE anything opens the store,
+	// so the moved sentia.db/.secret_key are the ones this boot continues
+	// with. A failure is fatal — never boot a silently-empty default-root
+	// instance while the user's data sits in ./data.
+	if _, err := server.MaybeAdoptLegacyDataDir(*dataDir); err != nil {
+		log.Fatal("legacy data directory adoption failed: ", err)
+	}
+
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		log.Fatal(err)
 	}
