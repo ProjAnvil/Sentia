@@ -234,6 +234,35 @@ func TestReposGroupsBatchValidation(t *testing.T) {
 	}
 }
 
+// TestReposGroupsBatchMixedInvalid pins the mixed-batch failure dimension (PH-T5
+// review round 1): a change list mixing a VALID change with an invalid one is
+// rejected as a whole — the unknown group id in the later change fails the
+// request BEFORE the transaction opens, so the earlier repo's links stay
+// untouched and no repo.groups.set audit row is written (zero partial state,
+// zero partial audit).
+func TestReposGroupsBatchMixedInvalid(t *testing.T) {
+	_, st, app, token := designTestApp(t)
+	f := seedGroupsBatchFixture(t, st)
+	before := linkSummary(t, st)
+	auditsBefore := len(auditSummary(t, st))
+
+	code, body := designReq(t, app, token, fiber.MethodPut, "/api/repos/groups-batch", map[string]any{
+		"changes": []map[string]any{
+			{"repo_id": f.r1, "group_ids": []uint{f.g1, f.g2}}, // valid on its own
+			{"repo_id": f.r2, "group_ids": []uint{999999}},      // unknown group id
+		},
+	})
+	if code != fiber.StatusBadRequest || !jsonCodeEquals(body, "VALIDATION_INVALID_PARAM") {
+		t.Fatalf("status=%d body=%s, want 400 VALIDATION_INVALID_PARAM", code, body)
+	}
+	if after := linkSummary(t, st); !equalStrings(before, after) {
+		t.Fatalf("mixed invalid batch must not write: before=%v after=%v", before, after)
+	}
+	if n := len(auditSummary(t, st)); n != auditsBefore {
+		t.Fatalf("mixed invalid batch added %d audit rows, want 0", n-auditsBefore)
+	}
+}
+
 // TestReposGroupsBatchPermissionParity: a user without entity:write gets the
 // same PERM_DENIED as the per-repo PUT, and nothing is written.
 func TestReposGroupsBatchPermissionParity(t *testing.T) {

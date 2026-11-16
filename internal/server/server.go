@@ -5260,7 +5260,11 @@ func (s *Server) handleAudit(c *fiber.Ctx) error {
 			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
 				fmt.Sprintf("%s must be an RFC3339 timestamp, got %q", p.name, p.val))
 		}
-		*p.dest = t
+		// PH-T5 review round 1: rows persist ts as UTC RFC3339 text ("...Z"), so an
+		// offset-form bound (e.g. +08:00) must be normalized to its UTC instant —
+		// kept as-is, the bound text compares lexically against the Z rows and the
+		// window is wrong (reviewer-reproduced 0-matches-should-be-1).
+		*p.dest = t.UTC()
 	}
 	list, err := s.St.ListAudit(store.AuditFilter{
 		EntityType: c.Query("entity_type"), EntityID: eid, BeforeID: beforeID, Limit: 300,

@@ -88,6 +88,46 @@ func TestAuditTimeFilter(t *testing.T) {
 	}
 }
 
+// TestAuditTimeFilterOffsetBoundary pins the UTC normalization (PH-T5 review
+// round 1): audit rows persist ts as UTC RFC3339 text ("...Z" via the driver's
+// binding); an offset-form bound like 2026-11-17T02:00:00+08:00 must be
+// normalized to its UTC instant (2026-11-16T18:00:00Z) before the WHERE
+// comparison — otherwise the stored bound text compares lexically against the
+// Z-suffixed rows and the window is wrong in both directions.
+func TestAuditTimeFilterOffsetBoundary(t *testing.T) {
+	_, st, app, token := designTestApp(t)
+	// Reviewer's fixture: one row at 20:00Z; the +08:00 boundary is 18:00Z the
+	// same day, so the row is INSIDE [boundary, ∞) and OUTSIDE (-∞, boundary].
+	if err := st.DB().Create(&model.AuditLog{
+		Ts: time.Date(2026, 11, 16, 20, 0, 0, 0, time.UTC), UserID: 1, UserName: "seeder",
+		Action: "repo.create", EntityType: "repo", EntityID: 1, Detail: "seed",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	idsFor := func(query string) []int64 {
+		t.Helper()
+		code, body := designReq(t, app, token, fiber.MethodGet, "/api/audit"+query, nil)
+		if code != fiber.StatusOK {
+			t.Fatalf("%s: status=%d body=%s, want 200", query, code, body)
+		}
+		var rows []model.AuditLog
+		if err := json.Unmarshal([]byte(body), &rows); err != nil {
+			t.Fatalf("%s: decode rows: %v; body=%s", query, err, body)
+		}
+		return auditIDs(rows)
+	}
+
+	// "%2B" is the wire form of "+" in a query string (a raw "+" decodes as a
+	// space); axios encodes offset timestamps exactly this way.
+	if got := idsFor("?since=2026-11-17T02:00:00%2B08:00"); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("since=+08:00 (=18:00Z): ids=%v, want [1] (row 20:00Z is inside the window)", got)
+	}
+	if got := idsFor("?until=2026-11-17T02:00:00%2B08:00"); len(got) != 0 {
+		t.Fatalf("until=+08:00 (=18:00Z): ids=%v, want [] (row 20:00Z is after the bound)", got)
+	}
+}
+
 func auditIDs(rows []model.AuditLog) []int64 {
 	ids := make([]int64, 0, len(rows))
 	for _, r := range rows {
