@@ -1,0 +1,1 @@
+import{i as e,c as t}from"./index-BmBA7C7e.js";function f(i){async function a(){var r,n;if(!i.isDirty())return!0;const c=((r=i.message)==null?void 0:r.call(i))??e.global.t("common.discardConfirm"),m=((n=i.title)==null?void 0:n.call(i))??e.global.t("common.discardTitle");return t(c,m,{tone:"danger"})}return{confirmDiscard:a}}export{f as u};
