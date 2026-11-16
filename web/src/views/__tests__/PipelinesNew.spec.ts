@@ -11,7 +11,11 @@
 //     has exactly the pre-replacement shape {feature_id, repo_id, base_branch, executor,
 //     spec_version} — no extra keys, no renamed keys;
 //   - picker cancel restores the prior selection: summary/branch unchanged and the final
-//     payload still carries the previously confirmed repo id.
+//     payload still carries the previously confirmed repo id;
+//   - picker project facet WIRED (final review I3): the page feeds the picker the
+//     projects option list (useProject store — Layout/Repos precedent); the facet
+//     renders at >1 projects, a specific project refetches with project_id, and
+//     全部项目 (0) omits it.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -50,7 +54,9 @@ beforeAll(() => {
 // ---------- Mock server ----------
 // Full-list shape for the page's own prefetch (legacy bare array — PipelinesNew still
 // fetches /repos WITHOUT pagination params); envelope shape for the picker's q requests.
-const repoFull = (id: number, name: string, branch: string) => ({ id, name, default_branch: branch, description: '' })
+const repoFull = (id: number, name: string, branch: string, over: Record<string, any> = {}) => ({
+  id, name, default_branch: branch, description: '', ...over,
+})
 let reposPool: any[] = []
 
 beforeEach(() => {
@@ -59,16 +65,18 @@ beforeEach(() => {
   apiGet.mockImplementation((url: string, cfg?: any) => {
     if (url === '/repos') {
       if (cfg?.params) {
-        // picker request: envelope sliced by q
+        // picker request: envelope sliced by q / project_id
         const p = cfg.params
         let rows = reposPool
         if (p.q) rows = rows.filter((r) => r.name.includes(p.q))
+        if (p.project_id) rows = rows.filter((r) => r.project_id === p.project_id)
         const size = p.size || 50
         const page = p.page || 1
         return Promise.resolve({ data: { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size } })
       }
       return Promise.resolve({ data: reposPool }) // page prefetch: legacy bare array
     }
+    if (url === '/projects') return Promise.resolve({ data: [{ id: 1, name: 'P1' }, { id: 2, name: 'P2' }] })
     if (url === '/features') return Promise.resolve({ data: [{ id: 1, title: '支付重构', state: 'planned' }] })
     if (url === '/features/1') return Promise.resolve({ data: { id: 1, title: '支付重构', state: 'planned' } })
     if (url === '/features/1/specs') return Promise.resolve({ data: [{ version: 2, frozen: true, content: 'spec body' }] })
@@ -204,5 +212,35 @@ describe('PipelinesNew step2 — RepoPicker adoption (single)', () => {
     await flushPromises()
     expect(apiPost.mock.calls[0][1].repo_id).toBe(1)
     expect(apiPost.mock.calls[0][1].base_branch).toBe('develop')
+  })
+})
+
+describe('PipelinesNew step2 — picker project facet wired (final review I3)', () => {
+  it('>1 projects renders 全部项目 + options; a project refetches with project_id; 全部项目 omits it', async () => {
+    // 1 P1 row + 2 P2 rows (repoFull defaults to P1; P2 rows override project fields)
+    reposPool = [
+      repoFull(1, 'alpha-core', 'develop'),
+      repoFull(6, 'zeta-edge', 'main', { project_id: 2, project_name: 'P2' }),
+      repoFull(7, 'eta-p2', 'trunk', { project_id: 2, project_name: 'P2' }),
+    ]
+    const w = await mountPage()
+    await gotoStep2(w)
+    await btn(w, '选择代码库').trigger('click')
+    await flushPromises()
+    // the facet select renders inside the picker (projects fed via the useProject store)
+    const sel = picker(w).find('select')
+    expect(sel.exists()).toBe(true)
+    expect(sel.findAll('option').map((o) => o.text())).toEqual(['全部项目', 'P1', 'P2'])
+    const radios = () => picker(w).findAll('input[type="radio"]')
+    expect(radios()).toHaveLength(3) // all-projects default: every row
+    await sel.setValue('2')
+    await flushPromises()
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/repos').at(-1)![1].params).toEqual({ page: 1, size: 50, project_id: 2 })
+    expect(radios()).toHaveLength(2) // only P2's rows
+    expect(radios()[0].element.closest('label')!.textContent).toContain('zeta-edge')
+    await sel.setValue('0') // 全部项目 = 0 → omitted, never sent as project_id=0
+    await flushPromises()
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/repos').at(-1)![1].params).toEqual({ page: 1, size: 50 })
+    expect(radios()).toHaveLength(3)
   })
 })

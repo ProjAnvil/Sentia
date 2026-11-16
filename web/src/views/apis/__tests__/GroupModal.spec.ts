@@ -11,9 +11,14 @@
 //     · rename → PATCH /knot/groups/:id {name} then saveGroupAttach symmetric
 //       difference (detach PUT then attach PUT, other groups' links untouched);
 //   - picker cancel restores the committed selection (summary unchanged, later save
-//     posts the committed ids, not the canceled edits).
+//     posts the committed ids, not the canceled edits);
+//   - picker project facet WIRED (final review I3): opening the picker loads the
+//     projects option list (useProject store — Layout/Repos precedent); the facet
+//     renders at >1 projects, a specific project refetches with project_id, and
+//     全部项目 (0) omits it.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import zh from '../../../i18n/zh-CN'
 
@@ -63,10 +68,12 @@ beforeEach(() => {
       const p = cfg?.params || {}
       let rows = pool
       if (p.q) rows = rows.filter((r) => r.name.includes(p.q))
+      if (p.project_id) rows = rows.filter((r) => r.project_id === p.project_id)
       const size = p.size || 50
       const page = p.page || 1
       return Promise.resolve({ data: { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size } })
     }
+    if (url === '/projects') return Promise.resolve({ data: [{ id: 1, name: 'P1' }, { id: 2, name: 'P2' }] })
     if (url === '/repo-groups') return Promise.resolve({ data: repoGroups })
     if (/^\/repos\/\d+\/groups$/.test(url)) return Promise.resolve({ data: { groupIds: repoGroups.filter((l) => l.repo_id === Number(url.split('/')[2])).map((l) => l.group_id) } })
     return Promise.resolve({ data: [] })
@@ -86,12 +93,14 @@ beforeEach(() => {
 })
 
 function mountModal(): VueWrapper<any> {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(GroupModal, {
     props: {
       repos: pool.map((r) => ({ id: r.id, name: r.name })),
       repoLinks: repoGroups.map((l) => ({ repo_id: l.repo_id, group_id: l.group_id })),
     },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n, pinia] },
   })
 }
 const openModal = (w: VueWrapper<any>, g?: { id: number; name: string }) => (w.vm as any).open(g)
@@ -155,6 +164,7 @@ describe('GroupModal — create flow payload byte-equal (attachNewGroup per-repo
     await modalBtn(w, '创建').trigger('click')
     await flushPromises()
     expect(callLog).toEqual([
+      'GET /projects', // facet option list (useProject store, once per mount)
       'GET /repos', // picker page 1 on open
       'POST /knot/groups {"name":"风控组"}',
       'GET /repos/1/groups', // attachNewGroup: read current groups
@@ -187,6 +197,7 @@ describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetr
     // desired [2,1] vs current {2,3}: PATCH first, then detach 3 (mapping order), attach 1;
     // repo4's group-8 link is never rewritten. Byte-equal to the pre-replacement flow.
     expect(callLog).toEqual([
+      'GET /projects', // facet option list (useProject store, once per mount)
       'GET /repos', // picker page 1 on open
       'PATCH /knot/groups/7 {"name":"支付"}',
       'GET /repo-groups',
@@ -231,5 +242,32 @@ describe('GroupModal — picker cancel restores the committed selection', () => 
       'PUT /repos/1/groups {"groupIds":[7]}',
       'PUT /repos/2/groups {"groupIds":[7]}',
     ])
+  })
+})
+
+describe('GroupModal — picker project facet wired (final review I3)', () => {
+  it('>1 projects renders 全部项目 + options; a project refetches with project_id; 全部项目 omits it', async () => {
+    // 2 P1 rows + 2 P2 rows (repoRow hardcodes P1; P2 rows override project fields)
+    pool = [
+      repoRow(1, 'alpha-core'), repoRow(2, 'beta-pay'),
+      { ...repoRow(6, 'zeta-edge'), project_id: 2, project_name: 'P2' },
+      { ...repoRow(7, 'eta-p2'), project_id: 2, project_name: 'P2' },
+    ]
+    const w = mountModal()
+    openModal(w)
+    await flushPromises()
+    await openPicker(w)
+    // the facet select renders inside the picker (projects fed via the useProject store)
+    const sel = picker(w).find('select')
+    expect(sel.exists()).toBe(true)
+    expect(sel.findAll('option').map((o) => o.text())).toEqual(['全部项目', 'P1', 'P2'])
+    await sel.setValue('2')
+    await flushPromises()
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/repos').at(-1)![1].params).toEqual({ page: 1, size: 50, project_id: 2 })
+    expect(pickerCbs(w)).toHaveLength(2) // only P2's rows
+    await sel.setValue('0') // 全部项目 = 0 → omitted, never sent as project_id=0
+    await flushPromises()
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/repos').at(-1)![1].params).toEqual({ page: 1, size: 50 })
+    expect(pickerCbs(w)).toHaveLength(4)
   })
 })

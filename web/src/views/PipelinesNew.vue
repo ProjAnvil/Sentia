@@ -202,6 +202,7 @@
       :open="repoPickerOpen"
       mode="single"
       :model-value="repoId ?? 0"
+      :projects="project.projects"
       :title="t('pn.repoLegend')"
       @confirm="onRepoConfirm"
       @close="repoPickerOpen = false"
@@ -223,6 +224,7 @@ import { useForm } from '../ui/useForm'
 import { featureStateName, rbacDeniedText } from '../ui/labels'
 import { groupSpecVersions, specGroupLabel, type SpecGroup, type SpecVerRow } from '../ui/specGroups'
 import { useAuth } from '../stores/auth'
+import { useProject } from '../stores/project'
 
 interface FeatureRow { id: number; title: string; state: string }
 interface SysReqRow { id: number; repo_id: number; repo_name: string; title: string; requirement_id?: number }
@@ -233,6 +235,10 @@ const auth = useAuth()
 // The backend requires entity:write to create a pipeline
 const canCreate = computed(() => auth.can('entity:write'))
 const deniedText = rbacDeniedText(['entity:write'])
+// Project facet source for the step-2 picker (final review I3): the useProject option-
+// list store — the same cached singleton the sidebar switcher loads, so entering the
+// wizard deep (or first) still resolves the facet without a page-specific /projects fetch.
+const project = useProject()
 
 const route = useRoute()
 const router = useRouter()
@@ -494,6 +500,7 @@ function defaultSpecPick(): string {
 }
 
 onMounted(async () => {
+  project.ensureLoaded() // picker facet options (cached store; failures degrade to no facet)
   const q = route.query.feature
   const qid = Number(Array.isArray(q) ? q[0] : q)
   await loadFeatures()

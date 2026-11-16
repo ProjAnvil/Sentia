@@ -12,9 +12,14 @@
 //     symmetric-difference shape: detach first (mapping order), then attach (pick order),
 //     other groups' links never touched;
 //   - cancel restores the prior selection: no writes fire, the dialog closes, and the
-//     next open seeds cleanly from the parent's ids (no leak of the canceled edits).
+//     next open seeds cleanly from the parent's ids (no leak of the canceled edits);
+//   - picker project facet WIRED (final review I3): the modal feeds the picker the
+//     projects option list (useProject store — Layout/Repos precedent), the facet
+//     renders at >1 projects, a specific project refetches with project_id, and
+//     全部项目 (0) omits it.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import zh from '../../../i18n/zh-CN'
 
@@ -64,10 +69,12 @@ beforeEach(() => {
       const p = cfg?.params || {}
       let rows = pool
       if (p.q) rows = rows.filter((r) => r.name.includes(p.q))
+      if (p.project_id) rows = rows.filter((r) => r.project_id === p.project_id)
       const size = p.size || 50
       const page = p.page || 1
       return Promise.resolve({ data: { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size } })
     }
+    if (url === '/projects') return Promise.resolve({ data: [{ id: 1, name: 'P1' }, { id: 2, name: 'P2' }] })
     if (url === '/repo-groups') return Promise.resolve({ data: repoGroups })
     return Promise.resolve({ data: [] })
   })
@@ -78,7 +85,9 @@ beforeEach(() => {
 })
 
 function mountModal(): VueWrapper<any> {
-  return mount(AttachModal, { global: { plugins: [i18n] } })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  return mount(AttachModal, { global: { plugins: [i18n, pinia] } })
 }
 const openModal = (w: VueWrapper<any>, ids: number[]) =>
   (w.vm as any).open({ id: 7, name: '支付', apis: [] }, ids)
@@ -131,6 +140,7 @@ describe('AttachModal — save semantics byte-equal (useGroupAttach symmetric di
     // desired state {1,5} vs current {2}: detach 2 (mapping order first), attach 1,5 (pick
     // order); repo3's group-9 link is never rewritten. Byte-equal to the pre-replacement flow.
     expect(callLog).toEqual([
+      'GET /projects', // facet option list (useProject store, once per mount)
       'GET /repos', // picker page 1 on open
       'GET /repo-groups', // full mapping fetch (once)
       'PUT /repos/2/groups {"groupIds":[]}', // cur [7] minus 7 → detach
@@ -161,5 +171,31 @@ describe('AttachModal — cancel restores prior selection', () => {
     expect((cbByName(w, 'beta-pay').element as HTMLInputElement).checked).toBe(true)
     expect((cbByName(w, 'gamma-risk').element as HTMLInputElement).checked).toBe(false)
     expect(w.text()).toContain('已选 1')
+  })
+})
+
+describe('AttachModal — picker project facet wired (final review I3)', () => {
+  it('>1 projects renders 全部项目 + options; a project refetches with project_id; 全部项目 omits it', async () => {
+    // 3 P1 rows + 2 P2 rows (repoRow hardcodes P1; P2 rows override project fields)
+    pool = [
+      repoRow(1, 'alpha-core'), repoRow(2, 'beta-pay'), repoRow(3, 'gamma-risk'),
+      { ...repoRow(6, 'zeta-edge'), project_id: 2, project_name: 'P2' },
+      { ...repoRow(7, 'eta-p2'), project_id: 2, project_name: 'P2' },
+    ]
+    const w = mountModal()
+    openModal(w, [])
+    await flushPromises()
+    // the facet select renders (projects fed by the modal through the useProject store)
+    const sel = w.find('select')
+    expect(sel.exists()).toBe(true)
+    expect(sel.findAll('option').map((o) => o.text())).toEqual(['全部项目', 'P1', 'P2'])
+    await sel.setValue('2')
+    await flushPromises()
+    expect(reposCalls().at(-1)![1].params).toEqual({ page: 1, size: 50, project_id: 2 })
+    expect(listCbs(w)).toHaveLength(2) // only P2's rows
+    await sel.setValue('0') // 全部项目 = 0 → omitted, never sent as project_id=0
+    await flushPromises()
+    expect(reposCalls().at(-1)![1].params).toEqual({ page: 1, size: 50 })
+    expect(listCbs(w)).toHaveLength(5)
   })
 })

@@ -11,6 +11,7 @@
     :open="dlg"
     mode="multi"
     :model-value="attachIds"
+    :projects="project.projects"
     :title="t('apis.attachModalTitle', { name: attachGroup?.name || '' })"
     @update:model-value="attachIds = $event as number[]"
     @confirm="saveAttach"
@@ -28,16 +29,21 @@
 // The checkbox selection (now the picker's) is the full desired state; useGroupAttach
 // computes the symmetric difference and writes back one PUT per repo. The picker fetches
 // its own server list, so the old `repos` prop (the page's full preloaded array) is gone.
+// Project facet source (final review I3): the useProject store — the same option-list
+// singleton as the sidebar switcher / Repos.vue — instead of reintroducing a repos-style
+// page prop; ensureLoaded() is a cached no-op once any page has loaded the switcher.
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from '../../ui/feedback'
 import { saveGroupAttach } from '../../ui/useGroupAttach'
 import RepoPicker from '../../ui/RepoPicker.vue'
+import { useProject } from '../../stores/project'
 import type { ApiGroup } from './types'
 
 const emit = defineEmits<{ saved: [] }>()
 
 const { t } = useI18n()
+const project = useProject()
 
 const dlg = ref(false)
 const attachGroup = ref<ApiGroup | null>(null)
@@ -49,6 +55,7 @@ let attachSnapshot: number[] = []
 
 defineExpose({
   open(group: ApiGroup, attachedIds: number[]) {
+    project.ensureLoaded() // picker facet options (cached store; failures degrade to no facet)
     attachGroup.value = group
     attachIds.value = [...attachedIds]
     attachSnapshot = [...attachedIds]

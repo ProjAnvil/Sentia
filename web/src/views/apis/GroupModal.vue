@@ -43,6 +43,7 @@
     :open="pickerOpen"
     mode="multi"
     :model-value="pickerDraft"
+    :projects="project.projects"
     :title="t('apis.attachLegend')"
     @update:model-value="pickerDraft = $event as number[]"
     @confirm="commitPick"
@@ -60,6 +61,7 @@ import { useForm } from '../../ui/useForm'
 import { saveGroupAttach, attachNewGroup } from '../../ui/useGroupAttach'
 import AppModal from '../../ui/AppModal.vue'
 import RepoPicker from '../../ui/RepoPicker.vue'
+import { useProject } from '../../stores/project'
 import type { ApiGroup, RepoGroupLink, RepoItem } from './types'
 
 const props = defineProps<{ repos: RepoItem[]; repoLinks: RepoGroupLink[] }>()
@@ -67,6 +69,10 @@ const props = defineProps<{ repos: RepoItem[]; repoLinks: RepoGroupLink[] }>()
 const emit = defineEmits<{ saved: [gid: number | null, attached: number | null] }>()
 
 const { t } = useI18n()
+// Project facet source (final review I3): the useProject option-list store — the same
+// singleton as the sidebar switcher / AttachModal — so both APIs-page pickers share one
+// cached /projects fetch instead of the page threading a second prop chain down.
+const project = useProject()
 const dlg = ref(false)
 const groupEdit = ref<ApiGroup | null>(null)
 const groupRepoIds = ref<number[]>([])
@@ -83,6 +89,7 @@ const pickerOpen = ref(false)
 const pickerDraft = ref<number[]>([])
 
 function openRepoPicker() {
+  project.ensureLoaded() // picker facet options (cached store; failures degrade to no facet)
   pickerDraft.value = [...groupRepoIds.value]
   pickerOpen.value = true
 }
