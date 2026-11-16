@@ -124,10 +124,13 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
     await picked.check()
     await expect(dlg.getByRole('button', { name: '移除 scale-e2e-07' })).toBeVisible()
 
-    // Save: one symmetric-difference PUT lands, the modal closes, the toast confirms.
-    const putP = page.waitForResponse(
-      (r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/repos/${rid}/groups`,
-    )
+    // Save (platform hardening T5): the symmetric difference commits as ONE batch PUT
+    // /repos/groups-batch (single transaction server-side), not per-repo PUTs.
+    const putP = page.waitForResponse((r) => {
+      if (r.request().method() !== 'PUT' || new URL(r.url()).pathname !== '/api/repos/groups-batch') return false
+      const changes = (r.request().postDataJSON() as { changes?: { repo_id: number }[] })?.changes || []
+      return changes.some((ch) => ch.repo_id === rid)
+    })
     await dlg.getByRole('button', { name: '保存' }).click()
     expect((await putP).status()).toBe(200)
     await expectToast(page, '挂靠已保存，图谱将重建')

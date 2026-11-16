@@ -30,8 +30,18 @@ test.describe('审计日志', () => {
       await expect(rows.nth(i).locator('code')).toHaveText('auth.login')
     }
 
-    // 3) 时间范围：全部数据均为当天 → 「今天」不排空（筛选兼容而非误杀）
-    await page.getByLabel('时间范围').selectOption('today')
+    // 3) 时间范围（platform hardening T5：快捷片替换下拉，改为服务端 since 窗口）：
+    //    全部数据均为当天 → 「今天」不排空（筛选兼容而非误杀），且请求带 since
+    const sinceP = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'GET' &&
+        new URL(r.url()).pathname === '/api/audit' &&
+        new URL(r.url()).searchParams.has('since'),
+    )
+    const todayChip = page.getByRole('group', { name: '时间范围' }).getByRole('button', { name: '今天' })
+    await todayChip.click()
+    await expect(todayChip).toHaveAttribute('aria-pressed', 'true')
+    expect((await sinceP).status()).toBe(200)
     await expect(rows.first()).toBeVisible()
   })
 
