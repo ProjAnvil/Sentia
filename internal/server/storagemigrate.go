@@ -40,6 +40,7 @@ import (
 
 	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
+	"sentia/internal/logx"
 )
 
 // Migration slot states (GET /settings/storage/migration): idle is synthesized
@@ -50,6 +51,22 @@ const (
 	migrateStateDone    = "done"
 	migrateStateFailed  = "failed"
 )
+
+// logsDirName is the logx file-sink subtree under the storage root; its move
+// is best-effort (see runStorageMigration) because the process itself holds
+// the active log file open.
+const logsDirName = "logs"
+
+// moveMigrateItem is runStorageMigration's per-item move seam; a var so tests
+// can inject a failure for exactly one item (the Windows locked-log case has
+// no hermetic unix analogue).
+var moveMigrateItem = moveTreeItem
+
+// warnLogsItemSkipped is the skip notice for a failed logs move; a var seam
+// for the same tests.
+var warnLogsItemSkipped = func(src string, err error) {
+	logx.L().Warn("logs directory left at old root; will be recreated at new root", "src", src, "err", err)
+}
 
 // storageMigrationSlot is the in-memory migration state served by GET
 // /settings/storage/migration: one slot per process (a single-admin operation),
@@ -224,7 +241,7 @@ func storageMigrateItems(srcRoot, vgSrc, dstRoot string) []migrateItem {
 		{"scv", filepath.Join(srcRoot, "scv"), true},
 		// logs/ (platform hardening T2): the logx file sink writes under the
 		// data dir, so a storage-root migration carries the history along.
-		{"logs", filepath.Join(srcRoot, "logs"), true},
+		{logsDirName, filepath.Join(srcRoot, logsDirName), true},
 		{materialsVGFile, vgSrc, false},
 	}
 	items := make([]migrateItem, 0, len(candidates))
@@ -296,7 +313,21 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 		s.migrateAddBytes(n)
 	}
 	for _, it := range items {
-		if err := MoveTree(it.src, it.dst, onBytes); err != nil {
+		// The logs item is best-effort (PH-T2 review): on Windows this very
+		// process holds the active log file open, so the rename fails with a
+		// sharing violation and the copy fallback dies deleting the locked
+		// source — with the old wipe-the-target-on-copy-failure step that
+		// destroyed the verified history copy while the source had already
+		// lost every deletable rotated file. A logs move failure therefore
+		// never fails the migration and never wipes (the wipe is suppressed
+		// for this item only): skip it with a warn, keep what survives at
+		// the old root, and fresh logs are recreated at the new root; every
+		// other item stays fail-fast.
+		if err := moveMigrateItem(it, onBytes, it.name != logsDirName); err != nil {
+			if it.name == logsDirName {
+				warnLogsItemSkipped(it.src, err)
+				continue
+			}
 			s.migrateFail(err)
 			return
 		}
@@ -409,7 +440,7 @@ func MoveTree(src, dst string, onBytes func(int64)) error {
 	if onBytes != nil {
 		it.size = subtreeSize(src)
 	}
-	return moveTreeItem(it, onBytes)
+	return moveTreeItem(it, onBytes, true)
 }
 
 // moveTreeItem moves one item: the os.Rename fast path first; a
@@ -417,8 +448,11 @@ func MoveTree(src, dst string, onBytes func(int64)) error {
 // target, so something raced — copying would clobber), any other rename
 // failure (unix EXDEV, Windows' different cross-volume error, D8) falls back
 // to copy+verify+delete. A failed copy removes its partial destination so the
-// failed item never sits half-moved at the target (the source stays intact).
-func moveTreeItem(it migrateItem, onBytes func(int64)) error {
+// failed item never sits half-moved at the target (the source stays intact) —
+// UNLESS wipeDstOnCopyErr is false, reserved for the best-effort logs item,
+// where a Windows-locked source makes the copy fail AFTER the history is
+// already verified at the target and wiping it would be pure data loss.
+func moveTreeItem(it migrateItem, onBytes func(int64), wipeDstOnCopyErr bool) error {
 	err := os.Rename(it.src, it.dst)
 	if err == nil {
 		if onBytes != nil {
@@ -430,7 +464,9 @@ func moveTreeItem(it migrateItem, onBytes func(int64)) error {
 		return fmt.Errorf("move %s: %w", it.name, err)
 	}
 	if cerr := copyTreeItem(it, onBytes); cerr != nil {
-		_ = os.RemoveAll(it.dst)
+		if wipeDstOnCopyErr {
+			_ = os.RemoveAll(it.dst)
+		}
 		return fmt.Errorf("copy %s after rename failed (%v): %w", it.name, err, cerr)
 	}
 	return nil

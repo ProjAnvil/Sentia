@@ -12,6 +12,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -375,6 +376,83 @@ func TestMigrateFailsCleanly(t *testing.T) {
 	}
 	if got := s.storageRoot(); got != dirA {
 		t.Fatalf("storageRoot() after a failed migration = %q, want the old root %q", got, dirA)
+	}
+}
+
+// TestMigrateLogsItemFailureSkipped (PH-T2 review fix): a move failure on the
+// logs item alone — the Windows case, where the process itself holds the
+// active log file open — must not fail the storage migration nor wipe the log
+// history. The item is skipped with one warn, every other item moves, the
+// migrated count excludes it, and the cutover still applies. The failure is
+// injected at the per-item move seam (the locked-file scenario has no
+// hermetic unix analogue); the test also pins that the logs move suppresses
+// the target wipe on copy failure (the wipe is what destroys history when the
+// source is partially undeletable).
+func TestMigrateLogsItemFailureSkipped(t *testing.T) {
+	s, st, app, token, dirA := migrateTestApp(t)
+	target := t.TempDir()
+
+	var warns []string
+	var logsWipeOnErr = true
+	prevMove, prevWarn := moveMigrateItem, warnLogsItemSkipped
+	moveMigrateItem = func(it migrateItem, onBytes func(int64), wipeDstOnCopyErr bool) error {
+		if it.name == logsDirName {
+			logsWipeOnErr = wipeDstOnCopyErr
+			return errors.New("injected: file locked by the process (windows)")
+		}
+		return moveTreeItem(it, onBytes, wipeDstOnCopyErr)
+	}
+	warnLogsItemSkipped = func(src string, err error) {
+		warns = append(warns, src+" | "+err.Error())
+	}
+	t.Cleanup(func() { moveMigrateItem, warnLogsItemSkipped = prevMove, prevWarn })
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": target})
+	if code != fiber.StatusAccepted {
+		t.Fatalf("POST migrate = %d %s (want 202: a logs-only failure is not a precheck failure)", code, raw)
+	}
+	m := migrateStateOf(t, app, token)
+	if state, _ := m["state"].(string); state != "done" {
+		t.Fatalf("migration state = %v (want done; a logs move failure must not fail the migration; error %v)", m["state"], m["error"])
+	}
+	if moved, _ := m["moved"].(float64); moved != 3 {
+		t.Fatalf("moved = %v (want 3: the failed logs item is excluded from the migrated count)", m["moved"])
+	}
+	if total, _ := m["total"].(float64); total != 4 {
+		t.Fatalf("total = %v (want 4: the enumerated item set still counts the skipped logs item)", m["total"])
+	}
+	if _, hasErr := m["error"]; hasErr {
+		t.Fatalf("done state carries an error: %v", m["error"])
+	}
+
+	// Exactly one skip warn, naming the old-root logs source.
+	if len(warns) != 1 || !strings.Contains(warns[0], filepath.Join(dirA, "logs")) {
+		t.Fatalf("skip warns = %v (want exactly one, carrying the old-root logs path)", warns)
+	}
+	// The logs move must suppress the wipe-the-target-on-copy-failure step.
+	if logsWipeOnErr {
+		t.Fatal("the logs item move was requested with the target wipe enabled; a partial-copy failure must never wipe it")
+	}
+
+	// Every other item moved and the cutover applied.
+	for _, name := range []string{"repos", "scv", "materials.vg"} {
+		if _, err := os.Stat(filepath.Join(target, name)); err != nil {
+			t.Fatalf("%s missing at the target despite the logs-only failure: %v", name, err)
+		}
+	}
+	if got := st.GetSetting("storage.dataDir"); got != target {
+		t.Fatalf("storage.dataDir = %q (want the applied %q)", got, target)
+	}
+	if got := s.storageRoot(); got != target {
+		t.Fatalf("storageRoot() = %q (want %q)", got, target)
+	}
+	// No wipe: the log history is untouched at the old root and nothing
+	// logs-shaped landed at the target.
+	if b, err := os.ReadFile(filepath.Join(dirA, "logs", "sentia-20300101.log")); err != nil || string(b) != "rotated log line" {
+		t.Fatalf("log history disturbed at the old root: %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "logs")); !os.IsNotExist(err) {
+		t.Fatalf("a logs entry landed at the target despite the skipped move: %v", err)
 	}
 }
 

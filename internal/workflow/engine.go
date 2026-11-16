@@ -240,7 +240,7 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 			return err
 		}
 		// Archive the just-frozen shards as immutable knowledge records (knowledge-archive spec §4.2).
-		// Warn-only: the gate decision stands — a failed archive write must not block the flow, and
+		// Error-level but non-blocking: the gate decision stands — a failed archive write must not block the flow, and
 		// saved rows with a failed index write stay indexed_at NULL for the compensation sweep.
 		if err := e.archiveFrozenSpecs(run.FeatureID); err != nil {
 			logx.L().Error(fmt.Sprintf("[workflow] archive frozen specs (feature %d): %v", run.FeatureID, err))
@@ -1276,7 +1276,7 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	}
 	// Archive the release package as an immutable knowledge record (knowledge-archive spec §4.2). This
 	// replaces the former direct IndexEntity("release") call — the archive layer now owns the release
-	// index write, so the same text is never double-indexed. Warn-only: the release is already published
+	// index write, so the same text is never double-indexed. Error-level but non-blocking: the release is already published
 	// and must not roll back because of archiving.
 	var caseLines strings.Builder
 	writeCaseLines(&caseLines, cases)
