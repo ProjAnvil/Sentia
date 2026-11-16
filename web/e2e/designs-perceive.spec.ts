@@ -79,12 +79,12 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
       confirmed = true
       await route.fulfill({ json: { confirmed: 1, skipped: 0, forbidden: [] } })
     })
-    await page.route('**/api/enum-designs', async (route) => {
+    await page.route('**/api/design/enum', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       await route.fulfill({ json: confirmed ? [draftRow('confirmed')] : doneServed ? [draftRow('draft')] : [] })
     })
 
-    await page.goto('/enum-designs')
+    await page.goto('/design/enum')
 
     // Dispatch via the toolbar dropdown (daisyUI focus-within, same shape as the Repos
     // "more" menu): trigger, then the single-repo menu item.
@@ -159,7 +159,7 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
       await route.fulfill({ json: view })
     })
 
-    await page.goto('/database-designs')
+    await page.goto('/design/db')
 
     const menu = page.locator('main .dropdown-content')
     await page.getByRole('button', { name: /AI 探查/ }).click()
@@ -191,8 +191,9 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
     const stamp = Date.now()
 
     // Two real AI drafts via the API (manual creates default to confirmed, so be explicit).
+    // Creation rides the canonical /api/design/cache (platform hardening §3).
     const make = (suffix: string) =>
-      page.request.post('/api/redis-keys', {
+      page.request.post('/api/design/cache', {
         headers,
         data: {
           repo_id: repo.id,
@@ -209,7 +210,7 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
     expect(a.ok()).toBeTruthy()
     expect(b.ok()).toBeTruthy()
 
-    await page.goto('/redis-keys')
+    await page.goto('/design/cache')
     const rowA = page.locator('table tbody tr', { hasText: `e2e:perceive:${stamp}:a` })
     const rowB = page.locator('table tbody tr', { hasText: `e2e:perceive:${stamp}:b` })
     await expect(rowA).toBeVisible()
@@ -233,9 +234,16 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
     await expect(rowB).toHaveCount(0)
 
     // Backend truth: A confirmed, B deleted.
-    const after = await page.request.get('/api/redis-keys', { headers }).then((r) => r.json())
+    const after = await page.request.get('/api/design/cache', { headers }).then((r) => r.json())
     expect(after.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:a`)?.status).toBe('confirmed')
     expect(after.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:b`)).toBeUndefined()
+
+    // Legacy dual-mount smoke (platform hardening §3, one-release window): the old
+    // /api/redis-keys surface answers 200 on the real server with the same data.
+    const legacy = await page.request.get('/api/redis-keys', { headers })
+    expect(legacy.ok()).toBeTruthy()
+    const legacyRows = await legacy.json()
+    expect(legacyRows.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:a`)?.status).toBe('confirmed')
   })
 
   test('④ 设置·通用：DataDir 卡只读展示；locked 时无修改入口 + 说明文案', async ({ page }) => {

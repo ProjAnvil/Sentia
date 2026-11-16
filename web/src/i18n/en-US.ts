@@ -751,7 +751,9 @@ export default {
     delGroupConfirm: 'Delete group "{name}"? Its {n} APIs will be deleted together.',
     groupDeletedToast: 'Group deleted',
     attachSavedToast: 'Attachments saved; the graph will be rebuilt',
-    attachFailedToast: 'Attaching repo #{n} failed and stopped. The list is refreshed; retry the remaining items directly',
+    // Batch transport (platform hardening T5): the single-transaction batch PUT is all-or-nothing —
+    // a failure writes nothing, so the old "stopped at repo #{n}, retry the remainder" copy no longer applies.
+    attachFailedToast: 'Batch attach failed — no changes were written. The list is refreshed; retry directly',
     delApiConfirm: 'Delete API {name}?',
     dupToast: 'Duplicated',
     importedToast: 'Imported {n} APIs',

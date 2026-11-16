@@ -15,6 +15,7 @@ import (
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/secrets"
 )
@@ -321,6 +322,11 @@ type AuditFilter struct {
 	// BeforeID keyset pagination (progressive enhancement): >0 fetches only the batch of earlier ids;
 	// 0 = unrestricted (the no-argument behavior is unchanged).
 	BeforeID int64
+	// Since/Until are the RFC3339 time-window bounds (platform hardening §4):
+	// inclusive on both edges, applied as WHERE before the keyset id filter;
+	// zero values are absent (the no-argument behavior is unchanged).
+	Since time.Time
+	Until time.Time
 }
 
 func (s *Store) ListAudit(f AuditFilter) ([]model.AuditLog, error) {
@@ -336,6 +342,12 @@ func (s *Store) ListAudit(f AuditFilter) ([]model.AuditLog, error) {
 	}
 	if f.BeforeID > 0 {
 		q = q.Where("id < ?", f.BeforeID)
+	}
+	if !f.Since.IsZero() {
+		q = q.Where("ts >= ?", f.Since)
+	}
+	if !f.Until.IsZero() {
+		q = q.Where("ts <= ?", f.Until)
 	}
 	out := []model.AuditLog{}
 	return out, q.Find(&out).Error
@@ -463,11 +475,11 @@ func (s *Store) Seed() error {
 				}).Error; err != nil {
 					return err
 				}
-				log.Printf("store: template %s upgraded to v%d", t.kind, cur.Version+1)
+				logx.L().Info(fmt.Sprintf("store: template %s upgraded to v%d", t.kind, cur.Version+1))
 			}
 		}
 	}
-	log.Println("store: seed done")
+	logx.L().Info("store: seed done")
 	return nil
 }
 

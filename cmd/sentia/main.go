@@ -2,9 +2,9 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"math"
 	"net/http"
 	"os"
@@ -17,6 +17,7 @@ import (
 	"sentia/internal/graph"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/probe"
 	"sentia/internal/secrets"
@@ -26,7 +27,6 @@ import (
 )
 
 func main() {
-	log.SetPrefix("[sentia] ")
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(0)
@@ -51,19 +51,32 @@ func demoCmd() {
 	fs := flag.NewFlagSet("demo", flag.ExitOnError)
 	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
 	_ = fs.Parse(os.Args[2:])
+	// Logging first (before any store open) so every later line lands in
+	// <dataDir>/logs (platform hardening T2).
+	logx.Setup(*dataDir)
+	// Final review I1: fail fast when the legacy-adoption trigger holds —
+	// demo seeds a fresh instance, and on a legacy machine the seeding itself
+	// (MkdirAll -> secrets -> store open) would create the default root's
+	// sentia.db and .secret_key BEFORE serve ever runs its adoption,
+	// permanently defeating adoption condition 2 and leaving a later serve
+	// boot EMPTY. Demo never adopts on its own: seeding over adopted REAL data
+	// would taint it, so the only safe move is the diagnostic below.
+	if err := demoLegacyGuard(*dataDir); err != nil {
+		logx.Fatal(err)
+	}
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		log.Fatal("secret key init failed: ", err)
+		logx.Fatal("secret key init failed: ", err)
 	}
 	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
 		st.SetVault(vault)
 		return st.Seed()
 	})
 	if err != nil {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
 	defer st.Close()
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
@@ -73,18 +86,18 @@ func demoCmd() {
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}, model.CredentialStateNormal); err != nil {
-			log.Fatal("create admin failed: ", err)
+			logx.Fatal("create admin failed: ", err)
 		}
 	}
 	// Knot engine (A3 data plane): set the table prefix and create knot_ tables; the demo seed writes Knot models directly.
 	if _, err := knotapi.New(st.DB()); err != nil {
-		log.Fatal("knot engine init failed: ", err)
+		logx.Fatal("knot engine init failed: ", err)
 	}
 	eng := workflow.New(st, llm.NewDynamic(st))
 	if err := demo.Seed(st, eng, vault, *dataDir); err != nil {
-		log.Fatal("demo data generation failed: ", err)
+		logx.Fatal("demo data generation failed: ", err)
 	}
-	log.Println("demo data generated. Log in with pm@jiade.demo / dev@jiade.demo etc. (password demo123) to explore.")
+	logx.L().Info("demo data generated. Log in with pm@jiade.demo / dev@jiade.demo etc. (password demo123) to explore.")
 }
 
 func serve() {
@@ -93,19 +106,35 @@ func serve() {
 	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
 	_ = fs.Parse(os.Args[2:])
 
+	// Logging first (before the legacy adoption and any store open) so every
+	// later line lands in <dataDir>/logs (platform hardening T2). The empty
+	// logs dir itself is adoption-inert: a legacy ./data never holds one
+	// (logx postdates every legacy instance) and adoption skips destinations
+	// that already exist.
+	logx.Setup(*dataDir)
+
+	// One-shot adoption of a legacy ./data instance into the default data dir
+	// (platform hardening spec §1): must run BEFORE anything opens the store,
+	// so the moved sentia.db/.secret_key are the ones this boot continues
+	// with. A failure is fatal — never boot a silently-empty default-root
+	// instance while the user's data sits in ./data.
+	if _, err := server.MaybeAdoptLegacyDataDir(*dataDir); err != nil {
+		logx.Fatal("legacy data directory adoption failed: ", err)
+	}
+
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		log.Fatal("secret key init failed: ", err)
+		logx.Fatal("secret key init failed: ", err)
 	}
 	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
 		st.SetVault(vault)
 		return st.Seed()
 	})
 	if err != nil {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
 	defer st.Close()
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
@@ -120,24 +149,24 @@ func serve() {
 	adminPass := envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", adminPass, true, []string{}, model.CredentialStateNormal); err != nil {
-			log.Fatal("create admin failed: ", err)
+			logx.Fatal("create admin failed: ", err)
 		}
-		log.Printf("default admin admin@sentia.local created (password: see SENTIA_ADMIN_PASSWORD, default sentia-admin)")
+		logx.L().Info("default admin admin@sentia.local created (password: see SENTIA_ADMIN_PASSWORD, default sentia-admin)")
 	}
 	// Run the environment probe once at startup (A11).
 	if results := probe.RunAll(nil); len(results) > 0 {
 		if err := st.ReplaceProbes(results); err != nil {
-			log.Println("environment probe persistence failed: ", err)
+			logx.L().Error("environment probe persistence failed: " + err.Error())
 		} else {
-			log.Printf("environment probe complete: %d items", len(results))
+			logx.L().Info(fmt.Sprintf("environment probe complete: %d items", len(results)))
 		}
 	}
 
 	provider := llm.NewDynamic(st)
 	if provider.Available() {
-		log.Println("LLM already configured in settings")
+		logx.L().Info("LLM already configured in settings")
 	} else {
-		log.Println("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
+		logx.L().Warn("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
 	}
 	eng := workflow.New(st, provider)
 	// D7: the materials.vg path derivation lives in the server package (storage.dataDir
@@ -149,7 +178,7 @@ func serve() {
 	bot := chatbot.New(st, provider, g)
 	srv, err := server.New(st, vault, eng, bot, provider, *addr, *dataDir, g)
 	if err != nil {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
 	// Rebuild the graph after Knot table creation and legacy API migration (at first startup graph.New precedes engine table creation/migration).
 	g.Refresh()
@@ -164,15 +193,35 @@ func serve() {
 		for range probeTicker.C {
 			if results := probe.RunAll(srvProbeDisabled(st)); len(results) > 0 {
 				if err := st.ReplaceProbes(results); err != nil {
-					log.Println("scheduled probe failed: ", err)
+					logx.L().Error("scheduled probe failed: " + err.Error())
 				}
 			}
 		}
 	}()
-	log.Printf("Sentia listening on http://localhost%s", *addr)
+	logx.L().Info(fmt.Sprintf("Sentia listening on http://localhost%s", *addr))
 	if err := srv.Run(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
+}
+
+// demoLegacyGuard refuses to seed when the legacy-adoption trigger holds
+// (final review I1): the default root holds no sentia.db while the CWD holds
+// ./data/sentia.db — the exact machine state where `sentia serve` would adopt.
+// Seeding past this point would create the default root's sentia.db and
+// permanently defeat the adoption, so the guard returns the fail-fast
+// diagnostic instead (the caller Fatals on it, exit status 1). Extracted from
+// demoCmd so the guard decision is unit-testable (demo_guard_test.go); the
+// predicate itself lives with the adoption (server.LegacyAdoptionPending) so
+// the guard can never drift from the adoption trigger.
+func demoLegacyGuard(dataDir string) error {
+	pending, err := server.LegacyAdoptionPending(dataDir)
+	if err != nil {
+		return fmt.Errorf("demo: legacy data directory check failed: %w", err)
+	}
+	if pending {
+		return errors.New("legacy ./data detected — run `sentia serve` once to adopt it, then retry demo")
+	}
+	return nil
 }
 
 func envOr(key, def string) string {
@@ -189,7 +238,7 @@ func migrateEnvSetting(st *store.Store, env, key string) {
 	}
 	if v := os.Getenv(env); v != "" {
 		_ = st.SetSetting(key, v)
-		log.Printf("setting %s migrated from %s", key, env)
+		logx.L().Info(fmt.Sprintf("setting %s migrated from %s", key, env))
 	}
 }
 
@@ -237,9 +286,9 @@ func migrateSenseIntervalSetting(st *store.Store) {
 			mins = 1
 		}
 		_ = st.SetSetting(newKey, strconv.Itoa(mins))
-		log.Printf("setting %s migrated from %s (%s = %d minute(s))", newKey, src.name, src.val, mins)
+		logx.L().Info(fmt.Sprintf("setting %s migrated from %s (%s = %d minute(s))", newKey, src.name, src.val, mins))
 		return
 	}
 	_ = st.SetSetting(newKey, "10")
-	log.Printf("setting %s defaulted to 10 (pre-branch scheduler default: always-on 10m)", newKey)
+	logx.L().Info(fmt.Sprintf("setting %s defaulted to 10 (pre-branch scheduler default: always-on 10m)", newKey))
 }

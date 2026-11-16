@@ -12,7 +12,7 @@ const PAGES: Array<{ path: string; file: string }> = [
   { path: '/repos', file: '05-repos' },
   { path: '/apis', file: '06-apis' },
   { path: '/databases', file: '07-databases' },
-  { path: '/redis-keys', file: '08-redis-keys' },
+  { path: '/design/cache', file: '08-redis-keys' },
   { path: '/test-cases', file: '09-test-cases' },
   { path: '/templates', file: '10-templates' },
   { path: '/sprints', file: '11-sprints' },

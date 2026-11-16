@@ -12,7 +12,6 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,6 +41,7 @@ import (
 	"sentia/internal/graph"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/perception"
 	"sentia/internal/prddoc"
@@ -116,11 +116,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	}
 	// Migrate legacy homegrown A3 data (apis table) into Knot tables: idempotent; failure only warns, never blocks startup.
 	if err := knotapi.MigrateLegacyAPIs(st.DB()); err != nil {
-		log.Printf("server: legacy API data migration failed (rolled back, will retry next start): %v", err)
+		logx.L().Error(fmt.Sprintf("server: legacy API data migration failed (rolled back, will retry next start): %v", err))
 	}
 	// Backfill repo_groups associations (ADR 0003: one-time promotion of legacy same-name weak links into association rows; idempotent).
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
-		log.Printf("server: repo group association backfill failed: %v", err)
+		logx.L().Error(fmt.Sprintf("server: repo group association backfill failed: %v", err))
 	}
 	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvrun.Detect(dataDir),
 		scvEmbed: scvembed.New(scvembed.Deps{
@@ -379,6 +379,10 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/repos/scan-disk", s.handleScanDisk)
 	// Directory browser (Browse button): lists first-level subdirectories for the FolderPicker (server-side view)
 	api.Get("/fs/browse", s.handleFSBrowse)
+	// Batch group-attach write (platform hardening §4): one transaction looping the per-repo
+	// PUT /repos/:id/groups semantics. Registered BEFORE the /repos/:id wildcard — fiber
+	// matches in registration order, so a later slot would shadow the static segment.
+	api.Put("/repos/groups-batch", s.handleSetRepoGroupsBatch)
 	api.Put("/repos/:id", s.handleUpdateRepo)
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
@@ -426,17 +430,20 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/databases/:id/snapshot", s.handleSnapshot)
 	api.Get("/databases/:id/snapshots", s.handleSnapshots)
 	api.Get("/databases/:id/diffs", s.handleDiffs)
-	api.Get("/redis-keys", s.handleRedisKeys)
-	api.Post("/redis-keys", s.handleCreateRedisKey)
-	api.Put("/redis-keys/:id", s.handleUpdateRedisKey)
-	api.Delete("/redis-keys/:id", s.handleDeleteRedisKey)
-	// Legacy redis-keys confirm/reject (spec D5 §4.4, Task 10): same semantics as the generic
-	// design routes below (draft->confirmed / hard delete) plus the vector-index side effects.
-	api.Post("/redis-keys/:id/confirm", s.handleConfirmRedisKey)
-	api.Post("/redis-keys/:id/reject", s.handleRejectRedisKey)
+	// Cache design family (platform hardening spec §3: user ruling — the endpoint must not leak
+	// the "redis keys" implementation noun; the essence is a cache design). /api/design/cache* is
+	// the canonical surface; the legacy /api/redis-keys* family stays dual-mounted on the SAME
+	// handlers for one release window (legacyDesignRouteRemovalWindow below).
+	// The confirm/reject pair keeps the spec D5 §4.4, Task 10 semantics: draft->confirmed /
+	// hard delete plus the vector-index side effects.
+	s.mountCacheRoutes(api, "/design/cache")
+	s.mountCacheRoutes(api, "/redis-keys")
 	// Design materials v2 (Task 6): enum / database design CRUD + confirm/reject.
-	// One handler set dispatches to two tables via the kind parameter; redis_key designs keep the legacy endpoints above.
+	// One handler set dispatches to two tables via the kind parameter; each family is registered
+	// under both the canonical /design/* prefix and its legacy name (platform hardening §3).
+	s.mountDesignRoutes(api, "/design/enum", store.DesignKindEnum)
 	s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
+	s.mountDesignRoutes(api, "/design/db", store.DesignKindDatabase)
 	s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
 	// Batch design confirmation (spec D2, Task 13): explicit id list grouped by kind, one
 	// transaction across the three design tables, idempotent draft->confirmed transitions.
@@ -1241,6 +1248,15 @@ func (s *Server) handleReposPage(c *fiber.Ctx, all bool, ids []int64, projectID 
 		}
 		return s.St.ListReposPageScoped(ids, search, p.Page, p.Size)
 	}
+	// Count-free traversal for the window walk below (platform hardening §4, window
+	// COUNT fix): the window response total is derived from the walked candidates,
+	// so the per-page COUNT of the counting fetch is pure waste there.
+	fetchRows := func(p store.PageQuery) ([]model.Repo, error) {
+		if all {
+			return s.St.ListReposPageNoCount(projectID, search, p.Page, p.Size)
+		}
+		return s.St.ListReposPageScopedNoCount(ids, search, p.Page, p.Size)
+	}
 
 	if structStatus == "" {
 		rows, total, err := fetch(pq)
@@ -1258,7 +1274,7 @@ func (s *Server) handleReposPage(c *fiber.Ctx, all bool, ids []int64, projectID 
 	limit := windowFactor * pq.Size
 	var candidates []model.Repo
 	for p := 1; len(candidates) < limit; p++ {
-		rows, _, err := fetch(store.PageQuery{Page: p, Size: pq.Size})
+		rows, err := fetchRows(store.PageQuery{Page: p, Size: pq.Size})
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
@@ -1351,12 +1367,12 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	}
 	if err := s.materializeRepoCopy(&body.Repo, body.Token); err != nil {
 		if delErr := s.St.DeleteRepo(body.Repo.ID); delErr != nil {
-			log.Printf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr)
+			logx.L().Error(fmt.Sprintf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr))
 		}
 		// Never leave this registration's dir behind; RemoveAll on a link unlinks only the link
 		// (the linked original tree is untouched).
 		if rmErr := os.RemoveAll(s.repoDir(body.Repo.ID)); rmErr != nil {
-			log.Printf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr)
+			logx.L().Error(fmt.Sprintf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr))
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errcode.Fail(c, errcode.REPO_CLONE_TIMEOUT, body.Repo.URL)
@@ -1379,7 +1395,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		defer func() { <-senseSem }()
 		stats, err := s.SenseRepo(repoID, false, "")
 		if err != nil {
-			log.Printf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err)
+			logx.L().Error(fmt.Sprintf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err))
 			return
 		}
 		// SCV failures are partial success — logged here, never fatal (D-2 surfaces them later).
@@ -1525,14 +1541,14 @@ func runSenseLoop(ctx context.Context, d senseLoopDeps) {
 		}
 		repos, err := d.repos()
 		if err != nil {
-			log.Printf("sense loop: repo list failed (next round retries): %v", err)
+			logx.L().Error(fmt.Sprintf("sense loop: repo list failed (next round retries): %v", err))
 		}
 		for _, r := range repos {
 			if ctx.Err() != nil {
 				return
 			}
 			if err := d.sense(r.ID, false, ""); err != nil {
-				log.Printf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err)
+				logx.L().Error(fmt.Sprintf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err))
 			}
 		}
 	}
@@ -1884,14 +1900,7 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	// Validate after dedup: every group ID must exist in knot_groups (a non-empty list is rejected outright when the knot tables are absent).
-	seen := map[uint]bool{}
-	uniq := make([]uint, 0, len(body.GroupIDs))
-	for _, gid := range body.GroupIDs {
-		if !seen[gid] {
-			seen[gid] = true
-			uniq = append(uniq, gid)
-		}
-	}
+	uniq := dedupeUintSlice(body.GroupIDs)
 	if n := knotapi.CountGroupsByIDs(s.St.DB(), uniq); len(uniq) > 0 && n != int64(len(uniq)) {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "contains unknown group ID")
 	}
@@ -1901,6 +1910,96 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", id, fmt.Sprintf("group_ids=%v", uniq))
 	s.touchGraph() // association changes affect the graph PROVIDES/REFERENCES edges
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// repoGroupsChangeBody is one element of the groups-batch payload: the same
+// full-replacement write the per-repo PUT carries ({groupIds}), keyed by repo.
+type repoGroupsChangeBody struct {
+	RepoID   int64  `json:"repo_id"`
+	GroupIDs []uint `json:"group_ids"`
+}
+
+// handleSetRepoGroupsBatch applies several repos' full group replacements in ONE
+// transaction (platform hardening §4, review focus 5): per repo the EXISTING
+// per-repo PUT semantics — same validation (repo exists, every group id exists,
+// per-repo project overlay on entity:write), same store core (SetRepoGroupsTx
+// via SetRepoGroupsBatch) and the same audit granularity (one repo.groups.set
+// row per repo, byte-equal detail — the audit rows do NOT collapse into a
+// single batch row). Validation runs for the whole request BEFORE the
+// transaction opens; a rejected or failed batch writes nothing.
+func (s *Server) handleSetRepoGroupsBatch(c *fiber.Ctx) error {
+	var body struct {
+		Changes []repoGroupsChangeBody `json:"changes"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if len(body.Changes) == 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_BODY, errors.New("changes must not be empty"))
+	}
+
+	u := userOf(c)
+	type prepared struct {
+		repoID int64
+		uniq   []uint
+	}
+	preps := make([]prepared, 0, len(body.Changes))
+	seenRepo := make(map[int64]bool, len(body.Changes))
+	for _, ch := range body.Changes {
+		if ch.RepoID <= 0 {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("repo_id must be a positive integer, got %d", ch.RepoID))
+		}
+		// One full-replacement write per repo: two changes for the same repo would
+		// race inside the transaction with a winner decided by array order.
+		if seenRepo[ch.RepoID] {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("duplicate repo_id %d in changes", ch.RepoID))
+		}
+		seenRepo[ch.RepoID] = true
+		if _, err := s.St.GetRepo(ch.RepoID); err != nil {
+			return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
+		}
+		uniq := dedupeUintSlice(ch.GroupIDs)
+		if n := knotapi.CountGroupsByIDs(s.St.DB(), uniq); len(uniq) > 0 && n != int64(len(uniq)) {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "contains unknown group ID")
+		}
+		// Per-repo authorization, identical to the per-repo PUT (the overlay follows
+		// each repo's project; a denial aborts the whole batch before any write).
+		if _, err := s.requireProject(c, "entity:write", s.projectOfRepo(ch.RepoID)); err != nil {
+			return err
+		}
+		preps = append(preps, prepared{repoID: ch.RepoID, uniq: uniq})
+	}
+
+	changes := make([]store.RepoGroupsChange, len(preps))
+	for i, p := range preps {
+		changes[i] = store.RepoGroupsChange{RepoID: p.repoID, GroupIDs: p.uniq}
+	}
+	if err := s.St.SetRepoGroupsBatch(changes); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	// Audit after commit, one row per repo in change order — the exact action /
+	// entity / detail the sequential per-repo PUTs produce (review focus 5).
+	for _, p := range preps {
+		s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", p.repoID, fmt.Sprintf("group_ids=%v", p.uniq))
+	}
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true, "updated": len(preps)})
+}
+
+// dedupeUintSlice removes duplicates preserving first-appearance order (the
+// per-repo PUT's group-id dedup, shared with the batch path).
+func dedupeUintSlice(ids []uint) []uint {
+	seen := make(map[uint]bool, len(ids))
+	uniq := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	return uniq
 }
 
 // handleRepoGroupLinks returns the full attachment mapping (settings page resolves groupId->repos; read side,
@@ -2606,7 +2705,7 @@ func LogScvStepFailure(scope string, repoID int64, stats map[string]any) {
 	if esc == nil {
 		return
 	}
-	log.Printf("%s: scv structure failed for repo %d: %v", scope, repoID, esc)
+	logx.L().Error(fmt.Sprintf("%s: scv structure failed for repo %d: %v", scope, repoID, esc))
 }
 
 func fnvHash(a int64, b string) int64 {
@@ -3345,6 +3444,30 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 }
 
 // ---------- Design materials v2 (Task 6: enum / database design CRUD + confirm/reject) ----------
+
+// TODO(legacy-design-routes): remove the legacy mounts (/api/redis-keys*, /api/enum-designs*,
+// /api/database-designs*) once the dual-mount window documented by legacyDesignRouteRemovalWindow
+// closes — together with the legacy page-route redirects in web/src/router.ts. Error codes, audit
+// actions, graph edges and the RBAC matrix keep their historical names on both prefixes.
+const (
+	// legacyDesignRouteRemovalWindow documents how long the pre-rename design routes stay
+	// dual-mounted next to the canonical /api/design/{cache,db,enum}* surfaces (platform
+	// hardening spec §3): one version. Removing earlier breaks in-flight clients; keeping it
+	// longer defeats the rename.
+	legacyDesignRouteRemovalWindow = "one release after /api/design/{cache,db,enum} ships"
+)
+
+// mountCacheRoutes registers the cache design (redis key) handler set under one prefix: the list,
+// CRUD and the confirm/reject pair (spec D5 §4.4 semantics). Called twice — for the canonical
+// /design/cache and the legacy /redis-keys — so both URL surfaces share one behavior.
+func (s *Server) mountCacheRoutes(api fiber.Router, prefix string) {
+	api.Get(prefix, s.handleRedisKeys)
+	api.Post(prefix, s.handleCreateRedisKey)
+	api.Put(prefix+"/:id", s.handleUpdateRedisKey)
+	api.Delete(prefix+"/:id", s.handleDeleteRedisKey)
+	api.Post(prefix+"/:id/confirm", s.handleConfirmRedisKey)
+	api.Post(prefix+"/:id/reject", s.handleRejectRedisKey)
+}
 
 // mountDesignRoutes: one handler set dispatches to the two tables via the kind parameter.
 func (s *Server) mountDesignRoutes(api fiber.Router, prefix string, kind store.DesignKind) {
@@ -5117,8 +5240,35 @@ func (s *Server) handleAudit(c *fiber.Ctx) error {
 	if v := c.Query("before_id"); v != "" {
 		beforeID, _ = strconv.ParseInt(v, 10, 64)
 	}
+	// since/until time window (platform hardening §4): RFC3339 bounds, both optional,
+	// applied as WHERE before the keyset filter. A malformed timestamp is a coded 400,
+	// never a silently ignored parameter.
+	var since, until time.Time
+	for _, p := range []struct {
+		name string
+		val  string
+		dest *time.Time
+	}{
+		{"since", c.Query("since"), &since},
+		{"until", c.Query("until"), &until},
+	} {
+		if p.val == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, p.val)
+		if err != nil {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("%s must be an RFC3339 timestamp, got %q", p.name, p.val))
+		}
+		// PH-T5 review round 1: rows persist ts as UTC RFC3339 text ("...Z"), so an
+		// offset-form bound (e.g. +08:00) must be normalized to its UTC instant —
+		// kept as-is, the bound text compares lexically against the Z rows and the
+		// window is wrong (reviewer-reproduced 0-matches-should-be-1).
+		*p.dest = t.UTC()
+	}
 	list, err := s.St.ListAudit(store.AuditFilter{
 		EntityType: c.Query("entity_type"), EntityID: eid, BeforeID: beforeID, Limit: 300,
+		Since: since, Until: until,
 	})
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
@@ -5133,9 +5283,9 @@ func (s *Server) Run() error {
 	// previous process are marked failed — otherwise the running row never resolves and the re-entry-guard
 	// NOT EXISTS of EnqueuePerception would 409 that repo forever. Runs before the consumer starts.
 	if n, err := s.St.FailStalePerceptions(); err != nil {
-		log.Printf("perception: startup sweep failed: %v", err)
+		logx.L().Error(fmt.Sprintf("perception: startup sweep failed: %v", err))
 	} else if n > 0 {
-		log.Printf("perception: startup sweep — %d stale crashed tasks set to failed (interrupted by process restart)", n)
+		logx.L().Warn(fmt.Sprintf("perception: startup sweep — %d stale crashed tasks set to failed (interrupted by process restart)", n))
 	}
 	// Task 9: wire up the perception consumer — run = RunPerception (InProcess shares the same MCP
 	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the

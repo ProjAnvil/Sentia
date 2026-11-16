@@ -7,7 +7,6 @@ package graph
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/projanvil/vectra"
 
 	"sentia/internal/knotapi"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
@@ -71,11 +71,11 @@ func (gr *Graph) loadSnapshotLocked() bool {
 	defer f.Close()
 	loaded, err := vectra.Load(f)
 	if err != nil {
-		log.Println("graph: snapshot corrupted, rebuilding")
+		logx.L().Warn("graph: snapshot corrupted, rebuilding")
 		return false
 	}
 	gr.g = loaded
-	log.Printf("graph: loaded from snapshot (%d nodes / %d edges)", loaded.NodeCount(), loaded.EdgeCount())
+	logx.L().Info(fmt.Sprintf("graph: loaded from snapshot (%d nodes / %d edges)", loaded.NodeCount(), loaded.EdgeCount()))
 	return true
 }
 
@@ -243,7 +243,7 @@ func (gr *Graph) Refresh() {
 func (gr *Graph) rebuildLocked() {
 	g, err := gr.rebuild()
 	if err != nil {
-		log.Println("graph: rebuild failed: ", err)
+		logx.L().Error("graph: rebuild failed: " + err.Error())
 		return
 	}
 	old := gr.g
@@ -251,7 +251,7 @@ func (gr *Graph) rebuildLocked() {
 	if old != nil {
 		_ = old.Close()
 	}
-	log.Printf("graph: rebuilt (%d nodes / %d edges)", g.NodeCount(), g.EdgeCount())
+	logx.L().Info(fmt.Sprintf("graph: rebuilt (%d nodes / %d edges)", g.NodeCount(), g.EdgeCount()))
 	gr.saveLocked()
 }
 

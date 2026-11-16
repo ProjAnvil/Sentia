@@ -365,7 +365,9 @@ watch(
 // pipelines keeps its mapping only for the disabled registry row's potential rollback — its route redirects.
 const MENU_PATHS: Record<string, string> = {
   features: '/features', 'system-requirements': '/system-requirements', workflows: '/workflows', pipelines: '/pipelines', apis: '/apis',
-  'redis-keys': '/redis-keys', 'enum-designs': '/enum-designs', 'database-designs': '/database-designs',
+  // Menu KEYS stay the RBAC matrix's historical ids; only the mapped page paths moved to
+  // /design/* (platform hardening §3 rename).
+  'redis-keys': '/design/cache', 'enum-designs': '/design/enum', 'database-designs': '/design/db',
   'test-cases': '/test-cases', defects: '/defects', sprints: '/sprints',
   releases: '/releases', chat: '/chat', 'knowledge-base': '/knowledge-base',
   projects: '/materials/projects', repos: '/materials/repos', databases: '/materials/databases',

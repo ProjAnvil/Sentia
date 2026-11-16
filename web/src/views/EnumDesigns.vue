@@ -186,7 +186,8 @@ const { form, errors, run, reset } = useForm(
   { repo_id: null as number | null, name: '', code: '', description: '', values_json: '' },
 )
 
-// List projection of GET /enum-designs (project_id must ride along: the PUT echo below needs it)
+// List projection of GET /design/enum (project_id must ride along: the PUT echo below needs it;
+// renamed from /enum-designs in platform-hardening §3)
 interface EnumDesignRow {
   id: number
   repo_id: number
@@ -204,7 +205,7 @@ interface EnumDesignRow {
 // Everything else — dialog state machine, draft confirm/reject, delete, RBAC — is shared
 // in useDesignsCrud.
 const crud = useDesignsCrud<EnumDesignRow>({
-  apiBase: '/enum-designs',
+  apiBase: '/design/enum',
   displayName: (row) => row.code,
   i18nKeys: {
     rejectText: 'designs.rejectText', rejectTitle: 'designs.rejectTitle',
@@ -212,7 +213,7 @@ const crud = useDesignsCrud<EnumDesignRow>({
   },
   load: async (): Promise<{ list: EnumDesignRow[]; repos: any[] }> => {
     const [{ data: l }, { data: r }] = await Promise.all([
-      api.get('/enum-designs', { _silent: true }),
+      api.get('/design/enum', { _silent: true }),
       api.get('/repos', { _silent: true, _skipProject: true }),
     ])
     return { list: l || [], repos: r || [] }

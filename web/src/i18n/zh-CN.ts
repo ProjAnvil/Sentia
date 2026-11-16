@@ -749,7 +749,9 @@ export default {
     delGroupConfirm: '删除分组「{name}」？组内 {n} 个接口将一并删除。',
     groupDeletedToast: '分组已删除',
     attachSavedToast: '挂靠已保存，图谱将重建',
-    attachFailedToast: '第 {n} 个代码库挂靠失败，已停止。列表已刷新为最新状态，可直接重试剩余项',
+    // Batch transport (platform hardening T5): the single-transaction batch PUT is all-or-nothing —
+    // a failure writes nothing, so the old "stopped at repo #{n}, retry the remainder" copy no longer applies.
+    attachFailedToast: '批量挂靠保存失败，未写入任何变更。列表已刷新为最新状态，可直接重试',
     delApiConfirm: '删除接口 {name}？',
     dupToast: '已复制',
     importedToast: '已导入 {n} 个接口',

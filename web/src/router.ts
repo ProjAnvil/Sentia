@@ -21,9 +21,18 @@ const routes: RouteRecordRaw[] = [
       { path: 'pipelines/new', component: () => import('./views/PipelinesNew.vue') },
       { path: 'pipelines/:id', component: () => import('./views/PipelineDetail.vue') },
       { path: 'apis', component: () => import('./views/APIs.vue') },
-      { path: 'redis-keys', component: () => import('./views/RedisKeys.vue') },
-      { path: 'enum-designs', component: () => import('./views/EnumDesigns.vue') },
-      { path: 'database-designs', component: () => import('./views/DatabaseDesigns.vue') },
+      // Design pages renamed to /design/* (platform hardening §3: URLs must not leak the
+      // redis-keys implementation noun; the essence is cache design). The legacy paths below
+      // redirect so old bookmarks keep working (same pattern as the materials migration).
+      { path: 'design/cache', component: () => import('./views/RedisKeys.vue') },
+      { path: 'design/enum', component: () => import('./views/EnumDesigns.vue') },
+      { path: 'design/db', component: () => import('./views/DatabaseDesigns.vue') },
+      // Function redirects carry the query over explicitly (?project/?focus/?keyword deep
+      // links feed mount-time consumers — Layout project sync, the pages' focus locate) —
+      // PH-T3 review: don't rely on vue-router's redirect query inheritance.
+      { path: 'redis-keys', redirect: (to) => ({ path: '/design/cache', query: to.query }) },
+      { path: 'enum-designs', redirect: (to) => ({ path: '/design/enum', query: to.query }) },
+      { path: 'database-designs', redirect: (to) => ({ path: '/design/db', query: to.query }) },
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
       // Defects (sidebar IA §11): list + detail; menu sits between test-cases and releases
       { path: 'defects', component: () => import('./views/Defects.vue') },

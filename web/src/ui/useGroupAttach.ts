@@ -1,13 +1,23 @@
-// Group-attach symmetric-difference write-back (P1-2 §A1): absorbs two implementations from APIs.vue
-// (saveGroupAttach symmetric difference / attachNewGroup pure append), semantics unchanged:
+// Group-attach symmetric-difference write-back (P1-2 §A1), batch transport
+// (platform hardening T5): absorbs two implementations from APIs.vue
+// (saveGroupAttach symmetric difference / attachNewGroup pure append).
 //   full mapping M = GET /repo-groups; affected repos = { r : G ∈ M[r] } Δ S
-//   for each affected r, write back the full ids = G ∈ M[r] ? M[r]\{G} : M[r]∪{G}; never drops other groups.
-// One PUT per repo; stop on failure without rollback (the modal stays open so a retry can resume from the latest mapping).
+//   for each affected r, change = full ids = G ∈ M[r] ? M[r]\{G} : M[r]∪{G}; never drops other groups.
+// The per-repo PUT loop collapsed into ONE PUT /repos/groups-batch — the server
+// applies the same per-repo full write-backs in a single transaction, so a
+// failure is all-or-nothing (no mid-way partial state to resume from; retry
+// re-runs the same symmetric difference against the latest mapping).
 import { api } from '../api/http'
 
 interface RepoGroupLink {
   repo_id: number
   group_id: number
+}
+
+// One element of the batch payload: the full desired group ids for a repo.
+interface RepoGroupsChange {
+  repo_id: number
+  group_ids: number[]
 }
 
 async function fetchByRepo(): Promise<Map<number, number[]>> {
@@ -19,50 +29,55 @@ async function fetchByRepo(): Promise<Map<number, number[]>> {
   return byRepo
 }
 
-// Save group G's attach checkboxes (selection S). onProgress(done, total) fires after each PUT
-// (done starts at 0, total = number of affected repos). Mid-way failure returns { ok:false, done }.
+// Save group G's attach checkboxes (selection S). onProgress(done, total) fires
+// before and after the single batch request (total = number of changed repos;
+// the server writes them in one transaction, so there is no mid-way progress).
+// Failure returns { ok:false, done:0 } — nothing was written.
 export async function saveGroupAttach(
   gid: number,
   selectedIds: number[],
   opts?: { onProgress?: (done: number, total: number) => void },
 ): Promise<{ ok: boolean; done: number }> {
   const byRepo = await fetchByRepo()
-  const affected: number[] = []
+  const changes: RepoGroupsChange[] = []
   for (const [rid, gids] of byRepo) {
-    if (gids.includes(gid) && !selectedIds.includes(rid)) affected.push(rid) // was attached but unchecked → detach
+    if (gids.includes(gid) && !selectedIds.includes(rid)) {
+      changes.push({ repo_id: rid, group_ids: gids.filter((x) => x !== gid) }) // was attached but unchecked → detach
+    }
   }
   for (const rid of selectedIds) {
-    if (!(byRepo.get(rid) || []).includes(gid)) affected.push(rid) // newly checked but not attached → attach
-  }
-  const total = affected.length
-  let done = 0
-  opts?.onProgress?.(done, total)
-  for (const rid of affected) {
-    const cur = byRepo.get(rid) || []
-    const ids = cur.includes(gid) ? cur.filter((x) => x !== gid) : [...cur, gid]
-    try {
-      await api.put(`/repos/${rid}/groups`, { groupIds: ids })
-    } catch {
-      return { ok: false, done }
+    if (!(byRepo.get(rid) || []).includes(gid)) {
+      changes.push({ repo_id: rid, group_ids: [...(byRepo.get(rid) || []), gid] }) // newly checked but not attached → attach
     }
-    done++
-    opts?.onProgress?.(done, total)
   }
-  return { ok: true, done }
+  const total = changes.length
+  opts?.onProgress?.(0, total)
+  if (total === 0) return { ok: true, done: 0 }
+  try {
+    await api.put('/repos/groups-batch', { changes })
+  } catch {
+    return { ok: false, done: 0 }
+  }
+  opts?.onProgress?.(total, total)
+  return { ok: true, done: total }
 }
 
-// Attaching after creating a new group: for each checked repo "GET current groups → append the new group → PUT full write-back"
-// (the new group had no attachments, so it degrades to a pure append). Returns the count of repos written; mid-way failure returns null.
+// Attaching after creating a new group: one mapping fetch replaces the per-repo
+// GETs, then ONE batch PUT appends the new group to each picked repo's current
+// groups (the new group had no attachments, so it degrades to a pure append —
+// repos somehow already carrying the gid keep their ids unchanged, idempotent
+// like the old per-repo write). Returns the count of repos written; failure
+// (mapping fetch or PUT) returns null.
 export async function attachNewGroup(gid: number, repoIds: number[]): Promise<number | null> {
-  let n = 0
-  for (const rid of repoIds) {
-    try {
-      const cur: number[] = (await api.get(`/repos/${rid}/groups`)).data.groupIds || []
-      await api.put(`/repos/${rid}/groups`, { groupIds: cur.includes(gid) ? cur : [...cur, gid] })
-      n++
-    } catch {
-      return null
-    }
+  try {
+    const byRepo = await fetchByRepo()
+    const changes = repoIds.map((rid) => {
+      const cur = byRepo.get(rid) || []
+      return { repo_id: rid, group_ids: cur.includes(gid) ? cur : [...cur, gid] }
+    })
+    if (changes.length) await api.put('/repos/groups-batch', { changes })
+    return changes.length
+  } catch {
+    return null
   }
-  return n
 }

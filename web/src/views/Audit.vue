@@ -13,7 +13,9 @@
       <span class="text-xs text-base-content/40">{{ t('audit.filterScope', { n: combined.length }) }}</span>
     </div>
 
-    <!-- Client-side filter bar (applies to loaded records; no network requests, no debounce needed) -->
+    <!-- Client-side filter bar (applies to loaded records; no network requests, no debounce needed).
+         The time range is NOT client-side anymore: the quick chips below refetch with a
+         server-side since window (platform hardening T5). -->
     <div class="flex flex-wrap items-center gap-2 mb-3">
       <label class="flex items-center gap-1">
         <span class="text-xs text-base-content/60">{{ t('audit.user') }}</span>
@@ -29,15 +31,27 @@
           <option v-for="a in actionOptions" :key="a" :value="a">{{ a }}</option>
         </select>
       </label>
-      <label class="flex items-center gap-1">
-        <span class="text-xs text-base-content/60">{{ t('audit.timeRange') }}</span>
-        <select v-model="fRange" class="select select-bordered select-sm w-32">
-          <option value="all">{{ t('audit.all') }}</option>
-          <option value="today">{{ t('audit.today') }}</option>
-          <option value="7d">{{ t('audit.last7d') }}</option>
-          <option value="30d">{{ t('audit.last30d') }}</option>
-        </select>
-      </label>
+    </div>
+
+    <!-- Server-side since quick chips (platform hardening T5): today / last-7-days /
+         last-30-days refetch /audit?since=<RFC3339> (inclusive lower bound, applied
+         before the keyset cursor); the all chip drops the param. until stays
+         server-supported but has no UI (spec §4). -->
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <span class="text-xs text-base-content/60">{{ t('audit.timeRange') }}</span>
+      <div class="join" role="group" :aria-label="t('audit.timeRange')">
+        <button
+          v-for="opt in rangeOptions"
+          :key="opt.value"
+          type="button"
+          class="btn btn-xs join-item"
+          :class="quickRange === opt.value ? 'btn-primary' : 'btn-ghost'"
+          :aria-pressed="quickRange === opt.value"
+          @click="quickRange = opt.value"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
     </div>
 
     <DataTable
@@ -87,10 +101,32 @@ import DataTable from '../ui/DataTable.vue'
 
 const { t } = useI18n()
 
+// Server-side since window (platform hardening T5): the active quick chip's
+// RFC3339 lower bound, or undefined for the all chip. Refetches on every change;
+// the keyset cursor (loadOlder) carries it along so older batches stay in-window.
+const quickRange = ref<'all' | 'today' | '7d' | '30d'>('all')
+const rangeOptions = computed(() => [
+  { value: 'all' as const, label: t('audit.all') },
+  { value: 'today' as const, label: t('audit.today') },
+  { value: '7d' as const, label: t('audit.last7d') },
+  { value: '30d' as const, label: t('audit.last30d') },
+])
+
+function sinceParam(): string | undefined {
+  if (quickRange.value === 'all') return undefined
+  const now = new Date()
+  if (quickRange.value === 'today') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
+  }
+  const days = quickRange.value === '7d' ? 7 : 30
+  return new Date(now.getTime() - days * 86400000).toISOString()
+}
+
 // E5: data keeps the first 300 rows; older is a keyset-appended batch (unshifted onto the head of the displayed list).
 // before_id always takes "the smallest id in the current list" (including older).
 const { data, loading, error, reload } = useAsyncPage(async () => {
-  const { data } = await api.get('/audit', { _silent: true })
+  const since = sinceParam()
+  const { data } = await api.get('/audit', { params: since ? { since } : undefined, _silent: true })
   return data || []
 })
 const older = ref<any[]>([])
@@ -111,7 +147,11 @@ async function loadOlder() {
   if (!Number.isFinite(before)) return
   loadingOlder.value = true
   try {
-    const { data: batch } = await api.get('/audit', { params: { before_id: before }, _silent: true })
+    const since = sinceParam()
+    const { data: batch } = await api.get('/audit', {
+      params: since ? { before_id: before, since } : { before_id: before },
+      _silent: true,
+    })
     const rows: any[] = batch || []
     if (!rows.length) {
       reachedEnd.value = true
@@ -134,41 +174,33 @@ const page = ref(1)
 const keyword = ref('')
 const fUser = ref('')
 const fAction = ref('')
-const fRange = ref('all')
 
 const userOptions = computed(() => [...new Set(combined.value.map((r) => r.user_name).filter(Boolean))].sort())
 const actionOptions = computed(() => [...new Set(combined.value.map((r) => r.action).filter(Boolean))].sort())
 
-function inRange(ts: string): boolean {
-  if (fRange.value === 'all') return true
-  const t = new Date(ts).getTime()
-  if (Number.isNaN(t)) return true // parse failure passes conservatively to avoid wiping the whole table
-  const now = new Date()
-  if (fRange.value === 'today') {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-    return t >= d
-  }
-  const days = fRange.value === '7d' ? 7 : 30
-  return t >= now.getTime() - days * 86400000
-}
-
+// User/action stay client-side over the loaded rows (the since window already
+// narrowed the server result set).
 const filtered = computed(() =>
   combined.value.filter(
-    (r) =>
-      (!fUser.value || r.user_name === fUser.value) &&
-      (!fAction.value || r.action === fAction.value) &&
-      inRange(r.ts),
+    (r) => (!fUser.value || r.user_name === fUser.value) && (!fAction.value || r.action === fAction.value),
   ),
 )
 
-// Any filter change → immediately back to page 1 (clearing filters does not reset loaded data)
-watch([fUser, fAction, fRange], () => (page.value = 1))
+// Any client filter change → immediately back to page 1 (clearing filters does not reset loaded data)
+watch([fUser, fAction], () => (page.value = 1))
+
+// A since chip change is a new server query: reset the keyset stack and page,
+// then refetch (the window applies before the keyset cursor server-side).
+watch(quickRange, () => {
+  page.value = 1
+  void reloadAll()
+})
 
 // Clear filters: one-click reset of filters and search, back to page 1 full data
 function clearFilters() {
   fUser.value = ''
   fAction.value = ''
-  fRange.value = 'all'
+  quickRange.value = 'all'
   keyword.value = ''
   page.value = 1
 }

@@ -4,7 +4,6 @@ package knotapi
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"sentia/internal/logx"
 	"sentia/internal/model"
 )
 
@@ -99,7 +99,7 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 		return fmt.Errorf("count Knot APIs: %w", err)
 	}
 	if knotN > 0 {
-		log.Printf("knotapi: Knot tables already hold %d APIs, skipping legacy apis-table migration", knotN)
+		logx.L().Info(fmt.Sprintf("knotapi: Knot tables already hold %d APIs, skipping legacy apis-table migration", knotN))
 		return nil
 	}
 	// RepoID -> repo name (group name); deleted repos get a "repo-<id>" placeholder so no data is lost.
@@ -152,8 +152,8 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 	if err != nil {
 		return fmt.Errorf("migrate legacy APIs (%d total, rolled back): %w", len(legacy), err)
 	}
-	log.Printf("knotapi: legacy apis-table migration complete: %d APIs / %d groups (legacy table kept for later manual cleanup)",
-		len(legacy), len(groups))
+	logx.L().Info(fmt.Sprintf("knotapi: legacy apis-table migration complete: %d APIs / %d groups (legacy table kept for later manual cleanup)",
+		len(legacy), len(groups)))
 	return nil
 }
 
@@ -209,7 +209,7 @@ func BackfillRepoGroups(db *gorm.DB) error {
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(links, 200).Error; err != nil {
 		return fmt.Errorf("backfill repo-group associations: %w", err)
 	}
-	log.Printf("knotapi: repo_groups backfill complete: added %d same-name links", len(links))
+	logx.L().Info(fmt.Sprintf("knotapi: repo_groups backfill complete: added %d same-name links", len(links)))
 	return nil
 }
 

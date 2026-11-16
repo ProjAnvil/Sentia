@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 
@@ -18,6 +17,7 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 
 	"sentia/internal/knotapi"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/secrets"
 	"sentia/internal/store"
@@ -300,7 +300,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		return err
 	}
 	if err := eng.Resume(context.Background(), run.ID); err != nil {
-		log.Println("demo: workflow B1 执行告警: ", err)
+		logx.L().Warn("demo: workflow B1 执行告警: " + err.Error())
 	}
 	// 8. Knowledge-archive prerequisite (e2e / dev instances): the demo run stops at the B1 gate, so
 	// the engine archive trigger points (B4 freeze / B8 publish) never fire. Fabricate the "frozen +
@@ -407,7 +407,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := saveAndIndexKnowledge(st, relRec); err != nil {
 		return err
 	}
-	log.Printf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d", project.ID, len(services), len(apis), len(users), feature.ID, run.ID)
+	logx.L().Info(fmt.Sprintf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d", project.ID, len(services), len(apis), len(users), feature.ID, run.ID))
 	return nil
 }
 
@@ -426,7 +426,7 @@ func saveAndIndexKnowledge(st *store.Store, rec *model.KnowledgeRecord) error {
 		return err
 	}
 	if err := st.IndexKnowledgeRecord(rec); err != nil {
-		log.Printf("demo: 归档索引写入告警 (record %d): %v", rec.ID, err)
+		logx.L().Warn(fmt.Sprintf("demo: 归档索引写入告警 (record %d): %v", rec.ID, err))
 	}
 	return nil
 }

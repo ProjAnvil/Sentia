@@ -6,10 +6,12 @@
 //   - the raw checkbox list is replaced by launcher + committed-selection summary;
 //   - search filters the picker list server-side (GET /repos?q= envelope mock);
 //   - save payload equivalence (the regression guard), both flows byte-equal:
-//     · create → POST /knot/groups {name} then attachNewGroup per picked repo
-//       (GET current groups → PUT full write-back appending the new gid), exact order;
+//     · create → POST /knot/groups {name} then attachNewGroup: ONE mapping fetch +
+//       ONE batch PUT appending the new gid to each picked repo (platform hardening
+//       T5; per-repo GET+PUT collapsed into the single-transaction endpoint);
 //     · rename → PATCH /knot/groups/:id {name} then saveGroupAttach symmetric
-//       difference (detach PUT then attach PUT, other groups' links untouched);
+//       difference as ONE batch PUT (detach change then attach change, mapping/pick
+//       order, other groups' links untouched);
 //   - picker cancel restores the committed selection (summary unchanged, later save
 //     posts the committed ids, not the canceled edits);
 //   - picker project facet WIRED (final review I3): opening the picker loads the
@@ -146,8 +148,8 @@ describe('GroupModal — RepoPicker adoption (multi, launcher + committed summar
   })
 })
 
-describe('GroupModal — create flow payload byte-equal (attachNewGroup per-repo loop)', () => {
-  it('创建: POST {name} then GET+PUT per picked repo (append new gid); saved emits [gid, count]', async () => {
+describe('GroupModal — create flow payload byte-equal (attachNewGroup batch transport)', () => {
+  it('创建: POST {name} then ONE mapping fetch + ONE batch PUT (append new gid); saved emits [gid, count]', async () => {
     const w = mountModal()
     openModal(w)
     await flushPromises()
@@ -159,7 +161,7 @@ describe('GroupModal — create flow payload byte-equal (attachNewGroup per-repo
     expect(w.findAll('dialog[open]')).toHaveLength(1) // picker closed, group modal stays
     expect(w.text()).toContain('已挂靠 2 个代码库') // committed summary
     expect(w.text()).toContain('alpha-core') // committed names visible (badge summary)
-    // commit: name + create → POST then per-repo append loop in pick order
+    // commit: name + create → POST then ONE mapping fetch + ONE batch PUT in pick order
     await w.find('input[placeholder="如：订单服务"]').setValue('风控组')
     await modalBtn(w, '创建').trigger('click')
     await flushPromises()
@@ -167,18 +169,16 @@ describe('GroupModal — create flow payload byte-equal (attachNewGroup per-repo
       'GET /projects', // facet option list (useProject store, once per mount)
       'GET /repos', // picker page 1 on open
       'POST /knot/groups {"name":"风控组"}',
-      'GET /repos/1/groups', // attachNewGroup: read current groups
-      'PUT /repos/1/groups {"groupIds":[7]}', // append the new gid (full write-back)
-      'GET /repos/3/groups',
-      'PUT /repos/3/groups {"groupIds":[7]}',
+      'GET /repo-groups', // attachNewGroup: one mapping fetch replaces the per-repo GETs
+      'PUT /repos/groups-batch {"changes":[{"repo_id":1,"group_ids":[7]},{"repo_id":3,"group_ids":[7]}]}',
     ])
     expect(w.emitted('saved')![0]).toEqual([7, 2]) // new gid + attached count
     expect(w.findAll('dialog[open]')).toHaveLength(0) // closed after create
   })
 })
 
-describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetric difference)', () => {
-  it('重命名 保存: PATCH {name} then mapping fetch + detach PUT before attach PUT; other groups untouched', async () => {
+describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetric difference, batch transport)', () => {
+  it('重命名 保存: PATCH {name} then mapping fetch + ONE batch PUT (detach change before attach change); other groups untouched', async () => {
     const w = mountModal()
     openModal(w, { id: 7, name: '支付' }) // rename: prefilled name + attaches [2,3]
     await flushPromises()
@@ -195,14 +195,14 @@ describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetr
     await modalBtn(w, '保存').trigger('click') // rename footer button
     await flushPromises()
     // desired [2,1] vs current {2,3}: PATCH first, then detach 3 (mapping order), attach 1;
-    // repo4's group-8 link is never rewritten. Byte-equal to the pre-replacement flow.
+    // repo4's group-8 link never appears in a change. ONE batch PUT carries both
+    // changes (per-repo semantics applied server-side in a single transaction).
     expect(callLog).toEqual([
       'GET /projects', // facet option list (useProject store, once per mount)
       'GET /repos', // picker page 1 on open
       'PATCH /knot/groups/7 {"name":"支付"}',
       'GET /repo-groups',
-      'PUT /repos/3/groups {"groupIds":[]}', // cur [7] minus 7 → detach
-      'PUT /repos/1/groups {"groupIds":[7]}', // cur [] plus 7 → attach
+      'PUT /repos/groups-batch {"changes":[{"repo_id":3,"group_ids":[]},{"repo_id":1,"group_ids":[7]}]}',
     ])
     expect(w.emitted('saved')![0]).toEqual([null, null]) // rename path: refresh only
     expect(w.findAll('dialog[open]')).toHaveLength(0)
@@ -239,8 +239,7 @@ describe('GroupModal — picker cancel restores the committed selection', () => 
     await modalBtn(w, '创建').trigger('click')
     await flushPromises()
     expect(callLog.filter((l) => l.startsWith('PUT'))).toEqual([
-      'PUT /repos/1/groups {"groupIds":[7]}',
-      'PUT /repos/2/groups {"groupIds":[7]}',
+      'PUT /repos/groups-batch {"changes":[{"repo_id":1,"group_ids":[7]},{"repo_id":2,"group_ids":[7]}]}',
     ])
   })
 })

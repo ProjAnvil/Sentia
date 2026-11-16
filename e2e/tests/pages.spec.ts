@@ -45,7 +45,7 @@ const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<
     },
   },
   {
-    path: '/redis-keys',
+    path: '/design/cache',
     name: '缓存设计',
     check: async (p) => {
       await expect(p.getByRole('button', { name: '录入 Key 设计' })).toBeVisible()

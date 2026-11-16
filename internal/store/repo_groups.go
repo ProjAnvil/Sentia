@@ -7,9 +7,9 @@ import (
 	"sentia/internal/model"
 )
 
-// SetRepoGroups fully replaces a repo's group associations (dedup, then delete+insert in a transaction; empty list = clear).
-func (s *Store) SetRepoGroups(repoID int64, groupIDs []uint) error {
-	// dedup (duplicate rows would hit the unique constraint under the composite primary key)
+// dedupeGroupIDs removes duplicates (duplicate rows would hit the unique
+// constraint under the composite primary key), preserving first-appearance order.
+func dedupeGroupIDs(groupIDs []uint) []uint {
 	seen := make(map[uint]bool, len(groupIDs))
 	uniq := make([]uint, 0, len(groupIDs))
 	for _, id := range groupIDs {
@@ -18,18 +18,53 @@ func (s *Store) SetRepoGroups(repoID int64, groupIDs []uint) error {
 			uniq = append(uniq, id)
 		}
 	}
+	return uniq
+}
+
+// setRepoGroupsTx is the shared per-repo full-replacement core (delete+insert on
+// the caller's DB handle; empty list = clear). Both the single-repo PUT and the
+// batch endpoint run this exact code so their semantics cannot drift.
+func setRepoGroupsTx(tx *gorm.DB, repoID int64, groupIDs []uint) error {
+	uniq := dedupeGroupIDs(groupIDs)
+	if err := tx.Where("repo_id = ?", repoID).Delete(&model.RepoGroup{}).Error; err != nil {
+		return err
+	}
+	if len(uniq) == 0 {
+		return nil
+	}
+	rows := make([]model.RepoGroup, len(uniq))
+	for i, gid := range uniq {
+		rows[i] = model.RepoGroup{RepoID: repoID, GroupID: gid}
+	}
+	return tx.Create(&rows).Error
+}
+
+// SetRepoGroups fully replaces a repo's group associations (dedup, then delete+insert in a transaction; empty list = clear).
+func (s *Store) SetRepoGroups(repoID int64, groupIDs []uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("repo_id = ?", repoID).Delete(&model.RepoGroup{}).Error; err != nil {
-			return err
+		return setRepoGroupsTx(tx, repoID, groupIDs)
+	})
+}
+
+// RepoGroupsChange is one full-replacement write inside a batch (platform
+// hardening §4): the same payload the per-repo PUT carries for that repo.
+type RepoGroupsChange struct {
+	RepoID   int64
+	GroupIDs []uint
+}
+
+// SetRepoGroupsBatch applies full-replacement writes for several repos in ONE
+// transaction (platform hardening §4): per repo the exact SetRepoGroups
+// semantics via the shared core. All-or-nothing — a failure on any repo rolls
+// back every change.
+func (s *Store) SetRepoGroupsBatch(changes []RepoGroupsChange) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		for _, ch := range changes {
+			if err := setRepoGroupsTx(tx, ch.RepoID, ch.GroupIDs); err != nil {
+				return err
+			}
 		}
-		if len(uniq) == 0 {
-			return nil
-		}
-		rows := make([]model.RepoGroup, len(uniq))
-		for i, gid := range uniq {
-			rows[i] = model.RepoGroup{RepoID: repoID, GroupID: gid}
-		}
-		return tx.Create(&rows).Error
+		return nil
 	})
 }
 

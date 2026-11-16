@@ -7,13 +7,14 @@ package main
 import (
 	"context"
 	"flag"
-	"log"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"sentia/internal/agent"
+	"sentia/internal/logx"
 	"sentia/internal/secrets"
 	"sentia/internal/server"
 	"sentia/internal/store"
@@ -28,27 +29,43 @@ func agentCmd() {
 
 	pollInterval, err := time.ParseDuration(*interval)
 	if err != nil {
-		log.Fatalf("invalid --interval %q: %v", *interval, err)
+		logx.Fatalf("invalid --interval %q: %v", *interval, err)
 	}
 	if pollInterval <= 0 {
-		log.Fatalf("invalid --interval %q: must be a positive duration", *interval)
+		logx.Fatalf("invalid --interval %q: must be a positive duration", *interval)
+	}
+
+	// Logging first (before any store open) so every later line lands in
+	// <dataDir>/logs (platform hardening T2).
+	logx.Setup(*dataDir)
+
+	// One-shot adoption of a legacy ./data instance (final review I1): the same
+	// pre-store slot as serve(), with identical safety. Without it, a legacy
+	// machine that runs `sentia agent` first would create the default root's
+	// sentia.db and .secret_key itself — permanently defeating adoption
+	// condition 2 (an existing target DB means "not empty") and leaving a later
+	// serve boot EMPTY, the exact bug this branch fixes. A failure is fatal,
+	// same as serve: never continue into a fresh default-root instance while
+	// the user's data sits in ./data.
+	if _, err := server.MaybeAdoptLegacyDataDir(*dataDir); err != nil {
+		logx.Fatal("legacy data directory adoption failed: ", err)
 	}
 
 	// Wiring order mirrors serve(): MkdirAll -> secrets -> openStoreWithEmbedder
 	// (store.Open -> SetVault -> Seed -> settings-driven embedder + index maintenance).
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		log.Fatal("secret key init failed: ", err)
+		logx.Fatal("secret key init failed: ", err)
 	}
 	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
 		st.SetVault(vault)
 		return st.Seed()
 	})
 	if err != nil {
-		log.Fatal(err)
+		logx.Fatal(err)
 	}
 	defer st.Close()
 
@@ -59,14 +76,14 @@ func agentCmd() {
 	agent.RegisterExecutor(agent.NewClaudeExecutor(st.GetSetting))
 	ex, err := agent.FindExecutor("claude")
 	if err != nil {
-		log.Fatal("executor assembly failed: ", err)
+		logx.Fatal("executor assembly failed: ", err)
 	}
 	if ok, reason := ex.Available(); ok {
-		log.Printf("executor probe: %s available", ex.Name())
+		logx.L().Info(fmt.Sprintf("executor probe: %s available", ex.Name()))
 	} else {
-		log.Printf("executor probe: %s unavailable: %s", ex.Name(), reason)
+		logx.L().Warn(fmt.Sprintf("executor probe: %s unavailable: %s", ex.Name(), reason))
 		if *once {
-			log.Println("warning: no executor available in --once mode; no pipeline claimed, exiting (code 0)")
+			logx.L().Warn("warning: no executor available in --once mode; no pipeline claimed, exiting (code 0)")
 			return
 		}
 	}
@@ -76,9 +93,9 @@ func agentCmd() {
 
 	if *once {
 		if r.RunOnce(context.Background()) {
-			log.Println("[runner] single round complete")
+			logx.L().Info("[runner] single round complete")
 		} else {
-			log.Println("[runner] no pipeline to run")
+			logx.L().Info("[runner] no pipeline to run")
 		}
 		return
 	}
@@ -87,7 +104,7 @@ func agentCmd() {
 	// in-flight pipeline finalizes per T7 interruption semantics (stored paused/cancelled not overwritten; the rest land failed).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Printf("sentia agent started (data=%s, interval=%s); Ctrl+C to exit", *dataDir, pollInterval)
+	logx.L().Info(fmt.Sprintf("sentia agent started (data=%s, interval=%s); Ctrl+C to exit", *dataDir, pollInterval))
 	r.Loop(ctx)
-	log.Println("sentia agent exited")
+	logx.L().Info("sentia agent exited")
 }

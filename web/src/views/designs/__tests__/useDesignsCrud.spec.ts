@@ -35,7 +35,7 @@ const ROW: Row = { id: 7, name: 'core_banking', status: 'draft', source: 'ai' }
 // how reload() (every mutation ends with one) is asserted.
 function makeCrud(overrides: Partial<DesignsCrudConfig<Row>> = {}, admin = true) {
   const cfg: DesignsCrudConfig<Row> = {
-    apiBase: '/database-designs',
+    apiBase: '/design/db',
     displayName: (r) => r.name,
     i18nKeys: {
       rejectText: 'designs.rejectText', rejectTitle: 'designs.rejectTitle',
@@ -116,7 +116,7 @@ describe('useDesignsCrud — submit()', () => {
     const run = vi.fn(async (fn: () => Promise<void>) => { await fn() })
     await crud.submit(run, { name: 'renamed', description: 'd' })
     expect(apiPut).toHaveBeenCalledTimes(1)
-    expect(apiPut).toHaveBeenCalledWith('/database-designs/7', { id: 7, repo_id: 7, name: 'renamed' })
+    expect(apiPut).toHaveBeenCalledWith('/design/db/7', { id: 7, repo_id: 7, name: 'renamed' })
     expect(cfg.buildPutBody).toHaveBeenCalledWith(ROW, { name: 'renamed', description: 'd' })
     expect(crud.dlg.value).toBe(false)
     expect(cfg.load).toHaveBeenCalledTimes(2) // mount + reload after save
@@ -129,7 +129,7 @@ describe('useDesignsCrud — submit()', () => {
     const run = vi.fn(async (fn: () => Promise<void>) => { await fn() })
     await crud.submit(run, { repo_id: 1, name: 'new' })
     expect(apiPut).not.toHaveBeenCalled()
-    expect(apiPost).toHaveBeenCalledWith('/database-designs', { repo_id: 1, name: 'new' })
+    expect(apiPost).toHaveBeenCalledWith('/design/db', { repo_id: 1, name: 'new' })
     expect(crud.dlg.value).toBe(false)
   })
 
@@ -150,7 +150,7 @@ describe('useDesignsCrud — row actions request matrix', () => {
   it('confirmRow: POST {apiBase}/{id}/confirm then reload', async () => {
     const { crud, cfg } = makeCrud()
     await crud.confirmRow(ROW)
-    expect(apiPost).toHaveBeenCalledWith('/database-designs/7/confirm')
+    expect(apiPost).toHaveBeenCalledWith('/design/db/7/confirm')
     expect(cfg.load).toHaveBeenCalledTimes(2)
   })
 
@@ -177,7 +177,7 @@ describe('useDesignsCrud — row actions request matrix', () => {
     expect(text).toBe('拒绝后将删除该设计：core_banking')
     expect(title).toBe('拒绝设计')
     expect(opts).toEqual({ tone: 'danger', confirmText: '拒绝', cancelText: '取消' })
-    expect(apiPost).toHaveBeenCalledWith('/database-designs/7/reject')
+    expect(apiPost).toHaveBeenCalledWith('/design/db/7/reject')
   })
 
   it('del cancel: confirmDialog resolves false → ZERO delete requests', async () => {
@@ -195,15 +195,15 @@ describe('useDesignsCrud — row actions request matrix', () => {
     const [text, , opts] = confirmMock.mock.calls[0]
     expect(text).toBe('删除数据库设计 core_banking？')
     expect(opts).toEqual({ tone: 'danger', confirmText: '删除', cancelText: '取消' })
-    expect(apiDelete).toHaveBeenCalledWith('/database-designs/7')
+    expect(apiDelete).toHaveBeenCalledWith('/design/db/7')
     expect(cfg.load).toHaveBeenCalledTimes(2)
   })
 })
 
 describe('useDesignsCrud — apiBase parameterization', () => {
-  it('the enum config addresses /enum-designs with its own delete copy', async () => {
+  it('the enum config addresses /design/enum with its own delete copy', async () => {
     const { crud } = makeCrud({
-      apiBase: '/enum-designs',
+      apiBase: '/design/enum',
       displayName: (r) => (r as any).code ?? r.name,
       i18nKeys: {
         rejectText: 'designs.rejectText', rejectTitle: 'designs.rejectTitle',
@@ -212,7 +212,7 @@ describe('useDesignsCrud — apiBase parameterization', () => {
     })
     confirmMock.mockResolvedValue(true)
     await crud.del({ ...ROW, code: 'AccountStatus' } as any)
-    expect(apiDelete).toHaveBeenCalledWith('/enum-designs/7')
+    expect(apiDelete).toHaveBeenCalledWith('/design/enum/7')
     expect(confirmMock.mock.calls[0][0]).toBe('删除枚举设计 AccountStatus？')
     await flushPromises()
   })
@@ -274,7 +274,7 @@ const ENUM_ROW = {
 describe('DatabaseDesigns — PUT echo body (edit path, e2e blind spot)', () => {
   it('echoes repo_id/name/status/source from the row; database_id/description/tables_json from the form; NO project_id/code keys', async () => {
     const w = mountPage(DatabaseDesigns, {
-      '/database-designs': [DB_ROW],
+      '/design/db': [DB_ROW],
       '/repos': [{ id: 3, name: 'r3' }],
       '/databases': [{ id: 5, name: 'db5' }],
     })
@@ -284,7 +284,7 @@ describe('DatabaseDesigns — PUT echo body (edit path, e2e blind spot)', () => 
     })
     expect(apiPut).toHaveBeenCalledTimes(1)
     const [url, body] = apiPut.mock.calls[0]
-    expect(url).toBe('/database-designs/21')
+    expect(url).toBe('/design/db/21')
     expect(Object.keys(body).sort()).toEqual(
       ['database_id', 'description', 'id', 'name', 'repo_id', 'source', 'status', 'tables_json'].sort(),
     )
@@ -306,7 +306,7 @@ describe('DatabaseDesigns — PUT echo body (edit path, e2e blind spot)', () => 
 describe('EnumDesigns — PUT echo body (edit path, e2e blind spot)', () => {
   it('echoes repo_id/project_id/code/status/source from the row; name/description/values_json from the form; NO database_id/tables_json keys', async () => {
     const w = mountPage(EnumDesigns, {
-      '/enum-designs': [ENUM_ROW],
+      '/design/enum': [ENUM_ROW],
       '/repos': [{ id: 3, name: 'r3' }],
     })
     // Edit flow: enum name stays EDITABLE (unlike the DB page) — change it and save.
@@ -316,7 +316,7 @@ describe('EnumDesigns — PUT echo body (edit path, e2e blind spot)', () => {
     })
     expect(apiPut).toHaveBeenCalledTimes(1)
     const [url, body] = apiPut.mock.calls[0]
-    expect(url).toBe('/enum-designs/31')
+    expect(url).toBe('/design/enum/31')
     expect(Object.keys(body).sort()).toEqual(
       ['code', 'description', 'id', 'name', 'project_id', 'repo_id', 'source', 'status', 'values_json'].sort(),
     )

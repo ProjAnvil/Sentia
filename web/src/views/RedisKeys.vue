@@ -186,8 +186,8 @@ const { form, errors, run, reset } = useForm(
   { repo_id: null as number | null, feature_id: 0, key_pattern: '', ttl: '', value_struct: '', serialization: '', scenario: '' },
 )
 
-// List projection of GET /redis-keys (joins repo_name server-side; status/source power the
-// shared draft cells, spec §5.4)
+// List projection of GET /design/cache (joins repo_name server-side; status/source power the
+// shared draft cells, spec §5.4; renamed from /redis-keys in platform-hardening §3)
 interface RedisKeyRow {
   id: number
   repo_id: number
@@ -208,7 +208,7 @@ interface RedisKeyRow {
 // (repo_id/key_pattern immutable; status/source never travel: transitions go through
 // confirm/reject, §4.4).
 const crud = useDesignsCrud<RedisKeyRow>({
-  apiBase: '/redis-keys',
+  apiBase: '/design/cache',
   displayName: (row) => row.key_pattern,
   i18nKeys: {
     rejectText: 'designs.rejectText', rejectTitle: 'designs.rejectTitle',
@@ -216,7 +216,7 @@ const crud = useDesignsCrud<RedisKeyRow>({
   },
   load: async (): Promise<{ list: RedisKeyRow[]; repos: any[]; features: any[] }> => {
     const [{ data: l }, { data: r }, { data: f }] = await Promise.all([
-      api.get('/redis-keys', { _silent: true }),
+      api.get('/design/cache', { _silent: true }),
       api.get('/repos', { _silent: true, _skipProject: true }),
       api.get('/features', { _silent: true, _skipProject: true }),
     ])

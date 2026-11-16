@@ -7,7 +7,7 @@ import { login, DEV, authHeaders } from './helpers'
 test.describe('设计页（枚举/库表）', () => {
   test('枚举设计：中文创建 → 列表可见（含 JSON 校验拦截）→ 切英文文案变化', async ({ page }) => {
     await login(page, DEV)
-    await page.goto('/enum-designs')
+    await page.goto('/design/enum')
 
     // 侧栏菜单出现（menu_registry seed + 前端 MENU_PATHS 映射）
     await expect(page.locator('nav a', { hasText: '枚举设计' })).toBeVisible()
@@ -39,7 +39,7 @@ test.describe('设计页（枚举/库表）', () => {
     // 语言选择迁入设置·通用分区（2026-11-13 §C）：radio 行 endonym 文案稳定，选中即生效；切完回到本页断言。
     await page.goto('/settings/general')
     await page.getByRole('radio', { name: 'English' }).check()
-    await page.goto('/enum-designs')
+    await page.goto('/design/enum')
     await expect(page.locator('nav a', { hasText: 'Enum Designs' })).toBeVisible()
     await expect(page.locator('nav a', { hasText: '枚举设计' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'New Enum Design' })).toBeVisible()
@@ -54,7 +54,7 @@ test.describe('设计页（枚举/库表）', () => {
     const repos = await page.request.get('/api/repos', { headers }).then((r) => r.json())
     expect(repos.length).toBeGreaterThan(0)
     const stamp = Date.now()
-    const resp = await page.request.post('/api/database-designs', {
+    const resp = await page.request.post('/api/design/db', {
       headers,
       data: {
         repo_id: repos[0].id,
@@ -68,7 +68,7 @@ test.describe('设计页（枚举/库表）', () => {
     expect(resp.ok()).toBeTruthy()
     const created = await resp.json()
 
-    await page.goto('/database-designs')
+    await page.goto('/design/db')
     const row = page.locator('table tbody tr', { hasText: `e2e-库表草稿-${stamp}` })
     await expect(row).toBeVisible()
     // 草稿 badge + AI 生成来源 badge + 确认/拒绝操作组
@@ -84,7 +84,7 @@ test.describe('设计页（枚举/库表）', () => {
     await expect(row.getByRole('button', { name: '确认', exact: true })).toHaveCount(0)
     await expect(row.getByRole('button', { name: '拒绝', exact: true })).toHaveCount(0)
 
-    const after = await page.request.get('/api/database-designs', { headers }).then((r) => r.json())
+    const after = await page.request.get('/api/design/db', { headers }).then((r) => r.json())
     expect(after.find((d: any) => d.id === created.id)?.status).toBe('confirmed')
   })
 })

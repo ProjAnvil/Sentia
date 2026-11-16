@@ -4,10 +4,11 @@ package store
 import (
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"gorm.io/gorm"
+
+	"sentia/internal/logx"
 	"sentia/internal/model"
 )
 
@@ -239,7 +240,7 @@ func (s *Store) StalePausePipelines(olderThan time.Time) int64 {
 		Where("heartbeat_at < ?", olderThan).
 		Updates(map[string]any{"status": "paused"})
 	if res.Error != nil {
-		log.Printf("[store] StalePausePipelines(olderThan=%s): %v", olderThan.Format(time.RFC3339), res.Error)
+		logx.L().Error(fmt.Sprintf("[store] StalePausePipelines(olderThan=%s): %v", olderThan.Format(time.RFC3339), res.Error))
 		return 0
 	}
 	return res.RowsAffected

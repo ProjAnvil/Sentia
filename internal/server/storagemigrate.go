@@ -1,7 +1,7 @@
 // storagemigrate.go: the D7 storage-subtree migration — the background move of
-// the data subtree (repos/, scv/, materials.vg) to a new absolute root, with an
-// in-memory progress slot following the scanProgress precedent (Server field +
-// mutex; handlers serve copies, never pointers into the slot).
+// the data subtree (repos/, scv/, logs/, materials.vg) to a new absolute root,
+// with an in-memory progress slot following the scanProgress precedent (Server
+// field + mutex; handlers serve copies, never pointers into the slot).
 //
 // Endpoints:
 //   - POST /api/settings/storage/migrate {path} (admin only, handlePutSetting
@@ -40,6 +40,7 @@ import (
 
 	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
+	"sentia/internal/logx"
 )
 
 // Migration slot states (GET /settings/storage/migration): idle is synthesized
@@ -50,6 +51,22 @@ const (
 	migrateStateDone    = "done"
 	migrateStateFailed  = "failed"
 )
+
+// logsDirName is the logx file-sink subtree under the storage root; its move
+// is best-effort (see runStorageMigration) because the process itself holds
+// the active log file open.
+const logsDirName = "logs"
+
+// moveMigrateItem is runStorageMigration's per-item move seam; a var so tests
+// can inject a failure for exactly one item (the Windows locked-log case has
+// no hermetic unix analogue).
+var moveMigrateItem = moveTreeItem
+
+// warnLogsItemSkipped is the skip notice for a failed logs move; a var seam
+// for the same tests.
+var warnLogsItemSkipped = func(src string, err error) {
+	logx.L().Warn("logs directory left at old root; will be recreated at new root", "src", src, "err", err)
+}
 
 // storageMigrationSlot is the in-memory migration state served by GET
 // /settings/storage/migration: one slot per process (a single-admin operation),
@@ -209,8 +226,8 @@ func (s *Server) vgSourcePath() string {
 }
 
 // storageMigrateItems enumerates the movable entries under srcRoot (repos/,
-// scv/, the materials.vg snapshot), skipping missing ones, and pre-computes
-// each item's byte total (progress + the free-space precheck).
+// scv/, logs/, the materials.vg snapshot), skipping missing ones, and
+// pre-computes each item's byte total (progress + the free-space precheck).
 func storageMigrateItems(srcRoot, vgSrc, dstRoot string) []migrateItem {
 	if vgSrc == "" {
 		vgSrc = filepath.Join(srcRoot, materialsVGFile)
@@ -222,6 +239,9 @@ func storageMigrateItems(srcRoot, vgSrc, dstRoot string) []migrateItem {
 	}{
 		{"repos", filepath.Join(srcRoot, "repos"), true},
 		{"scv", filepath.Join(srcRoot, "scv"), true},
+		// logs/ (platform hardening T2): the logx file sink writes under the
+		// data dir, so a storage-root migration carries the history along.
+		{logsDirName, filepath.Join(srcRoot, logsDirName), true},
 		{materialsVGFile, vgSrc, false},
 	}
 	items := make([]migrateItem, 0, len(candidates))
@@ -293,7 +313,21 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 		s.migrateAddBytes(n)
 	}
 	for _, it := range items {
-		if err := s.moveMigrateItem(it, onBytes); err != nil {
+		// The logs item is best-effort (PH-T2 review): on Windows this very
+		// process holds the active log file open, so the rename fails with a
+		// sharing violation and the copy fallback dies deleting the locked
+		// source — with the old wipe-the-target-on-copy-failure step that
+		// destroyed the verified history copy while the source had already
+		// lost every deletable rotated file. A logs move failure therefore
+		// never fails the migration and never wipes (the wipe is suppressed
+		// for this item only): skip it with a warn, keep what survives at
+		// the old root, and fresh logs are recreated at the new root; every
+		// other item stays fail-fast.
+		if err := moveMigrateItem(it, onBytes, it.name != logsDirName); err != nil {
+			if it.name == logsDirName {
+				warnLogsItemSkipped(it.src, err)
+				continue
+			}
 			s.migrateFail(err)
 			return
 		}
@@ -327,6 +361,18 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 		s.migrateFail(fmt.Errorf("write storage.dataDir setting: %w", err))
 		return
 	}
+	// Re-home the process log sink (final review I3): the rotating writer still
+	// points at the OLD root — on unix its logs/ dir was just renamed away, so
+	// the next rollover (day or size) would OpenFile into a nonexistent
+	// directory and the file sink would die silently mid-run. A second Setup
+	// swaps the writer to the new root (creating <target>/logs on the spot; on
+	// Windows, where the locked logs/ move is skipped, this releases the old
+	// handle and starts fresh logs at the new root — the documented skip
+	// semantics). Placed directly after the cutover so BOTH post-cutover
+	// outcomes (done, and reload-failure-with-applied-cutover) log into the new
+	// root; Setup never kills the process (a failed open degrades to the
+	// stderr mirror only).
+	logx.Setup(target)
 	var preNodes int
 	if s.G != nil {
 		preNodes, _ = s.G.Stats()
@@ -377,23 +423,62 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 	})
 }
 
-// moveMigrateItem moves one item: the os.Rename fast path first; a
+// MoveTree moves one filesystem entry (a file, a directory tree, or a
+// symlink) from src to dst with the D7 move semantics — extracted as the
+// reusable primitive so the startup adoption of the legacy ./data
+// (adoptlegacy.go) moves with the exact same machinery as the storage
+// migration. The os.Rename fast path first; a "target exists" failure family
+// is a hard error (callers guarantee an absent destination — copying would
+// clobber), any other rename failure (unix EXDEV, Windows' different
+// cross-volume error, D8) falls back to copy+verify+delete. A failed copy
+// removes its partial destination so the entry never sits half-moved at the
+// target (the source stays intact). onBytes, when non-nil, receives byte
+// progress: the moved size on the rename fast path, the copied bytes during
+// the fallback.
+func MoveTree(src, dst string, onBytes func(int64)) error {
+	fi, err := os.Lstat(src)
+	if err != nil {
+		return fmt.Errorf("move %s: %w", filepath.Base(src), err)
+	}
+	it := migrateItem{
+		name: filepath.Base(src),
+		src:  src,
+		dst:  dst,
+		// A symlink root walks as a single entry and is reproduced as a link
+		// (repos/ roots may be links to their original path); a regular file
+		// root copies as one file.
+		dir: fi.IsDir() || fi.Mode()&os.ModeSymlink != 0,
+	}
+	if onBytes != nil {
+		it.size = subtreeSize(src)
+	}
+	return moveTreeItem(it, onBytes, true)
+}
+
+// moveTreeItem moves one item: the os.Rename fast path first; a
 // "target exists" failure is a hard error (the precheck guaranteed an empty
 // target, so something raced — copying would clobber), any other rename
 // failure (unix EXDEV, Windows' different cross-volume error, D8) falls back
 // to copy+verify+delete. A failed copy removes its partial destination so the
-// failed item never sits half-moved at the target (the source stays intact).
-func (s *Server) moveMigrateItem(it migrateItem, onBytes func(int64)) error {
+// failed item never sits half-moved at the target (the source stays intact) —
+// UNLESS wipeDstOnCopyErr is false, reserved for the best-effort logs item,
+// where a Windows-locked source makes the copy fail AFTER the history is
+// already verified at the target and wiping it would be pure data loss.
+func moveTreeItem(it migrateItem, onBytes func(int64), wipeDstOnCopyErr bool) error {
 	err := os.Rename(it.src, it.dst)
 	if err == nil {
-		onBytes(it.size)
+		if onBytes != nil {
+			onBytes(it.size)
+		}
 		return nil
 	}
 	if isMigrateTargetExistsErr(err) {
 		return fmt.Errorf("move %s: %w", it.name, err)
 	}
-	if cerr := s.copyMigrateItem(it, onBytes); cerr != nil {
-		_ = os.RemoveAll(it.dst)
+	if cerr := copyTreeItem(it, onBytes); cerr != nil {
+		if wipeDstOnCopyErr {
+			_ = os.RemoveAll(it.dst)
+		}
 		return fmt.Errorf("copy %s after rename failed (%v): %w", it.name, err, cerr)
 	}
 	return nil
@@ -413,12 +498,12 @@ func isMigrateTargetExistsErr(err error) bool {
 	return false
 }
 
-// copyMigrateItem is the cross-volume fallback for one item: copy the file or
+// copyTreeItem is the cross-volume fallback for one item: copy the file or
 // the tree (symlinks reproduced as links — repos/<id> entries for local repos
 // are links to their original path and must not be materialized), verify the
 // copy byte-for-byte, then remove the source. onBytes receives the copied-byte
 // progress (live slot updates in production, a plain accumulator in tests).
-func (s *Server) copyMigrateItem(it migrateItem, onBytes func(int64)) error {
+func copyTreeItem(it migrateItem, onBytes func(int64)) error {
 	if !it.dir {
 		n, err := copyFileChecked(it.src, it.dst)
 		if err != nil {
