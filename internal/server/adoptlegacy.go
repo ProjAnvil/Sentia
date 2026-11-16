@@ -20,9 +20,16 @@
 // (sentia.db, .secret_key, embedlab-cache, repos/, scv/, materials.vg, ...),
 // not just the storage-migrate subtree list — so pre-existing target entries
 // coexist: an entry whose destination already exists is SKIPPED (the target
-// keeps its version, the legacy twin stays put — no clobber, no merge).
-// sentia.db itself is moved LAST: it is the adoption sentinel, so a mid-move
-// failure leaves it in ./data and the next boot retries the adoption.
+// keeps its version, the legacy twin stays put — no clobber, no merge), with
+// ONE deliberate exception (PH-T1 review): the vault key. .secret_key and
+// sentia.db are a coupled pair — the moved database's encrypted columns are
+// decryptable only under the legacy key — so when BOTH sides hold a key (a
+// partial prior boot wrote a target key but fatal'd before any DB existed),
+// the stale target key is renamed to .secret_key.pre-adopt.bak and the legacy
+// key lands in its place. The pair itself moves LAST (key, then sentinel):
+// sentia.db is the adoption sentinel, so a mid-move failure leaves it in
+// ./data and the next boot retries the adoption; an already-occupied backup
+// name cannot be resolved safely and hard-errors BEFORE anything moves.
 // Failures are per-entry fail-fast with no rollback (moved entries stay
 // moved, the failed entry's source stays intact — the same D7 ruling) and
 // are returned as errors for the caller to Fatal on: never a silently-empty
@@ -43,6 +50,17 @@ import (
 // the adoption target (an existing one means "not empty") and for the legacy
 // ./data (its presence means "a real instance lives here").
 const sentiaDBFile = "sentia.db"
+
+// secretKeyFile is the vault key file secrets.New writes at the data dir
+// root (internal/secrets layout); a local constant keeps this package
+// decoupled from the secrets constructor's path choice.
+const secretKeyFile = ".secret_key"
+
+// secretKeyBackupFile is the rename target for a stale pre-adoption vault
+// key (PH-T1 review): the key and sentia.db are a coupled pair, so an
+// adoption that finds a target key WITHOUT a target database replaces the
+// stale key instead of skipping it — the old key survives here, readable.
+const secretKeyBackupFile = ".secret_key.pre-adopt.bak"
 
 // MaybeAdoptLegacyDataDir performs the one-shot startup adoption described in
 // the package comment. It is exported for cmd/sentia, which must call it
@@ -85,15 +103,63 @@ func MaybeAdoptLegacyDataDir(resolvedDataDir string) (bool, error) {
 	if err := os.MkdirAll(resolvedDataDir, 0o755); err != nil {
 		return false, fmt.Errorf("adopt legacy data dir: create %s: %w", resolvedDataDir, err)
 	}
+	// Vault-key pair preflight (PH-T1 review): .secret_key and sentia.db are
+	// a coupled pair, so when BOTH sides hold a key the stale target key is
+	// replaced (backed up) rather than skipped — otherwise the moved DB's
+	// encrypted columns would be undecryptable forever. An occupied backup
+	// name cannot be resolved safely: hard-error BEFORE anything moves and
+	// tell the operator to resolve it manually.
+	var keyEntry os.DirEntry
+	for _, e := range entries {
+		if e.Name() == secretKeyFile {
+			keyEntry = e
+		}
+	}
+	targetKey := filepath.Join(resolvedDataDir, secretKeyFile)
+	replaceTargetKey := false
+	if keyEntry != nil {
+		if _, err := os.Lstat(targetKey); err == nil {
+			replaceTargetKey = true
+			backup := filepath.Join(resolvedDataDir, secretKeyBackupFile)
+			if _, err := os.Lstat(backup); err == nil {
+				return false, fmt.Errorf(
+					"adopt legacy data dir: target already holds both %s and %s (a prior adoption may have interrupted) — "+
+						"resolve manually (move the backup aside or remove it) and restart",
+					secretKeyFile, secretKeyBackupFile)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return false, fmt.Errorf("adopt legacy data dir: stat %s: %w", backup, err)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("adopt legacy data dir: stat %s: %w", targetKey, err)
+		}
+	}
 	// sentia.db moves last: it is the sentinel this very function probes, so
-	// until it lands a failed adoption stays retryable on the next boot.
+	// until it lands a failed adoption stays retryable on the next boot. The
+	// vault key is deferred with it — the pair lands together.
 	var dbEntry os.DirEntry
 	for _, e := range entries {
 		if e.Name() == sentiaDBFile {
 			dbEntry = e
 			continue
 		}
+		if e.Name() == secretKeyFile {
+			continue
+		}
 		if err := moveLegacyEntry(legacy, resolvedDataDir, e); err != nil {
+			return false, err
+		}
+	}
+	// Land the pair: swap the stale key aside, move the legacy key, then the
+	// sentinel. Every interruption point here stays retryable: if the key
+	// landed but the DB did not, the next boot finds no target sentia.db and
+	// no target-side key collision (the legacy key already owns the name).
+	if keyEntry != nil {
+		if replaceTargetKey {
+			if err := os.Rename(targetKey, filepath.Join(resolvedDataDir, secretKeyBackupFile)); err != nil {
+				return false, fmt.Errorf("adopt legacy data dir: back up the stale target %s: %w", secretKeyFile, err)
+			}
+		}
+		if err := moveLegacyEntry(legacy, resolvedDataDir, keyEntry); err != nil {
 			return false, err
 		}
 	}

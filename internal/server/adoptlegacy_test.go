@@ -209,6 +209,83 @@ func TestMaybeAdoptLegacyDataDir(t *testing.T) {
 		}
 	})
 
+	t.Run("stale target vault key is replaced so key and DB land as a pair", func(t *testing.T) {
+		resolved, legacy := adoptFixture(t)
+		// Partial prior boot: the target holds a vault key but no sentia.db
+		// (MkdirAll -> secrets.New wrote the key -> the store open fatal'd
+		// before any DB existed). The legacy key and the legacy DB are the
+		// coupled pair — the moved DB's encrypted columns are decryptable
+		// only under the legacy key.
+		if err := os.MkdirAll(resolved, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(resolved, ".secret_key"), []byte("stale-target-key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(resolved, "keep.txt"), []byte("target-version"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		seedLegacyDataDir(t, legacy)
+		if err := os.WriteFile(filepath.Join(legacy, "keep.txt"), []byte("legacy-version"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		adopted, err := MaybeAdoptLegacyDataDir(resolved)
+		if !adopted || err != nil {
+			t.Fatalf("expected adoption, got adopted=%v err=%v", adopted, err)
+		}
+		// The legacy key owns the target (stale key replaced, not skipped).
+		if b, err := os.ReadFile(filepath.Join(resolved, ".secret_key")); err != nil || string(b) != "legacy-key" {
+			t.Fatalf("target vault key = %q (%v), want the legacy key bytes", b, err)
+		}
+		// The stale target key survives as the documented backup.
+		if b, err := os.ReadFile(filepath.Join(resolved, ".secret_key.pre-adopt.bak")); err != nil || string(b) != "stale-target-key" {
+			t.Fatalf("key backup = %q (%v), want the stale target key bytes", b, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(resolved, "sentia.db")); err != nil || string(b) != "legacy-db" {
+			t.Fatalf("sentinel not adopted: %q, %v", b, err)
+		}
+		// Other entries keep the coexist-skip semantics.
+		if b, err := os.ReadFile(filepath.Join(resolved, "keep.txt")); err != nil || string(b) != "target-version" {
+			t.Fatalf("pre-existing target entry clobbered: %q, %v", b, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(legacy, "keep.txt")); err != nil || string(b) != "legacy-version" {
+			t.Fatalf("legacy twin of a skipped entry removed: %q, %v", b, err)
+		}
+	})
+
+	t.Run("occupied key backup name is a hard error before anything moves", func(t *testing.T) {
+		resolved, legacy := adoptFixture(t)
+		if err := os.MkdirAll(resolved, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(resolved, ".secret_key"), []byte("stale-target-key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(resolved, ".secret_key.pre-adopt.bak"), []byte("older-backup"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		seedLegacyDataDir(t, legacy)
+		adopted, err := MaybeAdoptLegacyDataDir(resolved)
+		if adopted || err == nil {
+			t.Fatalf("an occupied backup name must hard-error, got adopted=%v err=%v", adopted, err)
+		}
+		if !strings.Contains(err.Error(), ".secret_key.pre-adopt.bak") {
+			t.Fatalf("error must name the blocked backup file and ask for manual resolution, got %q", err)
+		}
+		// Nothing moved: the sentinel and the legacy key stay in ./data, the
+		// target key and the existing backup are untouched.
+		legacyIntact(t, legacy)
+		if _, err := os.Stat(filepath.Join(resolved, "sentia.db")); !os.IsNotExist(err) {
+			t.Fatalf("target sentinel must not land on the blocked adoption: %v", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(resolved, ".secret_key")); err != nil || string(b) != "stale-target-key" {
+			t.Fatalf("target key disturbed by the blocked adoption: %q, %v", b, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(resolved, ".secret_key.pre-adopt.bak")); err != nil || string(b) != "older-backup" {
+			t.Fatalf("existing backup disturbed by the blocked adoption: %q, %v", b, err)
+		}
+	})
+
 	t.Run("read-only target fails fast and the next boot retries", func(t *testing.T) {
 		resolved, legacy := adoptFixture(t)
 		seedLegacyDataDir(t, legacy)
@@ -225,8 +302,9 @@ func TestMaybeAdoptLegacyDataDir(t *testing.T) {
 		}
 		// Fail-fast names the failing entry (per-entry move, no rollback: the
 		// D7 ruling — moved entries stay moved, the source of the failed one
-		// stays intact).
-		if !strings.Contains(err.Error(), ".secret_key") {
+		// stays intact). The vault key and sentinel are deferred (the pair
+		// lands last), so the first attempted entry is embedlab-cache.
+		if !strings.Contains(err.Error(), "embedlab-cache") {
 			t.Fatalf("error must name the failing entry, got %q", err)
 		}
 		// The sentinel stayed in ./data: the failed adoption stays retryable
