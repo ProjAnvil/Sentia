@@ -6,7 +6,9 @@
 // The package is pure protocol: it must not import any sibling internal
 // package (store, sense, server, ...). Sentinel errors owned by other packages
 // are attached at server startup via RegisterSentinel, which keeps the
-// dependency direction one-way (spec DR3).
+// dependency direction one-way (spec DR3). Sole exception (ADR 0006): the
+// logx process-logging facade — a stdlib-only leaf with no knowledge of any
+// internal package — is imported for Respond's structured log line.
 package errcode
 
 import (
@@ -18,7 +20,27 @@ import (
 	"sync"
 
 	"github.com/gofiber/fiber/v2"
+
+	"sentia/internal/logx"
 )
+
+// Request correlation (ADR 0006): the server's request-id middleware
+// generates a short id per request, echoes it on the response header and
+// stashes it in Locals; Respond folds it into the error body and log line.
+const (
+	// RequestIDHeader is the response header carrying the per-request id
+	// ("X-Request-Id", present on ALL responses).
+	RequestIDHeader = "X-Request-Id"
+	// RequestIDLocal is the fiber Locals key holding the per-request id.
+	RequestIDLocal = "requestID"
+)
+
+// RequestIDOf returns the request id stashed by the server's request-id
+// middleware, or "" when none is installed (bare test apps, direct calls).
+func RequestIDOf(c *fiber.Ctx) string {
+	v, _ := c.Locals(RequestIDLocal).(string)
+	return v
+}
 
 // Code is a stable, machine-readable error identifier (SCREAMING_SNAKE).
 // The i18n key is derived directly from it: err.<CODE>.
@@ -202,18 +224,26 @@ func FailWrap(c *fiber.Ctx, err error, code Code, args ...any) error {
 //  2. registered sentinel (errors.Is): promote to the bound code, keep the
 //     cause's own text as the message;
 //  3. *fiber.Error: keep the status, map it to a generic code
-//     (401/403/404 mapped, rest INTERNAL_ERROR);
+//     (401/403/404/405/413 mapped, rest INTERNAL_ERROR);
 //  4. INTERNAL_ERROR fallback with the cause rendered into the template.
 //
 // It always writes {"error": <message>, "code": <CODE>} with the code's
-// registered HTTP status, plus a structured log line, and returns nil on
-// success.
+// registered HTTP status, plus a request_id field when the request-id
+// middleware stashed an id (ADR 0006), plus a structured logx line, and
+// returns nil on success.
 func Respond(c *fiber.Ctx, err error) error {
 	code, status, message := decode(err)
-	// The log line renders the wrapped error itself (%v of err): for coded
+	body := fiber.Map{"error": message, "code": string(code)}
+	attrs := []any{"method", c.Method(), "path", c.Path(), "code", string(code)}
+	if rid := RequestIDOf(c); rid != "" {
+		body["request_id"] = rid
+		attrs = append(attrs, "request_id", rid)
+	}
+	// The err attr renders the wrapped error itself (%v of err): for coded
 	// errors that is "CODE: message", not the bare cause text.
-	fmt.Printf("[error] %s %s code=%s: %v\n", c.Method(), c.Path(), code, err)
-	if jerr := c.Status(status).JSON(fiber.Map{"error": message, "code": string(code)}); jerr != nil {
+	attrs = append(attrs, "err", err)
+	logx.L().Error("request error", attrs...)
+	if jerr := c.Status(status).JSON(body); jerr != nil {
 		return jerr
 	}
 	return nil
@@ -275,7 +305,9 @@ func sentinelCode(err error) Code {
 }
 
 // fiberErrorCode maps a Fiber error status to a generic code (spec 4.2
-// level 3).
+// level 3). 405 is the router's ErrMethodNotAllowed (methodExist scan) and
+// 413 the BodyLimit rejection — both must name themselves, not collapse into
+// INTERNAL_ERROR behind a non-500 status (ADR 0006).
 func fiberErrorCode(status int) Code {
 	switch status {
 	case fiber.StatusUnauthorized:
@@ -284,6 +316,10 @@ func fiberErrorCode(status int) Code {
 		return PERM_DENIED
 	case fiber.StatusNotFound:
 		return NOT_FOUND
+	case fiber.StatusMethodNotAllowed:
+		return METHOD_NOT_ALLOWED
+	case fiber.StatusRequestEntityTooLarge:
+		return PAYLOAD_TOO_LARGE
 	default:
 		return INTERNAL_ERROR
 	}

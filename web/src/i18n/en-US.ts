@@ -79,7 +79,7 @@ export default {
   // with interpolation placeholders ({err}/{action}…) are reduced to their
   // static wording — a parameterless t() drops placeholders, which would render
   // dangling punctuation. Keep in sync with zh-CN.ts.
-  // T8 full coverage: all 50 registry codes (internal/errcode/codes.go);
+  // T8 full coverage: all 73 registry codes (internal/errcode/codes.go);
   // both locale files share the exact same err.* key set.
   err: {
     AUTH_UNAUTHENTICATED: 'authentication required or session expired',
@@ -101,6 +101,8 @@ export default {
     GATE_ROLE_REQUIRED: 'gate requires role to confirm',
     CONFLICT: 'conflict',
     RATE_LIMITED: 'rate limited',
+    METHOD_NOT_ALLOWED: 'method not allowed',
+    PAYLOAD_TOO_LARGE: 'request body too large',
     FEATURE_STATE_INVALID: 'feature state does not allow this transition',
     REPO_FILE_NOT_FOUND: 'file not found',
     REPO_FILE_PATH_TRAVERSAL: 'path escapes repository root',

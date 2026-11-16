@@ -5,7 +5,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -292,6 +294,10 @@ func (s *Server) Handler() *fiber.App {
 		// {"error": "<EN>", "code": "<CODE>"} plus a structured log.
 		ErrorHandler: func(c *fiber.Ctx, err error) error { return errcode.Respond(c, err) },
 	})
+
+	// Request-id correlation (ADR 0006): registered first so the id is on
+	// every response — success, coded error and router error alike.
+	app.Use(requestIDMiddleware)
 
 	// Auth
 	app.Use(recover.New(recover.Config{
@@ -628,6 +634,29 @@ func (s *Server) Handler() *fiber.App {
 		return c.Send(data)
 	})
 	return app
+}
+
+// requestIDMiddleware stamps every request with a short correlation id
+// (ADR 0006): echoed on the X-Request-Id response header of ALL responses
+// and stashed in Locals so errcode.Respond folds the same value into error
+// bodies and log lines. The id is always generated server-side — an inbound
+// X-Request-Id header is never trusted (spoofing / log-injection).
+func requestIDMiddleware(c *fiber.Ctx) error {
+	id := newRequestID()
+	c.Set(errcode.RequestIDHeader, id)
+	c.Locals(errcode.RequestIDLocal, id)
+	return c.Next()
+}
+
+// newRequestID returns a fresh 8-char hex id (4 bytes of crypto/rand). The
+// time-derived fallback only fires if crypto/rand ever fails, so the header
+// is populated regardless.
+func newRequestID() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err == nil {
+		return hex.EncodeToString(b)
+	}
+	return fmt.Sprintf("%08x", time.Now().UnixNano())
 }
 
 // authMiddleware validates the Bearer token or cookie and injects the current user.

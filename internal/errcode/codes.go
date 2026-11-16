@@ -22,7 +22,9 @@ package errcode
 // (+1) and D7 adds the storage-migration pair (+2): 64 + 1 + 2 = 67 registered.
 // D9 (2026-11-15) appends the embed-model download failure (+1): 68 registered.
 // The design-auto-perception batch endpoints (2026-11-15, spec §4.2) append the
-// perception-batch pair (+2): 68 + 2 = 70 registered.
+// perception-batch pair (+2) and D2 the confirm-batch guard (+1): 70 + 1 = 71
+// registered. The API-surface freeze (ADR 0006, 2026-11-17) appends the two
+// router-level generic codes (+2): 71 + 2 = 73 registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -45,6 +47,8 @@ const (
 	NOT_FOUND                Code = "NOT_FOUND"
 	CONFLICT                 Code = "CONFLICT"
 	RATE_LIMITED             Code = "RATE_LIMITED"
+	METHOD_NOT_ALLOWED       Code = "METHOD_NOT_ALLOWED"
+	PAYLOAD_TOO_LARGE        Code = "PAYLOAD_TOO_LARGE"
 )
 
 // ---------------------------------------------------------------------------
@@ -206,6 +210,19 @@ func init() {
 
 	// Reserved; no current landing points.
 	Register(RATE_LIMITED, 429, "rate limited")
+
+	// Router-level generic codes (API-surface freeze, ADR 0006, 2026-11-17):
+	// Fiber v2.52 returns ErrMethodNotAllowed from the router's unconditional
+	// methodExist scan whenever a request's method has no route but its path
+	// matches another method's route (the SPA catch-all is GET, so any
+	// wrong-method request lands here) — Respond decodes it through this
+	// code, never as a contradictory "HTTP 405 + code=INTERNAL_ERROR".
+	Register(METHOD_NOT_ALLOWED, 405, "method not allowed")
+	// The fiber.Config BodyLimit (32MB) rejection: fasthttp ErrBodyTooLarge
+	// surfaces as *fiber.Error 413 through the ErrorHandler; mapped here so
+	// the code names the transport cause (the domain-specific file-size 413
+	// stays REPO_FILE_TOO_LARGE).
+	Register(PAYLOAD_TOO_LARGE, 413, "request body exceeds the size limit")
 
 	// --- Domain codes (spec §3.2) ---
 

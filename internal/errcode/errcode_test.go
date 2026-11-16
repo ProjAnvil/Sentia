@@ -39,6 +39,11 @@ var specTable = []struct {
 	{"NOT_FOUND", 404, "resource not found"},
 	{"CONFLICT", 409, "conflict"},
 	{"RATE_LIMITED", 429, "rate limited"},
+	// API-surface freeze (ADR 0006, 2026-11-17): the router-level generic
+	// codes — Fiber's ErrMethodNotAllowed (unconditional methodExist scan)
+	// and the BodyLimit request-entity rejection.
+	{"METHOD_NOT_ALLOWED", 405, "method not allowed"},
+	{"PAYLOAD_TOO_LARGE", 413, "request body exceeds the size limit"},
 	// §3.2 domain codes (37) + Sidebar IA spec §11 defect rows (2).
 	{"FEATURE_NOT_FOUND", 404, "feature not found"},
 	{"FEATURE_STATE_INVALID", 409, "feature state {from} does not allow {to}"},
@@ -113,17 +118,17 @@ var specTable = []struct {
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 71 codes (48 spec-table + 2 defect rows + 3 onboarding
+// spec list: exactly the 73 codes (48 spec-table + 2 defect rows + 3 onboarding
 // USER_ rows + 8 SCV engine rows + 2 scvembed docgen rows + 1 rembed embedding
 // row + 1 design-auto-perception clone-budget row + 2 design-auto-perception
 // storage-migration rows + 1 design-auto-perception embed-model download row +
 // 2 design-auto-perception perceive-batch rows + 1 design-auto-perception
-// confirm-batch row),
+// confirm-batch row + 2 API-surface-freeze generic rows),
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 71 {
-		t.Fatalf("hardcoded spec table must hold 71 codes, got %d", len(specTable))
+	if len(specTable) != 73 {
+		t.Fatalf("hardcoded spec table must hold 73 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))
@@ -370,6 +375,25 @@ func TestRespondDecodeOrder(t *testing.T) {
 			wantError:  "no route",
 		},
 		{
+			// API-surface freeze (ADR 0006): the router's methodExist 405
+			// must map to its own code, not the contradictory
+			// "HTTP 405 + code=INTERNAL_ERROR".
+			name:       "level 3 fiber 405 maps to METHOD_NOT_ALLOWED",
+			err:        fiber.NewError(fiber.StatusMethodNotAllowed, "Method Not Allowed"),
+			wantStatus: 405,
+			wantCode:   "METHOD_NOT_ALLOWED",
+			wantError:  "Method Not Allowed",
+		},
+		{
+			// API-surface freeze (ADR 0006): the BodyLimit 413
+			// (fasthttp ErrBodyTooLarge) must map to its own code too.
+			name:       "level 3 fiber 413 maps to PAYLOAD_TOO_LARGE",
+			err:        fiber.NewError(fiber.StatusRequestEntityTooLarge, "Request Entity Too Large"),
+			wantStatus: 413,
+			wantCode:   "PAYLOAD_TOO_LARGE",
+			wantError:  "Request Entity Too Large",
+		},
+		{
 			name:       "level 3 other statuses keep status, INTERNAL_ERROR code",
 			err:        fiber.NewError(fiber.StatusTeapot, "teapot"),
 			wantStatus: fiber.StatusTeapot,
@@ -462,6 +486,78 @@ func TestFailFailWrapOutput(t *testing.T) {
 	})
 }
 
+// TestRouterMethodNotAllowedDecodes (RED-first, API-surface freeze ADR 0006 /
+// review P0 item 1): a request whose method has no route while its path
+// matches another method's route makes the Fiber router return 405
+// (ErrMethodNotAllowed, unconditional methodExist scan in v2.52). Through the
+// standard ErrorHandler wiring that must decode to METHOD_NOT_ALLOWED — the
+// pre-fix behavior was the contradictory "HTTP 405 + code=INTERNAL_ERROR".
+func TestRouterMethodNotAllowedDecodes(t *testing.T) {
+	app := fiber.New(fiber.Config{
+		ErrorHandler: func(c *fiber.Ctx, err error) error { return Respond(c, err) },
+	})
+	app.Get("/things", func(c *fiber.Ctx) error { return c.SendString("ok") })
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/things", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readBody(t, resp)
+	if resp.StatusCode != fiber.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", resp.StatusCode)
+	}
+	if body.Code != "METHOD_NOT_ALLOWED" {
+		t.Fatalf("code = %q, want METHOD_NOT_ALLOWED (not INTERNAL_ERROR)", body.Code)
+	}
+}
+
+// TestRespondRequestIDCorrelation (RED-first, API-surface freeze ADR 0006 /
+// review P0 item 2): when a request id is stashed in Locals (the server's
+// request-id middleware does this on every request), the error body carries
+// it as request_id and the value matches the X-Request-Id response header;
+// without a stashed id (bare apps, unit calls) the field stays absent so
+// success-shape and legacy consumers see no empty-string noise.
+func TestRespondRequestIDCorrelation(t *testing.T) {
+	app := fiber.New(fiber.Config{
+		ErrorHandler: func(c *fiber.Ctx, err error) error { return Respond(c, err) },
+	})
+	app.Get("/boom", func(c *fiber.Ctx) error { return fiber.ErrNotFound })
+	// Minimal stand-in for the server middleware: header + Locals from the
+	// same value, exactly as requestIDMiddleware installs them.
+	app.Use(func(c *fiber.Ctx) error {
+		c.Set(RequestIDHeader, "abcd1234")
+		c.Locals(RequestIDLocal, "abcd1234")
+		return c.Next()
+	})
+	app.Get("/with-id", func(c *fiber.Ctx) error { return fiber.ErrNotFound })
+
+	t.Run("without stashed id the field is absent", func(t *testing.T) {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/boom", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		if strings.Contains(string(raw), "request_id") {
+			t.Fatalf("body %s must not contain request_id when Locals has none", raw)
+		}
+	})
+
+	t.Run("with stashed id body request_id matches the header", func(t *testing.T) {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/with-id", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := resp.Header.Get(RequestIDHeader)
+		if header != "abcd1234" {
+			t.Fatalf("X-Request-Id header = %q, want abcd1234", header)
+		}
+		body := readBody(t, resp)
+		if body.RequestID != header {
+			t.Fatalf("body request_id = %q, want header value %q", body.RequestID, header)
+		}
+	})
+}
+
 // doRespond runs err through Respond on a fresh Fiber app and returns the
 // response status and decoded body.
 func doRespond(t *testing.T, err error) (int, responseBody) {
@@ -476,8 +572,9 @@ func doRespond(t *testing.T, err error) (int, responseBody) {
 }
 
 type responseBody struct {
-	Error string `json:"error"`
-	Code  string `json:"code"`
+	Error     string `json:"error"`
+	Code      string `json:"code"`
+	RequestID string `json:"request_id"`
 }
 
 func readBody(t *testing.T, resp *http.Response) responseBody {
