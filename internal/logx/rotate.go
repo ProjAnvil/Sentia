@@ -76,6 +76,19 @@ func (w *rotatingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// path returns the file the writer is appending to: the open file's own name
+// when it is open, otherwise the file the lazy reopen would roll to (today's
+// dated name under the stable dir). ActiveFilePath exposes this for
+// diagnostics and tests.
+func (w *rotatingWriter) path() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f != nil {
+		return w.f.Name()
+	}
+	return filepath.Join(w.dir, w.prefix+"-"+w.now().Format("20060102")+w.ext)
+}
+
 // Close releases the open file (a later Write reopens lazily).
 func (w *rotatingWriter) Close() error {
 	w.mu.Lock()

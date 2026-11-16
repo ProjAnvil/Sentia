@@ -303,3 +303,43 @@ func TestFatalLogsAndExits(t *testing.T) {
 		t.Fatalf("Fatalf exit code = %d (want 1)", code)
 	}
 }
+
+// TestActiveFilePath (final review I3 seam): ActiveFilePath reports the file
+// the sink is appending to — empty with no file sink (pre-Setup /
+// WithConsoleOnly), the dated file under <dataDir>/logs after Setup, and the
+// NEW root's file after a second Setup re-homes the sink (the storage-root
+// migration's post-cutover step).
+func TestActiveFilePath(t *testing.T) {
+	reset(t)
+	if got := ActiveFilePath(); got != "" {
+		t.Fatalf("ActiveFilePath() before Setup = %q, want \"\"", got)
+	}
+	reset(t)
+	Setup("", WithConsoleOnly())
+	if got := ActiveFilePath(); got != "" {
+		t.Fatalf("ActiveFilePath() with the console-only sink = %q, want \"\"", got)
+	}
+
+	reset(t)
+	dirA := t.TempDir()
+	Setup(dirA)
+	wantA := filepath.Join(dirA, "logs", "sentia-"+time.Now().Format("20060102")+".log")
+	if got := ActiveFilePath(); got != wantA {
+		t.Fatalf("ActiveFilePath() after Setup = %q, want %q", got, wantA)
+	}
+	// A write lands in exactly that file.
+	L().Info("seam probe")
+	if b, err := os.ReadFile(ActiveFilePath()); err != nil || !strings.Contains(string(b), "seam probe") {
+		t.Fatalf("record missing from the reported active file: %q, %v", b, err)
+	}
+
+	// Re-homing (the migration's second Setup): the reported path follows the
+	// new root and the previous sink is closed, not appended to anymore.
+	reset(t)
+	dirB := t.TempDir()
+	Setup(dirB)
+	wantB := filepath.Join(dirB, "logs", "sentia-"+time.Now().Format("20060102")+".log")
+	if got := ActiveFilePath(); got != wantB {
+		t.Fatalf("ActiveFilePath() after re-homing = %q, want %q", got, wantB)
+	}
+}

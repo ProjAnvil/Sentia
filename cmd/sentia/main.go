@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -53,6 +54,16 @@ func demoCmd() {
 	// Logging first (before any store open) so every later line lands in
 	// <dataDir>/logs (platform hardening T2).
 	logx.Setup(*dataDir)
+	// Final review I1: fail fast when the legacy-adoption trigger holds —
+	// demo seeds a fresh instance, and on a legacy machine the seeding itself
+	// (MkdirAll -> secrets -> store open) would create the default root's
+	// sentia.db and .secret_key BEFORE serve ever runs its adoption,
+	// permanently defeating adoption condition 2 and leaving a later serve
+	// boot EMPTY. Demo never adopts on its own: seeding over adopted REAL data
+	// would taint it, so the only safe move is the diagnostic below.
+	if err := demoLegacyGuard(*dataDir); err != nil {
+		logx.Fatal(err)
+	}
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		logx.Fatal(err)
 	}
@@ -191,6 +202,26 @@ func serve() {
 	if err := srv.Run(); err != nil && err != http.ErrServerClosed {
 		logx.Fatal(err)
 	}
+}
+
+// demoLegacyGuard refuses to seed when the legacy-adoption trigger holds
+// (final review I1): the default root holds no sentia.db while the CWD holds
+// ./data/sentia.db — the exact machine state where `sentia serve` would adopt.
+// Seeding past this point would create the default root's sentia.db and
+// permanently defeat the adoption, so the guard returns the fail-fast
+// diagnostic instead (the caller Fatals on it, exit status 1). Extracted from
+// demoCmd so the guard decision is unit-testable (demo_guard_test.go); the
+// predicate itself lives with the adoption (server.LegacyAdoptionPending) so
+// the guard can never drift from the adoption trigger.
+func demoLegacyGuard(dataDir string) error {
+	pending, err := server.LegacyAdoptionPending(dataDir)
+	if err != nil {
+		return fmt.Errorf("demo: legacy data directory check failed: %w", err)
+	}
+	if pending {
+		return errors.New("legacy ./data detected — run `sentia serve` once to adopt it, then retry demo")
+	}
+	return nil
 }
 
 func envOr(key, def string) string {

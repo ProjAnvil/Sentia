@@ -128,6 +128,21 @@ func L() *slog.Logger {
 	return std
 }
 
+// ActiveFilePath returns the path of the file the rotating sink is currently
+// writing to, or "" when no file sink is installed (pre-Setup, or
+// WithConsoleOnly). The storage-root migration (internal/server) re-homes the
+// sink with a second Setup after the cutover — on unix the old root's logs/
+// was renamed away, so a writer left pointing there would die silently at the
+// next rollover; this accessor is the seam that pins the re-homing.
+func ActiveFilePath() string {
+	mu.RLock()
+	defer mu.RUnlock()
+	if activeFile == nil {
+		return ""
+	}
+	return activeFile.path()
+}
+
 // Fatal logs at Error with log.Fatal semantics (fmt.Sprint of the operands)
 // and exits with status 1 — the replacement for the startup log.Fatal calls,
 // preserving the exit code.

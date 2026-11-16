@@ -39,6 +39,18 @@ func agentCmd() {
 	// <dataDir>/logs (platform hardening T2).
 	logx.Setup(*dataDir)
 
+	// One-shot adoption of a legacy ./data instance (final review I1): the same
+	// pre-store slot as serve(), with identical safety. Without it, a legacy
+	// machine that runs `sentia agent` first would create the default root's
+	// sentia.db and .secret_key itself — permanently defeating adoption
+	// condition 2 (an existing target DB means "not empty") and leaving a later
+	// serve boot EMPTY, the exact bug this branch fixes. A failure is fatal,
+	// same as serve: never continue into a fresh default-root instance while
+	// the user's data sits in ./data.
+	if _, err := server.MaybeAdoptLegacyDataDir(*dataDir); err != nil {
+		logx.Fatal("legacy data directory adoption failed: ", err)
+	}
+
 	// Wiring order mirrors serve(): MkdirAll -> secrets -> openStoreWithEmbedder
 	// (store.Open -> SetVault -> Seed -> settings-driven embedder + index maintenance).
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {

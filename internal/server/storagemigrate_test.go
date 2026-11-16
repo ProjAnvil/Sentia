@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"sentia/internal/graph"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/store"
 
@@ -85,6 +86,10 @@ func migrateTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string, st
 	vg := filepath.Join(dirA, "materials.vg")
 	gr := graph.New(st, vg)
 	t.Cleanup(func() { gr.Close() })
+	// A migration that reaches the cutover re-homes the process log sink into
+	// its target (final review I3); restore the console-only sink afterwards so
+	// no later test in the package writes into this test's temp dirs.
+	t.Cleanup(func() { logx.Setup("", logx.WithConsoleOnly()) })
 	s := &Server{St: st, DataDir: dirA, G: gr}
 	s.graphPath = vg
 	return s, st, s.Handler(), token, dirA
@@ -446,13 +451,17 @@ func TestMigrateLogsItemFailureSkipped(t *testing.T) {
 	if got := s.storageRoot(); got != target {
 		t.Fatalf("storageRoot() = %q (want %q)", got, target)
 	}
-	// No wipe: the log history is untouched at the old root and nothing
-	// logs-shaped landed at the target.
+	// No wipe: the log history is untouched at the old root. The target's
+	// logs/ dir exists but is the FRESH sink the post-cutover re-homing
+	// (final review I3) creates — the skipped history file must NOT be in it.
 	if b, err := os.ReadFile(filepath.Join(dirA, "logs", "sentia-20300101.log")); err != nil || string(b) != "rotated log line" {
 		t.Fatalf("log history disturbed at the old root: %q, %v", b, err)
 	}
-	if _, err := os.Stat(filepath.Join(target, "logs")); !os.IsNotExist(err) {
-		t.Fatalf("a logs entry landed at the target despite the skipped move: %v", err)
+	if _, err := os.Stat(filepath.Join(target, "logs", "sentia-20300101.log")); !os.IsNotExist(err) {
+		t.Fatalf("the skipped logs history landed at the target despite the failed move: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "logs")); err != nil {
+		t.Fatalf("the re-homed sink must recreate a fresh logs dir at the target: %v", err)
 	}
 }
 
@@ -619,5 +628,50 @@ func TestMigrateCopyDetectsCorruption(t *testing.T) {
 	}
 	if err := verifyTree(src, dst); err == nil {
 		t.Fatal("verifyTree accepted a destination missing a file")
+	}
+}
+
+// TestMigrateRehomesLogSink (final review I3): a successful cutover must
+// re-home the process log sink. On unix the migration renames the old root's
+// logs/ away with every other subtree, so the pre-migration rotating writer
+// keeps writing through an fd into the MOVED file and its next rollover
+// (day or size) would OpenFile into the now-nonexistent old-root logs/ dir
+// and the file sink would die silently mid-run. After a done migration the
+// active log file must live under the NEW root's logs/ (logx.ActiveFilePath
+// is the seam), with the moved history intact and the re-homed sink usable.
+func TestMigrateRehomesLogSink(t *testing.T) {
+	_, _, app, token, dirA := migrateTestApp(t)
+	dirB := t.TempDir()
+	// Install the real file sink at the old root, exactly like a booted serve
+	// (the fixture's fake rotated file shares the dir); restore the console-only
+	// sink afterwards so later tests never write into this test's temp dirs.
+	logx.Setup(dirA)
+	t.Cleanup(func() { logx.Setup("", logx.WithConsoleOnly()) })
+	before := logx.ActiveFilePath()
+	if !strings.HasPrefix(before, filepath.Join(dirA, "logs")) {
+		t.Fatalf("fixture precondition: active log file %q must start under the old root's logs/", before)
+	}
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": dirB})
+	if code != fiber.StatusAccepted {
+		t.Fatalf("POST migrate = %d %s (want 202)", code, raw)
+	}
+	m := migrateStateOf(t, app, token)
+	if state, _ := m["state"].(string); state != "done" {
+		t.Fatalf("migration state = %v (want done; error %v)", m["state"], m["error"])
+	}
+
+	after := logx.ActiveFilePath()
+	if !strings.HasPrefix(after, filepath.Join(dirB, "logs")) {
+		t.Fatalf("active log file after migration = %q, want it re-homed under %s", after, filepath.Join(dirB, "logs"))
+	}
+	// The moved history survives at the new root and the re-homed sink is live:
+	// a post-migration line lands in a file that exists under the new root.
+	if b, err := os.ReadFile(filepath.Join(dirB, "logs", "sentia-20300101.log")); err != nil || string(b) != "rotated log line" {
+		t.Fatalf("rotated log history missing at the new root: %q, %v", b, err)
+	}
+	logx.L().Info("post-migration sink probe")
+	if _, err := os.Stat(logx.ActiveFilePath()); err != nil {
+		t.Fatalf("re-homed active log file missing after a write: %v", err)
 	}
 }

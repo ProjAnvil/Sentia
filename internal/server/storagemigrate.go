@@ -361,6 +361,18 @@ func (s *Server) runStorageMigration(srcRoot, target string) {
 		s.migrateFail(fmt.Errorf("write storage.dataDir setting: %w", err))
 		return
 	}
+	// Re-home the process log sink (final review I3): the rotating writer still
+	// points at the OLD root — on unix its logs/ dir was just renamed away, so
+	// the next rollover (day or size) would OpenFile into a nonexistent
+	// directory and the file sink would die silently mid-run. A second Setup
+	// swaps the writer to the new root (creating <target>/logs on the spot; on
+	// Windows, where the locked logs/ move is skipped, this releases the old
+	// handle and starts fresh logs at the new root — the documented skip
+	// semantics). Placed directly after the cutover so BOTH post-cutover
+	// outcomes (done, and reload-failure-with-applied-cutover) log into the new
+	// root; Setup never kills the process (a failed open degrades to the
+	// stderr mirror only).
+	logx.Setup(target)
 	var preNodes int
 	if s.G != nil {
 		preNodes, _ = s.G.Stats()

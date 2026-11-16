@@ -70,32 +70,9 @@ const secretKeyBackupFile = ".secret_key.pre-adopt.bak"
 // attempted and failed mid-move (per-entry fail-fast, no rollback) and the
 // caller must treat startup as failed.
 func MaybeAdoptLegacyDataDir(resolvedDataDir string) (bool, error) {
-	// Condition 1: only the default root adopts. The degenerate fallback
-	// DefaultDataDir() == "./data" self-disqualifies below (conditions 2 and
-	// 3 then probe the same sentia.db path and cannot both hold).
-	if resolvedDataDir != DefaultDataDir() {
-		return false, nil
-	}
-	// Condition 2: no instance at the target. A stat error other than
-	// not-exists cannot prove absence — surface it instead of guessing.
-	targetDB := filepath.Join(resolvedDataDir, sentiaDBFile)
-	if _, err := os.Stat(targetDB); err == nil {
-		return false, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("adopt legacy data dir: stat %s: %w", targetDB, err)
-	}
-	// Condition 3: a legacy instance sentinel under the process CWD.
-	cwd, err := os.Getwd()
-	if err != nil {
-		return false, fmt.Errorf("adopt legacy data dir: %w", err)
-	}
-	legacy := filepath.Join(cwd, "data")
-	legacyDB := filepath.Join(legacy, sentiaDBFile)
-	if _, err := os.Stat(legacyDB); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
-		}
-		return false, fmt.Errorf("adopt legacy data dir: stat %s: %w", legacyDB, err)
+	legacy, pending, err := adoptionTrigger(resolvedDataDir)
+	if err != nil || !pending {
+		return false, err
 	}
 	entries, err := os.ReadDir(legacy)
 	if err != nil {
@@ -171,6 +148,56 @@ func MaybeAdoptLegacyDataDir(resolvedDataDir string) (bool, error) {
 	}
 	logx.L().Info(fmt.Sprintf("adopted legacy data directory ./data → %s", resolvedDataDir))
 	return true, nil
+}
+
+// LegacyAdoptionPending reports whether the startup adoption trigger (the
+// triple condition in the package comment) holds for resolvedDataDir — the
+// exact conditions MaybeAdoptLegacyDataDir probes, evaluated WITHOUT moving
+// anything. The sentia demo entry's fail-fast guard (final review I1) uses it:
+// seeding a fresh default-root instance while a legacy ./data sits unadopted
+// would create the target's sentia.db and permanently defeat adoption
+// condition 2, so demo must refuse and point the operator at serve first.
+func LegacyAdoptionPending(resolvedDataDir string) (bool, error) {
+	_, pending, err := adoptionTrigger(resolvedDataDir)
+	return pending, err
+}
+
+// adoptionTrigger evaluates the triple trigger condition from the package
+// comment without moving anything: it returns the legacy ./data directory and
+// true exactly when MaybeAdoptLegacyDataDir would run an adoption for
+// resolvedDataDir. Extracted as the single source of the trigger so the demo
+// guard's probe can never drift from the adoption's own decision; a stat
+// error other than not-exists cannot prove absence and surfaces as an error
+// instead of a guess.
+func adoptionTrigger(resolvedDataDir string) (string, bool, error) {
+	// Condition 1: only the default root adopts. The degenerate fallback
+	// DefaultDataDir() == "./data" self-disqualifies below (conditions 2 and
+	// 3 then probe the same sentia.db path and cannot both hold).
+	if resolvedDataDir != DefaultDataDir() {
+		return "", false, nil
+	}
+	// Condition 2: no instance at the target. A stat error other than
+	// not-exists cannot prove absence — surface it instead of guessing.
+	targetDB := filepath.Join(resolvedDataDir, sentiaDBFile)
+	if _, err := os.Stat(targetDB); err == nil {
+		return "", false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", false, fmt.Errorf("adopt legacy data dir: stat %s: %w", targetDB, err)
+	}
+	// Condition 3: a legacy instance sentinel under the process CWD.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", false, fmt.Errorf("adopt legacy data dir: %w", err)
+	}
+	legacy := filepath.Join(cwd, "data")
+	legacyDB := filepath.Join(legacy, sentiaDBFile)
+	if _, err := os.Stat(legacyDB); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("adopt legacy data dir: stat %s: %w", legacyDB, err)
+	}
+	return legacy, true, nil
 }
 
 // moveLegacyEntry moves one top-level legacy entry into the target. An entry

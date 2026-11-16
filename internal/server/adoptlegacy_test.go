@@ -150,9 +150,9 @@ func TestMaybeAdoptLegacyDataDir(t *testing.T) {
 			t.Fatalf("expected adoption, got adopted=%v err=%v", adopted, err)
 		}
 		for name, want := range map[string]string{
-			"sentia.db":                        "legacy-db",
-			".secret_key":                      "legacy-key",
-			"materials.vg":                     "legacy-vg",
+			"sentia.db":    "legacy-db",
+			".secret_key":  "legacy-key",
+			"materials.vg": "legacy-vg",
 			filepath.Join("embedlab-cache", "blob.bin"): "blob",
 			filepath.Join("repos", "1", "README.md"):    "repo file",
 			filepath.Join("scv", "report.json"):         "report",
@@ -400,4 +400,108 @@ func TestMoveTree(t *testing.T) {
 			t.Fatalf("occupied destination disturbed: %v", err)
 		}
 	})
+}
+
+// TestLegacyAdoptionPending (final review I1): the demo fail-fast guard's
+// decision table — LegacyAdoptionPending reports exactly when the adoption
+// trigger holds (the same triple condition MaybeAdoptLegacyDataDir probes)
+// and the probe itself never moves or creates anything: sentia demo must fail
+// fast on a legacy machine instead of seeding a fresh default-root instance
+// that would permanently defeat adoption condition 2.
+func TestLegacyAdoptionPending(t *testing.T) {
+	tests := []struct {
+		name string
+		// setUp builds the fixture and returns the resolved default root (the
+		// adoption target) and the legacy ./data dir.
+		setUp func(t *testing.T) (resolved, legacy string)
+		// explicit, when set, is probed instead of the resolved default root
+		// (a deliberate --data / SENTIA_DATA override must never trigger).
+		explicit string
+		want     bool
+	}{
+		{
+			name: "pending: default root empty and legacy ./data/sentia.db present",
+			setUp: func(t *testing.T) (string, string) {
+				resolved, legacy := adoptFixture(t)
+				seedLegacyDataDir(t, legacy)
+				return resolved, legacy
+			},
+			want: true,
+		},
+		{
+			name: "not pending: an explicit --data root never triggers",
+			setUp: func(t *testing.T) (string, string) {
+				_, legacy := adoptFixture(t)
+				seedLegacyDataDir(t, legacy)
+				return "", legacy
+			},
+			explicit: filepath.Join(t.TempDir(), "explicit-root"),
+			want:     false,
+		},
+		{
+			name: "not pending: the target already holds sentia.db (already adopted)",
+			setUp: func(t *testing.T) (string, string) {
+				resolved, legacy := adoptFixture(t)
+				seedLegacyDataDir(t, legacy)
+				if err := os.MkdirAll(resolved, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(resolved, "sentia.db"), []byte("adopted-db"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return resolved, legacy
+			},
+			want: false,
+		},
+		{
+			name: "not pending: ./data without the sentinel is not a legacy instance",
+			setUp: func(t *testing.T) (string, string) {
+				resolved, legacy := adoptFixture(t)
+				if err := os.MkdirAll(filepath.Join(legacy, "repos"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(legacy, "repos", "note.txt"), []byte("not an instance"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return resolved, legacy
+			},
+			want: false,
+		},
+		{
+			name: "not pending: no ./data at all",
+			setUp: func(t *testing.T) (string, string) {
+				resolved, legacy := adoptFixture(t)
+				return resolved, legacy
+			},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resolved, legacy := tt.setUp(t)
+			probe := resolved
+			if tt.explicit != "" {
+				probe = tt.explicit
+			}
+			got, err := LegacyAdoptionPending(probe)
+			if err != nil {
+				t.Fatalf("LegacyAdoptionPending() unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("LegacyAdoptionPending() = %v, want %v", got, tt.want)
+			}
+			// The probe moves nothing: whatever setUp seeded in ./data is intact.
+			if _, err := os.Stat(filepath.Join(legacy, "sentia.db")); err != nil && tt.want {
+				t.Fatalf("legacy sentinel disturbed by the pending probe: %v", err)
+			}
+			// The probe creates nothing at the default root (checked on the
+			// pending arm only — the already-adopted case legitimately holds
+			// the sentia.db its fixture planted).
+			if tt.want {
+				if _, err := os.Lstat(filepath.Join(probe, "sentia.db")); !os.IsNotExist(err) {
+					t.Fatalf("probe left a sentia.db at %s: %v", probe, err)
+				}
+			}
+		})
+	}
 }
