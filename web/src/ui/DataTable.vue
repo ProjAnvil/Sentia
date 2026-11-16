@@ -25,7 +25,7 @@
       <div class="card bg-base-100 shadow-sm">
         <!-- Horizontal scrolling lives inside the card (table scrolls when columns are many / screens are narrow); pages no longer wrap their own overflow-x-auto.
              D6: the scrollable table wrapper is a labelled, keyboard-focusable region (applies in BOTH modes) -->
-        <div class="overflow-x-auto" role="region" tabindex="0" :aria-label="t('table.regionAria')">
+        <div class="overflow-x-auto" role="region" tabindex="0" :aria-label="regionLabel ?? t('table.regionAria')">
           <table class="table table-zebra" :class="size === 'sm' ? 'table-sm' : ''">
             <thead>
               <tr><slot name="columns"></slot></tr>
@@ -101,6 +101,11 @@ const props = withDefaults(
     mode?: 'client' | 'server'
     total?: number
     serverLoading?: boolean
+    // spec §4: per-instance label for the scrollable table region. Unset keeps
+    // the shared table.regionAria dictionary value; a page mounting TWO tables
+    // (master + detail) sets distinct labels so screen readers announce two
+    // distinguishable regions instead of two identical ones.
+    regionLabel?: string
   }>(),
   {
     loading: false,
@@ -119,6 +124,7 @@ const props = withDefaults(
     mode: 'client',
     total: 0,
     serverLoading: false,
+    regionLabel: undefined,
   },
 )
 
@@ -128,8 +134,11 @@ const emit = defineEmits<{
   retry: []
   // Server mode: a pager turn / page-size change the parent should fetch
   'request-change': [payload: { page: number; pageSize: number }]
-  // Visible-page hook (adopt-style consumers): the currently rendered page's rows
-  'page-rows-change': [rows: any[]]
+  // Visible-page hook (adopt-style consumers): the currently rendered page's rows.
+  // unknown[] (spec §4): the component never inspects row shape, and consumers
+  // (e.g. the Repos adopt sweep) narrow rows themselves — a typed payload beats
+  // the old any[] escape hatch at the vue-tsc gate.
+  'page-rows-change': [rows: unknown[]]
 }>()
 
 const isServer = computed(() => props.mode === 'server')
