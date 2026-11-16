@@ -1317,12 +1317,21 @@ func (s *Store) ListKBAggregate(projectIDs []int64, all bool, projectID int64) (
 }
 
 // UpdateRepoHead records the HEAD at index time (A2: incremental updates after HEAD changes).
+// A scan-terminal is recency activity: updated_at is stamped explicitly (UTC Now(), the
+// UpdateRepo/TransitionDefect precedent) — the single-column Update would let GORM's
+// auto-touch append a LOCAL-offset time.Now(), and the paginated /repos list orders by
+// updated_at as stored strings, so a mixed-offset row mis-sorts by the zone skew (C1).
 func (s *Store) UpdateRepoHead(id int64, head string) error {
-	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("last_head", head).Error
+	return s.db.Model(&model.Repo{}).Where("id = ?", id).
+		Updates(map[string]any{"last_head": head, "updated_at": Now()}).Error
 }
 
+// UpdateRepoLocalPath records the local clone directory at clone completion; same
+// explicit UTC updated_at stamp as UpdateRepoHead (clone completion is recency
+// activity too — the row surfaces at the top of the paginated /repos list).
 func (s *Store) UpdateRepoLocalPath(id int64, localPath string) error {
-	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("local_path", localPath).Error
+	return s.db.Model(&model.Repo{}).Where("id = ?", id).
+		Updates(map[string]any{"local_path": localPath, "updated_at": Now()}).Error
 }
 
 // ---------- Polish additions: spec versions / release editing / process metrics ----------

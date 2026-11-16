@@ -260,6 +260,21 @@ func (s *Store) migrateBase() error {
 		}
 		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('redis_keys.backfill','1',0,?)`, Now()).Error
 	}
+	// Final review I2: features rows predating the explicit-UTC AdvanceFeature stamp carry
+	// LOCAL-offset updated_at text (legacy GORM auto-touch, e.g. +08:00 hosts); the column is
+	// time.Time serialized as RFC3339 text, and the paginated /features list orders by it as
+	// stored strings — those rows mis-sort until re-touched. One-shot backfill re-stamps from
+	// created_at (written UTC by CreateFeature since the beginning). Defects are NOT covered:
+	// every defect write path already stamps store.Now() UTC (reviewer-verified), so no local-
+	// offset defect rows exist. repos.updated_at is introduced by this branch: pre-branch rows
+	// migrate as NULL and deliberately sort last (model.Repo comment), so they need no backfill.
+	if s.GetSetting("scale.updatedat.backfill") == "" {
+		if err := s.db.Exec(`UPDATE features SET updated_at = created_at
+		  WHERE updated_at NOT LIKE '%Z' AND updated_at NOT LIKE '%+00:00'`).Error; err != nil {
+			return fmt.Errorf("features updated_at UTC backfill: %w", err)
+		}
+		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('scale.updatedat.backfill','1',0,?)`, Now()).Error
+	}
 	// redis_keys natural-key unique index: created only when existing rows have no duplicates (never forced;
 	// UpsertDesignDraft keeps a query-based fallback decision).
 	var redisKeyDups int64
