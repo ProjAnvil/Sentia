@@ -127,7 +127,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	if err != nil || action != store.UpsertActionCreated {
 		t.Fatalf("UpsertDesignDraft = %q, %v（期望 created）", action, err)
 	}
-	code, raw := designReq(t, app, token, "GET", fmt.Sprintf("/api/enum-designs?repo_id=%d", repoID), nil)
+	code, raw := designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum?repo_id=%d", repoID), nil)
 	if code != fiber.StatusOK || !strings.Contains(raw, "OrderStatus") || !strings.Contains(raw, "draft") {
 		t.Fatalf("GET 列表 code=%d raw=%s", code, raw)
 	}
@@ -137,23 +137,23 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 		t.Fatal("draft 阶段不应有 DEFINES 边")
 	}
 
-	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/enum-designs/%d", draft.ID), map[string]any{
+	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/design/enum/%d", draft.ID), map[string]any{
 		"repo_id": repoID, "code": "OrderStatus", "name": "订单状态",
 		"description": "订单生命周期", "values_json": `["PAID"]`,
 	})
 	if code != fiber.StatusOK {
 		t.Fatalf("PUT 更新 code=%d raw=%s", code, raw)
 	}
-	code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/enum-designs/%d", draft.ID), nil)
+	code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum/%d", draft.ID), nil)
 	if code != fiber.StatusOK || !strings.Contains(raw, "订单生命周期") {
 		t.Fatalf("GET 更新后 code=%d raw=%s", code, raw)
 	}
 
-	code, raw = designReq(t, app, token, "POST", fmt.Sprintf("/api/enum-designs/%d/confirm", draft.ID), nil)
+	code, raw = designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/confirm", draft.ID), nil)
 	if code != fiber.StatusOK {
 		t.Fatalf("confirm code=%d raw=%s", code, raw)
 	}
-	code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/enum-designs/%d", draft.ID), nil)
+	code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum/%d", draft.ID), nil)
 	if code != fiber.StatusOK || !strings.Contains(raw, "confirmed") {
 		t.Fatalf("GET 确认态 code=%d raw=%s", code, raw)
 	}
@@ -163,7 +163,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	}
 
 	// Natural key (repo_id, code) conflict → 409
-	code, raw = designReq(t, app, token, "POST", "/api/enum-designs", map[string]any{
+	code, raw = designReq(t, app, token, "POST", "/api/design/enum", map[string]any{
 		"repo_id": repoID, "code": "OrderStatus", "name": "重复枚举",
 	})
 	if code != fiber.StatusConflict {
@@ -171,11 +171,11 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	}
 
 	// database-designs isomorphic: manual creation defaults to confirmed → enters the graph directly
-	code, raw = designReq(t, app, token, "POST", "/api/database-designs", map[string]any{
+	code, raw = designReq(t, app, token, "POST", "/api/design/db", map[string]any{
 		"repo_id": repoID, "name": "orders_db", "tables_json": `{"tables":[{"name":"orders"}]}`,
 	})
 	if code != fiber.StatusOK {
-		t.Fatalf("POST /api/database-designs code=%d raw=%s", code, raw)
+		t.Fatalf("POST /api/design/db code=%d raw=%s", code, raw)
 	}
 	var dbDesign model.DatabaseDesign
 	if err := json.Unmarshal([]byte(raw), &dbDesign); err != nil {
@@ -197,10 +197,10 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	}
 
 	// DELETE a confirmed design: row deleted (GET 404) + DEFINES edge removed via rebuild + design.delete audit
-	if code, raw = designReq(t, app, token, "DELETE", fmt.Sprintf("/api/database-designs/%d", dbDesign.ID), nil); code != fiber.StatusOK {
+	if code, raw = designReq(t, app, token, "DELETE", fmt.Sprintf("/api/design/db/%d", dbDesign.ID), nil); code != fiber.StatusOK {
 		t.Fatalf("DELETE code=%d raw=%s", code, raw)
 	}
-	if code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/database-designs/%d", dbDesign.ID), nil); code != fiber.StatusNotFound {
+	if code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/db/%d", dbDesign.ID), nil); code != fiber.StatusNotFound {
 		t.Fatalf("DELETE 后 GET code=%d raw=%s（期望 404）", code, raw)
 	}
 	s.G.Refresh()
@@ -222,7 +222,7 @@ func TestDesignRejectDeletes(t *testing.T) {
 	if _, _, err := st.UpsertDesignDraft(store.DesignKindEnum, draft); err != nil {
 		t.Fatal(err)
 	}
-	if code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/enum-designs/%d/confirm", draft.ID), nil); code != fiber.StatusOK {
+	if code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/confirm", draft.ID), nil); code != fiber.StatusOK {
 		t.Fatalf("前置 confirm code=%d raw=%s", code, raw)
 	}
 	s.G.Refresh()
@@ -230,17 +230,17 @@ func TestDesignRejectDeletes(t *testing.T) {
 		t.Fatal("前置：确认后应有 DEFINES 边")
 	}
 
-	code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/enum-designs/%d/reject", draft.ID), nil)
+	code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/reject", draft.ID), nil)
 	if code != fiber.StatusOK {
 		t.Fatalf("reject code=%d raw=%s", code, raw)
 	}
-	if code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/enum-designs/%d", draft.ID), nil); code != fiber.StatusNotFound {
+	if code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum/%d", draft.ID), nil); code != fiber.StatusNotFound {
 		t.Fatalf("reject 后 GET code=%d raw=%s（期望 404）", code, raw)
 	}
 	if _, err := st.GetDesign(store.DesignKindEnum, draft.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("reject 后行应删除，GetDesign err=%v", err)
 	}
-	if code, _ = designReq(t, app, token, "POST", fmt.Sprintf("/api/enum-designs/%d/reject", draft.ID), nil); code != fiber.StatusNotFound {
+	if code, _ = designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/reject", draft.ID), nil); code != fiber.StatusNotFound {
 		t.Fatalf("重复 reject code=%d（期望 404）", code)
 	}
 	s.G.Refresh()
@@ -269,7 +269,7 @@ func TestDesignWriteRequiresPermission(t *testing.T) {
 	}
 	repoID := designRepo(t, st)
 
-	code, raw := designReq(t, app, vt, "POST", "/api/enum-designs", map[string]any{
+	code, raw := designReq(t, app, vt, "POST", "/api/design/enum", map[string]any{
 		"repo_id": repoID, "code": "NoPerm", "name": "越权枚举",
 	})
 	if code != fiber.StatusForbidden {
@@ -332,14 +332,14 @@ func TestDesignPutRejectsRepoMove(t *testing.T) {
 	}
 
 	// Precondition: the overlay writer can PUT whole rows of this project's designs (same repo 200)
-	code, raw := designReq(t, app, wt, "PUT", fmt.Sprintf("/api/enum-designs/%d", draft.ID), map[string]any{
+	code, raw := designReq(t, app, wt, "PUT", fmt.Sprintf("/api/design/enum/%d", draft.ID), map[string]any{
 		"repo_id": repoA.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
 	})
 	if code != fiber.StatusOK {
 		t.Fatalf("叠加写手同 repo PUT code=%d raw=%s（期望 200）", code, raw)
 	}
 	// Moving the repo to unprivileged project B → 400 (repo ownership change rejected), the row stays in repo A
-	code, raw = designReq(t, app, wt, "PUT", fmt.Sprintf("/api/enum-designs/%d", draft.ID), map[string]any{
+	code, raw = designReq(t, app, wt, "PUT", fmt.Sprintf("/api/design/enum/%d", draft.ID), map[string]any{
 		"repo_id": repoB.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
 	})
 	if code != fiber.StatusBadRequest {

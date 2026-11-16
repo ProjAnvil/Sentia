@@ -23,11 +23,11 @@
 
 ## 3. API 路线改名(用户裁决:「不希望 endpoint 体现 Redis key;本质是 cache design」)
 
-映射(旧→新,后端**双挂**旧路径兼容一个版本,前端全量切新):
+映射(旧→新;**用户裁决 2026-11-17:无双挂、无 redirect——旧路径直接删除**,cutover 完成):
 - `/api/redis-keys*` → `/api/design/cache*`(列表/CRUD/confirm/reject/groups 面不变)
 - `/api/database-designs*` → `/api/design/db*`
 - `/api/enum-designs*` → `/api/design/enum*`
-约束:错误码/审计 action/图谱边/RBAC 矩阵**不动**(改的是 URL 面);前端 useDesignsCrud apiBase、Repos 感知跳转、e2e 选择器同步;旧路径 e2e 冒烟(双挂有效)。MCP 工具名(sentia.design_upsert_draft 等)不改。
+约束:错误码/审计 action/图谱边/RBAC 矩阵**不动**(改的是 URL 面);前端 useDesignsCrud apiBase、Repos 感知跳转、e2e 选择器同步;旧路径 e2e 断言 404(已删除)。MCP 工具名(sentia.design_upsert_draft 等)不改。
 
 ## 4. 遗留清偿(scale-readiness P1 摘选)
 
@@ -39,11 +39,11 @@
 
 ## 5. 测试与分期
 
-- 全任务红绿(用户硬要求);e2e:旧路径双挂冒烟+新路径全量切换后既有套件绿;启动收编 e2e(可选:serve 冒烟级)。
+- 全任务红绿(用户硬要求);e2e:旧路径 404 断言+新路径全量切换后既有套件绿;启动收编 e2e(可选:serve 冒烟级)。
 - 分期:P0=T1 启动收编+T2 logging(用户阻塞项);P1=T3 改名+T4 useServerPage;P2=T5 audit/组批量/窗口 COUNT;每任务独立提交。
 
 ## 6. 风险
 
 1. log 迁移量大(~60 处):级别错标→只影响日志可读性,不改行为;迁移表进任务报告。
-2. 双挂窗口:一个版本后移除旧路径(记 TODO 常量)。
+2. ~~双挂窗口~~(2026-11-17 用户否决:无双挂无 redirect,旧路径直接删除,已执行)。
 3. 启动收编搬移中断:失败报错退出+原目录不动(复制-校验-删 同 D7 语义)。

@@ -238,12 +238,10 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
     expect(after.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:a`)?.status).toBe('confirmed')
     expect(after.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:b`)).toBeUndefined()
 
-    // Legacy dual-mount smoke (platform hardening §3, one-release window): the old
-    // /api/redis-keys surface answers 200 on the real server with the same data.
+    // Legacy surface removed outright (user ruling 2026-11-17: no dual-mount): the old
+    // /api/redis-keys endpoint must be gone (404) while the canonical surface serves.
     const legacy = await page.request.get('/api/redis-keys', { headers })
-    expect(legacy.ok()).toBeTruthy()
-    const legacyRows = await legacy.json()
-    expect(legacyRows.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:a`)?.status).toBe('confirmed')
+    expect(legacy.status()).toBe(404)
   })
 
   test('④ 设置·通用：DataDir 卡只读展示；locked 时无修改入口 + 说明文案', async ({ page }) => {

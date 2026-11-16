@@ -1,4 +1,4 @@
-// rediskeys_endpoints_test.go: full-stack tests for the legacy /api/redis-keys edit/confirm/reject
+// rediskeys_endpoints_test.go: full-stack tests for the legacy /api/design/cache edit/confirm/reject
 // endpoints (spec D5 §4.4, Task 10). The handlers mirror the generic design routes
 // (handleUpdateDesign / handleConfirmDesign / handleRejectDesign) plus the legacy create/delete
 // vector-index side effects: PUT re-syncs IndexEntity, reject hard-deletes and calls RemoveIndex.
@@ -78,7 +78,7 @@ func TestRedisKeyConfirmDraftToConfirmed(t *testing.T) {
 		t.Fatal("draft redis_key must not be in the graph before confirm")
 	}
 
-	code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/redis-keys/%d/confirm", draft.ID), nil)
+	code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/design/cache/%d/confirm", draft.ID), nil)
 	if code != 200 {
 		t.Fatalf("confirm code=%d raw=%s", code, raw)
 	}
@@ -101,7 +101,7 @@ func TestRedisKeyConfirmDraftToConfirmed(t *testing.T) {
 	}
 
 	// Idempotent on already-confirmed: second confirm still 200 and the row stays confirmed.
-	if code, raw = designReq(t, app, token, "POST", fmt.Sprintf("/api/redis-keys/%d/confirm", draft.ID), nil); code != 200 {
+	if code, raw = designReq(t, app, token, "POST", fmt.Sprintf("/api/design/cache/%d/confirm", draft.ID), nil); code != 200 {
 		t.Fatalf("re-confirm code=%d raw=%s (want idempotent 200)", code, raw)
 	}
 	if got, err = st.GetDesign(store.DesignKindRedisKey, draft.ID); err != nil {
@@ -123,7 +123,7 @@ func TestRedisKeyRejectDeletesRowAndIndex(t *testing.T) {
 	repoID := designRepo(t, st)
 
 	// Manual creation via the legacy POST indexes the entity right away.
-	code, raw := designReq(t, app, token, "POST", "/api/redis-keys", map[string]any{
+	code, raw := designReq(t, app, token, "POST", "/api/design/cache", map[string]any{
 		"repo_id": repoID, "key_pattern": "session:{token}", "ttl": "1800",
 		"value_struct": "string", "serialization": "json", "scenario": "session store",
 	})
@@ -142,7 +142,7 @@ func TestRedisKeyRejectDeletesRowAndIndex(t *testing.T) {
 		t.Fatal("precondition: manual creation is born confirmed and in the graph")
 	}
 
-	if code, raw = designReq(t, app, token, "POST", fmt.Sprintf("/api/redis-keys/%d/reject", created.ID), nil); code != 200 {
+	if code, raw = designReq(t, app, token, "POST", fmt.Sprintf("/api/design/cache/%d/reject", created.ID), nil); code != 200 {
 		t.Fatalf("reject code=%d raw=%s", code, raw)
 	}
 	if _, err := st.GetDesign(store.DesignKindRedisKey, created.ID); !errors.Is(err, store.ErrNotFound) {
@@ -151,7 +151,7 @@ func TestRedisKeyRejectDeletesRowAndIndex(t *testing.T) {
 	if chunks := redisKeyChunks(t, st, created.ID); len(chunks) != 0 {
 		t.Fatalf("reject must remove the index entry, got %d chunks", len(chunks))
 	}
-	if code, _ = designReq(t, app, token, "POST", fmt.Sprintf("/api/redis-keys/%d/reject", created.ID), nil); code != 404 {
+	if code, _ = designReq(t, app, token, "POST", fmt.Sprintf("/api/design/cache/%d/reject", created.ID), nil); code != 404 {
 		t.Fatalf("repeat reject code=%d (want 404)", code)
 	}
 	s.G.Refresh()
@@ -171,7 +171,7 @@ func TestRedisKeyPutEditsFieldsAndSyncsIndex(t *testing.T) {
 	_, st, app, token := redisKeyIndexedApp(t)
 	repoID := designRepo(t, st)
 
-	code, raw := designReq(t, app, token, "POST", "/api/redis-keys", map[string]any{
+	code, raw := designReq(t, app, token, "POST", "/api/design/cache", map[string]any{
 		"repo_id": repoID, "key_pattern": "order:{id}:status", "ttl": "3600",
 		"value_struct": "hash", "serialization": "json", "scenario": "status cache",
 	})
@@ -186,7 +186,7 @@ func TestRedisKeyPutEditsFieldsAndSyncsIndex(t *testing.T) {
 		t.Fatalf("precondition: index must carry the created content, got %q", txt)
 	}
 
-	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/redis-keys/%d", created.ID), map[string]any{
+	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/design/cache/%d", created.ID), map[string]any{
 		"repo_id": repoID, "key_pattern": "order:{id}:status", "ttl": "60",
 		"value_struct": "string", "serialization": "msgpack", "scenario": "edited scenario", "feature_id": 7,
 	})
@@ -219,7 +219,7 @@ func TestRedisKeyPutEditsFieldsAndSyncsIndex(t *testing.T) {
 
 	// Natural-key edits are ignored (immutable like the database design name): a differing
 	// key_pattern in the body neither renames the row nor corrupts the index.
-	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/redis-keys/%d", created.ID), map[string]any{
+	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/design/cache/%d", created.ID), map[string]any{
 		"repo_id": repoID, "key_pattern": "renamed:*", "ttl": "60",
 		"value_struct": "string", "serialization": "msgpack", "scenario": "edited scenario",
 	})
@@ -247,9 +247,9 @@ func TestRedisKeyEndpointNotFoundAndBadBody(t *testing.T) {
 	repoID := designRepo(t, st)
 
 	for _, tc := range []struct{ method, path string }{
-		{"PUT", "/api/redis-keys/9999"},
-		{"POST", "/api/redis-keys/9999/confirm"},
-		{"POST", "/api/redis-keys/9999/reject"},
+		{"PUT", "/api/design/cache/9999"},
+		{"POST", "/api/design/cache/9999/confirm"},
+		{"POST", "/api/design/cache/9999/reject"},
 	} {
 		if code, raw := designReq(t, app, token, tc.method, tc.path, map[string]any{"repo_id": repoID}); code != 404 || !strings.Contains(raw, "DESIGN_NOT_FOUND") {
 			t.Fatalf("%s %s code=%d raw=%s (want 404 DESIGN_NOT_FOUND)", tc.method, tc.path, code, raw)
@@ -261,7 +261,7 @@ func TestRedisKeyEndpointNotFoundAndBadBody(t *testing.T) {
 	if _, _, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("PUT", fmt.Sprintf("/api/redis-keys/%d", draft.ID), strings.NewReader("{not-json"))
+	req := httptest.NewRequest("PUT", fmt.Sprintf("/api/design/cache/%d", draft.ID), strings.NewReader("{not-json"))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := app.Test(req, 10000)
@@ -299,11 +299,11 @@ func TestRedisKeyWriteRequiresPermission(t *testing.T) {
 		method, path string
 		body         map[string]any
 	}{
-		{"PUT", fmt.Sprintf("/api/redis-keys/%d", draft.ID), map[string]any{
+		{"PUT", fmt.Sprintf("/api/design/cache/%d", draft.ID), map[string]any{
 			"repo_id": repoID, "key_pattern": "noperm:{id}", "ttl": "60",
 		}},
-		{"POST", fmt.Sprintf("/api/redis-keys/%d/confirm", draft.ID), nil},
-		{"POST", fmt.Sprintf("/api/redis-keys/%d/reject", draft.ID), nil},
+		{"POST", fmt.Sprintf("/api/design/cache/%d/confirm", draft.ID), nil},
+		{"POST", fmt.Sprintf("/api/design/cache/%d/reject", draft.ID), nil},
 	} {
 		if code, raw := designReq(t, app, vt, tc.method, tc.path, tc.body); code != 403 {
 			t.Fatalf("%s %s code=%d raw=%s (want 403)", tc.method, tc.path, code, raw)
@@ -377,13 +377,13 @@ func TestRedisKeyProjectOverlayEnforced(t *testing.T) {
 	}
 
 	// Overlay writer may edit and confirm its own project's rows.
-	code, raw := designReq(t, app, wt, "PUT", fmt.Sprintf("/api/redis-keys/%d", draftA.ID), map[string]any{
+	code, raw := designReq(t, app, wt, "PUT", fmt.Sprintf("/api/design/cache/%d", draftA.ID), map[string]any{
 		"repo_id": repoA.ID, "key_pattern": "cache:user:{id}", "ttl": "900", "scenario": "overlay edit",
 	})
 	if code != 200 {
 		t.Fatalf("overlay writer PUT own project code=%d raw=%s", code, raw)
 	}
-	if code, raw = designReq(t, app, wt, "POST", fmt.Sprintf("/api/redis-keys/%d/confirm", draftA.ID), nil); code != 200 {
+	if code, raw = designReq(t, app, wt, "POST", fmt.Sprintf("/api/design/cache/%d/confirm", draftA.ID), nil); code != 200 {
 		t.Fatalf("overlay writer confirm own project code=%d raw=%s", code, raw)
 	}
 
@@ -392,11 +392,11 @@ func TestRedisKeyProjectOverlayEnforced(t *testing.T) {
 		method, path string
 		body         map[string]any
 	}{
-		{"PUT", fmt.Sprintf("/api/redis-keys/%d", draftB.ID), map[string]any{
+		{"PUT", fmt.Sprintf("/api/design/cache/%d", draftB.ID), map[string]any{
 			"repo_id": repoB.ID, "key_pattern": "b:queue", "ttl": "60",
 		}},
-		{"POST", fmt.Sprintf("/api/redis-keys/%d/confirm", draftB.ID), nil},
-		{"POST", fmt.Sprintf("/api/redis-keys/%d/reject", draftB.ID), nil},
+		{"POST", fmt.Sprintf("/api/design/cache/%d/confirm", draftB.ID), nil},
+		{"POST", fmt.Sprintf("/api/design/cache/%d/reject", draftB.ID), nil},
 	} {
 		if code, raw = designReq(t, app, wt, tc.method, tc.path, tc.body); code != 403 {
 			t.Fatalf("overlay writer %s %s code=%d raw=%s (want 403)", tc.method, tc.path, code, raw)
@@ -404,7 +404,7 @@ func TestRedisKeyProjectOverlayEnforced(t *testing.T) {
 	}
 
 	// Moving repo ownership to project B is rejected (400) even though the row is in project A.
-	if code, raw = designReq(t, app, wt, "PUT", fmt.Sprintf("/api/redis-keys/%d", draftA.ID), map[string]any{
+	if code, raw = designReq(t, app, wt, "PUT", fmt.Sprintf("/api/design/cache/%d", draftA.ID), map[string]any{
 		"repo_id": repoB.ID, "key_pattern": "cache:user:{id}", "ttl": "900",
 	}); code != 400 {
 		t.Fatalf("PUT moving repo to project B code=%d raw=%s (want 400)", code, raw)

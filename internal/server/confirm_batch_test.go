@@ -219,7 +219,7 @@ func TestConfirmBatchConcurrentSingleConfirm(t *testing.T) {
 		go func(i int, id int64) {
 			defer wg.Done()
 			code, _ := designReq(t, app, token, fiber.MethodPost,
-				fmt.Sprintf("/api/enum-designs/%d/confirm", id), nil)
+				fmt.Sprintf("/api/design/enum/%d/confirm", id), nil)
 			singleOK[i] = code
 		}(i, id)
 	}

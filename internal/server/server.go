@@ -430,21 +430,15 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/databases/:id/snapshot", s.handleSnapshot)
 	api.Get("/databases/:id/snapshots", s.handleSnapshots)
 	api.Get("/databases/:id/diffs", s.handleDiffs)
-	// Cache design family (platform hardening spec §3: user ruling — the endpoint must not leak
-	// the "redis keys" implementation noun; the essence is a cache design). /api/design/cache* is
-	// the canonical surface; the legacy /api/redis-keys* family stays dual-mounted on the SAME
-	// handlers for one release window (legacyDesignRouteRemovalWindow below).
+	// Cache design family (platform hardening spec §3, user ruling 11-17: cutover complete, no
+	// legacy mount): the endpoint must not leak the "redis keys" implementation noun.
 	// The confirm/reject pair keeps the spec D5 §4.4, Task 10 semantics: draft->confirmed /
 	// hard delete plus the vector-index side effects.
 	s.mountCacheRoutes(api, "/design/cache")
-	s.mountCacheRoutes(api, "/redis-keys")
 	// Design materials v2 (Task 6): enum / database design CRUD + confirm/reject.
-	// One handler set dispatches to two tables via the kind parameter; each family is registered
-	// under both the canonical /design/* prefix and its legacy name (platform hardening §3).
+	// One handler set dispatches to two tables via the kind parameter.
 	s.mountDesignRoutes(api, "/design/enum", store.DesignKindEnum)
-	s.mountDesignRoutes(api, "/enum-designs", store.DesignKindEnum)
 	s.mountDesignRoutes(api, "/design/db", store.DesignKindDatabase)
-	s.mountDesignRoutes(api, "/database-designs", store.DesignKindDatabase)
 	// Batch design confirmation (spec D2, Task 13): explicit id list grouped by kind, one
 	// transaction across the three design tables, idempotent draft->confirmed transitions.
 	api.Post("/designs/confirm-batch", s.handleConfirmDesignBatch)
@@ -3445,21 +3439,10 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 
 // ---------- Design materials v2 (Task 6: enum / database design CRUD + confirm/reject) ----------
 
-// TODO(legacy-design-routes): remove the legacy mounts (/api/redis-keys*, /api/enum-designs*,
-// /api/database-designs*) once the dual-mount window documented by legacyDesignRouteRemovalWindow
-// closes — together with the legacy page-route redirects in web/src/router.ts. Error codes, audit
-// actions, graph edges and the RBAC matrix keep their historical names on both prefixes.
-const (
-	// legacyDesignRouteRemovalWindow documents how long the pre-rename design routes stay
-	// dual-mounted next to the canonical /api/design/{cache,db,enum}* surfaces (platform
-	// hardening spec §3): one version. Removing earlier breaks in-flight clients; keeping it
-	// longer defeats the rename.
-	legacyDesignRouteRemovalWindow = "one release after /api/design/{cache,db,enum} ships"
-)
-
-// mountCacheRoutes registers the cache design (redis key) handler set under one prefix: the list,
-// CRUD and the confirm/reject pair (spec D5 §4.4 semantics). Called twice — for the canonical
-// /design/cache and the legacy /redis-keys — so both URL surfaces share one behavior.
+// mountCacheRoutes registers the cache design (redis key) handler set under the canonical
+// /design/cache prefix: the list, CRUD and the confirm/reject pair (spec D5 §4.4 semantics).
+// The legacy /redis-keys surface was removed outright (user ruling 2026-11-17: no dual-mount,
+// no redirect — direct cutover).
 func (s *Server) mountCacheRoutes(api fiber.Router, prefix string) {
 	api.Get(prefix, s.handleRedisKeys)
 	api.Post(prefix, s.handleCreateRedisKey)
