@@ -146,6 +146,13 @@ export function defectStatusBadgeClass(s: string): string {
 export const DEFECT_STATUSES = ['open', 'in_progress', 'fixed', 'verified', 'wont_fix'] as const
 export const DEFECT_SEVERITIES = ['blocker', 'major', 'minor'] as const
 
+// Scale-readiness D5: value domain mirrored from model.FeatureStates (Features filter
+// options; the paginated /features endpoint 400s on unknown status values, so mount
+// URL seeds are validated against this list before being sent)
+export const FEATURE_STATES = [
+  'draft', 'specified', 'planned', 'implementing', 'in_test', 'accepted', 'released', 'archived',
+] as const
+
 // ---------- template types ----------
 export function tplKindName(k: string): string {
   return labelT(`tplKind.${k}`, k)

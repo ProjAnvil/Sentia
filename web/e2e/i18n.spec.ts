@@ -55,10 +55,10 @@ test('EN 整页抽查：Dashboard / Repos / Defects 页面本体文案为英文'
   await expect(page.getByRole('button', { name: 'Scan & Import' })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: 'Name', exact: true })).toBeVisible()
 
-  // Defects：新建按钮（defect.create）+ 搜索 placeholder（defect.searchPh）
+  // Defects：新建按钮（defect.create）+ 搜索 placeholder（defect.searchPh，D5 起为标题-only 服务端 q）
   await page.goto('/defects')
   await expect(page.getByRole('button', { name: 'New Defect' })).toBeVisible()
-  await expect(page.getByPlaceholder('Search title / feature / repo')).toBeVisible()
+  await expect(page.getByPlaceholder('Search title')).toBeVisible()
 
   // 切回中文：默认体验不受 P1 影响（defect.create zh 基线）
   await page.goto('/settings/general')

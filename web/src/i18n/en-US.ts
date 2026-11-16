@@ -355,7 +355,9 @@ export default {
     source: { manual: 'Manual', pipeline: 'Pipeline' },
     flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wont_fix: "Won't Fix" },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
-    searchPh: 'Search title / feature / repo',
+    // Scale-readiness D5: q is now a server param matching the title only (the former
+    // client predicate also matched feature/repo names) — placeholder + aria follow suit
+    searchPh: 'Search title', searchAria: 'Search defects',
     filterFeature: 'Feature filter', filterSeverity: 'Severity filter', filterStatus: 'Status filter',
     allFeatures: 'All features', allSeverities: 'All severities', allStatuses: 'All statuses',
     create: 'New Defect',
@@ -547,7 +549,10 @@ export default {
   // Features list + PRD kickoff three-step dialog (i18n P1 Task 2)
   feat: {
     kickoff: 'Start with PRD', create: 'New Feature',
-    searchPh: 'Search title / project',
+    // Scale-readiness D5: server q matches the title only (the former client predicate
+    // also matched project_name) — placeholder + aria follow suit
+    searchPh: 'Search title', searchAria: 'Search features',
+    filterStatus: 'Status filter', allStatuses: 'All statuses', clearSearch: 'Clear search',
     colTitle: 'Title', colProject: 'Project', colState: 'State', colSprint: 'Sprint', colCreator: 'Created By',
     viewFeature: 'View feature #{id} {title}',
     emptyGuide: 'No features yet — ', or: 'or', emptyFiltered: 'No matching features',
@@ -1398,7 +1403,7 @@ export default {
   // get English translations here — previously they rendered Chinese in EN locale.
   label: {
     featureState: {
-      draft: 'Draft', specified: 'Specified', planned: 'Planned',
+      draft: 'Draft', specified: 'Specified', planned: 'Planned', implementing: 'Implementing',
       in_test: 'In Test', accepted: 'Accepted', released: 'Released', archived: 'Archived',
     },
     runStatus: {

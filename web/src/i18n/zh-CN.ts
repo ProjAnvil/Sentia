@@ -354,7 +354,9 @@ export default {
     source: { manual: '手动', pipeline: '流水线' },
     flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wont_fix: '不予修复' },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
-    searchPh: '搜索标题 / 关联功能 / 代码库',
+    // Scale-readiness D5: q is now a server param matching the title only (the former
+    // client predicate also matched feature/repo names) — placeholder + aria follow suit
+    searchPh: '搜索标题', searchAria: '搜索缺陷',
     filterFeature: '功能筛选', filterSeverity: '严重度筛选', filterStatus: '状态筛选',
     allFeatures: '全部功能', allSeverities: '全部严重度', allStatuses: '全部状态',
     create: '新建缺陷',
@@ -545,7 +547,10 @@ export default {
   // Features list + PRD kickoff three-step dialog (i18n P1 Task 2)
   feat: {
     kickoff: '上传 PRD 开工', create: '新建功能',
-    searchPh: '搜索标题 / 项目',
+    // Scale-readiness D5: server q matches the title only (the former client predicate
+    // also matched project_name) — placeholder + aria follow suit
+    searchPh: '搜索标题', searchAria: '搜索功能',
+    filterStatus: '状态筛选', allStatuses: '全部状态', clearSearch: '清除搜索',
     colTitle: '标题', colProject: '项目', colState: '状态', colSprint: '迭代', colCreator: '创建人',
     viewFeature: '查看功能 #{id} {title}',
     emptyGuide: '还没有功能——', or: '或', emptyFiltered: '没有匹配的功能',
@@ -1396,7 +1401,7 @@ export default {
   // label.*. The zh bytes are the labels.spec / feature-archive e2e baseline — do not reword.
   label: {
     featureState: {
-      draft: '草稿', specified: '已出 spec', planned: '已排期',
+      draft: '草稿', specified: '已出 spec', planned: '已排期', implementing: '实现中',
       in_test: '测试中', accepted: '已验收', released: '已发布', archived: '已归档',
     },
     runStatus: {
