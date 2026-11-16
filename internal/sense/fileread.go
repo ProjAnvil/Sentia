@@ -87,15 +87,19 @@ func ReadRepoFile(root, relPath string, win LineWindow) (FileContent, error) {
 	if real != rootReal && !strings.HasPrefix(real, rootReal+string(filepath.Separator)) {
 		return FileContent{}, ErrTraversal
 	}
-	// Hard size cap and content read (≤10MB guaranteed here).
-	fi, err := os.Stat(real)
+	// Hard size cap and content read (≤10MB guaranteed here). Both open
+	// boundaries go through longPath: on Windows it lifts the 260-char
+	// MAX_PATH limit for deep repo paths (\\?\ prefix); on unix it is the
+	// identity. Everything above (traversal checks, EvalSymlinks) works
+	// on the unprefixed path so the containment compare stays plain.
+	fi, err := os.Stat(longPath(real))
 	if err != nil {
 		return FileContent{}, err
 	}
 	if fi.Size() > maxFileBytes {
 		return FileContent{}, ErrTooLarge
 	}
-	data, err := os.ReadFile(real)
+	data, err := os.ReadFile(longPath(real))
 	if err != nil {
 		return FileContent{}, err
 	}

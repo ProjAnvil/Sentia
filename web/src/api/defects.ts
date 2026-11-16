@@ -38,6 +38,12 @@ export interface DefectFilters {
   status?: string
   severity?: string
   feature_id?: number
+  // Scale-readiness D5: server pagination — any of page/size/q flips the /defects
+  // envelope shape. Callers must OMIT empty-string q/status/severity and 0 feature_id
+  // (the T2 carry ruling: empty-string params never travel).
+  q?: string
+  page?: number
+  size?: number
 }
 
 export const listDefects = (filters: DefectFilters = {}) =>

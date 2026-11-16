@@ -1,28 +1,56 @@
 <template>
   <div>
-    <div class="flex justify-between mb-3">
-      <DeniedButton
-        class="btn btn-secondary btn-sm"
-        :denied="!canWrite"
-        :denied-reason="deniedText"
-        @click="openKickoff"
-      >{{ t('feat.kickoff') }}</DeniedButton>
-      <DeniedButton
-        class="btn btn-primary btn-sm"
-        :denied="!canWrite"
-        :denied-reason="deniedText"
-        @click="openCreate"
-      >{{ t('feat.create') }}</DeniedButton>
+    <!-- Toolbar row (D5, T4 layout precedent): filter bar left in a join, actions right -->
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <div class="join">
+        <!-- Keyword → q: 300ms debounce (useDebouncedSearch contract); the server owns
+             filtering — q matches the TITLE only (the former client predicate also
+             matched project_name; documented D5 narrowing) -->
+        <input
+          v-model.trim="keyword"
+          class="input input-bordered input-sm join-item w-56"
+          :placeholder="t('feat.searchPh')"
+          :aria-label="t('feat.searchAria')"
+          type="search"
+        />
+        <span v-if="searching" class="btn btn-sm btn-ghost pointer-events-none join-item">
+          <span class="loading loading-spinner loading-xs"></span>
+        </span>
+        <!-- Status filter (D5): options mirror the legal model.FeatureStates list (an
+             unknown value is a backend 400 on the paginated endpoint, never a filter) -->
+        <select v-model="statusFilter" class="select select-bordered select-sm join-item w-36" :aria-label="t('feat.filterStatus')">
+          <option value="">{{ t('feat.allStatuses') }}</option>
+          <option v-for="s in FEATURE_STATES" :key="s" :value="s">{{ featureStateName(s) }}</option>
+        </select>
+      </div>
+      <div class="ml-auto flex items-center gap-2">
+        <DeniedButton
+          class="btn btn-secondary btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          @click="openKickoff"
+        >{{ t('feat.kickoff') }}</DeniedButton>
+        <DeniedButton
+          class="btn btn-primary btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          @click="openCreate"
+        >{{ t('feat.create') }}</DeniedButton>
+      </div>
     </div>
 
     <DataTable
       v-model:page="page"
+      mode="server"
       :rows="list"
-      :loading="loading"
+      :total="total"
+      :page-size="pageSize"
+      :loading="initialLoading"
+      :server-loading="serverLoading"
       :error="error"
       :columns="6"
-      :searchable="{ placeholder: t('feat.searchPh'), predicate: matchFeature }"
-      @retry="reload"
+      @request-change="onRequestChange"
+      @retry="load"
     >
       <template #columns>
         <th>ID</th><th>{{ t('feat.colTitle') }}</th><th>{{ t('feat.colProject') }}</th><th>{{ t('feat.colState') }}</th><th>{{ t('feat.colSprint') }}</th><th>{{ t('feat.colCreator') }}</th>
@@ -45,10 +73,14 @@
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
-        <template v-if="sourceTotal === 0">
+        <!-- Server mode: sourceTotal is the envelope total — 0 with active filters is a
+             filtered-empty (offer to clear), 0 without filters is the true empty guide -->
+        <template v-if="sourceTotal === 0 && !q && !statusFilter">
           {{ t('feat.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-secondary" :denied="!canWrite" :denied-reason="deniedText" @click="openKickoff">{{ t('feat.kickoff') }}</DeniedButton> {{ t('feat.or') }} <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('feat.create') }}</DeniedButton>
         </template>
-        <template v-else>{{ t('feat.emptyFiltered') }}</template>
+        <template v-else>
+          {{ t('feat.emptyFiltered') }} <button class="btn btn-xs" @click="clearFilters">{{ t('feat.clearSearch') }}</button>
+        </template>
       </template>
     </DataTable>
 
@@ -143,17 +175,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
-import { useAsyncPage } from '../ui/useAsyncPage'
+import { useDebouncedSearch } from '../ui/useDebouncedSearch'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { useForm } from '../ui/useForm'
-import { featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/labels'
+import { FEATURE_STATES, featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
 const { t } = useI18n()
@@ -161,11 +193,30 @@ const auth = useAuth()
 const canWrite = computed(() => auth.can('feature:write'))
 const deniedText = rbacDeniedText(['feature:write'])
 
+const route = useRoute()
+const router = useRouter()
+
+// ---------- Server pagination state (D5): page/size + q/status filters ----------
 const page = ref(1)
+const pageSize = ref(20)
+const keyword = ref('') // filter-bar input; debounced into q below
+const q = ref('') // server-side title LIKE ('' = omitted from the request, T2 carry ruling)
+const statusFilter = ref('') // model.FeatureStates value; '' = all
+
+// URL seed (?page&q&status, read in setup BEFORE the watchers below exist): pre-seeded
+// values must not echo back into the URL — mount reads are silent by construction.
+// Unknown status seeds are dropped: the paginated /features endpoint 400s them.
+{
+  const qp = Number(Array.isArray(route.query.page) ? route.query.page[0] : route.query.page)
+  if (Number.isFinite(qp) && qp > 1) page.value = qp
+  q.value = keyword.value = typeof route.query.q === 'string' ? route.query.q : ''
+  const st = typeof route.query.status === 'string' ? route.query.status : ''
+  if ((FEATURE_STATES as readonly string[]).includes(st)) statusFilter.value = st
+}
+
 const sprints = ref<any[]>([])
 const dlg = ref(false)
 const creating = ref(false)
-const router = useRouter()
 
 const { form, errors, run, reset } = useForm(
   {
@@ -176,18 +227,126 @@ const { form, errors, run, reset } = useForm(
   { project_id: null as number | null, title: '', description: '', iteration_id: null as number | null },
 )
 
-const { data, loading, error, reload } = useAsyncPage(async () => {
-  const [{ data: f }, { data: p }] = await Promise.all([
-    api.get('/features', { _silent: true }),
-    api.get('/projects', { _silent: true }),
-  ])
-  return { list: f || [], projects: p }
-})
-const list = computed(() => data.value?.list || [])
-const projects = computed(() => data.value?.projects || [])
+// ---------- Server page fetch (T2 envelope via the T3 DataTable server mode) ----------
+// Replaces the former useAsyncPage full-list fetch: the page always sends page+size (they
+// flip the envelope shape) and OMITS empty q/status (the T2 carry ruling — empty-string
+// params must be dropped, not sent). project_id is never set here: the global switcher's
+// http interceptor injects it (all-projects = 0 → nothing sent).
+const list = ref<any[]>([]) // current server page items
+const total = ref(0) // envelope total (drives PaginationBar)
+const serverLoading = ref(false) // page-in-flight: pager-side spinner only (rows stay mounted)
+const initialLoading = ref(true) // first page without data: full skeleton via DataTable loading
+const error = ref<any>(null)
+let fetchSeq = 0
 
-const matchFeature = (row: any, kw: string) =>
-  `${row.title} ${row.project_name || ''}`.toLowerCase().includes(kw.toLowerCase())
+async function load() {
+  const my = ++fetchSeq
+  serverLoading.value = true
+  error.value = null
+  try {
+    const params: Record<string, any> = { page: page.value, size: pageSize.value }
+    if (q.value) params.q = q.value
+    if (statusFilter.value) params.status = statusFilter.value
+    const { data } = await api.get('/features', { params, _silent: true })
+    if (my !== fetchSeq) return // stale response: a newer page/filter is already in flight
+    // Progressive envelope: page/size always present here → {items,total}; the bare-array
+    // branch is only a defensive fallback if a caller ever drops the params
+    const env = Array.isArray(data) ? { items: data, total: data.length } : data || {}
+    list.value = env.items || []
+    total.value = env.total ?? list.value.length
+    // Last-page clamp (T4 parity): a shrink can leave the current page out of range
+    // (empty items with total>0) — without this, the empty slot renders the
+    // filtered-empty copy with no filters active and a dead clear button. Reset to the
+    // last valid page; the page watcher refetches once (this response is superseded via
+    // the seq, and a same-value assignment can never loop because the clamp only fires
+    // when page > totalPages).
+    const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value))
+    if (!list.value.length && total.value > 0 && page.value > lastPage) {
+      page.value = lastPage
+      return
+    }
+  } catch (e) {
+    if (my === fetchSeq) error.value = e
+  } finally {
+    if (my === fetchSeq) {
+      serverLoading.value = false
+      initialLoading.value = false
+    }
+  }
+}
+
+// Option list for the create/kickoff dialogs (registry small table, legacy bare array)
+const projects = ref<any[]>([])
+function loadProjects() {
+  api.get('/projects', { _silent: true }).then(({ data }: any) => {
+    projects.value = data || []
+  }).catch(() => { /* dialogs degrade to an empty project select */ })
+}
+
+// ---------- Keyword debounce → q (useDebouncedSearch 300ms contract, P0-5) ----------
+// The composable supplies debounce + the input spinner; the fetcher only promotes the
+// settled keyword into q — the fetch itself is owned by the watch below (q is one of
+// several server params there). Clearing the box is immediate in the composable (no
+// fetcher call), so the empty value is promoted by the watch here; it sits BEFORE the
+// fetch watch so a same-tick clear (clearFilters) batches into ONE unfiltered fetch
+// instead of leaving a stale-q request in flight.
+const { searching } = useDebouncedSearch({
+  mode: 'server',
+  keyword,
+  server: {
+    fetcher: async (kw: string) => {
+      q.value = kw
+      return { items: list.value, total: total.value }
+    },
+  },
+})
+watch(keyword, (v) => {
+  if (!v && q.value) q.value = ''
+})
+
+function clearFilters() {
+  keyword.value = ''
+  statusFilter.value = ''
+}
+
+// Filter change resets the page (Review Focus 2: a deep page under a new filter would
+// render an out-of-range empty state). Runs BEFORE the fetch watch below (registration
+// order), so a reset + q change batch into ONE fetch with page=1.
+watch([q, statusFilter], () => {
+  if (page.value !== 1) page.value = 1
+})
+// A project switch never reaches this watch live: Layout's router-view :key remounts the
+// page, which re-reads the URL seeds and refetches under the interceptor-injected scope.
+watch([page, pageSize, q, statusFilter], () => load())
+
+// ---------- URL sync (?page&q&status → router.replace; spread-merged, Layout owns ?project=) ----------
+// page=1 / empty values are OMITTED for clean shareable URLs; the spread keeps every
+// other query param (?project=, future tabs) intact. Debounce for q arrives free: q
+// itself only changes after the 300ms keyword debounce.
+watch([page, q, statusFilter], () => {
+  const next: Record<string, any> = { ...route.query }
+  let changed = false
+  const setParam = (key: string, val: string | number | undefined) => {
+    const cur = route.query[key]
+    const curS = Array.isArray(cur) ? String(cur[0]) : cur === undefined ? undefined : String(cur)
+    const s = val === '' || val === undefined ? undefined : String(val)
+    if (s === curS) return
+    if (s === undefined) delete next[key]
+    else next[key] = s
+    changed = true
+  }
+  setParam('page', page.value > 1 ? page.value : undefined)
+  setParam('q', q.value)
+  setParam('status', statusFilter.value)
+  if (changed) router.replace({ query: next })
+})
+
+// ---------- Pager turns (DataTable server mode contract) ----------
+// Page turns flow through v-model:page → the fetch watch. request-change only needs to
+// adopt a page-size change (a same-flush page reset already rides the v-model).
+function onRequestChange(p: { page: number; pageSize: number }) {
+  if (p.pageSize !== pageSize.value) pageSize.value = p.pageSize
+}
 
 // No permission guards: kickoff/create entries are DeniedButtons, which intercept a denied
 // click with an explaining toast before these handlers can run (disabled-semantics matrix).
@@ -211,6 +370,12 @@ async function create() {
     }
   })
 }
+
+// First page fetch + the projects option list (create/kickoff dialogs share it)
+onMounted(() => {
+  load()
+  loadProjects()
+})
 
 // ---------- Upload PRD to start (P0-4: failure recovery, no rollback) ----------
 // Three requests in a row: create feature → parse PRD → start run. Any step failing: stay on the failed step and retry in place,

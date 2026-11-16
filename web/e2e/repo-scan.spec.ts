@@ -98,8 +98,9 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
       await expect(status).toHaveAttribute('data-state', 'done')
       await expect(row.getByText('结构图未生成（SCV 引擎未安装）；文件索引与代码档案已照常生成')).toBeVisible()
       await expect(row.locator(`[data-testid="repo-scan-error-${repo.id}"]`)).toHaveCount(0)
-      // 降级轮不产出结构图 → D-2 徽章（fresh/stale 才渲染）不出现
-      await expect(row.locator(`[data-testid="repo-structure-badge-${repo.id}"]`)).toHaveCount(0)
+      // 降级轮不产出结构图 → D-2 徽章（fresh/stale 才渲染）不出现（徽章可访问名复用 graph.state* 文案，D3 去-testid）
+      await expect(row.locator('[aria-label="结构图已生成并与最新感知同步"]')).toHaveCount(0)
+      await expect(row.locator('[aria-label="结构图落后于最新感知，重新执行感知索引可更新"]')).toHaveCount(0)
       // 页面无任何 [role=alert]（无 error toast，降级不是失败）
       await expect(page.locator('[role="alert"]')).toHaveCount(0)
       passed = true
@@ -140,7 +141,8 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
 
     const openForceDialog = async () => {
       await row.getByRole('button', { name: '更多操作' }).click()
-      await row.locator(`[data-testid="repo-scan-force-${repo.id}"]`).click()
+      // D3 去-testid：菜单项可访问名带行上下文（scv.forceActionAria），与行内 retry-force（裸「强制重建」）区分
+      await row.getByRole('button', { name: `强制重建 ${repo.name}` }).click()
       const dialog = page.locator('dialog.modal[open]')
       await expect(dialog).toBeVisible()
       // 危险确认：文案点名「忽略增量跳过」+ 确认键为 danger 色（kb.regenConfirm 先例）

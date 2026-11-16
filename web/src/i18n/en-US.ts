@@ -220,6 +220,7 @@ export default {
   // SCV scan experience (P1a Task 4/5): force-rebuild entry + inline scan status (StagePills / terminal summaries / retry matrix)
   scv: {
     forceAction: 'Force rebuild',
+    forceActionAria: 'Force rebuild {name}', // D3 testid removal: row-context accessible name
     forceConfirmTitle: 'Force rebuild',
     forceConfirm: 'Skip the incremental check and fully rebuild the file index and structure graph for {name}?',
     stage: {
@@ -354,7 +355,9 @@ export default {
     source: { manual: 'Manual', pipeline: 'Pipeline' },
     flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wont_fix: "Won't Fix" },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
-    searchPh: 'Search title / feature / repo',
+    // Scale-readiness D5: q is now a server param matching the title only (the former
+    // client predicate also matched feature/repo names) — placeholder + aria follow suit
+    searchPh: 'Search title', searchAria: 'Search defects',
     filterFeature: 'Feature filter', filterSeverity: 'Severity filter', filterStatus: 'Status filter',
     allFeatures: 'All features', allSeverities: 'All severities', allStatuses: 'All statuses',
     create: 'New Defect',
@@ -492,6 +495,22 @@ export default {
     choose: 'Select',
     unreadable: 'Directory unreadable; try a favorite on the left or go up one level', unavailable: 'Directory service unavailable',
   },
+  // RepoPicker modal (scale-readiness D4): unified server-backed repo selector.
+  // selectLoaded is the T5 ruling — the tri-state covers the LOADED ids, not the whole
+  // filtered set (server filtering keeps un-loaded ids off the client).
+  repopicker: {
+    title: 'Select repositories',
+    searchPh: 'Search repositories by name',
+    projectAll: 'All projects',
+    selectedN: '{n} selected',
+    removeAria: 'Remove {name}',
+    selectLoaded: 'Select loaded ({n})',
+    noMatch: 'No matching repositories',
+    loadMore: 'Load more',
+    moreN: '({n}/{total})',
+    cancel: 'Cancel',
+    save: 'Save',
+  },
   // Pagination bar (i18n P1 Task 1): shared by DataTable
   pager: {
     aria: 'Pagination', prev: 'Previous page', next: 'Next page',
@@ -503,6 +522,8 @@ export default {
     loadFailed: 'Failed to load the list',
     notFoundTitle: 'Content not found', notFoundDesc: 'It may have been deleted, or the link is incorrect.',
     empty: 'No data', search: 'Search',
+    // scale-readiness D6: the scrollable table wrapper region's accessible name
+    regionAria: 'Data table',
   },
   // Error state card (i18n P1 Task 1): default title / network hint / retry
   errstate: {
@@ -528,7 +549,10 @@ export default {
   // Features list + PRD kickoff three-step dialog (i18n P1 Task 2)
   feat: {
     kickoff: 'Start with PRD', create: 'New Feature',
-    searchPh: 'Search title / project',
+    // Scale-readiness D5: server q matches the title only (the former client predicate
+    // also matched project_name) — placeholder + aria follow suit
+    searchPh: 'Search title', searchAria: 'Search features',
+    filterStatus: 'Status filter', allStatuses: 'All statuses', clearSearch: 'Clear search',
     colTitle: 'Title', colProject: 'Project', colState: 'State', colSprint: 'Sprint', colCreator: 'Created By',
     viewFeature: 'View feature #{id} {title}',
     emptyGuide: 'No features yet — ', or: 'or', emptyFiltered: 'No matching features',
@@ -712,6 +736,8 @@ export default {
     groupNamePh: 'e.g. Order service',
     attachLegend: 'Attached repositories',
     attachOptionalHint: 'You can create it without attaching; attach later via "Attach" in the sidebar',
+    pickRepos: 'Select repositories',
+    pickedN: '{n} repositories attached',
     noReposHint: 'No repos yet — add one in Settings → Services & Repos',
     createBtn: 'Create',
     attachModalTitle: 'Attach Repositories · {name}',
@@ -773,6 +799,14 @@ export default {
     scannedToastHead: 'Perceived {n} files, HEAD {head}',
     attachedToast: 'Attached to {name}',
     deleteConfirm: 'Delete repository {name}?',
+    // Scale-readiness D3: filter bar (keyword → q / project scope / structure status) + aggregate scan badge
+    searchAria: 'Search repositories',
+    filterProject: 'Project',
+    filterStatus: 'Structure status',
+    allStatuses: 'All statuses',
+    statusFresh: 'Synced', statusStale: 'Behind', statusNone: 'Not generated', statusUnavailable: 'Engine unavailable',
+    scanningN: 'Scanning {n}',
+    scanAria: 'Perception index {name}',
   },
   // Projects page (i18n P1 Task 3): list / create-edit / members modal
   proj: {
@@ -981,6 +1015,8 @@ export default {
     notFrozen: 'Not frozen',
     pickFeatureFirst: 'Select a feature first',
     repoLegend: 'Target repository (single choice)',
+    pickRepo: 'Select repository',
+    changeRepo: 'Change repository',
     loadingRepos: 'Loading repositories…',
     noRepos: 'No repositories yet — add one in Settings → Repos.',
     defaultBranch: 'Default branch {branch}',
@@ -1367,7 +1403,7 @@ export default {
   // get English translations here — previously they rendered Chinese in EN locale.
   label: {
     featureState: {
-      draft: 'Draft', specified: 'Specified', planned: 'Planned',
+      draft: 'Draft', specified: 'Specified', planned: 'Planned', implementing: 'Implementing',
       in_test: 'In Test', accepted: 'Accepted', released: 'Released', archived: 'Archived',
     },
     runStatus: {

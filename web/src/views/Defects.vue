@@ -1,37 +1,63 @@
 <template>
   <div>
-    <DataTable
-      v-model:page="page"
-      v-model:keyword="keyword"
-      :rows="list"
-      :loading="loading"
-      :error="error"
-      :columns="6"
-      :searchable="{ placeholder: t('defect.searchPh'), predicate: matchDefect }"
-      @retry="reload"
-    >
-      <template #toolbar>
-        <!-- Feature filter (S10 review gap): same /features option list the create modal uses,
-             wired to the server-side ?feature_id= param; 0 = no filter -->
-        <select v-model="featureId" class="select select-bordered select-sm w-40" :aria-label="t('defect.filterFeature')">
+    <!-- Toolbar row (D5, T4 layout precedent): filter bar left in a join, actions right.
+         Kept as the page's own row above the DataTable card — the #toolbar slot wraps its
+         content in a right-pinned fit-content div, so a left filter group cannot span the
+         row from inside it. -->
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <div class="join">
+        <!-- Keyword → q: 300ms debounce (useDebouncedSearch contract); the server owns
+             filtering — q matches the defect TITLE only (the former client predicate also
+             matched feature/repo names; documented D5 narrowing) -->
+        <input
+          v-model.trim="keyword"
+          class="input input-bordered input-sm join-item w-56"
+          :placeholder="t('defect.searchPh')"
+          :aria-label="t('defect.searchAria')"
+          type="search"
+        />
+        <span v-if="searching" class="btn btn-sm btn-ghost pointer-events-none join-item">
+          <span class="loading loading-spinner loading-xs"></span>
+        </span>
+        <!-- Feature filter (S10 review gap): same /features option list the create modal
+             uses, wired to the server-side ?feature_id= param; 0 = no filter. Deliberately
+             NOT mirrored into the URL (spec D5 param list is ?page&q&status&severity). -->
+        <select v-model="featureId" class="select select-bordered select-sm join-item w-40" :aria-label="t('defect.filterFeature')">
           <option :value="0">{{ t('defect.allFeatures') }}</option>
           <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
         </select>
-        <select v-model="severity" class="select select-bordered select-sm w-28" :aria-label="t('defect.filterSeverity')">
+        <select v-model="severity" class="select select-bordered select-sm join-item w-32" :aria-label="t('defect.filterSeverity')">
           <option value="">{{ t('defect.allSeverities') }}</option>
           <option v-for="s in DEFECT_SEVERITIES" :key="s" :value="s">{{ defectSeverityName(s) }}</option>
         </select>
-        <select v-model="status" class="select select-bordered select-sm w-28" :aria-label="t('defect.filterStatus')">
+        <select v-model="status" class="select select-bordered select-sm join-item w-32" :aria-label="t('defect.filterStatus')">
           <option value="">{{ t('defect.allStatuses') }}</option>
           <option v-for="s in DEFECT_STATUSES" :key="s" :value="s">{{ defectStatusName(s) }}</option>
         </select>
+      </div>
+      <div class="ml-auto flex items-center gap-2">
         <DeniedButton
           class="btn btn-primary btn-sm"
           :denied="!canWrite"
           :denied-reason="deniedText"
           @click="openCreate"
         >{{ t('defect.create') }}</DeniedButton>
-      </template>
+      </div>
+    </div>
+
+    <DataTable
+      v-model:page="page"
+      mode="server"
+      :rows="list"
+      :total="total"
+      :page-size="pageSize"
+      :loading="initialLoading"
+      :server-loading="serverLoading"
+      :error="error"
+      :columns="6"
+      @request-change="onRequestChange"
+      @retry="load"
+    >
       <template #columns>
         <th>{{ t('defect.colTitle') }}</th><th>{{ t('defect.colSeverity') }}</th><th>{{ t('defect.colStatus') }}</th><th>{{ t('defect.colSource') }}</th><th>{{ t('defect.colFeature') }}</th><th>{{ t('defect.colRepo') }}</th>
       </template>
@@ -54,11 +80,13 @@
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
-        <template v-if="sourceTotal === 0">
+        <!-- Server mode: sourceTotal is the envelope total — 0 with active filters is a
+             filtered-empty (offer to clear), 0 without filters is the true empty guide -->
+        <template v-if="sourceTotal === 0 && !q && !status && !severity && !featureId">
           {{ t('defect.emptyGuide') }}
         </template>
         <template v-else>
-          {{ t('defect.emptyFiltered') }} <button class="btn btn-xs" @click="keyword = ''">{{ t('defect.clearSearch') }}</button>
+          {{ t('defect.emptyFiltered') }} <button class="btn btn-xs" @click="clearFilters">{{ t('defect.clearSearch') }}</button>
         </template>
       </template>
     </DataTable>
@@ -153,11 +181,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
-import { createDefect, listDefects, type Defect } from '../api/defects'
-import { useAsyncPage } from '../ui/useAsyncPage'
+import { createDefect, listDefects, type Defect, type DefectFilters } from '../api/defects'
+import { useDebouncedSearch } from '../ui/useDebouncedSearch'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
@@ -176,40 +204,157 @@ const sourceName = (s: string) => {
   return v === key ? s : v
 }
 const auth = useAuth()
+const route = useRoute()
 const router = useRouter()
 const canWrite = computed(() => auth.can('defect:write'))
 const deniedText = rbacDeniedText(['defect:write'])
 
-const page = ref(1)
-const keyword = ref('')
+// ---------- Server pagination state (D5): page/size + q/status/severity/feature filters ----------
 const dlg = ref(false)
-// Server-side filters (?status=/?severity=/?feature_id=); empty string / 0 = no filter
+const page = ref(1)
+const pageSize = ref(20)
+const keyword = ref('') // filter-bar input; debounced into q below
+const q = ref('') // server-side title LIKE ('' = omitted from the request, T2 carry ruling)
+// Server-side filters; empty string / 0 = no filter (omitted, never sent empty)
 const status = ref('')
 const severity = ref('')
 const featureId = ref(0)
 
-const { data, loading, error, reload } = useAsyncPage(async () => {
-  const { data } = await listDefects({
-    status: status.value || undefined,
-    severity: severity.value || undefined,
-    feature_id: featureId.value || undefined,
-  })
-  return (data || []) as Defect[]
-})
-const list = computed(() => data.value || [])
+// URL seed (?page&q&status&severity, read in setup BEFORE the watchers below exist):
+// pre-seeded values must not echo back into the URL — mount reads are silent by
+// construction. Unknown status/severity values are dropped (never sent as-is).
+{
+  const qp = Number(Array.isArray(route.query.page) ? route.query.page[0] : route.query.page)
+  if (Number.isFinite(qp) && qp > 1) page.value = qp
+  q.value = keyword.value = typeof route.query.q === 'string' ? route.query.q : ''
+  const st = typeof route.query.status === 'string' ? route.query.status : ''
+  if ((DEFECT_STATUSES as readonly string[]).includes(st)) status.value = st
+  const sv = typeof route.query.severity === 'string' ? route.query.severity : ''
+  if ((DEFECT_SEVERITIES as readonly string[]).includes(sv)) severity.value = sv
+}
 
-// Filter change reloads server-side and resets pagination (a shrunk list may leave the page out of range)
-watch([status, severity, featureId], () => {
-  page.value = 1
-  reload()
+// ---------- Server page fetch (T2 envelope via the T3 DataTable server mode) ----------
+// Replaces the former useAsyncPage full-list fetch: the page always sends page+size (they
+// flip the envelope shape) and OMITS empty q/status/severity and 0 feature_id (the T2
+// carry ruling — empty-string params must be dropped, not sent). project_id is never set
+// here: the global switcher's http interceptor injects it (all-projects = 0 → nothing sent).
+const list = ref<Defect[]>([]) // current server page items
+const total = ref(0) // envelope total (drives PaginationBar)
+const serverLoading = ref(false) // page-in-flight: pager-side spinner only (rows stay mounted)
+const initialLoading = ref(true) // first page without data: full skeleton via DataTable loading
+const error = ref<any>(null)
+let fetchSeq = 0
+
+async function load() {
+  const my = ++fetchSeq
+  serverLoading.value = true
+  error.value = null
+  try {
+    const filters: DefectFilters = { page: page.value, size: pageSize.value }
+    if (q.value) filters.q = q.value
+    if (status.value) filters.status = status.value
+    if (severity.value) filters.severity = severity.value
+    if (featureId.value) filters.feature_id = featureId.value
+    const { data } = await listDefects(filters)
+    if (my !== fetchSeq) return // stale response: a newer page/filter is already in flight
+    // Progressive envelope: page/size always present here → {items,total}; the bare-array
+    // branch is only a defensive fallback if a caller ever drops the params
+    const env = Array.isArray(data) ? { items: data, total: data.length } : data || {}
+    list.value = env.items || []
+    total.value = env.total ?? list.value.length
+    // Last-page clamp (T4 parity): a shrink can leave the current page out of range
+    // (empty items with total>0) — without this, the empty slot renders the
+    // filtered-empty copy with no filters active and a dead clear button. Reset to the
+    // last valid page; the page watcher refetches once (this response is superseded via
+    // the seq, and a same-value assignment can never loop because the clamp only fires
+    // when page > totalPages).
+    const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value))
+    if (!list.value.length && total.value > 0 && page.value > lastPage) {
+      page.value = lastPage
+      return
+    }
+  } catch (e) {
+    if (my === fetchSeq) error.value = e
+  } finally {
+    if (my === fetchSeq) {
+      serverLoading.value = false
+      initialLoading.value = false
+    }
+  }
+}
+
+// ---------- Keyword debounce → q (useDebouncedSearch 300ms contract, P0-5) ----------
+// The composable supplies debounce + the input spinner; the fetcher only promotes the
+// settled keyword into q — the fetch itself is owned by the watch below (q is one of
+// several server params there). Clearing the box is immediate in the composable (no
+// fetcher call), so the empty value is promoted by the watch here; it sits BEFORE the
+// fetch watch so a same-tick clear (clearFilters) batches into ONE unfiltered fetch
+// instead of leaving a stale-q request in flight.
+const { searching } = useDebouncedSearch({
+  mode: 'server',
+  keyword,
+  server: {
+    fetcher: async (kw: string) => {
+      q.value = kw
+      return { items: list.value, total: total.value }
+    },
+  },
+})
+watch(keyword, (v) => {
+  if (!v && q.value) q.value = ''
 })
 
-const matchDefect = (row: Defect, kw: string) =>
-  `${row.title} ${row.feature_title || ''} ${row.repo_name || ''}`.toLowerCase().includes(kw.toLowerCase())
+function clearFilters() {
+  keyword.value = ''
+  status.value = ''
+  severity.value = ''
+  featureId.value = 0
+}
+
+// Filter change resets the page (Review Focus 2: a deep page under a new filter would
+// render an out-of-range empty state). Runs BEFORE the fetch watch below (registration
+// order), so a reset + q change batch into ONE fetch with page=1.
+watch([q, status, severity, featureId], () => {
+  if (page.value !== 1) page.value = 1
+})
+// A project switch never reaches this watch live: Layout's router-view :key remounts the
+// page, which re-reads the URL seeds and refetches under the interceptor-injected scope.
+watch([page, pageSize, q, status, severity, featureId], () => load())
+
+// ---------- URL sync (?page&q&status&severity → router.replace; spread-merged, Layout owns ?project=) ----------
+// page=1 / empty values are OMITTED for clean shareable URLs; the spread keeps every
+// other query param (?project=, future tabs) intact. feature_id stays out (spec D5).
+// Debounce for q arrives free: q itself only changes after the 300ms keyword debounce.
+watch([page, q, status, severity], () => {
+  const next: Record<string, any> = { ...route.query }
+  let changed = false
+  const setParam = (key: string, val: string | number | undefined) => {
+    const cur = route.query[key]
+    const curS = Array.isArray(cur) ? String(cur[0]) : cur === undefined ? undefined : String(cur)
+    const s = val === '' || val === undefined ? undefined : String(val)
+    if (s === curS) return
+    if (s === undefined) delete next[key]
+    else next[key] = s
+    changed = true
+  }
+  setParam('page', page.value > 1 ? page.value : undefined)
+  setParam('q', q.value)
+  setParam('status', status.value)
+  setParam('severity', severity.value)
+  if (changed) router.replace({ query: next })
+})
+
+// ---------- Pager turns (DataTable server mode contract) ----------
+// Page turns flow through v-model:page → the fetch watch. request-change only needs to
+// adopt a page-size change (a same-flush page reset already rides the v-model).
+function onRequestChange(p: { page: number; pageSize: number }) {
+  if (p.pageSize !== pageSize.value) pageSize.value = p.pageSize
+}
 
 // ---------- shared option lists (toolbar feature filter + create dialog) ----------
 // Full lists (_skipProject bypasses the project injection) loaded once on mount; both the
-// toolbar feature filter and the create-dialog selects consume this single cache.
+// toolbar feature filter and the create-dialog selects consume this single cache. These
+// ride the legacy bare-array shape (no pagination params → no envelope flip).
 const features = ref<any[]>([])
 const repos = ref<any[]>([])
 const optionsLoaded = ref(false)
@@ -227,7 +372,6 @@ async function loadOptions() {
     // Failures toast via the interceptor; selects simply stay empty and can be retried on reopen
   }
 }
-onMounted(loadOptions)
 
 // ---------- create dialog ----------
 
@@ -264,10 +408,15 @@ async function save() {
         expected: form.expected,
       })
       dlg.value = false
-      reload()
+      load()
     } catch {
       // Failure toasts come from the http.ts interceptor; the modal stays open for retry
     }
   })
 }
+
+onMounted(() => {
+  load()
+  loadOptions()
+})
 </script>

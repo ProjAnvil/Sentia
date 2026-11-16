@@ -15,7 +15,6 @@ import (
 	"github.com/projanvil/langchain-golang/core/runnables"
 	"github.com/projanvil/langchain-golang/core/schema"
 	coretools "github.com/projanvil/langchain-golang/core/tools"
-	"github.com/projanvil/scv/engine/supervisor"
 
 	"sentia/internal/scvrun"
 )
@@ -123,27 +122,8 @@ func TestNewDefaults(t *testing.T) {
 	}
 }
 
-func TestConvertEvent(t *testing.T) {
-	in := supervisor.Event{
-		ID: "j1", Seq: 7, TS: time.Unix(1700000000, 0), Type: "stage_failed", Stage: "generating",
-		Detail: map[string]any{"doc": "readme"},
-		Error:  &supervisor.EventError{Code: "DOCGEN_FAILED", Message: "boom", Retryable: true, LogTail: "tail"},
-	}
-	out := convertEvent(in)
-	if out.ID != "j1" || out.Seq != 7 || !out.TS.Equal(in.TS) || out.Type != "stage_failed" || out.Stage != "generating" {
-		t.Fatalf("scalar fields not copied: %+v", out)
-	}
-	if out.Detail["doc"] != "readme" {
-		t.Fatalf("detail not copied: %+v", out.Detail)
-	}
-	if out.Error == nil || out.Error.Code != "DOCGEN_FAILED" || out.Error.Message != "boom" || !out.Error.Retryable || out.Error.LogTail != "tail" {
-		t.Fatalf("error payload not copied: %+v", out.Error)
-	}
-	// nil error stays nil (the success vocabulary).
-	if got := convertEvent(supervisor.Event{ID: "j1"}); got.Error != nil {
-		t.Fatalf("nil error must stay nil, got %+v", got.Error)
-	}
-}
+// TestConvertEvent lives in engine_unix_test.go: it pins the supervisor
+// façade event conversion, which only exists in the unix build.
 
 func TestResultObserve(t *testing.T) {
 	res := &Result{}
@@ -236,17 +216,19 @@ func TestNewDocAgentInvoke(t *testing.T) {
 
 // scriptHandle is the scripted JobHandle double: Events serves one batch
 // per call (the pump's incremental polling), Wait optionally blocks
-// until Cancel (the wall-clock path).
+// until Cancel (the wall-clock path). It speaks the platform-neutral
+// jobHandleOps vocabulary (scvrun events + runOutcome) the same way the
+// unix engine adapter does.
 type scriptHandle struct {
 	mu      sync.Mutex
-	batches [][]supervisor.Event
-	waitRes *supervisor.RunResult
+	batches [][]scvrun.Event
+	waitRes *runOutcome
 	waitErr error
 	block   chan struct{}
 	cancels int
 }
 
-func (h *scriptHandle) Events(_ context.Context, since int) ([]supervisor.Event, error) {
+func (h *scriptHandle) Events(_ context.Context, since int) ([]scvrun.Event, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	_ = since
@@ -258,7 +240,7 @@ func (h *scriptHandle) Events(_ context.Context, since int) ([]supervisor.Event,
 	return b, nil
 }
 
-func (h *scriptHandle) Wait(ctx context.Context) (*supervisor.RunResult, error) {
+func (h *scriptHandle) Wait(ctx context.Context) (*runOutcome, error) {
 	if h.block != nil {
 		select {
 		case <-h.block:
@@ -283,7 +265,7 @@ func (h *scriptHandle) Cancel(_ context.Context) error {
 func newScriptRunner(t *testing.T, h *scriptHandle) *Runner {
 	t.Helper()
 	r := New(Deps{Home: runtimeHome(t), NewModel: okModel()})
-	r.startRunField = func(context.Context, supervisor.AgentInvoker, string, string, bool, string) (jobHandleOps, error) {
+	r.startRunField = func(context.Context, agentInvoker, string, string, bool, string) (jobHandleOps, error) {
 		return h, nil
 	}
 	return r
@@ -291,7 +273,7 @@ func newScriptRunner(t *testing.T, h *scriptHandle) *Runner {
 
 func TestRunScriptedSuccess(t *testing.T) {
 	h := &scriptHandle{
-		batches: [][]supervisor.Event{
+		batches: [][]scvrun.Event{
 			{{ID: "j1", Seq: 1, Type: "stage_started", Stage: "checking"}},
 			{
 				{ID: "j1", Seq: 2, Type: "stage_finished", Stage: "checking"},
@@ -300,7 +282,7 @@ func TestRunScriptedSuccess(t *testing.T) {
 				}},
 			},
 		},
-		waitRes: &supervisor.RunResult{OutputDir: "/analysis/r1", Docs: []string{"/analysis/r1/README.md"}},
+		waitRes: &runOutcome{Docs: []string{"/analysis/r1/README.md"}},
 	}
 	r := newScriptRunner(t, h)
 
@@ -384,8 +366,8 @@ func TestRunWallClockTimeout(t *testing.T) {
 
 func TestRunWaitErrorWithEventCode(t *testing.T) {
 	h := &scriptHandle{
-		batches: [][]supervisor.Event{
-			{{ID: "j1", Seq: 1, Type: "job_result", Stage: "failed", Error: &supervisor.EventError{
+		batches: [][]scvrun.Event{
+			{{ID: "j1", Seq: 1, Type: "job_result", Stage: "failed", Error: &scvrun.EventError{
 				Code: "DOCGEN_FAILED", Message: "model refused", LogTail: "tail",
 			}}},
 		},
@@ -403,7 +385,7 @@ func TestRunWaitErrorWithEventCode(t *testing.T) {
 
 func TestRunStartSeamError(t *testing.T) {
 	r := New(Deps{Home: runtimeHome(t), NewModel: okModel()})
-	r.startRunField = func(context.Context, supervisor.AgentInvoker, string, string, bool, string) (jobHandleOps, error) {
+	r.startRunField = func(context.Context, agentInvoker, string, string, bool, string) (jobHandleOps, error) {
 		return nil, errors.New("supervisor: agent doc generator: no perception root discovered")
 	}
 	_, err := r.Run(context.Background(), "/src", "r1", false, "zh", nil)

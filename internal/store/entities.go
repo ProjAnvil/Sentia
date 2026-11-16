@@ -58,6 +58,7 @@ func (s *Store) ListProjects() ([]ProjectWithCounts, error) {
 func (s *Store) CreateRepo(r *model.Repo, tokenEnc string) error {
 	r.TokenEnc = tokenEnc
 	r.CreatedAt = Now()
+	r.UpdatedAt = Now() // backs the paginated list's updated_at DESC ordering (spec D1)
 	return s.db.Create(r).Error
 }
 
@@ -65,6 +66,7 @@ func (s *Store) UpdateRepo(r *model.Repo, tokenEnc string) error {
 	updates := map[string]any{
 		"project_id": r.ProjectID, "name": r.Name, "url": r.URL,
 		"branch_strategy": r.BranchStrategy, "default_branch": r.DefaultBranch, "description": r.Description,
+		"updated_at": Now(), // a field edit is the "recently updated" signal for the paginated ordering
 	}
 	if tokenEnc != "" {
 		updates["token_enc"] = tokenEnc
@@ -122,33 +124,77 @@ func (s *Store) ProjectsOfRepos(repoIDs []int64) map[int64]int64 {
 // ListRepos lists repos; projectID>0 filters by project (project switcher, spec §4.1:
 // 0/absent = all; a concrete project filters strictly). LEFT JOIN projects: repos without a project
 // (project_id=0) stay visible in the "all" view (ProjectName empty; the frontend adds a badge).
+// Legacy full read for the bare-array /repos shape; the paginated counterpart is ListReposPage.
 func (s *Store) ListRepos(projectID int64) ([]model.Repo, error) {
+	var projectIDs []int64
+	if projectID > 0 {
+		projectIDs = []int64{projectID}
+	}
+	rows := []repoRow{}
+	err := applyRepoListScope(s.repoListQuery(), projectIDs, "").
+		Order("r.id DESC").Scan(&rows).Error
+	return backfillRepoRows(rows), err
+}
+
+// repoRow is the scan target for the shared repos list projection: Repo's
+// project name and three count fields carry gorm:"-"; Scan does not map them
+// (a legacy always-zero bug), so they ride as tagged columns and are
+// backfilled after the single round trip.
+type repoRow struct {
+	model.Repo
+	ProjectName string `gorm:"column:project_name"`
+	FileCount   int    `gorm:"column:file_count"`
+	APICount    int    `gorm:"column:api_count"`
+	DBCount     int    `gorm:"column:db_count"`
+}
+
+// repoListQuery builds the shared repos list projection (project name + the
+// three count backfills) over the aliased repos table.
+func (s *Store) repoListQuery() *gorm.DB {
 	// api_count is counted via the repo_groups association table (ADR 0003; the knot_ prefix, see internal/knotapi).
 	// Counts 0 while the knot tables are not yet created (graph.New on first startup precedes engine table creation); listing is never blocked.
 	apiCount := `(SELECT COUNT(*) FROM knot_apis ka JOIN repo_groups rg ON rg.group_id = ka.group_id WHERE rg.repo_id = r.id) AS api_count`
 	if !s.db.Migrator().HasTable("knot_apis") || !s.db.Migrator().HasTable("repo_groups") {
 		apiCount = `0 AS api_count`
 	}
-	// Computed-column backfill: Repo's project name and three count fields carry gorm:"-"; Scan does not map them (a legacy always-zero bug),
-	// so scan into a row struct with column tags and backfill — one SQL round trip, no extra queries.
-	type repoRow struct {
-		model.Repo
-		ProjectName string `gorm:"column:project_name"`
-		FileCount   int    `gorm:"column:file_count"`
-		APICount    int    `gorm:"column:api_count"`
-		DBCount     int    `gorm:"column:db_count"`
-	}
-	rows := []repoRow{}
-	q := s.db.Table("repos AS r").
+	return s.db.Table("repos AS r").
 		Select(`r.*, p.name AS project_name,
 		  (SELECT COUNT(*) FROM repo_files f WHERE f.repo_id = r.id) AS file_count,
 		  ` + apiCount + `,
 		  (SELECT COUNT(*) FROM databases_ d WHERE d.repo_id = r.id) AS db_count`).
 		Joins("LEFT JOIN projects p ON p.id = r.project_id")
-	if projectID > 0 {
-		q = q.Where("r.project_id = ?", projectID)
+}
+
+// applyRepoListScope adds the row filters shared by the count and page halves
+// of the paginated read (and the legacy list): project scope and the q LIKE.
+// An empty projectIDs slice means "no project filter" — the all view that
+// deliberately keeps unattached repos (project_id=0) visible; a non-empty
+// slice strictly narrows to those projects. Callers representing an empty
+// RBAC union must short-circuit BEFORE reaching here (see ListReposPageScoped).
+func applyRepoListScope(db *gorm.DB, projectIDs []int64, search string) *gorm.DB {
+	if len(projectIDs) > 0 {
+		db = db.Where("r.project_id IN ?", projectIDs)
 	}
-	err := q.Order("r.id DESC").Scan(&rows).Error
+	if search != "" {
+		like := "%" + likeEscape(search) + "%"
+		db = db.Where(`(r.name LIKE ? ESCAPE '\' OR r.url LIKE ? ESCAPE '\')`, like, like)
+	}
+	return db
+}
+
+// likeEscape neutralizes LIKE metacharacters in user search text so q stays a
+// literal substring test (% and _ would otherwise act as wildcards); queries
+// that use it must opt in with ESCAPE '\'.
+func likeEscape(s string) string {
+	r := strings.ReplaceAll(s, `\`, `\\`)
+	r = strings.ReplaceAll(r, `%`, `\%`)
+	return strings.ReplaceAll(r, `_`, `\_`)
+}
+
+// backfillRepoRows copies the computed columns (project name + three counts)
+// from scan rows into model values. Always returns a non-nil slice so JSON
+// encodes an empty page as [] rather than null.
+func backfillRepoRows(rows []repoRow) []model.Repo {
 	out := make([]model.Repo, len(rows))
 	for i := range rows {
 		rows[i].Repo.ProjectName = rows[i].ProjectName
@@ -157,7 +203,82 @@ func (s *Store) ListRepos(projectID int64) ([]model.Repo, error) {
 		rows[i].Repo.DBCount = rows[i].DBCount
 		out[i] = rows[i].Repo
 	}
-	return out, err
+	return out
+}
+
+// PageQuery is the shared pagination parameter pair (scale-readiness spec D1):
+// every List*Page function normalizes through it — page < 1 becomes 1, size
+// clamps to 1..200 with 50 as the default — so handlers echo the effective
+// values and the LIMIT/OFFSET math lives in one place.
+type PageQuery struct {
+	Page int
+	Size int
+}
+
+// pageMax is the page cap that keeps Offset() inside int range even for
+// adversarial ?page= values; a billion pages is past any real dataset.
+const pageMax = 1_000_000_000
+
+// Normalize applies the page/size contract (1-based page, size 1..200,
+// default 50). Idempotent: store reads normalize defensively, handlers
+// normalize once for the echo.
+func (p PageQuery) Normalize() PageQuery {
+	if p.Page < 1 {
+		p.Page = 1
+	}
+	if p.Page > pageMax {
+		p.Page = pageMax
+	}
+	switch {
+	case p.Size < 1:
+		p.Size = 50
+	case p.Size > 200:
+		p.Size = 200
+	}
+	return p
+}
+
+// Offset is the LIMIT/OFFSET offset for the normalized page.
+func (p PageQuery) Offset() int { return (p.Page - 1) * p.Size }
+
+// ListReposPage is the paginated /repos read side (scale-readiness spec D1/§3):
+// the same rows and project semantics as ListRepos (projectID 0 = all
+// including unattached) plus the q LIKE filter, fixed updated_at DESC
+// ordering (id DESC tiebreak; rows predating the column are NULL and sort
+// last) and a separate COUNT under the identical WHERE.
+func (s *Store) ListReposPage(projectID int64, q string, page, size int) ([]model.Repo, int64, error) {
+	var projectIDs []int64
+	if projectID > 0 {
+		projectIDs = []int64{projectID}
+	}
+	return s.listReposPage(projectIDs, q, page, size)
+}
+
+// ListReposPageScoped is the RBAC variant for regular users: the union of
+// their member projects (DR4 parity with the legacy per-project loop in
+// handleRepos). An empty slice yields an empty page — never the unfiltered
+// set; a nil slice is deliberately treated the same as empty for safety.
+func (s *Store) ListReposPageScoped(projectIDs []int64, q string, page, size int) ([]model.Repo, int64, error) {
+	if len(projectIDs) == 0 {
+		return []model.Repo{}, 0, nil
+	}
+	return s.listReposPage(projectIDs, q, page, size)
+}
+
+func (s *Store) listReposPage(projectIDs []int64, search string, page, size int) ([]model.Repo, int64, error) {
+	pq := PageQuery{Page: page, Size: size}.Normalize()
+
+	var total int64
+	if err := applyRepoListScope(s.db.Table("repos AS r"), projectIDs, search).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	rows := []repoRow{}
+	err := applyRepoListScope(s.repoListQuery(), projectIDs, search).
+		Order("r.updated_at DESC, r.id DESC").
+		Limit(pq.Size).Offset(pq.Offset()).
+		Scan(&rows).Error
+	return backfillRepoRows(rows), total, err
 }
 
 func (s *Store) RepoTokenEnc(id int64) (string, error) {
@@ -543,19 +664,121 @@ func (s *Store) ListFeaturesBySprint(sprintID int64) ([]model.Feature, error) {
 	return s.listFeatures(0, sprintID)
 }
 
-func (s *Store) listFeatures(projectID, sprintID int64) ([]model.Feature, error) {
-	out := []model.Feature{}
-	q := s.db.Table("features AS f").
+// featureListQuery builds the shared features list projection (project and
+// sprint name backfills) over the aliased features table.
+func (s *Store) featureListQuery() *gorm.DB {
+	return s.db.Table("features AS f").
 		Select("f.*, p.name AS project_name, sp.name AS sprint_name").
 		Joins("JOIN projects p ON p.id = f.project_id").
 		Joins("LEFT JOIN sprints sp ON sp.id = f.iteration_id")
-	if projectID > 0 {
-		q = q.Where("f.project_id = ?", projectID)
+}
+
+// applyFeatureListScope adds the row filters shared by the count and page
+// halves of the paginated read (and the legacy list): project scope, the title
+// q LIKE and the status filter (an exact match on the model's lifecycle
+// `state` column — the query param keeps the cross-list "status" name per
+// spec D1). An empty projectIDs slice means "no project filter"; callers
+// representing an empty RBAC union must short-circuit BEFORE reaching here
+// (see ListFeaturesPageScoped).
+func applyFeatureListScope(db *gorm.DB, projectIDs []int64, search, state string) *gorm.DB {
+	if len(projectIDs) > 0 {
+		db = db.Where("f.project_id IN ?", projectIDs)
 	}
+	if search != "" {
+		db = db.Where(`f.title LIKE ? ESCAPE '\'`, "%"+likeEscape(search)+"%")
+	}
+	if state != "" {
+		db = db.Where("f.state = ?", state)
+	}
+	return db
+}
+
+// featureProjectIDs normalizes the single-project filter shape of
+// ListFeatures into the shared scope's slice convention (0/absent = no filter).
+func featureProjectIDs(projectID int64) []int64 {
+	if projectID > 0 {
+		return []int64{projectID}
+	}
+	return nil
+}
+
+// featureRow is the scan target for the shared features list projection:
+// Feature's project/sprint name fields carry gorm:"-"; Scan does not map them
+// (the same legacy always-empty projection bug the repos list had), so they
+// ride as tagged columns and are backfilled after the single round trip.
+type featureRow struct {
+	model.Feature
+	ProjectName string `gorm:"column:project_name"`
+	SprintName  string `gorm:"column:sprint_name"`
+}
+
+func (r featureRow) toFeature() model.Feature {
+	r.Feature.ProjectName = r.ProjectName
+	r.Feature.SprintName = r.SprintName
+	return r.Feature
+}
+
+// backfillFeatureRows copies the projected names from scan rows into model
+// values. Always returns a non-nil slice so JSON encodes an empty page as []
+// rather than null.
+func backfillFeatureRows(rows []featureRow) []model.Feature {
+	out := make([]model.Feature, len(rows))
+	for i := range rows {
+		out[i] = rows[i].toFeature()
+	}
+	return out
+}
+
+func (s *Store) listFeatures(projectID, sprintID int64) ([]model.Feature, error) {
+	q := s.featureListQuery()
 	if sprintID > 0 {
 		q = q.Where("f.iteration_id = ?", sprintID)
 	}
-	return out, q.Order("f.id DESC").Scan(&out).Error
+	rows := []featureRow{}
+	err := applyFeatureListScope(q, featureProjectIDs(projectID), "", "").
+		Order("f.id DESC").Scan(&rows).Error
+	return backfillFeatureRows(rows), err
+}
+
+// ListFeaturesPage is the paginated /features read side (scale-readiness spec
+// D1/§3): the same rows and project semantics as ListFeatures plus the title
+// q LIKE and the status filter, fixed updated_at DESC ordering (id DESC
+// tiebreak) and a separate COUNT under the identical WHERE. projectID 0 = all.
+func (s *Store) ListFeaturesPage(projectID int64, q, status string, page, size int) ([]model.Feature, int64, error) {
+	return s.listFeaturesPage(featureProjectIDs(projectID), q, status, page, size)
+}
+
+// ListFeaturesPageScoped is the RBAC variant for regular users: the union of
+// their member projects (DR4 parity with the legacy per-project loop in
+// handleFeatures). An empty slice yields an empty page — never the unfiltered
+// set; a nil slice is deliberately treated the same as empty for safety.
+func (s *Store) ListFeaturesPageScoped(projectIDs []int64, q, status string, page, size int) ([]model.Feature, int64, error) {
+	if len(projectIDs) == 0 {
+		return []model.Feature{}, 0, nil
+	}
+	return s.listFeaturesPage(projectIDs, q, status, page, size)
+}
+
+// listFeaturesPage is the shared core of the two paginated reads: one COUNT
+// (the INNER JOIN projects is kept — it hides orphaned features from the list,
+// so the count must agree with the page) plus the LIMIT/OFFSET page over the
+// identical WHERE, ordered updated_at DESC.
+func (s *Store) listFeaturesPage(projectIDs []int64, search, state string, page, size int) ([]model.Feature, int64, error) {
+	pq := PageQuery{Page: page, Size: size}.Normalize()
+
+	var total int64
+	if err := applyFeatureListScope(
+		s.db.Table("features AS f").Joins("JOIN projects p ON p.id = f.project_id"),
+		projectIDs, search, state).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	rows := []featureRow{}
+	err := applyFeatureListScope(s.featureListQuery(), projectIDs, search, state).
+		Order("f.updated_at DESC, f.id DESC").
+		Limit(pq.Size).Offset(pq.Offset()).
+		Scan(&rows).Error
+	return backfillFeatureRows(rows), total, err
 }
 
 // AdvanceFeature advances the state machine; an illegal transition returns an error and records an audit.
@@ -574,8 +797,12 @@ func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error 
 		return fmt.Errorf("feature state %s does not allow %s: %w", f.State, to, ErrFeatureStateInvalid)
 	}
 	from := f.State
+	// updated_at is stamped explicitly (UTC Now(), the UpdateFeature/TransitionDefect
+	// precedent): relying on GORM's auto-touch would store the local time zone's offset,
+	// and the paginated list's fixed updated_at DESC ordering compares stored strings —
+	// mixed offsets would misorder rows across zone boundaries.
 	if err := s.db.Model(&model.Feature{}).Where("id = ?", id).
-		Update("state", to).Error; err != nil {
+		Updates(map[string]any{"state": to, "updated_at": Now()}).Error; err != nil {
 		return err
 	}
 	s.Audit(userID, byUser, "feature.state", "feature", id, fmt.Sprintf("%s → %s", from, to))
@@ -1090,12 +1317,21 @@ func (s *Store) ListKBAggregate(projectIDs []int64, all bool, projectID int64) (
 }
 
 // UpdateRepoHead records the HEAD at index time (A2: incremental updates after HEAD changes).
+// A scan-terminal is recency activity: updated_at is stamped explicitly (UTC Now(), the
+// UpdateRepo/TransitionDefect precedent) — the single-column Update would let GORM's
+// auto-touch append a LOCAL-offset time.Now(), and the paginated /repos list orders by
+// updated_at as stored strings, so a mixed-offset row mis-sorts by the zone skew (C1).
 func (s *Store) UpdateRepoHead(id int64, head string) error {
-	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("last_head", head).Error
+	return s.db.Model(&model.Repo{}).Where("id = ?", id).
+		Updates(map[string]any{"last_head": head, "updated_at": Now()}).Error
 }
 
+// UpdateRepoLocalPath records the local clone directory at clone completion; same
+// explicit UTC updated_at stamp as UpdateRepoHead (clone completion is recency
+// activity too — the row surfaces at the top of the paginated /repos list).
 func (s *Store) UpdateRepoLocalPath(id int64, localPath string) error {
-	return s.db.Model(&model.Repo{}).Where("id = ?", id).Update("local_path", localPath).Error
+	return s.db.Model(&model.Repo{}).Where("id = ?", id).
+		Updates(map[string]any{"local_path": localPath, "updated_at": Now()}).Error
 }
 
 // ---------- Polish additions: spec versions / release editing / process metrics ----------

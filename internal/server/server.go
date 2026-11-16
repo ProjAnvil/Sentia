@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1173,31 +1174,135 @@ func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 // error — the badge depends on it, so every state is filled, never
 // omitted), otherwise the pure-disk derivation via codeprofile.Status.
 // Cost per row is one stat plus a small JSON read (<1ms), so no batching.
+//
+// Scale-readiness spec D1/§3 progressive envelope: with none of
+// page/size/q/structure_status the response keeps the legacy bare-array
+// shape (existing callers — Repos.vue, useDesignPerceive, MCP
+// context_overview — send at most project_id today); any one of them
+// switches to the {items,total,page,size} envelope handled below.
+// project_id stays a pure filter either way and alone never flips the shape.
 func (s *Server) handleRepos(c *fiber.Ctx) error {
 	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
 	ids, all := s.scopeProjectList(c, q)
-	out := []model.Repo{}
-	if all {
-		l, err := s.St.ListRepos(q)
+	paged := c.Query("page") != "" || c.Query("size") != "" ||
+		c.Query("q") != "" || c.Query("structure_status") != ""
+	if !paged {
+		out := []model.Repo{}
+		if all {
+			l, err := s.St.ListRepos(q)
+			if err != nil {
+				return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+			}
+			out = l
+		} else {
+			for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
+				l, _ := s.St.ListRepos(id)
+				out = append(out, l...)
+			}
+		}
+		s.fillStructureStatus(out)
+		return c.JSON(out)
+	}
+	return s.handleReposPage(c, all, ids, q)
+}
+
+// reposPageResp is the /repos progressive envelope (scale-readiness spec §3):
+// {items: [...RepoView], total, page, size} — total counts the filtered set
+// (for the structure_status window variant: within the window, see below).
+type reposPageResp struct {
+	Items []model.Repo `json:"items"`
+	Total int64        `json:"total"`
+	Page  int          `json:"page"`
+	Size  int          `json:"size"`
+}
+
+// handleReposPage serves the envelope shape. q and project_id narrow in SQL
+// (store.ListReposPage); structure_status is disk-derived (not a SQL column),
+// so per spec §6.2 it filters a candidate window of at most 5x size rows
+// walked from the top of the same q/project_id query, with the total counted
+// inside the window — the documented P0 cap.
+func (s *Server) handleReposPage(c *fiber.Ctx, all bool, ids []int64, projectID int64) error {
+	page, _ := strconv.Atoi(c.Query("page")) // parse errors fall through to the defaults
+	size, _ := strconv.Atoi(c.Query("size"))
+	pq := store.PageQuery{Page: page, Size: size}.Normalize()
+
+	structStatus := c.Query("structure_status")
+	switch structStatus {
+	case "", codeprofile.StatusFresh, codeprofile.StatusStale, codeprofile.StatusNone, codeprofile.StatusUnavailable:
+	default:
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			fmt.Sprintf("structure_status must be one of fresh|stale|none|unavailable, got %q", structStatus))
+	}
+
+	search := c.Query("q")
+	fetch := func(p store.PageQuery) ([]model.Repo, int64, error) {
+		if all {
+			return s.St.ListReposPage(projectID, search, p.Page, p.Size)
+		}
+		return s.St.ListReposPageScoped(ids, search, p.Page, p.Size)
+	}
+
+	if structStatus == "" {
+		rows, total, err := fetch(pq)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
-		out = l
-	} else {
-		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
-			l, _ := s.St.ListRepos(id)
-			out = append(out, l...)
+		s.fillStructureStatus(rows)
+		return c.JSON(reposPageResp{Items: rows, Total: total, Page: pq.Page, Size: pq.Size})
+	}
+
+	// §6.2 candidate window: walk up to 5x size candidate rows of the SAME
+	// q/project_id query, derive each row's status with the one list
+	// derivation, keep the matches, then slice them by the requested page.
+	const windowFactor = 5
+	limit := windowFactor * pq.Size
+	var candidates []model.Repo
+	for p := 1; len(candidates) < limit; p++ {
+		rows, _, err := fetch(store.PageQuery{Page: p, Size: pq.Size})
+		if err != nil {
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		candidates = append(candidates, rows...)
+		if len(rows) < pq.Size { // short page = the filtered list ended
+			break
 		}
 	}
+	s.fillStructureStatus(candidates)
+	matches := make([]model.Repo, 0, len(candidates))
+	for _, r := range candidates {
+		if r.StructureStatus == structStatus {
+			matches = append(matches, r)
+		}
+	}
+
+	items := []model.Repo{}
+	start := (int64(pq.Page) - 1) * int64(pq.Size)
+	if start < int64(len(matches)) {
+		end := start + int64(pq.Size)
+		if end > int64(len(matches)) {
+			end = int64(len(matches))
+		}
+		items = matches[start:end]
+	}
+	return c.JSON(reposPageResp{Items: items, Total: int64(len(matches)), Page: pq.Page, Size: pq.Size})
+}
+
+// fillStructureStatus derives the D-2 list field for every row with the one
+// list derivation: "unavailable" when the engine is absent, otherwise the
+// pure-disk codeprofile.Status. The §6.2 window filter reuses exactly this
+// so the filter and the emitted field can never disagree.
+func (s *Server) fillStructureStatus(rows []model.Repo) {
 	scvHome, scvUp := s.scvStructureHome()
-	for i := range out {
+	for i := range rows {
 		if !scvUp {
-			out[i].StructureStatus = codeprofile.StatusUnavailable
+			rows[i].StructureStatus = codeprofile.StatusUnavailable
 			continue
 		}
-		out[i].StructureStatus = codeprofile.Status(scvHome, out[i].ID, out[i].LastHead)
+		rows[i].StructureStatus = codeprofile.Status(scvHome, rows[i].ID, rows[i].LastHead)
 	}
-	return c.JSON(out)
 }
 
 // scvStructureHome resolves the codeprofile root for the structure read
@@ -3899,30 +4004,87 @@ func (s *Server) handleDeleteSprint(c *fiber.Ctx) error {
 
 // ---------- A9 feature ----------
 
+// handleFeatures lists features; ?project_id= scopes (DR4), ?sprint_id= switches to the
+// sprint export list (Sprints.vue).
+//
+// Scale-readiness spec D1/§3 progressive envelope (Task 2): with none of
+// page/size/q/status the response keeps the legacy bare-array shape — the
+// existing callers (Features.vue, Sprints.vue, the feature-select dialogs)
+// send at most project_id/sprint_id today, so those stay pure filters and
+// NEVER flip the shape (an EMPTY-string trigger value counts as absent, the
+// Task 1 ruling). Any one of page/size/q/status — all NEW params on this
+// endpoint — switches to the {items,total,page,size} envelope.
 func (s *Server) handleFeatures(c *fiber.Ctx) error {
 	if sid, _ := strconv.ParseInt(c.Query("sprint_id"), 10, 64); sid > 0 {
+		// Legacy sprint export list (small bounded table): always the bare array.
 		list, err := s.St.ListFeaturesBySprint(sid)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		return c.JSON(list)
 	}
-	q, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	ids, all := s.scopeProjectList(c, q)
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, projectID)
+	if c.Query("page") != "" || c.Query("size") != "" || c.Query("q") != "" || c.Query("status") != "" {
+		return s.handleFeaturesPage(c, all, ids, projectID)
+	}
 	out := []model.Feature{}
 	if all {
-		l, err := s.St.ListFeatures(q)
+		l, err := s.St.ListFeatures(projectID)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		out = l
 	} else {
-		for _, id := range ids { // DR4: non-sysadmins narrow to the union of their member projects
+		for _, id := range ids { // DR4: non-sysadmins narrow to the union of member projects
 			l, _ := s.St.ListFeatures(id)
 			out = append(out, l...)
 		}
 	}
 	return c.JSON(out)
+}
+
+// featuresPageResp is the /features progressive envelope (scale-readiness
+// spec §3): {items: [...Feature], total, page, size} — total counts the
+// filtered set under the same WHERE as the page.
+type featuresPageResp struct {
+	Items []model.Feature `json:"items"`
+	Total int64           `json:"total"`
+	Page  int             `json:"page"`
+	Size  int             `json:"size"`
+}
+
+// handleFeaturesPage serves the envelope shape: q and the project scope narrow
+// in SQL via store.ListFeaturesPage (ListFeaturesPageScoped for the DR4
+// member-project union), fixed updated_at DESC ordering, page/size normalized
+// through the shared PageQuery. The status filter maps onto the model's
+// lifecycle `state` column (the query param keeps the cross-list "status"
+// name per spec D1); an unknown value is a 400, never a silent match-nothing
+// (the Task 1 structure_status ruling).
+func (s *Server) handleFeaturesPage(c *fiber.Ctx, all bool, ids []int64, projectID int64) error {
+	state := c.Query("status")
+	if state != "" && !slices.Contains(model.FeatureStates, state) {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			fmt.Sprintf("status must be one of %s, got %q", strings.Join(model.FeatureStates, "|"), state))
+	}
+	page, _ := strconv.Atoi(c.Query("page")) // parse errors fall through to the defaults
+	size, _ := strconv.Atoi(c.Query("size"))
+	pq := store.PageQuery{Page: page, Size: size}.Normalize()
+
+	var (
+		rows  []model.Feature
+		total int64
+		err   error
+	)
+	if all {
+		rows, total, err = s.St.ListFeaturesPage(projectID, c.Query("q"), state, pq.Page, pq.Size)
+	} else {
+		rows, total, err = s.St.ListFeaturesPageScoped(ids, c.Query("q"), state, pq.Page, pq.Size)
+	}
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(featuresPageResp{Items: rows, Total: total, Page: pq.Page, Size: pq.Size})
 }
 
 func (s *Server) handleGetFeature(c *fiber.Ctx) error {

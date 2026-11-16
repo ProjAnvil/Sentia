@@ -23,8 +23,9 @@
       </div>
 
       <div class="card bg-base-100 shadow-sm">
-        <!-- Horizontal scrolling lives inside the card (table scrolls when columns are many / screens are narrow); pages no longer wrap their own overflow-x-auto -->
-        <div class="overflow-x-auto">
+        <!-- Horizontal scrolling lives inside the card (table scrolls when columns are many / screens are narrow); pages no longer wrap their own overflow-x-auto.
+             D6: the scrollable table wrapper is a labelled, keyboard-focusable region (applies in BOTH modes) -->
+        <div class="overflow-x-auto" role="region" tabindex="0" :aria-label="t('table.regionAria')">
           <table class="table table-zebra" :class="size === 'sm' ? 'table-sm' : ''">
             <thead>
               <tr><slot name="columns"></slot></tr>
@@ -38,7 +39,7 @@
                   <slot
                     name="empty"
                     :keyword="kw"
-                    :source-total="rows.length"
+                    :source-total="isServer ? (total ?? 0) : rows.length"
                     :filtered-total="displayRows.length"
                   >{{ emptyText ?? t('table.empty') }}</slot>
                 </td>
@@ -51,9 +52,11 @@
       <PaginationBar
         v-if="paginated"
         v-model:page="currentPage"
-        v-model:page-size="innerSize"
-        :total="displayRows.length"
+        :page-size="innerSize"
+        :total="pagerTotal"
         :sizes="pageSizes"
+        :loading="isServer && serverLoading"
+        @update:page-size="onPageSizeChange"
       />
     </template>
   </div>
@@ -90,6 +93,14 @@ const props = withDefaults(
     // `:class="highlighted && 'ring-1 ring-primary bg-primary/10'"` and
     // `:data-highlight="highlighted || undefined"` (DataTable handles scrolling and the 1.5s flash).
     highlightId?: number | string
+    // Scale-readiness D2: server pagination mode. In 'server' mode `rows` is already
+    // the server-sliced current page — no internal slicing, no internal keyword
+    // filtering (the server owns q). The pager is driven by `total` and pager turns
+    // emit request-change {page,pageSize} for the parent to fetch; rows are never
+    // cleared during a fetch (serverLoading spins the pager side only).
+    mode?: 'client' | 'server'
+    total?: number
+    serverLoading?: boolean
   }>(),
   {
     loading: false,
@@ -105,10 +116,23 @@ const props = withDefaults(
     size: '',
     keyword: undefined,
     highlightId: undefined,
+    mode: 'client',
+    total: 0,
+    serverLoading: false,
   },
 )
 
-const emit = defineEmits<{ 'update:page': [n: number]; 'update:keyword': [v: string]; retry: [] }>()
+const emit = defineEmits<{
+  'update:page': [n: number]
+  'update:keyword': [v: string]
+  retry: []
+  // Server mode: a pager turn / page-size change the parent should fetch
+  'request-change': [payload: { page: number; pageSize: number }]
+  // Visible-page hook (adopt-style consumers): the currently rendered page's rows
+  'page-rows-change': [rows: any[]]
+}>()
+
+const isServer = computed(() => props.mode === 'server')
 
 // ---------- Search (useDebouncedSearch local mode) ----------
 const searchCfg = computed(() =>
@@ -136,34 +160,89 @@ const searching = search.searching
 const searchPlaceholder = computed(() => searchCfg.value?.placeholder || t('table.search'))
 
 // After the data source refreshes (reload swapped the array reference), re-filter with the current keyword if a search is active
+// (client mode only — server pages are never locally filtered)
 watch(
   () => props.rows,
-  () => search.refresh(),
+  () => {
+    if (!isServer.value) search.refresh()
+  },
 )
 
-// Empty keyword → show all rows directly; non-empty → show filtered results
-const displayRows = computed(() => (kw.value ? search.results.value : props.rows))
+// Empty keyword → show all rows directly; non-empty → show filtered results.
+// Server mode never filters locally: the server owns q; when the built-in search box
+// is used at all in server mode, the keyword only flows out via v-model:keyword.
+const displayRows = computed(() =>
+  isServer.value ? props.rows : kw.value ? search.results.value : props.rows,
+)
 
-// ---------- Pagination (controlled page + internal pageSize) ----------
+// ---------- Pagination (client: controlled page + internal pageSize; server: internal page + total) ----------
+// Server-mode page state: internal (the pager drives it), initialized from the page
+// prop; external page changes (URL sync, filter change → page=1) adopt in silently —
+// no request-change echo, the parent is driving that fetch itself.
+const serverPage = ref(props.page)
+watch(
+  () => props.page,
+  (v) => {
+    if (isServer.value) serverPage.value = v
+  },
+)
 const currentPage = computed({
-  get: () => props.page,
-  set: (v: number) => emit('update:page', v),
+  get: () => (isServer.value ? serverPage.value : props.page),
+  set: (v: number) => {
+    if (isServer.value) {
+      if (serverPage.value === v) return
+      serverPage.value = v
+      emit('update:page', v) // stays bindable for URL sync
+      emit('request-change', { page: v, pageSize: innerSize.value }) // the parent fetches
+    } else {
+      emit('update:page', v)
+    }
+  },
 })
 const innerSize = ref(props.pageSize)
 watch(
   () => props.pageSize,
   (v) => (innerSize.value = v),
 )
-const totalPages = computed(() => Math.max(1, Math.ceil(displayRows.value.length / innerSize.value)))
+// Pager total: server mode is driven by the server-reported total, client mode by the
+// (locally filtered) row count.
+const pagerTotal = computed(() => (isServer.value ? (props.total ?? 0) : displayRows.value.length))
+const totalPages = computed(() => Math.max(1, Math.ceil(pagerTotal.value / innerSize.value)))
 const firstIndex = computed(() => (currentPage.value - 1) * innerSize.value)
+// Server mode renders the parent's rows as-is (the server already sliced the page);
+// firstIndex keeps the row slot's global index correct ((page-1)*pageSize + i).
 const pageRows = computed(() =>
-  props.paginated ? displayRows.value.slice(firstIndex.value, firstIndex.value + innerSize.value) : displayRows.value,
+  isServer.value
+    ? displayRows.value
+    : props.paginated
+      ? displayRows.value.slice(firstIndex.value, firstIndex.value + innerSize.value)
+      : displayRows.value,
 )
 
-// pageSize change / data shrink leaving the current page out of range → clamp to the last page
+// pageSize change / data shrink leaving the current page out of range → clamp to the last page.
+// Client mode only: in server mode an out-of-range page (empty items, total>0) simply
+// renders the empty state — the PARENT resets the page on filter change (plan ruling,
+// Review Focus 2); DataTable never auto-emits a request-change for it.
 watch(totalPages, (tp) => {
-  if (currentPage.value > tp) currentPage.value = tp
+  if (!isServer.value && currentPage.value > tp) currentPage.value = tp
 })
+
+// Pager page-size change. Client mode keeps the clamp-watch behavior; server mode
+// resets to page 1 (the meaning of "page N" changes with the size) and hands the
+// effective {page,pageSize} to the parent via request-change.
+function onPageSizeChange(size: number) {
+  innerSize.value = size
+  if (isServer.value) {
+    serverPage.value = 1
+    emit('update:page', 1)
+    emit('request-change', { page: 1, pageSize: size })
+  }
+}
+
+// Visible-page hook for adopt-style consumers (scale-readiness Task 4): re-emit the
+// rendered page's rows whenever they change — on mount, on page turns, and whenever
+// the parent swaps the fetched page in. Emits in both modes; non-listeners see nothing.
+watch(pageRows, (rows) => emit('page-rows-change', rows), { immediate: true })
 
 // ---------- Jump targeting (P1-7): highlightId change → row highlight + scroll + 1.5s flash ----------
 const tbodyEl = ref<HTMLTableSectionElement>()
@@ -185,10 +264,12 @@ function tryHighlight(attempt: number) {
     if (attempt < 5) setTimeout(() => tryHighlight(attempt + 1), 200)
     return
   }
-  if (props.paginated) {
+  if (props.paginated && !isServer.value) {
     const page = Math.floor(idx / innerSize.value) + 1
     if (page !== currentPage.value) currentPage.value = page
   }
+  // Server mode: rows hold only the current page — highlight only when the target is
+  // on it; cross-page jumps are the parent's concern (no request-change from here).
   clearFlash()
   flashId.value = hid
   nextTick(() => {

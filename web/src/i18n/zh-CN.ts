@@ -220,6 +220,7 @@ export default {
   // SCV scan experience (P1a Task 4/5): force-rebuild entry + inline scan status (StagePills / terminal summaries / retry matrix)
   scv: {
     forceAction: '强制重建',
+    forceActionAria: '强制重建 {name}', // D3 testid removal: row-context accessible name
     forceConfirmTitle: '强制重建',
     forceConfirm: '忽略增量跳过，对 {name} 全量重建文件索引与结构图？',
     stage: {
@@ -353,7 +354,9 @@ export default {
     source: { manual: '手动', pipeline: '流水线' },
     flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wont_fix: '不予修复' },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
-    searchPh: '搜索标题 / 关联功能 / 代码库',
+    // Scale-readiness D5: q is now a server param matching the title only (the former
+    // client predicate also matched feature/repo names) — placeholder + aria follow suit
+    searchPh: '搜索标题', searchAria: '搜索缺陷',
     filterFeature: '功能筛选', filterSeverity: '严重度筛选', filterStatus: '状态筛选',
     allFeatures: '全部功能', allSeverities: '全部严重度', allStatuses: '全部状态',
     create: '新建缺陷',
@@ -490,6 +493,22 @@ export default {
     choose: '选择',
     unreadable: '目录不可读取，可点左侧收藏或上级切换', unavailable: '目录服务不可用',
   },
+  // RepoPicker modal (scale-readiness D4): unified server-backed repo selector.
+  // selectLoaded is the T5 ruling — the tri-state covers the LOADED ids, not the whole
+  // filtered set (server filtering keeps un-loaded ids off the client).
+  repopicker: {
+    title: '选择代码库',
+    searchPh: '搜索代码库名称',
+    projectAll: '全部项目',
+    selectedN: '已选 {n}',
+    removeAria: '移除 {name}',
+    selectLoaded: '全选已加载 ({n})',
+    noMatch: '没有匹配的代码库',
+    loadMore: '加载更多',
+    moreN: '({n}/{total})',
+    cancel: '取消',
+    save: '保存',
+  },
   // Pagination bar (i18n P1 Task 1): shared by DataTable
   pager: {
     aria: '分页', prev: '上一页', next: '下一页',
@@ -501,6 +520,8 @@ export default {
     loadFailed: '列表加载失败',
     notFoundTitle: '找不到该内容', notFoundDesc: '内容可能已被删除，或链接不正确。',
     empty: '暂无数据', search: '搜索',
+    // scale-readiness D6: the scrollable table wrapper region's accessible name
+    regionAria: '数据表',
   },
   // Error state card (i18n P1 Task 1): default title / network hint / retry
   errstate: {
@@ -526,7 +547,10 @@ export default {
   // Features list + PRD kickoff three-step dialog (i18n P1 Task 2)
   feat: {
     kickoff: '上传 PRD 开工', create: '新建功能',
-    searchPh: '搜索标题 / 项目',
+    // Scale-readiness D5: server q matches the title only (the former client predicate
+    // also matched project_name) — placeholder + aria follow suit
+    searchPh: '搜索标题', searchAria: '搜索功能',
+    filterStatus: '状态筛选', allStatuses: '全部状态', clearSearch: '清除搜索',
     colTitle: '标题', colProject: '项目', colState: '状态', colSprint: '迭代', colCreator: '创建人',
     viewFeature: '查看功能 #{id} {title}',
     emptyGuide: '还没有功能——', or: '或', emptyFiltered: '没有匹配的功能',
@@ -710,6 +734,8 @@ export default {
     groupNamePh: '如：订单服务',
     attachLegend: '挂靠代码库（repo）',
     attachOptionalHint: '不挂靠也可创建，之后可在分组侧栏「挂靠」补挂',
+    pickRepos: '选择代码库',
+    pickedN: '已挂靠 {n} 个代码库',
     noReposHint: '还没有代码库，可先在 设置→服务与代码库 添加',
     createBtn: '创建',
     attachModalTitle: '挂靠代码库 · {name}',
@@ -771,6 +797,14 @@ export default {
     scannedToastHead: '已感知 {n} 个文件，HEAD {head}',
     attachedToast: '已补挂到 {name}',
     deleteConfirm: '删除代码库 {name}？',
+    // Scale-readiness D3: filter bar (keyword → q / project scope / structure status) + aggregate scan badge
+    searchAria: '搜索代码库',
+    filterProject: '项目',
+    filterStatus: '结构状态',
+    allStatuses: '全部状态',
+    statusFresh: '已同步', statusStale: '已落后', statusNone: '未生成', statusUnavailable: '引擎未安装',
+    scanningN: '扫描中 {n}',
+    scanAria: '感知索引 {name}',
   },
   // Projects page (i18n P1 Task 3): list / create-edit / members modal
   proj: {
@@ -979,6 +1013,8 @@ export default {
     notFrozen: '未冻结',
     pickFeatureFirst: '请先选择 Feature',
     repoLegend: '目标代码库（单选）',
+    pickRepo: '选择代码库',
+    changeRepo: '更换代码库',
     loadingRepos: '加载代码库中…',
     noRepos: '暂无代码库，请先到 设置 → 服务与代码库 添加。',
     defaultBranch: '默认分支 {branch}',
@@ -1365,7 +1401,7 @@ export default {
   // label.*. The zh bytes are the labels.spec / feature-archive e2e baseline — do not reword.
   label: {
     featureState: {
-      draft: '草稿', specified: '已出 spec', planned: '已排期',
+      draft: '草稿', specified: '已出 spec', planned: '已排期', implementing: '实现中',
       in_test: '测试中', accepted: '已验收', released: '已发布', archived: '已归档',
     },
     runStatus: {
