@@ -379,6 +379,10 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/repos/scan-disk", s.handleScanDisk)
 	// Directory browser (Browse button): lists first-level subdirectories for the FolderPicker (server-side view)
 	api.Get("/fs/browse", s.handleFSBrowse)
+	// Batch group-attach write (platform hardening §4): one transaction looping the per-repo
+	// PUT /repos/:id/groups semantics. Registered BEFORE the /repos/:id wildcard — fiber
+	// matches in registration order, so a later slot would shadow the static segment.
+	api.Put("/repos/groups-batch", s.handleSetRepoGroupsBatch)
 	api.Put("/repos/:id", s.handleUpdateRepo)
 	api.Delete("/repos/:id", s.handleDeleteRepo)
 	api.Post("/repos/:id/scan", s.handleScanRepo)
@@ -1244,6 +1248,15 @@ func (s *Server) handleReposPage(c *fiber.Ctx, all bool, ids []int64, projectID 
 		}
 		return s.St.ListReposPageScoped(ids, search, p.Page, p.Size)
 	}
+	// Count-free traversal for the window walk below (platform hardening §4, window
+	// COUNT fix): the window response total is derived from the walked candidates,
+	// so the per-page COUNT of the counting fetch is pure waste there.
+	fetchRows := func(p store.PageQuery) ([]model.Repo, error) {
+		if all {
+			return s.St.ListReposPageNoCount(projectID, search, p.Page, p.Size)
+		}
+		return s.St.ListReposPageScopedNoCount(ids, search, p.Page, p.Size)
+	}
 
 	if structStatus == "" {
 		rows, total, err := fetch(pq)
@@ -1261,7 +1274,7 @@ func (s *Server) handleReposPage(c *fiber.Ctx, all bool, ids []int64, projectID 
 	limit := windowFactor * pq.Size
 	var candidates []model.Repo
 	for p := 1; len(candidates) < limit; p++ {
-		rows, _, err := fetch(store.PageQuery{Page: p, Size: pq.Size})
+		rows, err := fetchRows(store.PageQuery{Page: p, Size: pq.Size})
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
@@ -1887,14 +1900,7 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
 	}
 	// Validate after dedup: every group ID must exist in knot_groups (a non-empty list is rejected outright when the knot tables are absent).
-	seen := map[uint]bool{}
-	uniq := make([]uint, 0, len(body.GroupIDs))
-	for _, gid := range body.GroupIDs {
-		if !seen[gid] {
-			seen[gid] = true
-			uniq = append(uniq, gid)
-		}
-	}
+	uniq := dedupeUintSlice(body.GroupIDs)
 	if n := knotapi.CountGroupsByIDs(s.St.DB(), uniq); len(uniq) > 0 && n != int64(len(uniq)) {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "contains unknown group ID")
 	}
@@ -1904,6 +1910,96 @@ func (s *Server) handleSetRepoGroups(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", id, fmt.Sprintf("group_ids=%v", uniq))
 	s.touchGraph() // association changes affect the graph PROVIDES/REFERENCES edges
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// repoGroupsChangeBody is one element of the groups-batch payload: the same
+// full-replacement write the per-repo PUT carries ({groupIds}), keyed by repo.
+type repoGroupsChangeBody struct {
+	RepoID   int64  `json:"repo_id"`
+	GroupIDs []uint `json:"group_ids"`
+}
+
+// handleSetRepoGroupsBatch applies several repos' full group replacements in ONE
+// transaction (platform hardening §4, review focus 5): per repo the EXISTING
+// per-repo PUT semantics — same validation (repo exists, every group id exists,
+// per-repo project overlay on entity:write), same store core (SetRepoGroupsTx
+// via SetRepoGroupsBatch) and the same audit granularity (one repo.groups.set
+// row per repo, byte-equal detail — the audit rows do NOT collapse into a
+// single batch row). Validation runs for the whole request BEFORE the
+// transaction opens; a rejected or failed batch writes nothing.
+func (s *Server) handleSetRepoGroupsBatch(c *fiber.Ctx) error {
+	var body struct {
+		Changes []repoGroupsChangeBody `json:"changes"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if len(body.Changes) == 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_BODY, errors.New("changes must not be empty"))
+	}
+
+	u := userOf(c)
+	type prepared struct {
+		repoID int64
+		uniq   []uint
+	}
+	preps := make([]prepared, 0, len(body.Changes))
+	seenRepo := make(map[int64]bool, len(body.Changes))
+	for _, ch := range body.Changes {
+		if ch.RepoID <= 0 {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("repo_id must be a positive integer, got %d", ch.RepoID))
+		}
+		// One full-replacement write per repo: two changes for the same repo would
+		// race inside the transaction with a winner decided by array order.
+		if seenRepo[ch.RepoID] {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("duplicate repo_id %d in changes", ch.RepoID))
+		}
+		seenRepo[ch.RepoID] = true
+		if _, err := s.St.GetRepo(ch.RepoID); err != nil {
+			return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)
+		}
+		uniq := dedupeUintSlice(ch.GroupIDs)
+		if n := knotapi.CountGroupsByIDs(s.St.DB(), uniq); len(uniq) > 0 && n != int64(len(uniq)) {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "contains unknown group ID")
+		}
+		// Per-repo authorization, identical to the per-repo PUT (the overlay follows
+		// each repo's project; a denial aborts the whole batch before any write).
+		if _, err := s.requireProject(c, "entity:write", s.projectOfRepo(ch.RepoID)); err != nil {
+			return err
+		}
+		preps = append(preps, prepared{repoID: ch.RepoID, uniq: uniq})
+	}
+
+	changes := make([]store.RepoGroupsChange, len(preps))
+	for i, p := range preps {
+		changes[i] = store.RepoGroupsChange{RepoID: p.repoID, GroupIDs: p.uniq}
+	}
+	if err := s.St.SetRepoGroupsBatch(changes); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	// Audit after commit, one row per repo in change order — the exact action /
+	// entity / detail the sequential per-repo PUTs produce (review focus 5).
+	for _, p := range preps {
+		s.St.Audit(u.ID, u.Name, "repo.groups.set", "repo", p.repoID, fmt.Sprintf("group_ids=%v", p.uniq))
+	}
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true, "updated": len(preps)})
+}
+
+// dedupeUintSlice removes duplicates preserving first-appearance order (the
+// per-repo PUT's group-id dedup, shared with the batch path).
+func dedupeUintSlice(ids []uint) []uint {
+	seen := make(map[uint]bool, len(ids))
+	uniq := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	return uniq
 }
 
 // handleRepoGroupLinks returns the full attachment mapping (settings page resolves groupId->repos; read side,
@@ -5144,8 +5240,31 @@ func (s *Server) handleAudit(c *fiber.Ctx) error {
 	if v := c.Query("before_id"); v != "" {
 		beforeID, _ = strconv.ParseInt(v, 10, 64)
 	}
+	// since/until time window (platform hardening §4): RFC3339 bounds, both optional,
+	// applied as WHERE before the keyset filter. A malformed timestamp is a coded 400,
+	// never a silently ignored parameter.
+	var since, until time.Time
+	for _, p := range []struct {
+		name string
+		val  string
+		dest *time.Time
+	}{
+		{"since", c.Query("since"), &since},
+		{"until", c.Query("until"), &until},
+	} {
+		if p.val == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, p.val)
+		if err != nil {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				fmt.Sprintf("%s must be an RFC3339 timestamp, got %q", p.name, p.val))
+		}
+		*p.dest = t
+	}
 	list, err := s.St.ListAudit(store.AuditFilter{
 		EntityType: c.Query("entity_type"), EntityID: eid, BeforeID: beforeID, Limit: 300,
+		Since: since, Until: until,
 	})
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)

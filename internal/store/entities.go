@@ -251,7 +251,20 @@ func (s *Store) ListReposPage(projectID int64, q string, page, size int) ([]mode
 	if projectID > 0 {
 		projectIDs = []int64{projectID}
 	}
-	return s.listReposPage(projectIDs, q, page, size)
+	return s.listReposPage(projectIDs, q, page, size, true)
+}
+
+// ListReposPageNoCount is the count-free traversal variant (platform hardening
+// §4, window COUNT fix): the same rows/order/filters as ListReposPage without
+// the COUNT half. For walk-style callers that derive their own totals (the
+// /repos structure_status candidate window), the per-page COUNT is pure waste.
+func (s *Store) ListReposPageNoCount(projectID int64, q string, page, size int) ([]model.Repo, error) {
+	var projectIDs []int64
+	if projectID > 0 {
+		projectIDs = []int64{projectID}
+	}
+	rows, _, err := s.listReposPage(projectIDs, q, page, size, false)
+	return rows, err
 }
 
 // ListReposPageScoped is the RBAC variant for regular users: the union of
@@ -262,15 +275,27 @@ func (s *Store) ListReposPageScoped(projectIDs []int64, q string, page, size int
 	if len(projectIDs) == 0 {
 		return []model.Repo{}, 0, nil
 	}
-	return s.listReposPage(projectIDs, q, page, size)
+	return s.listReposPage(projectIDs, q, page, size, true)
 }
 
-func (s *Store) listReposPage(projectIDs []int64, search string, page, size int) ([]model.Repo, int64, error) {
+// ListReposPageScopedNoCount is the count-free traversal variant of the scoped
+// read (see ListReposPageNoCount) with the same empty-slice safety.
+func (s *Store) ListReposPageScopedNoCount(projectIDs []int64, q string, page, size int) ([]model.Repo, error) {
+	if len(projectIDs) == 0 {
+		return []model.Repo{}, nil
+	}
+	rows, _, err := s.listReposPage(projectIDs, q, page, size, false)
+	return rows, err
+}
+
+func (s *Store) listReposPage(projectIDs []int64, search string, page, size int, withCount bool) ([]model.Repo, int64, error) {
 	pq := PageQuery{Page: page, Size: size}.Normalize()
 
 	var total int64
-	if err := applyRepoListScope(s.db.Table("repos AS r"), projectIDs, search).Count(&total).Error; err != nil {
-		return nil, 0, err
+	if withCount {
+		if err := applyRepoListScope(s.db.Table("repos AS r"), projectIDs, search).Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
 	}
 
 	rows := []repoRow{}

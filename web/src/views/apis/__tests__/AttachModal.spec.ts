@@ -8,9 +8,10 @@
 //     off-filter seeded selections survive as chips;
 //   - save payload equivalence (the regression guard): save commits the FULL desired
 //     state through useGroupAttach — the whole request sequence (GET /repo-groups +
-//     per-repo PUTs with exact bodies) is asserted byte-equal to the pre-replacement
-//     symmetric-difference shape: detach first (mapping order), then attach (pick order),
-//     other groups' links never touched;
+//     ONE batch PUT /repos/groups-batch with the exact changes payload) is asserted
+//     byte-equal to the platform-hardening-T5 shape: detach first (mapping order),
+//     then attach (pick order), other groups' links never touched — the same
+//     per-repo semantics the batch endpoint applies in a single transaction;
 //   - cancel restores the prior selection: no writes fire, the dialog closes, and the
 //     next open seeds cleanly from the parent's ids (no leak of the canceled edits);
 //   - picker project facet WIRED (final review I3): the modal feeds the picker the
@@ -127,8 +128,8 @@ describe('AttachModal — RepoPicker adoption (multi)', () => {
   })
 })
 
-describe('AttachModal — save semantics byte-equal (useGroupAttach symmetric difference)', () => {
-  it('保存 commits the desired state: exact request sequence (GET /repo-groups, detach PUT, attach PUTs; other groups untouched)', async () => {
+describe('AttachModal — save semantics byte-equal (useGroupAttach symmetric difference, batch transport)', () => {
+  it('保存 commits the desired state: exact request sequence (GET /repo-groups + ONE batch PUT; other groups untouched)', async () => {
     const w = mountModal()
     openModal(w, [2]) // current mapping: repo2 ∈ G7 (plus repo3 ∈ G9, unrelated)
     await flushPromises()
@@ -138,14 +139,13 @@ describe('AttachModal — save semantics byte-equal (useGroupAttach symmetric di
     await btn(w, '保存').trigger('click')
     await flushPromises()
     // desired state {1,5} vs current {2}: detach 2 (mapping order first), attach 1,5 (pick
-    // order); repo3's group-9 link is never rewritten. Byte-equal to the pre-replacement flow.
+    // order); repo3's group-9 link never appears in a change. ONE batch PUT applies the
+    // same per-repo full write-backs server-side (platform hardening T5 equivalence).
     expect(callLog).toEqual([
       'GET /projects', // facet option list (useProject store, once per mount)
       'GET /repos', // picker page 1 on open
       'GET /repo-groups', // full mapping fetch (once)
-      'PUT /repos/2/groups {"groupIds":[]}', // cur [7] minus 7 → detach
-      'PUT /repos/1/groups {"groupIds":[7]}', // cur [] plus 7 → attach
-      'PUT /repos/5/groups {"groupIds":[7]}',
+      'PUT /repos/groups-batch {"changes":[{"repo_id":2,"group_ids":[]},{"repo_id":1,"group_ids":[7]},{"repo_id":5,"group_ids":[7]}]}',
     ])
     expect(w.find('dialog[open]').exists()).toBe(false) // closed on success
     expect(toast).toHaveBeenCalledWith('挂靠已保存，图谱将重建', 'success')

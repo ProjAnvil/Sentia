@@ -9,12 +9,17 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	gormlogger "gorm.io/gorm/logger"
 
 	"sentia/internal/model"
 	"sentia/internal/scvrun"
@@ -356,6 +361,61 @@ func TestReposPageStructureStatusFilter(t *testing.T) {
 	code, body, _ := reposPageGet(t, app, token, "?page=1&size=10&structure_status=bogus")
 	if code != fiber.StatusBadRequest {
 		t.Fatalf("structure_status=bogus: status = %d, want 400 (body=%s)", code, body)
+	}
+}
+
+// countStmtLogger counts TOP-LEVEL COUNT statements through gorm's Trace hook:
+// SQL beginning with "SELECT count(*)". The repos row projection embeds COUNT(*)
+// SUBQUERIES (file/api/db counts) inside a plain SELECT, so a substring match
+// would over-count — the prefix separates the statement shapes. Schema
+// introspection probes (sqlite_master) are excluded: they are not data counts.
+type countStmtLogger struct{ n int64 }
+
+func (c *countStmtLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return c }
+func (c *countStmtLogger) Info(context.Context, string, ...any)             {}
+func (c *countStmtLogger) Warn(context.Context, string, ...any)             {}
+func (c *countStmtLogger) Error(context.Context, string, ...any)            {}
+func (c *countStmtLogger) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	sql, _ := fc()
+	upper := strings.ToUpper(sql)
+	if strings.HasPrefix(upper, "SELECT COUNT(*)") && !strings.Contains(upper, "SQLITE_MASTER") {
+		atomic.AddInt64(&c.n, 1)
+	}
+}
+
+// TestReposPageStructureStatusWindowCountBudget (platform hardening T5): the §6.2
+// candidate-window walk must traverse pages COUNT-free — the response total is
+// window-derived, so ListReposPage's per-page COUNT is pure waste (5x for a full
+// window). Budget style follows the perceive precheck precedent: the whole
+// request may run at most ONE data count; with the admin session it runs zero,
+// and pre-fix the walk alone executed one COUNT per window page (5 here).
+func TestReposPageStructureStatusWindowCountBudget(t *testing.T) {
+	srv, st, app, token, _ := newScvScanApp(t)
+	home := srv.scv.Home
+	// 7 stale repos: size=1 → the window walk fetches 5 pages (windowFactor 5).
+	for i := 0; i < 7; i++ {
+		id := pageSeedScvRepo(t, st, fmt.Sprintf("budget-stale-%d", i), "headB")
+		scvWriteVG(t, home, id)
+		scvWriteMeta(t, home, id, "headOld")
+	}
+
+	counter := &countStmtLogger{}
+	db := st.DB()
+	prev := db.Logger
+	db.Logger = counter
+	code, body, env := reposPageGet(t, app, token, "?page=1&size=1&structure_status=stale")
+	got := atomic.LoadInt64(&counter.n)
+	db.Logger = prev
+
+	if code != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", code, body)
+	}
+	if env.Total != 5 || len(env.Items) != 1 {
+		t.Fatalf("window envelope: total=%d items=%d, want the 5x1-window cap 5 and one stale row", env.Total, len(env.Items))
+	}
+	t.Logf("count statements during the structure_status request: %d", got)
+	if got > 1 {
+		t.Fatalf("structure_status request executed %d COUNT statements, want <= 1 (the window walk must be count-free; total is window-derived)", got)
 	}
 }
 

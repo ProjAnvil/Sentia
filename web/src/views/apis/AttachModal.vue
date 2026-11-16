@@ -2,8 +2,9 @@
   <!-- Attach editing (P1-2 single main entry; scale-readiness D4/T6): RepoPicker (multi)
        replaces the bare full-list checkbox grid — server search / load-more / cross-filter
        chips at 100+ repos. The selection stays the FULL desired state; useGroupAttach
-       computes the symmetric difference and writes back one PUT per repo (stopping on
-       failure — the modal stays open so a retry resumes from the latest mapping).
+       computes the symmetric difference and commits it as ONE batch PUT (platform
+       hardening T5: the server applies the per-repo write-backs in a single
+       transaction — a failure writes nothing and the modal stays open for a retry).
        Cancel-revert is this wrapper's job per the picker contract: snapshot the ids on
        open, restore them when closing without a save. The progress line + side-effect
        hint ride the picker's footer slot (no site copy lost to the swap). -->
@@ -18,7 +19,7 @@
     @close="cancelAttach"
   >
     <template #footer>
-      <!-- Save progress (symmetric-difference PUT per repo): attaching n/total… -->
+      <!-- Save progress (single batch request over the changed repos): writing n/total… -->
       <p v-if="attachProgress" class="mt-3 text-xs text-info">{{ t('apis.attachProgress', { done: attachProgress.done, total: attachProgress.total }) }}</p>
       <p class="mt-3 text-xs text-base-content/50">{{ t('apis.attachSideEffect') }}</p>
     </template>
@@ -27,8 +28,9 @@
 
 <script setup lang="ts">
 // The checkbox selection (now the picker's) is the full desired state; useGroupAttach
-// computes the symmetric difference and writes back one PUT per repo. The picker fetches
-// its own server list, so the old `repos` prop (the page's full preloaded array) is gone.
+// computes the symmetric difference and commits it as ONE batch PUT (single transaction
+// server-side). The picker fetches its own server list, so the old `repos` prop (the
+// page's full preloaded array) is gone.
 // Project facet source (final review I3): the useProject store — the same option-list
 // singleton as the sidebar switcher / Repos.vue — instead of reintroducing a repos-style
 // page prop; ensureLoaded() is a cached no-op once any page has loaded the switcher.
@@ -86,8 +88,9 @@ async function saveAttach() {
       attachProgress.value = null
       toast(t('apis.attachSavedToast'), 'success')
     } else {
-      // Mid-way failure: the modal stays open so it can resume; the first failure toast comes from the interceptor, contextual copy is added here
-      toast(t('apis.attachFailedToast', { n: res.done + 1 }), 'warning')
+      // Batch failure is all-or-nothing (single transaction): nothing was written; the
+      // modal stays open and the toast comes from the interceptor, contextual copy here.
+      toast(t('apis.attachFailedToast'), 'warning')
     }
   } catch {
     // Initial mapping fetch failed: the interceptor toasts; the modal stays open for retry
