@@ -69,7 +69,7 @@ func fileGet(t *testing.T, app *fiber.App, token, pathAndQuery string) (int, fil
 	}
 	raw, _ := io.ReadAll(resp.Body)
 	var body fileBody
-	_ = json.Unmarshal(raw, &body)
+	_ = json.Unmarshal([]byte(unwrapAPIEnvelope(string(raw))), &body)
 	return resp.StatusCode, body
 }
 

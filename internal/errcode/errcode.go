@@ -46,6 +46,18 @@ func RequestIDOf(c *fiber.Ctx) string {
 // The i18n key is derived directly from it: err.<CODE>.
 type Code string
 
+// Envelope is the uniform response envelope for the /api surface (user ruling
+// 2026-11-17, supersedes ADR 0006 §1's no-envelope verdict). Success bodies
+// ride inside Data with Code "OK"; error bodies (Respond below) carry the
+// registry code, the English message and a JSON null Data. RequestID rides
+// every body the request-id middleware stashed an id for.
+type Envelope struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Data      any    `json:"data"`
+	RequestID string `json:"request_id,omitempty"`
+}
+
 // registration is a single registry entry: the default HTTP status and the
 // English message template ({placeholder} style) for a code.
 type registration struct {
@@ -227,16 +239,19 @@ func FailWrap(c *fiber.Ctx, err error, code Code, args ...any) error {
 //     (401/403/404/405/413 mapped, rest INTERNAL_ERROR);
 //  4. INTERNAL_ERROR fallback with the cause rendered into the template.
 //
-// It always writes {"error": <message>, "code": <CODE>} with the code's
-// registered HTTP status, plus a request_id field when the request-id
-// middleware stashed an id (ADR 0006), plus a structured logx line, and
-// returns nil on success.
+// It always writes the uniform envelope (user ruling 2026-11-17) —
+// {"code": <CODE>, "message": <text>, "data": null, "request_id": <id>} —
+// with the code's registered HTTP status, the request_id field present when
+// the request-id middleware stashed an id (ADR 0006), plus a structured logx
+// line, and returns nil on success. The former "error" field name is dropped:
+// the English text lives in "message" (the i18n keys err.<CODE> are
+// unchanged).
 func Respond(c *fiber.Ctx, err error) error {
 	code, status, message := decode(err)
-	body := fiber.Map{"error": message, "code": string(code)}
+	body := &Envelope{Code: string(code), Message: message, Data: nil}
 	attrs := []any{"method", c.Method(), "path", c.Path(), "code", string(code)}
 	if rid := RequestIDOf(c); rid != "" {
-		body["request_id"] = rid
+		body.RequestID = rid
 		attrs = append(attrs, "request_id", rid)
 	}
 	// The err attr renders the wrapped error itself (%v of err): for coded
@@ -247,6 +262,20 @@ func Respond(c *fiber.Ctx, err error) error {
 		return jerr
 	}
 	return nil
+}
+
+// Known reports whether code is present in the registry. The server's
+// envelope middleware uses it as the double-wrap guard: a response body whose
+// top-level "code" is "OK" or a registered code is already an envelope and
+// must pass through unwrapped.
+func Known(code Code) bool {
+	if code == "" {
+		return false
+	}
+	mu.RLock()
+	defer mu.RUnlock()
+	_, ok := registry[code]
+	return ok
 }
 
 // decode resolves (code, status, message) for an error per the four-level

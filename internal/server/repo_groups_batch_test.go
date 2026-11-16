@@ -305,5 +305,7 @@ func designRawReq(t *testing.T, app *fiber.App, token, method, path, raw string)
 		t.Fatalf("app.Test(%s %s): %v", method, path, err)
 	}
 	b, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(b)
+	// Success envelopes unwrapped (uniform envelope, user ruling 2026-11-17);
+	// malformed-body errors keep their envelope for code greps.
+	return resp.StatusCode, unwrapAPIEnvelope(string(b))
 }

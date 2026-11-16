@@ -202,8 +202,8 @@ func TestDefectTransitionGuards(t *testing.T) {
 	if eb.Code != "DEFECT_STATE_INVALID" {
 		t.Errorf("code = %s, want DEFECT_STATE_INVALID", eb.Code)
 	}
-	if !strings.Contains(eb.Error, "open") || !strings.Contains(eb.Error, "verified") {
-		t.Errorf("message %q lacks from/to context", eb.Error)
+	if !strings.Contains(eb.Message, "open") || !strings.Contains(eb.Message, "verified") {
+		t.Errorf("message %q lacks from/to context", eb.Message)
 	}
 	// Unknown target status is also a machine rejection, not a validation error.
 	if code, raw = defectTransition(t, app, tester, id, "bogus"); code != fiber.StatusConflict || defectErrBody(t, raw).Code != "DEFECT_STATE_INVALID" {

@@ -18,11 +18,13 @@ import (
 	"sentia/internal/workflow"
 )
 
-// errcodeBody parses the unified error exit's {"error","code"} response body.
+// errcodeBody parses the unified error exit's uniform envelope
+// {"code","message","data":null} response body (user ruling 2026-11-17: the
+// old "error" field is now "message").
 type errcodeBody struct {
-	Status int    `json:"-"`
-	Error  string `json:"error"`
-	Code   string `json:"code"`
+	Status  int    `json:"-"`
+	Message string `json:"message"`
+	Code    string `json:"code"`
 }
 
 // postErrcode sends a POST and parses the status + {"error","code"} response.
@@ -61,8 +63,8 @@ func TestErrcodeLoginInvalidCredentials(t *testing.T) {
 	if got.Status != fiber.StatusUnauthorized {
 		t.Fatalf("login status = %d, want 401; body=%+v", got.Status, got)
 	}
-	if got.Error != "invalid email or password" || got.Code != "AUTH_INVALID_CREDENTIALS" {
-		t.Fatalf("login body = %+v, want error=%q code=%q",
+	if got.Message != "invalid email or password" || got.Code != "AUTH_INVALID_CREDENTIALS" {
+		t.Fatalf("login body = %+v, want message=%q code=%q",
 			got, "invalid email or password", "AUTH_INVALID_CREDENTIALS")
 	}
 }
@@ -76,7 +78,7 @@ func TestErrcodeAuthUnauthenticated(t *testing.T) {
 	if got.Status != fiber.StatusUnauthorized {
 		t.Fatalf("unauth status = %d, want 401; body=%+v", got.Status, got)
 	}
-	if got.Code != "AUTH_UNAUTHENTICATED" || got.Error != "authentication required or session expired" {
+	if got.Code != "AUTH_UNAUTHENTICATED" || got.Message != "authentication required or session expired" {
 		t.Fatalf("unauth body = %+v, want code=AUTH_UNAUTHENTICATED", got)
 	}
 }
@@ -93,8 +95,8 @@ func TestErrcodeInvalidBody(t *testing.T) {
 	if got.Code != "VALIDATION_INVALID_BODY" {
 		t.Fatalf("bad body code = %q, want VALIDATION_INVALID_BODY", got.Code)
 	}
-	if !strings.HasPrefix(got.Error, "invalid request body: ") {
-		t.Fatalf("bad body error = %q, want prefix %q", got.Error, "invalid request body: ")
+	if !strings.HasPrefix(got.Message, "invalid request body: ") {
+		t.Fatalf("bad body error = %q, want prefix %q", got.Message, "invalid request body: ")
 	}
 }
 

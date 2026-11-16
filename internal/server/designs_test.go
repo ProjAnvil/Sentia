@@ -62,7 +62,26 @@ func designRepo(t *testing.T, st *store.Store) int64 {
 	return r.ID
 }
 
-// designReq sends a session-carrying JSON request, returning the status code and raw body.
+// unwrapAPIEnvelope strips the uniform success envelope (user ruling
+// 2026-11-17) from a raw response body so pre-envelope assertions keep
+// reading the payload: when raw is {"code":"OK",...,"data":<payload>}, the
+// re-marshaled payload is returned. Every other body — error envelopes (tests
+// parse their code/message directly), bare non-enveloped JSON, non-JSON — is
+// returned unchanged.
+func unwrapAPIEnvelope(raw string) string {
+	var env struct {
+		Code string          `json:"code"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || env.Code != "OK" || len(env.Data) == 0 {
+		return raw
+	}
+	return string(env.Data)
+}
+
+// designReq sends a session-carrying JSON request, returning the status code
+// and the response body with the success envelope unwrapped (errors keep
+// their envelope shape for the errcodeBody parses).
 func designReq(t *testing.T, app *fiber.App, token, method, path string, body any) (int, string) {
 	t.Helper()
 	var rd io.Reader
@@ -83,7 +102,7 @@ func designReq(t *testing.T, app *fiber.App, token, method, path string, body an
 		t.Fatalf("app.Test(%s %s): %v", method, path, err)
 	}
 	raw, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(raw)
+	return resp.StatusCode, unwrapAPIEnvelope(string(raw))
 }
 
 // graphHasDesign reports whether the repo's outgoing graph adjacency contains the design node (only confirmed designs enter the graph;

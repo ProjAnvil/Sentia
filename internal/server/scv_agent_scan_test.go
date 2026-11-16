@@ -87,7 +87,7 @@ func postScanAcceptLang(t *testing.T, app *fiber.App, token string, repoID int64
 	}
 	raw, _ := io.ReadAll(resp.Body)
 	var out agentScanResp
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := json.Unmarshal([]byte(unwrapAPIEnvelope(string(raw))), &out); err != nil {
 		t.Fatalf("decode scan body: %v; body=%s", err, raw)
 	}
 	return resp.StatusCode, out

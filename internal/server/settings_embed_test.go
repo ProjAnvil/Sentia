@@ -113,8 +113,8 @@ func TestPutSettingEmbedProviderInvalid(t *testing.T) {
 	if eb.Code != string(errcode.EMBED_PROVIDER_INVALID) {
 		t.Fatalf("provider foo: code %q, want EMBED_PROVIDER_INVALID", eb.Code)
 	}
-	if eb.Error == "" || !strings.Contains(eb.Error, "foo") {
-		t.Fatalf("provider foo: error message %q must echo the rejected value", eb.Error)
+	if eb.Message == "" || !strings.Contains(eb.Message, "foo") {
+		t.Fatalf("provider foo: error message %q must echo the rejected value", eb.Message)
 	}
 	if got := st.GetSetting("llm.embed_provider"); got != "" {
 		t.Fatalf("provider foo: rejected value leaked into the store: %q", got)

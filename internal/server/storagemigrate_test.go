@@ -324,8 +324,8 @@ func TestMigratePrecheckOverlapAndMissingParent(t *testing.T) {
 			if body["code"] != "STORAGE_DATADIR_INVALID" {
 				t.Fatalf("error code = %q, want STORAGE_DATADIR_INVALID", body["code"])
 			}
-			if !strings.Contains(body["error"], tc.reason) {
-				t.Fatalf("error message %q must name the failing precheck %q", body["error"], tc.reason)
+			if !strings.Contains(body["message"], tc.reason) {
+				t.Fatalf("error message %q must name the failing precheck %q", body["message"], tc.reason)
 			}
 		})
 	}

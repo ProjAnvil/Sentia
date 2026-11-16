@@ -333,96 +333,96 @@ func TestRespondDecodeOrder(t *testing.T) {
 	RegisterSentinel(errTestRunning, PERCEPTION_RUNNING)
 
 	tests := []struct {
-		name       string
-		err        error
-		wantStatus int
-		wantCode   string
-		wantError  string
+		name        string
+		err         error
+		wantStatus  int
+		wantCode    string
+		wantMessage string
 	}{
 		{
-			name:       "level 1 typed *Error uses its own code/status/message",
-			err:        New(FEATURE_NOT_FOUND),
-			wantStatus: 404,
-			wantCode:   "FEATURE_NOT_FOUND",
-			wantError:  "feature not found",
+			name:        "level 1 typed *Error uses its own code/status/message",
+			err:         New(FEATURE_NOT_FOUND),
+			wantStatus:  404,
+			wantCode:    "FEATURE_NOT_FOUND",
+			wantMessage: "feature not found",
 		},
 		{
-			name:       "level 2 registered sentinel promoted with cause text",
-			err:        fmt.Errorf("perceive repo: %w", errTestRunning),
-			wantStatus: 409,
-			wantCode:   "PERCEPTION_RUNNING",
-			wantError:  "perceive repo: test sentinel: perception already running",
+			name:        "level 2 registered sentinel promoted with cause text",
+			err:         fmt.Errorf("perceive repo: %w", errTestRunning),
+			wantStatus:  409,
+			wantCode:    "PERCEPTION_RUNNING",
+			wantMessage: "perceive repo: test sentinel: perception already running",
 		},
 		{
-			name:       "level 3 fiber.Error keeps status, maps to generic code",
-			err:        fiber.ErrUnauthorized,
-			wantStatus: 401,
-			wantCode:   "AUTH_UNAUTHENTICATED",
-			wantError:  "Unauthorized",
+			name:        "level 3 fiber.Error keeps status, maps to generic code",
+			err:         fiber.ErrUnauthorized,
+			wantStatus:  401,
+			wantCode:    "AUTH_UNAUTHENTICATED",
+			wantMessage: "Unauthorized",
 		},
 		{
-			name:       "level 3 fiber 403 maps to PERM_DENIED",
-			err:        fiber.NewError(fiber.StatusForbidden, "require: admin"),
-			wantStatus: 403,
-			wantCode:   "PERM_DENIED",
-			wantError:  "require: admin",
+			name:        "level 3 fiber 403 maps to PERM_DENIED",
+			err:         fiber.NewError(fiber.StatusForbidden, "require: admin"),
+			wantStatus:  403,
+			wantCode:    "PERM_DENIED",
+			wantMessage: "require: admin",
 		},
 		{
-			name:       "level 3 fiber 404 maps to NOT_FOUND",
-			err:        fiber.NewError(fiber.StatusNotFound, "no route"),
-			wantStatus: 404,
-			wantCode:   "NOT_FOUND",
-			wantError:  "no route",
+			name:        "level 3 fiber 404 maps to NOT_FOUND",
+			err:         fiber.NewError(fiber.StatusNotFound, "no route"),
+			wantStatus:  404,
+			wantCode:    "NOT_FOUND",
+			wantMessage: "no route",
 		},
 		{
 			// API-surface freeze (ADR 0006): the router's methodExist 405
 			// must map to its own code, not the contradictory
 			// "HTTP 405 + code=INTERNAL_ERROR".
-			name:       "level 3 fiber 405 maps to METHOD_NOT_ALLOWED",
-			err:        fiber.NewError(fiber.StatusMethodNotAllowed, "Method Not Allowed"),
-			wantStatus: 405,
-			wantCode:   "METHOD_NOT_ALLOWED",
-			wantError:  "Method Not Allowed",
+			name:        "level 3 fiber 405 maps to METHOD_NOT_ALLOWED",
+			err:         fiber.NewError(fiber.StatusMethodNotAllowed, "Method Not Allowed"),
+			wantStatus:  405,
+			wantCode:    "METHOD_NOT_ALLOWED",
+			wantMessage: "Method Not Allowed",
 		},
 		{
 			// API-surface freeze (ADR 0006): the BodyLimit 413
 			// (fasthttp ErrBodyTooLarge) must map to its own code too.
-			name:       "level 3 fiber 413 maps to PAYLOAD_TOO_LARGE",
-			err:        fiber.NewError(fiber.StatusRequestEntityTooLarge, "Request Entity Too Large"),
-			wantStatus: 413,
-			wantCode:   "PAYLOAD_TOO_LARGE",
-			wantError:  "Request Entity Too Large",
+			name:        "level 3 fiber 413 maps to PAYLOAD_TOO_LARGE",
+			err:         fiber.NewError(fiber.StatusRequestEntityTooLarge, "Request Entity Too Large"),
+			wantStatus:  413,
+			wantCode:    "PAYLOAD_TOO_LARGE",
+			wantMessage: "Request Entity Too Large",
 		},
 		{
-			name:       "level 3 other statuses keep status, INTERNAL_ERROR code",
-			err:        fiber.NewError(fiber.StatusTeapot, "teapot"),
-			wantStatus: fiber.StatusTeapot,
-			wantCode:   "INTERNAL_ERROR",
-			wantError:  "teapot",
+			name:        "level 3 other statuses keep status, INTERNAL_ERROR code",
+			err:         fiber.NewError(fiber.StatusTeapot, "teapot"),
+			wantStatus:  fiber.StatusTeapot,
+			wantCode:    "INTERNAL_ERROR",
+			wantMessage: "teapot",
 		},
 		{
 			// Rider fix: an empty-message fiber.Error must never fall back to
 			// the raw registered template (INTERNAL_ERROR's "internal error:
 			// {err}" would leak the placeholder to clients).
-			name:       "level 3 empty-message fiber 500 falls back placeholder-free",
-			err:        fiber.NewError(fiber.StatusInternalServerError),
-			wantStatus: 500,
-			wantCode:   "INTERNAL_ERROR",
-			wantError:  "Internal Server Error",
+			name:        "level 3 empty-message fiber 500 falls back placeholder-free",
+			err:         fiber.NewError(fiber.StatusInternalServerError),
+			wantStatus:  500,
+			wantCode:    "INTERNAL_ERROR",
+			wantMessage: "Internal Server Error",
 		},
 		{
-			name:       "level 3 empty-message fiber 401 falls back placeholder-free",
-			err:        fiber.NewError(fiber.StatusUnauthorized),
-			wantStatus: 401,
-			wantCode:   "AUTH_UNAUTHENTICATED",
-			wantError:  "Unauthorized",
+			name:        "level 3 empty-message fiber 401 falls back placeholder-free",
+			err:         fiber.NewError(fiber.StatusUnauthorized),
+			wantStatus:  401,
+			wantCode:    "AUTH_UNAUTHENTICATED",
+			wantMessage: "Unauthorized",
 		},
 		{
-			name:       "level 4 fallback wraps cause in INTERNAL_ERROR template",
-			err:        errors.New("boom"),
-			wantStatus: 500,
-			wantCode:   "INTERNAL_ERROR",
-			wantError:  "internal error: boom",
+			name:        "level 4 fallback wraps cause in INTERNAL_ERROR template",
+			err:         errors.New("boom"),
+			wantStatus:  500,
+			wantCode:    "INTERNAL_ERROR",
+			wantMessage: "internal error: boom",
 		},
 	}
 	for _, tt := range tests {
@@ -434,15 +434,15 @@ func TestRespondDecodeOrder(t *testing.T) {
 			if body.Code != tt.wantCode {
 				t.Errorf("code = %q, want %q", body.Code, tt.wantCode)
 			}
-			if body.Error != tt.wantError {
-				t.Errorf("error = %q, want %q", body.Error, tt.wantError)
+			if body.Message != tt.wantMessage {
+				t.Errorf("message = %q, want %q", body.Message, tt.wantMessage)
 			}
 		})
 	}
 }
 
 // TestFailFailWrapOutput covers the two migrated call-site forms: both write
-// the {"error","code"} JSON body directly with the registered status and
+// the uniform {code,message,data} envelope directly with the registered status and
 // return nil (response fully handled).
 func TestFailFailWrapOutput(t *testing.T) {
 	t.Run("FailWrap writes JSON with registered status", func(t *testing.T) {
@@ -462,8 +462,8 @@ func TestFailFailWrapOutput(t *testing.T) {
 		if resp.StatusCode != 404 {
 			t.Errorf("status = %d, want 404", resp.StatusCode)
 		}
-		if body.Code != "PIPELINE_NOT_FOUND" || body.Error != "pipeline not found" {
-			t.Errorf("body = %+v, want {error:pipeline not found code:PIPELINE_NOT_FOUND}", body)
+		if body.Code != "PIPELINE_NOT_FOUND" || body.Message != "pipeline not found" {
+			t.Errorf("body = %+v, want {message:pipeline not found code:PIPELINE_NOT_FOUND}", body)
 		}
 	})
 
@@ -480,8 +480,8 @@ func TestFailFailWrapOutput(t *testing.T) {
 		if resp.StatusCode != 500 {
 			t.Errorf("status = %d, want 500", resp.StatusCode)
 		}
-		if body.Code != "INTERNAL_ERROR" || body.Error != "internal error: db down" {
-			t.Errorf("body = %+v, want {error:internal error: db down code:INTERNAL_ERROR}", body)
+		if body.Code != "INTERNAL_ERROR" || body.Message != "internal error: db down" {
+			t.Errorf("body = %+v, want {message:internal error: db down code:INTERNAL_ERROR}", body)
 		}
 	})
 }
@@ -572,9 +572,10 @@ func doRespond(t *testing.T, err error) (int, responseBody) {
 }
 
 type responseBody struct {
-	Error     string `json:"error"`
-	Code      string `json:"code"`
-	RequestID string `json:"request_id"`
+	Message   string          `json:"message"`
+	Code      string          `json:"code"`
+	Data      json.RawMessage `json:"data"`
+	RequestID string          `json:"request_id"`
 }
 
 func readBody(t *testing.T, resp *http.Response) responseBody {
@@ -585,7 +586,7 @@ func readBody(t *testing.T, resp *http.Response) responseBody {
 	}
 	var body responseBody
 	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatalf("response body %q is not the {{error,code}} JSON contract: %v", raw, err)
+		t.Fatalf("response body %q is not the {code,message,data} JSON contract: %v", raw, err)
 	}
 	return body
 }

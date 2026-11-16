@@ -306,6 +306,17 @@ func (s *Server) Handler() *fiber.App {
 			fmt.Printf("[panic] %s %s: %v\n%s", c.Method(), c.Path(), e, debug.Stack())
 		},
 	}))
+
+	// Uniform response envelope (user ruling 2026-11-17, supersedes ADR 0006
+	// §1's no-envelope verdict): registered BEFORE the first /api route
+	// (login/logout below, registered directly on the app) so those are
+	// covered too, and BEFORE the /api group and the Knot Mount — Fiber
+	// middleware prefix-matches only routes registered after it, and the
+	// Knot engine's /api/knot surface is additionally carved out by path
+	// inside the middleware (see envelope.go). Runs after request-id so the
+	// wrapped body reuses the same correlation id.
+	app.Use(apiEnvelopeMiddleware)
+
 	app.Post("/api/auth/login", s.handleLogin)
 	app.Post("/api/auth/logout", s.handleLogout)
 
