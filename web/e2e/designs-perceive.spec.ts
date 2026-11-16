@@ -7,11 +7,11 @@
 // Selectors are aria/role/text only (repo convention: no data-testid in e2e). Buttons with
 // dynamic counts (Confirm all (n)) are matched by regex per the T15 note in the strip.
 import { test, expect, type Page } from '@playwright/test'
-import { login, DEV, ADMIN, authHeaders } from './helpers'
+import { login, DEV, ADMIN, authHeaders, unwrap, wrapped } from './helpers'
 
 // Real repo rows from the demo seed (the toolbar dropdown lists these verbatim).
 async function firstRepos(page: Page, n: number) {
-  const repos = await page.request.get('/api/repos', { headers: await authHeaders(page) }).then((r) => r.json())
+  const repos = await page.request.get('/api/repos', { headers: await authHeaders(page) }).then(unwrap)
   expect(repos.length).toBeGreaterThanOrEqual(n)
   return repos.slice(0, n).map((r: any) => ({ id: r.id as number, name: r.name as string }))
 }
@@ -66,22 +66,24 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
       const done = doneServed
       doneServed = true
       await route.fulfill({
-        json: done
-          ? batchView('done', [batchRepo(repo, 'done', 'enum', 1, [DRAFT_ID])])
-          : batchView('running', [batchRepo(repo, 'running', 'enum', 0, [])]),
+        json: wrapped(
+          done
+            ? batchView('done', [batchRepo(repo, 'done', 'enum', 1, [DRAFT_ID])])
+            : batchView('running', [batchRepo(repo, 'running', 'enum', 0, [])]),
+        ),
       })
     })
     await page.route('**/api/perceive-batch', async (route) => {
-      await route.fulfill({ status: 202, json: { batch_id: BATCH_ID, accepted: [repo.id], skipped: [] } })
+      await route.fulfill({ status: 202, json: wrapped({ batch_id: BATCH_ID, accepted: [repo.id], skipped: [] }) })
     })
     await page.route('**/api/designs/confirm-batch', async (route) => {
       confirmBody = route.request().postDataJSON()
       confirmed = true
-      await route.fulfill({ json: { confirmed: 1, skipped: 0, forbidden: [] } })
+      await route.fulfill({ json: wrapped({ confirmed: 1, skipped: 0, forbidden: [] }) })
     })
     await page.route('**/api/design/enum', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
-      await route.fulfill({ json: confirmed ? [draftRow('confirmed')] : doneServed ? [draftRow('draft')] : [] })
+      await route.fulfill({ json: wrapped(confirmed ? [draftRow('confirmed')] : doneServed ? [draftRow('draft')] : []) })
     })
 
     await page.goto('/design/enum')
@@ -145,7 +147,7 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
       dispatchBodies.push(body)
       if (body.batch_id) retrySeen = true
       // The accepted repo mirrors the request: ok.id on the first dispatch, bad.id on the retry.
-      await route.fulfill({ status: 202, json: { batch_id: BATCH_ID, accepted: [body.batch_id ? bad.id : ok.id], skipped: [] } })
+      await route.fulfill({ status: 202, json: wrapped({ batch_id: BATCH_ID, accepted: [body.batch_id ? bad.id : ok.id], skipped: [] }) })
     })
     await page.route('**/api/perception/batch/*', async (route) => {
       // Before the retry: 1st poll running, then partial_failed (one done, one failed).
@@ -156,7 +158,7 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
         : getViewCount === 1
           ? batchView('running', [batchRepo(ok, 'running', 'database', 0, []), batchRepo(bad, 'queued', 'database', 0, [])])
           : batchView('partial_failed', [batchRepo(ok, 'done', 'database', 0, []), batchRepo(bad, 'failed', 'database', 0, [], 'clone failed')])
-      await route.fulfill({ json: view })
+      await route.fulfill({ json: wrapped(view) })
     })
 
     await page.goto('/design/db')
@@ -234,7 +236,7 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
     await expect(rowB).toHaveCount(0)
 
     // Backend truth: A confirmed, B deleted.
-    const after = await page.request.get('/api/design/cache', { headers }).then((r) => r.json())
+    const after = await page.request.get('/api/design/cache', { headers }).then(unwrap)
     expect(after.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:a`)?.status).toBe('confirmed')
     expect(after.find((k: any) => k.key_pattern === `e2e:perceive:${stamp}:b`)).toBeUndefined()
 
@@ -254,10 +256,10 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
     await page.route('**/api/settings', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       await route.fulfill({
-        json: [
+        json: wrapped([
           { key: 'storage.dataDir', name: 'Storage Data Directory', set: true, value: PATH },
           { key: 'storage.dataDirLocked', name: 'Storage Data Directory Locked', set: locked, value: String(locked) },
-        ],
+        ]),
       })
     })
 

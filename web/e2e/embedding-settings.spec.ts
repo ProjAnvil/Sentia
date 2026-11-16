@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, ADMIN, PM, authHeaders, expectToast } from './helpers'
+import { login, ADMIN, PM, authHeaders, expectToast, unwrap } from './helpers'
 
 // Embedding settings card (rembed spec §9 #7-#12 / §10.3 phase-2 E7-E12).
 // The card lives on /settings/general under the "Embedding" fieldset. Selector red line:
@@ -13,7 +13,7 @@ import { login, ADMIN, PM, authHeaders, expectToast } from './helpers'
 
 // Read one key from GET /api/settings (SettingView rows: key/name/secret/set/value).
 async function getSetting(page: import('@playwright/test').Page, key: string) {
-  const rows = await page.request.get('/api/settings', { headers: await authHeaders(page) }).then((r) => r.json())
+  const rows = await page.request.get('/api/settings', { headers: await authHeaders(page) }).then(unwrap)
   return rows.find((s: { key: string }) => s.key === key) as { key: string; value?: string; set: boolean } | undefined
 }
 

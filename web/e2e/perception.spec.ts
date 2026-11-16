@@ -11,7 +11,7 @@
 // QA 同时进不了服务与代码库页（物料域 material:write），UI 入口不可达。
 // 既有坑：page.request 不共享 localStorage 的 Bearer token，须 authHeaders 手工附加。
 import { test, expect } from '@playwright/test'
-import { login, DEV, authHeaders } from './helpers'
+import { login, DEV, authHeaders, unwrap, wrapped } from './helpers'
 
 // demo seed：测试工程师（testing 组，Jiade 项目 member）
 const QA = { email: 'qa@jiade.demo', password: 'demo123' }
@@ -20,7 +20,7 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
   test('DEV 派遣 → 轮询到 failed：行内 Result 文案 + toast + latest=failed', async ({ page }) => {
     await login(page, DEV)
     const headers = await authHeaders(page)
-    const repos = await page.request.get('/api/repos', { headers }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'core-banking')
     expect(repo).toBeTruthy()
 
@@ -41,7 +41,7 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
     // 后端真相：latest.status=failed、result 为明确错误信息
     const latest = await page.request
       .get(`/api/repos/${repo.id}/perception/latest`, { headers })
-      .then((r) => r.json())
+      .then(unwrap)
     expect(latest.status).toBe('failed')
     expect(latest.result).toContain('LLM not configured')
   })
@@ -50,7 +50,7 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
     // repo id 用 DEV 取（QA 对 /repos 列表未必有读权限，不依赖）
     await login(page, DEV)
     const devHeaders = await authHeaders(page)
-    const repos = await page.request.get('/api/repos', { headers: devHeaders }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers: devHeaders }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'core-banking')
     expect(repo).toBeTruthy()
 
@@ -81,7 +81,7 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
     let release: (() => void) | undefined
     await page.route('**/api/repos/*/perception/latest', async (route) => {
       if (!hold) {
-        await route.fulfill({ json: { status: 'failed', result: 'stub' } })
+        await route.fulfill({ json: wrapped({ status: 'failed', result: 'stub' }) })
         return
       }
       held++
@@ -89,7 +89,7 @@ test.describe('AI 感知设计（Repos 行操作）', () => {
       await new Promise<void>((resolve) => (release = resolve))
       release = undefined
       try {
-        await route.fulfill({ json: { status: 'running', kinds: 'enum' } })
+        await route.fulfill({ json: wrapped({ status: 'running', kinds: 'enum' }) })
       } catch { /* 卸载竞态下请求可能已被中止，忽略 */ }
     })
 

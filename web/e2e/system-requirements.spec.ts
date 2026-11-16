@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { login, PM, authHeaders, tableRows } from './helpers'
+import { login, PM, authHeaders, tableRows, unwrap } from './helpers'
 
 // 系统需求页（sidebar IA spec §3/§5，S6）：全局 feature×repo 需求单元列表 + 执行中筛选视图。
 // 交付档案 seed（knowledge-archive T5）为归档前置直写了一条分片（余额查询与缓存失效）——
@@ -13,7 +13,7 @@ const SR_PREFIX = 'e2e 余额查询分片'
 const DEMO_ARCHIVE_SR = '余额查询与缓存失效'
 async function cleanupE2eShards(page: Page) {
   const h = await authHeaders(page)
-  const list = (await page.request.get('/api/system-requirements', { headers: h }).then((r) => r.json())) as any[]
+  const list = (await page.request.get('/api/system-requirements', { headers: h }).then(unwrap)) as any[]
   for (const sr of Array.isArray(list) ? list : []) {
     if (String(sr.title || '').startsWith(SR_PREFIX) || sr.title === DEMO_ARCHIVE_SR) {
       await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
@@ -50,17 +50,17 @@ test.describe('系统需求页', () => {
     const title = `${SR_PREFIX} ${Date.now()}`
 
     // demo：feature「对公账户余额查询」（PM 为项目 owner，prd:write 过项目门）+ repo core-banking
-    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     const feature = feats.find((f: any) => f.title === '对公账户余额查询')
     expect(feature).toBeTruthy()
-    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers: h }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'core-banking')
     const created = await page.request
       .post(`/api/features/${feature.id}/system-requirements`, {
         headers: h,
         data: { repo_id: repo.id, title },
       })
-      .then((r) => r.json())
+      .then(unwrap)
     expect(created.id).toBeTruthy()
 
     // 全部视图：行带 Feature/Repo/SR 标题投影与计数字段

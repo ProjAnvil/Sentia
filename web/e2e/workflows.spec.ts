@@ -5,7 +5,7 @@
 // testing-gate 场景由 ADMIN API 级联造数（feature + run + 逐 gate 审批至 B6 等待），
 // 手法与 rbac.spec 的 fd-denied-expression 用例一致；finally 里删除 feature 级联清理。
 import { test, expect } from '@playwright/test'
-import { login, QA, PADMIN, ADMIN, authHeaders, expectToast } from './helpers'
+import { login, QA, PADMIN, ADMIN, authHeaders, expectToast, unwrap } from './helpers'
 
 // Demo seed 的示例 run 停在 B1 gate（product 组）——列表渲染与「非我组」负向断言的数据源
 const DEMO_FEATURE = '对公账户余额查询'
@@ -37,11 +37,11 @@ test.describe('工作流页面', () => {
 
     // 菜单 RBAC（Review Focus 4）：padmin 无 feature:read → 注册表无 workflows 行
     const h = await authHeaders(page)
-    const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
+    const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
     expect(menus.map((m: any) => m.key)).toContain('workflows')
     await login(page, PADMIN)
     const ph = await authHeaders(page)
-    const padminMenus = await page.request.get('/api/menus', { headers: ph }).then((r) => r.json())
+    const padminMenus = await page.request.get('/api/menus', { headers: ph }).then(unwrap)
     expect(padminMenus.map((m: any) => m.key)).not.toContain('workflows')
   })
 
@@ -49,22 +49,22 @@ test.describe('工作流页面', () => {
     // ---- 造数（ADMIN API）：专用 feature，工作流推进到 B6 gate（testing 组）等待中
     await login(page, ADMIN)
     const adminH = await authHeaders(page)
-    const projects = await page.request.get('/api/projects', { headers: adminH }).then((r) => r.json())
+    const projects = await page.request.get('/api/projects', { headers: adminH }).then(unwrap)
     const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
     const created = await page.request
       .post('/api/features', {
         headers: adminH,
         data: { title: 'workflows-page-e2e', description: 'workflows 页面 e2e：B6 gate 指派断言专用', project_id: jiade?.id ?? 0 },
       })
-      .then((r) => r.json())
+      .then(unwrap)
     const fid = created.id
     try {
       const { run_id: runId } = await page.request
         .post(`/api/features/${fid}/runs`, { headers: adminH, data: {} })
-        .then((r) => r.json())
+        .then(unwrap)
       // 逐个审批 B1..B5（admin 走 gateRoleAllowed 直通），停在 B6（testing gate）等待中
       for (let i = 0; i < 8; i++) {
-        const nodes: any[] = await page.request.get(`/api/runs/${runId}/nodes`, { headers: adminH }).then((r) => r.json())
+        const nodes: any[] = await page.request.get(`/api/runs/${runId}/nodes`, { headers: adminH }).then(unwrap)
         const gate = nodes.find((n) => n.status === 'waiting_gate')
         if (!gate || gate.node_id === 'B6') break
         const res = await page.request

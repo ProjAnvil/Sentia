@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, QA } from './helpers'
+import { login, QA, wrappedErr } from './helpers'
 
 // Review P1 (2026-11-15): the toast container lived in the normal document flow (z-[100]),
 // so toasts fired while a native <dialog> modal was open rendered UNDER the dialog's
@@ -18,7 +18,7 @@ test.describe('toast x modal top-layer', () => {
           status: 500,
           contentType: 'application/json',
           // Registered code (error-code system): renders both data-code and the zh translation.
-          body: JSON.stringify({ code: 'VALIDATION_INVALID_PARAM', error: 'mock create failure' }),
+          body: JSON.stringify(wrappedErr('VALIDATION_INVALID_PARAM', 'mock create failure')),
         })
       } else {
         // fetch() alone does NOT hand the response back to the page — always fulfill
@@ -56,7 +56,7 @@ test('toast can be dismissed manually via its close button', async ({ page }) =>
   await login(page, QA)
   await page.route('**/api/defects', async (route) => {
     if (route.request().method() === 'POST') {
-      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'VALIDATION_INVALID_PARAM', error: 'mock create failure' }) })
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify(wrappedErr('VALIDATION_INVALID_PARAM', 'mock create failure')) })
     } else {
       // fetch() alone does NOT hand the response back to the page — always fulfill
       await route.fulfill({ response: await route.fetch() })

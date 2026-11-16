@@ -3,7 +3,7 @@
 // 语言切换迁入设置·通用分区（2026-11-13 §C）：radio 行定位——endonym 文案「中文/English」
 // 不随 locale 变化，getByRole('radio') 的可访问名即稳定锚点（无 data-testid 约定不变）。
 import { test, expect } from '@playwright/test'
-import { login, PM, authHeaders } from './helpers'
+import { login, PM, authHeaders, unwrap } from './helpers'
 
 test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page }) => {
   await login(page, PM)
@@ -33,7 +33,7 @@ test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page 
 test('DB 英文基准：menu label 为英文、组名为英文键', async ({ page }) => {
   await login(page, PM)
   // page.request 不共享 localStorage 的 Bearer token，须 authHeaders 手工附加
-  const menus = await page.request.get('/api/menus', { headers: await authHeaders(page) }).then((r) => r.json())
+  const menus = await page.request.get('/api/menus', { headers: await authHeaders(page) }).then(unwrap)
   const llm = menus.find((m: any) => m.key === 'features')
   expect(llm.label).toBe('Features')
 })

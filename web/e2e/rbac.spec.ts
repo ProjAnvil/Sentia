@@ -3,13 +3,13 @@
 // S1 起 projects/repos/databases 三菜单 required_action=material:write（scope=global）：
 // 仅 admin/project_admin 组可见——owner/maintainer 项目叠加不再放行（D4 收窄，全局判定不吃叠加）。
 import { test, expect } from '@playwright/test'
-import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, authHeaders, expectToast } from './helpers'
+import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, authHeaders, expectToast, unwrap } from './helpers'
 
 test.describe('RBAC v2', () => {
   test('dev：PRD 上传与用例编辑 403（prd:write/testcase:write=false）', async ({ page }) => {
     await login(page, DEV)
     const h = await authHeaders(page)
-    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     expect(feats.length).toBeGreaterThan(0)
     const fid = feats[0].id
     const prd = await page.request.post(`/api/features/${fid}/prd`, { headers: h, data: { url: 'https://example.com/x.md' } })
@@ -21,7 +21,7 @@ test.describe('RBAC v2', () => {
   test('dev：不见系统级设置页，项目实体页在、物料三菜单不在', async ({ page }) => {
     await login(page, DEV)
     const h = await authHeaders(page)
-    const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
+    const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
     const keys = menus.map((m: any) => m.key)
     for (const k of ['llm', 'plugins', 'org', 'audit']) expect(keys).not.toContain(k)
     for (const k of ['features', 'templates']) expect(keys).toContain(k)
@@ -36,7 +36,7 @@ test.describe('RBAC v2', () => {
   test('pm：业务区在、系统级设置不在、物料三菜单不在（D4 收窄）', async ({ page }) => {
     await login(page, PM)
     const h = await authHeaders(page)
-    const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
+    const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
     const keys = menus.map((m: any) => m.key)
     expect(keys).not.toContain('llm')
     expect(keys).not.toContain('plugins')
@@ -49,7 +49,7 @@ test.describe('RBAC v2', () => {
   test('project_admin：物料三菜单可见（material:write 唯一非 admin 持有组）', async ({ page }) => {
     await login(page, PADMIN)
     const h = await authHeaders(page)
-    const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
+    const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
     const keys = menus.map((m: any) => m.key)
     for (const k of ['projects', 'repos', 'databases']) expect(keys).toContain(k)
     // project_admin 无 feature:read → 研发流程/设计管理菜单均不可见（物料域专属角色）
@@ -59,11 +59,11 @@ test.describe('RBAC v2', () => {
   test('arch：非成员项目列表收敛为空、菜单含审计不含大模型', async ({ page }) => {
     await login(page, ARCH)
     const h = await authHeaders(page)
-    const other = await page.request.get('/api/features?project_id=99999', { headers: h }).then((r) => r.json())
+    const other = await page.request.get('/api/features?project_id=99999', { headers: h }).then(unwrap)
     expect(other).toEqual([])
-    const mine = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const mine = await page.request.get('/api/features', { headers: h }).then(unwrap)
     expect(mine.length).toBeGreaterThan(0)
-    const menus = await page.request.get('/api/menus', { headers: h }).then((r) => r.json())
+    const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
     const keys = menus.map((m: any) => m.key)
     expect(keys).toContain('audit') // 架构全局 audit:read
     expect(keys).not.toContain('repos') // S1 起 repos 为 material:write 全局判定，owner 叠加不再放行
@@ -86,7 +86,7 @@ test.describe('RBAC v2', () => {
   test('kb:write 矩阵行 dev=false admin=true；Org 矩阵页出现「管理知识库」动作标签', async ({ page }) => {
     await login(page, DEV)
     const h = await authHeaders(page)
-    const matrix = await page.request.get('/api/matrix', { headers: h }).then((r) => r.json())
+    const matrix = await page.request.get('/api/matrix', { headers: h }).then(unwrap)
     const row = (role: string) => matrix.find((m: any) => m.role === role && m.action === 'kb:write')
     expect(row('development')?.allowed).toBe(false)
     expect(row('admin')?.allowed).toBe(true)
@@ -162,21 +162,21 @@ test.describe('RBAC v2', () => {
     // 同步 Resume，逐 gate 审批是确定性的；admin 走 gateRoleAllowed 的 is_admin 直通。
     await login(page, ADMIN)
     const adminH = await authHeaders(page)
-    const projects = await page.request.get('/api/projects', { headers: adminH }).then((r) => r.json())
+    const projects = await page.request.get('/api/projects', { headers: adminH }).then(unwrap)
     const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
     const created = await page.request
       .post('/api/features', {
         headers: adminH,
         data: { title: 'fd-denied-expression-e2e', description: 'rbac e2e：FD 家族禁用三语义断言专用', project_id: jiade?.id ?? 0 },
       })
-      .then((r) => r.json())
+      .then(unwrap)
     const fid = created.id
     const { run_id: runId } = await page.request
       .post(`/api/features/${fid}/runs`, { headers: adminH, data: {} })
-      .then((r) => r.json())
+      .then(unwrap)
     // 逐个审批当前等待 gate（B1..B7）；B8 节点执行会落 draft 发布单，其 gate 留在等待态
     for (let i = 0; i < 7; i++) {
-      const nodes: any[] = await page.request.get(`/api/runs/${runId}/nodes`, { headers: adminH }).then((r) => r.json())
+      const nodes: any[] = await page.request.get(`/api/runs/${runId}/nodes`, { headers: adminH }).then(unwrap)
       const gate = nodes.find((n) => n.status === 'waiting_gate')
       if (!gate || gate.node_id === 'B8') break
       const res = await page.request
@@ -185,7 +185,7 @@ test.describe('RBAC v2', () => {
     }
     const rels: any[] = await page.request
       .get('/api/releases', { headers: adminH, params: { feature_id: String(fid) } })
-      .then((r) => r.json())
+      .then(unwrap)
     expect(rels.some((r) => r.status === 'draft')).toBe(true)
     // 矩阵翻转（matrix:write=admin）：testing.gate:confirm=false —— finally 里用同一 admin 头恢复
     const flip = await page.request

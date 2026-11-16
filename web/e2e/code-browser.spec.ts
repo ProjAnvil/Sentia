@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { login, DEV, authHeaders } from './helpers'
+import { login, DEV, authHeaders, unwrap } from './helpers'
 
 // 代码浏览 drawer（Task 4A）：登录 → Repos → 浏览代码 → 文件树点 main.go →
 // 断言 Shiki 渲染（.shiki 容器 + 带 --shiki-light/--shiki-dark 变量的 token 节点
@@ -29,7 +29,7 @@ test.describe('代码浏览 drawer（Shiki）', () => {
     const headers = await authHeaders(page)
     const reposResp = await page.request.get('/api/repos', { headers })
     expect(reposResp.ok()).toBeTruthy()
-    const repo = (await reposResp.json()).find((r: any) => r.name === 'core-banking')
+    const repo = (await unwrap(reposResp)).find((r: any) => r.name === 'core-banking')
     expect(repo).toBeTruthy()
     const scanResp = await page.request.post(`/api/repos/${repo.id}/scan`, { headers, data: { force: true } })
     expect(scanResp.ok()).toBeTruthy()

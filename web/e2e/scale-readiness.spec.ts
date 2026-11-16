@@ -16,7 +16,7 @@
 // one was checked to tolerate the seeded rows; repos are deleted in afterAll anyway.
 import { test, expect, request as pwRequest, type Page } from '@playwright/test'
 import fs from 'node:fs'
-import { login, ADMIN, PM, DEV, QA, authHeaders, tableRows, expectToast } from './helpers'
+import { login, ADMIN, PM, DEV, QA, authHeaders, tableRows, expectToast, unwrap } from './helpers'
 
 const PORT = Number(process.env.SENTIA_E2E_PORT || 8399)
 const BASE = `http://127.0.0.1:${PORT}`
@@ -43,7 +43,7 @@ async function seedScaleRepos(page: Page) {
   await login(page, ADMIN)
   const headers = await authHeaders(page)
   adminToken = headers.Authorization
-  const stale = await page.request.get('/api/repos', { headers }).then((r) => r.json())
+  const stale = await page.request.get('/api/repos', { headers }).then(unwrap)
   for (const r of stale as { id: number; name: string }[]) {
     if (r.name.startsWith('scale-e2e-')) {
       await page.request.delete(`/api/repos/${r.id}`, { headers }).catch(() => {})
@@ -62,7 +62,7 @@ async function seedScaleRepos(page: Page) {
       data: { project_id: projectId, name, url: REPO_DIR },
     })
     if (!resp.ok()) throw new Error(`seed POST /repos ${name} -> ${resp.status()}`)
-    seededRepoIds.push((await resp.json()).id)
+    seededRepoIds.push((await unwrap(resp)).id)
   }
 }
 
@@ -117,7 +117,7 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
 
     // Snapshot the current mapping (for the final assertion + restore-on-cleanup).
     const rid = seededRepoIds[6]
-    const before = await page.request.get(`/api/repos/${rid}/groups`, { headers }).then((r) => r.json())
+    const before = await page.request.get(`/api/repos/${rid}/groups`, { headers }).then(unwrap)
     const beforeIds: number[] = before.groupIds || []
 
     // Checkbox-select the visible row -> a chip appears with a remove control.
@@ -137,7 +137,7 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
     await expect(dlg).toBeHidden()
 
     // Persisted state: exactly one group id was added for the picked repo.
-    const after = await page.request.get(`/api/repos/${rid}/groups`, { headers }).then((r) => r.json())
+    const after = await page.request.get(`/api/repos/${rid}/groups`, { headers }).then(unwrap)
     const added = ((after.groupIds || []) as number[]).filter((g) => !beforeIds.includes(g))
     expect(added).toHaveLength(1)
 
@@ -152,11 +152,11 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
     // Seed up to DEFECT_COUNT defects (demo plants none) so the default 20-row page
     // size yields page 2. Defects have no DELETE endpoint, so a rerun tops the list
     // back up instead of recreating it; ?q alone flips the envelope (T2 contract).
-    const feats = await page.request.get('/api/features', { headers }).then((r) => r.json())
+    const feats = await page.request.get('/api/features', { headers }).then(unwrap)
     expect(feats.length).toBeGreaterThan(0)
     const seeded = await page.request
       .get('/api/defects?q=scale-e2e', { headers })
-      .then((r) => r.json())
+      .then(unwrap)
     let rows = (seeded.items || []) as { id: number; status: string }[]
     for (let i = rows.length + 1; i <= DEFECT_COUNT; i++) {
       const resp = await page.request.post('/api/defects', {
@@ -164,7 +164,7 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
         data: { title: `scale-e2e 缺陷 ${pad2(i)}`, severity: 'minor', feature_id: feats[0].id },
       })
       if (!resp.ok()) throw new Error(`seed POST /defects #${i} -> ${resp.status()}`)
-      rows.push(await resp.json())
+      rows.push(await unwrap(resp))
     }
     const total = rows.length
     expect(total).toBeGreaterThanOrEqual(DEFECT_COUNT)
@@ -186,7 +186,7 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
     // The page shows the UNFILTERED scoped list: earlier spec files leave their own
     // defects behind, so both page totals are derived from the API (same scope as the
     // UI request) instead of assuming the seed count is the whole list.
-    const all = (await page.request.get('/api/defects', { headers }).then((r) => r.json())) as {
+    const all = (await page.request.get('/api/defects', { headers }).then(unwrap)) as {
       id: number
       status: string
       title: string

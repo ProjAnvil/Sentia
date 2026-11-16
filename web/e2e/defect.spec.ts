@@ -8,7 +8,7 @@
 // ⑦ 编辑对话框：预置已关联 feature、必选校验（清空标题）拦截不发 PUT、修正后 PUT 恰好一次保存成功；
 // ⑧ wont_fix 终态：非 admin 无「打回重开」入口（服务端镜像 403）；is_admin 打开重开并回 open。
 import { test, expect } from '@playwright/test'
-import { login, PM, QA, ADMIN, authHeaders, expectToast } from './helpers'
+import { login, PM, QA, ADMIN, authHeaders, expectToast, unwrap } from './helpers'
 
 test.describe('缺陷管理', () => {
   test('① 创建缺陷：列表行 badge 断言（严重度/状态）', async ({ page }) => {
@@ -41,11 +41,11 @@ test.describe('缺陷管理', () => {
     await login(page, QA)
     const h = await authHeaders(page)
     // API setup (UI create covered by ①): link the demo feature so the defect rides the project scope
-    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     expect(feats.length).toBeGreaterThan(0)
     const created = await page.request
       .post('/api/defects', { headers: h, data: { title: '支付回调签名校验偶发失败', severity: 'blocker', feature_id: feats[0].id } })
-      .then((r) => r.json())
+      .then(unwrap)
     expect(created.id).toBeTruthy()
     await page.goto(`/defects/${created.id}`)
     await expect(page.getByRole('heading', { name: /支付回调签名校验偶发失败/ })).toBeVisible()
@@ -162,10 +162,10 @@ test.describe('缺陷管理', () => {
   test('⑦ 编辑对话框：必选校验拦截不发 PUT；预置正确、修正后保存成功', async ({ page }) => {
     await login(page, QA)
     const h = await authHeaders(page)
-    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     const created = await page.request
       .post('/api/defects', { headers: h, data: { title: '编辑校验用缺陷', severity: 'minor', feature_id: feats[0].id } })
-      .then((r) => r.json())
+      .then(unwrap)
     expect(created.id).toBeTruthy()
 
     const puts: string[] = []
@@ -202,10 +202,10 @@ test.describe('缺陷管理', () => {
   test('⑧ wont_fix 终态：非 admin 无重开入口（API 403）；admin 打回重开回 open', async ({ page }) => {
     await login(page, QA)
     const h = await authHeaders(page)
-    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     const created = await page.request
       .post('/api/defects', { headers: h, data: { title: '历史遗留不再修复', severity: 'minor', feature_id: feats[0].id } })
-      .then((r) => r.json())
+      .then(unwrap)
     await page.goto(`/defects/${created.id}`)
 
     // open 态即有「不予修复」ghost 动作（非终态均可关闭）

@@ -16,7 +16,7 @@
 import { test, expect, type Page, type Locator } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { login, ADMIN, authHeaders, expectToast } from './helpers'
+import { login, ADMIN, authHeaders, expectToast, unwrap, wrapped } from './helpers'
 
 // fixture 根目录：刻意用短路径（demo 行的 .e2e-data/... 同量级）。曾用 os.tmpdir() 的
 // /var/folders/... 长路径——Repos 行「地址 / 路径」列的截断布局会被撑穿，URL span 反而盖住
@@ -29,11 +29,11 @@ const FIXTURE_ROOT = '/tmp/sentia-scv-e2e'
 async function registerRepo(page: Page, headers: Record<string, string>, name: string, url: string) {
   const resp = await page.request.post('/api/repos', { headers, data: { name, url, description: 'SCV P1a e2e fixture' } })
   expect(resp.status()).toBe(200)
-  const repo = await resp.json()
+  const repo = await unwrap(resp)
   try {
     await expect
       .poll(async () => {
-        const p = await page.request.get(`/api/repos/${repo.id}/scan/progress`, { headers }).then((r) => r.json())
+        const p = await page.request.get(`/api/repos/${repo.id}/scan/progress`, { headers }).then(unwrap)
         return p.state
       }, { timeout: 30_000, message: '注册后的 auto-perception 应到达 terminal（done/skipped）' })
       .toMatch(/done|skipped/)
@@ -66,7 +66,7 @@ async function scanViaUi(page: Page, repoId: number, row: Locator) {
   await row.getByRole('button', { name: '感知索引' }).click()
   const resp = await respP
   expect(resp.status()).toBe(200)
-  return resp.json()
+  return unwrap(resp)
 }
 
 test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
@@ -114,19 +114,19 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     const headers = await authHeaders(page)
     // wealth：全套件无人扫描它（code-browser 只动 core-banking，knowledge-base 只动
     // core-banking/payment，本文件扫描的都是现注册仓库/risk）→ 它的 progress 槽自 serve 起为空
-    const repos = await page.request.get('/api/repos', { headers }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'wealth')
     expect(repo).toBeTruthy()
     const resp = await page.request.get(`/api/repos/${repo.id}/scan/progress`, { headers })
     expect(resp.status()).toBe(200)
-    expect(await resp.json()).toEqual({ repo_id: repo.id, state: 'idle' })
+    expect(await unwrap(resp)).toEqual({ repo_id: repo.id, state: 'idle' })
   })
 
   test('强制重建：dropdown 危险项 → confirm 弹窗；取消不发请求，确认后请求体 {force:true}', async ({ page }) => {
     await login(page, ADMIN)
     await page.goto('/settings/repos')
     const headers = await authHeaders(page)
-    const repos = await page.request.get('/api/repos', { headers }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'risk')
     expect(repo).toBeTruthy()
     const row = page.locator('table tbody tr', { hasText: 'risk' }).first()
@@ -212,7 +212,7 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     await login(page, ADMIN)
     await page.goto('/settings/repos')
     const headers = await authHeaders(page)
-    const repos = await page.request.get('/api/repos', { headers }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'loan')
     expect(repo).toBeTruthy()
     const row = page.locator('table tbody tr', { hasText: 'loan' }).first()
@@ -230,7 +230,7 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
         error: { code: 'SCV_ENV_INCOMPLETE', message: '缺少 uv/python3（e2e 路由桩）' },
       },
     }
-    await page.route(`**/api/repos/${repo.id}/scan`, (route) => route.fulfill({ json: mockBody }))
+    await page.route(`**/api/repos/${repo.id}/scan`, (route) => route.fulfill({ json: wrapped(mockBody) }))
 
     await row.getByRole('button', { name: '感知索引' }).click()
     // partial success 属成功家族：成功 toast 照发（role=status），done 终态
@@ -266,7 +266,7 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
         error: { code: 'SCV_ENV_INCOMPLETE', message: '缺少 uv/python3（e2e 路由桩）' },
       },
     }
-    await page.route(`**/api/repos/${repo.id}/scan`, (route) => route.fulfill({ json: skipErrBody }))
+    await page.route(`**/api/repos/${repo.id}/scan`, (route) => route.fulfill({ json: wrapped(skipErrBody) }))
     await row.getByRole('button', { name: '感知索引' }).click()
     await expectToast(page, /已感知 7 个文件/) // partial success 仍是成功家族：成功 toast 照发
     await expect(status).toHaveAttribute('data-state', 'done') // 不是 skipped

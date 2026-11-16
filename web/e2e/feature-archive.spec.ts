@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, PM, authHeaders } from './helpers'
+import { login, PM, authHeaders, unwrap } from './helpers'
 
 // 交付档案 tab（knowledge-archive spec §9/§10.3 期1 E1-E6 + 归档索引可达性）。
 // 前置数据来自 demo seed（T5）：主 feature「对公账户余额查询」带两条 frozen_spec（NULL 组 +
@@ -11,7 +11,7 @@ import { login, PM, authHeaders } from './helpers'
 async function apiRecords(page: import('@playwright/test').Page, featureId: number | string) {
   const resp = await page.request
     .get(`/api/features/${featureId}/records`, { headers: await authHeaders(page) })
-    .then((r) => r.json())
+    .then(unwrap)
   return resp.records as {
     id: number
     source_type: 'frozen_spec' | 'release_pkg'
@@ -24,9 +24,9 @@ async function apiRecords(page: import('@playwright/test').Page, featureId: numb
 // find-or-create 一个无归档 feature（E4/E6 空态；复用服务器重跑幂等）
 async function ensureEmptyFeature(page: import('@playwright/test').Page, title: string) {
   const h = await authHeaders(page)
-  const projects = await page.request.get('/api/projects', { headers: h }).then((r) => r.json())
+  const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
   const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
-  const features = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+  const features = await page.request.get('/api/features', { headers: h }).then(unwrap)
   const list: any[] = Array.isArray(features) ? features : (features.features ?? [])
   const found = list.find((f: any) => f.title === title)
   if (found) return found.id as number
@@ -35,7 +35,7 @@ async function ensureEmptyFeature(page: import('@playwright/test').Page, title: 
       headers: h,
       data: { title, description: 'e2e 交付档案空态专用（无冻结/无发布）', project_id: jiade?.id ?? 0 },
     })
-    .then((r) => r.json())
+    .then(unwrap)
   return created.id as number
 }
 
@@ -116,7 +116,7 @@ test.describe('交付档案 tab', () => {
     // 详情全文从 API 实读再对 DOM 断言（勿硬编码版本/标题）
     const detail = await page.request
       .get(`/api/features/${fid}/records/${rel.id}`, { headers: await authHeaders(page) })
-      .then((r) => r.json())
+      .then(unwrap)
 
     await page.getByRole('tab', { name: '交付档案' }).click()
     await page.getByTestId(`archive-record-${rel.id}`).click()

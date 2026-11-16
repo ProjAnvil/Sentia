@@ -2,13 +2,13 @@
 // 与旧深链重定向，Projects 页（列表/新建校验/成员弹窗）从未被 e2e 覆盖（缺口 G2）。
 // 造数走 API 建项目（ADMIN 持 material:write），末尾 DELETE 清理。
 import { test, expect, type Page } from '@playwright/test'
-import { login, ADMIN, authHeaders } from './helpers'
+import { login, ADMIN, authHeaders, unwrap, wrappedErr } from './helpers'
 
 // createProjectViaApi 建一个项目并返回 JSON（清理用 id）。
 async function createProjectViaApi(page: Page, headers: Record<string, string>, name: string) {
   const resp = await page.request.post('/api/projects', { headers, data: { name, description: 'projects-members e2e fixture' } })
   expect(resp.status(), 'POST /projects 应为 200').toBe(200)
-  return resp.json()
+  return unwrap(resp)
 }
 
 test.describe('项目管理（物料域 /materials/projects）', () => {
@@ -62,7 +62,7 @@ test.describe('项目列表四态', () => {
     await login(page, ADMIN)
     await page.route('**/api/projects', async (route) => {
       if (route.request().method() === 'GET') {
-        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL', error: 'mock list failure' }) })
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify(wrappedErr('INTERNAL', 'mock list failure')) })
       } else {
         /// bare route.fetch() never fulfills — always hand the response back
         await route.fulfill({ response: await route.fetch() })

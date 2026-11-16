@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, ADMIN, DEV, authHeaders, expectToast } from './helpers'
+import { login, ADMIN, DEV, authHeaders, expectToast, unwrap } from './helpers'
 
 // 知识库页（sidebar IA spec §2/§5，S7 + §14.10 升级）：repo 分组四件套浏览 + md 渲染 + 跨库搜索。
 // demo seed 不写 kb_docs（感知索引用户手动触发）——首用例断言空态引导 + 侧栏位置；
@@ -35,12 +35,12 @@ test.describe('知识库页', () => {
     // 返回空聚合）：demo 默认项目可能已被造数用例/复用服务器写入 kb_docs，孤立项目保证确定性，
     // 同时覆盖聚合端点的 project 过滤路径
     const h = await authHeaders(page)
-    const projects = await page.request.get('/api/projects', { headers: h }).then((r) => r.json())
+    const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
     let proj = projects.find((p: any) => p.name === 'kb-empty-e2e')
     if (!proj) {
       proj = await page.request
         .post('/api/projects', { headers: h, data: { name: 'kb-empty-e2e', description: 'e2e 知识库空态' } })
-        .then((r) => r.json())
+        .then(unwrap)
     }
     await page.goto(`/knowledge-base?project=${proj.id}`)
     // spec §5 空态引导「对代码库执行感知索引」+ 去代码库入口
@@ -59,10 +59,10 @@ test.describe('知识库页', () => {
     // 落库 README/SUMMARY/ARCHITECTURE/FILE_INDEX 四件套（sense.KBDocs 规则生成，确定性）。
     // 守卫已从 entity:write 收窄为 kb:write（kb-management spec §5）：development 全局 false，
     // 但 demo 的 dev 是 Jiade 项目 maintainer——项目叠加放行（全局矩阵不体现，见文末 kb:write 用例）
-    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers: h }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'core-banking')
     expect(repo).toBeTruthy()
-    const gen = await page.request.post(`/api/repos/${repo.id}/kb`, { headers: h }).then((r) => r.json())
+    const gen = await page.request.post(`/api/repos/${repo.id}/kb`, { headers: h }).then(unwrap)
     const kinds = (gen as any[]).map((d) => d.kind).sort()
     expect(kinds).toEqual(['ARCHITECTURE', 'FILE_INDEX', 'README', 'SUMMARY'])
 
@@ -93,7 +93,7 @@ test.describe('知识库页', () => {
     const h = await authHeaders(page)
 
     // 第二用例已对 core-banking 造数；这里再对 payment 跑感知索引，列表 ≥2 项才可验证过滤
-    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers: h }).then(unwrap)
     const payment = repos.find((r: any) => r.name === 'payment')
     expect(payment).toBeTruthy()
     await page.request.post(`/api/repos/${payment.id}/kb`, { headers: h })
@@ -176,7 +176,7 @@ test.describe('知识库页', () => {
     const h = await authHeaders(page)
 
     // 造缺失：API 删除 SUMMARY（DELETE /repos/:id/kb/:kind → 200 {ok:true}）
-    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers: h }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'core-banking')
     const del = await page.request.delete(`/api/repos/${repo.id}/kb/SUMMARY`, { headers: h })
     expect(del.status()).toBe(200)
@@ -267,7 +267,7 @@ test.describe('知识库页', () => {
 
     // 单项目视图（?project= 深链）：平铺无分组头
     const h = await authHeaders(page)
-    const projects = await page.request.get('/api/projects', { headers: h }).then((r) => r.json())
+    const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
     const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
     await page.goto(`/knowledge-base?project=${jiade.id}`)
     const list = page.getByRole('navigation', { name: '代码库列表' })

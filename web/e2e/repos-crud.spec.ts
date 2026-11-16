@@ -6,7 +6,7 @@
 // DELETE /repos 清理，不污染共享 server 的后续用例。
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
-import { login, ADMIN, authHeaders } from './helpers'
+import { login, ADMIN, authHeaders, unwrap } from './helpers'
 
 const FIXTURE_ROOT = '/tmp/sentia-repos-crud-e2e'
 
@@ -25,14 +25,14 @@ async function registerViaUi(page: Page, name: string, url: string) {
   await dlg.getByRole('button', { name: '保存' }).click()
   const resp = await respP
   expect(resp.status(), '注册 POST /api/repos 应为 200').toBe(200)
-  return resp.json()
+  return unwrap(resp)
 }
 
 // waitAutoPerception 等注册触发的后台 auto-perception 到 terminal（done/skipped）。
 async function waitAutoPerception(page: Page, headers: Record<string, string>, repoId: number) {
   await expect
     .poll(async () => {
-      const p = await page.request.get(`/api/repos/${repoId}/scan/progress`, { headers }).then((r) => r.json())
+      const p = await page.request.get(`/api/repos/${repoId}/scan/progress`, { headers }).then(unwrap)
       return p.state
     }, { timeout: 30_000, message: '注册后的 auto-perception 应到达 terminal' })
     .toMatch(/done|skipped/)

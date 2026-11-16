@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { unwrap } from './helpers'
 
 // Member onboarding mainline (spec §9 e2e 主线) against the COLD empty-db
 // instance (webServer #2): wizard appears on first login → skip → provision by
@@ -18,7 +19,7 @@ async function cleanupNonAdmins(page: Page) {
   if (!token) return
   const headers = { Authorization: `Bearer ${token}` }
   const list = await page.request.get(`${COLD}/api/users`, { headers })
-  for (const u of (await list.json()) as Array<{ id: number; is_admin: boolean }>) {
+  for (const u of (await unwrap(list)) as Array<{ id: number; is_admin: boolean }>) {
     if (!u.is_admin) await page.request.delete(`${COLD}/api/users/${u.id}`, { headers })
   }
 }
@@ -144,13 +145,13 @@ test.describe('member onboarding cold start', () => {
     const adminLogin = await page.request.post(`${COLD}/api/auth/login`, {
       data: { email: ADMIN.email, password: ADMIN.password },
     })
-    const { token } = await adminLogin.json()
+    const { token } = await unwrap(adminLogin)
     const created = await page.request.post(`${COLD}/api/users`, {
       headers: { Authorization: `Bearer ${token}` },
       data: { email: 'deep@cold.test', name: 'Deep', groups: ['testing'], is_admin: false, generate_password: true },
     })
     expect(created.status()).toBe(200)
-    const { id } = await created.json()
+    const { id } = await unwrap(created)
 
     try {
       await loginRaw(page, ADMIN.email, ADMIN.password)

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { login, PM, authHeaders } from './helpers'
+import { login, PM, authHeaders, unwrap } from './helpers'
 
 // Spec tab e2e seeding (batch3 task E step 9): a fresh shard + two spec versions are
 // planted through the API (POST system-requirements + PUT /spec with system_requirement_id).
@@ -9,7 +9,7 @@ import { login, PM, authHeaders } from './helpers'
 const SPEC_E2E_PREFIX = 'e2e 对比分片'
 async function cleanupE2eSpecShards(page: Page) {
   const h = await authHeaders(page)
-  const list = (await page.request.get('/api/system-requirements', { headers: h }).then((r) => r.json())) as any[]
+  const list = (await page.request.get('/api/system-requirements', { headers: h }).then(unwrap)) as any[]
   for (const sr of Array.isArray(list) ? list : []) {
     if (String(sr.title || '').startsWith(SPEC_E2E_PREFIX)) {
       await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
@@ -85,14 +85,14 @@ test.describe('功能详情', () => {
     const title = `${SPEC_E2E_PREFIX} ${Date.now()}`
 
     // demo: feature「对公账户余额查询」+ repo core-banking (system-requirements.spec seeding pattern)
-    const feats = await page.request.get('/api/features', { headers: h }).then((r) => r.json())
+    const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     const feature = feats.find((f: any) => f.title === '对公账户余额查询')
     expect(feature).toBeTruthy()
-    const repos = await page.request.get('/api/repos', { headers: h }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers: h }).then(unwrap)
     const repo = repos.find((r: any) => r.name === 'core-banking')
     const sr = await page.request
       .post(`/api/features/${feature.id}/system-requirements`, { headers: h, data: { repo_id: repo.id, title } })
-      .then((r) => r.json())
+      .then(unwrap)
     expect(sr.id).toBeTruthy()
     // two versions inside the shard (PUT /spec carries system_requirement_id)
     await page.request.put(`/api/features/${feature.id}/spec`, {

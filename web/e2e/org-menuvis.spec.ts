@@ -4,7 +4,7 @@
 // 深链重定向断言走 settings 分区（Settings.vue 既有「不可见即重定向到首个可见分区」机制）；
 // 主导航菜单隐藏后侧栏无该项即可——主页面深链照常渲染是 B2 既有政策（读浏览不受限）。
 import { test, expect, type Page } from '@playwright/test'
-import { login, ADMIN, DEV, authHeaders } from './helpers'
+import { login, ADMIN, DEV, authHeaders, unwrap, wrappedErr } from './helpers'
 
 async function resetOverlay(page: Page) {
   await login(page, ADMIN)
@@ -24,7 +24,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
   test('空覆盖表：快照结构完整、dev 默认菜单不受影响（rbac 兼容前提）', async ({ page }) => {
     await login(page, ADMIN)
     const h = await authHeaders(page)
-    const snap = await page.request.get('/api/menu-visibility', { headers: h }).then((r) => r.json())
+    const snap = await page.request.get('/api/menu-visibility', { headers: h }).then(unwrap)
     expect(snap.overrides).toEqual([])
     expect(snap.menus.map((m: any) => m.key)).toContain('features')
     // 角色列全集：builtin 组 + admin（与「角色 × 动作矩阵」同域，见 store.MenuVisibilityMatrix 注释）
@@ -38,7 +38,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     const dev = await authHeaders(page)
     const keys = await page.request
       .get('/api/menus', { headers: dev })
-      .then((r) => r.json())
+      .then(unwrap)
       .then((ms: any[]) => ms.map((m) => m.key))
     expect(keys).toContain('defects')
     expect(keys).toContain('templates')
@@ -60,7 +60,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     const dev = await authHeaders(page)
     const keys = await page.request
       .get('/api/menus', { headers: dev })
-      .then((r) => r.json())
+      .then(unwrap)
       .then((ms: any[]) => ms.map((m) => m.key))
     expect(keys).not.toContain('defects')
     expect(keys).not.toContain('templates')
@@ -82,7 +82,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     const dev2 = await authHeaders(page)
     const keys2 = await page.request
       .get('/api/menus', { headers: dev2 })
-      .then((r) => r.json())
+      .then(unwrap)
       .then((ms: any[]) => ms.map((m) => m.key))
     expect(keys2).toContain('defects')
     expect(keys2).toContain('templates')
@@ -113,7 +113,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     const h = await authHeaders(page)
     await expect
       .poll(async () => {
-        const snap = await page.request.get('/api/menu-visibility', { headers: h }).then((r) => r.json())
+        const snap = await page.request.get('/api/menu-visibility', { headers: h }).then(unwrap)
         return snap.overrides.some(
           (o: any) => o.role === 'development' && o.menu_key === 'defects' && o.hidden,
         )
@@ -126,7 +126,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     const h = await authHeaders(page)
     await page.request.put('/api/menu-visibility', { headers: h, data: { role: 'development', menu_key: 'features', hidden: true } })
     await page.request.put('/api/menu-visibility', { headers: h, data: { role: 'testing', menu_key: 'sprints', hidden: true } })
-    const before = await page.request.get('/api/menu-visibility', { headers: h }).then((r) => r.json())
+    const before = await page.request.get('/api/menu-visibility', { headers: h }).then(unwrap)
     expect(before.overrides.length).toBe(2)
 
     // 隐藏先行可见于 dev 侧栏（业务需求 = features 的 zh 文案）
@@ -137,14 +137,14 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     await login(page, ADMIN)
     const admin = await authHeaders(page)
     expect((await page.request.post('/api/menu-visibility/reset', { headers: admin })).ok()).toBeTruthy()
-    const after = await page.request.get('/api/menu-visibility', { headers: admin }).then((r) => r.json())
+    const after = await page.request.get('/api/menu-visibility', { headers: admin }).then(unwrap)
     expect(after.overrides).toEqual([])
 
     await login(page, DEV)
     const dev = await authHeaders(page)
     const keys = await page.request
       .get('/api/menus', { headers: dev })
-      .then((r) => r.json())
+      .then(unwrap)
       .then((ms: any[]) => ms.map((m) => m.key))
     expect(keys).toContain('features')
     // reset 后重登：侧栏 UI 同步恢复（链接可见且指向 /features）
@@ -178,7 +178,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
       })).status(),
     ).toBe(404)
     // 被拒请求不得落库
-    const snap = await page.request.get('/api/menu-visibility', { headers: admin }).then((r) => r.json())
+    const snap = await page.request.get('/api/menu-visibility', { headers: admin }).then(unwrap)
     expect(snap.overrides).toEqual([])
   })
 })
@@ -190,7 +190,7 @@ test.describe('Org 四态与 ARIA tabs', () => {
     await login(page, ADMIN)
     await page.route('**/api/users', async (route) => {
       if (route.request().method() === 'GET') {
-        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL', error: 'mock users failure' }) })
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify(wrappedErr('INTERNAL', 'mock users failure')) })
       } else {
         /// bare route.fetch() never fulfills — always hand the response back
         await route.fulfill({ response: await route.fetch() })

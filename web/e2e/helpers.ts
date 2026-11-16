@@ -47,3 +47,27 @@ export async function authHeaders(page: Page): Promise<Record<string, string>> {
   const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
   return { Authorization: `Bearer ${token}` }
 }
+
+// 统一响应包装（T3，user ruling 2026-11-17）：所有 /api 2xx JSON 体经 server envelope.go
+// 包成 {"code":"OK","message":"ok","data":<原体>,"request_id"}；错误体为
+// {"code","message","data":null}。对 e2e 的三个后果都在 helpers 落地：
+//   wrapped()    — route.fulfill 桩掉真实 /api 端点时必须自带包装（桩绕过 server 中间件，
+//                  SPA 拦截器照常解包；裸体会被 http.ts 的防御直通分支当成未包装遗留体）；
+//   wrappedErr() — 错误桩（fulfill 4xx/5xx JSON）用错误包装形状（code/message/data:null）；
+//   unwrap()     — page.request / waitForResponse 消费的是线上裸体，2xx 载荷需要与 SPA
+//                  http.ts 相同的一次性解包；错误体/遗留形状原样透传（镜像其防御分支）。
+export function wrapped(body: unknown) {
+  return { code: 'OK', message: 'ok', data: body, request_id: 'r_e2e' }
+}
+
+export function wrappedErr(code: string, message: string) {
+  return { code, message, data: null }
+}
+
+export async function unwrap(res: { json(): Promise<any> }): Promise<any> {
+  const body = await res.json()
+  if (body && typeof body === 'object' && (body as Record<string, unknown>).code === 'OK' && 'data' in body) {
+    return (body as { data: unknown }).data
+  }
+  return body
+}

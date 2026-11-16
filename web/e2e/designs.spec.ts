@@ -2,7 +2,7 @@
 // AI 草稿（API seed）→ 确认 → 草稿 badge 消失/状态变 confirmed。
 // 既有坑：page.request 不共享 localStorage 的 Bearer token，须 authHeaders 手工附加。
 import { test, expect } from '@playwright/test'
-import { login, DEV, authHeaders } from './helpers'
+import { login, DEV, authHeaders, unwrap } from './helpers'
 
 test.describe('设计页（枚举/库表）', () => {
   test('枚举设计：中文创建 → 列表可见（含 JSON 校验拦截）→ 切英文文案变化', async ({ page }) => {
@@ -51,7 +51,7 @@ test.describe('设计页（枚举/库表）', () => {
     const headers = await authHeaders(page)
 
     // API 造草稿：POST 显式带 status=draft / source=ai（人工创建默认 confirmed/manual）
-    const repos = await page.request.get('/api/repos', { headers }).then((r) => r.json())
+    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
     expect(repos.length).toBeGreaterThan(0)
     const stamp = Date.now()
     const resp = await page.request.post('/api/design/db', {
@@ -66,7 +66,7 @@ test.describe('设计页（枚举/库表）', () => {
       },
     })
     expect(resp.ok()).toBeTruthy()
-    const created = await resp.json()
+    const created = await unwrap(resp)
 
     await page.goto('/design/db')
     const row = page.locator('table tbody tr', { hasText: `e2e-库表草稿-${stamp}` })
@@ -84,7 +84,7 @@ test.describe('设计页（枚举/库表）', () => {
     await expect(row.getByRole('button', { name: '确认', exact: true })).toHaveCount(0)
     await expect(row.getByRole('button', { name: '拒绝', exact: true })).toHaveCount(0)
 
-    const after = await page.request.get('/api/design/db', { headers }).then((r) => r.json())
+    const after = await page.request.get('/api/design/db', { headers }).then(unwrap)
     expect(after.find((d: any) => d.id === created.id)?.status).toBe('confirmed')
   })
 })
