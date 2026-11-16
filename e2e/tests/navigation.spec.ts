@@ -9,7 +9,7 @@ const MENU: Array<{ name: string; url: RegExp; title: string; marker: string }> 
   { name: '代码库', url: /\/repos$/, title: '代码库', marker: '接入代码库' },
   { name: 'API 接口', url: /\/apis$/, title: 'API 接口', marker: '新建接口' },
   { name: '数据库', url: /\/databases$/, title: '数据库', marker: '注册数据库' },
-  { name: '缓存设计', url: /\/redis-keys$/, title: '缓存设计', marker: '录入 Key 设计' },
+  { name: '缓存设计', url: /\/design\/cache$/, title: '缓存设计', marker: '录入 Key 设计' },
   { name: '测试用例', url: /\/test-cases$/, title: '测试用例', marker: '新建用例' },
   { name: '生成模板', url: /\/templates$/, title: '生成模板', marker: '新建模板' },
   { name: '周期', url: /\/sprints$/, title: '周期', marker: '新建迭代' },

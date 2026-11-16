@@ -27,9 +27,12 @@ const routes: RouteRecordRaw[] = [
       { path: 'design/cache', component: () => import('./views/RedisKeys.vue') },
       { path: 'design/enum', component: () => import('./views/EnumDesigns.vue') },
       { path: 'design/db', component: () => import('./views/DatabaseDesigns.vue') },
-      { path: 'redis-keys', redirect: '/design/cache' },
-      { path: 'enum-designs', redirect: '/design/enum' },
-      { path: 'database-designs', redirect: '/design/db' },
+      // Function redirects carry the query over explicitly (?project/?focus/?keyword deep
+      // links feed mount-time consumers — Layout project sync, the pages' focus locate) —
+      // PH-T3 review: don't rely on vue-router's redirect query inheritance.
+      { path: 'redis-keys', redirect: (to) => ({ path: '/design/cache', query: to.query }) },
+      { path: 'enum-designs', redirect: (to) => ({ path: '/design/enum', query: to.query }) },
+      { path: 'database-designs', redirect: (to) => ({ path: '/design/db', query: to.query }) },
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
       // Defects (sidebar IA §11): list + detail; menu sits between test-cases and releases
       { path: 'defects', component: () => import('./views/Defects.vue') },
