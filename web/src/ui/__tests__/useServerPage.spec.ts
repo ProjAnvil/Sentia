@@ -126,6 +126,16 @@ describe('mount URL seed (silent read, no echo)', () => {
     expect(fetch).toHaveBeenCalledWith(1, 20, 'core', { status: '', featureId: 0 })
     expect(JSON.stringify(routerMock.replace.mock.calls)).not.toContain('"q"')
   })
+
+  it('keyword is optional: a consumer without a search box needs no dummy ref (?q still seeds + fetches)', async () => {
+    routeMock.query = { q: 'pay' }
+    const fetch = vi.fn(async () => ({ items: [], total: 0 }))
+    const sp = useServerPage({ fetch })
+    expect(sp.q.value).toBe('pay')
+    await sp.load()
+    expect(fetch).toHaveBeenCalledWith(1, 20, 'pay', {})
+    expect(sp.items.value).toEqual([])
+  })
 })
 
 describe('keyword → q (300ms debounce, immediate clear)', () => {

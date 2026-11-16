@@ -28,8 +28,11 @@ import { useDebouncedSearch } from './useDebouncedSearch'
 export interface ServerPageQueryKey {
   /** URL query param this filter mirrors (may differ from its fetch-param name). */
   key: string
-  /** Legal values: unknown URL seeds are dropped, never sent (blind filters / 400s). */
-  values?: readonly (string | number)[]
+  /** Legal values: unknown URL seeds are dropped, never sent (blind filters / 400s).
+   *  STRING-ONLY by design: URL params are strings, so a numeric vocab would never
+   *  validate a seed (strParam stringifies) and the mirror would render 0 as '0'. A
+   *  consumer with numeric filter state declares the string vocab and maps at fetch. */
+  values?: readonly string[]
 }
 
 export interface UseServerPageOptions {
@@ -37,9 +40,10 @@ export interface UseServerPageOptions {
    *  ruling: empty-string params are dropped, never sent); resolves the envelope
    *  ({items,total}; the bare-array shape is tolerated as a defensive fallback). */
   fetch: (page: number, size: number, q: string, filters: Record<string, any>) => Promise<any>
-  /** The filter-bar keyword ref (v-model.trim on the input). The composable owns the
-   *  debounce → q promotion and mirrors URL seeds into it. */
-  keyword: Ref<string>
+  /** The filter-bar keyword ref (v-model.trim on the input). Optional — created
+   *  internally when omitted, so a consumer without a search box needs no dummy ref.
+   *  The composable owns the debounce → q promotion and mirrors URL seeds into it. */
+  keyword?: Ref<string>
   /** Page-owned filter refs by name: every change resets page=1 and refetches. */
   filters?: Record<string, Ref<any>>
   /** URL contract: filter name → mirror declaration ('q' reserves q's own param key,
@@ -75,6 +79,10 @@ export function useServerPage(opts: UseServerPageOptions): {
   const route = useRoute()
   const router = useRouter()
 
+  // Keyword defaults to an internal ref (a consumer without a search box passes none);
+  // the debounce pipeline then simply idles on an input nobody binds.
+  const keyword = opts.keyword ?? ref('')
+
   const page = ref(1)
   const pageSize = ref(20)
   const q = ref('')
@@ -90,7 +98,7 @@ export function useServerPage(opts: UseServerPageOptions): {
   const seededQ = opts.seedQ ? opts.seedQ(route.query || {}) : strParam((route.query || {})[qKey])
   if (seededQ) {
     q.value = seededQ
-    opts.keyword.value = seededQ
+    keyword.value = seededQ
   }
   const qp = Number(Array.isArray(route.query?.page) ? route.query.page[0] : route.query?.page)
   if (Number.isFinite(qp) && qp > 1) page.value = qp
@@ -104,7 +112,7 @@ export function useServerPage(opts: UseServerPageOptions): {
     const m = mirrorOf(name)
     if (!m) continue
     const seed = strParam((route.query || {})[m.key])
-    if (seed && (!m.values || (m.values as readonly any[]).includes(seed))) r.value = seed
+    if (seed && (!m.values || m.values.includes(seed))) r.value = seed
   }
 
   // ---------- Fetch orchestration (stale-guarded; the caller's fetch builds the params) ----------
@@ -152,7 +160,7 @@ export function useServerPage(opts: UseServerPageOptions): {
   // unfiltered fetch instead of leaving a stale-q request in flight.
   const { searching } = useDebouncedSearch({
     mode: 'server',
-    keyword: opts.keyword,
+    keyword,
     server: {
       fetcher: async (kw: string) => {
         q.value = kw
@@ -160,7 +168,7 @@ export function useServerPage(opts: UseServerPageOptions): {
       },
     },
   })
-  watch(opts.keyword, (v) => {
+  watch(keyword, (v) => {
     if (!v && q.value) q.value = ''
   })
 
