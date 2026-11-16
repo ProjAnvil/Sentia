@@ -1,3 +1,11 @@
+//go:build !windows
+
+// The doubles below are unix-shaped end to end: the stub scv binary is a
+// /bin/sh script and holdLock flocks the analysis-dir lock file, so this
+// suite pins the unix behavior (which must stay byte-identical). The
+// Windows degrade semantics are pinned separately in
+// platform_windows_test.go.
+
 package scvrun
 
 import (

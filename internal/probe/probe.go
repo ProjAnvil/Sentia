@@ -71,8 +71,14 @@ func detectUV() []model.ProbeResult {
 	}
 	ver, _ := run(p, "--version")
 	detail := map[string]any{"venv_dirs": []string{}}
-	// common venv locations (read-only directory checks).
-	for _, dir := range []string{".venv", "venv", filepath.Join(os.Getenv("HOME"), ".venv")} {
+	// common venv locations (read-only directory checks). The home
+	// candidate resolves via os.UserHomeDir (D8: no bare $HOME — it is
+	// not set on Windows) and is skipped when the home is unresolvable.
+	candidates := []string{".venv", "venv"}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".venv"))
+	}
+	for _, dir := range candidates {
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			detail["venv_dirs"] = append(detail["venv_dirs"].([]string), dir)
 		}

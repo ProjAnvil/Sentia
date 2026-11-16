@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -20,6 +20,15 @@ help: ## 显示全部命令
 build: web ## 构建前端 + 零 CGO 单二进制
 	CGO_ENABLED=0 go build -o $(BINARY) ./cmd/sentia
 	@echo "built: $(BINARY)"
+
+# Cross-platform gate (scale-readiness D8, user ruling 2026-11-16): the whole
+# repo must COMPILE for Windows. The scvrun unix syscalls and the in-process
+# engine embed are build-tagged away there (scvrun_windows.go /
+# scvembed/engine_windows.go degrade paths), and this gate keeps any new
+# unix-only call from creeping in unchecked. Compile-only: no Windows
+# binary is produced here.
+build-windows: ## 门禁：GOOS=windows 全仓交叉编译（Windows 构建不破）
+	CGO_ENABLED=0 GOOS=windows go build ./...
 
 start: build ## 构建并后台启动（数据目录 $(DATA_DIR)，端口 $(ADDR)，日志 $(LOG_FILE)）
 	@mkdir -p $(DATA_DIR)

@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -156,24 +155,12 @@ func Detect(dataDir string) *Runner {
 // cross-process flock semantics make this probe authoritative. A missing
 // lock file (the repo was never scanned, or no run ever touched the
 // analysis dir) or any open error means not held. The probe never creates
-// the file and never blocks: acquire succeeds -> release immediately ->
-// false; EWOULDBLOCK -> true. Same darwin/linux platform assumption as
-// the Setpgid usage in runOnce.
+// the file and never blocks. Platform note (2026-11-16 cross-platform
+// hardening): the flock probe is unix-only — on Windows lockHeld
+// (scvrun_windows.go) is a compile-time false, so the progress endpoint
+// reports idle there; orphan-run detection is best-effort, unix-only.
 func (r *Runner) LockHeld(project string) bool {
-	path := filepath.Join(r.Home, "analysis", project, ".scv-lock")
-	f, err := os.OpenFile(path, os.O_RDWR, 0o644)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return errors.Is(err, syscall.EWOULDBLOCK)
-	}
-	// We hold it ourselves: release before the deferred close runs so a
-	// concurrent engine spawn cannot race a lingering probe lock. Closing
-	// alone would also drop it; both are best-effort by design.
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	return false
+	return lockHeld(filepath.Join(r.Home, "analysis", project, ".scv-lock"))
 }
 
 // Available reports whether the engine binary and its runtime (the
@@ -273,16 +260,14 @@ func (r *Runner) runOnce(ctx context.Context, source, project string, force bool
 		args = append(args, "--force")
 	}
 	cmd := exec.CommandContext(ctx, r.Binary, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own group: signal scv + its perceive subtree together
-	// On timeout/cancel: SIGTERM the whole group (the engine relays an
-	// orderly unwind and records CANCELLED); WaitDelay then SIGKILLs a
-	// stuck unwind (the engine's own relay is single-shot).
-	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-		}
-		return nil
-	}
+	// Platform seam: own process group on unix (signal scv + its perceive
+	// subtree together); on Windows the scv binary is a plain direct child.
+	ownRunGroup(cmd)
+	// On timeout/cancel, terminate the run: SIGTERM the whole group on
+	// unix (the engine relays an orderly unwind and records CANCELLED) or
+	// kill the direct child on Windows; WaitDelay then hard-kills a stuck
+	// unwind (the engine's own relay is single-shot).
+	cmd.Cancel = func() error { return terminateRun(cmd) }
 	cmd.WaitDelay = 30 * time.Second
 
 	stdout, err := cmd.StdoutPipe()

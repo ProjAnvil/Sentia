@@ -1,9 +1,14 @@
+//go:build !windows
+
 // scv_progress_test.go: GET /repos/:id/scan/progress (spec 1.2, Task 2 of
 // the SCV P1a plan) — the pollable read side of the synchronous scan POST.
 // Reuses the scv_scan_test.go harness (stub scv binary + full HTTP stack):
 // the stub's hold mode blocks inside the engine segment so the running
 // state is observable mid-scan, and a hand-held flock on the analysis-dir
-// lock file exercises the orphan-run probe.
+// lock file exercises the orphan-run probe. Unix-only file: the harness
+// stubs are /bin/sh scripts and the orphan probe is flock-based (the
+// Windows probe is a compile-time false, pinned in
+// internal/scvrun/platform_windows_test.go).
 package server
 
 import (

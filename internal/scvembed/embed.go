@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/projanvil/langchain-golang/core/language"
-	"github.com/projanvil/scv/engine/supervisor"
+	"github.com/projanvil/langchain-golang/core/messages"
 
 	"sentia/internal/scvrun"
 )
@@ -53,35 +53,51 @@ type Deps struct {
 	Timeout  time.Duration // whole-run wall clock; zero -> defaultWallClock
 }
 
-// jobHandleOps is the JobHandle surface Run consumes: the concrete
-// *supervisor.JobHandle satisfies it structurally (the façade aliases
-// make the internal event/result types identical to the exported ones).
-// Tests substitute a scripted handle to cover the pump, mapping, and
+// agentInvoker is the platform-neutral executor seam of agent mode: the
+// invoke surface of a langchain-golang agent. It mirrors the engine
+// supervisor's AgentInvoker method set exactly (*agents.Agent satisfies
+// both structurally), but is declared locally so the engine import stays
+// inside the unix build — the engine module is unix-only (process groups
+// + flock in internal/run and internal/job), and Windows must still
+// compile this package with the agent-mode path simply inactive.
+type agentInvoker interface {
+	Invoke(ctx context.Context, msgs []messages.Message) ([]messages.Message, error)
+}
+
+// runOutcome is the platform-neutral terminal outcome of one run: the
+// fields of the engine's RunResult that Run consumes.
+type runOutcome struct {
+	Docs []string // generated document paths (engine RunResult.Docs)
+}
+
+// jobHandleOps is the run-handle surface Run consumes: the unix build
+// adapts the concrete *supervisor.JobHandle onto it (engine_unix.go);
+// tests substitute a scripted handle to cover the pump, mapping, and
 // timeout logic without an engine runtime.
 type jobHandleOps interface {
-	Events(ctx context.Context, since int) ([]supervisor.Event, error)
-	Wait(ctx context.Context) (*supervisor.RunResult, error)
+	Events(ctx context.Context, since int) ([]scvrun.Event, error)
+	Wait(ctx context.Context) (*runOutcome, error)
 	Cancel(ctx context.Context) error
 }
 
-// startRunFn adapts the supervisor interaction (lazy construction,
-// AgentDocGenerator adaptation, RunWithDocs) into one callable. A Runner
-// field so tests can swap the engine for a scripted seam; the returned
-// error is always sentinel-wrapped.
-type startRunFn func(ctx context.Context, agent supervisor.AgentInvoker, source, project string, force bool, lang string) (jobHandleOps, error)
+// startRunFn adapts the engine interaction (lazy supervisor
+// construction, AgentDocGenerator adaptation, RunWithDocs) into one
+// callable. Bound per platform by platformStartRun: the real supervisor
+// on unix, a refusal on Windows. A Runner field so tests can swap the
+// engine for a scripted seam; the returned error is always
+// sentinel-wrapped.
+type startRunFn func(ctx context.Context, agent agentInvoker, source, project string, force bool, lang string) (jobHandleOps, error)
 
 // Runner owns the in-process supervisor lifecycle for one Sentia process.
-// The supervisor is built lazily (first Active/Run wins) because New also
+// The supervisor is built lazily (first Run wins) because New also
 // prepares the engine's jobs directory. All methods are safe for
 // concurrent use.
 type Runner struct {
 	deps Deps
 
-	once          sync.Once
-	sup           *supervisor.Supervisor
-	supErr        error
 	baselinePgid  int
-	startRunField startRunFn // nil -> defaultStartRun (engine interaction)
+	defaultStart  startRunFn // platform engine seam, bound by New (unix: supervisor; windows: refuse)
+	startRunField startRunFn // nil -> defaultStart; tests swap in a scripted seam
 
 	mu       sync.Mutex
 	inflight map[string]bool // per-project guard ahead of the engine flock
@@ -97,7 +113,9 @@ func New(d Deps) *Runner {
 	if d.Timeout <= 0 {
 		d.Timeout = defaultWallClock
 	}
-	return &Runner{deps: d, baselinePgid: currentPgid(), inflight: map[string]bool{}}
+	r := &Runner{deps: d, baselinePgid: currentPgid(), inflight: map[string]bool{}}
+	r.defaultStart = platformStartRun(r)
+	return r
 }
 
 // Active reports whether this scan should take the agent-mode path: the
@@ -105,9 +123,13 @@ func New(d Deps) *Runner {
 // llm.base-nonempty test the perception path applies) AND the perception
 // runtime must be present under the shared home. The scv BINARY is
 // deliberately not required — the engine is imported in-process — which
-// is the one condition this path narrows against scvrun.Available.
+// is the one condition this path narrows against scvrun.Available. On
+// Windows the in-process engine cannot exist at all (the engine module
+// is unix-only), so Active is a constant false and the scan degrade
+// chain falls through to the scvrun subprocess path and the native sense
+// floor (inProcessEngineSupported, engine_unix.go / engine_windows.go).
 func (r *Runner) Active() bool {
-	if r == nil || r.deps.NewModel == nil {
+	if r == nil || r.deps.NewModel == nil || !inProcessEngineSupported {
 		return false
 	}
 	if _, err := r.deps.NewModel(); err != nil {
@@ -166,81 +188,6 @@ func (res *Result) observe(ev scvrun.Event) {
 	}
 }
 
-// convertEvent copies a supervisor façade event onto the scvrun event
-// shape — the schemas are identical by construction (both mirror the
-// engine's events.jsonl), so the existing scan progress wiring consumes
-// agent-mode events without change.
-func convertEvent(ev supervisor.Event) scvrun.Event {
-	out := scvrun.Event{
-		ID:     ev.ID,
-		Seq:    ev.Seq,
-		TS:     ev.TS,
-		Type:   ev.Type,
-		Stage:  ev.Stage,
-		Detail: ev.Detail,
-	}
-	if ev.Error != nil {
-		out.Error = &scvrun.EventError{
-			Code:      ev.Error.Code,
-			Message:   ev.Error.Message,
-			Retryable: ev.Error.Retryable,
-			LogTail:   ev.Error.LogTail,
-		}
-	}
-	return out
-}
-
-// supervisor builds (once) the engine supervisor with the agent-mode
-// config: structure analysis on, deep analysis off (the same shape
-// scvrun.ensureConfig writes), and the in-memory llm section carrying
-// the docgen budget. A construction failure is sticky and surfaces as
-// an environment error — the jobs directory lives under the same home
-// Active already validated.
-func (r *Runner) supervisor() (*supervisor.Supervisor, error) {
-	r.once.Do(func() {
-		cfg := supervisor.Config{
-			ScvHome:                  r.deps.Home,
-			StructureAnalysisEnabled: true,
-			LLM: &supervisor.LLM{
-				Mode:     "agent",
-				TimeoutS: attemptTimeoutS,
-				Retry:    attemptRetry,
-			},
-		}
-		r.sup, r.supErr = supervisor.New(r.deps.Root, cfg)
-	})
-	return r.sup, r.supErr
-}
-
-// defaultStartRun is the engine interaction: adapt the agent through
-// AgentDocGenerator (env.Discover runs inside — an undiscoverable
-// runtime is an explicit error here, agent mode never degrades silently
-// to structure-only) and start the pipeline. The handle is returned as
-// the structural ops seam. The ctx passes the façade signature only —
-// the supervisor derives its run lifetime from its own root and the
-// wall-clock Cancel path goes through the handle.
-func (r *Runner) defaultStartRun(ctx context.Context, agent supervisor.AgentInvoker, source, project string, force bool, lang string) (jobHandleOps, error) {
-	sup, err := r.supervisor()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", scvrun.ErrEnvIncomplete, err)
-	}
-	docs, err := sup.AgentDocGenerator(agent, lang)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", scvrun.ErrEnvIncomplete, err)
-	}
-	handle, err := sup.RunWithDocs(ctx, supervisor.RunRequest{
-		Source:        source,
-		Project:       project,
-		Lang:          lang,
-		SkipUnchanged: true,
-		Force:         force,
-	}, docs)
-	if err != nil {
-		return nil, mapFailure("", false, nil, err)
-	}
-	return handle, nil
-}
-
 // Run executes one in-process agent-mode pipeline run: build the doc
 // agent fresh (settings changes apply immediately), adapt it through the
 // engine seam, and pump the job log to onEvent with the scvrun event
@@ -279,7 +226,7 @@ func (r *Runner) Run(ctx context.Context, source, project string, force bool, la
 	}
 	start := r.startRunField
 	if start == nil {
-		start = r.defaultStartRun
+		start = r.defaultStart
 	}
 	handle, err := start(ctx, agent, source, project, force, lang)
 	if err != nil {
@@ -329,7 +276,7 @@ func (r *Runner) Run(ctx context.Context, source, project string, force bool, la
 			}
 			for _, ev := range evs {
 				since = ev.Seq
-				feed(convertEvent(ev))
+				feed(ev)
 			}
 			select {
 			case <-stop:
@@ -348,7 +295,7 @@ func (r *Runner) Run(ctx context.Context, source, project string, force bool, la
 	// poll and the terminal event.
 	if evs, err := handle.Events(readCtx, since); err == nil {
 		for _, ev := range evs {
-			feed(convertEvent(ev))
+			feed(ev)
 		}
 	}
 	if timer != nil {
