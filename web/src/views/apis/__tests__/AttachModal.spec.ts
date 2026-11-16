@@ -16,7 +16,7 @@
 //   - picker project facet WIRED (final review I3): the modal feeds the picker the
 //     projects option list (useProject store — Layout/Repos precedent), the facet
 //     renders at >1 projects, a specific project refetches with project_id, and
-//     全部项目 (0) omits it.
+//     the all-projects option (0) omits it.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -193,7 +193,7 @@ describe('AttachModal — picker project facet wired (final review I3)', () => {
     await flushPromises()
     expect(reposCalls().at(-1)![1].params).toEqual({ page: 1, size: 50, project_id: 2 })
     expect(listCbs(w)).toHaveLength(2) // only P2's rows
-    await sel.setValue('0') // 全部项目 = 0 → omitted, never sent as project_id=0
+    await sel.setValue('0') // all-projects = 0 → omitted, never sent as project_id=0
     await flushPromises()
     expect(reposCalls().at(-1)![1].params).toEqual({ page: 1, size: 50 })
     expect(listCbs(w)).toHaveLength(5)
