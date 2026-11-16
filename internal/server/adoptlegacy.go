@@ -41,9 +41,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
+
+	"sentia/internal/logx"
 )
 
 // sentiaDBFile is the store file name — the single-instance sentinel both for
@@ -168,7 +169,7 @@ func MaybeAdoptLegacyDataDir(resolvedDataDir string) (bool, error) {
 			return false, err
 		}
 	}
-	log.Printf("adopted legacy data directory ./data → %s", resolvedDataDir)
+	logx.L().Info(fmt.Sprintf("adopted legacy data directory ./data → %s", resolvedDataDir))
 	return true, nil
 }
 

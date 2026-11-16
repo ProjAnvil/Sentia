@@ -1,7 +1,7 @@
 // storagemigrate.go: the D7 storage-subtree migration — the background move of
-// the data subtree (repos/, scv/, materials.vg) to a new absolute root, with an
-// in-memory progress slot following the scanProgress precedent (Server field +
-// mutex; handlers serve copies, never pointers into the slot).
+// the data subtree (repos/, scv/, logs/, materials.vg) to a new absolute root,
+// with an in-memory progress slot following the scanProgress precedent (Server
+// field + mutex; handlers serve copies, never pointers into the slot).
 //
 // Endpoints:
 //   - POST /api/settings/storage/migrate {path} (admin only, handlePutSetting
@@ -209,8 +209,8 @@ func (s *Server) vgSourcePath() string {
 }
 
 // storageMigrateItems enumerates the movable entries under srcRoot (repos/,
-// scv/, the materials.vg snapshot), skipping missing ones, and pre-computes
-// each item's byte total (progress + the free-space precheck).
+// scv/, logs/, the materials.vg snapshot), skipping missing ones, and
+// pre-computes each item's byte total (progress + the free-space precheck).
 func storageMigrateItems(srcRoot, vgSrc, dstRoot string) []migrateItem {
 	if vgSrc == "" {
 		vgSrc = filepath.Join(srcRoot, materialsVGFile)
@@ -222,6 +222,9 @@ func storageMigrateItems(srcRoot, vgSrc, dstRoot string) []migrateItem {
 	}{
 		{"repos", filepath.Join(srcRoot, "repos"), true},
 		{"scv", filepath.Join(srcRoot, "scv"), true},
+		// logs/ (platform hardening T2): the logx file sink writes under the
+		// data dir, so a storage-root migration carries the history along.
+		{"logs", filepath.Join(srcRoot, "logs"), true},
 		{materialsVGFile, vgSrc, false},
 	}
 	items := make([]migrateItem, 0, len(candidates))

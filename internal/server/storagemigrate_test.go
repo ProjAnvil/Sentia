@@ -73,6 +73,14 @@ func migrateTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string, st
 	if err := os.WriteFile(filepath.Join(dirA, "scv", fmt.Sprintf("r%d.vg", repo.ID)), []byte("structure snapshot"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The logx file sink (platform hardening T2): logs live under <dataDir>/logs
+	// and must move with the storage root like every other subtree.
+	if err := os.MkdirAll(filepath.Join(dirA, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirA, "logs", "sentia-20300101.log"), []byte("rotated log line"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	vg := filepath.Join(dirA, "materials.vg")
 	gr := graph.New(st, vg)
 	t.Cleanup(func() { gr.Close() })
@@ -124,11 +132,11 @@ func TestMigrateSameVolume(t *testing.T) {
 	if state, _ := m["state"].(string); state != "done" {
 		t.Fatalf("migration state = %v (want done; error %v)", m["state"], m["error"])
 	}
-	if moved, _ := m["moved"].(float64); moved != 3 {
-		t.Fatalf("moved = %v (want 3: repos/, scv/, materials.vg)", m["moved"])
+	if moved, _ := m["moved"].(float64); moved != 4 {
+		t.Fatalf("moved = %v (want 4: repos/, scv/, logs/, materials.vg)", m["moved"])
 	}
-	if total, _ := m["total"].(float64); total != 3 {
-		t.Fatalf("total = %v (want 3)", m["total"])
+	if total, _ := m["total"].(float64); total != 4 {
+		t.Fatalf("total = %v (want 4)", m["total"])
 	}
 	if _, hasErr := m["error"]; hasErr {
 		t.Fatalf("done state carries an error: %v", m["error"])
@@ -141,12 +149,15 @@ func TestMigrateSameVolume(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dirB, "scv", "r1.vg")); err != nil || string(b) != "structure snapshot" {
 		t.Fatalf("scv file at the new root: %q, %v", b, err)
 	}
+	if b, err := os.ReadFile(filepath.Join(dirB, "logs", "sentia-20300101.log")); err != nil || string(b) != "rotated log line" {
+		t.Fatalf("logs file at the new root: %q, %v", b, err)
+	}
 	if _, err := os.Stat(filepath.Join(dirB, "materials.vg")); err != nil {
 		t.Fatalf("materials.vg did not land at the new root: %v", err)
 	}
 	// The old root is emptied of the subtree and keeps only the DB (by design
 	// sentia.db never moves with the storage.dataDir setting).
-	for _, name := range []string{"repos", "scv", "materials.vg"} {
+	for _, name := range []string{"repos", "scv", "logs", "materials.vg"} {
 		if _, err := os.Lstat(filepath.Join(dirA, name)); !os.IsNotExist(err) {
 			t.Fatalf("old root still holds %s after a rename-path migration: %v", name, err)
 		}

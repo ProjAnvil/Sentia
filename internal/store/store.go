@@ -15,6 +15,7 @@ import (
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/secrets"
 )
@@ -463,11 +464,11 @@ func (s *Store) Seed() error {
 				}).Error; err != nil {
 					return err
 				}
-				log.Printf("store: template %s upgraded to v%d", t.kind, cur.Version+1)
+				logx.L().Info(fmt.Sprintf("store: template %s upgraded to v%d", t.kind, cur.Version+1))
 			}
 		}
 	}
-	log.Println("store: seed done")
+	logx.L().Info("store: seed done")
 	return nil
 }
 

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -19,6 +18,7 @@ import (
 
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
@@ -243,7 +243,7 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 		// Warn-only: the gate decision stands — a failed archive write must not block the flow, and
 		// saved rows with a failed index write stay indexed_at NULL for the compensation sweep.
 		if err := e.archiveFrozenSpecs(run.FeatureID); err != nil {
-			log.Printf("[workflow] archive frozen specs (feature %d): %v", run.FeatureID, err)
+			logx.L().Error(fmt.Sprintf("[workflow] archive frozen specs (feature %d): %v", run.FeatureID, err))
 		}
 	}
 	if to, ok := model.NodeAdvancesState[nodeID]; ok {
@@ -1281,7 +1281,7 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	var caseLines strings.Builder
 	writeCaseLines(&caseLines, cases)
 	if err := e.archiveReleasePkg(rel, pass, fail, caseLines.String()); err != nil {
-		log.Printf("[workflow] archive release pkg (release %d): %v", rel.ID, err)
+		logx.L().Error(fmt.Sprintf("[workflow] archive release pkg (release %d): %v", rel.ID, err))
 	}
 	return map[string]any{"release_id": rel.ID, "version": version,
 		"template": tplName, "template_version": tplVer}, nil

@@ -12,7 +12,6 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,6 +41,7 @@ import (
 	"sentia/internal/graph"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/perception"
 	"sentia/internal/prddoc"
@@ -116,11 +116,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	}
 	// Migrate legacy homegrown A3 data (apis table) into Knot tables: idempotent; failure only warns, never blocks startup.
 	if err := knotapi.MigrateLegacyAPIs(st.DB()); err != nil {
-		log.Printf("server: legacy API data migration failed (rolled back, will retry next start): %v", err)
+		logx.L().Error(fmt.Sprintf("server: legacy API data migration failed (rolled back, will retry next start): %v", err))
 	}
 	// Backfill repo_groups associations (ADR 0003: one-time promotion of legacy same-name weak links into association rows; idempotent).
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
-		log.Printf("server: repo group association backfill failed: %v", err)
+		logx.L().Error(fmt.Sprintf("server: repo group association backfill failed: %v", err))
 	}
 	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvrun.Detect(dataDir),
 		scvEmbed: scvembed.New(scvembed.Deps{
@@ -1351,12 +1351,12 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	}
 	if err := s.materializeRepoCopy(&body.Repo, body.Token); err != nil {
 		if delErr := s.St.DeleteRepo(body.Repo.ID); delErr != nil {
-			log.Printf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr)
+			logx.L().Error(fmt.Sprintf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr))
 		}
 		// Never leave this registration's dir behind; RemoveAll on a link unlinks only the link
 		// (the linked original tree is untouched).
 		if rmErr := os.RemoveAll(s.repoDir(body.Repo.ID)); rmErr != nil {
-			log.Printf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr)
+			logx.L().Error(fmt.Sprintf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr))
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errcode.Fail(c, errcode.REPO_CLONE_TIMEOUT, body.Repo.URL)
@@ -1379,7 +1379,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		defer func() { <-senseSem }()
 		stats, err := s.SenseRepo(repoID, false, "")
 		if err != nil {
-			log.Printf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err)
+			logx.L().Error(fmt.Sprintf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err))
 			return
 		}
 		// SCV failures are partial success — logged here, never fatal (D-2 surfaces them later).
@@ -1525,14 +1525,14 @@ func runSenseLoop(ctx context.Context, d senseLoopDeps) {
 		}
 		repos, err := d.repos()
 		if err != nil {
-			log.Printf("sense loop: repo list failed (next round retries): %v", err)
+			logx.L().Error(fmt.Sprintf("sense loop: repo list failed (next round retries): %v", err))
 		}
 		for _, r := range repos {
 			if ctx.Err() != nil {
 				return
 			}
 			if err := d.sense(r.ID, false, ""); err != nil {
-				log.Printf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err)
+				logx.L().Error(fmt.Sprintf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err))
 			}
 		}
 	}
@@ -2606,7 +2606,7 @@ func LogScvStepFailure(scope string, repoID int64, stats map[string]any) {
 	if esc == nil {
 		return
 	}
-	log.Printf("%s: scv structure failed for repo %d: %v", scope, repoID, esc)
+	logx.L().Error(fmt.Sprintf("%s: scv structure failed for repo %d: %v", scope, repoID, esc))
 }
 
 func fnvHash(a int64, b string) int64 {
@@ -5133,9 +5133,9 @@ func (s *Server) Run() error {
 	// previous process are marked failed — otherwise the running row never resolves and the re-entry-guard
 	// NOT EXISTS of EnqueuePerception would 409 that repo forever. Runs before the consumer starts.
 	if n, err := s.St.FailStalePerceptions(); err != nil {
-		log.Printf("perception: startup sweep failed: %v", err)
+		logx.L().Error(fmt.Sprintf("perception: startup sweep failed: %v", err))
 	} else if n > 0 {
-		log.Printf("perception: startup sweep — %d stale crashed tasks set to failed (interrupted by process restart)", n)
+		logx.L().Warn(fmt.Sprintf("perception: startup sweep — %d stale crashed tasks set to failed (interrupted by process restart)", n))
 	}
 	// Task 9: wire up the perception consumer — run = RunPerception (InProcess shares the same MCP
 	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the

@@ -6,10 +6,11 @@ package store
 
 import (
 	"errors"
-	"log"
+	"fmt"
 
 	"gorm.io/gorm"
 
+	"sentia/internal/logx"
 	"sentia/internal/model"
 )
 
@@ -118,7 +119,7 @@ func (s *Store) SweepPendingIndexRecords() (n int, err error) {
 	}
 	for i := range pending {
 		if err := s.IndexKnowledgeRecord(&pending[i]); err != nil {
-			log.Printf("[store] SweepPendingIndexRecords: record %d: %v", pending[i].ID, err)
+			logx.L().Error(fmt.Sprintf("[store] SweepPendingIndexRecords: record %d: %v", pending[i].ID, err))
 			continue
 		}
 		n++
