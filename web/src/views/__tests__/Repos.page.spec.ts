@@ -15,7 +15,7 @@
 //   - adopt convergence (Review Focus 4): the scan adopt sweep AND the AI-perceive resume
 //     probe only the page-rows-change rows — the mount request count is asserted against
 //     the visible page (3), never the total (53);
-//   - the toolbar aggregate badge 「扫描中 n」 appears only while a scan is in flight;
+//   - the toolbar aggregate scanning-N badge appears only while a scan is in flight;
 //   - the three legacy data-testids on this page are gone, replaced by aria labels
 //     (ScanStatusInline's own repo-scan-* testids are out of scope here).
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'

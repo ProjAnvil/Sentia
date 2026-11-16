@@ -3,8 +3,8 @@
        the three full-list pickers (AttachModal / GroupModal / PipelinesNew step2 adopt it
        in T6). Everything renders inside AppModal — the house dialog pattern — so Esc /
        backdrop / focus trapping come from the native <dialog>. Selection is live v-model:
-       checkbox/radio/chip changes emit update:modelValue immediately; 保存 additionally
-       emits confirm (single mode passes the picked id, multi the id array) and 取消/×
+       checkbox/radio/chip changes emit update:modelValue immediately; save additionally
+       emits confirm (single mode passes the picked id, multi the id array) and cancel/x
        just emits close — the parent owns the open flag and any cancel-revert snapshot. -->
   <AppModal :open="open" :title="title || t('repopicker.title')" max-w="max-w-2xl" @close="emit('close')">
     <!-- Header row: debounced search + project facet (only when >1 project) + selected count -->
@@ -83,11 +83,12 @@
     <slot name="footer"></slot>
 
     <!-- Footer: tri-state select-all + actions.
-         RULING (T5, recorded in the task report): the spec's 「全选当前过滤结果」 is
+         RULING (T5, recorded in the task report): the spec's "select all current
+         filtered results" is
          unimplementable as written — with server-side filtering the client never holds
          the full id set behind a filter (a 137-hit filter owns 3 pages of ids, only page
          1 is loaded). Loading every page up front would defeat the load-more design.
-         Deviation: the checkbox selects the LOADED ids 「全选已加载 (n)」; load-more
+         Deviation: the checkbox selects the LOADED ids (select-loaded n); load-more
          extends that window on demand. indeterminate = some-but-not-all loaded. -->
     <div class="modal-action items-center">
       <label v-if="mode === 'multi' && items.length" class="label cursor-pointer gap-2 mr-auto">
@@ -107,8 +108,8 @@
 <script setup lang="ts">
 // Server fetch contract (T1 envelope): GET /repos always sends {page,size} (they flip the
 // envelope shape) and OMITS empty q (T1 ruling — never sent as "") and project_id<=0
-// (全部项目 = 0 → omitted, per spec §3). _skipProject: the picker owns its project facet,
-// so the global switcher's interceptor must not inject its own project_id under 全部项目
+// (all-projects = 0 → omitted, per spec §3). _skipProject: the picker owns its project facet,
+// so the global switcher's interceptor must not inject its own project_id under all-projects
 // (same exception hatch the current pickers use, http.ts §4.1). _silent: failures render
 // inline (loadFailed copy) instead of toasting on every keystroke race.
 import { computed, nextTick, reactive, ref, watch } from 'vue'
@@ -151,7 +152,7 @@ const total = ref(0) // envelope total (drives the load-more button math)
 const page = ref(0) // last successfully loaded page
 const loading = ref(false)
 const error = ref(false)
-const projectId = ref(0) // 0 = 全部项目 → omitted from the request
+const projectId = ref(0) // 0 = all-projects → omitted from the request
 let fetchSeq = 0
 
 // Everything ever loaded, by id — chips resolve names across page/filter swaps even when

@@ -6,7 +6,7 @@
 //     / side-effect hint copy rides along (no user-facing copy is lost to the swap);
 //   - search filters the picker list server-side (GET /repos?q= envelope mock) while
 //     off-filter seeded selections survive as chips;
-//   - save payload equivalence (the regression guard): 保存 commits the FULL desired
+//   - save payload equivalence (the regression guard): save commits the FULL desired
 //     state through useGroupAttach — the whole request sequence (GET /repo-groups +
 //     per-repo PUTs with exact bodies) is asserted byte-equal to the pre-replacement
 //     symmetric-difference shape: detach first (mapping order), then attach (pick order),

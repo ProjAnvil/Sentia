@@ -7,18 +7,18 @@
 //     that slices a pool so load-more math is exercised end-to-end;
 //   - search: 300ms debounce gate, exact refetch params with q, immediate clear
 //     refetch without q, filtered-empty copy (repopicker.noMatch);
-//   - load-more: appends the next page (never resets), button math 「加载更多 (n/total)」
-//     disappears when loaded === total;
+//   - load-more: appends the next page (never resets), the load-more (n/total)
+//     button disappears when loaded === total;
 //   - chips (multi): selection survives load-more AND q changes (cross-page
-//     persistence via the id→name map), × removes with aria-label 「移除 {name}」,
+//     persistence via the id→name map), × removes with the remove-{name} aria-label,
 //     selected count is aria-live=polite;
 //   - tri-state select-all over the LOADED ids (T5 ruling: server filtering means
-//     "all filtered ids" are not client-side — the footer checkbox is 全选已加载,
-//     load-more extends the window): none → indeterminate (some) → all → none;
+//     "all filtered ids" are not client-side — the footer checkbox is
+//     select-loaded-only, load-more extends the window): none → indeterminate (some) → all → none;
 //   - single mode: radios (no checkboxes/chips/count), seeded from modelValue,
-//     picking emits the plain id, 保存 confirm passes the single id;
+//     picking emits the plain id, save confirm passes the single id;
 //   - project facet select renders only when >1 projects; a specific project sends
-//     project_id, 全部项目 (0) omits it;
+//     project_id, the all-projects option (0) omits it;
 //   - closing mid-debounce drops the pending fetch (open guard), reopening refetches.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
@@ -109,7 +109,7 @@ describe('RepoPicker — fetch orchestration', () => {
     await flushPromises()
     expect(reposCalls()).toHaveLength(1)
     // exact-args match pins the omission ruling AND the picker's own project
-    // scope (_skipProject — 全部项目 must not inherit the global switcher's id)
+    // scope (_skipProject — all-projects must not inherit the global switcher's id)
     expect(lastCfg()).toEqual({ params: { page: 1, size: 50 }, _silent: true, _skipProject: true })
     const cbs = listCbs(w)
     expect(cbs).toHaveLength(50) // page slice, not the 120 total
@@ -306,7 +306,7 @@ describe('RepoPicker — single mode', () => {
     await w.setProps({ open: true })
     await flushPromises()
     expect(w.findAll('input[type="checkbox"]')).toHaveLength(0) // no row checkboxes, no select-all
-    expect(w.find('[aria-live="polite"]').exists()).toBe(false) // 已选 is multi-only
+    expect(w.find('[aria-live="polite"]').exists()).toBe(false) // the selected-count line is multi-only
     const radios = w.findAll('input[type="radio"]')
     expect(radios).toHaveLength(3)
     expect((radios[1].element as HTMLInputElement).checked).toBe(true) // seeded id 2
@@ -351,7 +351,7 @@ describe('RepoPicker — project facet', () => {
     await flushPromises()
     expect(lastCfg().params).toEqual({ page: 1, size: 50, project_id: 2 }) // specific project sent
     expect(listCbs(w)).toHaveLength(2)
-    await sel.setValue('0') // 全部项目 = 0 → omitted (never sent as project_id=0)
+    await sel.setValue('0') // all-projects = 0 → omitted (never sent as project_id=0)
     await flushPromises()
     expect(lastCfg().params).toEqual({ page: 1, size: 50 })
     expect(listCbs(w)).toHaveLength(3)

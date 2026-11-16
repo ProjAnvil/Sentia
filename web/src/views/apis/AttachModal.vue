@@ -57,7 +57,7 @@ defineExpose({
   },
 })
 
-// 取消 / Esc / backdrop: revert the live edits to the open-time snapshot (the picker's
+// cancel / Esc / backdrop: revert the live edits to the open-time snapshot (the picker's
 // live v-model means the wrapper owns the restore). Mid-save closes are ignored — parity
 // with the old footer cancel being :disabled="attachSaving".
 function cancelAttach() {

@@ -150,7 +150,7 @@ describe('GroupModal — create flow payload byte-equal (attachNewGroup per-repo
     expect(w.findAll('dialog[open]')).toHaveLength(1) // picker closed, group modal stays
     expect(w.text()).toContain('已挂靠 2 个代码库') // committed summary
     expect(w.text()).toContain('alpha-core') // committed names visible (badge summary)
-    // commit: name + 创建 → POST then per-repo append loop in pick order
+    // commit: name + create → POST then per-repo append loop in pick order
     await w.find('input[placeholder="如：订单服务"]').setValue('风控组')
     await modalBtn(w, '创建').trigger('click')
     await flushPromises()

@@ -237,7 +237,7 @@ const featureId = ref(0)
 // Replaces the former useAsyncPage full-list fetch: the page always sends page+size (they
 // flip the envelope shape) and OMITS empty q/status/severity and 0 feature_id (the T2
 // carry ruling — empty-string params must be dropped, not sent). project_id is never set
-// here: the global switcher's http interceptor injects it (全部项目 = 0 → nothing sent).
+// here: the global switcher's http interceptor injects it (all-projects = 0 → nothing sent).
 const list = ref<Defect[]>([]) // current server page items
 const total = ref(0) // envelope total (drives PaginationBar)
 const serverLoading = ref(false) // page-in-flight: pager-side spinner only (rows stay mounted)

@@ -92,7 +92,7 @@ async function mountPage(): Promise<VueWrapper<any>> {
   return w
 }
 
-// Walk to step 2: pick feature #1 (spec v2 frozen auto-picks) → 下一步
+// Walk to step 2: pick feature #1 (spec v2 frozen auto-picks) → next
 async function gotoStep2(w: VueWrapper<any>) {
   await w.findAll('select')[0].setValue('1')
   await flushPromises()

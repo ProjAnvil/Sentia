@@ -17,7 +17,7 @@
           <span class="loading loading-spinner loading-xs"></span>
         </span>
         <!-- Project scope: the same useProject store as the sidebar switcher (KB precedent,
-             not a second source of truth). 全部项目 = 0 → the http interceptor sends nothing. -->
+             not a second source of truth). All-projects = 0 → the http interceptor sends nothing. -->
         <select
           class="select select-bordered select-sm join-item"
           :aria-label="t('repo.filterProject')"
@@ -436,7 +436,7 @@ async function loadGroupRefs() {
 // Replaces the former useAsyncPage full-list fetch: the page always sends page+size (they
 // flip the envelope shape) and OMITS empty q/structure_status (T1 ruling — empty-string
 // params must be dropped, not sent). project_id is never set here: the global switcher's
-// http interceptor injects it (全部项目 = 0 → nothing sent).
+// http interceptor injects it (all-projects = 0 → nothing sent).
 const list = ref<any[]>([]) // current server page items
 const total = ref(0) // envelope total (drives PaginationBar)
 const serverLoading = ref(false) // page-in-flight: pager-side spinner only (rows stay mounted)
@@ -832,7 +832,7 @@ function handlePageRows(rows: any[]) {
   })
 }
 
-// Aggregate 「扫描中 n」 badge (D3): every in-flight scan — own (scanningId implies a
+// Aggregate scanning-N badge (D3): every in-flight scan — own (scanningId implies a
 // running state) or adopted, on the visible page or still polling off-page — counts once.
 const runningScans = computed(
   () => Object.values(scanStates.value).filter((s) => s.phase === 'running' || s.phase === 'locked').length,
@@ -930,7 +930,7 @@ onMounted(() => {
   load()
   api.get('/projects', { _silent: true }).then(({ data }: any) => {
     projects.value = data || []
-  }).catch(() => { /* select degrades to 全部项目 only */ })
+  }).catch(() => { /* select degrades to the all-projects option only */ })
   // Badge data source (attach editing lives on the APIs page; read-only display here)
   loadGroupRefs()
 })

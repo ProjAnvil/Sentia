@@ -231,7 +231,7 @@ const { form, errors, run, reset } = useForm(
 // Replaces the former useAsyncPage full-list fetch: the page always sends page+size (they
 // flip the envelope shape) and OMITS empty q/status (the T2 carry ruling — empty-string
 // params must be dropped, not sent). project_id is never set here: the global switcher's
-// http interceptor injects it (全部项目 = 0 → nothing sent).
+// http interceptor injects it (all-projects = 0 → nothing sent).
 const list = ref<any[]>([]) // current server page items
 const total = ref(0) // envelope total (drives PaginationBar)
 const serverLoading = ref(false) // page-in-flight: pager-side spinner only (rows stay mounted)
