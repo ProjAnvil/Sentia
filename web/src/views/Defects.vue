@@ -180,12 +180,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
-import { createDefect, listDefects, type Defect, type DefectFilters } from '../api/defects'
-import { useDebouncedSearch } from '../ui/useDebouncedSearch'
+import { createDefect, listDefects, type DefectFilters } from '../api/defects'
+import { useServerPage } from '../ui/useServerPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
@@ -204,104 +204,45 @@ const sourceName = (s: string) => {
   return v === key ? s : v
 }
 const auth = useAuth()
-const route = useRoute()
 const router = useRouter()
 const canWrite = computed(() => auth.can('defect:write'))
 const deniedText = rbacDeniedText(['defect:write'])
 
-// ---------- Server pagination state (D5): page/size + q/status/severity/feature filters ----------
+// ---------- Server pagination (D5): orchestration in useServerPage, page owns vocabulary ----------
 const dlg = ref(false)
-const page = ref(1)
-const pageSize = ref(20)
-const keyword = ref('') // filter-bar input; debounced into q below
-const q = ref('') // server-side title LIKE ('' = omitted from the request, T2 carry ruling)
+const keyword = ref('') // filter-bar input; debounced into q by the composable
 // Server-side filters; empty string / 0 = no filter (omitted, never sent empty)
 const status = ref('')
 const severity = ref('')
 const featureId = ref(0)
 
-// URL seed (?page&q&status&severity, read in setup BEFORE the watchers below exist):
-// pre-seeded values must not echo back into the URL — mount reads are silent by
-// construction. Unknown status/severity values are dropped (never sent as-is).
-{
-  const qp = Number(Array.isArray(route.query.page) ? route.query.page[0] : route.query.page)
-  if (Number.isFinite(qp) && qp > 1) page.value = qp
-  q.value = keyword.value = typeof route.query.q === 'string' ? route.query.q : ''
-  const st = typeof route.query.status === 'string' ? route.query.status : ''
-  if ((DEFECT_STATUSES as readonly string[]).includes(st)) status.value = st
-  const sv = typeof route.query.severity === 'string' ? route.query.severity : ''
-  if ((DEFECT_SEVERITIES as readonly string[]).includes(sv)) severity.value = sv
-}
-
-// ---------- Server page fetch (T2 envelope via the T3 DataTable server mode) ----------
-// Replaces the former useAsyncPage full-list fetch: the page always sends page+size (they
-// flip the envelope shape) and OMITS empty q/status/severity and 0 feature_id (the T2
-// carry ruling — empty-string params must be dropped, not sent). project_id is never set
-// here: the global switcher's http interceptor injects it (all-projects = 0 → nothing sent).
-const list = ref<Defect[]>([]) // current server page items
-const total = ref(0) // envelope total (drives PaginationBar)
-const serverLoading = ref(false) // page-in-flight: pager-side spinner only (rows stay mounted)
-const initialLoading = ref(true) // first page without data: full skeleton via DataTable loading
-const error = ref<any>(null)
-let fetchSeq = 0
-
-async function load() {
-  const my = ++fetchSeq
-  serverLoading.value = true
-  error.value = null
-  try {
-    const filters: DefectFilters = { page: page.value, size: pageSize.value }
-    if (q.value) filters.q = q.value
-    if (status.value) filters.status = status.value
-    if (severity.value) filters.severity = severity.value
-    if (featureId.value) filters.feature_id = featureId.value
+const {
+  page, pageSize, q, items: list, total, serverLoading, initialLoading, error, load, onRequestChange, searching,
+} = useServerPage({
+  // The page owns the param vocabulary: page+size always travel (they flip the envelope
+  // shape) and empty q/status/severity + 0 feature_id are OMITTED (the T2 carry ruling —
+  // empty-string params are dropped, not sent). project_id is never set here: the global
+  // switcher's http interceptor injects it (all-projects = 0 → nothing sent).
+  fetch: async (p, size, qv, f) => {
+    const filters: DefectFilters = { page: p, size }
+    if (qv) filters.q = qv
+    if (f.status) filters.status = f.status
+    if (f.severity) filters.severity = f.severity
+    if (f.featureId) filters.feature_id = f.featureId
     const { data } = await listDefects(filters)
-    if (my !== fetchSeq) return // stale response: a newer page/filter is already in flight
-    // Progressive envelope: page/size always present here → {items,total}; the bare-array
-    // branch is only a defensive fallback if a caller ever drops the params
-    const env = Array.isArray(data) ? { items: data, total: data.length } : data || {}
-    list.value = env.items || []
-    total.value = env.total ?? list.value.length
-    // Last-page clamp (T4 parity): a shrink can leave the current page out of range
-    // (empty items with total>0) — without this, the empty slot renders the
-    // filtered-empty copy with no filters active and a dead clear button. Reset to the
-    // last valid page; the page watcher refetches once (this response is superseded via
-    // the seq, and a same-value assignment can never loop because the clamp only fires
-    // when page > totalPages).
-    const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value))
-    if (!list.value.length && total.value > 0 && page.value > lastPage) {
-      page.value = lastPage
-      return
-    }
-  } catch (e) {
-    if (my === fetchSeq) error.value = e
-  } finally {
-    if (my === fetchSeq) {
-      serverLoading.value = false
-      initialLoading.value = false
-    }
-  }
-}
-
-// ---------- Keyword debounce → q (useDebouncedSearch 300ms contract, P0-5) ----------
-// The composable supplies debounce + the input spinner; the fetcher only promotes the
-// settled keyword into q — the fetch itself is owned by the watch below (q is one of
-// several server params there). Clearing the box is immediate in the composable (no
-// fetcher call), so the empty value is promoted by the watch here; it sits BEFORE the
-// fetch watch so a same-tick clear (clearFilters) batches into ONE unfiltered fetch
-// instead of leaving a stale-q request in flight.
-const { searching } = useDebouncedSearch({
-  mode: 'server',
-  keyword,
-  server: {
-    fetcher: async (kw: string) => {
-      q.value = kw
-      return { items: list.value, total: total.value }
-    },
+    return data
   },
-})
-watch(keyword, (v) => {
-  if (!v && q.value) q.value = ''
+  keyword,
+  filters: { status, severity, featureId },
+  // feature_id deliberately has NO mirror declaration (spec D5 param list is
+  // ?page&q&status&severity): it is transient — resets the page and refetches, but
+  // never lands in the URL. A project switch never reaches a live fetch: Layout's
+  // router-view :key remounts the page, which re-reads the URL seeds under the
+  // interceptor-injected scope.
+  queryKeys: {
+    status: { key: 'status', values: DEFECT_STATUSES },
+    severity: { key: 'severity', values: DEFECT_SEVERITIES },
+  },
 })
 
 function clearFilters() {
@@ -309,46 +250,6 @@ function clearFilters() {
   status.value = ''
   severity.value = ''
   featureId.value = 0
-}
-
-// Filter change resets the page (Review Focus 2: a deep page under a new filter would
-// render an out-of-range empty state). Runs BEFORE the fetch watch below (registration
-// order), so a reset + q change batch into ONE fetch with page=1.
-watch([q, status, severity, featureId], () => {
-  if (page.value !== 1) page.value = 1
-})
-// A project switch never reaches this watch live: Layout's router-view :key remounts the
-// page, which re-reads the URL seeds and refetches under the interceptor-injected scope.
-watch([page, pageSize, q, status, severity, featureId], () => load())
-
-// ---------- URL sync (?page&q&status&severity → router.replace; spread-merged, Layout owns ?project=) ----------
-// page=1 / empty values are OMITTED for clean shareable URLs; the spread keeps every
-// other query param (?project=, future tabs) intact. feature_id stays out (spec D5).
-// Debounce for q arrives free: q itself only changes after the 300ms keyword debounce.
-watch([page, q, status, severity], () => {
-  const next: Record<string, any> = { ...route.query }
-  let changed = false
-  const setParam = (key: string, val: string | number | undefined) => {
-    const cur = route.query[key]
-    const curS = Array.isArray(cur) ? String(cur[0]) : cur === undefined ? undefined : String(cur)
-    const s = val === '' || val === undefined ? undefined : String(val)
-    if (s === curS) return
-    if (s === undefined) delete next[key]
-    else next[key] = s
-    changed = true
-  }
-  setParam('page', page.value > 1 ? page.value : undefined)
-  setParam('q', q.value)
-  setParam('status', status.value)
-  setParam('severity', severity.value)
-  if (changed) router.replace({ query: next })
-})
-
-// ---------- Pager turns (DataTable server mode contract) ----------
-// Page turns flow through v-model:page → the fetch watch. request-change only needs to
-// adopt a page-size change (a same-flush page reset already rides the v-model).
-function onRequestChange(p: { page: number; pageSize: number }) {
-  if (p.pageSize !== pageSize.value) pageSize.value = p.pageSize
 }
 
 // ---------- shared option lists (toolbar feature filter + create dialog) ----------
@@ -416,7 +317,7 @@ async function save() {
 }
 
 onMounted(() => {
-  load()
+  // The first page fetch rides useServerPage's own onMounted
   loadOptions()
 })
 </script>
