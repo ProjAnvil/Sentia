@@ -99,9 +99,9 @@ test.describe('rail 态手风琴 flyout（spec §14.1：hover/focus 弹出子菜
     await expect(panel.getByRole('link', { name: '缓存设计' })).toBeVisible()
     await expect(aside).toHaveClass(/\bw-16\b/)
 
-    // 点击子项 → 导航 /redis-keys；点击处理即 blur（focus-within 收起），鼠标移开 :hover 解除 → 面板收起
+    // 点击子项 → 导航 /design/cache（platform hardening §3 改名后）；点击处理即 blur（focus-within 收起），鼠标移开 :hover 解除 → 面板收起
     await panel.getByRole('link', { name: '缓存设计' }).click()
-    await expect(page).toHaveURL(/\/redis-keys$/)
+    await expect(page).toHaveURL(/\/design\/cache$/)
     await page.mouse.move(1, 1)
     await expect(panel).toBeHidden()
   })

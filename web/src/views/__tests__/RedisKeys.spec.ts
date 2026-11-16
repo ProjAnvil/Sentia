@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // RedisKeys.spec.ts — page-level pin of the migrated cache-design page (design-auto-
-// perception Task 15, spec §5.4): the legacy page now rides useDesignsCrud(/redis-keys)
+// perception Task 15, spec §5.4; API renamed to /design/cache in platform-hardening §3): the
+// cache-design page rides useDesignsCrud(/design/cache)
 // + DesignStatusCell/DraftActionsCell, so a draft row exposes confirm/reject and a
 // confirmed row exposes edit/delete. The PUT is a full replacement whose immutable echo
 // set is redis-specific (repo_id + key_pattern — the natural key — while the content
@@ -68,7 +69,7 @@ const CONFIRMED = row({ id: 10, key_pattern: 'acct:frozen:{uid}', status: 'confi
 function mountPage(list: any[] = [DRAFT, CONFIRMED], extras: Record<string, any> = {}) {
   apiGet.mockImplementation((url: string) =>
     Promise.resolve({
-      data: url === '/redis-keys' ? list : url === '/repos' ? REPOS : url === '/features' ? FEATURES : extras[url] ?? [],
+      data: url === '/design/cache' ? list : url === '/repos' ? REPOS : url === '/features' ? FEATURES : extras[url] ?? [],
     }))
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -90,7 +91,7 @@ beforeEach(() => {
 })
 
 describe('RedisKeys — draft UI on the shared cells (spec §5.4)', () => {
-  it('draft row: 草稿 + AI 生成 badges and the confirm/reject pair; confirm POSTs /redis-keys/:id/confirm and reloads', async () => {
+  it('draft row: 草稿 + AI 生成 badges and the confirm/reject pair; confirm POSTs /design/cache/:id/confirm and reloads', async () => {
     const w = mountPage()
     await flushPromises()
     const tr = rowOf(w, 'acct:balance:{uid}')
@@ -98,11 +99,11 @@ describe('RedisKeys — draft UI on the shared cells (spec §5.4)', () => {
     expect(tr.find('.badge-outline').text()).toBe('AI 生成')
     await tr.findAll('button').find((b) => b.text() === '确认')!.trigger('click')
     await flushPromises()
-    expect(apiPost).toHaveBeenCalledWith('/redis-keys/9/confirm')
-    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/redis-keys').length).toBeGreaterThanOrEqual(2) // reload
+    expect(apiPost).toHaveBeenCalledWith('/design/cache/9/confirm')
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/design/cache').length).toBeGreaterThanOrEqual(2) // reload
   })
 
-  it('reject: danger confirm dialog with the key_pattern identity, then POST /redis-keys/:id/reject', async () => {
+  it('reject: danger confirm dialog with the key_pattern identity, then POST /design/cache/:id/reject', async () => {
     confirmMock.mockResolvedValue(true)
     const w = mountPage()
     await flushPromises()
@@ -112,7 +113,7 @@ describe('RedisKeys — draft UI on the shared cells (spec §5.4)', () => {
     expect(text).toBe('拒绝后将删除该设计：acct:balance:{uid}')
     expect(title).toBe('拒绝设计')
     expect(opts).toEqual({ tone: 'danger', confirmText: '拒绝', cancelText: '取消' })
-    expect(apiPost).toHaveBeenCalledWith('/redis-keys/9/reject')
+    expect(apiPost).toHaveBeenCalledWith('/design/cache/9/reject')
   })
 
   it('confirmed row: edit/delete pair (DeniedButton semantics), no draft disposal buttons', async () => {
@@ -124,7 +125,7 @@ describe('RedisKeys — draft UI on the shared cells (spec §5.4)', () => {
     expect(labels).not.toContain('确认')
   })
 
-  it('delete confirmed row: danger dialog (redis delete copy) then DELETE /redis-keys/:id', async () => {
+  it('delete confirmed row: danger dialog (redis delete copy) then DELETE /design/cache/:id', async () => {
     confirmMock.mockResolvedValue(true)
     const w = mountPage()
     await flushPromises()
@@ -133,7 +134,7 @@ describe('RedisKeys — draft UI on the shared cells (spec §5.4)', () => {
     const [text, , opts] = confirmMock.mock.calls[0]
     expect(text).toBe('删除缓存设计 acct:frozen:{uid}？')
     expect(opts).toEqual({ tone: 'danger', confirmText: '删除', cancelText: '取消' })
-    expect(apiDelete).toHaveBeenCalledWith('/redis-keys/10')
+    expect(apiDelete).toHaveBeenCalledWith('/design/cache/10')
   })
 })
 
@@ -154,7 +155,7 @@ describe('RedisKeys — edit dialog PUT echo body (e2e blind spot)', () => {
     await flushPromises()
     expect(apiPut).toHaveBeenCalledTimes(1)
     const [url, body] = apiPut.mock.calls[0]
-    expect(url).toBe('/redis-keys/10')
+    expect(url).toBe('/design/cache/10')
     expect(body).toEqual({
       id: 10,
       repo_id: 3, // echoed: PUT rejects repo changes
@@ -171,7 +172,7 @@ describe('RedisKeys — edit dialog PUT echo body (e2e blind spot)', () => {
 })
 
 describe('RedisKeys — create', () => {
-  it('POST /redis-keys receives the form object (repo default, feature 0 = none)', async () => {
+  it('POST /design/cache receives the form object (repo default, feature 0 = none)', async () => {
     const w = mountPage([])
     await flushPromises()
     await w.findAll('button').find((b) => b.text() === '录入 Key 设计')!.trigger('click')
@@ -181,7 +182,7 @@ describe('RedisKeys — create', () => {
     await dlg.find('textarea').setValue('order sequence cache')
     await w.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
     await flushPromises()
-    expect(apiPost).toHaveBeenCalledWith('/redis-keys', expect.objectContaining({
+    expect(apiPost).toHaveBeenCalledWith('/design/cache', expect.objectContaining({
       repo_id: 3, feature_id: 0, key_pattern: 'order:seq:{oid}', scenario: 'order sequence cache',
     }))
   })
@@ -255,7 +256,7 @@ describe('RedisKeys — terminal confirm-all via the adopted batch (spec §5.3)'
     expect(opts).toEqual({ confirmText: '全部确认 (1)', cancelText: '取消' }) // no tone key = default (non-danger)
     expect(apiPost).toHaveBeenCalledWith('/designs/confirm-batch', { items: [{ kind: 'redis_key', ids: [9] }] })
     expect(toastMock).toHaveBeenCalledWith('已确认 1 条，跳过 0 条', 'success')
-    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/redis-keys').length).toBeGreaterThanOrEqual(2) // reloaded once
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/design/cache').length).toBeGreaterThanOrEqual(2) // reloaded once
     // Drained batch: the filter/confirm row disappears with the drafts it counted
     expect(w.text()).not.toContain('仅看草稿')
     w.unmount()

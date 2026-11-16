@@ -181,7 +181,8 @@ const { form, errors, run, reset } = useForm(
   { repo_id: null as number | null, name: '', database_id: 0, description: '', tables_json: '' },
 )
 
-// List projection of GET /database-designs (repo_name resolution happens client-side via /repos)
+// List projection of GET /design/db (repo_name resolution happens client-side via /repos;
+// renamed from /database-designs in platform-hardening §3)
 interface DbDesignRow {
   id: number
   repo_id: number
@@ -197,7 +198,7 @@ interface DbDesignRow {
 // databases), the search predicate below, and the PUT echo body. Everything else —
 // dialog state machine, draft confirm/reject, delete, RBAC — is shared in useDesignsCrud.
 const crud = useDesignsCrud<DbDesignRow>({
-  apiBase: '/database-designs',
+  apiBase: '/design/db',
   displayName: (row) => row.name,
   i18nKeys: {
     rejectText: 'designs.rejectText', rejectTitle: 'designs.rejectTitle',
@@ -205,7 +206,7 @@ const crud = useDesignsCrud<DbDesignRow>({
   },
   load: async (): Promise<{ list: DbDesignRow[]; repos: any[]; databases: any[] }> => {
     const [{ data: l }, { data: r }, { data: db }] = await Promise.all([
-      api.get('/database-designs', { _silent: true }),
+      api.get('/design/db', { _silent: true }),
       api.get('/repos', { _silent: true, _skipProject: true }),
       api.get('/databases', { _silent: true }),
     ])

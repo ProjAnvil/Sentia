@@ -27,7 +27,8 @@ export function jumpEntity(router: Router, type: string, id: number | string, na
       router.push({ path: '/materials/databases', query: { focus: String(id), keyword: kw } })
       break
     case 'redis_key':
-      router.push({ path: '/redis-keys', query: { focus: String(id), keyword: kw } })
+      // Cache-design page moved to /design/cache (platform hardening §3 rename)
+      router.push({ path: '/design/cache', query: { focus: String(id), keyword: kw } })
       break
     case 'testcase':
       router.push({ path: '/test-cases', query: { focus: String(id), keyword: kw } })

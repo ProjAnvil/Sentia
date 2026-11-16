@@ -38,7 +38,7 @@ describe('jumpEntity', () => {
     const cases: Array<[string, string]> = [
       ['repo', '/materials/repos'],
       ['database', '/materials/databases'],
-      ['redis_key', '/redis-keys'],
+      ['redis_key', '/design/cache'],
       ['testcase', '/test-cases'],
       ['release', '/releases'],
       ['sprint', '/sprints'],

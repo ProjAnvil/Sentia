@@ -25,7 +25,7 @@ import { rbacDeniedText } from '../../ui/labels'
 import { useAuth } from '../../stores/auth'
 
 export interface DesignsCrudConfig<T extends { id: number }> {
-  /** REST base: '/database-designs' | '/enum-designs' */
+  /** REST base: '/design/db' | '/design/enum' | '/design/cache' (platform hardening §3 rename) */
   apiBase: string
   /** confirm/reject/delete copy identity — the row's display name (name for DB rows, code for enums) */
   displayName: (row: T) => string

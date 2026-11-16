@@ -715,11 +715,12 @@ function perceivePhase(repoId: number) {
 }
 
 // kinds (comma-separated string) → draft-confirmation target page: enum first, then database, finally redis_keys
+// (targets moved to /design/* in platform hardening §3)
 function designPathOf(kinds: string): string {
   const set = new Set((kinds || '').split(',').map((k) => k.trim()))
-  if (set.has('enum')) return '/enum-designs'
-  if (set.has('database')) return '/database-designs'
-  return '/redis-keys'
+  if (set.has('enum')) return '/design/enum'
+  if (set.has('database')) return '/design/db'
+  return '/design/cache'
 }
 
 function stopPerceivePoll(repoId: number) {
