@@ -1,0 +1,6 @@
+[project]
+name = "sentia-integration"
+version = "0.1.0"
+description = "Sentia fixture integration suite — virtual HOME, SQL-seeded fixture, ordered full-flow (release pre-flight)"
+requires-python = ">=3.11"
+dependencies = [] # stdlib only: sqlite3 + urllib + subprocess — uv just runs it

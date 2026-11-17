@@ -13,3 +13,4 @@ coverage.out
 coverage-p0.out
 .superpowers/
 .worktrees/
+.env
