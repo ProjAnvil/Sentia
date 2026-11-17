@@ -234,3 +234,100 @@ func TestKeyJSONExposed(t *testing.T) {
 		t.Fatalf("feature JSON missing key: %s", b)
 	}
 }
+
+// TestNextArgumentGuards: nil tx and empty prefix are coded errors, never panics or silent
+// zero-value keys.
+func TestNextArgumentGuards(t *testing.T) {
+	if _, err := Next(nil, "F"); err == nil {
+		t.Fatal("nil tx accepted")
+	}
+	db := openKeysDB(t)
+	if _, err := Next(db, ""); err == nil {
+		t.Fatal("empty prefix accepted")
+	}
+}
+
+// TestTransactionRollbackReturnsNumber: a create that rolls back also rolls its counter
+// increment back (both live in the same transaction) — the next successful create reuses
+// the number, no phantom advance and no duplicate risk.
+func TestTransactionRollbackReturnsNumber(t *testing.T) {
+	db := openKeysDB(t)
+	if err := db.AutoMigrate(&model.Feature{}); err != nil {
+		t.Fatal(err)
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		f := &model.Feature{Title: "doomed"}
+		if err := tx.Create(f).Error; err != nil {
+			return err
+		}
+		if f.Key != "F0001" {
+			t.Fatalf("in-tx key = %q, want F0001", f.Key)
+		}
+		return fmt.Errorf("force rollback") // simulates a later failure in the same tx
+	})
+	if err == nil {
+		t.Fatal("transaction unexpectedly committed")
+	}
+	var n int64
+	if err := db.Model(&model.Feature{}).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("rolled-back row persisted: n=%d err=%v", n, err)
+	}
+	f := &model.Feature{Title: "after"}
+	if err := db.Create(f).Error; err != nil {
+		t.Fatal(err)
+	}
+	if f.Key != "F0001" {
+		t.Fatalf("post-rollback key = %q, want F0001 (counter must rewind with the tx)", f.Key)
+	}
+}
+
+// TestHookFailureFailsCreate: if the allocator breaks (counter table gone), the create FAILS
+// with the keys error — a row must never silently land with an empty key through the GORM path.
+func TestHookFailureFailsCreate(t *testing.T) {
+	db := openKeysDB(t)
+	if err := db.AutoMigrate(&model.Feature{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`DROP TABLE key_counters`).Error; err != nil {
+		t.Fatal(err)
+	}
+	f := &model.Feature{Title: "no-counter"}
+	if err := db.Create(f).Error; err == nil {
+		t.Fatal("create succeeded with a broken allocator")
+	} else if !strings.Contains(err.Error(), "keys:") {
+		t.Fatalf("create error is not the allocator's: %v", err)
+	}
+	var n int64
+	if err := db.Model(&model.Feature{}).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("row persisted despite allocator failure: n=%d err=%v", n, err)
+	}
+}
+
+// TestSkipHooksBypassLeavesEmptyAndHookToleratesMapDest: SkipHooks (the sanctioned GORM
+// bypass) lands a '' row without the hook firing — the partial-index + backfill design
+// tolerates it; and a map destination (no struct Key field) must not panic the hook.
+func TestSkipHooksBypassLeavesEmptyAndHookToleratesMapDest(t *testing.T) {
+	db := openKeysDB(t)
+	if err := db.AutoMigrate(&model.Feature{}); err != nil {
+		t.Fatal(err)
+	}
+	f := &model.Feature{Title: "bypassed"}
+	if err := db.Session(&gorm.Session{SkipHooks: true}).Create(f).Error; err != nil {
+		t.Fatal(err)
+	}
+	if f.Key != "" {
+		t.Fatalf("SkipHooks create unexpectedly keyed: %q", f.Key)
+	}
+	// Map destination: the hook's dest walk must skip (no Key field) rather than panic.
+	if err := db.Table("features").Create(map[string]any{"title": "maprow", "state": "draft", "project_id": 0}).Error; err != nil {
+		t.Fatalf("map-dest create failed: %v", err)
+	}
+	// The normal path keeps issuing; both bypassed rows stay '' (backfill's job, covered in store tests).
+	auto := &model.Feature{Title: "auto"}
+	if err := db.Create(auto).Error; err != nil {
+		t.Fatal(err)
+	}
+	if auto.Key != "F0001" {
+		t.Fatalf("auto key = %q, want F0001", auto.Key)
+	}
+}
