@@ -100,4 +100,26 @@ describe('api response envelope unwrap (T2)', () => {
     expect(errText(err)).toBe('无权限执行该操作')
     expect(toast).toHaveBeenCalledWith('无权限执行该操作', 'error', 'PERM_DENIED')
   })
+
+  it('blob error body (responseType:blob): decoded once so the code maps through the i18n dictionary', async () => {
+    // Binary endpoints (PRD original file, multiformat spec §7/§8) receive their 4xx/5xx
+    // envelopes as a Blob; the interceptor must text()+JSON.parse it so code/errText/toast
+    // behave exactly like the JSON path — the PRD_FILE_TOO_LARGE copy comes from err.<CODE>.
+    const envelope = JSON.stringify({ code: 'PRD_FILE_TOO_LARGE', message: 'file exceeds 20MB limit', data: null, request_id: 'req-7' })
+    wire.push({ status: 413, data: new Blob([envelope], { type: 'application/json' }) })
+    const err = await api.get('/features/1/prd/9/file', { responseType: 'blob' }).catch((e: any) => e)
+    expect(err).toBeInstanceOf(AxiosError)
+    expect(err.code).toBe('PRD_FILE_TOO_LARGE')
+    expect(errText(err)).toBe('文件超过 20MB 上限')
+    expect(toast).toHaveBeenCalledWith('文件超过 20MB 上限', 'error', 'PRD_FILE_TOO_LARGE')
+  })
+
+  it('blob error body that is not JSON: kept as-is, falls through to the generic tiers', async () => {
+    wire.push({ status: 502, data: new Blob(['<html>bad gateway</html>'], { type: 'text/html' }) })
+    const err = await api.get('/features/1/prd/9/file', { responseType: 'blob' }).catch((e: any) => e)
+    // no envelope code attached (err.code stays axios's own ERR_BAD_RESPONSE machine code),
+    // the copy comes from the axios-message tier
+    expect(err.response.data).toBeInstanceOf(Blob)
+    expect(errText(err)).toBe('Request failed with status code 502')
+  })
 })

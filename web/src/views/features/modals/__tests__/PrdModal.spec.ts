@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// PrdModal.spec.ts (batch3 task E step 10): the PRD-upload modal with useLongTask
-// migrated inside — empty submit (no file, no url) warns and fires nothing; the
-// url path posts FormData carrying the url, toasts the parsed char count and
-// emits close+saved (the parent reloads); the file input rides the same channel.
+// PrdModal.spec.ts (batch3 task E step 10 + multiformat spec §8): the PRD-upload modal with
+// useLongTask migrated inside — empty submit (no file, no url) warns and fires nothing; the
+// url path posts FormData carrying the url, toasts the N 字 / M 表 / K 图 summary and
+// emits close+saved (the parent reloads); the file input rides the same channel (accept spans
+// the five-format whitelist); duplicated=true gets its own toast instead of the summary.
 // jsdom ships no dialog.showModal — the prototype shim keeps the REAL AppModal
 // running (ReleaseModal.spec pattern).
 import { describe, expect, it, vi, beforeEach, beforeAll } from 'vitest'
@@ -37,7 +38,7 @@ function mountModal(open = true) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { chars: 120 } })
+  ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { chars: 120, tables: 2, images: 3, duplicated: false } })
 })
 
 describe('PrdModal', () => {
@@ -51,7 +52,26 @@ describe('PrdModal', () => {
     expect(w.emitted('saved')).toBeUndefined()
   })
 
-  it('url path: FormData carries the url to /features/:id/prd, success toasts chars and emits close+saved', async () => {
+  it('file input accepts the multiformat whitelist (.pdf/.docx/.xlsx/.txt/.md)', () => {
+    const w = mountModal()
+    expect(w.find('input[type="file"]').attributes('accept')).toBe('.pdf,.docx,.xlsx,.txt,.md')
+  })
+
+  it('file path: FormData carries the picked file to /features/:id/prd', async () => {
+    const w = mountModal()
+    const file = new File(['%PDF-1.4 fake'], '需求.pdf', { type: 'application/pdf' })
+    Object.defineProperty(w.find('input[type="file"]').element, 'files', { value: [file] })
+    await w.findAll('button').find((b) => b.text() === '解析并写入')!.trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledTimes(1)
+    const [path, body] = (api.post as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(path).toBe('/features/7/prd')
+    expect(body).toBeInstanceOf(FormData)
+    expect((body as FormData).get('file')).toBe(file)
+    expect((body as FormData).get('url')).toBeNull()
+  })
+
+  it('url path: FormData carries the url to /features/:id/prd, success toasts chars/tables/images and emits close+saved', async () => {
     const w = mountModal()
     await w.find('input.input-bordered').setValue('https://example.com/prd.pdf')
     await w.findAll('button').find((b) => b.text() === '解析并写入')!.trigger('click')
@@ -61,8 +81,19 @@ describe('PrdModal', () => {
     expect(path).toBe('/features/7/prd')
     expect(body).toBeInstanceOf(FormData)
     expect((body as FormData).get('url')).toBe('https://example.com/prd.pdf')
-    expect(toast).toHaveBeenCalledWith('PRD 已解析（120 字）', 'success')
+    expect(toast).toHaveBeenCalledWith('PRD 已解析（120 字 / 2 表 / 3 图）', 'success')
     expect(w.emitted('close')).toHaveLength(1)
+    expect(w.emitted('saved')).toHaveLength(1)
+  })
+
+  it('duplicated: the already-exists toast replaces the parse summary', async () => {
+    ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ data: { chars: 120, tables: 2, images: 3, duplicated: true } })
+    const w = mountModal()
+    await w.find('input.input-bordered').setValue('https://example.com/prd.pdf')
+    await w.findAll('button').find((b) => b.text() === '解析并写入')!.trigger('click')
+    await flushPromises()
+    expect(toast).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith('相同内容的 PRD 已存在，未重复入库', 'info')
     expect(w.emitted('saved')).toHaveLength(1)
   })
 
@@ -86,7 +117,7 @@ describe('PrdModal', () => {
     expect(cancel().attributes('disabled')).toBeDefined()
     expect(w.emitted('close')).toBeUndefined()
 
-    resolvePost({ data: { chars: 5 } })
+    resolvePost({ data: { chars: 5, tables: 0, images: 0, duplicated: false } })
     await flushPromises()
     expect(submit().attributes('disabled')).toBeUndefined()
     expect(cancel().attributes('disabled')).toBeUndefined()

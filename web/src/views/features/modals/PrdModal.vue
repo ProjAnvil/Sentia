@@ -1,13 +1,15 @@
 <script setup lang="ts">
-// PRD upload modal (A5, batch3 task E step 10): the shell's prdDlg AppModal block
-// moved in verbatim — §4 modal contract (props { open, featureId } + close/saved
+// PRD upload modal (A5, batch3 task E step 10; multiformat spec §8): the shell's prdDlg
+// AppModal block moved in verbatim — §4 modal contract (props { open, featureId } + close/saved
 // emits). useLongTask migrated inside (the elapsed counter / slow hint / re-entry
 // guard ride the modal's own lifecycle now); file-or-url drafts into FormData and
 // uploadPrd's success closes + reloads through the saved emit (the parent owns
 // load()). The sync endpoint can't be aborted, so the copy promises no cancel.
+// Multiformat: accept spans .pdf/.docx/.xlsx/.txt/.md (backend whitelist, spec §3); the
+// success toast reports the product shape N 字 / M 表 / K 图; duplicated=true (same-feature
+// sha256) gets its own gentler toast instead of the parse summary.
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { errMsg } from '../../../api/http'
 import { uploadPrd } from '../../../api/features'
 import { toast } from '../../../ui/feedback'
 import { useLongTask } from '../../../ui/useLongTask'
@@ -28,7 +30,8 @@ const prdTask = useLongTask(async () => {
   else if (prdUrl.value) form.append('url', prdUrl.value)
   else { toast(t('fd.prdMissingToast'), 'warning'); return }
   const { data } = await uploadPrd(props.featureId, form)
-  toast(t('fd.prdParsedToast', { n: data.chars }), 'success')
+  if (data?.duplicated) toast(t('fd.prdDuplicatedToast'), 'info')
+  else toast(t('fd.prdParsedToast', { n: data?.chars ?? 0, tables: data?.tables ?? 0, images: data?.images ?? 0 }), 'success')
   emit('close')
   prdUrl.value = ''
   emit('saved')
@@ -39,7 +42,7 @@ const prdTask = useLongTask(async () => {
   <!-- Upload PRD (AppModal; A5 elapsed counter, cancelling doesn't abort the request) -->
   <AppModal :open="open" :title="t('fd.uploadPrd')" @close="emit('close')">
     <div class="space-y-3">
-      <input ref="prdFile" type="file" accept=".pdf,.txt,.md" class="file-input file-input-bordered w-full" />
+      <input ref="prdFile" type="file" accept=".pdf,.docx,.xlsx,.txt,.md" class="file-input file-input-bordered w-full" />
       <div class="divider text-xs">{{ t('fd.or') }}</div>
       <input v-model="prdUrl" class="input input-bordered w-full" :placeholder="t('fd.prdUrlPh')" />
       <!-- A5: elapsed counter (>10s appends a second-line hint); the sync endpoint can't be aborted, so the copy promises no cancel -->

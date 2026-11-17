@@ -26,6 +26,11 @@ vi.mock('../../../ui/feedback', () => ({
 }))
 vi.mock('../../../ui/jump', () => ({ jumpEntity: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+// PRD documents card (multiformat §8) rides the header but owns its spec — stub it here so
+// this file keeps exercising the header card alone (no pinia/docs fixtures needed).
+vi.mock('../PrdDocsCard.vue', () => ({
+  default: { name: 'PrdDocsCardStub', props: ['featureId'], template: '<div class="prd-docs-stub"></div>' },
+}))
 
 import FeatureHeaderCard from '../FeatureHeaderCard.vue'
 import { api } from '../../../api/http'

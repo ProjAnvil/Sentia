@@ -4,6 +4,15 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
+  resolve: {
+    alias: {
+      // PRD preview (multiformat spec §8): vue-pdf-embed's essential build hardcodes the
+      // pdfjs-dist LEGACY entry (~2× size for old-browser polyfills). Evergreen browsers are
+      // already the baseline (daisyUI5/tailwind4), so alias every legacy resolution to the
+      // modern build — one shared pdfjs instance for the component AND the worker config.
+      'pdfjs-dist/legacy/build/pdf.mjs': 'pdfjs-dist/build/pdf.mjs',
+    },
+  },
   build: {
     outDir: '../internal/webui/dist',
     emptyOutDir: true,

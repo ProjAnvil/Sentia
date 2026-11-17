@@ -56,6 +56,20 @@ function unwrapEnvelope(resp: AxiosResponse): AxiosResponse {
 api.interceptors.response.use(
   unwrapEnvelope,
   async (err) => {
+    // Blob error bodies (PRD multiformat spec §8): requests with responseType:'blob' (binary
+    // endpoints — the PRD original-file stream) receive their 4xx/5xx envelopes as a Blob too,
+    // so the code/message extraction below would see nothing. Decode ONCE here (text() +
+    // JSON.parse) and swap the parsed object into err.response.data — every downstream consumer
+    // (code attach, errText dictionary mapping, ErrorState data-code) then sees the exact same
+    // plain shape the JSON path produces; components never hand-roll this. A non-JSON blob
+    // (truncated body, HTML error page) keeps the Blob and falls through to the raw tiers.
+    const body = err.response?.data
+    if (body instanceof Blob && body.size > 0) {
+      try {
+        const parsed = JSON.parse(await body.text())
+        if (parsed && typeof parsed === 'object') err.response.data = parsed
+      } catch { /* not an envelope: keep the Blob */ }
+    }
     // Error-code passthrough (error-code spec §5.1): the code from the backend error envelope
     // {"code","message","data":null,"request_id"} is attached to the err object, reused by errText
     // translation and ErrorState's data-code rendering.

@@ -10,7 +10,44 @@ export const getFeature = (id: number | string) => api.get(`/features/${id}`, { 
 export const updateFeature = (id: number | string, body: any) => api.put(`/features/${id}`, body)
 // Status advancement: to is the target state name; caller owns the danger confirmation
 export const advanceFeature = (id: number | string, to: string) => api.post(`/features/${id}/advance`, { to })
+// PRD upload (multiformat spec §7): multipart file/url; the 2xx data carries the prd_documents
+// row shape below (duplicated=true = same-feature sha256 already stored, nothing re-indexed).
 export const uploadPrd = (id: number | string, form: FormData) => api.post(`/features/${id}/prd`, form)
+
+// ---------- PRD documents (PRD multiformat spec §7) ----------
+// Wire shape of every list/detail row (snake_case passthrough). status: parsing → ready/failed;
+// transcription progress rides images_done/images (ready is not "all images done" — the list
+// polls those two counters while any doc lags).
+export interface PrdDoc {
+  id: number
+  original_name: string
+  mime_type: string
+  size: number
+  sha256: string
+  chars: number
+  tables: number
+  images: number
+  images_done: number
+  status: 'parsing' | 'ready' | 'failed'
+  degraded: string
+  source: 'upload' | 'url'
+  duplicated?: boolean
+}
+// List == the transcription polling endpoint (silent: the card owns its degraded display).
+export const listPrdDocs = (id: number | string) => api.get(`/features/${id}/prd`, { _silent: true })
+// Detail incl. parsed_markdown (transcription review).
+export const getPrdDoc = (id: number | string, docId: number | string) =>
+  api.get(`/features/${id}/prd/${docId}`, { _silent: true })
+// Original binary — the ONE non-envelope endpoint: the middleware wraps JSON only, so the blob
+// response flows through unwrapEnvelope's defensive passthrough untouched (http.spec covers it).
+// ?download=1 switches Content-Disposition to attachment with the display name.
+export const getPrdFile = (id: number | string, docId: number | string, download = false) =>
+  api.get(`/features/${id}/prd/${docId}/file`, {
+    responseType: 'blob',
+    params: download ? { download: 1 } : undefined,
+  })
+export const deletePrdDoc = (id: number | string, docId: number | string) =>
+  api.delete(`/features/${id}/prd/${docId}`)
 
 // ---------- PRD-level microservice declarations (§9.2 feature_repos) ----------
 export const listFeatureRepos = (id: number | string) => api.get(`/features/${id}/repos`, { _silent: true })

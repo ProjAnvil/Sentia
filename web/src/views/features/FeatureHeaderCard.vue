@@ -24,6 +24,7 @@ import { FeatureDetailKey } from './useFeatureDetail'
 import PrdModal from './modals/PrdModal.vue'
 import ImpactModal from './modals/ImpactModal.vue'
 import DeclareModal from './modals/DeclareModal.vue'
+import PrdDocsCard from './PrdDocsCard.vue'
 
 const emit = defineEmits<{ 'start-run': [] }>()
 const router = useRouter()
@@ -111,6 +112,12 @@ function openDeclare() {
 
 // ---------- PRD upload + impact surface (modals own their fetch/form state) ----------
 const prdDlg = ref(false)
+// fresh upload lands in the docs card without a full page reload (load() still refreshes the header)
+const prdDocs = ref<InstanceType<typeof PrdDocsCard>>()
+function onPrdSaved() {
+  load()
+  prdDocs.value?.reload?.()
+}
 const impactDlg = ref(false)
 const impactRow = ref<{ type: string; id: number } | null>(null)
 function showImpact(type: string, id: number) {
@@ -200,8 +207,14 @@ function showImpact(type: string, id: number) {
     </div>
   </div>
 
+  <!-- PRD documents (PRD multiformat spec §8): uploaded originals — status/transcription
+       progress, preview, download, delete. Rides right under the header card (the upload
+       button's home turf); renders nothing while the feature has no documents. saved on the
+       upload modal also wakes this card so a fresh document shows up immediately. -->
+  <PrdDocsCard ref="prdDocs" :feature-id="fid" />
+
   <!-- Upload PRD: useLongTask lives inside the modal (step 10); saved reloads the page -->
-  <PrdModal :open="prdDlg" :feature-id="fid" @close="prdDlg = false" @saved="load" />
+  <PrdModal :open="prdDlg" :feature-id="fid" @close="prdDlg = false" @saved="onPrdSaved" />
 
   <!-- Impact surface: the modal fetches on open (row = { type, id }); jumps go through jumpEntity -->
   <ImpactModal :open="impactDlg" :row="impactRow" @close="impactDlg = false" />
