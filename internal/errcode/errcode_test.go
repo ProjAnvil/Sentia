@@ -230,8 +230,8 @@ func TestNewFormatsTemplate(t *testing.T) {
 }
 
 // TestTemplateArgCountConsistency drives every registered code: New with the
-// exact placeholder count must succeed, one arg more (or fewer, when the
-// template takes args) must panic.
+// exact placeholder count must succeed; a mismatched count degrades (no panic —
+// the live /api/users/:id/password 500-loop ruling), leaving no raw placeholder.
 func TestTemplateArgCountConsistency(t *testing.T) {
 	for _, row := range specTable {
 		n := len(placeholderRe.FindAllString(row.template, -1))
@@ -244,9 +244,20 @@ func TestTemplateArgCountConsistency(t *testing.T) {
 			if strings.Contains(e.Message, "{") || strings.Contains(e.Message, "}") {
 				t.Errorf("formatted message still contains a raw placeholder: %q", e.Message)
 			}
-			mustPanic(t, "too many args", func() { New(row.code, append(args, "extra")...) })
+			// Too many args: message degrades (appended context on argless templates)
+			// without panicking inside a live request handler.
+			e = New(row.code, append(args, "extra")...)
+			if strings.Contains(e.Message, "{") || strings.Contains(e.Message, "}") {
+				t.Errorf("too-many-args message still contains a raw placeholder: %q", e.Message)
+			}
+			if n == 0 && !strings.Contains(e.Message, "extra") {
+				t.Errorf("argless template must append extra args as context, got %q", e.Message)
+			}
 			if n > 0 {
-				mustPanic(t, "too few args", func() { New(row.code) })
+				e = New(row.code)
+				if strings.Contains(e.Message, "{") || strings.Contains(e.Message, "}") {
+					t.Errorf("too-few-args message still contains a raw placeholder: %q", e.Message)
+				}
 			}
 		})
 	}

@@ -902,7 +902,7 @@ func (s *Server) handleSetPassword(c *fiber.Ctx) error {
 	}
 	if err := s.St.SetPasswordAsInitial(id, pw); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errcode.Fail(c, errcode.NOT_FOUND, "user")
+			return errcode.Fail(c, errcode.NOT_FOUND) // NOT_FOUND's template is argless
 		}
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}

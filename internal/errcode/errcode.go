@@ -366,12 +366,22 @@ func lookup(code Code) registration {
 }
 
 // formatTemplate interpolates args into the {placeholder} template, replacing
-// each placeholder with the next arg in order. Panics when the arg count does
-// not match the placeholder count (call-site programmer error).
+// each placeholder with the next arg in order. An arg-count mismatch (call-site
+// programmer error) degrades instead of panicking — this runs inside request
+// handlers, and e2e caught a live 500-loop from one (POST /api/users/:id/password
+// passing an arg to the argless NOT_FOUND template): extra args are appended as
+// context, missing args render empty, and the mismatch is logged for the fix.
 func formatTemplate(code Code, template string, args ...any) string {
 	n := len(placeholderRe.FindAllString(template, -1))
 	if n != len(args) {
-		panic(fmt.Sprintf("errcode: code %s template %q expects %d arg(s), got %d", code, template, n, len(args)))
+		logx.L().Warn("errcode: template arg mismatch",
+			"code", string(code), "placeholders", n, "args", len(args))
+		if n == 0 {
+			return template + ": " + fmt.Sprint(args...)
+		}
+		for len(args) < n {
+			args = append(args, "")
+		}
 	}
 	if n == 0 {
 		return template
