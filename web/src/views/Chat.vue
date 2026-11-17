@@ -75,7 +75,7 @@
               @click="jump(c)"
               @keydown.enter.prevent="jump(c)"
               @keydown.space.prevent="jump(c)"
-            >[{{ Number(j) + 1 }}] {{ c.title }}（{{ c.entity_type }}#{{ c.entity_id }}）</div>
+            >[{{ Number(j) + 1 }}] {{ c.title }}（{{ c.entity_type }} {{ citeLabel(c) }}）</div>
           </div>
           <div v-if="m.impacts?.length" class="mt-1">
             <div class="text-xs text-base-content/50 mb-0.5">{{ t('chat.impactsTitle') }}</div>
@@ -134,6 +134,7 @@ import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
 import { jumpEntity } from '../ui/jump'
+import { cachedEntityKeyOf } from '../ui/entityKeys'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -270,6 +271,12 @@ function resend(q: string) {
 
 function jump(c: any) {
   jumpEntity(router, c.entity_type, c.entity_id, c.title)
+}
+// Citation suffix: the entity's KEY when its id→key bridge is warmed (repo/testcase/pipeline
+// lists, feature/project refs), the bare #id otherwise (cache-only — the citation row must
+// not fire fetches; the click-through jumpEntity resolves keys on demand).
+function citeLabel(c: any): string {
+  return cachedEntityKeyOf(c.entity_type, c.entity_id) || `#${c.entity_id}`
 }
 function scroll() {
   nextTick(() => {

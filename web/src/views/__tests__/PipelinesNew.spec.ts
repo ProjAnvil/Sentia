@@ -76,9 +76,9 @@ beforeEach(() => {
       }
       return Promise.resolve({ data: reposPool }) // page prefetch: legacy bare array
     }
-    if (url === '/projects') return Promise.resolve({ data: [{ id: 1, name: 'P1' }, { id: 2, name: 'P2' }] })
-    if (url === '/features') return Promise.resolve({ data: [{ id: 1, title: '支付重构', state: 'planned' }] })
-    if (url === '/features/1') return Promise.resolve({ data: { id: 1, title: '支付重构', state: 'planned' } })
+    if (url === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: 'P1' }, { id: 2, key: 'P0002', name: 'P2' }] })
+    if (url === '/features') return Promise.resolve({ data: [{ id: 1, key: 'F0001', project_id: 1, title: '支付重构', state: 'planned' }] })
+    if (url === '/features/1') return Promise.resolve({ data: { id: 1, key: 'F0001', project_id: 1, title: '支付重构', state: 'planned' } })
     if (url === '/features/1/specs') return Promise.resolve({ data: [{ version: 2, frozen: true, content: 'spec body' }] })
     if (url === '/features/1/system-requirements') return Promise.resolve({ data: [] })
     if (url === '/features/1/artifacts') return Promise.resolve({ data: { plan: { ok: true } } })
@@ -86,7 +86,7 @@ beforeEach(() => {
     return Promise.resolve({ data: [] })
   })
   apiPost.mockImplementation((url: string) => {
-    if (url === '/pipelines') return Promise.resolve({ data: { id: 9 } })
+    if (url === '/pipelines') return Promise.resolve({ data: { id: 9, key: 'PL0009', feature_id: 1 } })
     return Promise.resolve({ data: {} })
   })
 })
@@ -181,7 +181,7 @@ describe('PipelinesNew step2 — RepoPicker adoption (single)', () => {
       executor: 'local',
       spec_version: 2,
     })
-    expect(routerMock.push).toHaveBeenCalledWith('/pipelines/9')
+    expect(routerMock.push).toHaveBeenCalledWith('/projects/P0001/pipelines/PL0009')
   })
 
   it('picker cancel restores the prior selection: summary/branch unchanged, payload keeps the confirmed id', async () => {

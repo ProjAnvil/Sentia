@@ -17,7 +17,7 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/features">{{ t('menu.features') }}</router-link></li>
-          <li class="opacity-60" aria-current="page">#{{ feature.id }} {{ feature.title }}</li>
+          <li class="opacity-60" aria-current="page"><span class="badge badge-ghost badge-sm font-mono">{{ feature.key }}</span> {{ feature.title }}</li>
         </ul>
       </div>
       <!-- Header card (batch3 task E step 10): link chain / microservice declaration /
@@ -93,7 +93,7 @@
                       :aria-label="t('fd.specGroupAria')"
                       @change="onSpecGroupChange"
                     >
-                      <option v-for="g in specGroups" :key="g.srId" :value="g.srId" :title="g.srId > 0 ? `SR${g.srId}` : undefined">{{ specGroupLabel(g) }}</option>
+                      <option v-for="g in specGroups" :key="g.srId" :value="g.srId" :title="g.srId > 0 ? srKeyOf(g.srId) : undefined">{{ specGroupLabel(g) }}</option>
                     </select>
                     <select v-if="groupVersions.length > 1" v-model.number="specViewVer" class="select select-bordered select-xs w-28" @change="viewSpecVersion">
                       <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
@@ -144,12 +144,12 @@
                     :denied-reason="caseDeniedText"
                     @click="openCaseCreate"
                   >{{ t('tc.create') }}</DeniedButton>
-                  <!-- sidebar IA §4: executions tab header — new pipeline preselects this feature (PipelinesNew ?feature=) -->
+                  <!-- sidebar IA §4: executions tab header — new pipeline preselects this feature (PipelinesNew ?feature=<key>) -->
                   <button
                     v-if="tab === 'exec'"
                     class="btn btn-xs btn-primary"
-                    :title="t('fd.execNewTitle', { id: fid })"
-                    @click="router.push(`/pipelines/new?feature=${fid}`)"
+                    :title="t('fd.execNewTitle', { key: feature.key })"
+                    @click="router.push(`/pipelines/new?feature=${feature.key}`)"
                   >{{ t('sysreq.execNew') }}</button>
                 </div>
               </div>
@@ -204,8 +204,8 @@
               <!-- Executions tab (sidebar IA §4): self-contained step-3 component (own fetch +
                    5s polling; the polling lifecycle rides this v-if mount/unmount, :key=fid
                    remount covers the feature-switch reset). The create entry emits upward —
-                   the shell keeps routing to /pipelines/new?feature=<fid>. -->
-              <ExecTab v-if="tab === 'exec'" :key="String(fid)" :feature-id="fid" @open-create="router.push(`/pipelines/new?feature=${fid}`)" />
+                   the shell keeps routing to /pipelines/new?feature=<feature key>. -->
+              <ExecTab v-if="tab === 'exec'" :key="String(fid)" :feature-id="fid" @open-create="router.push(`/pipelines/new?feature=${feature.key}`)" />
             </div>
           </div>
         </div>
@@ -270,6 +270,11 @@ const {
   specGroups, groupVersions, legacyReadonly,
 } = ctx
 const wf = useWorkflowRuns(ctx)
+// SR shorthand display (human-key cutover): resolve a spec group's shard id to the system
+// requirement's KEY through the loaded sysreq rows; the SR<id> fallback only covers a shard
+// whose sysreq row has since been deleted (no key source remains — padded fabrication would
+// invent a key that may not match the issued one).
+const srKeyOf = (srId: number) => sysreqs.value.find((s: any) => s.id === srId)?.key || `SR${srId}`
 // Tab label: legacy tabs keep their zh baseline; the S6 tab carries an i18n key (zh+en dictionaries).
 function tabLabel(tb: { key: string; name: string; i18nKey?: string }): string {
   return tb.i18nKey ? t(tb.i18nKey) : tb.name

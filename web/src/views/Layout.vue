@@ -586,38 +586,66 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
 })
 
-// ---------- ?project= two-way sync (§4.1/§9.5) ----------
-function queryProjectId(): number {
+// ---------- ?project=<key> two-way sync (§4.1/§9.5, human-key cutover) ----------
+function queryProjectKey(): string {
   const q = route.query.project
-  return Number(Array.isArray(q) ? q[0] : q) || 0
+  const v = Array.isArray(q) ? q[0] : q
+  return typeof v === 'string' ? v : ''
 }
 
-// URL → store: when ?project= appears explicitly and differs from the store (deep link/share/hand-edited address), the URL wins.
-// The adopting flag suppresses this cycle's reverse write-back, avoiding "URL changed → adopted → written back from the stale store" flapping.
+// Nested /projects/:pkey/... routes carry the project in the PATH: they adopt it as the
+// global context and never duplicate it into ?project= (a redundant param is stripped).
+const onProjectRoute = computed(() => typeof route.params.pkey === 'string')
+
+// URL → store: when ?project=<key> appears explicitly and differs from the store (deep link/share/hand-edited
+// address), the URL wins. The adopting flag suppresses this cycle's reverse write-back, avoiding
+// "URL changed → adopted → written back from the stale store" flapping.
 let adopting = false
 watch(
   () => route.query.project,
   (q, old) => {
     if (q === old) return
-    const id = Number(Array.isArray(q) ? q[0] : q) || 0
-    if (id > 0 && id !== project.projectId) {
+    const key = queryProjectKey()
+    if (key && key !== project.projectKey) {
       adopting = true
-      project.setProject(id)
+      project.setProjectByKey(key)
       nextTick(() => (adopting = false))
     }
   },
 )
 
-// store → URL: a selected project is appended to the current page URL (replace, no history entry); "all projects" removes the param;
-// navigation or query cleanup re-adds it automatically, keeping ?project= deep links usable everywhere. "All" is reachable only via the dropdown
-// (deleting the URL param by hand counts as invalid and gets re-added).
+// path → store: entering a nested project route syncs the global context to its :pkey
+watch(
+  () => route.params.pkey,
+  (pkey) => {
+    if (typeof pkey !== 'string' || !pkey) return
+    if (pkey !== project.projectKey) {
+      adopting = true
+      project.setProjectByKey(pkey)
+      nextTick(() => (adopting = false))
+    }
+  },
+)
+
+// store → URL: a selected project is appended to the current page URL as its key (replace, no history entry);
+// "all projects" removes the param; navigation or query cleanup re-adds it automatically, keeping ?project=
+// deep links usable everywhere. "All" is reachable only via the dropdown (deleting the URL param by hand
+// counts as invalid and gets re-added). Nested project routes are exempt — the path already carries the key.
 watch(
   [() => project.projectId, () => route.fullPath],
   () => {
     if (adopting) return
-    if (queryProjectId() === project.projectId) return
+    if (onProjectRoute.value) {
+      if (route.query.project !== undefined) {
+        const q: Record<string, any> = { ...route.query }
+        delete q.project
+        router.replace({ query: q })
+      }
+      return
+    }
+    if (queryProjectKey() === project.projectKey) return
     const query: Record<string, any> = { ...route.query }
-    if (project.projectId > 0) query.project = String(project.projectId)
+    if (project.projectKey) query.project = project.projectKey
     else delete query.project
     router.replace({ query })
   },

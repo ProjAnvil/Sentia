@@ -67,10 +67,12 @@
             <!-- Title is the row's single navigation entry into the detail page -->
             <button
               class="btn btn-xs btn-ghost btn-link px-0 font-normal no-underline"
-              :aria-label="t('defect.viewDefect', { id: row.id, title: row.title })"
-              :title="t('defect.viewDefect', { id: row.id, title: row.title })"
-              @click="router.push(`/defects/${row.id}`)"
-            >{{ row.title }}</button>
+              :aria-label="t('defect.viewDefect', { key: row.key || `#${row.id}`, title: row.title })"
+              :title="t('defect.viewDefect', { key: row.key || `#${row.id}`, title: row.title })"
+              @click="goDefect(row)"
+            >
+              <span class="badge badge-ghost badge-sm font-mono mr-1">{{ row.key || `#${row.id}` }}</span>{{ row.title }}
+            </button>
           </td>
           <td><span class="badge badge-sm" :class="defectSeverityBadgeClass(row.severity)">{{ defectSeverityName(row.severity) }}</span></td>
           <td><span class="badge badge-sm" :class="defectStatusBadgeClass(row.status)">{{ defectStatusName(row.status) }}</span></td>
@@ -136,7 +138,7 @@
             :aria-describedby="errors.feature_id ? 'err-d-feature' : undefined"
           >
             <option :value="0" disabled>{{ t('defect.pickFeature') }}</option>
-            <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
+            <option v-for="f in features" :key="f.id" :value="f.id">{{ f.key || `#${f.id}` }} {{ f.title }}</option>
           </select>
           <p v-if="errors.feature_id" id="err-d-feature" class="text-xs text-error mt-1" role="alert">{{ t('defect.errFeature') }}</p>
         </fieldset>
@@ -184,8 +186,10 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
+import { toast } from '../ui/feedback'
 import { createDefect, listDefects, type DefectFilters } from '../api/defects'
 import { useServerPage } from '../ui/useServerPage'
+import { defectUrl } from '../ui/entityKeys'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
@@ -207,6 +211,15 @@ const auth = useAuth()
 const router = useRouter()
 const canWrite = computed(() => auth.can('defect:write'))
 const deniedText = rbacDeniedText(['defect:write'])
+
+// Human-key cutover: detail navigation goes through the nested key route
+// (/projects/:pkey/defects/:key); unresolved keys (no feature/project chain) fall back
+// to a toast — the URL surface never carries the numeric id.
+async function goDefect(row: { id: number }) {
+  const url = await defectUrl(row.id)
+  if (url) router.push(url)
+  else toast(t('common.requestFailed'), 'error')
+}
 
 // ---------- Server pagination (D5): orchestration in useServerPage, page owns vocabulary ----------
 const dlg = ref(false)

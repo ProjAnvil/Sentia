@@ -1,48 +1,86 @@
-// Unified entity → route-target mapping (P1-7 §A6). Absorbs FeatureDetail.jumpItem and
+// Unified entity → route-target mapping (P1-7 §A6, human-key cutover). Absorbs FeatureDetail.jumpItem and
 // Chat.jump/jumpItem, the two duplicate implementations. Target pages consume focus/keyword queries to locate
 // (keyword prefills search + DataTable highlightId row highlight); group is consumed only by APIs.
+//
+// Human-key cutover: every URL this module produces carries entity KEYS — feature-like targets go to the
+// nested /projects/:pkey/features/:fkey routes and list targets put the KEY into ?focus=. Numeric ids in,
+// keys out: the id→key bridges live in entityKeys.ts (cached list fetches; async, so jumpEntity is async —
+// callers fire-and-forget as before). When a key cannot be resolved (network failure / deleted row) the
+// list targets degrade to keyword-only navigation (the page still lands, the row highlight is skipped).
 import type { Router } from 'vue-router'
+import { featureUrl, keyOf, projectKeyOf } from './entityKeys'
 
-// extra carries extra locating queries for the target page (e.g. direct spec-shard jump: extra.sr = system-requirement id,
-// FeatureDetail consumes ?tab=spec&sr= to switch to that group, materials-to-specs §9.4).
-export function jumpEntity(router: Router, type: string, id: number | string, name?: string, extra?: Record<string, string>) {
-  const kw = name ?? String(id)
+// extra carries extra locating queries for the target page. Direct spec-shard jump:
+// extra.sr = system-requirement KEY (SR0003) — FeatureDetail consumes ?tab=spec&sr= against its loaded
+// sysreq rows' keys (materials-to-specs §9.4).
+export async function jumpEntity(
+  router: Router,
+  type: string,
+  id: number | string,
+  name?: string,
+  extra?: Record<string, string>,
+) {
+  const numericId = Number(id)
+  // keyword prefills the target page's search: the display name first, then the resolved key, then the raw id
+  const kwOf = (key?: string) => name ?? key ?? String(id)
+
+  function pushFocus(path: string, key: string | undefined, kw: string) {
+    router.push(key ? { path, query: { focus: key, keyword: kw } } : { path, query: { keyword: kw } })
+  }
+
   switch (type) {
     case 'feature':
     case 'requirement':
     case 'exploration':
-    case 'acceptance':
-      router.push(`/features/${id}`)
+    case 'acceptance': {
+      const url = await featureUrl(numericId)
+      if (url) router.push(url)
       break
-    case 'spec':
-      router.push({ path: `/features/${id}`, query: { tab: 'spec', ...extra } })
+    }
+    case 'spec': {
+      const url = await featureUrl(numericId, { tab: 'spec', ...extra })
+      if (url) router.push(url)
       break
-    case 'repo':
-      router.push({ path: '/materials/repos', query: { focus: String(id), keyword: kw } })
+    }
+    case 'repo': {
+      const key = await keyOf('repo', numericId)
+      pushFocus('/materials/repos', key, kwOf(key))
       break
+    }
     case 'api':
-      router.push({ path: '/apis', query: { keyword: kw } })
+      router.push({ path: '/apis', query: { keyword: name ?? String(id) } })
       break
-    case 'database':
-      router.push({ path: '/materials/databases', query: { focus: String(id), keyword: kw } })
+    case 'database': {
+      const key = await keyOf('database', numericId)
+      pushFocus('/materials/databases', key, kwOf(key))
       break
+    }
     case 'redis_key':
-      // Cache-design page moved to /design/cache (platform hardening §3 rename)
-      router.push({ path: '/design/cache', query: { focus: String(id), keyword: kw } })
+      // EXCEPTION (documented): redis key designs carry no human key (outside the internal/keys
+      // registry, like Knot groups) — ?focus= stays the numeric row id for this one entity.
+      router.push({ path: '/design/cache', query: { focus: String(id), keyword: name ?? String(id) } })
       break
-    case 'testcase':
-      router.push({ path: '/test-cases', query: { focus: String(id), keyword: kw } })
+    case 'testcase': {
+      const key = await keyOf('testcase', numericId)
+      pushFocus('/test-cases', key, kwOf(key))
       break
-    case 'release':
-      router.push({ path: '/releases', query: { focus: String(id), keyword: kw } })
+    }
+    case 'release': {
+      const key = await keyOf('release', numericId)
+      pushFocus('/releases', key, kwOf(key))
       break
+    }
     // materials-to-specs §4.10/§9.6: sprint → /sprints expands and highlights the row; project → locates the project settings page
-    case 'sprint':
-      router.push({ path: '/sprints', query: { focus: String(id), keyword: kw } })
+    case 'sprint': {
+      const key = await keyOf('sprint', numericId)
+      pushFocus('/sprints', key, kwOf(key))
       break
-    case 'project':
-      router.push({ path: '/materials/projects', query: { focus: String(id), keyword: kw } })
+    }
+    case 'project': {
+      const key = await projectKeyOf(numericId)
+      pushFocus('/materials/projects', key, kwOf(key))
       break
+    }
     default:
       break
   }

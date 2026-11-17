@@ -117,9 +117,11 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import AppModal from './AppModal.vue'
 import { useDebouncedSearch } from './useDebouncedSearch'
+import { cachedLabelOf } from './entityKeys'
 
 interface RepoRow {
   id: number
+  key?: string
   name: string
   project_name?: string
 }
@@ -179,7 +181,8 @@ async function fetchPage(next: number, append: boolean) {
     items.value = append ? [...items.value, ...rows] : rows
     total.value = env.total ?? items.value.length
     page.value = next
-    for (const r of rows) nameMap.set(r.id, r.name)
+    // human-key cutover: name preferred, repo KEY as the degraded label (bare #id never renders)
+    for (const r of rows) nameMap.set(r.id, r.name || String(r.key || ''))
   } catch {
     if (my === fetchSeq) {
       error.value = true
@@ -258,7 +261,7 @@ watch(selectedId, (v) => {
   if (!seeding) emit('update:modelValue', v)
 })
 
-const chips = computed(() => selectedIds.value.map((id) => ({ id, name: nameMap.get(id) ?? `#${id}` })))
+const chips = computed(() => selectedIds.value.map((id) => ({ id, name: nameMap.get(id) || cachedLabelOf('repo', id) })))
 
 function removeChip(id: number) {
   selectedIds.value = selectedIds.value.filter((x) => x !== id)

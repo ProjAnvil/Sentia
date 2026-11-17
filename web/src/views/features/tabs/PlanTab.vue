@@ -52,6 +52,9 @@ function planShardLabel(p: any): string {
   const srId = Number(p?.system_requirement_id) || 0
   if (!srId) return t('fd.planShardLegacy', { version: p?.plan_version ?? '?' })
   const sr = sysreqs.value.find((s: any) => s.id === srId)
+  // The shard's identity renders through its loaded sysreq row (which also carries the SR
+  // key when the title is blank); SR<id> only when the row is gone entirely — a padded id
+  // would fabricate a key that may not match the issued one.
   const name = sr ? `${sr.repo_name} · ${sr.title}` : `SR${srId}`
   return t('fd.planShardLabel', { name, version: p?.plan_version ?? '?' })
 }

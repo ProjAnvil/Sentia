@@ -41,10 +41,11 @@
         <tr v-if="expanded[row.id]">
           <td colspan="5" class="bg-base-200/40">
             <table v-if="(sprintFeatures[row.id] || []).length" class="table table-sm">
-              <thead><tr><th>ID</th><th>{{ t('sprint.colTitle') }}</th><th>{{ t('sprint.colState') }}</th></tr></thead>
+              <thead><tr><th>{{ t('common.colKey') }}</th><th>{{ t('sprint.colTitle') }}</th><th>{{ t('sprint.colState') }}</th></tr></thead>
               <tbody>
                 <tr v-for="f in sprintFeatures[row.id]" :key="f.id">
-                  <td>{{ f.id }}</td>
+                  <!-- feature key (mono inline — nested mini-table, copy affordance lives on the Features page) -->
+                  <td class="font-mono text-xs">{{ f.key || f.id }}</td>
                   <td>{{ f.title }}</td>
                   <td><span class="badge badge-xs" :class="featureStateBadgeClass(f.state)">{{ featureStateName(f.state) }}</span></td>
                 </tr>
@@ -142,7 +143,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
@@ -260,19 +261,29 @@ async function del(row: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// Consume ?focus=&keyword= (jump.ts sprint target): highlight the row and auto-expand (?project= kept)
+// Consume ?focus=<key>&keyword= (jump.ts sprint target): highlight the row and auto-expand (?project= kept).
+// Human-key cutover: the focus value is the sprint KEY — expanded/lazyLoad/highlight take the
+// numeric id, so resolution waits for the list (immediate covers data-already-landed).
+const focusKey = ref('')
 onMounted(() => {
-  const focus = Number(route.query.focus)
+  const f = route.query.focus
   const kw = route.query.keyword
   if (kw) keyword.value = String(kw)
-  if (focus > 0) {
-    highlightId.value = focus
-    expanded.value[focus] = true
-    lazyLoad(focus)
+  focusKey.value = String(Array.isArray(f) ? f[0] : f || '')
+  if (focusKey.value || kw) {
     const rest = { ...route.query }
     delete rest.focus
     delete rest.keyword
     router.replace({ query: rest })
   }
 })
+watch(list, (rows) => {
+  if (!focusKey.value || !rows?.length) return
+  const row = rows.find((r) => String(r.key || '') === focusKey.value)
+  if (!row) return
+  focusKey.value = ''
+  highlightId.value = row.id
+  expanded.value[row.id] = true
+  lazyLoad(row.id)
+}, { immediate: true })
 </script>

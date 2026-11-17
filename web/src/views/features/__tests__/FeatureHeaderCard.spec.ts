@@ -91,10 +91,11 @@ beforeEach(() => {
 describe('FeatureHeaderCard', () => {
   it('renders the identity row: title, state badge, project/sprint chips, description; chips jump via jumpEntity', async () => {
     const { w } = mountCard({
-      feature: { id: 7, title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 4, sprint_name: '迭代 4', description: 'PRD 描述' },
+      feature: { id: 7, key: 'F0007', title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 4, sprint_name: '迭代 4', description: 'PRD 描述' },
     })
-    expect(w.find('h3').text()).toBe('#7 对公账户余额查询')
-    expect(w.find('.card-body .badge').text()).toBe('草稿')
+    // human-key cutover: identity row leads with the key badge instead of #id
+    expect(w.find('h3').text()).toBe('F0007 对公账户余额查询')
+    expect(w.findAll('.card-body .badge').map((b) => b.text())).toContain('草稿')
     expect(w.text()).toContain('核心系统')
     expect(w.text()).toContain('迭代 4')
     expect(w.find('pre').text()).toBe('PRD 描述')

@@ -93,6 +93,12 @@ const b7GateRun = computed(() =>
   runs.value.find((r) => (nodes.value[r.id] || []).some((n: any) => n.node_id === 'B7' && n.status === 'waiting_gate')) || null,
 )
 
+// Requirement trace label: entry title first, then the entry's BR key, #id only when the
+// row is gone from the loaded list entirely.
+function reqLabel(requirementId: number, title?: string): string {
+  return title || requirements.value.find((r: any) => r.id === requirementId)?.key || `#${requirementId}`
+}
+
 // No canConfirm guards below: both entries are DeniedButtons, which intercept a denied
 // click with an explaining toast first (disabled-semantics matrix); the !run clause stays
 // because the native :disabled rides b7GateRun alone (state, not permission).
@@ -155,7 +161,7 @@ async function rejectB7() {
             >
               <td class="text-xs align-top">
                 {{ m.sr.title }}
-                <span v-if="m.sr.requirement_id" class="text-base-content/40" :title="t('fd.traceTitle', { title: m.sr.requirement_title || '#' + m.sr.requirement_id })">（{{ m.sr.requirement_title || `#${m.sr.requirement_id}` }}）</span>
+                <span v-if="m.sr.requirement_id" class="text-base-content/40" :title="t('fd.traceTitle', { title: reqLabel(m.sr.requirement_id, m.sr.requirement_title) })">（{{ reqLabel(m.sr.requirement_id, m.sr.requirement_title) }}）</span>
                 <span v-if="reqAmbiguity(m.sr.requirement_id)" class="text-warning" :title="t('fd.ambiguityTitle', { text: reqAmbiguity(m.sr.requirement_id) })">⚠</span>
               </td>
               <td class="align-top">

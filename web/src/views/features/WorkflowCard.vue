@@ -74,7 +74,7 @@ const activePinsTitle = computed(() => tplPinsTitle(activeRunRow.value) || undef
         <ul class="menu w-40 shrink-0">
           <li v-for="r in runs" :key="r.id">
             <a :class="{ active: activeRun === r.id }" :title="tplPinsTitle(r)" tabindex="0" @click="activeRun = r.id" @keydown.enter.prevent="activeRun = r.id">
-              <span class="flex-1">Run #{{ r.id }}</span>
+              <span class="flex-1 font-mono text-xs">{{ r.key }}</span>
               <span v-if="r.status === 'paused'" class="badge badge-warning badge-xs">{{ runStatusName(r.status) }}</span>
             </a>
           </li>
@@ -82,7 +82,7 @@ const activePinsTitle = computed(() => tplPinsTitle(activeRunRow.value) || undef
         <div class="flex-1 max-h-[560px] overflow-y-auto pr-2">
           <!-- D: the second of three paused presentations — warning bar atop the node panel -->
           <div v-if="activeRunRow?.status === 'paused'" role="status" class="alert alert-warning text-xs mb-2 py-2">
-            {{ t('fd.pausedBanner', { id: activeRunRow.id }) }}
+            {{ t('fd.pausedBanner', { key: activeRunRow.key }) }}
           </div>
           <ul class="steps steps-vertical w-full">
             <li v-for="n in nodes[activeRun] || []" :key="n.node_id" class="step" :class="stepClass(n)" data-content="">
@@ -110,7 +110,10 @@ const activePinsTitle = computed(() => tplPinsTitle(activeRunRow.value) || undef
                     :aria-label="t('fd.rejectShardAria')"
                   >
                     <option :value="0">{{ t('label.shard.rejectNone') }}</option>
-                    <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">B4:SR{{ sr.id }} · {{ sr.repo_name }} {{ sr.title }}</option>
+                    <!-- label shows the shard's SR key; the option VALUE stays the numeric sysreq id —
+                         the B4:SR{id} reject-target encoding (useWorkflowRuns) is a machine protocol
+                         the backend parses numerically and must not flip to keys -->
+                    <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">{{ sr.key }} · {{ sr.repo_name }} {{ sr.title }}</option>
                   </select>
                   <DeniedButton class="btn btn-error btn-xs" :denied="!canConfirm" :denied-reason="confirmDeniedText" @click="decide(activeRun!, n.node_id, false)">{{ t('fd.reject') }}</DeniedButton>
                   <button class="btn btn-xs" @click="branch(activeRun!, n.node_id)">{{ t('fd.branch') }}</button>

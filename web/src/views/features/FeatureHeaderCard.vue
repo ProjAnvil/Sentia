@@ -70,7 +70,9 @@ async function advance() {
 async function changeSprint() {
   if (!canWrite.value) return
   const to = sprintPick.value
-  const name = to ? sprints.value.find((s) => s.id === to)?.name || `#${to}` : t('fd.sprintNone')
+  // row lookup first (name, then key); the i18n label covers the "no sprint" option
+  const row = sprints.value.find((s) => s.id === to)
+  const name = to ? row?.name || row?.key || t('fd.sprintNone') : t('fd.sprintNone')
   const ok = await confirmDialog(t('fd.changeSprintConfirm', { title: feature.value?.title, name }), t('fd.reattachSprint'))
   if (!ok) {
     sprintPick.value = feature.value?.iteration_id || 0
@@ -121,7 +123,7 @@ function showImpact(type: string, id: number) {
   <div class="card bg-base-100 shadow-sm">
     <div class="card-body p-5">
       <div class="flex items-center gap-2 flex-wrap">
-        <h3 class="text-lg font-bold">#{{ feature.id }} {{ feature.title }}</h3>
+        <h3 class="text-lg font-bold"><span class="badge badge-ghost badge-sm font-mono align-middle">{{ feature.key }}</span> {{ feature.title }}</h3>
         <span class="badge" :class="featureStateBadgeClass(feature.state)">{{ featureStateName(feature.state) }}</span>
         <!-- Link-chain chips (§4.5/§9.6-4): project / sprint can jump via jump.ts -->
         <button
@@ -183,7 +185,7 @@ function showImpact(type: string, id: number) {
           :disabled="runs.some((r: any) => r.status === 'running' || r.status === 'waiting_gate')"
           @click="emit('start-run')"
         >{{ t('fd.startWorkflow') }}</DeniedButton>
-        <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? t('fd.specNotFrozen') : undefined" @click="router.push('/pipelines/new?feature=' + fid)">{{ t('fd.dispatch') }}</button>
+        <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? t('fd.specNotFrozen') : undefined" @click="router.push('/pipelines/new?feature=' + feature.key)">{{ t('fd.dispatch') }}</button>
         <DeniedButton class="btn btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="prdDlg = true">{{ t('fd.uploadPrd') }}</DeniedButton>
         <!-- Status advancement (two-step): pick the target in the select first, button copy follows, then click and confirm via danger -->
         <select v-model="advanceTo" class="select select-bordered select-sm w-44">

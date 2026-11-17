@@ -36,8 +36,8 @@
         <tr
           class="cursor-pointer hover:bg-base-200"
           tabindex="0"
-          :aria-label="t('sysreq.viewFeature', { id: row.feature_id })"
-          :title="t('sysreq.viewFeature', { id: row.feature_id })"
+          :aria-label="t('sysreq.viewFeature', { key: row.feature_key || `#${row.feature_id}` })"
+          :title="t('sysreq.viewFeature', { key: row.feature_key || `#${row.feature_id}` })"
           @click="goFeature(row)"
           @keydown.enter="goFeature(row)"
         >
@@ -45,7 +45,7 @@
           <td class="text-xs">{{ row.repo_name }}</td>
           <td class="text-xs max-w-56 truncate" :title="row.title">{{ row.title }}</td>
           <td class="text-xs">
-            <template v-if="row.requirement_id">{{ row.requirement_title || `#${row.requirement_id}` }}</template>
+            <template v-if="row.requirement_id">{{ row.requirement_title || row.requirement_key || `#${row.requirement_id}` }}</template>
             <span v-else class="text-base-content/40">—</span>
           </td>
           <td class="text-xs">{{ row.spec_version_count }}</td>
@@ -73,6 +73,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
+import { toast } from '../ui/feedback'
+import { featureRefOf, projectKeyOf } from '../ui/entityKeys'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 
@@ -117,9 +119,21 @@ watch(
   },
 )
 
-function goFeature(row: any) {
-  // FeatureDetail consumes ?tab= (§9.4 deep link) — preselects its sysreq tab.
-  router.push(`/features/${row.feature_id}?tab=sysreq`)
+// FeatureDetail consumes ?tab= (§9.4 deep link) — preselects its sysreq tab.
+// Human-key cutover: nested key URL; the row carries feature_key, the project resolves
+// through the cached bridge (fallback: resolve everything from the numeric feature id).
+async function goFeature(row: any) {
+  if (row.feature_key) {
+    const ref = await featureRefOf(Number(row.feature_id))
+    if (ref) {
+      const pkey = await projectKeyOf(ref.project_id)
+      if (pkey) {
+        router.push(`/projects/${pkey}/features/${row.feature_key}?tab=sysreq`)
+        return
+      }
+    }
+  }
+  toast(t('common.requestFailed'), 'error')
 }
 
 const matchRow = (row: any, kw: string) =>

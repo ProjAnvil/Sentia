@@ -11,6 +11,7 @@ import { errMsg } from '../../../api/http'
 import { graphImpact } from '../../../api/features'
 import { toast } from '../../../ui/feedback'
 import { jumpEntity } from '../../../ui/jump'
+import { entityKeyOf } from '../../../ui/entityKeys'
 import AppModal from '../../../ui/AppModal.vue'
 
 const props = defineProps<{ open: boolean; row?: { type: string; id: number } | null }>()
@@ -27,7 +28,10 @@ watch(() => props.open, async (v) => {
   try {
     const { data } = await graphImpact(props.row.type, props.row.id, 2)
     impacts.value = data
-    impactTitle.value = `${props.row.type}#${props.row.id}`
+    // Title: the target's human key when resolvable (cached id→key bridges), else the raw
+    // type#id (graph rows are id-addressed; some entity types carry no key).
+    const key = await entityKeyOf(props.row.type, props.row.id)
+    impactTitle.value = key ? `${props.row.type} ${key}` : `${props.row.type}#${props.row.id}`
   } catch (e) { toast(errMsg(e), 'error') }
 }, { immediate: true })
 </script>

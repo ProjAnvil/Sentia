@@ -11,6 +11,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAsyncPage } from '../../ui/useAsyncPage'
 import { groupSpecVersions, type SpecGroup } from '../../ui/specGroups'
 import { rbacDeniedText } from '../../ui/labels'
+import { resolveFeatureByKeys, cachedLabelOf } from '../../ui/entityKeys'
 import { useAuth } from '../../stores/auth'
 import {
   getFeature, listFeatureRuns, listRequirements, getArtifacts, listSpecVersions, listFeatureRepos,
@@ -32,7 +33,8 @@ export const TABS = [
 ]
 
 export interface FeatureDetailCtx {
-  fid: ComputedRef<string>
+  /** numeric feature id — 0 until the (pkey, fkey) route params resolve (content renders only post-resolution); API calls keep the numeric id */
+  fid: Ref<number>
   feature: Ref<any>
   runs: Ref<any[]>
   nodes: Ref<Record<number, any[]>>
@@ -114,7 +116,11 @@ export function useFeatureDetail(): FeatureDetailCtx {
 
   const route = useRoute()
   const router = useRouter()
-  const fid = computed(() => route.params.id as string)
+  // Human-key cutover: the route addresses the feature by /projects/:pkey/features/:fkey;
+  // fid is the numeric id resolved from those keys (entityKeys caches the mapping) — 0
+  // while unresolved (content renders only post-resolution), set inside the page fetcher
+  // before any dependent request runs.
+  const fid = ref<number>(0)
   const feature = ref<any>(null)
   const runs = ref<any[]>([])
   const nodes = ref<Record<number, any[]>>({})
@@ -160,7 +166,12 @@ export function useFeatureDetail(): FeatureDetailCtx {
   // Main request + dependent requests (runs/requirements/artifacts/specs) keep Promise.all semantics:
   // any failure puts the whole page into ErrorState, and one retry refetches everything. Route param changes auto-reload via skeleton.
   const { data: pageData, loading, error, notFound, reload: load } = useAsyncPage(async (): Promise<PagePayload> => {
-    const id = route.params.id as string
+    // Key resolution first: (pkey, fkey) → numeric id through the projects/features lists.
+    // Unresolvable keys (deleted feature / wrong project in the path) are NotFound semantics.
+    const ref = await resolveFeatureByKeys(String(route.params.pkey || ''), String(route.params.fkey || ''))
+    if (!ref) throw Object.assign(new Error('feature key not found'), { response: { status: 404 } })
+    fid.value = ref.id
+    const id = ref.id
     // The link-chain trio is fetched together: feature_repos (declarations), system requirements, and all repos (name resolution and the declaration dropdown;
     // _skipProject: exempt from the global project switcher's filter, so cross-project PRDs can still see declarable microservices).
     // The two new endpoints are non-fatal (catch resolves to empty): a 404 on the feature itself still goes to NotFound, the link area degrades to empty,
@@ -181,7 +192,7 @@ export function useFeatureDetail(): FeatureDetailCtx {
       nodesMap[r.id] = data || []
     }
     return { f, rs, reqs, art, sv, fr, srs, ars, nodesMap }
-  }, { watchDeps: () => route.params.id })
+  }, { watchDeps: () => [route.params.pkey, route.params.fkey] })
 
   watch(pageData, (d) => { if (d) applyPage(d) })
 
@@ -217,40 +228,43 @@ export function useFeatureDetail(): FeatureDetailCtx {
     } catch { /* silent: dropdown options retry on next load, don't break the detail page */ }
   }
 
-  // ---------- P1-7 / C3: ?run= deep-links to activeRun and scrolls to the Workflow card ----------
-  // Record pending before the page finishes loading; consume it once applyPage has data (the query may arrive before the data)
-  let pendingRunQuery = 0
+  // ---------- P1-7 / C3: ?run=<run KEY> deep-links to activeRun and scrolls to the Workflow card ----------
+  // Record pending before the page finishes loading; consume it once applyPage has data (the query may arrive before the data).
+  // Human-key cutover: the value is the run's WR key, matched against the loaded runs' keys.
+  let pendingRunKey = ''
   watch(
     () => route.query.run,
     (q) => {
-      const runId = Number(Array.isArray(q) ? q[0] : q)
-      if (runId > 0) pendingRunQuery = runId
+      const v = Array.isArray(q) ? q[0] : q
+      pendingRunKey = typeof v === 'string' && v ? v : ''
       consumePendingRun()
     },
     { immediate: true },
   )
 
   function consumePendingRun() {
-    if (!pendingRunQuery) return
-    if (!runs.value.some((r) => r.id === pendingRunQuery)) return // data not ready; retry after applyPage
-    activeRun.value = pendingRunQuery
-    pendingRunQuery = 0
+    if (!pendingRunKey) return
+    const row = runs.value.find((r) => r.key === pendingRunKey)
+    if (!row) return // data not ready; retry after applyPage
+    activeRun.value = row.id
+    pendingRunKey = ''
     workflowCard.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
     router.replace({ query: {} })
   }
 
-  // ---------- System requirement → spec group deep link (§9.4: ?tab=spec&sr=<system-requirement id>) ----------
-  // Entry via jumpEntity(router, 'spec', featureId, title, { sr }); same pattern as ?run=:
+  // ---------- System requirement → spec group deep link (§9.4: ?tab=spec&sr=<system-requirement KEY>) ----------
+  // Entry via jumpEntity(router, 'spec', featureId, title, { sr: srKey }); same pattern as ?run=:
   // the query may arrive before the data; record pending first, consume after applyPage (other query keys preserved).
-  let pendingSpecSR = 0
+  // The SR key is resolved to the numeric shard id through the loaded sysreq rows.
+  let pendingSpecSRKey = ''
   let pendingTab = ''
   watch(
     () => [route.query.tab, route.query.sr],
     ([t, s]) => {
       const tq = Array.isArray(t) ? t[0] : t
-      const sr = Number(Array.isArray(s) ? s[0] : s)
+      const sq = Array.isArray(s) ? s[0] : s
       pendingTab = typeof tq === 'string' ? tq : ''
-      pendingSpecSR = sr > 0 ? sr : 0
+      pendingSpecSRKey = typeof sq === 'string' && sq ? sq : ''
       if (pageData.value) consumePendingSpec()
     },
     { immediate: true },
@@ -258,14 +272,15 @@ export function useFeatureDetail(): FeatureDetailCtx {
   function consumePendingSpec() {
     if (!pageData.value) return
     if (pendingTab && tabs.some((x) => x.key === pendingTab)) tab.value = pendingTab
-    if (pendingSpecSR > 0) {
+    if (pendingSpecSRKey) {
+      const srId = Number(sysreqs.value.find((x) => x.key === pendingSpecSRKey)?.id) || 0
       // Switch only if the group exists (when spec hasn't generated shards yet, land on the default group instead of stalling navigation)
-      if (specGroups.value.some((g) => g.srId === pendingSpecSR)) specGroupSR.value = pendingSpecSR
+      if (srId > 0 && specGroups.value.some((g) => g.srId === srId)) specGroupSR.value = srId
       syncSpecView()
     }
-    if (!pendingTab && !pendingSpecSR) return
+    if (!pendingTab && !pendingSpecSRKey) return
     pendingTab = ''
-    pendingSpecSR = 0
+    pendingSpecSRKey = ''
     const q = { ...route.query } as Record<string, any>
     delete q.tab
     delete q.sr
@@ -283,8 +298,9 @@ export function useFeatureDetail(): FeatureDetailCtx {
   })
 
   function repoNameOf(id: number): string {
-    // Prefer the current repo.name (renames take effect immediately); the B2 snapshot name is only a fallback for deleted repos
-    return allRepos.value.find((r) => r.id === id)?.name || derivedRepos.value.get(id) || `#${id}`
+    // Prefer the current repo.name (renames take effect immediately); the B2 snapshot name is only a fallback for deleted repos,
+    // then the warmed repo key — the bare #id is the last-resort degraded label
+    return allRepos.value.find((r) => r.id === id)?.name || derivedRepos.value.get(id) || cachedLabelOf('repo', id)
   }
 
   // System requirements grouped by repo (§9.3; backend return order preserved; no in-group sorting)

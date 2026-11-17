@@ -39,7 +39,7 @@ import { api } from '../../api/http'
 import { confirmDialog } from '../../ui/feedback'
 import Repos from '../Repos.vue'
 import { useAuth } from '../../stores/auth'
-import { currentProjectId } from '../../stores/project'
+import { currentProjectId, useProject } from '../../stores/project'
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
@@ -60,6 +60,7 @@ beforeAll(() => {
 // ---------- Fixtures: T1 envelope pages + per-repo adopt answers ----------
 const repoRow = (id: number, over: Record<string, any> = {}) => ({
   id,
+  key: `RP${String(id).padStart(4, '0')}`,
   name: `repo-${id}`,
   project_id: 1,
   project_name: 'P1',
@@ -76,8 +77,8 @@ const repoRow = (id: number, over: Record<string, any> = {}) => ({
 let pagesQ: { items: any[]; total: number }[] = []
 let lastServed: { items: any[]; total: number } = { items: [], total: 0 }
 let projectsList: any[] = [
-  { id: 1, name: 'P1' },
-  { id: 2, name: 'P2' },
+  { id: 1, key: 'P0001', name: 'P1' },
+  { id: 2, key: 'P0002', name: 'P2' },
 ]
 let progressById: Record<number, any> = {}
 
@@ -196,11 +197,16 @@ describe('Repos — filter bar (toolbar left, actions right)', () => {
     routeMock.query = { page: '2' }
     const w = await mountPage()
     await flushPromises()
+    // the select handler routes through the project store; the key persistence needs the
+    // option list loaded (Layout normally does this at startup — preload it here)
+    await useProject().ensureLoaded()
+    await flushPromises()
     await w.find('select[aria-label="项目"]').setValue('1')
     await flushPromises()
     expect(routerMock.replace).toHaveBeenCalledWith({ query: { page: undefined } })
     expect(currentProjectId.value).toBe(1)
-    expect(localStorage.getItem('sentia_project')).toBe('1')
+    // human-key cutover: persistence carries the project KEY
+    expect(localStorage.getItem('sentia_project')).toBe('P0001')
     w.unmount()
     currentProjectId.value = 0
   })
@@ -208,7 +214,7 @@ describe('Repos — filter bar (toolbar left, actions right)', () => {
 
 describe('Repos — ?keyword&focus one-shot jump consume (P1-7 preserved)', () => {
   it('keyword seeds the q filter (server locate), focus highlights the row, both are stripped without a q echo', async () => {
-    routeMock.query = { keyword: 'core', focus: '3' }
+    routeMock.query = { keyword: 'core', focus: 'RP0003' }
     pagesQ = [{ items: [repoRow(3, { name: 'core' })], total: 1 }]
     const w = await mountPage()
     await flushPromises()

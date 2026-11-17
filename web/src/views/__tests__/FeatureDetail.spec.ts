@@ -18,7 +18,7 @@ vi.mock('../../api/http', () => ({
 }))
 // Mutable route state: the deep-link tests below plant ?run= / ?tab&sr= queries before
 // mount; the component must consume them once the page data lands (§9.4 / P1-7).
-const routeMock = vi.hoisted(() => ({ params: { id: '7' }, query: {} as Record<string, string> }))
+const routeMock = vi.hoisted(() => ({ params: { pkey: 'P0001', fkey: 'F0007' }, query: {} as Record<string, string> }))
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock('vue-router', () => ({
   useRoute: () => routeMock,
@@ -55,9 +55,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   routeMock.query = {}
   ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+    // human-key cutover: (pkey, fkey) route resolution rides the real entityKeys — the
+    // projects option list and the project-filtered features list must answer
+    if (path === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: '核心系统' }] })
+    if (path === '/features') return Promise.resolve({ data: [{ id: 7, key: 'F0007', project_id: 1 }] })
     if (path === '/features/7')
       return Promise.resolve({
-        data: { id: 7, title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 0, description: '描述' },
+        data: { id: 7, key: 'F0007', title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 0, description: '描述' },
       })
     if (path === '/features/7/records') return Promise.resolve({ data: { records: [LIST_RECORD] } })
     if (path === '/features/7/records/2') return Promise.resolve({ data: DETAIL })
@@ -120,8 +124,8 @@ describe('FeatureDetail records tab (T8 smoke)', () => {
 // once applyPage lands. These pin the behavior before the useFeatureDetail extraction.
 describe('FeatureDetail deep links', () => {
   it('?tab=sysreq&sr= preselects the sysreq tab and consumes the query once data lands', async () => {
-    // sr 99 matches no shard group: the group switch is skipped, but the tab lands and the query is still consumed
-    routeMock.query = { tab: 'sysreq', sr: '99' }
+    // sr SR0099 matches no shard group: the group switch is skipped, but the tab lands and the query is still consumed
+    routeMock.query = { tab: 'sysreq', sr: 'SR0099' }
     const w = mountDetail()
     await flushPromises()
     const sysreqTab = w.findAll('[role="tab"]').find((b) => b.text() === '系统需求')
@@ -133,6 +137,10 @@ describe('FeatureDetail deep links', () => {
 
   it('?sr=<existing shard> switches the spec view onto that group and lands its newest version', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+      if (path === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: '核心系统' }] })
+      if (path === '/features') return Promise.resolve({ data: [{ id: 7, key: 'F0007', project_id: 1 }] })
+      if (path === '/features/7/system-requirements')
+        return Promise.resolve({ data: [{ id: 3, key: 'SR0003', repo_id: 1, repo_name: 'core-banking', title: '余额查询分片' }] })
       if (path === '/features/7/specs')
         return Promise.resolve({
           data: [
@@ -142,7 +150,7 @@ describe('FeatureDetail deep links', () => {
         })
       return Promise.resolve({ data: [] })
     })
-    routeMock.query = { sr: '3' }
+    routeMock.query = { sr: 'SR0003' }
     const w = mountDetail()
     await flushPromises()
     // group switch → syncSpecView lands the newest version's content
@@ -153,18 +161,20 @@ describe('FeatureDetail deep links', () => {
 
   it('?run= deep-links the active run and clears the query once data lands', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+      if (path === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: '核心系统' }] })
+      if (path === '/features') return Promise.resolve({ data: [{ id: 7, key: 'F0007', project_id: 1 }] })
       if (path === '/features/7')
         return Promise.resolve({
-          data: { id: 7, title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 0, description: '描述' },
+          data: { id: 7, key: 'F0007', title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 0, description: '描述' },
         })
-      if (path === '/features/7/runs') return Promise.resolve({ data: [{ id: 5, status: 'done' }] })
+      if (path === '/features/7/runs') return Promise.resolve({ data: [{ id: 5, key: 'WR0005', status: 'done' }] })
       return Promise.resolve({ data: [] })
     })
-    routeMock.query = { run: '5' }
+    routeMock.query = { run: 'WR0005' }
     const w = mountDetail()
     await flushPromises()
     expect(routerMock.replace).toHaveBeenCalledWith({ query: {} })
-    const runItem = w.findAll('ul.menu a').find((a) => a.text().includes('Run #5'))
+    const runItem = w.findAll('ul.menu a').find((a) => a.text().includes('WR0005'))
     expect(runItem).toBeDefined()
     expect(runItem!.classes()).toContain('active')
     // Note: workflowCard.scrollIntoView fires only when the content branch is already

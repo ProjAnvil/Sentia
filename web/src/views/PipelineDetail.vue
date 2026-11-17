@@ -14,20 +14,20 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/pipelines">{{ t('menu.pipelines') }}</router-link></li>
-          <li class="opacity-60" aria-current="page">#{{ pipeline.id }}</li>
+          <li class="opacity-60" aria-current="page"><span class="badge badge-ghost badge-sm font-mono">{{ pipeline.key }}</span></li>
         </ul>
       </div>
-      <!-- Header card: #id + feature link + spec version + executor + status + actions -->
+      <!-- Header card: key badge + feature link + spec version + executor + status + actions -->
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-5">
           <div class="flex items-center gap-3 flex-wrap">
-            <h3 class="text-lg font-bold">{{ t('pd.title', { id: pipeline.id }) }}</h3>
+            <h3 class="text-lg font-bold">{{ t('pd.title', { key: pipeline.key }) }}</h3>
             <span class="badge" :class="pipelineStatusBadgeClass(pipeline.status)">{{ pipelineStatusName(pipeline.status) }}</span>
             <a
               class="link link-primary text-sm cursor-pointer"
-              :title="t('pd.viewFeature', { id: pipeline.feature_id })"
-              @click="router.push(`/features/${pipeline.feature_id}`)"
-            >Feature #{{ pipeline.feature_id }}</a>
+              :title="t('pd.viewFeature', { key: featureKey })"
+              @click="goFeature"
+            >Feature {{ featureKey || '…' }}</a>
             <span class="badge badge-ghost badge-sm font-mono">spec v{{ pipeline.spec_version }}</span>
             <span class="badge badge-outline badge-sm">{{ pipeline.executor }}</span>
             <span class="text-xs text-base-content/50 font-mono truncate max-w-56" :title="pipeline.branch_name">{{ pipeline.branch_name }}</span>
@@ -258,6 +258,7 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import { pipelineStatusName, pipelineStatusBadgeClass } from '../ui/labels'
+import { featureRefOf, featureUrl, resolvePipelineByKeys } from '../ui/entityKeys'
 
 // ---------- Types (backend snake_case passthrough, no mapping) ----------
 
@@ -315,7 +316,12 @@ const caseName = (r: string) =>
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const pid = Number(route.params.id)
+// Human-key cutover: the route addresses the pipeline by /projects/:pkey/pipelines/:plkey;
+// the numeric id resolves through the cached bridges (entityKeys) and every API call below
+// (detail/logs/actions/diff/review) keeps using it.
+const pid = ref(0)
+// Header feature link: resolved key label + async navigation target
+const featureKey = ref('')
 
 const pipeline = ref<PipelineDetail | null>(null)
 
@@ -454,11 +460,16 @@ watch(tab, (t) => {
 const LOG_BATCH = 500 // backend ListEventsAfter per-call cap; a full batch → keep catching up
 
 const { data, loading, error, notFound, reload } = useAsyncPage(async () => {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    // Invalid id → 404 semantics (NotFoundState)
+  const ref = await resolvePipelineByKeys(String(route.params.pkey || ''), String(route.params.plkey || ''))
+  if (!ref) {
+    // Unresolvable keys (wrong project in the path / unknown PL key) → 404 semantics (NotFoundState)
     throw Object.assign(new Error(t('pd.invalidId')), { response: { status: 404 } })
   }
-  const { data } = await getPipeline(pid, true)
+  pid.value = ref.id
+  const { data } = await getPipeline(ref.id, true)
+  // header feature link label (fire-and-forget warm)
+  featureKey.value = ''
+  void featureRefOf(ref.feature_id).then((fr) => fr && (featureKey.value = fr.key))
   return data
 })
 
@@ -469,9 +480,17 @@ watch(data, (p) => {
   syncPolling()
 })
 
+// Header feature link: nested key route via the cached bridges (async click, jumpEntity pattern)
+async function goFeature() {
+  const fid = pipeline.value?.feature_id
+  if (!fid) return
+  const url = await featureUrl(fid)
+  if (url) router.push(url)
+}
+
 async function fetchPipe(): Promise<boolean> {
   try {
-    const { data } = await getPipeline(pid, true)
+    const { data } = await getPipeline(pid.value, true)
     applyPipeline(data)
     return true
   } catch {
@@ -483,7 +502,7 @@ async function fetchLogs(): Promise<boolean> {
   try {
     // Catch-up loop: drain the backlog accrued while paused/disconnected (capped at 20×500 rows per round against infinite loops)
     for (let i = 0; i < 20; i++) {
-      const { data } = await pipelineLogs(pid, cursor.value, true)
+      const { data } = await pipelineLogs(pid.value, cursor.value, true)
       const evs: RawEvent[] = data?.events || []
       if (!evs.length) break
       appendEvents(evs)
@@ -529,7 +548,7 @@ async function refreshNow() {
 
 async function loadDiff() {
   try {
-    const { data } = await pipelineDiff(pid)
+    const { data } = await pipelineDiff(pid.value)
     diff.value = { files: data?.files || [], branch: data?.branch || '', pushed: !!data?.pushed }
   } catch {
     // the interceptor already toasted
@@ -549,7 +568,7 @@ async function act(action: string) {
   }
   acting.value = true
   try {
-    await pipelineAction(pid, action)
+    await pipelineAction(pid.value, action)
     toast(ACTION_TOAST_KEYS[action] ? t(ACTION_TOAST_KEYS[action]) : t('pd.actionDone'), 'success')
     await refreshNow()
   } catch {
@@ -569,12 +588,12 @@ const ACTION_TOAST_KEYS: Record<string, string> = {
 async function review(approve: boolean) {
   if (reviewing.value) return
   const comment = approve
-    ? await promptDialog(t('pd.approvePromptLabel'), t('pd.approvePromptTitle', { id: pid }), '', false)
-    : await promptDialog(t('pd.rejectPromptLabel'), t('pd.rejectPromptTitle', { id: pid }), '', true)
+    ? await promptDialog(t('pd.approvePromptLabel'), t('pd.approvePromptTitle', { key: pipeline.value?.key }), '', false)
+    : await promptDialog(t('pd.rejectPromptLabel'), t('pd.rejectPromptTitle', { key: pipeline.value?.key }), '', true)
   if (comment === null) return
   reviewing.value = true
   try {
-    await reviewPipeline(pid, approve, comment)
+    await reviewPipeline(pid.value, approve, comment)
     toast(approve ? t('pd.approvedToast') : t('pd.rejectedToast'), 'success')
     await refreshNow()
   } catch {
@@ -588,7 +607,7 @@ async function backfill() {
   if (backfilling.value) return
   backfilling.value = true
   try {
-    await backfillPipeline(pid)
+    await backfillPipeline(pid.value)
     toast(t('pd.backfilledToast'), 'success')
   } catch {
     // the interceptor already toasted

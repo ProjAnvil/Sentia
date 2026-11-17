@@ -5,6 +5,7 @@ import { api } from './http'
 
 export interface Defect {
   id: number
+  key?: string
   title: string
   severity: string // blocker | major | minor
   status: string // open | in_progress | fixed | verified | wont_fix

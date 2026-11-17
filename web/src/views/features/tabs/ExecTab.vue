@@ -6,9 +6,10 @@
 // every 5s while mounted (usePolling's onUnmounted stop rides the shell's tab v-if
 // unmount; the shell's :key="fid" remount covers the feature-switch reset). The
 // create-pipeline entry emits openCreate upward — the shell keeps routing to
-// /pipelines/new?feature=<fid> (PipelinesNew consumes the query on mount).
-import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+// /pipelines/new?feature=<feature key> (PipelinesNew consumes the query on mount).
+// Human-key cutover: rows display/navigate by the pipeline key under the page's :pkey.
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { usePolling } from '../../../ui/usePolling'
 import { listPipelines } from '../../../api/pipelines'
@@ -18,8 +19,11 @@ import { fmtDate } from '../../../ui/format'
 
 const props = defineProps<{ featureId: number | string }>()
 const emit = defineEmits<{ openCreate: [] }>()
+const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const pkey = computed(() => String(route.params.pkey || ''))
+const goPipeline = (p: any) => router.push(`/projects/${pkey.value}/pipelines/${p.key}`)
 
 const execPipelines = ref<any[]>([])
 const execLoading = ref(false)
@@ -76,13 +80,13 @@ onMounted(() => {
             :key="p.id"
             class="cursor-pointer hover:bg-base-200"
             tabindex="0"
-            :aria-label="t('fd.viewPipeline', { id: p.id })"
-            :title="t('fd.viewPipeline', { id: p.id })"
-            @click="router.push(`/pipelines/${p.id}`)"
-            @keydown.enter="router.push(`/pipelines/${p.id}`)"
+            :aria-label="t('fd.viewPipeline', { key: p.key })"
+            :title="t('fd.viewPipeline', { key: p.key })"
+            @click="goPipeline(p)"
+            @keydown.enter="goPipeline(p)"
           >
             <td>
-              <div class="font-mono text-xs">#{{ p.id }}</div>
+              <div class="font-mono text-xs">{{ p.key }}</div>
               <div class="text-xs text-base-content/60 truncate max-w-48" :title="p.branch_name">{{ p.branch_name }}</div>
             </td>
             <td>

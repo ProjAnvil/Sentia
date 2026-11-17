@@ -173,7 +173,8 @@ const allFailed = computed(() => total.value > 0 && props.perRepo.every((r) => r
 const skippedTip = computed(() =>
   (props.summary?.skipped || [])
     .map((s) => {
-      const name = props.repos.find((r) => r.id === s.repo_id)?.name || `#${s.repo_id}`
+      const r = props.repos.find((x) => x.id === s.repo_id)
+      const name = r?.name || r?.key || `#${s.repo_id}`
       return `${name}: ${s.reason === 'running' ? t('designs.perceive.lockedTip') : t('designs.perceive.deniedHint')}`
     })
     .join('; '),

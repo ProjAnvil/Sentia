@@ -339,12 +339,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useServerPage } from '../ui/useServerPage'
+import { cachedLabelOf } from '../ui/entityKeys'
 import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
@@ -416,11 +417,21 @@ const {
   // never mirrored — the strip lives in onMounted below.
   seedQ: (query) => (typeof query.q === 'string' && query.q) || (typeof query.keyword === 'string' ? query.keyword : ''),
 })
-// ?focus (P1-7): the row highlight target stays page-owned (DataTable flash + scroll)
+// ?focus (P1-7): the row highlight target stays page-owned (DataTable flash + scroll).
+// Human-key cutover: the value is the repo KEY — rows land server-paginated, so resolution
+// waits for the current page (a focused row outside it relies on the ?keyword → q seed).
+const focusKey = ref('')
 {
-  const focus = Number(route.query.focus)
-  if (focus > 0) highlightId.value = focus
+  const f = route.query.focus
+  focusKey.value = String(Array.isArray(f) ? f[0] : f || '')
 }
+watch(list, (rows) => {
+  if (!focusKey.value || !rows?.length) return
+  const row = rows.find((r) => String(r.key || '') === focusKey.value)
+  if (!row) return
+  focusKey.value = ''
+  highlightId.value = row.id
+}, { immediate: true })
 
 const fileDlg = ref(false)
 const kbDlg = ref(false)
@@ -537,7 +548,7 @@ const { states: scanStates, stateOf: scanStateOf, start: startScan, adopt: adopt
     }
     if (!st?.adoptedUnseen) return
     if (st.phase === 'done' || st.phase === 'failed') {
-      const name = (list.value || []).find((r: any) => r.id === repoId)?.name || `#${repoId}`
+      const name = (list.value || []).find((r: any) => r.id === repoId)?.name || cachedLabelOf('repo', repoId)
       toast(st.phase === 'done' ? t('scv.adoptDone', { name }) : t('scv.adoptFailed', { name }), st.phase === 'done' ? 'success' : 'error')
     }
     clearUnseen(repoId) // skipped terminals render inline only — the mention is consumed silently
@@ -834,7 +845,7 @@ onMounted(() => {
   // ?focus the row highlight — strip both WITHOUT touching page/q/status/project (q is the
   // persistent mirror; the seeded value itself never echoes back into the URL).
   const kw = route.query.keyword
-  if (Number(route.query.focus) > 0 || kw) {
+  if (focusKey.value || kw) {
     router.replace({ query: { ...route.query, keyword: undefined, focus: undefined } })
   }
   // The first page fetch rides useServerPage's own onMounted; the projects option list

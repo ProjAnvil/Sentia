@@ -16,6 +16,9 @@ vi.mock('../../../../api/http', () => ({
 }))
 vi.mock('../../../../ui/feedback', () => ({ toast: vi.fn() }))
 vi.mock('../../../../ui/jump', () => ({ jumpEntity: vi.fn() }))
+// human-key cutover: the modal title resolves the target's key through the cached bridge —
+// mocked so the api spy count stays a pure graph-impact assertion
+vi.mock('../../../../ui/entityKeys', () => ({ entityKeyOf: vi.fn(async () => 'F0007') }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 import ImpactModal from '../ImpactModal.vue'
@@ -53,7 +56,7 @@ describe('ImpactModal', () => {
     await flushPromises()
     expect(api.get).toHaveBeenCalledTimes(1)
     expect(api.get).toHaveBeenCalledWith('/graph/impact', { params: { entity_type: 'feature', entity_id: 7, depth: 2 } })
-    expect(w.find('h3').text()).toBe('影响面 · feature#7')
+    expect(w.find('h3').text()).toBe('影响面 · feature F0007')
     const rows = w.findAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(rows[0].text()).toContain('core-banking')

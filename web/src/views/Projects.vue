@@ -15,7 +15,7 @@
     <ErrorState v-else-if="error" :error="error" @retry="reload" />
     <div v-else class="card bg-base-100 shadow-sm overflow-x-auto">
       <table class="table table-zebra">
-        <thead><tr><th>ID</th><th>{{ t('proj.colName') }}</th><th>{{ t('proj.colGroup') }}</th><th>{{ t('proj.colFeatureCount') }}</th><th>{{ t('proj.colRepoCount') }}</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('common.colKey') }}</th><th>{{ t('proj.colName') }}</th><th>{{ t('proj.colGroup') }}</th><th>{{ t('proj.colFeatureCount') }}</th><th>{{ t('proj.colRepoCount') }}</th><th></th></tr></thead>
         <tbody>
           <tr v-if="!list.length"><td colspan="6" class="text-center text-base-content/40 py-8">{{ t('proj.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('proj.create') }}</DeniedButton></td></tr>
           <tr
@@ -24,8 +24,20 @@
             :class="row.id === highlightId ? 'ring-1 ring-primary bg-primary/10' : ''"
             :data-highlight="row.id === highlightId || undefined"
           >
-            <td>{{ row.id }}</td>
-            <td>{{ row.name }}</td>
+            <td>
+              <!-- key badge: click copies (also the jumpEntity project target locator) -->
+              <button
+                class="badge badge-ghost badge-sm font-mono cursor-pointer"
+                :title="t('common.copyKey', { key: row.key })"
+                :aria-label="t('common.copyKey', { key: row.key })"
+                @click="copyKey(row.key)"
+              >{{ row.key || `#${row.id}` }}</button>
+            </td>
+            <td>
+              <!-- project home (/projects/:pkey) — the shareable detail page (human-key cutover) -->
+              <router-link v-if="row.key" class="link link-hover" :to="`/projects/${row.key}`">{{ row.name }}</router-link>
+              <template v-else>{{ row.name }}</template>
+            </td>
             <td>{{ row.group_name }}</td>
             <td>{{ row.feature_count }}</td>
             <td>
@@ -132,6 +144,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
+import { copyText } from '../ui/clipboard'
 import AppModal from '../ui/AppModal.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
@@ -148,29 +161,21 @@ const projectStore = useProject()
 const route = useRoute()
 const router = useRouter()
 
-// P1-7 jump targeting (project entity target page): row highlight + scroll; query cleared after consumption (?project= kept)
+// P1-7 jump targeting (project entity target page): row highlight + scroll; query cleared after consumption (?project= kept).
+// Human-key cutover: ?focus= arrives as the project KEY — rows land async, so the key → row.id
+// resolution runs once the list is in (unresolvable key = highlight silently skipped, jump.ts degrade semantics).
 const highlightId = ref<number | null>(null)
+const focusKey = ref('')
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 onMounted(() => {
-  const focus = Number(route.query.focus)
-  if (focus > 0) {
-    highlightId.value = focus
+  const f = route.query.focus
+  const key = String(Array.isArray(f) ? f[0] : f || '')
+  if (key) {
+    focusKey.value = key
     const rest = { ...route.query }
     delete rest.focus
     delete rest.keyword
     router.replace({ query: rest })
-    // Final review M-1: rows only exist after the first successful load — a nextTick
-    // scroll fired into the skeleton and always missed. Scroll when data lands instead
-    // (watch fires after the table renders; still one-shot for this navigation).
-    const stop = watch(
-      () => data.value !== null,
-      (ready) => {
-        if (!ready) return
-        stop()
-        nextTick(() => document.querySelector('[data-highlight]')?.scrollIntoView({ block: 'center' }))
-      },
-    )
-    highlightTimer = setTimeout(() => (highlightId.value = null), 2500)
   }
 })
 onUnmounted(() => {
@@ -193,6 +198,17 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
 })
 const list = computed(() => data.value?.list || [])
 const groups = computed(() => data.value?.groups || [])
+// ?focus=<key> → row highlight (declared after list: the watcher needs it live; immediate
+// covers the data-already-landed race, one-shot after a successful resolution)
+watch(list, (rows) => {
+  if (!focusKey.value || !rows?.length) return
+  const row = rows.find((r) => String(r.key || '') === focusKey.value)
+  if (!row) return
+  focusKey.value = ''
+  highlightId.value = row.id
+  nextTick(() => document.querySelector('[data-highlight]')?.scrollIntoView({ block: 'center' }))
+  highlightTimer = setTimeout(() => (highlightId.value = null), 2500)
+}, { immediate: true })
 const dlg = ref(false)
 const saving = ref(false)
 
@@ -226,9 +242,16 @@ const { form, errors, run, reset } = useForm(
   { id: null as number | null, name: '', description: '', group_name: '开发', start_date: '', end_date: '' },
 )
 
-// Jump to that project's repo list: ?project= is adopted by the Layout syncer as the globally selected project (§4.2)
+// Jump to that project's repo list: ?project=<key> is adopted by the Layout syncer as the globally selected project (§4.2)
 function goRepos(row: any) {
-  router.push({ path: '/materials/repos', query: { project: String(row.id) } })
+  if (!row.key) return
+  router.push({ path: '/materials/repos', query: { project: String(row.key) } })
+}
+// Key badge copy affordance (same contract as the Features list)
+async function copyKey(key?: string) {
+  if (!key) return
+  const ok = await copyText(key)
+  toast(ok ? t('common.copied') : t('common.copyFailed'), ok ? 'success' : 'error')
 }
 // No permission guards: every write entry is a DeniedButton, which intercepts a denied
 // click with an explaining toast before these handlers can run (disabled-semantics matrix).

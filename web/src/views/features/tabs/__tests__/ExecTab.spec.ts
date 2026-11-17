@@ -17,7 +17,9 @@ vi.mock('../../../../api/http', () => ({
   errMsg: vi.fn((e: any) => e?.response?.data?.error || e?.message || 'api error'),
 }))
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
-vi.mock('vue-router', () => ({ useRouter: () => routerMock }))
+// human-key cutover: the tab reads the page's :pkey for the nested pipeline route
+const routeMock = vi.hoisted(() => ({ params: { pkey: 'P0001' }, query: {} as Record<string, string> }))
+vi.mock('vue-router', () => ({ useRouter: () => routerMock, useRoute: () => routeMock }))
 
 import ExecTab from '../ExecTab.vue'
 import { api } from '../../../../api/http'
@@ -25,7 +27,7 @@ import { api } from '../../../../api/http'
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 
 const p = (id: number, feature_id: number, status = 'running', stage = 'coding') => ({
-  id, feature_id, status, stage, branch_name: `feat/${id}-branch`, created_at: '2026-11-14 09:30',
+  id, key: `PL${String(id).padStart(4, '0')}`, feature_id, status, stage, branch_name: `feat/${id}-branch`, created_at: '2026-11-14 09:30',
 })
 
 function mountTab(featureId: number | string = 7) {
@@ -60,7 +62,7 @@ describe('ExecTab', () => {
     await flushPromises()
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(w.find('p.text-error').exists()).toBe(false)
-    expect(w.text()).toContain('#5')
+    expect(w.text()).toContain('PL0005')
     w.unmount()
   })
 
@@ -89,17 +91,17 @@ describe('ExecTab', () => {
     await flushPromises()
     const rows = w.findAll('tbody tr')
     expect(rows).toHaveLength(1)
-    expect(rows[0].text()).toContain('#5')
+    expect(rows[0].text()).toContain('PL0005')
     expect(rows[0].text()).toContain('feat/5-branch')
     expect(rows[0].text()).toContain('成功') // pipelineStatusName('success')
     // 4 stage dots per row (PIPELINE_STAGES)
     expect(rows[0].findAll('.status')).toHaveLength(4)
 
     await rows[0].trigger('click')
-    expect(routerMock.push).toHaveBeenCalledWith('/pipelines/5')
+    expect(routerMock.push).toHaveBeenCalledWith('/projects/P0001/pipelines/PL0005')
     routerMock.push.mockClear()
     await rows[0].trigger('keydown', { key: 'Enter' })
-    expect(routerMock.push).toHaveBeenCalledWith('/pipelines/5')
+    expect(routerMock.push).toHaveBeenCalledWith('/projects/P0001/pipelines/PL0005')
     w.unmount()
   })
 

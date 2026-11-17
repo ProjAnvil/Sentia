@@ -7,7 +7,7 @@
 
     <!-- Feature status gate: only planned / implementing can dispatch (same basis as backend validation) -->
     <div v-if="feature && !canDispatch" role="alert" class="alert alert-warning text-sm mt-4">
-      <span>{{ t('pn.stateGate', { id: feature.id, title: feature.title, state: feature.state }) }}</span>
+      <span>{{ t('pn.stateGate', { key: feature.key, title: feature.title, state: feature.state }) }}</span>
     </div>
 
     <ul class="steps w-full mt-4">
@@ -26,7 +26,7 @@
           <legend class="fieldset-legend">Feature</legend>
           <select v-model="featureId" class="select select-bordered w-full" :disabled="loadingFeatures">
             <option :value="null" disabled>{{ loadingFeatures ? t('pn.loadingFeatures') : t('pn.pickFeature') }}</option>
-            <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}（{{ featureStateName(f.state) }}）</option>
+            <option v-for="f in features" :key="f.id" :value="f.id">{{ f.key || `#${f.id}` }} {{ f.title }}（{{ featureStateName(f.state) }}）</option>
           </select>
           <p v-if="!features.length && !loadingSpecs && !loadingFeatures" class="text-xs text-base-content/40">{{ t('pn.noFeatures') }}</p>
         </fieldset>
@@ -43,7 +43,7 @@
                the backend takes the shard's latest frozen version); when the feature has shards, the legacy full group is not a dispatch baseline -->
           <div v-else-if="wizardSpecGroups.length" class="space-y-2">
             <div v-for="g in wizardSpecGroups" :key="g.srId" class="rounded border border-base-200">
-              <div class="text-xs font-semibold px-3 py-1.5 bg-base-200/50 rounded-t" :title="g.srId > 0 ? `SR${g.srId}` : undefined">{{ specGroupLabel(g) }}</div>
+              <div class="text-xs font-semibold px-3 py-1.5 bg-base-200/50 rounded-t" :title="g.srId > 0 ? sysreqKeyOf(g.srId) : undefined">{{ specGroupLabel(g) }}</div>
               <div class="flex flex-col divide-y divide-base-200">
                 <label v-if="g.srId > 0" class="label cursor-pointer justify-start gap-2 px-3 py-1.5" :title="t('pn.shardRefTitle')">
                   <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:`" />
@@ -140,8 +140,8 @@
         <h4 class="font-semibold">{{ t('pn.summaryTitle') }}</h4>
         <table class="table table-zebra table-sm">
           <tbody>
-            <tr><td class="w-32 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
-            <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
+            <tr><td class="w-32 text-base-content/60">Feature</td><td class="text-sm"><span class="font-mono">{{ feature?.key }}</span> {{ feature?.title }}</td></tr>
+            <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">{{ selectedShard.key }}</span></td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFrozen') }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">{{ t('pn.notFrozen') }}</span></td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.repoBranchRow') }}</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.executorRow') }}</td><td class="text-sm">{{ executor }}</td></tr>
@@ -167,8 +167,8 @@
     <AppModal :open="confirmDlg" :title="t('pn.confirmTitle')" @close="confirmDlg = false">
       <table class="table table-zebra table-sm">
         <tbody>
-          <tr><td class="w-28 text-base-content/60">Feature</td><td class="text-sm">#{{ featureId }} {{ feature?.title }}</td></tr>
-          <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">SR{{ selectedShard.id }}</span></td></tr>
+          <tr><td class="w-28 text-base-content/60">Feature</td><td class="text-sm"><span class="font-mono">{{ feature?.key }}</span> {{ feature?.title }}</td></tr>
+          <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">{{ selectedShard.key }}</span></td></tr>
           <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFrozen') }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">{{ t('pn.notFrozen') }}</span></td></tr>
           <tr><td class="text-base-content/60">{{ t('pn.repoBranchRow') }}</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
           <tr><td class="text-base-content/60">{{ t('pn.executorRow') }}</td><td class="text-sm">{{ executor }}</td></tr>
@@ -223,11 +223,12 @@ import RepoPicker from '../ui/RepoPicker.vue'
 import { useForm } from '../ui/useForm'
 import { featureStateName, rbacDeniedText } from '../ui/labels'
 import { groupSpecVersions, specGroupLabel, type SpecGroup, type SpecVerRow } from '../ui/specGroups'
+import { projectKeyOf } from '../ui/entityKeys'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 
-interface FeatureRow { id: number; title: string; state: string }
-interface SysReqRow { id: number; repo_id: number; repo_name: string; title: string; requirement_id?: number }
+interface FeatureRow { id: number; key?: string; project_id?: number; title: string; state: string }
+interface SysReqRow { id: number; key?: string; repo_id: number; repo_name: string; title: string; requirement_id?: number }
 interface RepoRow { id: number; name: string; default_branch: string; description?: string }
 interface ExecutorRow { name: string; available: boolean; reason: string }
 
@@ -367,6 +368,10 @@ watch(repoShards, (list) => {
 
 const snippet = (s: string) => (s || '').slice(0, 100).replace(/\s+/g, ' ')
 
+// SR-key display through the loaded sysreq rows; SR<id> only when the row is gone (a padded
+// id would fabricate a key that may not match the issued one)
+const sysreqKeyOf = (srId: number) => sysreqs.value.find((s) => s.id === srId)?.key || `SR${srId}`
+
 async function next() {
   if (!canNext.value) return
   // Unfrozen versions can be selected, but leaving step 1 needs a second confirmation (final submission stays gated; only for previewing later steps).
@@ -439,10 +444,17 @@ async function submit() {
       body.spec_version = selSpecVer.value!
     }
     const { data } = await createPipeline(body)
-    toast(t('pn.createdToast', { id: data.id }), 'success')
+    toast(t('pn.createdToast', { key: data.key }), 'success')
     submitErr.value = ''
     confirmDlg.value = false
-    router.push(`/pipelines/${data.id}`)
+    // Nested key route: pkey from the wizard's feature project (option store first, cached
+    // bridge as fallback), fkey/plkey straight off the loaded rows.
+    const fProjectId = feature.value?.project_id
+    const pkey = fProjectId
+      ? project.projects.find((p) => p.id === fProjectId)?.key || (await projectKeyOf(fProjectId))
+      : undefined
+    if (pkey) router.push(`/projects/${pkey}/pipelines/${data.key}`)
+    else router.back()
   } catch (e) {
     // 409 conflicts (e.g. a pipeline already running for the repo) show inline in the modal, which stays
     // open for re-picking/retrying; other errors are toasted uniformly by the http interceptor.
@@ -502,10 +514,11 @@ function defaultSpecPick(): string {
 onMounted(async () => {
   project.ensureLoaded() // picker facet options (cached store; failures degrade to no facet)
   const q = route.query.feature
-  const qid = Number(Array.isArray(q) ? q[0] : q)
+  const qkey = (Array.isArray(q) ? q[0] : q) || ''
   await loadFeatures()
-  // Entry query: /pipelines/new?feature=<id>; after preselecting it can still be changed in step 1.
-  if (qid > 0) featureId.value = qid
+  // Entry query: /pipelines/new?feature=<feature KEY> — matched against the loaded feature
+  // rows' keys; after preselecting it can still be changed in step 1.
+  if (qkey) featureId.value = features.value.find((f) => f.key === qkey)?.id ?? null
 })
 
 // E2: features fetched independently (failure shows step 1's inline ErrorState, retryable on its own)

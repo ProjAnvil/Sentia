@@ -17,16 +17,16 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/defects">{{ t('menu.defects') }}</router-link></li>
-          <li class="opacity-60" aria-current="page">#{{ defect.id }} {{ defect.title }}</li>
+          <li class="opacity-60" aria-current="page"><span class="badge badge-ghost badge-sm font-mono">{{ defect.key }}</span> {{ defect.title }}</li>
         </ul>
       </div>
 
-      <!-- Header card: id + title + severity/status badges + linkage chips + flow actions -->
+      <!-- Header card: key + title + severity/status badges + linkage chips + flow actions -->
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-5">
           <div class="flex items-start gap-3 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap min-w-0">
-              <h3 class="text-lg font-bold truncate">#{{ defect.id }} {{ defect.title }}</h3>
+              <h3 class="text-lg font-bold truncate"><span class="badge badge-ghost badge-sm font-mono align-middle">{{ defect.key }}</span> {{ defect.title }}</h3>
               <span class="badge" :class="defectSeverityBadgeClass(defect.severity)">{{ defectSeverityName(defect.severity) }}</span>
               <span class="badge" :class="defectStatusBadgeClass(defect.status)">{{ defectStatusName(defect.status) }}</span>
             </div>
@@ -48,7 +48,8 @@
             </div>
           </div>
 
-          <!-- Linkage chips (spec §11): feature / repo always (when set); pipeline run + test case only when non-zero -->
+          <!-- Linkage chips (spec §11): feature / repo always (when set); pipeline run + test case only when non-zero.
+               Labels prefer the carried title/name; keys resolve through jumpEntity's cached bridges on click. -->
           <div class="flex items-center gap-1.5 mt-2 flex-wrap">
             <button
               v-if="defect.feature_id"
@@ -62,18 +63,18 @@
               :title="t('defect.viewRepo')"
               @click="jumpEntity(router, 'repo', defect.repo_id, defect.repo_name)"
             >{{ defect.repo_name || `#${defect.repo_id}` }}</button>
-            <router-link
+            <button
               v-if="defect.pipeline_run_id"
-              :to="`/pipelines/${defect.pipeline_run_id}`"
-              class="badge badge-ghost badge-sm hover:badge-primary"
+              class="badge badge-ghost badge-sm hover:badge-primary cursor-pointer"
               :title="t('defect.viewPipeline')"
-            >{{ t('defect.pipelineChip', { id: defect.pipeline_run_id }) }}</router-link>
+              @click="goPipeline"
+            >{{ t('defect.pipelineChip', { key: pipelineKey || `#${defect.pipeline_run_id}` }) }}</button>
             <button
               v-if="defect.test_case_id"
               class="badge badge-ghost badge-sm hover:badge-primary"
               :title="t('defect.viewCase')"
               @click="jumpEntity(router, 'testcase', defect.test_case_id)"
-            >{{ t('defect.caseChip', { id: defect.test_case_id }) }}</button>
+            >{{ t('defect.caseChip', { key: caseKey || `#${defect.test_case_id}` }) }}</button>
             <span class="text-xs text-base-content/50">{{ t('defect.metaLine', { source: sourceName(defect.source), by: defect.created_by, created: fmtTime(defect.created_at), updated: fmtTime(defect.updated_at) }) }}</span>
           </div>
         </div>
@@ -168,7 +169,7 @@
               :aria-describedby="errors.feature_id ? 'err-dd-feature' : undefined"
             >
               <option :value="0" disabled>{{ t('defect.pickFeature') }}</option>
-              <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
+              <option v-for="f in features" :key="f.id" :value="f.id">{{ f.key || `#${f.id}` }} {{ f.title }}</option>
             </select>
             <p v-if="errors.feature_id" id="err-dd-feature" class="text-xs text-error mt-1" role="alert">{{ t('defect.errFeature') }}</p>
           </fieldset>
@@ -223,6 +224,7 @@ import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { jumpEntity } from '../ui/jump'
+import { entityKeyOf, pipelineUrl, resolveDefectByKeys } from '../ui/entityKeys'
 import {
   DEFECT_SEVERITIES,
   defectSeverityName, defectSeverityBadgeClass, defectStatusName, defectStatusBadgeClass, rbacDeniedText,
@@ -239,17 +241,41 @@ const canWrite = computed(() => auth.can('defect:write'))
 const isAdmin = computed(() => !!auth.user?.is_admin)
 const deniedText = rbacDeniedText(['defect:write'])
 
-const id = computed(() => Number(route.params.id))
+// Human-key cutover: the route addresses the defect by /projects/:pkey/defects/:dkey; the
+// numeric id resolves through the project's defect list (entityKeys), then every API call
+// below keeps using it.
+const id = ref(0)
 const events = ref<DefectEvent[]>([])
+// Linkage-chip key labels (pipeline run / test case), warmed async from the cached bridges
+const pipelineKey = ref('')
+const caseKey = ref('')
 
-// One fetcher loads defect + events in parallel (both _silent: failures surface via ErrorState, no toast);
-// route param changes drop old data and return to the skeleton (useAsyncPage watchDeps)
+// One fetcher resolves the keys then loads defect + events in parallel (both _silent: failures
+// surface via ErrorState, no toast); route param changes drop old data and return to the
+// skeleton (useAsyncPage watchDeps). The project's defect list already returns full rows, so
+// the resolved row doubles as the defect payload.
 const { data: defectRef, loading, error, notFound, reload } = useAsyncPage(async () => {
-  const [d, e] = await Promise.all([getDefect(id.value, true), listDefectEvents(id.value, true)])
+  const ref = await resolveDefectByKeys(String(route.params.pkey || ''), String(route.params.dkey || ''))
+  if (!ref) throw Object.assign(new Error('defect key not found'), { response: { status: 404 } })
+  id.value = ref.id
+  const [d, e] = await Promise.all([getDefect(ref.id, true), listDefectEvents(ref.id, true)])
   events.value = (e.data || []) as DefectEvent[]
-  return d.data as Defect
-}, { watchDeps: () => route.params.id })
+  // warm chip labels (fire-and-forget; the chips keep their #id fallback until resolved)
+  pipelineKey.value = ''
+  caseKey.value = ''
+  const d0 = d.data as Defect
+  if (d0.pipeline_run_id) void entityKeyOf('pipeline', d0.pipeline_run_id).then((k) => k && (pipelineKey.value = k))
+  if (d0.test_case_id) void entityKeyOf('testcase', d0.test_case_id).then((k) => k && (caseKey.value = k))
+  return d0
+}, { watchDeps: () => [route.params.pkey, route.params.dkey] })
 const defect = computed(() => defectRef.value as Defect)
+
+// Pipeline chip: nested key route via the cached bridges (async click, jumpEntity pattern)
+async function goPipeline() {
+  if (!defect.value?.pipeline_run_id) return
+  const url = await pipelineUrl(defect.value.pipeline_run_id)
+  if (url) router.push(url)
+}
 
 // Local datetime (YYYY-MM-DD HH:mm) for the meta line and history rows
 function fmtTime(v: string): string {

@@ -53,18 +53,26 @@
       @retry="load"
     >
       <template #columns>
-        <th>ID</th><th>{{ t('feat.colTitle') }}</th><th>{{ t('feat.colProject') }}</th><th>{{ t('feat.colState') }}</th><th>{{ t('feat.colSprint') }}</th><th>{{ t('feat.colCreator') }}</th>
+        <th>{{ t('common.colKey') }}</th><th>{{ t('feat.colTitle') }}</th><th>{{ t('feat.colProject') }}</th><th>{{ t('feat.colState') }}</th><th>{{ t('feat.colSprint') }}</th><th>{{ t('feat.colCreator') }}</th>
       </template>
       <template #row="{ row }">
         <!-- B1: keyboard path for clickable rows (tabindex + enter + aria-label) -->
         <tr
           class="hover cursor-pointer"
           tabindex="0"
-          :aria-label="t('feat.viewFeature', { id: row.id, title: row.title })"
-          @click="$router.push(`/features/${row.id}`)"
-          @keydown.enter="$router.push(`/features/${row.id}`)"
+          :aria-label="t('feat.viewFeature', { key: row.key, title: row.title })"
+          @click="goFeature(row)"
+          @keydown.enter="goFeature(row)"
         >
-          <td>{{ row.id }}</td>
+          <td>
+            <!-- key badge: click copies (row click navigates, so .stop keeps the two apart) -->
+            <button
+              class="badge badge-ghost badge-sm font-mono cursor-pointer"
+              :title="t('common.copyKey', { key: row.key })"
+              :aria-label="t('common.copyKey', { key: row.key })"
+              @click.stop="copyKey(row.key)"
+            >{{ row.key || `#${row.id}` }}</button>
+          </td>
           <td>{{ row.title }}</td>
           <td>{{ row.project_name }}</td>
           <td><span class="badge badge-sm" :class="featureStateBadgeClass(row.state)">{{ featureStateName(row.state) }}</span></td>
@@ -180,6 +188,8 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast } from '../ui/feedback'
+import { copyText } from '../ui/clipboard'
+import { projectKeyOf } from '../ui/entityKeys'
 import { useServerPage } from '../ui/useServerPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
@@ -235,12 +245,28 @@ const { form, errors, run, reset } = useForm(
   { project_id: null as number | null, title: '', description: '', iteration_id: null as number | null },
 )
 
-// Option list for the create/kickoff dialogs (registry small table, legacy bare array)
+// Option list for the create/kickoff dialogs (registry small table, legacy bare array).
+// Human-key cutover: rows also feed the project_id → project key lookup the row-navigation
+// below needs (option-store bridge as fallback when this fetch lost the race).
 const projects = ref<any[]>([])
 function loadProjects() {
   api.get('/projects', { _silent: true }).then(({ data }: any) => {
     projects.value = data || []
   }).catch(() => { /* dialogs degrade to an empty project select */ })
+}
+
+// Nested key route builder: /projects/<pkey>/features/<fkey>
+async function pkeyOf(projectId: number): Promise<string | undefined> {
+  return projects.value.find((p) => p.id === projectId)?.key || projectKeyOf(projectId)
+}
+async function goFeature(row: { id: number; key?: string; project_id: number }) {
+  const pkey = await pkeyOf(row.project_id)
+  if (pkey && row.key) router.push(`/projects/${pkey}/features/${row.key}`)
+}
+async function copyKey(key?: string) {
+  if (!key) return
+  const ok = await copyText(key)
+  toast(ok ? t('common.copied') : t('common.copyFailed'), ok ? 'success' : 'error')
 }
 
 function clearFilters() {
@@ -262,7 +288,8 @@ async function create() {
     try {
       const { data } = await api.post('/features', form)
       dlg.value = false
-      router.push(`/features/${data.id}`)
+      const pkey = await pkeyOf(data.project_id)
+      if (pkey && data.key) router.push(`/projects/${pkey}/features/${data.key}`)
     } catch (e) {
       toast(errMsg(e), 'error')
     } finally {
@@ -290,6 +317,9 @@ const kickStep = ref(0)
 const kickFailed = ref(0)
 const kickErr = ref('')
 const createdId = ref<number | null>(null)
+// created feature's key + project id — the deep-link navigation target after the run starts
+const createdKey = ref('')
+const createdProjectId = ref<number | null>(null)
 const createdTitle = ref('')
 const prdChars = ref(0)
 const kickSteps = computed(() => [t('feat.stepCreate'), t('feat.stepParse'), t('feat.stepRun')])
@@ -303,7 +333,7 @@ const retryText = computed(() =>
 const kickErrorText = computed(() => {
   const msg = kickErr.value
   if (kickFailed.value === 1) return t('feat.errStep1', { msg })
-  if (kickFailed.value === 2) return t('feat.errStep2', { title: createdTitle.value, id: createdId.value, msg })
+  if (kickFailed.value === 2) return t('feat.errStep2', { title: createdTitle.value, key: createdKey.value, msg })
   if (kickFailed.value === 3) return t('feat.errStep3', { chars: prdChars.value, msg })
   return ''
 })
@@ -326,6 +356,8 @@ function openKickoff() {
   kickFailed.value = 0
   kickErr.value = ''
   createdId.value = null
+  createdKey.value = ''
+  createdProjectId.value = null
   createdTitle.value = ''
   prdChars.value = 0
   kickoffDlg.value = true
@@ -334,7 +366,7 @@ function openKickoff() {
 // Closing the dialog in a failed state: feature kept → toast (with a "go upload" action, P2-3 action slot); silent when step 1 failed (no entity)
 function closeKickoff() {
   if (kickFailed.value && createdId.value) {
-    toast(t('feat.keptToast', { title: createdTitle.value, id: createdId.value }), 'info', {
+    toast(t('feat.keptToast', { title: createdTitle.value, key: createdKey.value }), 'info', {
       action: { label: t('feat.goUpload'), onClick: goFeaturePage },
     })
   }
@@ -343,7 +375,11 @@ function closeKickoff() {
 
 function goFeaturePage() {
   kickoffDlg.value = false
-  if (createdId.value) router.push(`/features/${createdId.value}`)
+  if (createdId.value && createdKey.value && createdProjectId.value) {
+    void pkeyOf(createdProjectId.value).then((pkey) => {
+      if (pkey) router.push(`/projects/${pkey}/features/${createdKey.value}`)
+    })
+  }
 }
 
 async function kickoffStart() {
@@ -370,6 +406,8 @@ async function kickoffStart() {
         description: '',
       })
       createdId.value = feat.id
+      createdKey.value = feat.key || ''
+      createdProjectId.value = feat.project_id ?? kickoff.value.project_id ?? null
       createdTitle.value = feat.title || kickoff.value.title
     }
 
@@ -391,7 +429,7 @@ async function kickoffStart() {
     kickStep.value = 4
     toast(t('feat.kickoffDoneToast', { chars: prd.chars }), 'success')
     kickoffDlg.value = false
-    router.push(`/features/${createdId.value}`)
+    await goFeaturePage()
   } catch (e) {
     kickFailed.value = kickStep.value
     kickErr.value = errMsg(e)

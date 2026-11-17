@@ -8,7 +8,7 @@
       <!-- Feature: locked to read-only text in edit mode -->
       <fieldset v-if="editing" class="fieldset">
         <legend class="fieldset-legend">{{ t('tcdialog.feature') }}</legend>
-        <p class="text-sm py-1">#{{ caseRow?.feature_id }} {{ featureTitle }}</p>
+        <p class="text-sm py-1"><span v-if="featureKeyLabel" class="font-mono text-xs mr-1">{{ featureKeyLabel }}</span>{{ featureTitle }}</p>
       </fieldset>
       <fieldset v-else class="fieldset">
         <legend class="fieldset-legend">Feature<span class="text-error" aria-hidden="true">*</span></legend>
@@ -20,7 +20,7 @@
           :aria-describedby="errors.feature_id ? 'err-feature_id' : undefined"
         >
           <option :value="null" disabled>{{ t('tcdialog.pickFeature') }}</option>
-          <option v-for="f in features" :key="f.id" :value="f.id">#{{ f.id }} {{ f.title }}</option>
+          <option v-for="f in features" :key="f.id" :value="f.id">{{ f.key || `#${f.id}` }} {{ f.title }}</option>
         </select>
         <p v-if="errors.feature_id" :id="'err-feature_id'" class="text-xs text-error mt-1" role="alert">{{ t('tcdialog.errFeature') }}</p>
       </fieldset>
@@ -102,6 +102,11 @@ const loadingRow = ref(false)
 const editing = computed(() => !!props.caseId)
 const featureTitle = computed(
   () => features.value.find((f) => f.id === (caseRow.value?.feature_id ?? props.presetFeatureId))?.title || '',
+)
+// human-key cutover: the locked edit-mode line shows the feature KEY (the #id fallback only
+// covers an option row that never loaded)
+const featureKeyLabel = computed(
+  () => features.value.find((f) => f.id === (caseRow.value?.feature_id ?? props.presetFeatureId))?.key || '',
 )
 
 const { form, errors, submitting, run, reset } = useForm(

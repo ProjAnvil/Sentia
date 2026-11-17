@@ -47,9 +47,9 @@ function mountCard(f: {
   canConfirm?: boolean
   templateVersions?: string
 } = {}) {
-  const runs = ref<any[]>(f.runs ?? [{ id: 5, status: f.runStatus ?? 'waiting_gate', template_versions: f.templateVersions }])
+  const runs = ref<any[]>(f.runs ?? [{ id: 5, key: 'WR0005', status: f.runStatus ?? 'waiting_gate', template_versions: f.templateVersions }])
   const nodes = ref<Record<number, any[]>>(f.nodes ?? NODES)
-  const sysreqs = ref<any[]>(f.sysreqs ?? [{ id: 11, repo_name: 'core-banking', title: '余额查询分片' }])
+  const sysreqs = ref<any[]>(f.sysreqs ?? [{ id: 11, key: 'SR0011', repo_name: 'core-banking', title: '余额查询分片' }])
   const activeRun = ref<number | null>(f.activeRun ?? 5)
   const canWrite = computed(() => f.canWrite ?? true)
   const canConfirm = computed(() => f.canConfirm ?? true)
@@ -156,7 +156,8 @@ describe('WorkflowCard', () => {
     expect(w.findAll('select').filter((s) => s.attributes('aria-label') === 'B4 驳回分片')).toHaveLength(0)
     await sel.setValue('B4')
     const shard = w.findAll('select').find((s) => s.attributes('aria-label') === 'B4 驳回分片')!
-    expect(shard.findAll('option').map((o) => o.text())).toEqual(['整节点（不分片）', 'B4:SR11 · core-banking 余额查询分片'])
+    // label shows the shard's SR key (numeric id stays the machine value, B4:SR{id} protocol)
+    expect(shard.findAll('option').map((o) => o.text())).toEqual(['整节点（不分片）', 'SR0011 · core-banking 余额查询分片'])
   })
 
   it('failed node renders the rerun action gated by canWrite', async () => {
@@ -183,7 +184,7 @@ describe('WorkflowCard', () => {
     const paused = mountCard({ runStatus: 'paused' })
     expect(paused.w.text()).toContain('恢复')
     const banner = paused.w.find('[role="status"]')
-    expect(banner.text()).toContain('Run #5 已手动暂停：节点进度保留')
+    expect(banner.text()).toContain('Run WR0005 已手动暂停：节点进度保留')
     const gateStep = paused.w.findAll('li.step').find((s) => s.text().includes('B5'))!
     expect(gateStep.classes()).toContain('step-warning')
   })

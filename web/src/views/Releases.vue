@@ -60,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
@@ -86,14 +86,16 @@ const dlg = ref(false)
 const current = ref<any>(null)
 const busyId = ref<number | null>(null)
 
-// P1-7 jump context (release entity target page)
+// P1-7 jump context (release entity target page). Human-key cutover: ?focus=<key> resolves
+// to the row id once the list lands.
 const highlightId = ref<number | null>(null)
+const focusKey = ref('')
 onMounted(() => {
-  const focus = Number(route.query.focus)
+  const f = route.query.focus
   const kw = route.query.keyword
   if (kw) keyword.value = String(kw)
-  if (focus > 0) highlightId.value = focus
-  if (focus > 0 || kw) router.replace({ query: {} })
+  focusKey.value = String(Array.isArray(f) ? f[0] : f || '')
+  if (focusKey.value || kw) router.replace({ query: {} })
 })
 
 const { data, loading, error, reload } = useAsyncPage(async () => {
@@ -101,6 +103,13 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
   return data || []
 })
 const list = computed(() => data.value || [])
+watch(list, (rows) => {
+  if (!focusKey.value || !rows?.length) return
+  const row = rows.find((r) => String(r.key || '') === focusKey.value)
+  if (!row) return
+  focusKey.value = ''
+  highlightId.value = row.id
+}, { immediate: true })
 
 const matchRelease = (row: any, kw: string) =>
   `${row.version} ${row.feature_title || ''}`.toLowerCase().includes(kw.toLowerCase())

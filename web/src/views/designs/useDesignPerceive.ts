@@ -92,6 +92,7 @@ export type PerceivePhase = 'idle' | 'running' | 'done' | 'partial_failed' | 'fa
 
 export interface RepoOption {
   id: number
+  key?: string
   name: string
 }
 

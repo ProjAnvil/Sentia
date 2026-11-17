@@ -33,14 +33,15 @@
       >
         <div class="card-body p-4">
           <div class="flex items-center gap-2 flex-wrap text-sm">
-            <!-- Feature deep link carries ?run= (FeatureDetail scrolls to / pins that run) -->
-            <router-link
+            <!-- Feature deep link carries ?run=<run key> (FeatureDetail scrolls to / pins that run);
+                 human-key cutover: the URL is the nested /projects/:pkey/features/:fkey form -->
+            <button
               class="link link-hover font-medium"
-              :to="`/features/${r.feature_id}?run=${r.id}`"
               :aria-label="t('workflows.viewFeature', { title: r.feature_name })"
               data-testid="wf-feature-link"
-            >{{ r.feature_name }}</router-link>
-            <span class="badge badge-ghost badge-xs font-mono">{{ t('workflows.runLabel', { id: r.id }) }}</span>
+              @click="goRun(r)"
+            >{{ r.feature_name }}</button>
+            <span class="badge badge-ghost badge-xs font-mono">{{ t('workflows.runLabel', { key: r.key }) }}</span>
             <span class="badge badge-xs" :class="runStatusBadgeClass(r.status)">{{ runStatusName(r.status) }}</span>
             <span v-if="isMyGroupGate(r)" class="badge badge-xs badge-warning" data-testid="wf-my-group">{{ t('workflows.badgeMyGroup') }}</span>
             <span v-if="isAssignedToMe(r)" class="badge badge-xs badge-info" data-testid="wf-assigned-me">{{ t('workflows.badgeAssignedToMe') }}</span>
@@ -123,8 +124,10 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
+import { featureRefOf, projectKeyOf } from '../ui/entityKeys'
 import { listAllRuns, assignNode } from '../api/workflows'
 import { getRunNodes } from '../api/features'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -176,6 +179,16 @@ const isMyGroupGate = (r: any) =>
 const isAssignedToMe = (r: any) => !!r.current?.assignee && r.current.assignee === auth.user?.name
 
 const canConfirm = computed(() => auth.can('gate:confirm'))
+
+// Deep link to the feature page pinning this run: nested key URL + ?run=<run key>
+// (human-key cutover; featureRefOf/projectKeyOf are session-cached id→key bridges)
+const router = useRouter()
+async function goRun(r: any) {
+  const ref = await featureRefOf(Number(r.feature_id))
+  if (!ref) return
+  const pkey = await projectKeyOf(ref.project_id)
+  if (pkey) router.push(`/projects/${pkey}/features/${ref.key}?run=${r.key}`)
+}
 
 // ---------- expandable chain ----------
 const expanded = ref<Record<number, boolean>>({})

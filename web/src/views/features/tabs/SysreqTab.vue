@@ -45,6 +45,12 @@ const shardSpecMap = computed(() => {
   return m
 })
 
+// Requirement trace label: entry title first, then the entry's BR key (loaded rows carry
+// keys), #id only when the row is gone from the loaded list entirely.
+function reqLabel(requirementId: number, title?: string): string {
+  return title || requirements.value.find((r: any) => r.id === requirementId)?.key || `#${requirementId}`
+}
+
 // Default-split availability judged by whether the requirement entry (B2 requirement_repos) already has attachments
 const hasRequirementRepos = computed(() => requirements.value.some((r) => (r.repos || []).length))
 
@@ -115,12 +121,12 @@ defineExpose({ openCreate: openSysreq, generateDefaults, generating })
                   class="badge badge-xs font-mono ml-1 hover:badge-primary"
                   :class="shardSpecMap.get(sr.id)!.frozen ? 'badge-outline' : 'badge-warning'"
                   :title="t('fd.shardSpecTitle', { version: shardSpecMap.get(sr.id)!.version, state: shardSpecMap.get(sr.id)!.frozen ? t('fd.specFrozenParen') : t('fd.specNotFrozenParen') })"
-                  @click="jumpEntity(router, 'spec', Number(fid), sr.title, { sr: String(sr.id) })"
+                  @click="jumpEntity(router, 'spec', Number(fid), sr.title, { sr: String(sr.key) })"
                 >spec v{{ shardSpecMap.get(sr.id)!.version }}</button>
               </td>
               <td class="text-xs">
                 <template v-if="sr.requirement_id">
-                  {{ sr.requirement_title || `#${sr.requirement_id}` }}
+                  {{ reqLabel(sr.requirement_id, sr.requirement_title) }}
                   <span v-if="reqAmbiguity(sr.requirement_id)" class="text-warning" :title="t('fd.ambiguityTitle', { text: reqAmbiguity(sr.requirement_id) })">⚠</span>
                 </template>
                 <span v-else class="text-base-content/40">{{ t('fd.technicalReq') }}</span>

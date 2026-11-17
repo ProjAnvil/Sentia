@@ -3,7 +3,7 @@ import type { AxiosRequestConfig } from 'axios'
 import { api } from './http'
 
 export interface Pipeline {
-  id: number; feature_id: number; repo_id: number; branch_name: string;
+  id: number; key?: string; feature_id: number; repo_id: number; branch_name: string;
   status: string; stage: string; spec_version: number; executor: string; created_by: string;
   error: string; pushed: boolean; test_summary?: { passed: number; failed: number }; created_at: string
 }

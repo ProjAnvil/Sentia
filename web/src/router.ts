@@ -8,18 +8,27 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: '', component: () => import('./views/Dashboard.vue') },
       { path: 'features', component: () => import('./views/Features.vue') },
-      { path: 'features/:id', component: () => import('./views/FeatureDetail.vue') },
+      // Human-key cutover (direct, no redirects): detail routes nest under the project and
+      // address entities by key — /projects/P0001/features/F0007. Detail components resolve
+      // keys → numeric ids through the existing list APIs (ui/entityKeys.ts); API calls keep
+      // using numeric ids. The static 'projects' redirect below only matches the bare
+      // /projects path (different depth), so no conflict with 'projects/:pkey'.
+      { path: 'projects/:pkey', component: () => import('./views/ProjectDetail.vue') },
+      { path: 'projects/:pkey/features/:fkey', component: () => import('./views/FeatureDetail.vue') },
+      { path: 'projects/:pkey/defects/:dkey', component: () => import('./views/DefectDetail.vue') },
+      { path: 'projects/:pkey/pipelines/:plkey', component: () => import('./views/PipelineDetail.vue') },
       // System requirements page (sidebar IA §5): global list of feature×repo requirement units; ?view=executions = running view
       { path: 'system-requirements', component: () => import('./views/SystemRequirements.vue') },
       // Workflows page (2026-11-15): the global B1-B8 run list — waiting gates first,
       // expandable chain per run, gate assignment (approval itself stays on FeatureDetail)
       { path: 'workflows', component: () => import('./views/Workflows.vue') },
       // sidebar IA §4: the global /pipelines list migrates into system-requirements' executions
-      // view; the route redirects (old addresses/bookmarks keep working). /pipelines/new and
-      // /pipelines/:id stay real routes (deep links + the FeatureDetail executions-tab entries).
+      // view; the route redirects (old addresses/bookmarks keep working). /pipelines/new stays a
+      // real route; pipeline detail lives at /projects/:pkey/pipelines/:plkey (human-key cutover).
       { path: 'pipelines', redirect: { path: '/system-requirements', query: { view: 'executions' } } },
+      // /pipelines/new stays a flat route (the wizard is project-agnostic until a feature is
+      // picked); the detail route moved to /projects/:pkey/pipelines/:plkey above.
       { path: 'pipelines/new', component: () => import('./views/PipelinesNew.vue') },
-      { path: 'pipelines/:id', component: () => import('./views/PipelineDetail.vue') },
       { path: 'apis', component: () => import('./views/APIs.vue') },
       // Design pages renamed to /design/* (platform hardening §3: URLs must not leak the
       // redis-keys implementation noun; the essence is cache design). Legacy paths removed
@@ -30,7 +39,6 @@ const routes: RouteRecordRaw[] = [
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
       // Defects (sidebar IA §11): list + detail; menu sits between test-cases and releases
       { path: 'defects', component: () => import('./views/Defects.vue') },
-      { path: 'defects/:id', component: () => import('./views/DefectDetail.vue') },
       { path: 'sprints', component: () => import('./views/Sprints.vue') },
       { path: 'releases', component: () => import('./views/Releases.vue') },
       { path: 'chat', component: () => import('./views/Chat.vue') },
