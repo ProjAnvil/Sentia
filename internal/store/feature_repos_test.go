@@ -30,7 +30,8 @@ func openMaterialStore(t *testing.T) *Store {
 		&model.Requirement{}, &model.RequirementRepo{},
 		&model.FeatureRepo{}, &model.SystemRequirement{},
 		&model.Release{}, &model.TestCase{}, &model.AgentPipeline{},
-		&model.Defect{}, &model.DefectEvent{}); err != nil {
+		&model.Defect{}, &model.DefectEvent{},
+		&model.PRDDocument{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{db: db}

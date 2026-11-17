@@ -5370,15 +5370,17 @@ func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
 		if err != nil {
 			return bodyErr(c, err)
 		}
-		text, err = prddoc.ExtractFile(fh.Filename, data)
+		res, err := prddoc.ExtractFile(fh.Filename, data)
 		if err != nil {
 			return bodyErr(c, err)
 		}
+		text = res.Markdown
 	} else if url := c.FormValue("url"); url != "" {
-		text, err = prddoc.FetchURL(url)
+		res, err := prddoc.FetchURL(url)
 		if err != nil {
 			return bodyErr(c, err)
 		}
+		text = res.Markdown
 	} else {
 		return bodyErr(c, errors.New("missing file or url"))
 	}

@@ -1,113 +1,110 @@
-// Package prddoc parses PRD inputs: PDF text extraction (ledongthuc/pdf, pure Go),
-// plain-text/Markdown reading, URL fetching (outbound redaction and size limits).
+// Package prddoc parses PRD inputs (PRD multiformat upload spec §3): PDF (text via
+// ledongthuc/pdf + embedded images via pdfcpu), DOCX (self-built zip+XML), XLSX
+// (excelize iterator), plain-text/Markdown, and URL fetching. The package stays LLM-free —
+// extracted images are handed to the server-side Transcriber implementation.
 package prddoc
 
 import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	pdf "github.com/ledongthuc/pdf"
 )
 
 const (
 	MaxUploadBytes = 20 << 20 // 20MB
 	MaxFetchBytes  = 5 << 20  // 5MB
+	MaxPDFPages    = 500
+	MaxImages      = 10    // per document, sent to transcription
+	MaxImageBytes  = 5 << 20 // per image
+	MaxZipBytes    = 100 << 20 // decompressed budget for docx/xlsx (zip-bomb guard)
+	MaxSheetRows   = 2000  // xlsx rows per sheet, truncated beyond
 )
 
-// ExtractFile parses an uploaded file into text by extension.
-func ExtractFile(filename string, data []byte) (string, error) {
+// ExtractedImage is one image handed to the vision transcription stage (base64 happens
+// at the caller; Source-ish metadata rides the placeholder text in Markdown instead).
+type ExtractedImage struct {
+	Data     []byte
+	MimeType string // image/png | image/jpeg
+}
+
+// ExtractResult is the product of one source file: markdown body with inline [图N]
+// placeholders, extracted (whitelisted, budgeted) images, and human-readable skip notes
+// the caller merges into prd_documents.degraded.
+type ExtractResult struct {
+	Markdown string
+	Tables   int
+	Images   []ExtractedImage
+	Skipped  []string
+}
+
+// Transcriber turns one extracted image into markdown text (transcription semantics).
+// The production implementation lives in the server assembly layer on top of the
+// langchain fork's ImageBlock; prddoc only declares the seam to stay unit-testable.
+type Transcriber interface {
+	Transcribe(img ExtractedImage) (string, error)
+}
+
+// ExtractFile parses an uploaded file into the extraction product by extension.
+func ExtractFile(filename string, data []byte) (ExtractResult, error) {
 	if len(data) > MaxUploadBytes {
-		return "", fmt.Errorf("file exceeds %dMB limit", MaxUploadBytes>>20)
+		return ExtractResult{}, fmt.Errorf("file exceeds %dMB limit", MaxUploadBytes>>20)
 	}
 	ext := strings.ToLower(filepath.Ext(filename))
 	switch ext {
 	case ".pdf":
 		return extractPDF(data)
+	case ".docx":
+		return extractDOCX(data)
+	case ".xlsx":
+		return extractXLSX(data)
 	case ".txt", ".md", ".markdown":
 		if !utf8.Valid(data) {
-			return "", fmt.Errorf("%s is not UTF-8 text", ext)
+			return ExtractResult{}, fmt.Errorf("%s is not UTF-8 text", ext)
 		}
-		return string(data), nil
+		return ExtractResult{Markdown: string(data)}, nil
 	default:
-		return "", fmt.Errorf("unsupported format %s (supported: .pdf / .txt / .md)", ext)
+		return ExtractResult{}, fmt.Errorf("unsupported format %s (supported: .pdf / .docx / .xlsx / .txt / .md;老格式 .doc 请另存为 .docx 后上传)", ext)
 	}
 }
 
-func extractPDF(data []byte) (string, error) {
-	tmp, err := os.CreateTemp("", "sentia-prd-*.pdf")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return "", err
-	}
-	tmp.Close()
-
-	f, r, err := pdf.Open(tmp.Name())
-	if err != nil {
-		return "", fmt.Errorf("failed to open PDF: %w", err)
-	}
-	defer f.Close()
-	var sb strings.Builder
-	for i := 1; i <= r.NumPage(); i++ {
-		page := r.Page(i)
-		if page.V.IsNull() {
-			continue
-		}
-		rows, err := page.GetTextByRow()
-		if err != nil {
-			continue
-		}
-		for _, row := range rows {
-			for _, word := range row.Content {
-				sb.WriteString(word.S)
-			}
-			sb.WriteString("\n")
-		}
-		sb.WriteString("\n")
-	}
-	text := strings.TrimSpace(sb.String())
-	if text == "" {
-		return "", fmt.Errorf("no text extracted from PDF (possibly a scan, OCR required)")
-	}
-	return text, nil
-}
-
-// FetchURL fetches the text of a PRD link (http/https only, size-limited).
-func FetchURL(url string) (string, error) {
+// FetchURL fetches a PRD link (http/https only, size-limited) and runs it through the
+// same pipeline; the extension is decided by URL suffix with a text default.
+func FetchURL(url string) (ExtractResult, error) {
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return "", fmt.Errorf("only http/https URLs are supported")
+		return ExtractResult{}, fmt.Errorf("only http/https URLs are supported")
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
-		return "", err
+		return ExtractResult{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("fetch failed: status %d", resp.StatusCode)
+		return ExtractResult{}, fmt.Errorf("fetch failed: status %d", resp.StatusCode)
 	}
 	ct := resp.Header.Get("Content-Type")
 	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxFetchBytes+1))
 	if err != nil {
-		return "", err
+		return ExtractResult{}, err
 	}
 	if len(data) > MaxFetchBytes {
-		return "", fmt.Errorf("page exceeds %dMB limit", MaxFetchBytes>>20)
+		return ExtractResult{}, fmt.Errorf("page exceeds %dMB limit", MaxFetchBytes>>20)
 	}
-	filename := "prd"
-	if strings.Contains(ct, "pdf") || strings.HasSuffix(strings.ToLower(url), ".pdf") {
+	filename := "prd.md"
+	lower := strings.ToLower(url)
+	switch {
+	case strings.Contains(ct, "pdf") || strings.HasSuffix(lower, ".pdf"):
 		filename = "prd.pdf"
-	} else {
-		filename = "prd.md"
+	case strings.HasSuffix(lower, ".docx"):
+		filename = "prd.docx"
+	case strings.HasSuffix(lower, ".xlsx"):
+		filename = "prd.xlsx"
+	case strings.HasSuffix(lower, ".txt"):
+		filename = "prd.txt"
 	}
 	return ExtractFile(filename, data)
 }
