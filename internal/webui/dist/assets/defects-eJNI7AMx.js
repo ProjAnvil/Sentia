@@ -1,0 +1,1 @@
+import{b as s}from"./index-5N-9viG6.js";const a=(t={})=>s.get("/defects",{params:{...t},_silent:!0}),n=(t,e=!1)=>s.get(`/defects/${t}`,e?{_silent:!0}:void 0),o=t=>s.post("/defects",t),f=(t,e)=>s.put(`/defects/${t}`,e),i=(t,e)=>s.post(`/defects/${t}/transition`,{to:e}),r=(t,e=!0)=>s.get(`/defects/${t}/events`,e?{_silent:!0}:void 0);export{a,o as c,n as g,r as l,i as t,f as u};
