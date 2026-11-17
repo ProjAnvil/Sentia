@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows release
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -29,6 +29,30 @@ build: web ## 构建前端 + 零 CGO 单二进制
 # binary is produced here.
 build-windows: ## 门禁：GOOS=windows 全仓交叉编译（Windows 构建不破）
 	CGO_ENABLED=0 GOOS=windows go build ./...
+
+# Release matrix (PRD-multiformat batch T10): one embedded-web single binary per
+# platform, version injected via -X main.version. CGO stays off everywhere — the
+# sqlite/vec runtime is pure-Go/WASM, so every target below is a drop-in binary:
+# data home is --data / SENTIA_DATA (any absolute path), defaulting to
+# $HOME/.sentia (Linux/macOS) or %USERPROFILE%\.sentia (Windows).
+VERSION  ?= dev
+RELEASE  := dist-release
+LDFLAGS  := -X main.version=$(VERSION)
+PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64
+
+release: web ## 发布产物：六平台单二进制（$(VERSION)；含 sha256 清单）
+	@mkdir -p $(RELEASE)
+	@for p in $(PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; \
+		out=$(RELEASE)/sentia-$(VERSION)-$$os-$$arch; \
+		[ $$os = windows ] && out=$$out.exe; \
+		echo "building $$out"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o $$out ./cmd/sentia || exit 1; \
+	done
+	@cd $(RELEASE) && shasum -a 256 sentia-$(VERSION)-* > SHA256SUMS && cd ..
+	@echo "release artifacts in $(RELEASE)/ (version $(VERSION)): run any with --data <abs dir>"
+
+.PHONY: release
 
 start: build ## 构建并后台启动（数据目录 $(DATA_DIR)，端口 $(ADDR)，日志 $(LOG_FILE)）
 	@mkdir -p $(DATA_DIR)
