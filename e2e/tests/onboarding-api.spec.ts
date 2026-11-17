@@ -32,7 +32,8 @@ test.describe('onboarding credential API', () => {
         data: { email, name: 'API Dev', groups: ['development'], is_admin: false, generate_password: true },
       })
       expect(created.status()).toBe(200)
-      const body = await created.json()
+      // 信封批次（2026-11-17）：实体载荷在 .data
+      const body = (await created.json()).data
       expect(body.initial_password).toMatch(MNEMONIC)
       expect(body.credential_state).toBe('init')
       userId = body.id
@@ -40,12 +41,12 @@ test.describe('onboarding credential API', () => {
       // The audited view endpoint returns the same plaintext while init
       const view = await page.request.get(`/api/users/${userId}/initial-password`, { headers: auth })
       expect(view.status()).toBe(200)
-      expect((await view.json()).password).toBe(body.initial_password)
+      expect((await view.json()).data.password).toBe(body.initial_password)
 
       // Review M9: every plaintext view leaves an audit trail (spec §6.2/§6.5)
       const audit = await page.request.get(`/api/audit?entity_type=user&entity_id=${userId}`, { headers: auth })
       expect(audit.status()).toBe(200)
-      const entries = (await audit.json()) as Array<{ action: string }>
+      const entries = ((await audit.json()).data || []) as Array<{ action: string }>
       expect(entries.some((e) => e.action === 'user.initial_password.view')).toBe(true)
 
       // Non-admin without org:write is denied
@@ -58,7 +59,7 @@ test.describe('onboarding credential API', () => {
       // The member logs in: init state is carried on the session user
       const login = await page.request.post('/api/auth/login', { data: { email, password: body.initial_password } })
       expect(login.status()).toBe(200)
-      const loginBody = await login.json()
+      const loginBody = (await login.json()).data
       expect(loginBody.user.credential_state).toBe('init')
 
       // Init state waives the old password on self-setup
@@ -71,7 +72,7 @@ test.describe('onboarding credential API', () => {
       // New password verifies; state is normal; the plaintext is closed
       const relogin = await page.request.post('/api/auth/login', { data: { email, password: 'SelfSetPass1' } })
       expect(relogin.status()).toBe(200)
-      const member = await relogin.json()
+      const member = (await relogin.json()).data
       expect(member.user.credential_state).toBe('normal')
 
       const closed = await page.request.get(`/api/users/${userId}/initial-password`, { headers: auth })
@@ -109,19 +110,19 @@ test.describe('onboarding credential API', () => {
       headers: auth,
       data: { email, name: 'Reset QA', groups: ['testing'], is_admin: false, generate_password: true },
     })
-    const user = await created.json()
+    const user = (await created.json()).data
     try {
       const reset = await page.request.post(`/api/users/${user.id}/password`, {
         headers: auth,
         data: { generate_password: true },
       })
       expect(reset.status()).toBe(200)
-      const resetBody = await reset.json()
+      const resetBody = (await reset.json()).data
       expect(resetBody.initial_password).toMatch(MNEMONIC)
       expect(resetBody.initial_password).not.toBe(user.initial_password)
 
       const view = await page.request.get(`/api/users/${user.id}/initial-password`, { headers: auth })
-      expect((await view.json()).password).toBe(resetBody.initial_password)
+      expect((await view.json()).data.password).toBe(resetBody.initial_password)
     } finally {
       await page.request.delete(`/api/users/${user.id}`, { headers: auth })
     }

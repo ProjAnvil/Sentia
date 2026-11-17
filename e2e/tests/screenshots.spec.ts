@@ -42,7 +42,7 @@ test.describe('页面截图', () => {
     // 功能详情页
     await page.goto('/features')
     await page.locator('tbody tr').first().click()
-    await expect(page).toHaveURL(/\/features\/\d+$/)
+    await expect(page).toHaveURL(/\/features\/F\d+$/)
     await page.waitForTimeout(600)
     await page.screenshot({ path: path.join(SHOTS, '17-feature-detail.png'), fullPage: true })
     const files = fs.readdirSync(SHOTS).filter((f) => f.endsWith('.png'))

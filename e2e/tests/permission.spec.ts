@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { watchConsole, login, expectNoErrors, expectToast, fillLegend, PM } from './helpers'
+import { watchConsole, login, expectNoErrors, expectToast, PM } from './helpers'
 
 test.describe('权限与访问控制', () => {
   test('未登录访问内页重定向到登录页', async ({ page }) => {
@@ -17,29 +17,31 @@ test.describe('权限与访问控制', () => {
     await expect(page).toHaveURL(/\/login$/)
   })
 
-  test('未登录调用 API 返回 401', async ({ page }) => {
+  test('未登录调用 API 返回 401（信封 code）', async ({ page }) => {
     const resp = await page.request.get('http://localhost:8321/api/projects')
     expect(resp.status()).toBe(401)
+    // 信封批次：错误体为 {code, message, data, request_id}，无旧 body.error 字段
     const body = await resp.json()
-    expect(body.error).toContain('未登录')
+    expect(body.code).toBe('AUTH_UNAUTHENTICATED')
+    expect(body.message).toBeTruthy()
   })
 
   test('RBAC：产品角色无 entity:write 权限，接入代码库被拒并提示', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/repos')
-    await page.getByRole('button', { name: '接入代码库' }).click()
-    const dlg = page.locator('dialog[open] .modal-box')
-    await expect(dlg).toBeVisible()
-    await fillLegend(page, '名称', `E2E-无权限验证-${Date.now()}`)
-    await fillLegend(page, '地址 / 本地路径', '/tmp')
-    const respPromise = page.waitForResponse(
-      (r) => r.url().includes('/api/repos') && r.request().method() === 'POST',
-    )
-    await dlg.getByRole('button', { name: '保存' }).click()
-    const resp = await respPromise
+    // RBAC 拒绝表达批次：无权限按钮改为 aria-disabled 但可点击（DeniedButton），点击弹「需要权限」警告 toast，不再打开表单
+    await page.getByRole('button', { name: '接入代码库' }).click({ force: true })
+    await expectToast(page, /需要「管理物料配置」权限/)
+    // 不弹出新建表单（被拦截在前端）
+    await expect(page.locator('dialog[open] .modal-box')).toHaveCount(0)
+    // 后端同样必须拒绝（双保险：直接 API 调用返回 403）
+    const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
+    const resp = await page.request.post('http://localhost:8321/api/repos', {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { name: `E2E-无权限验证-${Date.now()}`, url: '/tmp' },
+    })
     expect(resp.status()).toBe(403)
-    await expectToast(page, /无权限/)
     await expectNoErrors(errors)
   })
 })

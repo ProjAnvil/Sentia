@@ -1,8 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
-import { watchConsole, login, expectNoErrors, PM } from './helpers'
+import { watchConsole, login, expectNoErrors, PM, ADMIN } from './helpers'
 
-// 每个页面：URL 加载、关键元素可见、无 console error
-const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<void> }> = [
+// 每个页面：URL 加载、关键元素可见、无 console error。
+// creds：默认产品角色；组织与权限/审计日志/设置(LLM) 为管理员分区，产品角色访问会被
+// 设置页守卫重定向到通用分区，故这些页以管理员身份覆盖。
+const PAGES: Array<{ path: string; name: string; creds?: { email: string; password: string }; check: (page: Page) => Promise<void> }> = [
   {
     path: '/',
     name: '仪表盘',
@@ -25,7 +27,8 @@ const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<
     name: '项目',
     check: async (p) => {
       await expect(p.getByRole('button', { name: '新建项目' })).toBeVisible()
-      await expect(p.locator('thead')).toContainText('归属组')
+      // 页面含两表（项目表 + 项目成员表），取首个 thead
+      await expect(p.locator('thead').first()).toContainText('归属组')
     },
   },
   {
@@ -56,7 +59,8 @@ const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<
     path: '/test-cases',
     name: '测试用例',
     check: async (p) => {
-      await expect(p.getByRole('button', { name: '新建用例' })).toBeVisible()
+      // 空列表引导中也有一个「新建用例」，取工具栏首个
+      await expect(p.getByRole('button', { name: '新建用例' }).first()).toBeVisible()
       await expect(p.locator('thead')).toContainText('关联需求')
     },
   },
@@ -65,8 +69,8 @@ const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<
     name: '生成模板',
     check: async (p) => {
       await expect(p.getByRole('button', { name: '新建模板' })).toBeVisible()
-      // 种子默认模板（同名多版本，取第一条）
-      await expect(p.locator('tbody tr', { hasText: 'spec-默认' }).first()).toBeVisible()
+      // 种子默认模板（demo 批次改英文名：Spec Default）
+      await expect(p.locator('tbody tr', { hasText: 'Spec Default' }).first()).toBeVisible()
     },
   },
   {
@@ -93,16 +97,20 @@ const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<
     },
   },
   {
+    // sidebar IA §12：组织与权限为管理员设置分区（org:write），产品角色会被重定向，用管理员覆盖
     path: '/org',
     name: '组织与权限',
+    creds: ADMIN,
     check: async (p) => {
       await expect(p.getByRole('button', { name: '邀请人员' })).toBeVisible()
       await expect(p.locator('thead')).toContainText('激活组')
     },
   },
   {
+    // 同上：审计日志分区需 audit:read，用管理员覆盖
     path: '/audit',
     name: '审计日志',
+    creds: ADMIN,
     check: async (p) => {
       await expect(p.getByRole('table').first().locator('thead')).toContainText('操作人')
       // 演示数据有登录审计
@@ -118,13 +126,17 @@ const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<
     },
   },
   {
-    path: '/settings',
+    // 设置拆分区后 LLM 配置在「大模型设置」分区（llm:write，管理员），产品角色只见 通用/模板/环境探测
+    path: '/settings/integrations',
     name: '设置',
+    creds: ADMIN,
     check: async (p) => {
-      await expect(p.getByRole('heading', { name: 'LLM 配置' })).toBeVisible()
+      await expect(p.getByRole('heading', { name: '大模型设置' })).toBeVisible()
       await expect(p.getByText('CI 发布 Webhook')).toBeVisible()
-      await expect(p.getByText('环境探测开关')).toBeVisible()
       await expect(p.getByRole('button', { name: '测试连接' })).toBeDisabled()
+      // 环境探测开关在「环境探测」分区
+      await p.goto('/settings/probes')
+      await expect(p.getByRole('heading', { name: '环境探测开关' })).toBeVisible()
     },
   },
   {
@@ -144,7 +156,7 @@ test.describe('页面加载', () => {
   for (const pg of PAGES) {
     test(`${pg.name} (${pg.path}) 加载无 console error`, async ({ page }) => {
       const errors = watchConsole(page)
-      await login(page, PM)
+      await login(page, pg.creds ?? PM)
       await page.goto(pg.path)
       await pg.check(page)
       await expectNoErrors(errors)
@@ -155,6 +167,8 @@ test.describe('页面加载', () => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/')
+    // sidebar IA：API 接口在「设计管理」折叠组内，先展开再点击
+    await page.locator('aside nav.menu summary', { hasText: '设计管理' }).click()
     await page.locator('aside nav.menu a', { hasText: 'API 接口' }).click()
     await expect(page).toHaveURL(/\/apis$/)
     await expect(page.getByRole('button', { name: '新建接口' })).toBeVisible()

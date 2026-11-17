@@ -2,45 +2,58 @@ import { test, expect } from '@playwright/test'
 import { watchConsole, login, expectNoErrors, PM } from './helpers'
 
 // 侧边栏菜单 → 期望 URL、顶栏标题、内容标识
-const MENU: Array<{ name: string; url: RegExp; title: string; marker: string }> = [
-  { name: '仪表盘', url: /\/$/, title: '仪表盘', marker: '功能总数' },
-  { name: '功能（Feature）', url: /\/features$/, title: '功能（Feature）', marker: '新建功能' },
-  { name: '项目', url: /\/projects$/, title: '项目', marker: '新建项目' },
-  { name: '代码库', url: /\/repos$/, title: '代码库', marker: '接入代码库' },
-  { name: 'API 接口', url: /\/apis$/, title: 'API 接口', marker: '新建接口' },
-  { name: '数据库', url: /\/databases$/, title: '数据库', marker: '注册数据库' },
-  { name: '缓存设计', url: /\/design\/cache$/, title: '缓存设计', marker: '录入 Key 设计' },
+// （sidebar IA 批次：研发流程组 + 设计管理折叠组 + 知识库 + 问答；菜单项改名以 i18n 渲染为准，
+//   物料三页不在产品角色菜单中，由 pages.spec 直接访问覆盖）
+const MENU: Array<{ name: string; url: RegExp; title: string; marker: string; markerByLabel?: boolean; group?: 'design' }> = [
+  { name: '版本规划', url: /\/sprints/, title: '版本规划', marker: '新建迭代' },
+  { name: '业务需求', url: /\/features$/, title: '业务需求', marker: '新建功能' },
+  { name: '系统需求', url: /\/system-requirements$/, title: '系统需求', marker: 'SR 标题' },
   { name: '测试用例', url: /\/test-cases$/, title: '测试用例', marker: '新建用例' },
-  { name: '生成模板', url: /\/templates$/, title: '生成模板', marker: '新建模板' },
-  { name: '周期', url: /\/sprints$/, title: '周期', marker: '新建迭代' },
+  { name: '缺陷管理', url: /\/defects$/, title: '缺陷管理', marker: '新建缺陷' },
   { name: '发布记录', url: /\/releases$/, title: '发布记录', marker: 'CI Webhook' },
-  { name: '机器环境', url: /\/probes$/, title: '机器环境', marker: '重新探测' },
-  { name: '组织与权限', url: /\/org$/, title: '组织与权限', marker: '邀请人员' },
-  { name: '审计日志', url: /\/audit$/, title: '审计日志', marker: '操作人' },
-  { name: 'Chatbot', url: /\/chat$/, title: 'Chatbot', marker: '新会话' },
+  { name: '工作流', url: /\/workflows$/, title: '工作流', marker: '发起人' },
+  { name: 'API 接口', url: /\/apis$/, title: 'API 接口', marker: '新建接口', group: 'design' },
+  { name: '缓存设计', url: /\/design\/cache$/, title: '缓存设计', marker: '录入 Key 设计', group: 'design' },
+  { name: '数据库设计', url: /\/design\/db$/, title: '数据库设计', marker: '新建数据库设计', group: 'design' },
+  { name: '枚举设计', url: /\/design\/enum$/, title: '枚举设计', marker: '新建枚举设计', group: 'design' },
+  { name: '知识库', url: /\/knowledge-base$/, title: '知识库', marker: '搜索知识库', markerByLabel: true },
+  { name: '问答', url: /\/chat$/, title: '问答', marker: '新会话' },
 ]
 
 test.describe('侧边栏导航', () => {
   test('逐项点击菜单：URL 与内容正确变化', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, PM)
+    let designExpanded = false
     for (const item of MENU) {
+      // 设计管理为折叠组（details 手风琴），首次进入其子项前先展开
+      if (item.group === 'design' && !designExpanded) {
+        await page.locator('aside nav.menu summary', { hasText: '设计管理' }).click()
+        designExpanded = true
+      }
       await page.locator('aside nav.menu a', { hasText: item.name }).click()
       await expect(page).toHaveURL(item.url)
       await expect(page.locator('header span.font-semibold')).toHaveText(item.title)
-      await expect(page.getByText(item.marker, { exact: false }).first()).toBeVisible()
-      // 激活态高亮
-      await expect(page.locator('aside nav.menu a.active')).toContainText(item.name)
+      const markerLoc = item.markerByLabel
+        ? page.getByLabel(item.marker)
+        : page.getByText(item.marker, { exact: false }).first()
+      await expect(markerLoc).toBeVisible()
+      // 激活态高亮（sidebar IA 批次：daisyUI menu-active）
+      await expect(page.locator('aside nav.menu a.menu-active')).toContainText(item.name)
     }
     await expectNoErrors(errors)
   })
 
-  test('点击「设置」菜单应进入设置页', async ({ page }) => {
+  test('点击侧栏底部「设置」应进入设置页（通用分区）', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, PM)
-    await page.locator('aside nav.menu a', { hasText: '设置' }).click()
-    await expect(page).toHaveURL(/\/settings$/)
-    await expect(page.getByRole('heading', { name: 'LLM 配置' })).toBeVisible()
+    // 设置入口在侧栏 footer（不在主导航 nav.menu 中）
+    await page.locator('aside').getByRole('link', { name: '设置', exact: true }).click()
+    await expect(page).toHaveURL(/\/settings\/general$/)
+    // 设置分区导航（产品角色可见 通用/模板/环境探测）+ 通用分区内容（界面语言单选）
+    await expect(page.getByRole('link', { name: '环境探测' })).toBeVisible()
+    await expect(page.getByText('界面语言')).toBeVisible()
+    await expect(page.getByRole('radio', { name: '中文' })).toBeVisible()
     await expectNoErrors(errors)
   })
 })

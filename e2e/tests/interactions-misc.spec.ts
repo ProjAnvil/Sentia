@@ -15,9 +15,12 @@ test.describe('交互：发布记录（管理员）', () => {
       await expect(dlg.getByText('Release Note')).toBeVisible()
       await expect(dlg.getByText('回滚说明')).toBeVisible()
       await dlg.getByRole('button', { name: '关闭' }).click()
-      // 重发 Webhook：未配置 CI 地址时预期错误提示，已配置时为成功提示——两者都是有效反馈
+      // 重发 Webhook：先过 DOM 确认框（「确认重发」），再发请求；
+      // 未配置 CI 地址时预期错误提示，已配置时为成功提示——两者都是有效反馈
       const respPromise = page.waitForResponse((r) => r.url().includes('/resend-webhook'))
       await rows.first().getByRole('button', { name: '重发 Webhook' }).click()
+      await expect(page.locator('dialog[open]').last()).toContainText('重发部署通知')
+      await page.locator('dialog[open]').last().getByRole('button', { name: '确认重发' }).click()
       const resp = await respPromise
       expect([200, 400, 500]).toContain(resp.status())
       await expectToast(page)
@@ -49,28 +52,29 @@ test.describe('交互：组织与权限（管理员）', () => {
     await login(page, ADMIN)
     await page.goto('/org')
 
-    // 邀请人员
+    // 邀请人员（onboarding 批次：默认自动生成初始密码，无密码输入框；
+    // 创建成功后弹窗内一次性展示凭据，点「确定」关闭）
     const email = `e2e-${Date.now()}@test.local`
     await page.getByRole('button', { name: '邀请人员' }).click()
     const dlg = page.locator('dialog[open] .modal-box')
     await fillLegend(page, '邮箱', email)
     await fillLegend(page, '姓名', 'E2E测试员')
-    await fillLegend(page, '初始密码', 'pass1234')
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/users') && r.request().method() === 'POST')
-    await dlg.getByRole('button', { name: '创建' }).click()
+    await dlg.getByRole('button', { name: '创建', exact: true }).click()
     expect((await respPromise).status()).toBe(200)
+    // 凭据一次性展示（邮箱 + 初始密码词组），确定关闭后列表出现行
+    await expect(dlg.getByText('初始密码')).toBeVisible()
+    await dlg.getByRole('button', { name: '确定', exact: true }).click()
     const row = page.locator('tbody tr', { hasText: email })
     await expect(row).toBeVisible()
 
-    // 重置密码（prompt 对话框）
-    await row.getByRole('button', { name: '重置密码' }).click()
-    const promptDlg = page.locator('dialog[open]').last()
-    await expect(promptDlg).toContainText('新密码')
-    await promptDlg.locator('input').fill('newpass5678')
+    // 重置初始密码（确认框「确定」→ POST /users/:id/password 自动生成新初始密码）
+    await row.getByRole('button', { name: '重置初始密码' }).click()
+    await expect(page.locator('dialog[open]').last()).toContainText('重新发放初始密码')
     const pwdResp = page.waitForResponse((r) => r.url().includes('/password'))
-    await promptDlg.getByRole('button', { name: '确定' }).click()
+    await confirmDialog(page, true)
     expect((await pwdResp).status()).toBe(200)
-    await expectToast(page, /已重置/)
+    await expectToast(page, /已重新发放初始密码/)
 
     // 删除用户
     const delResp = page.waitForResponse((r) => r.url().includes(`/api/users/`) && r.request().method() === 'DELETE')
@@ -79,8 +83,8 @@ test.describe('交互：组织与权限（管理员）', () => {
     expect((await delResp).status()).toBe(200)
     await expect(row).toHaveCount(0)
 
-    // 矩阵页签：切换后开关出现，切换一次再还原
-    await page.getByRole('button', { name: '角色 × 动作矩阵' }).click()
+    // 矩阵页签：切换后开关出现，切换一次再还原（页签为 role=tab）
+    await page.getByRole('tab', { name: '角色 × 动作矩阵' }).click()
     const toggle = page.locator('input.toggle').first()
     await expect(toggle).toBeVisible()
     const before = await toggle.isChecked()
@@ -115,23 +119,26 @@ test.describe('交互：设置（管理员）', () => {
   test('探测开关保存、测试连接按钮未配端点时禁用', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
-    await page.goto('/settings')
-    await expect(page.getByRole('heading', { name: 'LLM 配置' })).toBeVisible()
+    // 设置页拆分为分区（/settings→general）；LLM 配置在 大模型设置 分区
+    await page.goto('/settings/integrations')
+    await expect(page.getByRole('heading', { name: '大模型设置' })).toBeVisible()
+    await expect(page.getByText('CI 发布 Webhook')).toBeVisible()
 
     // 未填端点时测试连接按钮禁用
     const testBtn = page.getByRole('button', { name: '测试连接' })
     await expect(testBtn).toBeDisabled()
 
-    // 保存探测开关（取消勾选 uv 后保存）
+    // 环境探测开关在 环境探测 分区：保存探测开关（勾选 uv=关闭 uv 探测后保存）
+    await page.goto('/settings/probes')
     const uvLabel = page.locator('label', { hasText: 'uv' })
-    await uvLabel.locator('input').uncheck()
+    await uvLabel.locator('input').check()
     const putResp = page.waitForResponse((r) => r.url().includes('/api/settings') && r.request().method() === 'PUT')
     await page.locator('.card', { hasText: '环境探测开关' }).getByRole('button', { name: '保存' }).click()
     expect((await putResp).status()).toBe(200)
     await expectToast(page, /探测开关已保存/)
 
-    // 还原：勾选回 uv 再保存
-    await uvLabel.locator('input').check()
+    // 还原：取消勾选 uv 再保存
+    await uvLabel.locator('input').uncheck()
     await page.locator('.card', { hasText: '环境探测开关' }).getByRole('button', { name: '保存' }).click()
     await expectToast(page, /探测开关已保存/)
     await expectNoErrors(errors)
@@ -171,8 +178,8 @@ test.describe('交互：仪表盘（产品角色）', () => {
     await expect(page.getByText('功能总数')).toBeVisible()
     await expect(page.getByText('gate 一次通过率')).toBeVisible()
     await expect(page.getByText('chatbot 周活跃会话')).toBeVisible()
-    // 功能总数卡片有数值（演示数据 ≥1）
-    await expect(page.locator('.card', { hasText: '功能总数' }).locator('.text-2xl')).not.toHaveText('0')
+    // 功能总数统计卡有数值（演示数据 ≥1；stat 卡片批次：.stat > .stat-value）
+    await expect(page.locator('.stat', { hasText: '功能总数' }).locator('.stat-value')).not.toHaveText('0')
     await expectNoErrors(errors)
   })
 })

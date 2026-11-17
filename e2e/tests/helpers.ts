@@ -24,9 +24,9 @@ export async function login(page: Page, creds = PM) {
   await page.getByPlaceholder('密码').fill(creds.password)
   await page.getByRole('button', { name: '登录' }).click()
   await expect(page).toHaveURL(/\/$/)
-  // 侧边栏与顶栏用户区出现
+  // 侧边栏与用户区出现(logout 随 sidebar IA 批次移入侧栏 footer 的 drawer/rail 两种形态,均以按钮呈现)
   await expect(page.locator('aside nav.menu')).toBeVisible()
-  await expect(page.locator('header').getByText('退出')).toBeVisible()
+  await expect(page.getByRole('button', { name: '退出', exact: true })).toBeVisible()
 }
 
 export async function expectNoErrors(errors: string[]) {

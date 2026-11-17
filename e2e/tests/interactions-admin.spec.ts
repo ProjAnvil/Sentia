@@ -13,7 +13,8 @@ test.describe('交互：代码库（管理员）', () => {
 
     const name = `E2E-代码库-${Date.now()}`
     await page.getByRole('button', { name: '接入代码库' }).click()
-    const dlg = page.locator('dialog[open] .modal-box')
+    // 注册对话框内嵌 FolderPicker（同为 dialog>modal-box 结构），一律取 .first()
+    const dlg = page.locator('dialog[open] .modal-box').first()
     await expect(dlg.getByText('接入代码库', { exact: true })).toBeVisible()
     await fillLegend(page, '名称', name)
     await fillLegend(page, '地址 / 本地路径', REPO_ROOT)
@@ -23,8 +24,14 @@ test.describe('交互：代码库（管理员）', () => {
     const row = page.locator('tbody tr', { hasText: name })
     await expect(row).toBeVisible()
 
+    // 行操作：文件/KB/编辑/删除 收进「更多 ▾」下拉（P2-8 always 2 + more▾）
+    async function openMoreMenu() {
+      await row.getByRole('button', { name: '更多操作' }).click()
+    }
+
     // 文件索引弹窗（真实 GET /repos/:id/files）
     const filesResp = page.waitForResponse((r) => r.url().includes('/files'))
+    await openMoreMenu()
     await row.getByRole('button', { name: '文件' }).click()
     await expect(page.locator('dialog[open] .modal-box').getByText(/文件索引 ·/)).toBeVisible()
     expect((await filesResp).status()).toBe(200)
@@ -32,19 +39,22 @@ test.describe('交互：代码库（管理员）', () => {
 
     // KB 弹窗
     const kbResp = page.waitForResponse((r) => r.url().includes('/kb'))
+    await openMoreMenu()
     await row.getByRole('button', { name: 'KB', exact: true }).click()
     await expect(page.locator('dialog[open] .modal-box').getByText(/感知 KB ·/)).toBeVisible()
     expect((await kbResp).status()).toBe(200)
     await page.locator('dialog[open] .modal-box').getByRole('button', { name: '关闭' }).click()
 
     // 编辑弹窗预填
+    await openMoreMenu()
     await row.getByRole('button', { name: '编辑' }).click()
-    const editDlg = page.locator('dialog[open] .modal-box')
+    const editDlg = page.locator('dialog[open] .modal-box').first()
     await expect(editDlg.getByText('编辑代码库', { exact: true })).toBeVisible()
     await expect(editDlg.locator('input').nth(1)).toHaveValue(REPO_ROOT)
     await editDlg.getByRole('button', { name: '取消' }).click()
 
     // 删除确认后取消：行保留
+    await openMoreMenu()
     await row.getByRole('button', { name: '删除' }).click()
     await confirmDialog(page, false)
     await expect(row).toBeVisible()
@@ -56,8 +66,10 @@ test.describe('交互：API 接口（管理员）', () => {
   test('建分组 → 新建接口 → 列表新增；编辑弹窗预填；导出 OpenAPI 下载', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
-    // 直接 GET /apis 会命中已知服务端缺陷（401 JSON），改走客户端导航
+    // 直接 GET /apis 会命中已知服务端缺陷（401 JSON），改走客户端导航。
+    // sidebar IA 批次：API 接口收进「设计管理」折叠组，先展开再点击
     await page.goto('/')
+    await page.locator('aside nav.menu summary', { hasText: '设计管理' }).click()
     await page.locator('aside nav.menu a', { hasText: 'API 接口' }).click()
     await expect(page).toHaveURL(/\/apis$/)
 
@@ -66,17 +78,17 @@ test.describe('交互：API 接口（管理员）', () => {
     const group = `E2E-分组-${suffix}`
     const name = `E2E-接口-${suffix}`
 
-    // 新建分组（左侧分组列表「新建」→ promptDialog）
+    // 新建分组（左侧分组列表「新建」→ GroupModal，页脚按钮「创建」）
     await page.locator('main aside').first().getByRole('button', { name: '新建' }).click()
-    await page.locator('dialog[open] .modal-box input').fill(group)
+    await page.locator('dialog[open] .modal-box input').first().fill(group)
     const groupResp = page.waitForResponse((r) => r.url().endsWith('/api/knot/groups') && r.request().method() === 'POST')
-    await page.locator('dialog[open] .modal-box').getByRole('button', { name: '确定' }).click()
+    await page.locator('dialog[open] .modal-box').getByRole('button', { name: '创建', exact: true }).click()
     expect((await groupResp).status()).toBe(200)
     // 建组后自动选中，右侧表格出现空组引导
     await expect(page.locator('main aside').first().getByText(group)).toBeVisible()
     await expect(page.getByText('该分组还没有接口')).toBeVisible()
 
-    // 新建接口（分组/方法均有默认值，填名称与路径即可）
+    // 新建接口（当前分组预选，填名称与路径即可）
     await page.getByRole('button', { name: '新建接口' }).click()
     const dlg = page.locator('dialog[open] .modal-box')
     await fillLegend(page, '名称', name)
@@ -129,13 +141,14 @@ test.describe('交互：数据库（管理员）', () => {
     const row = page.locator('tbody tr', { hasText: name })
     await expect(row).toBeVisible()
 
-    // 生成快照
+    // 生成快照（信封批次：实体在 .data）
     const snapResp = page.waitForResponse((r) => r.url().includes('/snapshot') && r.request().method() === 'POST')
     await row.getByRole('button', { name: '生成快照' }).click()
-    const snapBody = await (await snapResp).json()
+    const snapBody = (await (await snapResp).json()).data
     expect(snapBody.version).toBeGreaterThanOrEqual(1)
     await expectToast(page, new RegExp(`快照 v${snapBody.version} 已生成`))
-    // 已知缺陷：列表“最新快照”列不随快照更新（保持 v0），见报告
+    // 列表“最新快照”列随快照更新（原“列不更新”缺陷已在后续批次修复，此处回归断言）
+    await expect(row).toContainText(`v${snapBody.version}`)
 
     // 快照历史与 Diff 历史弹窗
     const snapsResp = page.waitForResponse((r) => r.url().includes('/snapshots'))
@@ -179,7 +192,8 @@ test.describe('交互：缓存设计（管理员）', () => {
 
     const delResp = page.waitForResponse((r) => r.url().includes('/api/design/cache/') && r.request().method() === 'DELETE')
     await row.getByRole('button', { name: '删除' }).click()
-    await confirmDialog(page, true)
+    // designs 批次：删除确认按钮文案为「删除」（tone danger 自定义 confirmText），非默认「确定」
+    await page.locator('dialog[open]').last().getByRole('button', { name: '删除' }).click()
     expect((await delResp).status()).toBe(200)
     await expect(row).toHaveCount(0)
     await expectNoErrors(errors)
@@ -192,25 +206,28 @@ test.describe('交互：测试用例（管理员）', () => {
     await login(page, ADMIN)
     await page.goto('/test-cases')
     const title = `E2E-用例-${Date.now()}`
-    await page.getByRole('button', { name: '新建用例' }).click()
+    // 空列表引导里也有一个「新建用例」按钮，取工具栏那个（DOM 首个）
+    await page.getByRole('button', { name: '新建用例' }).first().click()
     const dlg = page.locator('dialog[open] .modal-box')
-    await fillLegend(page, 'Feature ID', '1')
+    // C2 批次：Feature 改为必选下拉（禁用占位「选择 Feature…」在 index 0，取第一个真实功能）
+    await dlg.locator('select').first().selectOption({ index: 1 })
     await fillLegend(page, '标题', title)
     await fillLegend(page, '步骤', '1. 打开页面 2. 断言元素')
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/test-cases') && r.request().method() === 'POST')
-    await dlg.getByRole('button', { name: '保存' }).click()
+    await dlg.getByRole('button', { name: '创建', exact: true }).click()
     expect((await respPromise).status()).toBe(200)
     const row = page.locator('tbody tr', { hasText: title })
     await expect(row).toBeVisible()
 
-    // 标记通过（PUT）→ badge 变化
+    // 标记通过（PUT）→ badge 变化（结果标签经 i18n 渲染为「通过」）
     const putResp = page.waitForResponse((r) => r.url().includes('/api/test-cases/') && r.request().method() === 'PUT')
     await row.getByRole('button', { name: '通过' }).click()
     expect((await putResp).status()).toBe(200)
-    await expect(row.locator('.badge', { hasText: 'pass' })).toBeVisible()
+    await expect(row.locator('.badge', { hasText: '通过' })).toBeVisible()
 
-    // 删除
+    // 删除（P2-8：删除收进「更多 ▾」下拉；确认按钮为默认「确定」）
     const delResp = page.waitForResponse((r) => r.url().includes('/api/test-cases/') && r.request().method() === 'DELETE')
+    await row.getByRole('button', { name: '更多操作' }).click()
     await row.getByRole('button', { name: '删除' }).click()
     await confirmDialog(page, true)
     expect((await delResp).status()).toBe(200)
@@ -241,7 +258,9 @@ test.describe('交互：生成模板（管理员）', () => {
     await row.getByRole('button', { name: '预览' }).click()
     const pvDlg = page.locator('dialog[open] .modal-box')
     await expect(pvDlg.getByText('模板预览', { exact: true })).toBeVisible()
-    await expect(pvDlg.locator('pre')).toContainText('{{feature}}')
+    // S8 批次：预览为 Markdown 渲染（.md-body），{{feature}} 占位符渲染为行内 code
+    await expect(pvDlg.locator('.md-body code')).toHaveText('feature')
+    await expect(pvDlg.locator('.md-body')).toContainText('变量:')
     await pvDlg.getByRole('button', { name: '关闭' }).click()
     await expectNoErrors(errors)
   })

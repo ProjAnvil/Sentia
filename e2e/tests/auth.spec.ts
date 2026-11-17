@@ -37,21 +37,26 @@ test.describe('登录流程', () => {
     const resp = await respPromise
     expect(resp.status()).toBe(200)
     await expect(page).toHaveURL(/\/$/)
-    // 侧边栏导航与顶栏用户区
+    // 侧边栏导航与用户区（sidebar IA 批次：用户区/退出移入侧栏 footer，菜单项 功能（Feature）→业务需求）
     await expect(page.locator('aside nav.menu')).toBeVisible()
-    await expect(page.locator('aside nav.menu a', { hasText: '功能（Feature）' })).toBeVisible()
+    await expect(page.locator('aside nav.menu a', { hasText: '业务需求' })).toBeVisible()
     await expect(page.locator('header span.font-semibold')).toHaveText('仪表盘')
-    await expect(page.locator('header').getByText('退出')).toBeVisible()
-    // 降级容忍：LLM 未配置徽标（success 或 warning 均可）
-    await expect(page.locator('header .badge').first()).toBeVisible()
+    await expect(page.locator('aside').getByText('退出')).toBeVisible()
+    // 用户区显示当前用户名（PM demo 用户为「产品经理」）
+    await expect(page.locator('aside').getByText('产品经理')).toBeVisible()
+    // LLM 徽标仅对可配置角色（llm:write，如 admin）显示，PM 无此徽标——admin 侧断言移至「退出登录」用例
+    await expect(page.locator('header button', { hasText: 'LLM' })).toHaveCount(0)
     await expectNoErrors(errors)
   })
 
   test('退出登录：回到登录页且 token 清除', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
+    // admin（llm:write）在 header 可见 LLM 状态徽标（降级容忍：success 或 warning 均可）
+    await expect(page.locator('header button', { hasText: 'LLM' })).toBeVisible()
+    // sidebar IA 批次：退出按钮从 header 移入侧栏 footer
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/auth/logout'))
-    await page.locator('header').getByText('退出').click()
+    await page.getByRole('button', { name: '退出', exact: true }).click()
     await respPromise
     await expect(page).toHaveURL(/\/login$/)
     const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
