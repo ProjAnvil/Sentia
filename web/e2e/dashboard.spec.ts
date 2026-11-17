@@ -27,11 +27,10 @@ test.describe('仪表盘', () => {
     const card = page.locator('.card:has-text("待我确认的审批")')
     await expect(card).toBeVisible()
     await expect(card).toContainText('待我确认的审批（1）')
-    await expect(card.getByRole('link', { name: '对公账户余额查询' })).toBeVisible()
-    await expect(card.getByRole('link', { name: '去处理' })).toHaveAttribute(
-      'href',
-      /\/features\/\d+\?run=\d+/,
-    )
+    await expect(card.getByRole('button', { name: '对公账户余额查询' })).toBeVisible()
+    // human-key cutover: pending rows navigate to the nested key route with ?run=<run key>
+    await card.getByRole('button', { name: '去处理' }).click()
+    await expect(page).toHaveURL(/\/projects\/P\d+\/features\/F\d+\?run=WR\d+/)
   })
 
   test('待我确认的审批：非 gate 角色用户（dev/开发组）不渲染', async ({ page }) => {

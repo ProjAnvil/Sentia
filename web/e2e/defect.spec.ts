@@ -8,7 +8,7 @@
 // ⑦ 编辑对话框：预置已关联 feature、必选校验（清空标题）拦截不发 PUT、修正后 PUT 恰好一次保存成功；
 // ⑧ wont_fix 终态：非 admin 无「打回重开」入口（服务端镜像 403）；is_admin 打开重开并回 open。
 import { test, expect } from '@playwright/test'
-import { login, PM, QA, ADMIN, authHeaders, expectToast, unwrap } from './helpers'
+import { login, PM, QA, ADMIN, authHeaders, expectToast, unwrap, defectUrlOf } from './helpers'
 
 test.describe('缺陷管理', () => {
   test('① 创建缺陷：列表行 badge 断言（严重度/状态）', async ({ page }) => {
@@ -47,7 +47,7 @@ test.describe('缺陷管理', () => {
       .post('/api/defects', { headers: h, data: { title: '支付回调签名校验偶发失败', severity: 'blocker', feature_id: feats[0].id } })
       .then(unwrap)
     expect(created.id).toBeTruthy()
-    await page.goto(`/defects/${created.id}`)
+    await page.goto(await defectUrlOf(page, h, created.id))
     await expect(page.getByRole('heading', { name: /支付回调签名校验偶发失败/ })).toBeVisible()
 
     const history = page.locator('ul.text-sm li')
@@ -88,7 +88,7 @@ test.describe('缺陷管理', () => {
 
   test('③ 深链不存在 id：NotFoundState 出现且可返回列表', async ({ page }) => {
     await login(page, QA)
-    await page.goto('/defects/999999')
+    await page.goto('/projects/P0001/defects/DF999999')
 
     const notFound = page.getByRole('alert').filter({ hasText: '找不到该缺陷' })
     await expect(notFound).toBeVisible()
@@ -173,7 +173,7 @@ test.describe('缺陷管理', () => {
       if (r.method() === 'PUT' && r.url().includes(`/api/defects/${created.id}`)) puts.push(r.url())
     })
 
-    await page.goto(`/defects/${created.id}`)
+    await page.goto(await defectUrlOf(page, h, created.id))
     await page.getByRole('button', { name: '编辑' }).click()
     const box = page.locator('dialog[open] .modal-box')
     await expect(box).toContainText('编辑缺陷')
@@ -206,7 +206,7 @@ test.describe('缺陷管理', () => {
     const created = await page.request
       .post('/api/defects', { headers: h, data: { title: '历史遗留不再修复', severity: 'minor', feature_id: feats[0].id } })
       .then(unwrap)
-    await page.goto(`/defects/${created.id}`)
+    await page.goto(await defectUrlOf(page, h, created.id))
 
     // open 态即有「不予修复」ghost 动作（非终态均可关闭）
     await page.getByRole('button', { name: '不予修复' }).click()
@@ -224,7 +224,7 @@ test.describe('缺陷管理', () => {
 
     // 系统管理员（is_admin，首启创建）：重开按钮出现 → 点击回 open、历史追加
     await login(page, ADMIN)
-    await page.goto(`/defects/${created.id}`)
+    await page.goto(await defectUrlOf(page, h, created.id))
     await page.getByRole('button', { name: '打回重开' }).click()
     await expect(headerBadges.filter({ hasText: '待处理' })).toBeVisible()
     await expect(history).toHaveCount(2)

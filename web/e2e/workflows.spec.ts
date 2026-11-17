@@ -113,10 +113,13 @@ test.describe('工作流页面', () => {
       await expect(qaRow.locator('[data-testid="wf-assigned-me"]')).toBeVisible()
       await expect(qaRow).toContainText('指派给 测试工程师')
 
-      // feature 名深链：进入 FeatureDetail（?run= 被消费后清 URL，选中对应 run 并滚到工作流卡）
+      // feature 名深链：进入 FeatureDetail（?run=<run key> 被消费后清 URL，选中对应 run 并滚到工作流卡）
+      const runs = await page.request.get(`/api/features/${fid}/runs`, { headers: adminH }).then(unwrap)
+      const runKey = runs.find((r: any) => r.id === runId)?.key
+      expect(runKey).toBeTruthy()
       await qaRow.locator('[data-testid="wf-feature-link"]').click()
-      await expect(page).toHaveURL(new RegExp(`/features/${fid}(\\?|$)`))
-      await expect(page.locator('ul.menu a', { hasText: `Run #${runId}` })).toHaveClass(/active/)
+      await expect(page).toHaveURL(new RegExp(`/projects/P\\d+/features/F\\d+(\\?|$)`))
+      await expect(page.locator('ul.menu a', { hasText: runKey })).toHaveClass(/active/)
     } finally {
       // 级联清理（rbac.spec 同款）：删除专用 feature，留给后续用例干净的 demo 数据
       await page.request

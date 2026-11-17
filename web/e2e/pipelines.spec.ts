@@ -27,7 +27,8 @@ test.describe('执行流水线路由（sidebar IA §4）', () => {
 
   test('无效流水线 id：NotFoundState 且「返回流水线列表」落执行视图', async ({ page }) => {
     await login(page, PM)
-    await page.goto('/pipelines/999999')
+    // human-key cutover: nested key route, unresolvable key = same 404 contract
+    await page.goto('/projects/P0001/pipelines/PL999999')
 
     // 后端 404 → useAsyncPage notFound → NotFoundState（role=alert，与 FeatureDetail 同构）
     const notFound = page.getByRole('alert').filter({ hasText: '找不到该流水线' })

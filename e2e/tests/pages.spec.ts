@@ -128,7 +128,9 @@ const PAGES: Array<{ path: string; name: string; check: (page: Page) => Promise<
     },
   },
   {
-    path: '/features/1',
+    // human-key cutover: feature detail nests under the project and addresses by key
+    // (seed data: project 1 → P0001, feature 1 → F0001, backfilled in id order)
+    path: '/projects/P0001/features/F0001',
     name: '功能详情',
     check: async (p) => {
       await expect(p.locator('h3', { hasText: '对公账户余额查询' })).toBeVisible()

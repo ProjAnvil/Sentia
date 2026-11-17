@@ -161,7 +161,8 @@ test.describe('交互：缓存设计（管理员）', () => {
   test('录入 Key 设计 → 列表新增 → 删除', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
-    await page.goto('/redis-keys')
+    // cache-design page renamed /redis-keys → /design/cache (platform hardening §3, path deleted with no redirect)
+    await page.goto('/design/cache')
     const pattern = `e2e:key:${Date.now()}`
     await page.getByRole('button', { name: '录入 Key 设计' }).click()
     const dlg = page.locator('dialog[open] .modal-box')

@@ -71,3 +71,30 @@ export async function unwrap(res: { json(): Promise<any> }): Promise<any> {
   }
   return body
 }
+
+// ---------- human-key cutover: nested detail URL builders (/projects/:pkey/…) ----------
+// URLs address entities by key; specs create rows through the API (numeric ids) — these
+// helpers resolve the key-shaped route from the API payloads (one page request each).
+export async function pkeyOf(page: Page, h: Record<string, string>, projectId: number): Promise<string> {
+  const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
+  const hit = (projects || []).find((p: any) => Number(p.id) === Number(projectId))
+  if (!hit?.key) throw new Error(`project ${projectId} has no key`)
+  return String(hit.key)
+}
+
+export async function featureUrlOf(page: Page, h: Record<string, string>, featureId: number): Promise<string> {
+  const f = await page.request.get(`/api/features/${featureId}`, { headers: h }).then(unwrap)
+  return `/projects/${await pkeyOf(page, h, f.project_id)}/features/${f.key}`
+}
+
+export async function defectUrlOf(page: Page, h: Record<string, string>, defectId: number): Promise<string> {
+  const d = await page.request.get(`/api/defects/${defectId}`, { headers: h }).then(unwrap)
+  const f = await page.request.get(`/api/features/${d.feature_id}`, { headers: h }).then(unwrap)
+  return `/projects/${await pkeyOf(page, h, f.project_id)}/defects/${d.key}`
+}
+
+export async function pipelineUrlOf(page: Page, h: Record<string, string>, pipelineId: number): Promise<string> {
+  const p = await page.request.get(`/api/pipelines/${pipelineId}`, { headers: h }).then(unwrap)
+  const f = await page.request.get(`/api/features/${p.feature_id}`, { headers: h }).then(unwrap)
+  return `/projects/${await pkeyOf(page, h, f.project_id)}/pipelines/${p.key}`
+}

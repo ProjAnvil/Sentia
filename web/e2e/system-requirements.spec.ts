@@ -80,9 +80,9 @@ test.describe('系统需求页', () => {
     await page.getByTestId('sysreq-view').selectOption('all')
     await expect(row).toBeVisible()
 
-    // 行点击 → /features/:id?tab=sysreq，FeatureDetail 预选「系统需求」tab（查询参数消费后移除）
+    // 行点击 → /projects/:pkey/features/:fkey?tab=sysreq，FeatureDetail 预选「系统需求」tab（查询参数消费后移除）
     await row.click()
-    await expect(page).toHaveURL(new RegExp(`/features/${feature.id}(\\?tab=sysreq)?$`))
+    await expect(page).toHaveURL(new RegExp(`/projects/P\\d+/features/F\\d+(\\?tab=sysreq)?$`))
     await expect(page.getByRole('tab', { name: '系统需求' })).toHaveAttribute('aria-selected', 'true')
   })
 
@@ -97,8 +97,8 @@ test.describe('系统需求页', () => {
     await expect(page.getByText(/该功能还没有执行流水线/)).toBeVisible()
     await expect(page.getByRole('button', { name: '新建流水线' }).first()).toBeVisible()
 
-    // 新建入口带 ?feature= 预选（PipelinesNew onMounted 消费该查询）
+    // 新建入口带 ?feature=<feature key> 预选（PipelinesNew onMounted 消费该查询）
     await page.getByRole('button', { name: '新建流水线' }).first().click()
-    await expect(page).toHaveURL(/\/pipelines\/new\?feature=\d+$/)
+    await expect(page).toHaveURL(/\/pipelines\/new\?feature=F\d+$/)
   })
 })

@@ -5,11 +5,11 @@ test.describe('workflow 暂停 / 恢复', () => {
   test('暂停 waiting_gate 的 run 后可恢复（三重呈现：按钮/徽标/警示条）', async ({ page }) => {
     await login(page, PM)
     await page.goto('/features')
-    await page.getByRole('row', { name: /查看功能 #\d+ 对公账户余额查询/ }).click()
+    await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
     await expect(page.getByText('Workflow 运行')).toBeVisible()
-    // 先等 run 列表渲染完成，再判定是否存在可暂停的活跃 run
-    await expect(page.getByText(/^Run #\d+$/).first()).toBeVisible()
+    // 先等 run 列表渲染完成，再判定是否存在可暂停的活跃 run（run 列表按 key 展示 WR\d+）
+    await expect(page.getByText(/^WR\d+$/).first()).toBeVisible()
 
     const pauseBtn = page.getByRole('button', { name: '暂停', exact: true })
     if (!(await pauseBtn.count())) {

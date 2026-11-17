@@ -3,7 +3,7 @@
 // S1 起 projects/repos/databases 三菜单 required_action=material:write（scope=global）：
 // 仅 admin/project_admin 组可见——owner/maintainer 项目叠加不再放行（D4 收窄，全局判定不吃叠加）。
 import { test, expect } from '@playwright/test'
-import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, authHeaders, expectToast, unwrap } from './helpers'
+import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, authHeaders, expectToast, unwrap, featureUrlOf } from './helpers'
 
 test.describe('RBAC v2', () => {
   test('dev：PRD 上传与用例编辑 403（prd:write/testcase:write=false）', async ({ page }) => {
@@ -208,7 +208,9 @@ test.describe('RBAC v2', () => {
     }
 
     try {
-      await page.goto(`/features/${fid}`)
+      // human-key cutover: nested key route (admin headers resolve pkey/fkey)
+      const hQa = await authHeaders(page)
+      await page.goto(await featureUrlOf(page, hQa, fid))
 
       // 点位 1：工作流 gate 审批（WorkflowCard，canConfirm=false）——aria-disabled + btn-disabled
       const approve = page.getByRole('button', { name: '通过', exact: true })

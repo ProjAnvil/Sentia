@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, PM, authHeaders, unwrap } from './helpers'
+import { login, PM, authHeaders, unwrap, featureUrlOf } from './helpers'
 
 // 交付档案 tab（knowledge-archive spec §9/§10.3 期1 E1-E6 + 归档索引可达性）。
 // 前置数据来自 demo seed（T5）：主 feature「对公账户余额查询」带两条 frozen_spec（NULL 组 +
@@ -39,12 +39,16 @@ async function ensureEmptyFeature(page: import('@playwright/test').Page, title: 
   return created.id as number
 }
 
-// 从功能列表进入 demo 主 feature 详情，返回 featureId（对齐 feature-detail.spec 的定位模式）
+// 从功能列表进入 demo 主 feature 详情，返回 featureId（对齐 feature-detail.spec 的定位模式）。
+// human-key cutover: rows address features by key (F\d+) and the URL nests under the project.
 async function openDemoFeature(page: import('@playwright/test').Page) {
   await page.goto('/features')
-  await page.getByRole('row', { name: /查看功能 #\d+ 对公账户余额查询/ }).click()
+  await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
   await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
-  return Number(page.url().match(/\/features\/(\d+)/)![1])
+  const fkey = page.url().match(/\/features\/(F\d+)$/)![1]
+  const h = await authHeaders(page)
+  const list = await page.request.get('/api/features', { headers: h }).then(unwrap)
+  return Number((Array.isArray(list) ? list : list.features ?? []).find((x: any) => x.key === fkey).id)
 }
 
 test.describe('交付档案 tab', () => {
@@ -142,7 +146,8 @@ test.describe('交付档案 tab', () => {
   test('E4 空态：无归档 feature 显示 archive-empty 引导文案', async ({ page }) => {
     await login(page, PM)
     const fid = await ensureEmptyFeature(page, 'archive-empty-e2e')
-    await page.goto(`/features/${fid}`)
+    const h0 = await authHeaders(page)
+    await page.goto(await featureUrlOf(page, h0, fid))
     await page.getByRole('tab', { name: '交付档案' }).click()
 
     // spec §9 #3 + US-4：empty/emptyHint 两键各成句；无卡片、无残留骨架
@@ -174,12 +179,13 @@ test.describe('交付档案 tab', () => {
   test('E6 切 en：tab 名 Delivery Archive + 空态英文', async ({ page }) => {
     await login(page, PM)
     const fid = await ensureEmptyFeature(page, 'archive-empty-en-e2e')
+    const h0 = await authHeaders(page)
 
     // 语言切换入口在 /settings/general（radio 定位模式对齐 i18n.spec）
     await page.goto('/settings/general')
     await page.getByRole('radio', { name: 'English' }).check()
 
-    await page.goto(`/features/${fid}`)
+    await page.goto(await featureUrlOf(page, h0, fid))
     const tab = page.getByRole('tab', { name: 'Delivery Archive' })
     await expect(tab).toBeVisible()
     await tab.click()

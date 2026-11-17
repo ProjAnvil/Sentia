@@ -42,7 +42,8 @@ test.describe('知识库页', () => {
         .post('/api/projects', { headers: h, data: { name: 'kb-empty-e2e', description: 'e2e 知识库空态' } })
         .then(unwrap)
     }
-    await page.goto(`/knowledge-base?project=${proj.id}`)
+    // human-key cutover: ?project= carries the project key
+    await page.goto(`/knowledge-base?project=${proj.key}`)
     // spec §5 空态引导「对代码库执行感知索引」+ 去代码库入口
     const empty = page.locator('.card-body', { hasText: '还没有知识库文档' })
     await expect(empty).toBeVisible()
@@ -269,7 +270,7 @@ test.describe('知识库页', () => {
     const h = await authHeaders(page)
     const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
     const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
-    await page.goto(`/knowledge-base?project=${jiade.id}`)
+    await page.goto(`/knowledge-base?project=${jiade.key}`)
     const list = page.getByRole('navigation', { name: '代码库列表' })
     await expect(list.locator('li.menu-title')).toHaveCount(0)
     await list.locator('button', { hasText: 'core-banking' }).click()

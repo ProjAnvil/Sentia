@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { login, PM, authHeaders, unwrap } from './helpers'
+import { login, PM, authHeaders, unwrap, featureUrlOf } from './helpers'
 
 // Spec tab e2e seeding (batch3 task E step 9): a fresh shard + two spec versions are
 // planted through the API (POST system-requirements + PUT /spec with system_requirement_id).
@@ -20,7 +20,8 @@ async function cleanupE2eSpecShards(page: Page) {
 test.describe('功能详情', () => {
   test('无效 id：NotFoundState 出现且「返回功能列表」可用', async ({ page }) => {
     await login(page, PM)
-    await page.goto('/features/999999')
+    // human-key cutover: nested key route; an unresolvable fkey is the same 404 contract
+    await page.goto('/projects/P0001/features/F999999')
 
     // 后端 404 → useAsyncPage notFound → NotFoundState（role=alert）
     const notFound = page.getByRole('alert').filter({ hasText: '找不到该功能' })
@@ -38,7 +39,7 @@ test.describe('功能详情', () => {
     await login(page, PM)
     // 从功能列表进入 demo 功能详情（不硬编码 id，与 confirm-dialog.spec 同路径）
     await page.goto('/features')
-    await page.getByRole('row', { name: /查看功能 #\d+ 对公账户余额查询/ }).click()
+    await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
 
     // daisyUI breadcrumbs：首项「功能」链接 + 当前项 li（#id 标题）aria-current="page"
@@ -55,7 +56,7 @@ test.describe('功能详情', () => {
   test('spec 草稿 dirty 经侧栏离开：确认弹窗拦截导航', async ({ page }) => {
     await login(page, PM)
     await page.goto('/features')
-    await page.getByRole('row', { name: /查看功能 #\d+ 对公账户余额查询/ }).click()
+    await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
 
     // spec tab（默认）：legacy 全量组只读（§9.4 a），先切到 shard 分组才出现编辑入口
@@ -72,7 +73,7 @@ test.describe('功能详情', () => {
     const dlg = page.locator('dialog.modal[open]')
     await expect(dlg).toContainText('未保存')
     await dlg.getByRole('button', { name: '取消' }).click()
-    await expect(page).toHaveURL(/\/features\/\d+$/)
+    await expect(page).toHaveURL(/\/projects\/P\d+\/features\/F\d+$/)
     await expect(page.locator('textarea.font-mono')).toHaveValue('# e2e-fd-dirty-route-leave-marker')
   })
 
@@ -106,7 +107,7 @@ test.describe('功能详情', () => {
 
     try {
       // spec tab is the default; land on the seeded shard group (§9.4 label: repo · SR title)
-      await page.goto(`/features/${feature.id}`)
+      await page.goto(await featureUrlOf(page, h, feature.id))
       const groupSel = page.getByRole('combobox', { name: 'spec 分组（系统需求分片）' })
       await expect(groupSel).toBeVisible()
       await groupSel.selectOption({ label: `core-banking · ${title}` })
