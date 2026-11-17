@@ -51,24 +51,197 @@ func domainFilter(ver string) string {
 	return "c.embedder_ver = '" + strings.ReplaceAll(ver, "'", "") + "'"
 }
 
+// splitChunks cuts a material into embedding-sized chunks (PRD multiformat spec §5:
+// markdown structure-aware, replacing the retired 600-rune blind cut — no RAG product
+// ships a fixed-width splitter; a table cut mid-row or a heading split from its body
+// retrieves worse than the same bytes grouped by structure). Rules, in order:
+//  1. `#{1,4} ` heading lines open a section; the heading prefixes EVERY chunk of its
+//     section (cheap runes, big retrieval win — a lone table row still knows its topic).
+//  2. Inside a section, blank-line-separated blocks aggregate greedily up to size.
+//     A markdown table (consecutive |-lines) is one block; an oversized table splits by
+//     row groups with the header repeated per group.
+//  3. A single oversized block hard-splits at size (the legacy guarantee for dense text).
+//  4. No headings at all -> one section, same block aggregation (plain PRDs degrade to
+//     paragraph-aware instead of position-blind).
 func splitChunks(text string, size int) []string {
-	runes := []rune(text)
-	if len(runes) <= size {
-		if len(runes) == 0 {
-			return nil
-		}
-		return []string{string(runes)}
+	if text == "" {
+		return nil
 	}
-	out := []string{}
-	for i := 0; i < len(runes); i += size {
-		end := i + size
-		if end > len(runes) {
-			end = len(runes)
+	if len([]rune(text)) <= size {
+		return []string{text}
+	}
+	var out []string
+	for _, sec := range splitSections(text) {
+		out = append(out, splitSection(sec, size)...)
+	}
+	return out
+}
+
+// mdSection is one heading-bounded region: heading empty for the preamble/headingless case.
+type mdSection struct {
+	heading string
+	body    string
+}
+
+// splitSections cuts text at #{1,4} heading lines.
+func splitSections(text string) []mdSection {
+	lines := strings.Split(text, "\n")
+	var secs []mdSection
+	var cur mdSection
+	flush := func() {
+		if strings.TrimSpace(cur.heading+cur.body) != "" {
+			secs = append(secs, cur)
 		}
+		cur = mdSection{}
+	}
+	for _, ln := range lines {
+		if lvl, ok := headingLine(ln); ok {
+			flush()
+			cur.heading = strings.TrimSpace(ln)
+			_ = lvl
+			continue
+		}
+		cur.body += ln + "\n"
+	}
+	flush()
+	return secs
+}
+
+// headingLine reports whether a line is a markdown heading (1..4 '#').
+func headingLine(ln string) (int, bool) {
+	t := strings.TrimLeft(ln, " ")
+	if !strings.HasPrefix(t, "#") {
+		return 0, false
+	}
+	n := 0
+	for n < len(t) && t[n] == '#' {
+		n++
+	}
+	if n <= 4 && n < len(t) && t[n] == ' ' {
+		return n, true
+	}
+	return 0, false
+}
+
+// splitSection aggregates a section's blocks; the heading prefixes every chunk.
+func splitSection(sec mdSection, size int) []string {
+	head := strings.TrimSpace(sec.heading)
+	var chunks []string
+	var cur strings.Builder
+	flush := func() {
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			chunks = append(chunks, s)
+		}
+		cur.Reset()
+	}
+	room := func() int { return size - runeLen(head) - 1 }
+	appendText := func(s string) {
+		// Heading prefix rides every chunk: re-open the builder when it's fresh.
+		if cur.Len() == 0 && head != "" {
+			cur.WriteString(head + "\n")
+		}
+		cur.WriteString(s)
+	}
+	for _, block := range splitBlocks(sec.body) {
+		groups := []string{block}
+		if isTable(block) && runeLen(block) > size {
+			groups = splitTableGroups(block, size, head)
+		} else if runeLen(block) > size {
+			groups = hardSplit(block, size)
+		}
+		for _, g := range groups {
+			if runeLen(cur.String())+runeLen(g)+1 > size && cur.Len() > 0 {
+				flush()
+			}
+			for _, piece := range hardSplit(g, max(room(), 1)) {
+				appendText(piece)
+				if runeLen(cur.String()) >= size {
+					flush()
+				}
+			}
+		}
+	}
+	flush()
+	return chunks
+}
+
+// splitBlocks splits body text into blank-line-separated blocks, keeping markdown
+// tables (consecutive |-prefixed lines) intact as single blocks.
+func splitBlocks(body string) []string {
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	var blocks, table []string
+	var para []string
+	flushPara := func() {
+		if len(para) > 0 {
+			blocks = append(blocks, strings.Join(para, "\n"))
+			para = nil
+		}
+	}
+	flushTable := func() {
+		if len(table) > 0 {
+			blocks = append(blocks, strings.Join(table, "\n"))
+			table = nil
+		}
+	}
+	for _, ln := range lines {
+		switch {
+		case strings.HasPrefix(strings.TrimSpace(ln), "|"):
+			flushPara()
+			table = append(table, ln)
+		case strings.TrimSpace(ln) == "":
+			flushPara()
+			flushTable()
+		default:
+			flushTable()
+			para = append(para, ln)
+		}
+	}
+	flushPara()
+	flushTable()
+	return blocks
+}
+
+func isTable(block string) bool {
+	return strings.HasPrefix(strings.TrimSpace(block), "|")
+}
+
+// splitTableGroups splits an oversized table into header-repeating row groups.
+func splitTableGroups(block string, size int, heading string) []string {
+	lines := strings.Split(block, "\n")
+	if len(lines) < 3 { // header + separator + at least one row
+		return hardSplit(block, size)
+	}
+	header := lines[0] + "\n" + lines[1]
+	var groups []string
+	var cur = header
+	for _, row := range lines[2:] {
+		if runeLen(cur)+runeLen(row)+1 > size-runeLen(heading)-1 && cur != header {
+			groups = append(groups, cur)
+			cur = header
+		}
+		cur += "\n" + row
+	}
+	if cur != header {
+		groups = append(groups, cur)
+	}
+	return groups
+}
+
+// hardSplit is the legacy fixed-width guarantee for a single oversized block.
+func hardSplit(s string, size int) []string {
+	runes := []rune(s)
+	if len(runes) <= size {
+		return []string{s}
+	}
+	var out []string
+	for i := 0; i < len(runes); i += size {
+		end := min(i+size, len(runes))
 		out = append(out, string(runes[i:end]))
 	}
 	return out
 }
+
+func runeLen(s string) int { return len([]rune(s)) }
 
 // IndexEntity rebuilds a material's vector chunks in the active embedder's domain (delete-then-insert
 // is scoped to that domain: chunks written by another generation stay put for their own retrieval and
