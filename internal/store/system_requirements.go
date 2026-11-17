@@ -70,12 +70,15 @@ func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequireme
 // the shard plus feature/repo projections, spec-version count and running-pipeline count.
 type SysReqListItem struct {
 	ID               int64  `json:"id"`
+	Key              string `json:"key"`
 	FeatureID        int64  `json:"feature_id"`
+	FeatureKey       string `json:"feature_key"`
 	FeatureTitle     string `json:"feature_title"`
 	RepoID           int64  `json:"repo_id"`
 	RepoName         string `json:"repo_name"`
 	Title            string `json:"title"`
 	RequirementID    int64  `json:"requirement_id"`
+	RequirementKey   string `json:"requirement_key"`
 	RequirementTitle string `json:"requirement_title"`
 	SpecVersionCount int64  `json:"spec_version_count"`
 	RunningPipelines int64  `json:"running_pipelines"`
@@ -101,8 +104,8 @@ func sysReqRunningStatusSQL() string {
 func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all, executionsOnly bool) ([]SysReqListItem, error) {
 	runningSQL := "SELECT COUNT(*) FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id AND ap.status IN " + sysReqRunningStatusSQL()
 	q := s.db.Table("system_requirements AS sr").
-		Select(`sr.id, sr.feature_id, f.title AS feature_title, sr.repo_id, r.name AS repo_name,
-		  sr.title, sr.requirement_id, COALESCE(q.title, '') AS requirement_title,
+		Select(`sr.id, sr.key, sr.feature_id, f.key AS feature_key, f.title AS feature_title, sr.repo_id, r.name AS repo_name,
+		  sr.title, sr.requirement_id, COALESCE(q.key, '') AS requirement_key, COALESCE(q.title, '') AS requirement_title,
 		  (SELECT COUNT(*) FROM specs sp WHERE sp.system_requirement_id = sr.id) AS spec_version_count,
 		  (` + runningSQL + `) AS running_pipelines`).
 		Joins("JOIN features f ON f.id = sr.feature_id").

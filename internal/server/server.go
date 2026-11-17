@@ -5120,9 +5120,9 @@ func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 			repoNames[g.FeatureID] = names
 		}
 		out = append(out, fiber.Map{
-			"run_id": g.RunID, "node_id": g.NodeID, "step": g.Step, "title": g.Title,
-			"gate_role":  g.GateRole,
-			"feature_id": g.FeatureID, "feature_title": g.FeatureTitle,
+			"run_id": g.RunID, "run_key": g.RunKey, "node_id": g.NodeID, "step": g.Step, "title": g.Title,
+			"gate_role":    g.GateRole,
+			"feature_id":   g.FeatureID, "feature_key": g.FeatureKey, "feature_title": g.FeatureTitle,
 			"repos":           names,
 			"waiting_seconds": int64(time.Since(g.UpdatedAt).Seconds()),
 		})

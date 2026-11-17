@@ -165,7 +165,9 @@ type RunCurrentNode struct {
 // has no node row (defensive: CreateRun seeds all eight nodes).
 type RunListRow struct {
 	ID          int64           `json:"id"`
+	Key         string          `json:"key"`
 	FeatureID   int64           `json:"feature_id"`
+	FeatureKey  string          `json:"feature_key"`
 	FeatureName string          `json:"feature_name"`
 	Status      string          `json:"status"`
 	CurrentNode string          `json:"current_node"`
@@ -180,7 +182,9 @@ type RunListRow struct {
 // plus the cur_* aliases of the LEFT JOINed current-node row.
 type runListFlatRow struct {
 	ID          int64     `gorm:"column:id"`
+	Key         string    `gorm:"column:key"`
 	FeatureID   int64     `gorm:"column:feature_id"`
+	FeatureKey  string    `gorm:"column:feature_key"`
 	FeatureName string    `gorm:"column:feature_name"`
 	Status      string    `gorm:"column:status"`
 	CurrentNode string    `gorm:"column:current_node"`
@@ -202,7 +206,8 @@ type runListFlatRow struct {
 func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 	flat := []runListFlatRow{}
 	q := s.db.Table("workflow_runs AS w").
-		Select(`w.id, w.feature_id, f.title AS feature_name, w.status, w.current_node,
+		Select(`w.id, w.key, w.feature_id, f.key AS feature_key, f.title AS feature_name,
+			w.status, w.current_node,
 			w.branch_of, w.created_by, w.created_at, w.updated_at,
 			n.node_id AS cur_node_id, n.title AS cur_title, n.status AS cur_status,
 			n.gate_role AS cur_gate_role, n.assignee AS cur_assignee`).
@@ -217,7 +222,7 @@ func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 	out := make([]RunListRow, 0, len(flat))
 	for _, r := range flat {
 		row := RunListRow{
-			ID: r.ID, FeatureID: r.FeatureID, FeatureName: r.FeatureName,
+			ID: r.ID, Key: r.Key, FeatureID: r.FeatureID, FeatureKey: r.FeatureKey, FeatureName: r.FeatureName,
 			Status: r.Status, CurrentNode: r.CurrentNode, BranchOf: r.BranchOf,
 			CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
@@ -319,11 +324,13 @@ func (s *Store) PauseRun(runID int64) error {
 // PendingGateRow is the aggregate row of GET /gates/pending (Dashboard todo list).
 type PendingGateRow struct {
 	RunID        int64     `gorm:"column:run_id"`
+	RunKey       string    `gorm:"column:run_key"`
 	NodeID       string    `gorm:"column:node_id"`
 	Step         int       `gorm:"column:step"`
 	Title        string    `gorm:"column:title"`
 	GateRole     string    `gorm:"column:gate_role"`
 	FeatureID    int64     `gorm:"column:feature_id"`
+	FeatureKey   string    `gorm:"column:feature_key"`
 	FeatureTitle string    `gorm:"column:feature_title"`
 	UpdatedAt    time.Time `gorm:"column:updated_at"`
 }
@@ -334,7 +341,7 @@ type PendingGateRow struct {
 func (s *Store) ListPendingGateNodes() ([]PendingGateRow, error) {
 	out := []PendingGateRow{}
 	err := s.db.Table("workflow_nodes AS n").
-		Select("n.run_id, n.node_id, n.step, n.title, n.gate_role, n.updated_at, w.feature_id, f.title AS feature_title").
+		Select("n.run_id, w.key AS run_key, n.node_id, n.step, n.title, n.gate_role, n.updated_at, w.feature_id, f.key AS feature_key, f.title AS feature_title").
 		Joins("JOIN workflow_runs w ON w.id = n.run_id").
 		Joins("JOIN features f ON f.id = w.feature_id").
 		Where("n.status = ? AND w.status = ?", "waiting_gate", "waiting_gate").

@@ -15,6 +15,7 @@ import (
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 
+	"sentia/internal/keys"
 	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/secrets"
@@ -94,7 +95,10 @@ func Open(path string, emb Embedder) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	sqlDB.SetMaxOpenConns(4) // SQLite has a single writer; avoid WAL contention
+	sqlDB.SetMaxOpenConns(4)                  // SQLite has a single writer; avoid WAL contention
+	if err := keys.Register(db); err != nil { // human-key: issue keys on create, before anything can write
+		return nil, fmt.Errorf("keys register: %w", err)
+	}
 	s := &Store{db: db}
 	s.SetEmbedder(emb)
 	if err := s.migrate(); err != nil {
@@ -129,6 +133,9 @@ func OpenPlain(path string, emb Embedder) (*Store, error) {
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(4)
+	if err := keys.Register(db); err != nil { // human-key: issue keys on create, before anything can write
+		return nil, fmt.Errorf("keys register: %w", err)
+	}
 	s := &Store{db: db}
 	s.SetEmbedder(emb)
 	if err := s.migrateBase(); err != nil {
@@ -180,6 +187,15 @@ func (s *Store) migrateBase() error {
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
+	}
+	// Human-key rollout (human-key spec): AutoMigrate adds the key column (default '') onto the
+	// 12 registered entities; re-key legacy rows through the same allocator the create hook uses
+	// (counters stay consistent with the data; keyed rows skipped — re-runs are no-ops), then
+	// ensure the per-table partial unique indexes. A uniqueIndex tag on the models cannot work
+	// here: AutoMigrate would create the index while every legacy row still holds the '' default,
+	// before this backfill can run — see internal/store/keys.go.
+	if err := s.backfillKeys(); err != nil {
+		return err
 	}
 	// Phase-2 domain isolation (rembed spec): once vec_chunks gains embedder_ver, rows written
 	// before the column existed carry NULL (SQLite ALTER TABLE ADD COLUMN fills legacy rows with

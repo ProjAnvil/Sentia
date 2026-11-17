@@ -67,6 +67,7 @@ func (Session) TableName() string { return "sessions" }
 
 type Project struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key         string    `json:"key" gorm:"size:16;not null;default:''"` // human key P0001… (internal/keys)
 	Name        string    `json:"name" gorm:"size:255"`
 	Description string    `json:"description" gorm:"type:text"`
 	GroupName   string    `json:"group_name" gorm:"size:64"` // owning group
@@ -150,6 +151,7 @@ type RoleMenuVisible struct {
 
 type Repo struct {
 	ID             int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key            string    `json:"key" gorm:"size:16;not null;default:''"` // human key RP0001… (internal/keys)
 	ProjectID      int64     `json:"project_id"`
 	ProjectName    string    `json:"project_name" gorm:"-"`
 	Name           string    `json:"name" gorm:"size:255"`
@@ -212,6 +214,7 @@ func (RepoFile) TableName() string { return "repo_files" }
 // Database registration (A4).
 type Database struct {
 	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key       string    `json:"key" gorm:"size:16;not null;default:''"` // human key DB0001… (internal/keys)
 	RepoID    int64     `json:"repo_id"`
 	RepoName  string    `json:"repo_name" gorm:"-"`
 	Name      string    `json:"name" gorm:"size:255"`
@@ -312,9 +315,10 @@ type DatabaseDesign struct {
 func (DatabaseDesign) TableName() string { return "database_designs" }
 
 type TestCase struct {
-	ID            int64 `json:"id" gorm:"primaryKey;autoIncrement"`
-	FeatureID     int64 `json:"feature_id"`
-	RequirementID int64 `json:"requirement_id"`
+	ID            int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key           string `json:"key" gorm:"size:16;not null;default:''"` // human key TC0001… (internal/keys)
+	FeatureID     int64  `json:"feature_id"`
+	RequirementID int64  `json:"requirement_id"`
 	// SystemRequirementID traces the system-requirement shard (material-linkage spec §9.4 e): filled together with
 	// RequirementID when a B6 feature with system requirements emits cases per shard; 0 = legacy item-level case.
 	SystemRequirementID int64     `json:"system_requirement_id"`
@@ -339,6 +343,7 @@ func (TestCase) TableName() string { return "test_cases" }
 // Status: open | in_progress | fixed | verified | wont_fix (see DefectStatuses).
 type Defect struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key           string    `json:"key" gorm:"size:16;not null;default:''"` // human key DF0001… (internal/keys)
 	Title         string    `json:"title" gorm:"size:255"`
 	Severity      string    `json:"severity" gorm:"size:16"`            // blocker | major | minor
 	Status        string    `json:"status" gorm:"size:16;default:open"` // open | in_progress | fixed | verified | wont_fix
@@ -397,6 +402,7 @@ type TplPin struct {
 // Feature state machine (A9): draft -> specified -> planned -> in_test -> accepted -> released -> archived
 type Feature struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key         string    `json:"key" gorm:"size:16;not null;default:''"` // human key F0001… (internal/keys)
 	ProjectID   int64     `json:"project_id"`
 	ProjectName string    `json:"project_name" gorm:"-"`
 	Title       string    `json:"title" gorm:"size:255"`
@@ -415,6 +421,7 @@ func (Feature) TableName() string { return "features" }
 // Sprint cycle (A8).
 type Sprint struct {
 	ID           int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key          string `json:"key" gorm:"size:16;not null;default:''"` // human key SP0001… (internal/keys)
 	ProjectID    int64  `json:"project_id"`
 	Name         string `json:"name" gorm:"size:255"`
 	StartDate    string `json:"start_date" gorm:"size:32"`
@@ -426,6 +433,7 @@ func (Sprint) TableName() string { return "sprints" }
 
 type Release struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key           string    `json:"key" gorm:"size:16;not null;default:''"` // human key RL0001… (internal/keys)
 	FeatureID     int64     `json:"feature_id"`
 	FeatureTitle  string    `json:"feature_title" gorm:"-"`
 	Version       string    `json:"version" gorm:"size:64"`
@@ -457,6 +465,7 @@ func (ProbeResult) TableName() string { return "probes" }
 // Requirement: requirement item (B1 artifact).
 type Requirement struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key         string    `json:"key" gorm:"size:16;not null;default:''"` // human key BR0001… (internal/keys)
 	FeatureID   int64     `json:"feature_id"`
 	Title       string    `json:"title" gorm:"size:255"`
 	Description string    `json:"description" gorm:"type:text"`
@@ -496,6 +505,7 @@ func (FeatureRepo) TableName() string { return "feature_repos" }
 // generation by it; B6/B7 use it as the test-case and acceptance granularity (sharding is P1; P0 lands the entity and CRUD first).
 type SystemRequirement struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key           string    `json:"key" gorm:"size:16;not null;default:''"` // human key SR0001… (internal/keys)
 	FeatureID     int64     `json:"feature_id" gorm:"index"`
 	RepoID        int64     `json:"repo_id"`
 	RequirementID int64     `json:"requirement_id"` // source PRD item, 0 = none
@@ -514,6 +524,7 @@ func (SystemRequirement) TableName() string { return "system_requirements" }
 
 type WorkflowRun struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key         string    `json:"key" gorm:"size:16;not null;default:''"` // human key WR0001… (internal/keys)
 	FeatureID   int64     `json:"feature_id"`
 	FeatureName string    `json:"feature_name" gorm:"-"`
 	Status      string    `json:"status" gorm:"size:32;default:running"` // running | waiting_gate | paused | failed | done | rejected
@@ -749,9 +760,10 @@ func ParseRejectTarget(target string) (nodeID string, systemRequirementID int64)
 
 // AgentPipeline: one agent execution pipeline — frozen spec/plan/plugin snapshots + execution state.
 type AgentPipeline struct {
-	ID        int64 `json:"id" gorm:"primaryKey"`
-	FeatureID int64 `json:"feature_id"`
-	RepoID    int64 `json:"repo_id"`
+	ID        int64  `json:"id" gorm:"primaryKey"`
+	Key       string `json:"key" gorm:"size:16;not null;default:''"` // human key PL0001… (internal/keys)
+	FeatureID int64  `json:"feature_id"`
+	RepoID    int64  `json:"repo_id"`
 	// SystemRequirementID references the system-requirement shard (material-linkage spec §9.4 g): SpecVersion/
 	// SpecSnapshot point at that shard's frozen spec (dispatch validates RepoID == shard RepoID);
 	// 0 = legacy feature-level full spec (old features without system requirements).
