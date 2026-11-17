@@ -93,6 +93,11 @@ const (
 	GROUP_NOT_FOUND               Code = "GROUP_NOT_FOUND"
 	SETTING_UNKNOWN_KEY           Code = "SETTING_UNKNOWN_KEY"
 	GRAY_PERCENT_INVALID          Code = "GRAY_PERCENT_INVALID"
+	// PRD multiformat upload spec §7 (2026-11-17) appends the document-file channel.
+	PRD_FILE_NOT_FOUND   Code = "PRD_FILE_NOT_FOUND"
+	PRD_FILE_UNSUPPORTED Code = "PRD_FILE_UNSUPPORTED"
+	PRD_FILE_TOO_LARGE   Code = "PRD_FILE_TOO_LARGE"
+	PRD_EXTRACT_FAILED   Code = "PRD_EXTRACT_FAILED"
 	// Sidebar IA spec §11 (2026-11-12) appends the defect domain beyond the
 	// error-code spec tables: 48 table codes + 2 defect codes = 50 registered.
 	DEFECT_NOT_FOUND     Code = "DEFECT_NOT_FOUND"
@@ -321,6 +326,18 @@ func init() {
 
 	// server.go:3063.
 	Register(PRD_NOT_FOUND, 404, "PRD not found")
+
+	// prddocs_handlers.go — PRD multiformat upload spec §7 (2026-11-17).
+	Register(PRD_FILE_NOT_FOUND, 404, "PRD document not found")
+
+	// prddocs_handlers.go handleUploadPRD (whitelist) and file/detail/delete misses.
+	Register(PRD_FILE_UNSUPPORTED, 415, "unsupported file type: {ext} (supported: .pdf / .docx / .xlsx / .txt / .md)")
+
+	// prddocs_handlers.go handleUploadPRD size precheck (prddoc.MaxUploadBytes).
+	Register(PRD_FILE_TOO_LARGE, 413, "file exceeds 20MB limit")
+
+	// prddocs_handlers.go handleUploadPRD parser failure (corrupt pdf/zip).
+	Register(PRD_EXTRACT_FAILED, 422, "text extraction failed: {err}")
 
 	// agent.go:689,762.
 	Register(PLUGIN_REGISTRY_NOT_FOUND, 404, "plugin registry not found")

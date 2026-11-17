@@ -46,7 +46,6 @@ import (
 	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/perception"
-	"sentia/internal/prddoc"
 	"sentia/internal/probe"
 	"sentia/internal/scvembed"
 	"sentia/internal/scvrun"
@@ -487,6 +486,10 @@ func (s *Server) Handler() *fiber.App {
 	api.Delete("/features/:id", s.handleDeleteFeature)
 	api.Post("/features/:id/advance", s.handleAdvanceFeature)
 	api.Post("/features/:id/prd", s.handleUploadPRD)
+	api.Get("/features/:id/prd", s.handleListPRDDocs)         // list = transcription polling endpoint (spec §7)
+	api.Get("/features/:id/prd/:docId", s.handleGetPRDDoc)    // detail incl. parsed_markdown
+	api.Get("/features/:id/prd/:docId/file", s.handleGetPRDFile) // original binary, envelope-transparent
+	api.Delete("/features/:id/prd/:docId", s.handleDeletePRDDoc)
 	api.Put("/features/:id/spec", s.handleSaveSpec)
 	api.Put("/features/:id/plan", s.handleSavePlan)
 	api.Get("/features/:id/specs", s.handleListSpecs)
@@ -4298,6 +4301,7 @@ func (s *Server) handleDeleteFeature(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.RemoveIndex("feature", id)
+	s.deletePRDDocsOfFeature(id) // per-doc "prd" vectors + the prd-files/<id>/ directory (spec §2)
 	s.St.Audit(u.ID, u.Name, "feature.delete", "feature", id, "")
 	s.touchGraph()
 	return c.JSON(fiber.Map{"ok": true})
@@ -5333,6 +5337,9 @@ func (s *Server) Run() error {
 	// Shares the consumer's process-lifetime ctx; the interval is hot-read each round,
 	// so settings-page changes apply without a restart.
 	go runSenseLoop(consumerCtx, s.senseLoopDeps())
+	// PRD transcription resume (PRD multiformat spec §4): a restart mid-batch continues
+	// every document whose ImagesDone cursor is behind — same process-lifetime ctx.
+	go s.resumePRDTranscription()
 	return s.Handler().Listen(s.Addr)
 }
 
@@ -5347,55 +5354,8 @@ func truncateStr(s string, n int) string {
 var _ = time.Now
 
 // ---------- Polish additions: PRD upload / spec·plan editing / graph impact ----------
-
-// handleUploadPRD uploads a PRD file (multipart pdf/txt/md) or a link and parses it into the feature description (input side of upload-to-start).
-func (s *Server) handleUploadPRD(c *fiber.Ctx) error {
-	id, _ := idParam(c, "id")
-	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6: PRD-chain-specific action
-	if err != nil {
-		return err
-	}
-	feat, err := s.St.GetFeature(id)
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.PRD_NOT_FOUND)
-	}
-	var text string
-	if fh, err := c.FormFile("file"); err == nil && fh != nil {
-		f, err := fh.Open()
-		if err != nil {
-			return bodyErr(c, err)
-		}
-		defer f.Close()
-		data, err := io.ReadAll(io.LimitReader(f, 21<<20))
-		if err != nil {
-			return bodyErr(c, err)
-		}
-		res, err := prddoc.ExtractFile(fh.Filename, data)
-		if err != nil {
-			return bodyErr(c, err)
-		}
-		text = res.Markdown
-	} else if url := c.FormValue("url"); url != "" {
-		res, err := prddoc.FetchURL(url)
-		if err != nil {
-			return bodyErr(c, err)
-		}
-		text = res.Markdown
-	} else {
-		return bodyErr(c, errors.New("missing file or url"))
-	}
-	if len([]rune(text)) > 100000 {
-		text = string([]rune(text)[:100000]) + "\n…（已截断）"
-	}
-	if err := s.St.UpdateFeature(&model.Feature{ID: id, ProjectID: feat.ProjectID, Title: feat.Title, Description: text}); err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	s.St.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: id,
-		Title: "Feature: " + feat.Title, Text: feat.Title + "\n" + text})
-	s.touchGraph()
-	s.St.Audit(u.ID, u.Name, "feature.prd.upload", "feature", id, fmt.Sprintf("chars=%d", len(text)))
-	return c.JSON(fiber.Map{"chars": len([]rune(text))})
-}
+// PRD upload/list/detail/file/delete live in prddocs_handlers.go (PRD multiformat
+// upload spec §7); the vision transcription stage in prdtranscribe.go (§4).
 
 // handleSaveSpec saves a manually revised spec as a new version (an edit channel besides B4-rejection re-runs).
 // body.system_requirement_id>0 writes that shard (version increments within the shard); the default writes
