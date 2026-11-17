@@ -181,9 +181,11 @@ onMounted(() => {
 onUnmounted(() => {
   if (highlightTimer) clearTimeout(highlightTimer)
 })
-// Backend project writes (create/update/delete) require feature:write; menu graying reuses org:write (B2 mapping table)
-const canWrite = computed(() => auth.can('feature:write'))
-const deniedText = rbacDeniedText(['feature:write'])
+// Backend project writes (create/update/delete) require material:write (sidebar IA §3/D4
+// moved project CRUD out of feature:write; this gate lagged and let product-role users
+// open the form only to hit a 403 toast — caught by the e2e baseline repair batch).
+const canWrite = computed(() => auth.can('material:write'))
+const deniedText = rbacDeniedText(['material:write'])
 
 // Four-state data source (review #2): _silent per the useAsyncPage contract — failures
 // surface through ErrorState, not toasts. list/groups read off the page data.
