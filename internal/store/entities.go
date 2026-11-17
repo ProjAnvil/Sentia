@@ -660,6 +660,11 @@ func (s *Store) DeleteFeature(id int64) error {
 		if err := tx.Where("feature_id = ?", id).Delete(&model.Defect{}).Error; err != nil {
 			return err
 		}
+		// PRD documents rows go with the feature; the server handler removes the
+		// prd-files/<featureID>/ directory and the per-doc "prd" vectors around this call.
+		if err := tx.Where("feature_id = ?", id).Delete(&model.PRDDocument{}).Error; err != nil {
+			return err
+		}
 		return tx.Delete(&model.Feature{}, id).Error
 	})
 }

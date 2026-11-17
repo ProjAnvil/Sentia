@@ -897,3 +897,35 @@ type KnowledgeRecord struct {
 }
 
 func (KnowledgeRecord) TableName() string { return "knowledge_records" }
+
+// ---------- H. PRD documents (2026-11-17 PRD multiformat upload spec §2) ----------
+
+// PRDDocument is one uploaded PRD source file of a feature. The original file lives on
+// disk (<storageRoot>/prd-files/<featureID>/<docID>.<ext>); the extraction product
+// (body + table markdown + image transcriptions) lives here in ParsedMarkdown, so the
+// product is always rebuildable from the original (reparse). Dedupe: same sha256 within
+// one feature is idempotent (no new row, no re-index). Status is a three-state machine
+// parsing -> ready | parsing -> failed; the transcription phase is expressed by
+// ImagesDone < Images (resume cursor), not a separate state.
+type PRDDocument struct {
+	ID             int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	FeatureID      int64     `json:"feature_id" gorm:"index;not null"`
+	OriginalName   string    `json:"original_name" gorm:"size:255;not null"` // display / Content-Disposition name
+	Ext            string    `json:"ext" gorm:"size:16;not null"`            // pdf|docx|xlsx|md|txt
+	MimeType       string    `json:"mime_type" gorm:"size:128;not null"`     // whitelist mapping, never the upload header
+	Size           int64     `json:"size"`
+	SHA256         string    `json:"sha256" gorm:"size:64;index;not null"` // per-feature dedupe
+	Source         string    `json:"source" gorm:"size:16;not null"`      // upload | url
+	Status         string    `json:"status" gorm:"size:16;not null;default:'parsing'"` // parsing|ready|failed
+	ParsedMarkdown string    `json:"parsed_markdown" gorm:"type:text"`                // product; transcription appends in place
+	Chars          int       `json:"chars"`       // product rune count
+	Tables         int       `json:"tables"`      // markdown tables extracted
+	Images         int       `json:"images"`      // images extracted (sent to transcription)
+	ImagesDone     int       `json:"images_done"` // processed (incl. degraded) — resume cursor
+	Degraded       string    `json:"degraded" gorm:"type:text"` // JSON [{"image":n,"reason":"..."}]
+	CreatedBy      string    `json:"created_by" gorm:"size:255"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+func (PRDDocument) TableName() string { return "prd_documents" }
