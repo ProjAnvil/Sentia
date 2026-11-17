@@ -264,23 +264,34 @@ func (e *Engine) RejectGate(runID int64, nodeID, comment, rejectTarget, userName
 
 // ---------- B1 Parse PRD: requirement itemization + ambiguity annotation ----------
 
+// prdShardRunes is the per-LLM-call budget for one PRD document (map-reduce ruling,
+// PRD multiformat spec §6): documents are fed per-doc, and only an oversized single
+// document shards at ## boundaries — the retired global 100k cap does not exist here.
+const prdShardRunes = 60000
+
 func (e *Engine) b1ParsePRD(ctx context.Context, featureID int64, input map[string]any) (map[string]any, error) {
 	prd := str(input["prd_text"])
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
 		return nil, err
 	}
-	if prd == "" {
-		prd = feat.Title + "\n" + feat.Description
-	}
 	items := []model.Requirement{}
-	if e.LLM.Available() {
-		if parsed, err := e.llmParsePRD(ctx, prd); err == nil && len(parsed) > 0 {
-			items = parsed
+	if prd == "" {
+		// Uploaded documents first, one map call per document (upload-order); a
+		// hand-written Description remains the fallback for features without files.
+		if docs, derr := e.St.ListPRDDocuments(featureID); derr == nil {
+			for _, d := range docs {
+				if d.Status == "failed" || strings.TrimSpace(d.ParsedMarkdown) == "" {
+					continue
+				}
+				items = append(items, e.parseOnePRD(ctx, feat.Title+"\n"+d.ParsedMarkdown)...)
+			}
 		}
-	}
-	if len(items) == 0 {
-		items = ruleParsePRD(prd)
+		if len(items) == 0 {
+			items = e.parseOnePRD(ctx, feat.Title+"\n"+feat.Description)
+		}
+	} else {
+		items = e.parseOnePRD(ctx, prd)
 	}
 	if err := e.St.ReplaceRequirements(featureID, items); err != nil {
 		return nil, err
@@ -296,6 +307,67 @@ func (e *Engine) b1ParsePRD(ctx context.Context, featureID int64, input map[stri
 		})
 	}
 	return map[string]any{"requirement_ids": ids, "count": len(ids)}, nil
+}
+
+// parseOnePRD maps ONE PRD document (any size) into requirement items: an oversized
+// document shards at ## boundaries for the LLM pass; the rule fallback covers all
+// shards when the LLM pass yields nothing (per-doc LLM-else-rule, mirroring the
+// pre-batching semantics at document granularity).
+func (e *Engine) parseOnePRD(ctx context.Context, text string) []model.Requirement {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	shards := shardPRDAtH2(text, prdShardRunes)
+	var items []model.Requirement
+	if e.LLM.Available() {
+		for _, sh := range shards {
+			if parsed, err := e.llmParsePRD(ctx, sh); err == nil && len(parsed) > 0 {
+				items = append(items, parsed...)
+			}
+		}
+	}
+	if len(items) == 0 {
+		for _, sh := range shards {
+			items = append(items, ruleParsePRD(sh)...)
+		}
+	}
+	return items
+}
+
+// shardPRDAtH2 splits an oversized PRD at markdown H2 boundaries; content without
+// structure to respect (one line longer than the budget) hard-splits in flush.
+func shardPRDAtH2(text string, budget int) []string {
+	if len([]rune(text)) <= budget {
+		return []string{text}
+	}
+	lines := strings.Split(text, "\n")
+	var shards []string
+	var cur strings.Builder
+	flush := func() {
+		s := cur.String()
+		cur.Reset()
+		if strings.TrimSpace(s) == "" {
+			return
+		}
+		r := []rune(s)
+		for i := 0; i < len(r); i += budget {
+			shards = append(shards, string(r[i:min(i+budget, len(r))]))
+		}
+	}
+	for _, ln := range lines {
+		if strings.HasPrefix(ln, "## ") && cur.Len() > 0 {
+			flush()
+		}
+		if cur.Len() > 0 && len([]rune(cur.String()))+len([]rune(ln))+1 > budget {
+			flush()
+		}
+		if cur.Len() > 0 {
+			cur.WriteString("\n")
+		}
+		cur.WriteString(ln)
+	}
+	flush()
+	return shards
 }
 
 func (e *Engine) llmParsePRD(ctx context.Context, prd string) ([]model.Requirement, error) {
@@ -643,7 +715,13 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 	}
 
 	// legacy path: feature-level full document (system_requirement_id=NULL, existing rows read-only).
-	spec := e.renderSpec(ctx, feat.Title, truncate(feat.Description, 200), nil, reqs, report, tplContent)
+	// Intro = hand-written Description first, else the aggregated PRD product (spec §6:
+	// the intro is a 200-rune preamble, the requirements above are the real input).
+	intro := truncate(feat.Description, 200)
+	if strings.TrimSpace(intro) == "" {
+		intro = truncate(e.St.AggregatePRDText(featureID), 200)
+	}
+	spec := e.renderSpec(ctx, feat.Title, intro, nil, reqs, report, tplContent)
 	ver, err := e.St.SaveSpec(featureID, 0, spec, false)
 	if err != nil {
 		return nil, err
