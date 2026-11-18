@@ -43,6 +43,8 @@ REPO_ROOT = HERE.parents[1]
 BIN = REPO_ROOT / "bin" / "sentia"
 FIXTURE_SQL = HERE / "fixtures" / "sentia_fixture.sql"
 FIXTURE_KEY = HERE / "fixtures" / "secret_key.b64"
+FIXTURE_MD = HERE / "fixtures" / "prd-sample.md"
+FIXTURE_DOCX = HERE / "fixtures" / "prd-sample.docx"
 
 ADMIN = {"email": "admin@sentia.local", "password": "sentia-admin"}  # cmd/sentia default admin seed
 PM = {"email": "pm@jiade.demo", "password": "demo123"}
@@ -297,6 +299,7 @@ def main() -> int:
 
     failed = [c for c in RESULTS if c.failed]
     print(f"\n{'=' * 64}\nintegration suite: {len(RESULTS) - len(failed)}/{len(RESULTS)} cases passed")
+    print_storage_report(home / "data")
     for c in failed:
         print(f"  FAIL {c.name}")
         for w in c.failed:
@@ -366,9 +369,10 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     eq(c, body["data"].get("title"), title, "get back title")
 
     # ---- PRD document channel (the PRD-multiformat batch under test) ----
-    c = case("prd: upload .md -> parse -> list -> detail -> file -> delete")
-    md = f"# {title}\n\n## 要求\n- 手机号验证码登录\n- 余额查询 P99 < 200ms"
-    st, body = pm.upload(f"/api/features/{fid}/prd", f"{title}.md", md.encode())
+    c = case("prd: upload fixture .md -> parse -> list -> detail -> file byte-exact -> delete")
+    md_bytes = FIXTURE_MD.read_bytes()
+    md = md_bytes.decode("utf-8")
+    st, body = pm.upload(f"/api/features/{fid}/prd", "prd-sample.md", md_bytes)
     eq(c, st, 200, "upload status")
     assert_envelope(c, body, "upload body")
     doc = body["data"]
@@ -388,25 +392,41 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
 
     st, raw = pm.get(f"/api/features/{fid}/prd/{doc_id}/file", raw=True)
     eq(c, st, 200, "file status")
-    eq(c, raw[:3], md.encode()[:3], "original bytes round-trip (prefix)")
+    import hashlib
+    eq(c, hashlib.sha256(raw).hexdigest(), hashlib.sha256(md_bytes).hexdigest(),
+       "original bytes round-trip (sha256-exact)")
 
     st, body = pm.delete(f"/api/features/{fid}/prd/{doc_id}")
     eq(c, st, 200, "delete status")
     st, body = pm.get(f"/api/features/{fid}/prd/{doc_id}")
     eq(c, st, 404, "deleted doc gone")
 
-    c = case("prd: docx upload (heading/table extraction) + preview original")
-    docx = build_docx("登录模块", "支持手机号验证码登录。", [["字段", "类型"], ["phone", "string"]])
-    st, body = pm.upload(f"/api/features/{fid}/prd", "需求.docx", docx)
+    c = case("prd: fixture docx (heading/table/image) + transcription terminal state")
+    docx_bytes = FIXTURE_DOCX.read_bytes()
+    st, body = pm.upload(f"/api/features/{fid}/prd", "prd-sample.docx", docx_bytes)
     eq(c, st, 200, "docx upload")
     doc2 = body["data"]
     eq(c, doc2.get("tables"), 1, "tables extracted")
     check(c, "wordprocessingml" in doc2.get("mime_type", ""), "docx mime")
     st, body = pm.get(f"/api/features/{fid}/prd/{doc2['id']}")
-    check(c, "# 登录模块" in body["data"]["parsed_markdown"], "heading in markdown")
+    check(c, "SENTIA-IT-FIXTURE" in body["data"]["parsed_markdown"], "heading in markdown")
+    check(c, "[图1:" in body["data"]["parsed_markdown"], "image placeholder in markdown")
+    # transcription terminal state: success or degradation both advance the cursor
+    # (deepseek without vision degrades; a vision model transcribes — either is a pass).
+    deadline = time.time() + 120
+    done = 0
+    while time.time() < deadline:
+        st, body = pm.get(f"/api/features/{fid}/prd")
+        row = next(d for d in body["data"]["items"] if d["id"] == doc2["id"])
+        done = row["images_done"]
+        if done >= row["images"]:
+            break
+        time.sleep(2)
+    eq(c, done, 1, "transcription cursor reached the end (transcribed or degraded)")
     st, raw = pm.get(f"/api/features/{fid}/prd/{doc2['id']}/file", raw=True)
-    eq(c, st, 200, "docx original file")
-    check(c, raw[:2] == b"PK", "zip magic preserved")
+    import hashlib as _h
+    eq(c, _h.sha256(raw).hexdigest(), _h.sha256(docx_bytes).hexdigest(),
+       "docx original on wire sha256-exact")
 
     c = case("prd: unsupported ext -> PRD_FILE_UNSUPPORTED envelope")
     st, body = pm.upload(f"/api/features/{fid}/prd", "legacy.doc", b"old")
@@ -549,6 +569,45 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     else:
         c.failed.append("no runs listed")
 
+    # ---- chat: SSE ask over the uploaded PRD (RAG + LLM) ----
+    c = case(f"chat: SSE ask references the uploaded PRD{' [degraded: no key -> llm_required error path]' if degraded else ''}")
+    st, body = pm.post("/api/chat/sessions", {"title": "IT 会话"})
+    sess_id = body["data"]["id"] if st == 200 and body.get("data") else 0
+    sse_events, deltas = [], []
+    try:
+        req = urllib.request.Request(
+            base + "/api/chat",
+            data=json.dumps({"session_id": sess_id, "message": "集成夹具 PRD 里验证码是几位数字?"}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {pm_tok}"},
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            ev = None
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", "replace").rstrip()
+                if line.startswith("event: "):
+                    ev = line[7:]
+                elif line.startswith("data: ") and ev:
+                    sse_events.append(ev)
+                    if ev == "delta":
+                        try:
+                            deltas.append(json.loads(line[6:])["text"])
+                        except Exception:
+                            pass
+    except urllib.error.HTTPError as e:
+        sse_events = [f"http {e.code}"]
+    check(c, "session" in sse_events, f"SSE session event (events: {sse_events[:5]})")
+    if degraded:
+        check(c, "error" in sse_events or sse_events[:1] == ["http 4xx"] or len(deltas) == 0,
+              "no-key path does not fake an answer")
+    else:
+        answer = "".join(deltas).strip()
+        check(c, len(answer) > 0, f"non-empty streamed answer ({len(answer)} chars)")
+        if sess_id:
+            st, body = pm.get(f"/api/chat/sessions/{sess_id}/messages")
+            msgs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+            check(c, len(msgs) >= 2, f"chat history persisted ({len(msgs)} messages)")
+
     # ---- storage: on-disk truth of the virtual HOME ----
     c = case("storage: virtual HOME layout + original bytes + graph + logs")
     data_root = data_home
@@ -591,6 +650,28 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
         eq(c, n, 0, "prd_documents rows cascaded")
     finally:
         conn.close()
+
+
+def print_storage_report(data_root: Path) -> None:
+    """The visible proof the user asked for: the virtual HOME's PRD storage, file by
+    file, sha256-matched against the repo fixtures the bytes came from."""
+    import hashlib
+
+    def sha(b: bytes) -> str:
+        return hashlib.sha256(b).hexdigest()[:16]
+
+    print(f"\nstorage report ({data_root}):")
+    prd_root = data_root / "prd-files"
+    if not prd_root.is_dir():
+        print("  prd-files/ absent")
+        return
+    fixtures = {".md": FIXTURE_MD, ".docx": FIXTURE_DOCX}
+    for feat_dir in sorted(prd_root.iterdir()):
+        for f in sorted(feat_dir.iterdir()):
+            disk = f.read_bytes()
+            src = fixtures.get(f.suffix)
+            mark = "sha-match fixture" if src and sha(src.read_bytes()) == sha(disk) else "(runtime-generated)"
+            print(f"  prd-files/{feat_dir.name}/{f.name}  {len(disk)}B  sha256:{sha(disk)}  {mark}")
 
 
 if __name__ == "__main__":

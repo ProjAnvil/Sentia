@@ -93,8 +93,96 @@ def main() -> int:
         print(f"fixture written: sentia_fixture.sql ({kb // 1024}KB, "
               f"{len(lines)} statements, {skipped} vec0 tables skipped), "
               f"secret_key.b64 ({len(key)}B key)")
+
+    write_prd_file_fixtures()
     shutil.rmtree(tmp, ignore_errors=True)
     return 0
+
+
+# ---------- real PRD upload fixtures (storage-truth round trip) ----------
+
+# tinyPNG: a 1x1 transparent PNG embedded into the docx so the upload exercises the
+# image-extraction -> transcription pipeline (a non-vision model degrades to a
+# placeholder, which is equally a pass — the cursor must still advance).
+TINY_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d"
+    "4944415478da63fcffff3f0300050201cfa02d0d0000000049454e44ae426082")
+
+PRD_MD = """# 集成夹具 PRD — 登录与余额查询(SENTIA-IT-FIXTURE)
+
+## 登录模块
+- 支持手机号验证码登录,验证码 6 位数字,120 秒有效
+- 连续 5 次失败锁定 15 分钟
+
+## 余额查询
+- 按账户 ID 查询实时余额,P99 < 200ms
+- 多币种:CNY/USD/HKD
+
+## 验收标准
+- 缓存命中与回源结果一致
+"""
+
+
+def write_prd_file_fixtures() -> None:
+    import io
+    import zipfile
+
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    (FIXTURES / "prd-sample.md").write_text(PRD_MD, encoding="utf-8")
+
+    doc = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        "<w:body>"
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>集成夹具 PRD — 登录(SENTIA-IT-FIXTURE)</w:t></w:r></w:p>'
+        "<w:p><w:r><w:t>支持手机号验证码登录,验证码 6 位数字。</w:t></w:r></w:p>"
+        '<w:p><w:r><w:drawing><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:blipFill><a:blip r:embed="rId7"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></w:drawing></w:r></w:p>'
+        "<w:tbl>"
+        "<w:tr><w:tc><w:p><w:r><w:t>字段</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>类型</w:t></w:r></w:p></w:tc></w:tr>"
+        "<w:tr><w:tc><w:p><w:r><w:t>phone</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>string</w:t></w:r></w:p></w:tc></w:tr>"
+        "</w:tbl></w:body></w:document>"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '<Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>'
+        "</Relationships>"
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Default Extension="png" ContentType="image/png"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+        "</Types>"
+    )
+    styles = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>'
+        "</w:styles>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+                   "</Relationships>")
+        z.writestr("word/document.xml", doc)
+        z.writestr("word/_rels/document.xml.rels", rels)
+        z.writestr("word/styles.xml", styles)
+        z.writestr("word/media/image1.png", TINY_PNG)
+    (FIXTURES / "prd-sample.docx").write_bytes(buf.getvalue())
+    print(f"PRD fixtures written: prd-sample.md ({len(PRD_MD.encode())}B), "
+          f"prd-sample.docx ({len(buf.getvalue())}B, 1 embedded png)")
 
 
 if __name__ == "__main__":
