@@ -177,12 +177,19 @@ deps: ## 下载 Go 与前端依赖
 TEMPLATE ?= banking
 EXAMPLE_HOME := .examples/$(TEMPLATE)
 
-example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=banking；只灌数据不启动）
-	@if [ ! -d examples/$(TEMPLATE) ]; then 		echo "unknown template '$(TEMPLATE)' — available: $$(ls -d examples/*/ | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
+example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=banking；先清后灌，只灌数据不启动）
+	@if [ ! -d examples/$(TEMPLATE) ]; then \
+		echo "unknown template '$(TEMPLATE)' - available: $$(ls -d examples/*/ | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
+	rm -rf $(EXAMPLE_HOME)
 	$(BINARY) demo --data $(EXAMPLE_HOME)
-	@echo "seeded: $(EXAMPLE_HOME) — start it: make example-serve TEMPLATE=$(TEMPLATE)"
+	@touch $(EXAMPLE_HOME)/.seeded
+	@echo "seeded: $(EXAMPLE_HOME) - start it: make example-serve TEMPLATE=$(TEMPLATE)"
 
-example-serve: build ## 启动已灌场景（:8322，数据 .examples/$(TEMPLATE)）
+example-serve: build ## 启动场景（:8322）。无 seed 标记（含 serve 自建空壳库）先自动重灌
+	@if [ ! -f $(EXAMPLE_HOME)/.seeded ]; then \
+		echo "no seeded world at $(EXAMPLE_HOME) - seeding '$(TEMPLATE)'"; \
+		$(MAKE) --no-print-directory example TEMPLATE=$(TEMPLATE); \
+	fi
 	$(BINARY) serve --addr :8322 --data $(EXAMPLE_HOME)
 
 # Integration suite (release pre-flight): fixture world at .it-home (gitignored),
