@@ -722,9 +722,9 @@ type WorkflowStepDef struct {
 }
 
 var WorkflowSteps = []WorkflowStepDef{
-	{"B1", 1, "上传产品文档", "product"},
-	{"B2", 2, "挂靠微服务", "development"},
-	{"B3", 3, "探索", "development"},
+	{"B1", 1, "需求分析", "product"},
+	{"B2", 2, "系统解析", "development"},
+	{"B3", 3, "代码探查", "development"},
 	{"B4", 4, "生成 spec", "architect"},
 	{"B5", 5, "生成 plan", "development"},
 	{"B6", 6, "生成测试用例", "testing"},

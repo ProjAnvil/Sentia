@@ -493,6 +493,7 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/features/:id/spec", s.handleSaveSpec)
 	api.Put("/features/:id/plan", s.handleSavePlan)
 	api.Get("/features/:id/specs", s.handleListSpecs)
+	api.Get("/features/:id/plans", s.handleListPlans)
 	// Knowledge archive read side (knowledge-archive spec §3.3): the feature's delivery-archive
 	// timeline plus the read-only full-text detail. No own guard — both ride the group GET
 	// feature:read gate like the other feature GETs.
@@ -5440,6 +5441,17 @@ func (s *Server) handleListSpecs(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	srID, _ := strconv.ParseInt(c.Query("system_requirement_id"), 10, 64)
 	list, err := s.St.ListSpecs(id, srID)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(list)
+}
+
+// handleListPlans lists a feature's plan versions with shard projections (workflows
+// stage drawer §B5; mirrors handleListSpecs).
+func (s *Server) handleListPlans(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	list, err := s.St.ListPlans(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}

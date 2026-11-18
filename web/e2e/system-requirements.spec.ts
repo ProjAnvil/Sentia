@@ -10,12 +10,15 @@ import { login, PM, authHeaders, tableRows, unwrap } from './helpers'
 const SR_PREFIX = 'e2e 余额查询分片'
 // T5 demo seed 的归档前置分片（feature「对公账户余额查询」×core-banking）：与 e2e 造数无关，
 // 删除只影响本页列表展示（knowledge_records 行已落库，归档 e2e 不依赖该分片行存续）。
+// The showcase shards (feature 行内转账限额管理, the fully-completed chain) are dropped too —
+// showcase.spec.ts runs before this file (sh < sy) and its panel assertions already consumed them.
 const DEMO_ARCHIVE_SR = '余额查询与缓存失效'
+const SHOWCASE_SRS = ['转账限额校验', '超限人工审核', '限额参数配置']
 async function cleanupE2eShards(page: Page) {
   const h = await authHeaders(page)
   const list = (await page.request.get('/api/system-requirements', { headers: h }).then(unwrap)) as any[]
   for (const sr of Array.isArray(list) ? list : []) {
-    if (String(sr.title || '').startsWith(SR_PREFIX) || sr.title === DEMO_ARCHIVE_SR) {
+    if (String(sr.title || '').startsWith(SR_PREFIX) || sr.title === DEMO_ARCHIVE_SR || SHOWCASE_SRS.includes(sr.title)) {
       await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
     }
   }

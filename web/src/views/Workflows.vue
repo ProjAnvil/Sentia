@@ -1,10 +1,10 @@
 <template>
   <div>
-    <!-- Global workflows list (2026-11-15): every B1-B8 run across features —
-         waiting gates first (my-group / assigned-to-me badges), each row
-         expandable into the RunChain stepper, gate assignment for gate:confirm
-         holders. Four states + 10s silent polling; approval itself stays on
-         FeatureDetail (?run= deep link), this page is the oversight list. -->
+    <!-- Global workflows list: every run across features — waiting gates first
+         (my-group / assigned-to-me badges). Clicking a row expands its detail
+         in place (2026-11-18 ruling): horizontal stage bar + one card per
+         stage; gate decisions (approve/reject/retry) and pause/resume live ONLY here —
+         the feature page is detail-only. Four states + 10s silent polling. -->
     <div class="flex justify-between items-center mb-3 flex-wrap gap-2">
       <select
         v-model="filter"
@@ -15,7 +15,16 @@
         <option value="all">{{ t('workflows.filterAll') }}</option>
         <option value="waiting">{{ t('workflows.filterWaiting') }}</option>
       </select>
-      <span class="text-xs text-base-content/40">{{ t('workflows.runCount', { n: rows.length }) }}</span>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-base-content/40">{{ t('workflows.runCount', { n: rows.length }) }}</span>
+        <DeniedButton
+          class="btn btn-primary btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          data-testid="wf-start-btn"
+          @click="openStart"
+        >{{ t('workflows.startRun') }}</DeniedButton>
+      </div>
     </div>
 
     <!-- Polling degraded banner (P0-2 contract): ≥3 consecutive silent failures -->
@@ -32,46 +41,214 @@
         data-testid="wf-run-row"
       >
         <div class="card-body p-4">
-          <div class="flex items-center gap-2 flex-wrap text-sm">
-            <!-- Feature deep link carries ?run=<run key> (FeatureDetail scrolls to / pins that run);
-                 human-key cutover: the URL is the nested /projects/:pkey/features/:fkey form -->
-            <button
-              class="link link-hover font-medium"
-              :aria-label="t('workflows.viewFeature', { title: r.feature_name })"
-              data-testid="wf-feature-link"
-              @click="goRun(r)"
-            >{{ r.feature_name }}</button>
+          <!-- Row header: clicking it expands the run detail in place -->
+          <div
+            class="flex items-center gap-2 flex-wrap text-sm cursor-pointer"
+            :aria-expanded="expanded[r.id] ? 'true' : 'false'"
+            :data-testid="`wf-toggle-${r.id}`"
+            @click="toggleChain(r)"
+          >
+            <span class="link link-hover font-medium">{{ r.feature_name }}</span>
             <span class="badge badge-ghost badge-xs font-mono">{{ t('workflows.runLabel', { key: r.key }) }}</span>
             <span class="badge badge-xs" :class="runStatusBadgeClass(r.status)">{{ runStatusName(r.status) }}</span>
             <span v-if="isMyGroupGate(r)" class="badge badge-xs badge-warning" data-testid="wf-my-group">{{ t('workflows.badgeMyGroup') }}</span>
             <span v-if="isAssignedToMe(r)" class="badge badge-xs badge-info" data-testid="wf-assigned-me">{{ t('workflows.badgeAssignedToMe') }}</span>
             <span class="text-xs text-base-content/50">{{ t('workflows.colInitiator') }}：{{ r.created_by || '—' }} · {{ fmtDate(r.updated_at) }}</span>
             <span v-if="r.current" class="text-xs text-base-content/70 ms-auto flex items-center gap-1 flex-wrap">
-              {{ t('workflows.currentNode') }}：
-              <span class="font-medium">{{ r.current.node_id }} {{ r.current.title }}</span>
-              <span class="badge badge-ghost badge-xs">{{ groupName(r.current.gate_role) }}</span>
+              {{ t('workflows.currentNode') }}：<span class="font-medium">{{ r.current.title }}</span>
               <span v-if="r.current.assignee" class="badge badge-soft badge-info badge-xs">{{ t('workflows.assigneeBadge', { name: r.current.assignee }) }}</span>
             </span>
-            <!-- Assignment: waiting gates only, expressed through DeniedButton (denied users get
-                 the rbacDeniedText toast, never a silent no-op); the picker lists owning-group members -->
-            <DeniedButton
-              v-if="r.status === 'waiting_gate' && r.current"
-              class="btn btn-xs btn-outline"
-              :denied="!canConfirm"
-              :denied-reason="rbacDeniedText(['gate:confirm'])"
-              data-testid="wf-assign-btn"
-              @click="openAssign(r)"
-            >{{ t('workflows.assign') }}</DeniedButton>
             <button
               class="btn btn-xs btn-ghost"
-              :aria-expanded="expanded[r.id] ? 'true' : 'false'"
-              :data-testid="`wf-toggle-${r.id}`"
-              @click="toggleChain(r)"
-            >{{ expanded[r.id] ? t('workflows.collapse') : t('workflows.expand') }}</button>
+              :aria-label="expanded[r.id] ? t('workflows.collapse') : t('workflows.expand')"
+              @click.stop="toggleChain(r)"
+            ><span class="inline-block transition-transform" :class="expanded[r.id] ? 'rotate-90' : ''">▸</span></button>
           </div>
-          <!-- Expanded chain: nodes fetched on open; a failed fetch keeps the chain with the pending fallback -->
-          <div v-if="expanded[r.id]" class="mt-1">
-            <RunChain :nodes="nodeMaps[r.id] || new Map()" />
+
+          <!-- Expanded detail (2026-11-18 rework): the horizontal stage bar IS the
+               navigation — click a dot to select that stage; its content renders in
+               the panel below; the current stage's gate actions (approve/reject/retry) plus
+               pause/resume/assign sit in one row under the bar. No per-stage cards. -->
+          <div v-if="expanded[r.id]" class="mt-2">
+            <RunChain
+              :nodes="nodeMaps[r.id] || new Map()"
+              :selected="selectedStage[r.id]"
+              @select="(id: string) => selectStage(r, id)"
+            />
+
+            <!-- Current-stage actions: bound to the run's current node, not the selection -->
+            <div
+              v-if="currentNode(r)"
+              class="flex items-center gap-2 mt-3 flex-wrap border-b border-base-200 pb-2"
+              data-testid="wf-stage-actions"
+            >
+              <span class="text-xs text-base-content/50">{{ t('workflows.currentNode') }}：{{ currentNode(r)!.title }}</span>
+              <span class="badge badge-xs" :class="nodeStatusBadgeClass(currentNode(r)!.status)">{{ nodeStatusName(currentNode(r)!.status) }}</span>
+              <span v-if="currentNode(r)!.assignee" class="badge badge-xs badge-soft badge-info">{{ t('workflows.assigneeBadge', { name: currentNode(r)!.assignee }) }}</span>
+              <DeniedButton
+                v-if="currentNode(r)!.status === 'waiting_gate'"
+                class="btn btn-success btn-xs"
+                :denied="!canConfirm" :denied-reason="confirmDeniedText"
+                @click="approve(r, currentNode(r)!)"
+              >{{ t('workflows.approve') }}</DeniedButton>
+              <DeniedButton
+                v-if="currentNode(r)!.status === 'waiting_gate'"
+                class="btn btn-error btn-outline btn-xs"
+                :denied="!canConfirm" :denied-reason="confirmDeniedText"
+                @click="reject(r, currentNode(r)!)"
+              >{{ t('workflows.reject') }}</DeniedButton>
+              <DeniedButton
+                v-if="['failed', 'rejected'].includes(currentNode(r)!.status)"
+                class="btn btn-xs"
+                :denied="!canWrite" :denied-reason="deniedText"
+                @click="retry(r, currentNode(r)!)"
+              >{{ t('workflows.retry') }}</DeniedButton>
+              <DeniedButton
+                v-if="['running', 'waiting_gate'].includes(r.status)"
+                class="btn btn-warning btn-xs"
+                :denied="!canWrite" :denied-reason="deniedText"
+                @click="pause(r)"
+              >{{ t('workflows.pause') }}</DeniedButton>
+              <DeniedButton
+                v-if="r.status === 'paused'"
+                class="btn btn-primary btn-xs"
+                :denied="!canWrite" :denied-reason="deniedText"
+                @click="resume(r)"
+              >{{ t('workflows.resume') }}</DeniedButton>
+              <DeniedButton
+                v-if="r.status === 'waiting_gate' && r.current"
+                class="btn btn-xs btn-outline"
+                :denied="!canConfirm" :denied-reason="confirmDeniedText"
+                data-testid="wf-assign-btn"
+                @click="openAssign(r)"
+              >{{ t('workflows.assign') }}</DeniedButton>
+            </div>
+
+            <!-- Selected stage's content panel (page-width, below the bar) -->
+            <div
+              v-if="selectedNode(r)"
+              class="mt-3"
+              data-testid="wf-stage-panel"
+            >
+              <div class="flex items-center gap-2 flex-wrap mb-2">
+                <h4 class="font-semibold text-sm">{{ selectedNode(r)!.title }}</h4>
+                <span class="badge badge-xs" :class="nodeStatusBadgeClass(selectedNode(r)!.status)">{{ nodeStatusName(selectedNode(r)!.status) }}</span>
+                <span class="badge badge-xs" :class="stageEditable ? 'badge-success' : 'badge-ghost'">{{ stageEditable ? t('workflows.stageEditable') : t('workflows.stageReadonly') }}</span>
+                <span v-if="selectedNode(r)!.gate_comment" class="text-xs text-warning">{{ t('workflows.gateComment', { comment: selectedNode(r)!.gate_comment }) }}</span>
+                <span v-if="selectedNode(r)!.error" class="text-xs text-error">{{ selectedNode(r)!.error }}</span>
+              </div>
+              <div v-if="stageLoading" class="text-xs text-base-content/40 py-6 text-center">{{ t('common.loading') }}</div>
+              <template v-else>
+                <!-- B1/B2 (requirements analysis / system resolution): requirement entries; editable at B1 when the run sits there -->
+                <template v-if="['B1', 'B2'].includes(selectedNode(r)!.node_id)">
+                  <div class="overflow-x-auto rounded border border-base-200">
+                    <table class="table table-sm">
+                      <thead><tr><th>{{ t('workflows.reqColTitle') }}</th><th>{{ t('workflows.reqColDesc') }}</th><th>{{ t('workflows.reqColRepos') }}</th><th v-if="stageEditable" class="w-24"></th></tr></thead>
+                      <tbody>
+                        <tr v-for="req in stageData?.requirements || []" :key="req.id" :data-testid="`wf-req-${req.id}`">
+                          <td class="text-xs align-top">
+                            {{ req.title }}
+                            <span v-if="req.ambiguity" class="badge badge-xs badge-warning ml-1" :title="req.ambiguity">{{ t('workflows.ambiguity') }}</span>
+                          </td>
+                          <td class="text-xs align-top max-w-md">
+                            <p class="whitespace-pre-wrap">{{ req.description }}</p>
+                            <p v-if="req.ambiguity" class="text-warning whitespace-pre-wrap">⚠ {{ req.ambiguity }}</p>
+                          </td>
+                          <td class="align-top">
+                            <span v-for="rr in req.repos || []" :key="rr.repo_id" class="badge badge-xs badge-outline mr-1">{{ rr.repo_name }}</span>
+                          </td>
+                          <td v-if="stageEditable" class="text-right whitespace-nowrap">
+                            <button class="btn btn-xs btn-ghost" @click="editReq = { ...req }">{{ t('workflows.reqEdit') }}</button>
+                            <button class="btn btn-xs btn-ghost text-error" @click="removeReq(req)">{{ t('workflows.reqDelete') }}</button>
+                          </td>
+                        </tr>
+                        <!-- inline edit row (B1, editable stage only) -->
+                        <tr v-if="editReq" data-testid="wf-req-edit-row">
+                          <td colspan="4">
+                            <form class="flex gap-2 items-start flex-wrap" @submit.prevent="saveReq">
+                              <input v-model="editReq.title" class="input input-bordered input-xs flex-1 min-w-40" :aria-label="t('workflows.reqTitle')" required>
+                              <textarea v-model="editReq.description" class="textarea textarea-bordered textarea-xs flex-[2] min-w-60" rows="2" :aria-label="t('workflows.reqDesc')" />
+                              <input v-model="editReq.ambiguity" class="input input-bordered input-xs flex-1 min-w-32" :aria-label="t('workflows.reqAmbiguity')" :placeholder="t('workflows.reqAmbiguityPh')">
+                              <div class="flex gap-1">
+                                <button type="submit" class="btn btn-xs btn-primary" data-testid="wf-req-save">{{ t('workflows.reqSave') }}</button>
+                                <button type="button" class="btn btn-xs" @click="editReq = null">{{ t('workflows.reqCancel') }}</button>
+                              </div>
+                            </form>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p v-if="!(stageData?.requirements || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
+                </template>
+                <!-- B3 (code survey): exploration report -->
+                <pre v-else-if="selectedNode(r)!.node_id === 'B3'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3">{{ stageData?.exploration || t('workflows.stageEmpty') }}</pre>
+                <!-- B4: spec shards (latest per shard), two columns on wide screens -->
+                <template v-else-if="selectedNode(r)!.node_id === 'B4'">
+                  <div class="grid gap-2 lg:grid-cols-2">
+                    <div v-for="g in stageData?.specGroups || []" :key="g.srId" class="card bg-base-200/40 border border-base-200 shadow-none">
+                      <div class="card-body p-3 gap-1">
+                        <div class="flex items-center gap-1.5">
+                          <span class="font-medium text-xs">{{ g.repoName }} · {{ g.title }}</span>
+                          <span class="badge badge-xs badge-ghost font-mono">v{{ g.versions[0]?.version }}</span>
+                        </div>
+                        <pre class="text-xs whitespace-pre-wrap">{{ g.versions[0]?.content }}</pre>
+                      </div>
+                    </div>
+                  </div>
+                  <p v-if="!(stageData?.specGroups || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
+                </template>
+                <!-- B5: plan shards -->
+                <template v-else-if="selectedNode(r)!.node_id === 'B5'">
+                  <div class="grid gap-2 lg:grid-cols-2">
+                    <div v-for="p in stageData?.plans || []" :key="p.system_requirement_id" class="card bg-base-200/40 border border-base-200 shadow-none">
+                      <div class="card-body p-3 gap-1">
+                        <div class="flex items-center gap-1.5">
+                          <span class="font-medium text-xs">{{ p.repo_name }} · {{ p.title }}</span>
+                          <span class="badge badge-xs badge-ghost font-mono">v{{ p.version }}</span>
+                        </div>
+                        <pre class="text-xs whitespace-pre-wrap">{{ p.content }}</pre>
+                      </div>
+                    </div>
+                  </div>
+                  <p v-if="!(stageData?.plans || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
+                </template>
+                <!-- B6: test cases with results -->
+                <template v-else-if="selectedNode(r)!.node_id === 'B6'">
+                  <div class="overflow-x-auto rounded border border-base-200">
+                    <table class="table table-sm">
+                      <thead><tr><th>{{ t('workflows.caseColTitle') }}</th><th>{{ t('workflows.caseColPrelude') }}</th><th>{{ t('workflows.caseColResult') }}</th></tr></thead>
+                      <tbody>
+                        <tr v-for="c in stageData?.cases || []" :key="c.id">
+                          <td class="text-xs align-top">{{ c.title }}</td>
+                          <td class="text-xs align-top max-w-md whitespace-pre-wrap">{{ c.preconditions }} / {{ c.steps }} / {{ c.expected }}</td>
+                          <td class="align-top">
+                            <span class="badge badge-xs" :class="c.result === 'pass' ? 'badge-success' : c.result === 'fail' ? 'badge-error' : 'badge-ghost'">{{ testResultName(c.result) }}</span>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p v-if="!(stageData?.cases || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
+                </template>
+                <!-- B7: acceptance report -->
+                <pre v-else-if="selectedNode(r)!.node_id === 'B7'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3">{{ stageData?.acceptance || t('workflows.stageEmpty') }}</pre>
+                <!-- B8: releases -->
+                <template v-else-if="selectedNode(r)!.node_id === 'B8'">
+                  <div v-for="rel in stageData?.releases || []" :key="rel.id" class="card bg-base-200/40 border border-base-200 shadow-none mb-2">
+                    <div class="card-body p-3 gap-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-medium text-xs font-mono">{{ rel.version }}</span>
+                        <span class="badge badge-xs badge-ghost">{{ rel.status }}</span>
+                      </div>
+                      <p class="text-xs text-base-content/70 whitespace-pre-wrap">{{ rel.release_note }}</p>
+                      <p v-if="rel.rollback_note" class="text-xs text-warning whitespace-pre-wrap">↩ {{ rel.rollback_note }}</p>
+                    </div>
+                  </div>
+                  <p v-if="!(stageData?.releases || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
+                </template>
+              </template>
+            </div>
           </div>
         </div>
       </div>
@@ -88,8 +265,9 @@
       </div>
     </div>
 
+
     <!-- Assign dialog: owning-group members only; assignment marks ownership and
-         never blocks other members from confirming (confirmation stays on FeatureDetail) -->
+         never blocks other members from confirming -->
     <AppModal :open="!!assignTarget" :title="t('workflows.assignTitle')" @close="closeAssign">
       <p v-if="assignTarget" class="text-xs text-base-content/50 mb-3">
         {{ t('workflows.assignHint', { group: groupName(assignTarget.current!.gate_role) }) }}
@@ -119,22 +297,49 @@
         </button>
       </div>
     </AppModal>
+
+    <!-- Start dialog: pick a feature, launch its run (the only launch entry since
+         the feature page lost its start button) -->
+    <AppModal :open="startOpen" :title="t('workflows.startRun')" @close="startOpen = false">
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">{{ t('workflows.startPick') }}</legend>
+        <div v-if="startLoading" class="text-xs text-base-content/40 py-2">{{ t('common.loading') }}</div>
+        <select
+          v-else-if="startFeatures.length"
+          v-model="startFid"
+          class="select select-bordered w-full"
+          data-testid="wf-start-select"
+        >
+          <option v-for="f in startFeatures" :key="f.id" :value="f.id">{{ f.key }} {{ f.title }}</option>
+        </select>
+        <p v-else class="text-xs text-warning">{{ t('workflows.startNone') }}</p>
+      </fieldset>
+      <div class="modal-action">
+        <button class="btn" @click="startOpen = false">{{ t('common.cancel') }}</button>
+        <button
+          class="btn btn-primary"
+          :disabled="!startFid || startBusy"
+          data-testid="wf-start-confirm"
+          @click="confirmStart"
+        >
+          <span v-if="startBusy" class="loading loading-spinner loading-sm"></span>{{ t('workflows.startConfirm') }}
+        </button>
+      </div>
+    </AppModal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { api } from '../api/http'
-import { featureRefOf, projectKeyOf } from '../ui/entityKeys'
+import { api, errMsg } from '../api/http'
 import { listAllRuns, assignNode } from '../api/workflows'
-import { getRunNodes } from '../api/features'
+import { getRunNodes, createFeatureRun, pauseRun, resumeRun, approveNode, rejectNode, rerunNode } from '../api/features'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { usePolling } from '../ui/usePolling'
-import { runStatusName, runStatusBadgeClass, groupName, rbacDeniedText } from '../ui/labels'
+import { runStatusName, runStatusBadgeClass, nodeStatusName, nodeStatusBadgeClass, groupName, rbacDeniedText, testResultName } from '../ui/labels'
 import { fmtDate } from '../ui/format'
-import { toast } from '../ui/feedback'
+import { toast, promptDialog, confirmDialog } from '../ui/feedback'
 import { useAuth } from '../stores/auth'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
@@ -179,30 +384,256 @@ const isMyGroupGate = (r: any) =>
 const isAssignedToMe = (r: any) => !!r.current?.assignee && r.current.assignee === auth.user?.name
 
 const canConfirm = computed(() => auth.can('gate:confirm'))
+// Mirror of the feature page's write gate (feature:write + prd:write)
+const canWrite = computed(() => auth.can('feature:write') && auth.can('prd:write'))
+const confirmDeniedText = rbacDeniedText(['gate:confirm'])
+const deniedText = rbacDeniedText(['feature:write', 'prd:write'])
 
-// Deep link to the feature page pinning this run: nested key URL + ?run=<run key>
-// (human-key cutover; featureRefOf/projectKeyOf are session-cached id→key bridges)
-const router = useRouter()
-async function goRun(r: any) {
-  const ref = await featureRefOf(Number(r.feature_id))
-  if (!ref) return
-  const pkey = await projectKeyOf(ref.project_id)
-  if (pkey) router.push(`/projects/${pkey}/features/${ref.key}?run=${r.key}`)
+const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2) } catch { return s } }
+
+// ---------- stage panel (click a stage dot → its content below the bar) ----------
+const selectedStage = ref<Record<number, string>>({})   // runId → node_id
+const stageCache = ref<Record<string, any>>({})         // `${runId}:${nodeId}` → fetched payload
+const stageLoading = ref(false)
+const editReq = ref<any>(null)
+
+// The run's current node row (drives the action row under the bar)
+function currentNode(r: any): any {
+  const id = r.current?.node_id
+  if (!id) return null
+  return nodesOf(r).find((n: any) => n.node_id === id) || null
 }
 
-// ---------- expandable chain ----------
+function selectedNode(r: any): any {
+  const id = selectedStage.value[r.id]
+  if (!id) return null
+  return nodesOf(r).find((n: any) => n.node_id === id) || null
+}
+
+// Editable exactly when the run currently sits at the SELECTED stage (waiting
+// there, or bounced back to it); a finished/passed stage is a read-only view.
+const stageEditable = computed(() => {
+  const sel = selectedNodeOfActive()
+  if (!sel) return false
+  return ['waiting_gate', 'rejected', 'failed'].includes(sel.node.status)
+    && ['running', 'waiting_gate', 'paused'].includes(sel.run.status)
+})
+
+// stageEditable reads the run that owns the current selection (single panel at a time)
+function selectedNodeOfActive(): { run: any; node: any } | null {
+  for (const [rid, nodeId] of Object.entries(selectedStage.value)) {
+    const r = (rows.value || []).find((x: any) => x.id === Number(rid))
+    if (!r) continue
+    const node = nodesOf(r).find((n: any) => n.node_id === nodeId)
+    if (node) return { run: r, node }
+  }
+  return null
+}
+
+async function selectStage(r: any, nodeId: string, refresh = false) {
+  selectedStage.value[r.id] = nodeId
+  editReq.value = null
+  const key = `${r.id}:${nodeId}`
+  if (!refresh && stageCache.value[key] !== undefined) return // cached from a previous selection
+  stageLoading.value = true
+  const fid = r.feature_id
+  try {
+    if (nodeId === 'B1' || nodeId === 'B2') {
+      const [{ data: reqs }, { data: repoPage }] = await Promise.all([
+        api.get(`/features/${fid}/requirements`, { _silent: true }),
+        api.get('/repos', { _silent: true, params: { page: 1, size: 100 } }),
+      ])
+      // requirement_repos rows carry repo_id only (repo_name is not persisted) —
+      // resolve display names through the repo list.
+      const names = new Map<number, string>()
+      for (const x of repoPage?.items || repoPage || []) names.set(Number(x.id), x.name)
+      stageCache.value[key] = {
+        requirements: (reqs || []).map((q: any) => ({
+          ...q,
+          repos: (q.repos || []).map((rr: any) => ({ ...rr, repo_name: names.get(Number(rr.repo_id)) || `#${rr.repo_id}` })),
+        })),
+      }
+    } else if (nodeId === 'B3') {
+      const { data } = await api.get(`/features/${fid}/artifacts`, { _silent: true })
+      stageCache.value[key] = { exploration: data?.exploration || '' }
+    } else if (nodeId === 'B4') {
+      const { data } = await api.get(`/features/${fid}/specs`, { _silent: true })
+      // group by shard, newest first (backend order), keep every version
+      const groups: any[] = []
+      const idx = new Map<number, number>()
+      for (const v of data || []) {
+        const srId = Number(v.system_requirement_id) || 0
+        if (!idx.has(srId)) {
+          idx.set(srId, groups.length)
+          groups.push({ srId, repoId: v.repo_id, repoName: v.repo_name || '', title: v.title || '', versions: [] })
+        }
+        groups[idx.get(srId)!].versions.push(v)
+      }
+      stageCache.value[key] = { specGroups: groups }
+    } else if (nodeId === 'B5') {
+      const { data } = await api.get(`/features/${fid}/plans`, { _silent: true })
+      // newest version per shard (backend returns version DESC within a shard)
+      const seen = new Set<number>()
+      const plans = (data || []).filter((p: any) => {
+        const k = Number(p.system_requirement_id) || 0
+        if (seen.has(k)) return false
+        seen.add(k)
+        return true
+      })
+      stageCache.value[key] = { plans }
+    } else if (nodeId === 'B6') {
+      const { data } = await api.get(`/features/${fid}/artifacts`, { _silent: true })
+      stageCache.value[key] = { cases: data?.test_cases || [] }
+    } else if (nodeId === 'B7') {
+      const { data } = await api.get(`/features/${fid}/artifacts`, { _silent: true })
+      stageCache.value[key] = { acceptance: data?.acceptance || '' }
+    } else if (nodeId === 'B8') {
+      const { data } = await api.get(`/features/${fid}/artifacts`, { _silent: true })
+      stageCache.value[key] = { releases: data?.releases || [] }
+    }
+  } catch { /* silent: the panel shows the per-stage empty copy */ } finally {
+    stageLoading.value = false
+  }
+}
+
+// The stage payload for the render (the actively selected run's selected stage)
+const stageData = computed<any | null>(() => {
+  const sel = selectedNodeOfActive()
+  if (!sel) return null
+  return stageCache.value[`${sel.run.id}:${sel.node.node_id}`] ?? null
+})
+
+// B1 editing (editable stage only): update / delete a requirement entry; both refetch
+// the stage payload so the panel reflects the store.
+async function saveReq() {
+  if (!editReq.value) return
+  const sel = selectedNodeOfActive()
+  if (!sel) return
+  try {
+    await api.put(`/requirements/${editReq.value.id}`, {
+      title: editReq.value.title, description: editReq.value.description, ambiguity: editReq.value.ambiguity,
+    })
+    toast(t('workflows.reqSavedToast'), 'success')
+    editReq.value = null
+    await selectStage(sel.run, sel.node.node_id, true)
+  } catch { /* interceptor toasts */ }
+}
+
+async function removeReq(req: any) {
+  const ok = await confirmDialog(t('workflows.reqDeleteConfirm', { title: req.title }), t('workflows.reqDelete'), { tone: 'danger' })
+  if (!ok) return
+  const sel = selectedNodeOfActive()
+  if (!sel) return
+  try {
+    await api.delete(`/requirements/${req.id}`)
+    toast(t('workflows.reqDeletedToast'), 'success')
+    await selectStage(sel.run, sel.node.node_id, true)
+  } catch { /* interceptor toasts */ }
+}
+
+// ---------- expandable detail ----------
 const expanded = ref<Record<number, boolean>>({})
 const nodeMaps = ref<Record<number, Map<string, any>>>({})
+
+// Stage cards iterate the run's nodes in backend (step) order
+function nodesOf(r: any): any[] {
+  return nodeMaps.value[r.id] ? [...nodeMaps.value[r.id]!.values()] : []
+}
 
 async function toggleChain(r: any) {
   expanded.value[r.id] = !expanded.value[r.id]
   if (expanded.value[r.id]) {
-    // Fetch-on-open (silent): the expanded chain reads this snapshot; the next
-    // open re-fetches, and a failed fetch leaves the pending fallback chain
+    // Fetch-on-open (silent): the expanded detail reads this snapshot; the next
+    // open re-fetches, and a failed fetch leaves the pending chain
     try {
       const { data: ns } = await getRunNodes(r.id)
       nodeMaps.value[r.id] = new Map((ns || []).map((n: any) => [n.node_id, n]))
-    } catch { /* silent: RunChain renders the pending fallback */ }
+    } catch { /* silent */ }
+    // Default the panel to where the run currently stands (fallback: the first stage)
+    await selectStage(r, r.current?.node_id || 'B1')
+  }
+}
+
+// ---------- gate decisions: approve / reject (back to the previous stage) / retry ----------
+async function approve(r: any, n: any) {
+  try {
+    // Gate "approve" skips confirmation: the button itself is the explicit approval action
+    await approveNode(r.id, n.node_id, t('workflows.approveComment'))
+    reload()
+  } catch { /* interceptor toasts the coded failure */ }
+}
+
+// Reject returns to the PREVIOUS stage (no target picker); the first stage has no
+// previous, so rejecting there re-runs it in place (empty reject_target).
+function prevNodeId(r: any, n: any): string {
+  const nodes = nodesOf(r).slice().sort((a: any, b: any) => a.step - b.step)
+  const before = nodes.filter((x: any) => x.step < n.step)
+  return before.length ? before[before.length - 1].node_id : ''
+}
+
+async function reject(r: any, n: any) {
+  const value = await promptDialog(t('workflows.rejectLabel'), t('workflows.rejectPromptTitle', { title: n.title }), '', true)
+  if (value === null) return
+  try {
+    await rejectNode(r.id, n.node_id, { comment: value, reject_target: prevNodeId(r, n) })
+    reload()
+  } catch { /* interceptor toasts */ }
+}
+
+async function retry(r: any, n: any) {
+  try {
+    await rerunNode(r.id, n.node_id)
+    reload()
+  } catch { /* interceptor toasts */ }
+}
+
+// ---------- pause / resume ----------
+async function pause(r: any) {
+  try {
+    await pauseRun(r.id)
+    toast(t('workflows.pausedToast', { key: r.key }), 'success')
+    reload()
+  } catch { /* state mismatch: reload corrects local state */ reload() }
+}
+async function resume(r: any) {
+  try {
+    await resumeRun(r.id)
+    toast(t('workflows.resumedToast', { key: r.key }), 'success')
+    reload()
+  } catch { reload() }
+}
+
+// ---------- start dialog ----------
+const startOpen = ref(false)
+const startLoading = ref(false)
+const startFeatures = ref<any[]>([])
+const startFid = ref<number>(0)
+const startBusy = ref(false)
+
+async function openStart() {
+  startOpen.value = true
+  startFid.value = 0
+  startLoading.value = true
+  try {
+    const { data } = await api.get('/features', { _silent: true, params: { page: 1, size: 100 } })
+    startFeatures.value = (data?.items || data || []) as any[]
+  } catch {
+    startFeatures.value = []
+  } finally {
+    startLoading.value = false
+  }
+}
+
+async function confirmStart() {
+  if (!startFid.value) return
+  startBusy.value = true
+  try {
+    await createFeatureRun(startFid.value)
+    toast(t('workflows.startedToast'), 'success')
+    startOpen.value = false
+    reload()
+  } catch (e) { toast(errMsg(e), 'error') } finally {
+    startBusy.value = false
   }
 }
 
@@ -239,7 +670,7 @@ async function confirmAssign() {
   if (!r || !assignUserId.value) return
   assignBusy.value = true
   try {
-    const name = assignCandidates.value.find((u) => u.id === assignUserId.value)?.name || ''
+    const name = assignCandidates.value.find((u: any) => u.id === assignUserId.value)?.name || ''
     await assignNode(r.id, r.current!.node_id, assignUserId.value)
     toast(t('workflows.assignedToast', { name }), 'success')
     closeAssign()

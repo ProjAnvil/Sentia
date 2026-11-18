@@ -69,7 +69,7 @@ describe('ReposModal', () => {
       { repo_id: 101, repo_name: 'core-banking', reason: '人工确认' },
       { repo_id: 102, repo_name: 'portal', reason: '人工确认' },
     ])
-    expect(toast).toHaveBeenCalledWith('挂靠已保存', 'success')
+    expect(toast).toHaveBeenCalledWith('归属已保存', 'success')
     expect(w.emitted('close')).toHaveLength(1)
     expect(w.emitted('saved')).toHaveLength(1)
   })

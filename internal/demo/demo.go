@@ -381,7 +381,190 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := st.DB().Create(relRec).Error; err != nil {
 		return err
 	}
+	// 9. Showcase (2026-11-18 ruling): a SECOND feature whose workflow ran the whole
+	// B1..B8 chain to completion — every stage carries real artifacts so the workflows
+	// page's stage drawer shows concrete content at each step. Fabricated with direct
+	// store primitives (same spirit as the archive prerequisite above): the run's eight
+	// nodes land done with engine-shaped OutputJSON, gates carry decisions, the feature
+	// ends released. The live demo run above stays untouched (B1 waiting) so the pending/
+	// gate e2e data contracts hold.
+	if err := seedCompletedShowcase(st, project.ID, sprint.ID, repoIDs); err != nil {
+		return err
+	}
 	logx.L().Info(fmt.Sprintf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d", project.ID, len(services), len(apis), len(users), feature.ID, run.ID))
+	return nil
+}
+
+// seedCompletedShowcase fabricates the fully-completed workflow showcase feature (transfer-limit management).
+func seedCompletedShowcase(st *store.Store, projectID, sprintID int64, repoIDs map[string]int64) error {
+	prd := `# 行内转账限额管理
+
+## 背景
+个人客户行内转账单笔/日累计超限时需风控复核；当前限额校验逻辑散落在各服务，口径不一致。
+
+## 需求
+- 转账发起时校验单笔与日累计限额，超限自动转人工审核
+- 限额参数按客户等级配置，变更次日生效`
+	feature := &model.Feature{ProjectID: projectID, Title: "行内转账限额管理", Description: prd, IterationID: sprintID, CreatedBy: "demo"}
+	if err := st.CreateFeature(feature); err != nil {
+		return err
+	}
+	st.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: feature.ID, Title: "Feature: " + feature.Title, Text: feature.Title + "\n" + prd})
+
+	// B1 (requirements analysis): two requirement entries.
+	reqs := []model.Requirement{
+		{FeatureID: feature.ID, Title: "转账限额校验", Description: "转账发起时校验单笔与日累计限额；超限不直接拒绝，转人工审核。", Ambiguity: ""},
+		{FeatureID: feature.ID, Title: "限额参数配置", Description: "限额按客户等级（普通/金卡/私行）配置，变更次日生效。", Ambiguity: "客户等级与核心客户系统的等级字段是否同源待确认"},
+	}
+	for i := range reqs {
+		reqs[i].CreatedAt = store.Now()
+	}
+	if err := st.ReplaceRequirements(feature.ID, reqs); err != nil {
+		return err
+	}
+	// B2 (system resolution): entry x repo assignments (payment+risk take the transfer check, customer owns config).
+	if err := st.SetRequirementRepos(reqs[0].ID, []model.RequirementRepo{
+		{RequirementID: reqs[0].ID, RepoID: repoIDs["payment"], RepoName: "payment", Reason: "转账发起入口，落限额校验切面"},
+		{RequirementID: reqs[0].ID, RepoID: repoIDs["risk"], RepoName: "risk", Reason: "超限转人工审核，风控工单落库"},
+	}); err != nil {
+		return err
+	}
+	if err := st.SetRequirementRepos(reqs[1].ID, []model.RequirementRepo{
+		{RequirementID: reqs[1].ID, RepoID: repoIDs["customer"], RepoName: "customer", Reason: "客户等级来源；限额参数挂客户维度配置"},
+	}); err != nil {
+		return err
+	}
+	if err := st.SetFeatureRepos(feature.ID, []int64{repoIDs["payment"], repoIDs["risk"], repoIDs["customer"]}); err != nil {
+		return err
+	}
+
+	// System-requirement shards (one per assignment).
+	type shardDef struct {
+		reqID  int64
+		repoID int64
+		title  string
+		desc   string
+		spec   string
+		plan   string
+	}
+	shards := []shardDef{
+		{reqs[0].ID, repoIDs["payment"], "转账限额校验", "payment 转账发起前校验单笔与日累计限额，超限转人工。",
+			"# payment 分片：转账限额校验\n\n## 接口\n- POST /api/v1/transfers 前置校验 single_limit / daily_limit。\n\n## 数据\n- transfer_limits：客户等级 × 限额类型；当日累计取 transfers 聚合。",
+			"# payment 分片计划\n\n- Phase 1：限额表迁移与种子数据\n- Phase 2：校验切面 + 超限转人工事件\n- Phase 3：单测与回归"},
+		{reqs[0].ID, repoIDs["risk"], "超限人工审核", "risk 接收超限事件落审核工单，审批结果回写支付。",
+			"# risk 分片：超限人工审核\n\n## 流程\n- 消费 transfers.over_limit 事件 → 落 review_orders\n- 审批通过/拒绝后回调 payment 继续/终止。\n\n## 数据\n- review_orders、authorizations。",
+			"# risk 分片计划\n\n- Phase 1：事件消费与工单落库\n- Phase 2：审批回调\n- Phase 3：对账用例"},
+		{reqs[1].ID, repoIDs["customer"], "限额参数配置", "customer 提供客户等级与限额参数配置，变更次日生效。",
+			"# customer 分片：限额参数配置\n\n## 接口\n- GET /api/v1/customers/{id}/limits\n- PUT /api/v1/customers/{id}/limits（次日生效）。\n\n## 数据\n- customers.kyc_level；customer_limits 快照表（生效日期）。",
+			"# customer 分片计划\n\n- Phase 1：参数表与生效日期语义\n- Phase 2：配置接口 + 变更审计\n- Phase 3：缓存失效"},
+	}
+	srIDs := make([]int64, len(shards))
+	for i, d := range shards {
+		sr := &model.SystemRequirement{
+			FeatureID: feature.ID, RepoID: d.repoID, RequirementID: d.reqID,
+			Title: d.title, Description: d.desc, SortOrder: i + 1, CreatedBy: "demo",
+		}
+		if err := st.CreateSystemRequirement(sr); err != nil {
+			return err
+		}
+		srIDs[i] = sr.ID
+	}
+
+	// B3 (code survey): exploration report.
+	report := "# 探索报告：行内转账限额管理\n\n- payment：transfers 表已有 amount/status；无限额表，需新增。\n- risk：review_orders 缺事件消费入口；authorizations 可复用。\n- customer：kyc_level 已有；限额配置需快照表支持次日生效。\n- 接口变更：payment +1（校验切面内部）、customer +2。"
+	if err := st.SaveExplorationReport(feature.ID, report); err != nil {
+		return err
+	}
+
+	// B4/B5: frozen v1 + draft v2 per shard (regenerate-at-gate history).
+	for i, d := range shards {
+		if _, err := st.SaveSpec(feature.ID, srIDs[i], d.spec, false); err != nil {
+			return err
+		}
+		if _, err := st.SaveSpec(feature.ID, srIDs[i], d.spec, true); err != nil {
+			return err
+		}
+		if _, err := st.SavePlan(feature.ID, srIDs[i], d.plan); err != nil {
+			return err
+		}
+	}
+
+	// B6: test cases per shard with results.
+	cases := []model.TestCase{
+		{FeatureID: feature.ID, RequirementID: reqs[0].ID, SystemRequirementID: srIDs[0], Title: "[P1][US1] 转账限额校验 — 单笔未超限放行", Preconditions: "Given 客户单笔限额 50 万", Steps: "When 转账 30 万", Expected: "Then 转账正常发起", EnvRuntime: "预发", Result: "pass"},
+		{FeatureID: feature.ID, RequirementID: reqs[0].ID, SystemRequirementID: srIDs[0], Title: "[P2][US1] 转账限额校验 — 单笔超限转人工", Preconditions: "Given 客户单笔限额 50 万", Steps: "When 转账 60 万", Expected: "Then 生成人工审核工单，支付挂起", EnvRuntime: "预发", Result: "pass"},
+		{FeatureID: feature.ID, RequirementID: reqs[0].ID, SystemRequirementID: srIDs[1], Title: "[P1][US1] 超限人工审核 — 拒绝后终止支付", Preconditions: "Given 存在待审核超限工单", Steps: "When 审核员拒绝", Expected: "Then 支付终止并通知客户", EnvRuntime: "预发", Result: "pass"},
+		{FeatureID: feature.ID, RequirementID: reqs[1].ID, SystemRequirementID: srIDs[2], Title: "[P1][US2] 限额参数配置 — 变更次日生效", Preconditions: "Given 金卡客户日累计限额 100 万", Steps: "When 调整为 200 万当日转账", Expected: "Then 当日仍按 100 万校验，次日按 200 万", EnvRuntime: "预发", Result: "pass"},
+		{FeatureID: feature.ID, RequirementID: reqs[1].ID, SystemRequirementID: srIDs[2], Title: "[P2][US2] 限额参数配置 — 等级缺失回退默认", Preconditions: "Given 客户等级字段为空", Steps: "When 查询限额", Expected: "Then 回退普通客户默认限额并告警", EnvRuntime: "预发", Result: ""},
+	}
+	for i := range cases {
+		if err := st.CreateTestCase(&cases[i]); err != nil {
+			return err
+		}
+	}
+
+	// B7: acceptance report.
+	acceptance := "# 验收报告：系统需求 × 用例矩阵\n\n## 微服务 payment\n### 转账限额校验\n2/2 通过\n## 微服务 risk\n### 超限人工审核\n1/1 通过\n## 微服务 customer\n### 限额参数配置\n1/2（等级缺失回退待执行）\n\n未覆盖系统需求数：0"
+	if err := st.SaveAcceptanceReport(feature.ID, acceptance); err != nil {
+		return err
+	}
+
+	// B8: archived release.
+	rel := &model.Release{
+		FeatureID: feature.ID, Version: "v1.1.0",
+		ReleaseNote:  "Feature: 行内转账限额管理 发布 v1.1.0。限额校验上线，超限转人工，参数按客户等级配置次日生效。",
+		RollbackNote: "回滚切面开关 limit_check_enabled；工单数据保留。",
+		Status:       "archived",
+	}
+	if err := st.CreateRelease(rel); err != nil {
+		return err
+	}
+
+	// Run: all eight nodes done with engine-shaped outputs, gate decisions recorded.
+	run, err := st.CreateRun(feature.ID, 0, "demo")
+	if err != nil {
+		return err
+	}
+	nodeOutputs := []struct {
+		node   string
+		output string
+	}{
+		{"B1", fmt.Sprintf(`{"requirement_count":%d}`, len(reqs))},
+		{"B2", fmt.Sprintf(`{"requirement_count":%d}`, len(reqs))},
+		{"B3", fmt.Sprintf(`{"report_chars":%d}`, len(report))},
+		{"B4", fmt.Sprintf(`{"sharded":true,"specs":[{"system_requirement_id":%d,"repo_id":%d,"spec_version":2},{"system_requirement_id":%d,"repo_id":%d,"spec_version":2},{"system_requirement_id":%d,"repo_id":%d,"spec_version":2}],"template":"Spec Default","template_version":1}`,
+			srIDs[0], repoIDs["payment"], srIDs[1], repoIDs["risk"], srIDs[2], repoIDs["customer"])},
+		{"B5", fmt.Sprintf(`{"sharded":true,"plans":[{"system_requirement_id":%d,"repo_id":%d,"plan_version":1},{"system_requirement_id":%d,"repo_id":%d,"plan_version":1},{"system_requirement_id":%d,"repo_id":%d,"plan_version":1}],"template":"Plan Default","template_version":1}`,
+			srIDs[0], repoIDs["payment"], srIDs[1], repoIDs["risk"], srIDs[2], repoIDs["customer"])},
+		{"B6", fmt.Sprintf(`{"case_count":%d,"sharded":true,"template":"Testcase Default","template_version":1}`, len(cases))},
+		{"B7", `{"uncovered":0,"system_requirement_count":3}`},
+		{"B8", fmt.Sprintf(`{"release_version":"v1.1.0","release_id":%d}`, rel.ID)},
+	}
+	for _, n := range nodeOutputs {
+		// Each stage walks waiting_gate → approved (DecideGate requires the waiting state
+		// and lands done + gate comment), then the engine-shaped output snapshot rides the
+		// done row (SetNodeStatus touches status/output/error only, comment survives).
+		if _, err := st.SetNodeStatus(run.ID, n.node, "waiting_gate", "", ""); err != nil {
+			return err
+		}
+		if err := st.DecideGate(run.ID, n.node, true, "demo 预置：通过", "demo", 1, ""); err != nil {
+			return err
+		}
+		if _, err := st.SetNodeStatus(run.ID, n.node, "done", n.output, ""); err != nil {
+			return err
+		}
+	}
+	if err := st.SetRunStatus(run.ID, "done", ""); err != nil {
+		return err
+	}
+	// Feature ends released (the B8 publish state).
+	for _, to := range []string{"specified", "planned", "in_test", "accepted", "released"} {
+		if err := st.AdvanceFeature(feature.ID, to, "demo", 1); err != nil {
+			return err
+		}
+	}
+	st.IndexEntity(store.ChunkSource{EntityType: "feature", EntityID: feature.ID,
+		Title: "Feature: " + feature.Title, Text: feature.Title + "\n" + prd})
 	return nil
 }
 

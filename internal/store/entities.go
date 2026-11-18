@@ -1356,6 +1356,30 @@ func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, 
 	return out, err
 }
 
+// PlanVersion is one plan row with its shard's repo/title projections (mirrors SpecVersion).
+type PlanVersion struct {
+	Version             int64     `json:"version"`
+	Content             string    `json:"content"`
+	CreatedAt           string    `json:"created_at"`
+	SystemRequirementID int64     `json:"system_requirement_id"`
+	RepoID              int64     `json:"repo_id"`
+	RepoName            string    `json:"repo_name"`
+	Title               string    `json:"title"`
+}
+
+// ListPlans lists a feature's plan versions with shard projections, newest first per shard.
+func (s *Store) ListPlans(featureID int64) ([]PlanVersion, error) {
+	out := []PlanVersion{}
+	err := s.db.Table("plans AS p").
+		Select(`p.version, p.content, p.created_at, p.system_requirement_id,
+		  sr.repo_id, sr.title, r.name AS repo_name`).
+		Joins("LEFT JOIN system_requirements sr ON sr.id = p.system_requirement_id").
+		Joins("LEFT JOIN repos r ON r.id = sr.repo_id").
+		Where("p.feature_id = ?", featureID).
+		Order("p.system_requirement_id, p.version DESC").Scan(&out).Error
+	return out, err
+}
+
 // UpdateRelease allows editing a release record before confirmation (B8 acceptance).
 func (s *Store) UpdateRelease(id int64, releaseNote, rollbackNote string) error {
 	return s.db.Model(&model.Release{}).Where("id = ?", id).

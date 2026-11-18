@@ -2,31 +2,33 @@ import { test, expect } from '@playwright/test'
 import { login, PM } from './helpers'
 
 test.describe('workflow 暂停 / 恢复', () => {
-  test('暂停 waiting_gate 的 run 后可恢复（三重呈现：按钮/徽标/警示条）', async ({ page }) => {
+  test('expanded row on /workflows pauses a waiting_gate run and resumes (button + row badge)', async ({ page }) => {
     await login(page, PM)
-    await page.goto('/features')
-    await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
-    await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
-    await expect(page.getByText('Workflow 运行')).toBeVisible()
-    // 先等 run 列表渲染完成，再判定是否存在可暂停的活跃 run（run 列表按 key 展示 WR\d+）
-    await expect(page.getByText(/^WR\d+$/).first()).toBeVisible()
+    await page.goto('/workflows')
 
-    const pauseBtn = page.getByRole('button', { name: '暂停', exact: true })
+    // demo run parks at the B1 gate (waiting_gate) — expanding the row surfaces pause in the action row
+    const row = page.locator('[data-testid="wf-run-row"]', { hasText: '对公账户余额查询' })
+    await expect(row).toBeVisible()
+    await row.locator('[data-testid^="wf-toggle-"]').click()
+    // count() does not auto-wait — wait for the action row (it renders once the node fetch lands)
+    await expect(row.locator('[data-testid="wf-stage-actions"]')).toBeVisible()
+
+    const pauseBtn = row.getByRole('button', { name: '暂停', exact: true })
     if (!(await pauseBtn.count())) {
       test.skip(true, 'demo 数据中无可暂停的活跃 run（running/waiting_gate）')
     }
 
-    // 暂停：toast + 状态徽标 + 面板警示条 + 恢复按钮出现
+    // pause: toast + row status badge + the resume button appears
     await pauseBtn.click()
-    await expect(page.locator('.toast').filter({ hasText: /已暂停，可随时恢复/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible()
+    await expect(page.locator('.toast').filter({ hasText: /已暂停/ })).toBeVisible()
+    await expect(row.getByRole('button', { name: '继续', exact: true })).toBeVisible()
     await expect(pauseBtn).toHaveCount(0)
-    await expect(page.getByText(/已手动暂停：节点进度保留/)).toBeVisible()
+    await expect(row).toContainText('已暂停')
 
-    // 恢复：回到 waiting_gate，暂停按钮回归，警示条消失
-    await page.getByRole('button', { name: '恢复', exact: true }).click()
-    await expect(page.locator('.toast').filter({ hasText: /已恢复，从断点继续/ })).toBeVisible()
-    await expect(pauseBtn).toBeVisible()
-    await expect(page.getByText(/已手动暂停：节点进度保留/)).toHaveCount(0)
+    // resume: back to waiting_gate, the pause button returns
+    await row.getByRole('button', { name: '继续', exact: true }).click()
+    await expect(page.locator('.toast').filter({ hasText: /已继续/ })).toBeVisible()
+    await expect(row.getByRole('button', { name: '暂停', exact: true })).toBeVisible()
+    await expect(row).toContainText('等待审批')
   })
 })

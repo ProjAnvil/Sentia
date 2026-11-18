@@ -138,25 +138,17 @@ describe('FeatureHeaderCard', () => {
     expect(w.text()).toContain('core-banking')
     expect(w.text()).toContain('声明')
     expect(w.text()).toContain('PRD 声明') // repoSourceName('declared')
-    expect(w.text()).toContain('条目挂靠') // repoSourceName('derived')
+    expect(w.text()).toContain('条目归属') // repoSourceName('derived')
     await w.findAll('button').find((b) => b.text() === 'portal')!.trigger('click')
     expect(jumpEntity).toHaveBeenCalledWith(expect.anything(), 'repo', 102, 'portal')
 
     const bare = mountCard({ featureRepoIds: [], requirements: [] })
-    expect(bare.w.text()).toContain('（未声明；B2 挂靠需求条目后自动并入）')
+    expect(bare.w.text()).toContain('（未声明；B2 归属需求条目后自动并入）')
   })
 
-  it('action bar: start disabled while a run is running/waiting_gate, emits start-run when clickable; dispatch gated on spec_frozen', async () => {
+  it('action bar: no workflow start entry anymore (runs launch on /workflows); dispatch gated on spec_frozen', async () => {
     const busy = mountCard({ runs: [{ id: 1, status: 'running' }] })
-    const startBusy = busy.w.findAll('button').find((b) => b.text() === '启动 Workflow')!
-    expect(startBusy.attributes('disabled')).toBeDefined()
-    expect(busy.w.emitted('start-run')).toBeUndefined()
-
-    const { w } = mountCard()
-    const start = w.findAll('button').find((b) => b.text() === '启动 Workflow')!
-    expect(start.attributes('disabled')).toBeUndefined()
-    await start.trigger('click')
-    expect(w.emitted('start-run')).toHaveLength(1)
+    expect(busy.w.findAll('button').some((b) => b.text() === '启动 Workflow')).toBe(false)
 
     const frozen = mountCard({ artifacts: { spec_frozen: false } })
     const dispatch = frozen.w.findAll('button').find((b) => b.text() === '下发执行')!
@@ -164,12 +156,8 @@ describe('FeatureHeaderCard', () => {
     expect(dispatch.attributes('title')).toBe('spec 未冻结')
   })
 
-  it('RBAC: canWrite=false → aria-disabled + btn-disabled class + denied title on start/upload/declare, select disabled', async () => {
+  it('RBAC: canWrite=false → aria-disabled + btn-disabled class + denied title on upload/declare, select disabled', async () => {
     const { w } = mountCard({ canWrite: false })
-    const start = w.findAll('button').find((b) => b.text() === '启动 Workflow')!
-    expect(start.attributes('aria-disabled')).toBe('true')
-    expect(start.classes()).toContain('btn-disabled')
-    expect(start.attributes('title')).toBe('无编辑权限')
     expect(w.find('select.select-xs').attributes('disabled')).toBeDefined()
     const declare = w.findAll('button').find((b) => b.text() === '声明')!
     expect(declare.attributes('aria-disabled')).toBe('true')

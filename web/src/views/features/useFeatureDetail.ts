@@ -63,12 +63,8 @@ export interface FeatureDetailCtx {
   syncSpecView(): void
   /** increments on every syncSpecView landing — SpecTab watches it to reset its compare defaults (the former onSpecViewSynced hook, direct-connected since step 11) */
   specViewSyncTick: Ref<number>
-  /** raw page payload — useWorkflowRuns watches it to reset diff baselines + sync polling after each applyPage (the former onApplied hook) */
+  /** raw page payload (the async page's data) */
   pageData: Ref<PagePayload | null>
-  /** workflow run selection — written by the ?run= deep link consumption here and by useWorkflowRuns' menu/decisions */
-  activeRun: Ref<number | null>
-  /** ?run= scroll target, bound via ref="workflowCard" on the shell's grid wrapper */
-  workflowCard: Ref<HTMLElement | undefined>
   /** sprint re-attach select v-model, written by applyPage — consumed by FeatureHeaderCard */
   sprintPick: Ref<number>
   /** PRD-level declared repo ids, written by applyPage — consumed by FeatureHeaderCard */
@@ -130,8 +126,6 @@ export function useFeatureDetail(): FeatureDetailCtx {
   const sprints = ref<any[]>([])
   const tab = ref('spec')
   const tabs = TABS
-  const activeRun = ref<number | null>(null)
-  const workflowCard = ref<HTMLElement>()
   const sprintPick = ref(0)
   const featureRepoIds = ref<number[]>([])
 
@@ -209,8 +203,6 @@ export function useFeatureDetail(): FeatureDetailCtx {
       specGroupSR.value = specGroups.value[0]?.srId ?? 0
     }
     syncSpecView()
-    if (!runs.value.some((r) => r.id === activeRun.value)) activeRun.value = runs.value[0]?.id ?? null
-    consumePendingRun() // ?run= deep link (P1-7 / C3)
     consumePendingSpec() // ?tab=spec&sr= group deep link (§9.4)
   }
 
@@ -223,33 +215,9 @@ export function useFeatureDetail(): FeatureDetailCtx {
     } catch { /* silent: dropdown options retry on next load, don't break the detail page */ }
   }
 
-  // ---------- P1-7 / C3: ?run=<run KEY> deep-links to activeRun and scrolls to the Workflow card ----------
-  // Record pending before the page finishes loading; consume it once applyPage has data (the query may arrive before the data).
-  // Human-key cutover: the value is the run's WR key, matched against the loaded runs' keys.
-  let pendingRunKey = ''
-  watch(
-    () => route.query.run,
-    (q) => {
-      const v = Array.isArray(q) ? q[0] : q
-      pendingRunKey = typeof v === 'string' && v ? v : ''
-      consumePendingRun()
-    },
-    { immediate: true },
-  )
-
-  function consumePendingRun() {
-    if (!pendingRunKey) return
-    const row = runs.value.find((r) => r.key === pendingRunKey)
-    if (!row) return // data not ready; retry after applyPage
-    activeRun.value = row.id
-    pendingRunKey = ''
-    workflowCard.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-    router.replace({ query: {} })
-  }
-
   // ---------- System requirement → spec group deep link (§9.4: ?tab=spec&sr=<system-requirement KEY>) ----------
-  // Entry via jumpEntity(router, 'spec', featureId, title, { sr: srKey }); same pattern as ?run=:
-  // the query may arrive before the data; record pending first, consume after applyPage (other query keys preserved).
+  // Entry via jumpEntity(router, 'spec', featureId, title, { sr: srKey }): the query may
+  // arrive before the data; record pending first, consume after applyPage (other query keys preserved).
   // The SR key is resolved to the numeric shard id through the loaded sysreq rows.
   let pendingSpecSRKey = ''
   let pendingTab = ''
@@ -327,7 +295,7 @@ export function useFeatureDetail(): FeatureDetailCtx {
     loading, error, notFound, load,
     tab, tabs,
     specGroupSR, specViewVer, specView, syncSpecView, specViewSyncTick,
-    pageData, activeRun, workflowCard, sprintPick, featureRepoIds,
+    pageData, sprintPick, featureRepoIds,
     specGroups, groupVersions,
     derivedRepos, repoNameOf, sysreqGroups, reqAmbiguity,
     draftDirty,

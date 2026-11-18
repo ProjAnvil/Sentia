@@ -56,8 +56,8 @@
               <button
                 class="link link-primary"
                 @click="goPending(p)"
-              >{{ p.feature_title }}</button>
-              <span class="text-base-content/60">{{ p.node_id }} {{ p.title }}</span>
+                >{{ p.feature_title }}</button>
+              <span class="text-base-content/60">{{ p.title }}</span>
               <span v-for="r in (p.repos || []).slice(0, 2)" :key="r" class="badge badge-ghost badge-xs">{{ r }}</span>
               <span v-if="(p.repos || []).length > 2" class="badge badge-ghost badge-xs">+{{ p.repos.length - 2 }}</span>
               <span class="text-xs" :class="waitOverdue(p.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
@@ -134,7 +134,6 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
-import { featureRefOf, projectKeyOf } from '../ui/entityKeys'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { usePolling } from '../ui/usePolling'
 import PageSkeleton from '../ui/PageSkeleton.vue'
@@ -165,14 +164,11 @@ pendingPolling.start()
 reloadPending()
 
 const pending = computed<any[]>(() => pendingData.value || [])
-// Pending-row deep link (human-key cutover): nested /projects/:pkey/features/:fkey + ?run=<run key>;
-// the pending row carries feature_id/run key, the project resolves through the cached bridges
+// Pending rows route to /workflows (2026-11-18 ruling): gate decisions live on the
+// workflows page; its waiting queue sits at the top.
 const router = useRouter()
-async function goPending(p: any) {
-  const ref = await featureRefOf(Number(p.feature_id))
-  if (!ref) return
-  const pkey = await projectKeyOf(ref.project_id)
-  if (pkey) router.push(`/projects/${pkey}/features/${ref.key}?run=${p.run_key}`)
+function goPending(_p: any) {
+  router.push('/workflows')
 }
 // Ordering stays server-side (longest waiting first); with n>5, grouped by gate_role
 const pendingGroups = computed(() => {

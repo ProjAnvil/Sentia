@@ -2,13 +2,12 @@
 // Feature header card (batch3 task E step 10): the link-chain chips (project /
 // sprint jump + iteration re-attach), the microservice declaration area
 // (feature_repos declarations ∪ requirement_repos inference), the description
-// panel, the impact surface and the action bar (start workflow / dispatch /
-// upload PRD / status advancement) moved in verbatim from the shell. Injects
-// the FeatureDetailKey ctx (feature/runs/artifacts/sprints/sprintPick,
-// featureRepoIds/derivedRepos/repoNameOf, permissions, load()); the start
-// button emits upward — the run launch belongs to the workflow layer
-// (useWorkflowRuns, step 11), so the shell wires the handler. PrdModal /
-// ImpactModal / DeclareModal children live here with their open states.
+// panel, the impact surface and the action bar (dispatch / upload PRD / status
+// advancement) moved in verbatim from the shell. Injects the FeatureDetailKey
+// ctx (feature/artifacts/sprints/sprintPick, featureRepoIds/derivedRepos/
+// repoNameOf, permissions, load()). Workflow launch lives on /workflows
+// (2026-11-18 ruling) — no run control here. PrdModal / ImpactModal /
+// DeclareModal children live here with their open states.
 import { computed, inject, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -26,11 +25,10 @@ import ImpactModal from './modals/ImpactModal.vue'
 import DeclareModal from './modals/DeclareModal.vue'
 import PrdDocsCard from './PrdDocsCard.vue'
 
-const emit = defineEmits<{ 'start-run': [] }>()
 const router = useRouter()
 const { t } = useI18n()
 const {
-  fid, feature, runs, artifacts, sprints, sprintPick,
+  fid, feature, artifacts, sprints, sprintPick,
   canWrite, deniedText, allRepos, featureRepoIds, derivedRepos, repoNameOf, load,
 } = inject(FeatureDetailKey)!
 
@@ -185,13 +183,6 @@ function showImpact(type: string, id: number) {
         </div>
       </div>
       <div class="flex items-center gap-2 mt-3 flex-wrap">
-        <DeniedButton
-          class="btn btn-primary btn-sm"
-          :denied="!canWrite"
-          :denied-reason="deniedText"
-          :disabled="runs.some((r: any) => r.status === 'running' || r.status === 'waiting_gate')"
-          @click="emit('start-run')"
-        >{{ t('fd.startWorkflow') }}</DeniedButton>
         <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? t('fd.specNotFrozen') : undefined" @click="router.push('/pipelines/new?feature=' + feature.key)">{{ t('fd.dispatch') }}</button>
         <DeniedButton class="btn btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="prdDlg = true">{{ t('fd.uploadPrd') }}</DeniedButton>
         <!-- Status advancement (two-step): pick the target in the select first, button copy follows, then click and confirm via danger -->

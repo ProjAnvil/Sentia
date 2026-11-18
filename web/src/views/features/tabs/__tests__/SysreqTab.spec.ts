@@ -132,13 +132,13 @@ describe('SysreqTab', () => {
     // nothing attached is a state condition: native :disabled + its own hint title
     // (permission denial rides the denied prop and is not under test here)
     expect(btn.attributes('disabled')).toBeDefined()
-    expect(btn.attributes('title')).toBe('需求条目尚未挂靠微服务，请先在 B2 确认挂靠')
-    expect(empty.w.text()).toContain('需求条目尚未挂靠微服务，请先在 B2 确认挂靠。')
+    expect(btn.attributes('title')).toBe('需求条目尚未归属微服务，请先在 B2 确认归属')
+    expect(empty.w.text()).toContain('需求条目尚未归属微服务，请先在 B2 确认归属。')
 
     const attached = mountTab({ requirements: [{ id: 1, title: '余额查询', repos: [{ repo_id: 101, repo_name: 'core-banking' }] }] })
     const btn2 = attached.w.findAll('button').find((b) => b.text() === '按需求条目一键默认拆分')!
     expect(btn2.attributes('disabled')).toBeUndefined()
-    expect(attached.w.text()).not.toContain('请先在 B2 确认挂靠。')
+    expect(attached.w.text()).not.toContain('请先在 B2 确认归属。')
   })
 
   it('generateDefaults: confirm cancel sends nothing; confirm posts /generate-defaults, toasts the created count, reloads', async () => {

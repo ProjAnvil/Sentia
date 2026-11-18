@@ -54,7 +54,7 @@ describe('DeclareModal', () => {
     const boxes = w.findAll('input.checkbox')
     expect((boxes[0].element as HTMLInputElement).checked).toBe(true)
     expect((boxes[1].element as HTMLInputElement).checked).toBe(false)
-    expect(w.findAll('label')[1].text()).toContain('（条目已挂靠）')
+    expect(w.findAll('label')[1].text()).toContain('（条目已归属）')
   })
 
   it('toggle + save: full replacement with the picked ids, zh toast, close + saved emits', async () => {

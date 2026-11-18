@@ -22,18 +22,14 @@
       </div>
       <!-- Header card (batch3 task E step 10): link chain / microservice declaration /
            action bar (advance + sprint re-attach) live in FeatureHeaderCard.vue
-           (inject-based); the PRD / impact / declare modals ride it. The start
-           button emits upward — run launch belongs to the workflow layer. -->
-      <FeatureHeaderCard @start-run="wf.start" />
+           (inject-based); the PRD / impact / declare modals ride it. -->
+      <FeatureHeaderCard />
 
-      <div ref="workflowCard" class="grid xl:grid-cols-5 gap-4 mt-4">
-        <!-- Workflow card (batch3 task E step 11): runs menu + node stepper live in
-             WorkflowCard.vue (dual inject: page ctx + workflow layer); the ?run=
-             deep-link scroll target is this grid wrapper (ref stays shell-level). -->
-        <WorkflowCard />
-
+      <!-- Workflow runs/gates are NOT shown here (2026-11-18 ruling): the feature page
+           is detail only; run progress and gate decisions live on /workflows. -->
+      <div class="mt-4 space-y-4">
         <!-- Requirements + artifacts -->
-        <div class="xl:col-span-2 space-y-4">
+        <div>
           <!-- Requirements card (batch3 task E step 10 decision: stays in the shell —
                appendix labels it medium-coupled; after ReqModal/ReposModal extraction
                the residual block is a read-mostly table plus three thin open/delete
@@ -161,11 +157,10 @@
                    the toolbar entries above forward through the tab ref. -->
               <!-- KeepAlive (batch3 task E step 12, E3 regression fix): spec/plan editing
                    drafts survive tab switches again — both tabs are v-if-unmounted siblings
-                   without it and every switch dropped the draft. Neither tab polls (the
-                   workflow layer owns polling; ExecTab deliberately stays outside this
-                   wrapper to keep its mount/unmount polling lifecycle), so caching is safe;
-                   deactivated tabs keep their template refs, which the route dirty guard
-                   and the beforeunload aggregation below read. -->
+                   without it and every switch dropped the draft. Neither tab polls (ExecTab
+                   deliberately stays outside this wrapper to keep its mount/unmount polling
+                   lifecycle), so caching is safe; deactivated tabs keep their template refs,
+                   which the route dirty guard and the beforeunload aggregation below read. -->
               <KeepAlive>
                 <SpecTab v-if="tab === 'spec'" ref="specTabRef" />
                 <PlanTab v-else-if="tab === 'plan'" ref="planTabRef" />
@@ -236,7 +231,6 @@ import NotFoundState from '../ui/NotFoundState.vue'
 import ArchiveTab from './features/ArchiveTab.vue'
 import ArchiveRecordModal from './features/ArchiveRecordModal.vue'
 import FeatureHeaderCard from './features/FeatureHeaderCard.vue'
-import WorkflowCard from './features/WorkflowCard.vue'
 import ReqModal from './features/modals/ReqModal.vue'
 import ReposModal from './features/modals/ReposModal.vue'
 import ExecTab from './features/tabs/ExecTab.vue'
@@ -248,26 +242,24 @@ import SysreqTab from './features/tabs/SysreqTab.vue'
 import PlanTab from './features/tabs/PlanTab.vue'
 import SpecTab from './features/tabs/SpecTab.vue'
 import { useFeatureDetail } from './features/useFeatureDetail'
-import { useWorkflowRuns } from './features/useWorkflowRuns'
 import type { FeatureRecord } from './features/types'
 import { specGroupLabel } from '../ui/specGroups'
 
 const router = useRouter()
 const { t } = useI18n()
 // Shell engine (batch3 task E step 2): page load + applyPage, shared refs, permissions,
-// tab registry, spec group view and deep-link consumption live in useFeatureDetail;
-// the workflow polling/action layer (step 11) rides on top and provides itself
-// downstream (WorkflowCard + AcceptanceTab's B7 fast path) via WorkflowRunsKey.
+// tab registry, spec group view and deep-link consumption live in useFeatureDetail.
+// The workflow polling/action layer was removed (2026-11-18): run progress and gate
+// decisions live on /workflows; tabs that need run rows (PlanTab's B5 shard list)
+// read the ctx runs/nodes fetched by the plain page load.
 const ctx = useFeatureDetail()
 const {
   fid, feature, requirements, artifacts, sysreqs, allRepos,
   canWrite, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
   loading, error, notFound, load,
   tab, tabs, specGroupSR, specViewVer,
-  workflowCard,
   specGroups, groupVersions,
 } = ctx
-const wf = useWorkflowRuns(ctx)
 // SR shorthand display (human-key cutover): resolve a spec group's shard id to the system
 // requirement's KEY through the loaded sysreq rows; the SR<id> fallback only covers a shard
 // whose sysreq row has since been deleted (no key source remains — padded fabrication would

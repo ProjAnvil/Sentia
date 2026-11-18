@@ -208,13 +208,16 @@ test.describe('RBAC v2', () => {
     }
 
     try {
-      // human-key cutover: nested key route (admin headers resolve pkey/fkey)
-      const hQa = await authHeaders(page)
-      await page.goto(await featureUrlOf(page, hQa, fid))
-
-      // 点位 1：工作流 gate 审批（WorkflowCard，canConfirm=false）——aria-disabled + btn-disabled
-      const approve = page.getByRole('button', { name: '通过', exact: true })
-      const reject = page.getByRole('button', { name: '驳回', exact: true })
+      // Spot 1: workflow gate approval (the expanded row's action row on /workflows, canConfirm=false)
+      // — aria-disabled + btn-disabled. Since the 2026-11-18 ruling gate actions live only on
+      // /workflows; the dedicated run's B8 gate is waiting.
+      await page.goto('/workflows')
+      const qaRunRow = page.locator('[data-testid="wf-run-row"]', { hasText: 'fd-denied-expression-e2e' })
+      await expect(qaRunRow).toBeVisible()
+      await qaRunRow.locator('[data-testid^="wf-toggle-"]').click()
+      const gateActions = qaRunRow.locator('[data-testid="wf-stage-actions"]')
+      const approve = gateActions.getByRole('button', { name: '通过', exact: true })
+      const reject = gateActions.getByRole('button', { name: '驳回', exact: true })
       await expect(approve).toBeVisible()
       await expect(approve).toHaveAttribute('aria-disabled', 'true')
       await expect(approve).toHaveClass(/btn-disabled/)
@@ -225,9 +228,15 @@ test.describe('RBAC v2', () => {
       await expectToast(page, /需要「审批 gate」权限/)
       await closeDeniedToasts()
 
+      // Spot 2 precondition: open the feature page (human-key cutover: nested key route)
+      const hQa = await authHeaders(page)
+      await page.goto(await featureUrlOf(page, hQa, fid))
+
       // 点位 2：header 状态推进（FeatureHeaderCard，canWrite=false）。先选目标解除状态禁用
       // （native :disabled 是状态语义，权限拒绝不得混入），再断言纯权限层表达
+      // (count() does not auto-wait — with spot 1 moved to /workflows the page render needs an explicit wait)
       const advanceSel = page.locator('select.select-sm.w-44')
+      await expect(advanceSel).toBeVisible()
       const optionCount = await advanceSel.locator('option').count()
       test.skip(optionCount <= 1, '功能状态已达终点，无可推进目标')
       await advanceSel.selectOption({ index: 1 })
