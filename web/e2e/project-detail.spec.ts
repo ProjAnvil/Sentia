@@ -27,9 +27,9 @@ test.describe('项目详情（/projects/:pkey）', () => {
     await expect(page.locator('.stat-title', { hasText: '成员数' })).toBeVisible()
     // 成员卡渲染（demo 预置成员在列；role 徽标 owner/member）
     await expect(page.getByText('成员', { exact: true })).toBeVisible()
-    // 入口链接组存在
-    await expect(page.getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
-    await expect(page.getByRole('link', { name: '版本规划', exact: true })).toBeVisible()
+    // 入口链接组存在（scope #main：侧栏主导航也有同名链接）
+    await expect(page.locator('#main').getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
+    await expect(page.locator('#main').getByRole('link', { name: '版本规划', exact: true })).toBeVisible()
   })
 
   test('② 入口链接落全局列表且 URL 携带 ?project=<key>', async ({ page }) => {
@@ -37,7 +37,7 @@ test.describe('项目详情（/projects/:pkey）', () => {
     await page.goto('/projects/P0001')
     await expect(page.locator('h3', { hasText: 'Jiade 银行微缩系统' })).toBeVisible()
 
-    await page.getByRole('link', { name: '业务需求', exact: true }).click()
+    await page.locator('#main').getByRole('link', { name: '业务需求', exact: true }).click()
     await expect(page).toHaveURL(/\/features\?project=P\d+$/)
   })
 

@@ -97,8 +97,8 @@ test.describe('系统需求页', () => {
     await expect(page.getByText(/该功能还没有执行流水线/)).toBeVisible()
     await expect(page.getByRole('button', { name: '新建流水线' }).first()).toBeVisible()
 
-    // 新建入口带 ?feature=<feature key> 预选（PipelinesNew onMounted 消费该查询）
+    // 新建入口带 ?feature=<feature key> 预选（PipelinesNew onMounted 消费该查询；project 同步随行）
     await page.getByRole('button', { name: '新建流水线' }).first().click()
-    await expect(page).toHaveURL(/\/pipelines\/new\?feature=F\d+$/)
+    await expect(page).toHaveURL(/\/pipelines\/new\?feature=F\d+&project=P\d+$/)
   })
 })

@@ -95,7 +95,8 @@ test.describe('缺陷管理', () => {
     await expect(notFound).toContainText('该缺陷可能已被删除，或链接不正确。')
 
     await notFound.getByRole('link', { name: '返回缺陷列表' }).click()
-    await expect(page).toHaveURL(/\/defects$/)
+    // 冷开嵌套路由采纳的 project 随行携带
+    await expect(page).toHaveURL(/\/defects\?project=P\d+$/)
   })
 
   test('④ PM（无 defect:write）：新建按钮禁用 + API 403 PERM_DENIED', async ({ page }) => {

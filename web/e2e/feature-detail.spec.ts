@@ -28,9 +28,9 @@ test.describe('功能详情', () => {
     await expect(notFound).toBeVisible()
     await expect(notFound).toContainText('该功能可能已被删除，或链接不正确。')
 
-    // 返回列表：跳转 /features，列表页展示 demo 功能
+    // 返回列表：跳转 /features（冷开嵌套路由已采纳 project，列表 URL 随行携带），列表页展示 demo 功能
     await notFound.getByRole('link', { name: '返回功能列表' }).click()
-    await expect(page).toHaveURL(/\/features$/)
+    await expect(page).toHaveURL(/\/features\?project=P\d+$/)
     await expect(page.locator('header span.font-semibold')).toHaveText('业务需求')
     await expect(page.getByText('对公账户余额查询')).toBeVisible()
   })
@@ -48,7 +48,8 @@ test.describe('功能详情', () => {
     await expect(crumbs.locator('li[aria-current="page"]')).toContainText(/对公账户余额查询/)
 
     await crumbs.getByRole('link', { name: '业务需求', exact: true }).click()
-    await expect(page).toHaveURL(/\/features$/)
+    // 列表页 URL 同步 ?project=<key>（百仓规模化 P0：URL 记忆当前项目）
+    await expect(page).toHaveURL(/\/features\?project=P\d+$/)
   })
 
   // UIUX-G closeout (2026-11-15): route-level dirty guard — in-page tab switches
@@ -59,8 +60,7 @@ test.describe('功能详情', () => {
     await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
 
-    // spec tab（默认）：legacy 全量组只读（§9.4 a），先切到 shard 分组才出现编辑入口
-    await page.getByRole('combobox', { name: 'spec 分组（系统需求分片）' }).selectOption({ label: 'core-banking · 余额查询与缓存失效' })
+    // spec tab（默认）：唯一分片组即默认组（spec 只挂系统需求分片），编辑入口直接可见
     // 进入编辑并改动草稿（tablist 工具条上的编辑按钮，区别于需求行的编辑）
     const toolbar = page.getByRole('tablist').locator('../..') // tablist → overflow 盒 → 工具条
     await toolbar.getByRole('button', { name: '编辑', exact: true }).click()
@@ -79,7 +79,7 @@ test.describe('功能详情', () => {
 
   // Step-9 split coverage (§9.4 shard groups + A2 compare): the group/version selects
   // and the compare entry live in the shell toolbar; SpecTab owns the compare UI.
-  test('spec 分组切换 + 版本对比：shard 组选择 → 版本下拉/对比可见，compare 渲染 diff；legacy 组只读', async ({ page }) => {
+  test('spec 分组切换 + 版本对比：shard 组选择 → 版本下拉/对比可见，compare 渲染 diff；分片组直接可编辑', async ({ page }) => {
     await login(page, PM)
     await cleanupE2eSpecShards(page)
     const h = await authHeaders(page)
@@ -125,14 +125,12 @@ test.describe('功能详情', () => {
       await expect(page.locator('.text-error').filter({ hasText: 'line OLD' })).toBeVisible()
       await expect(page.locator('.text-success').filter({ hasText: 'line NEW' })).toBeVisible()
 
-      // exit compare first (compareMode also hides the edit entry), then switch to the
-      // legacy full group (§9.4 a): readonly hint shows, the toolbar edit entry disappears
+      // exit compare first (compareMode also hides the edit entry): specs hang on shards
+      // only, so the shard group is directly editable (no read-only whole-doc group)
       // (scope to the tab toolbar — the requirements table carries its own 编辑 buttons)
       await page.getByRole('button', { name: '退出对比', exact: true }).click()
-      await groupSel.selectOption({ label: '未分片（legacy）' })
       const toolbar = page.getByRole('tablist').locator('../..') // tablist → overflow box → toolbar
-      await expect(page.getByText('legacy 只读', { exact: true })).toBeVisible()
-      await expect(toolbar.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
+      await expect(toolbar.getByRole('button', { name: '编辑', exact: true })).toBeVisible()
     } finally {
       // drop the seeded SR so the later system-requirements.spec empty-state assertion
       // still sees a clean global list (spec version rows carry no DELETE endpoint)

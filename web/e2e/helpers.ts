@@ -12,14 +12,15 @@ export const QA = { email: 'qa@jiade.demo', password: 'demo123', name: '测试�
 // 系统管理员（cmd/sentia demo/serve 首启创建）：唯一同时见研发/设计/知识库/物料全部分组的用户
 export const ADMIN = { email: 'admin@sentia.local', password: 'sentia-admin', name: '系统管理员' }
 
-// 真实 UI 登录流程：/login 表单 → 提交 → 跳转仪表盘（顶栏标题出现即 Layout 挂载完成）
+// 真实 UI 登录流程：/login 表单 → 提交 → 跳转仪表盘（顶栏标题出现即 Layout 挂载完成）。
+// 仪表盘可能携带 ?project=<key>：同页此前采纳过项目时 localStorage 记忆跨登录保留（URL 同步语义）。
 export async function login(page: Page, user: { email: string; password: string } = PM) {
   await page.goto('/login')
   await page.getByPlaceholder('邮箱').fill(user.email)
   await page.getByPlaceholder('密码').fill(user.password)
   await page.getByRole('button', { name: '登录' }).click()
   await expect(page.locator('header span.font-semibold')).toHaveText('仪表盘')
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/(\?project=P\d+)?$/)
 }
 
 // 收集页面未捕获错误（pageerror），供「导航无崩溃」类断言使用

@@ -35,9 +35,9 @@ test.describe('执行流水线路由（sidebar IA §4）', () => {
     await expect(notFound).toBeVisible()
     await expect(notFound).toContainText('该流水线可能已被删除，或链接不正确。')
 
-    // 返回链接指向 /pipelines → 随 redirect 落到系统需求·执行中视图
+    // 返回链接指向 /pipelines → 随 redirect 落到系统需求·执行中视图（冷开嵌套路由采纳的 project 随行）
     await notFound.getByRole('link', { name: '返回流水线列表' }).click()
-    await expect(page).toHaveURL(/\/system-requirements\?view=executions$/)
+    await expect(page).toHaveURL(/\/system-requirements\?view=executions&project=P\d+$/)
     await expect(page.locator('header span.font-semibold')).toHaveText('系统需求')
   })
 })

@@ -61,8 +61,8 @@ test.describe('交付档案 tab', () => {
     await expect(tab).toBeVisible()
     await tab.click()
     await expect(tab).toHaveAttribute('aria-selected', 'true')
-    // 面板挂载：demo 造数三张卡片出现（骨架退场）
-    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(3)
+    // 面板挂载：demo 造数两张卡片出现（骨架退场）
+    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(2)
 
     // 方向键：ArrowLeft 落到「发布单」（聚焦 + 选中），ArrowRight 回「交付档案」
     await page.keyboard.press('ArrowLeft')
@@ -79,16 +79,16 @@ test.describe('交付档案 tab', () => {
     await login(page, PM)
     const fid = await openDemoFeature(page)
     const records = await apiRecords(page, fid)
-    // demo 造数契约：两条 frozen_spec + 一条 release_pkg，恰好一条待索引
-    expect(records).toHaveLength(3)
-    expect(records.filter((r) => r.source_type === 'frozen_spec')).toHaveLength(2)
+    // demo 造数契约：一条 frozen_spec（直插，待索引）+ 一条 release_pkg（已入索引）
+    expect(records).toHaveLength(2)
+    expect(records.filter((r) => r.source_type === 'frozen_spec')).toHaveLength(1)
     expect(records.filter((r) => r.source_type === 'release_pkg')).toHaveLength(1)
     expect(records.filter((r) => r.indexed_at === null)).toHaveLength(1)
 
     await page.getByRole('tab', { name: '交付档案' }).click()
 
     // 倒序 = 服务端 created_at DESC,id DESC —— DOM testid 序列与 API 序列逐一对应（§5.1 单一时间轴）
-    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(3)
+    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(2)
     const domIds = await page
       .locator('[data-testid^="archive-record-"]')
       .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.testid!.slice('archive-record-'.length)))
@@ -107,9 +107,9 @@ test.describe('交付档案 tab', () => {
     await page.getByTestId('archive-filter-release_pkg').click()
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(1)
     await page.getByTestId('archive-filter-frozen_spec').click()
-    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(2)
+    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(1)
     await page.getByTestId('archive-filter-all').click()
-    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(3)
+    await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(2)
   })
 
   test('E3 详情全文：只读 pre + 详情区仅关闭按钮（#M5）', async ({ page }) => {
