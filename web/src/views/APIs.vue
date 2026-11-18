@@ -20,27 +20,29 @@
 
       <div v-else class="flex flex-col lg:flex-row gap-4 items-stretch">
         <GroupAside
-          :groups="groups" :current-id="currentId" :can-write="canWrite" :denied-text="deniedText" :repos="repos" :repo-links="repoLinks"
+          :groups="asideGroups" :current-id="currentId" :can-write="canWrite" :denied-text="deniedText" :repos="repos" :repo-links="repoLinks"
           @select="selectGroup" @create="createGroup" @rename="renameGroup" @delete="delGroup" @attach="openAttach"
         />
         <div class="flex-1 min-w-0 w-full">
           <ApiToolbar
-            v-model:keyword="keyword" :can-write="canWrite" :denied-text="deniedText" :searching="searching" :export-disabled="!apis.length"
-            @create-api="openCreate" @create-group="createGroup" @import="openImport" @export="exportModal?.open()"
+            v-model:keyword="keyword" v-model:repo-filter="repoFilter" :repos="repos" :can-write="canWrite" :denied-text="deniedText"
+            :searching="searching" :export-disabled="!apis.length" :checked-count="checkedIds.length" :bulk-busy="bulkBusy"
+            @create-api="openCreate" @create-group="createGroup" @import="openImport" @export="exportModal?.open()" @bulk-delete="bulkDelete"
           />
           <ApiTable
             v-model="checkedIds" :rows="rows" :search-mode="searchMode" :keyword="keyword" :total="searchTotal"
             :shown="searchRows.length" :truncated="truncated" :can-write="canWrite" :denied-text="deniedText"
             :editing-id="editingId" :acting-id="actingId"
-            @jump-group="jumpToGroup" @edit="openEdit" @dup="dup" @del="del"
+            @jump-group="jumpToGroup" @open="openDetail" @edit="openEdit" @dup="dup"
           />
         </div>
       </div>
     </template>
 
     <ApiFormModal ref="apiForm" :groups="groups" @saved="refresh" />
+    <ApiDetailPanel :open="detailOpen" :api-id="detailId" @close="detailOpen = false" />
     <ImportModal ref="importModal" @imported="refresh" />
-    <ExportModal ref="exportModal" :apis="apis" :checked-ids="checkedIds" />
+    <ExportModal ref="exportModal" :groups="groups" :repos="repos" :repo-links="repoLinks" />
     <GroupModal ref="groupModal" :repos="repos" :repo-links="repoLinks" @saved="onGroupSaved" />
     <AttachModal ref="attachModal" @saved="refresh" />
   </div>
@@ -65,6 +67,7 @@ import GroupAside from './apis/GroupAside.vue'
 import ApiToolbar from './apis/ApiToolbar.vue'
 import ApiTable from './apis/ApiTable.vue'
 import ApiFormModal from './apis/ApiFormModal.vue'
+import ApiDetailPanel from './apis/ApiDetailPanel.vue'
 import ImportModal from './apis/ImportModal.vue'
 import ExportModal from './apis/ExportModal.vue'
 import GroupModal from './apis/GroupModal.vue'
@@ -79,11 +82,13 @@ const deniedText = rbacDeniedText(['entity:write'])
 
 const checkedIds = ref<number[]>([])
 const {
-  groups, repos, repoLinks, currentId,
+  groups, filteredGroups, repos, repoLinks, currentId, repoFilter,
   keyword, searchRows, searchTotal, searching,
   apis, searchMode, truncated, rows,
   selectGroup, jumpToGroup, refresh, loading, error, reload,
 } = useApisData(checkedIds)
+// The aside mirrors the microservice-filtered group list (filter lives in the toolbar)
+const asideGroups = filteredGroups
 
 const apiForm = ref<InstanceType<typeof ApiFormModal>>()
 const importModal = ref<InstanceType<typeof ImportModal>>()
@@ -146,18 +151,34 @@ async function openEdit(row: ApiItem) {
     editingId.value = null
   }
 }
-// Row-level action lock (PM): delete/duplicate are double-click prone during their
-// awaits (confirm dialog / POST) — one in-flight action per row, buttons disable.
+// Row-level action lock (PM): duplicate is double-click prone during its POST —
+// one in-flight action per row, the button disables.
 const actingId = ref<number | null>(null)
-async function del(row: ApiItem) {
-  if (actingId.value !== null) return
-  if (!(await confirmDialog(t('apis.delApiConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
-  actingId.value = row.id
+// Bulk delete (2026-11-18): no per-row delete; multi-select checkboxes + one toolbar
+// button with a counted danger confirm.
+const bulkBusy = ref(false)
+const detailOpen = ref(false)
+const detailId = ref<number | null>(null)
+function openDetail(row: ApiItem) {
+  detailId.value = row.id
+  detailOpen.value = true
+}
+async function bulkDelete() {
+  if (!checkedIds.value.length || bulkBusy.value) return
+  if (!(await confirmDialog(t('apis.bulkDeleteConfirm', { n: checkedIds.value.length }), undefined, { tone: 'danger' }))) return
+  bulkBusy.value = true
+  const ids = [...checkedIds.value]
   try {
-    await api.delete(`/knot/apis/${row.id}`)
+    let failed = 0
+    for (const id of ids) {
+      try { await api.delete(`/knot/apis/${id}`) } catch { failed++ }
+    }
+    if (failed) toast(t('apis.bulkDeletePartialToast', { ok: ids.length - failed, fail: failed }), 'warning')
+    else toast(t('apis.bulkDeleteToast', { n: ids.length }), 'success')
+    checkedIds.value = []
     refresh()
   } finally {
-    actingId.value = null
+    bulkBusy.value = false
   }
 }
 async function dup(row: ApiItem) {

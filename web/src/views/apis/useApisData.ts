@@ -17,6 +17,9 @@ export function useApisData(checkedIds: Ref<number[]>) {
   const repos = ref<RepoItem[]>([]) // GET /repos (carries {id,name})
   const repoLinks = ref<RepoGroupLink[]>([]) // GET /repo-groups full mapping
   const currentId = ref<number | null>(null)
+  // Microservice filter (2026-11-18): repos filter which functional groups show in the
+  // aside; 0 = all repos. Grouping itself stays functional (Knot groups).
+  const repoFilter = ref<number>(0)
 
   // Cross-group server search (GET /knot/apis?keyword=) — the useDebouncedSearch(server) extracted in P0-5
   const search = useDebouncedSearch({
@@ -33,7 +36,14 @@ export function useApisData(checkedIds: Ref<number[]>) {
   const searchTotal = search.total
   const searching = search.searching
 
-  const currentGroup = computed(() => groups.value.find((g) => g.id === currentId.value) || null)
+  // Groups linked to the selected repo (via repo-groups); unattached groups only show
+  // under "all repositories" — a repo filter is by definition an attachment scope.
+  const filteredGroups = computed(() => {
+    if (!repoFilter.value) return groups.value
+    const linked = new Set(repoLinks.value.filter((l) => l.repo_id === repoFilter.value).map((l) => l.group_id))
+    return groups.value.filter((g) => linked.has(g.id))
+  })
+  const currentGroup = computed(() => filteredGroups.value.find((g) => g.id === currentId.value) || null)
   const apis = computed(() => currentGroup.value?.apis || [])
   // Non-empty keyword → cross-group server-search result table (with a group column); empty → flat view of the current group
   const searchMode = computed(() => keyword.value !== '')
@@ -66,9 +76,20 @@ export function useApisData(checkedIds: Ref<number[]>) {
     repoLinks.value = d.links
     repos.value = d.repos
     if (!groups.value.some((g) => g.id === currentId.value)) currentId.value = groups.value[0]?.id ?? null
+    trimSelection()
+  })
+
+  // Repo filter change: re-land the selection inside the filtered group list (and trim
+  // the checkbox selection to APIs still visible).
+  watch(repoFilter, () => {
+    if (!filteredGroups.value.some((g) => g.id === currentId.value)) currentId.value = filteredGroups.value[0]?.id ?? null
+    trimSelection()
+  })
+
+  function trimSelection() {
     // In search view the selection may cross groups; no trimming to the current group
     if (!searchMode.value) checkedIds.value = checkedIds.value.filter((id) => apis.value.some((a) => a.id === id))
-  })
+  }
 
   // Unified refresh after changes: group tree + search results + attach mapping (after saving attaches the sidebar badges refresh via refresh(), P1-2)
   async function refresh() {
@@ -91,7 +112,7 @@ export function useApisData(checkedIds: Ref<number[]>) {
   })
 
   return {
-    groups, repos, repoLinks, currentId,
+    groups, filteredGroups, repos, repoLinks, currentId, repoFilter,
     keyword, searchRows, searchTotal, searching,
     currentGroup, apis, searchMode, truncated, rows,
     selectGroup, jumpToGroup, refresh, loading, error, reload,

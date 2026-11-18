@@ -19,7 +19,7 @@
       <tbody>
         <tr v-for="row in rows" :key="row.id">
           <td><input v-model="checkedIds" type="checkbox" class="checkbox checkbox-xs" :value="row.id" :aria-label="row.name" /></td>
-          <td>{{ row.name }}</td>
+          <td><button class="link link-hover" :title="t('apis.openDetailTitle')" data-testid="api-open" @click="$emit('open', row)">{{ row.name }}</button></td>
           <td><span class="badge badge-xs badge-ghost">{{ row.type }}</span></td>
           <td><code class="text-xs">{{ row.method ? row.method + ' ' : '' }}{{ row.endpoint }}</code></td>
           <td v-if="searchMode">
@@ -45,13 +45,6 @@
               :disabled="actingId === row.id"
               @click="$emit('dup', row)"
             >{{ t('apis.dup') }}</DeniedButton>
-            <DeniedButton
-              class="btn btn-xs btn-ghost text-error"
-              :denied="!canWrite"
-              :denied-reason="deniedText"
-              :disabled="actingId === row.id"
-              @click="$emit('del', row)"
-            >{{ t('apis.del') }}</DeniedButton>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -83,15 +76,15 @@ const props = defineProps<{
   deniedText: string
   /** row whose edit fetch (GET /knot/apis/:id) is in flight — its edit button spins */
   editingId: number | null
-  /** row with a del/dup mutation in flight — its action buttons disable (double-click lock) */
+  /** row with a dup mutation in flight — its action button disables (double-click lock) */
   actingId: number | null
 }>()
 
 defineEmits<{
   'jump-group': [id: number]
+  open: [row: ApiItem]
   edit: [row: ApiItem]
   dup: [row: ApiItem]
-  del: [row: ApiItem]
 }>()
 
 const checkedIds = defineModel<number[]>({ required: true })

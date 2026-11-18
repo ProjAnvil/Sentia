@@ -2,7 +2,7 @@
 // server-pagination work:
 //   a. Repos page: debounced search promotes ?q= into the URL; a pager turn to page 2
 //      syncs ?page=2 (waitForURL `**?q=*&page=2*`, plan D3 URL contract).
-//   b. Attach flow via the RepoPicker (D4/T6): open the 挂靠 modal from the APIs group
+//   b. Attach flow via the RepoPicker (D4/T6): open the attach modal from the APIs group
 //      sidebar, narrow the list with the picker's server search, checkbox-select a
 //      visible row, watch the chip appear, save, and assert the persisted mapping plus
 //      the success toast.
@@ -93,17 +93,17 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
     const headers = await authHeaders(page)
 
     // Target the first demo group row in the aside; its hover action cluster opens the
-    // 挂靠 modal (now the RepoPicker, D4/T6). The group rows are the only li[role=button]
+    // attach modal (now the RepoPicker, D4/T6). The group rows are the only li[role=button]
     // on the page (the Layout nav renders plain li), so the attribute selector is
     // unambiguous without touching style classes.
     const groupRow = page.locator('li[role="button"]').first()
     await expect(groupRow).toBeVisible()
     await groupRow.hover()
-    await groupRow.getByRole('button', { name: '挂靠', exact: true }).click()
+    await groupRow.getByRole('button', { name: '归属', exact: true }).click()
 
     const dlg = page.locator('dialog[open]')
     await expect(dlg).toBeVisible()
-    await expect(dlg).toContainText('挂靠代码库')
+    await expect(dlg).toContainText('归属代码库')
 
     // Baseline: the picker lists the demo repos (server page 1 of the full list).
     const demoRow = dlg.getByLabel('customer')
@@ -133,7 +133,7 @@ test.describe('scale-readiness: server pagination + RepoPicker attach', () => {
     })
     await dlg.getByRole('button', { name: '保存' }).click()
     expect((await putP).status()).toBe(200)
-    await expectToast(page, '挂靠已保存，图谱将重建')
+    await expectToast(page, '归属已保存，图谱将重建')
     await expect(dlg).toBeHidden()
 
     // Persisted state: exactly one group id was added for the picked repo.

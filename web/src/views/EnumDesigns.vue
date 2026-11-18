@@ -39,6 +39,15 @@
           @dispatch="onPerceive"
           @restore="restoreStrip()"
         />
+        <select
+          v-model.number="repoFilter"
+          class="select select-bordered select-sm w-40"
+          :aria-label="t('designs.repoFilterAria')"
+          data-testid="designs-repo-filter"
+        >
+          <option :value="0">{{ t('designs.repoFilterAll') }}</option>
+          <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
+        </select>
         <DeniedButton
           class="btn btn-primary btn-sm"
           :denied="!canWrite"
@@ -255,9 +264,12 @@ const {
 } = useDesignPerceive('enum')
 
 const draftOnly = ref(false)
+// Microservice filter (2026-11-18): show designs by system dimension, not one flat pile
+const repoFilter = ref(0)
 // Client-side status filter bound to the strip chip/badge (spec §5.3) — the list itself
 // never reloads mid-poll; only the visible slice narrows.
-const rows = computed(() => (draftOnly.value ? list.value.filter((r) => r.status === 'draft') : list.value))
+const rows = computed(() =>
+  list.value.filter((r) => (!repoFilter.value || r.repo_id === repoFilter.value) && (!draftOnly.value || r.status === 'draft')))
 
 // Empty selection guard (T14 binding): dispatch([]) would 400 PERCEPTION_BATCH_EMPTY —
 // the toolbar only ever emits 'all' or a non-empty single-repo id, but the page holds the

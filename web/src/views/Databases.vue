@@ -1,6 +1,16 @@
 <template>
   <div>
-    <div class="flex justify-end mb-3">
+    <div class="flex justify-end items-center mb-3 flex-wrap gap-2">
+      <!-- Microservice filter (2026-11-18): top-right, beside the create entry -->
+      <select
+        v-model.number="repoFilter"
+        class="select select-bordered select-sm w-40"
+        :aria-label="t('designs.repoFilterAria')"
+        data-testid="designs-repo-filter"
+      >
+        <option :value="0">{{ t('designs.repoFilterAll') }}</option>
+        <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
+      </select>
       <DeniedButton
         class="btn btn-primary btn-sm"
         :denied="!canWrite"
@@ -12,7 +22,7 @@
     <DataTable
       v-model:page="page"
       v-model:keyword="keyword"
-      :rows="list"
+      :rows="rows"
       :loading="loading"
       :error="error"
       :columns="5"
@@ -201,6 +211,9 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
   return { list: l || [], repos: r || [] }
 })
 const list = computed(() => data.value?.list || [])
+// Microservice filter (2026-11-18): show designs by system dimension
+const repoFilter = ref(0)
+const rows = computed(() => list.value.filter((r: any) => !repoFilter.value || r.repo_id === repoFilter.value))
 const repos = computed(() => data.value?.repos || [])
 watch(list, (rows) => {
   if (!focusKey.value || !rows?.length) return

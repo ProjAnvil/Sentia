@@ -11,7 +11,10 @@ import {
   nodesToSchema,
   nodeToSchema,
   isJsonOrEmpty,
+  paramRowsToNodes,
+  nodesToSampleText,
   type ParamRow,
+  type ParamNode,
 } from '../knotSchema'
 
 // ParamRow factory (ids only need to be unique within a paramType)
@@ -181,5 +184,50 @@ describe('isJsonOrEmpty', () => {
     expect(isJsonOrEmpty('{"type":"object"}')).toBe(true)
     expect(isJsonOrEmpty('not json')).toBe(false)
     expect(isJsonOrEmpty('{"type": object}')).toBe(false)
+  })
+})
+
+describe('nodesToSampleText / paramRowsToNodes (API detail preview)', () => {
+  it('builds a sample JSON object: scalars by type, objects/arrays recurse, arrays sample one element', () => {
+    const nodes: ParamNode[] = [
+      { name: 'id', type: 'number', required: true, description: '', children: [] },
+      { name: 'name', type: 'string', required: false, description: '', children: [] },
+      { name: 'vip', type: 'boolean', required: false, description: '', children: [] },
+      {
+        name: 'tags', type: 'array', required: false, description: '', children: [
+          { name: 'item', type: 'string', required: false, description: '', children: [] },
+        ],
+      },
+      {
+        name: 'payer', type: 'object', required: true, description: '', children: [
+          { name: 'acct', type: 'string', required: true, description: '', children: [] },
+        ],
+      },
+    ]
+    expect(JSON.parse(nodesToSampleText(nodes))).toEqual({
+      id: 0, name: '', vip: true, tags: [''], payer: { acct: '' },
+    })
+  })
+
+  it('returns "" for an empty tree', () => {
+    expect(nodesToSampleText([])).toBe('')
+  })
+
+  it('paramRowsToNodes rebuilds the flat rows into a tree by parentId (request/response split)', () => {
+    const rows: ParamRow[] = [
+      { id: 1, parentId: null, name: 'payer', type: 'object', description: null, required: true, paramType: 'request' },
+      { id: 2, parentId: 1, name: 'acct', type: 'string', description: 'account', required: true, paramType: 'request' },
+      { id: 3, parentId: null, name: 'code', type: 'number', description: null, required: false, paramType: 'response' },
+    ]
+    const req = paramRowsToNodes(rows, 'request')
+    expect(req).toEqual([
+      { name: 'payer', type: 'object', required: true, description: '', children: [
+        { name: 'acct', type: 'string', required: true, description: 'account', children: [] },
+      ] },
+    ])
+    expect(paramRowsToNodes(rows, 'response')).toEqual([
+      { name: 'code', type: 'number', required: false, description: '', children: [] },
+    ])
+    expect(paramRowsToNodes(rows, 'nonexistent')).toEqual([])
   })
 })

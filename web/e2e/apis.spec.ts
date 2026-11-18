@@ -35,6 +35,110 @@ test.describe('API 接口页', () => {
   })
 })
 
+// 2026-11-18: microservice filter + row-click detail (Request/Response + JSON preview)
+// + multi-select bulk delete.
+// Ordering note: this suite MUST run before the entry-reorg/AC suites — those wipe every
+// group and re-import the fixture (group-repo attachments and demo parameter trees are
+// replaced), while this suite needs the pristine demo state (groups attached, APIs
+// carrying parameters). Its own 2 deletions are harmless downstream: AC-B1 wipes anyway.
+test.describe('APIs page · microservice filter / detail / bulk delete', () => {
+  test('microservice filter: picking payment keeps only payment-attached groups; all restores', async ({ page }) => {
+    await login(page, PM)
+    await gotoApis(page)
+
+    const aside = page.locator('aside.card')
+    const before = await aside.locator('ul li').count()
+    expect(before).toBeGreaterThanOrEqual(2)
+
+    await page.locator('[data-testid="apis-repo-filter"]').selectOption({ label: 'payment' })
+    // demo Knot groups are named after services (payment/core-banking/...); filtering to payment keeps only the payment group
+    const lis = aside.locator('ul li')
+    await expect.poll(() => lis.count()).toBeLessThan(before)
+    const texts = (await lis.allInnerTexts()).join('\n')
+    expect(texts).toContain('payment')
+    expect(texts).not.toContain('core-banking')
+    expect(texts).not.toContain('risk')
+
+    await page.locator('[data-testid="apis-repo-filter"]').selectOption({ label: '全部微服务' })
+    await expect.poll(() => lis.count()).toBe(before)
+  })
+
+  test('row-click detail: Request/Response parameters + sample JSON preview', async ({ page }) => {
+    await login(page, PM)
+    await gotoApis(page)
+
+    // search pins 查询余额 (core-banking · 账户): request=currency, response=balance+currency
+    await page.getByPlaceholder('搜索名称 / 路径（全部分组）').fill('查询余额')
+    const target = tableRows(page).filter({ hasText: '/api/v1/accounts/{id}/balance' })
+    await expect(target).toHaveCount(1)
+    await target.locator('[data-testid="api-open"]').click()
+
+    // right slide-over sub-page (not a modal): title carries the API name, » collapses
+    const panel = page.locator('[data-testid="detail-panel"]')
+    await expect(panel).toBeVisible()
+    await expect(panel).toContainText('查询余额') // 标题在子页面头部
+    const body = panel.locator('[data-testid="detail-panel-body"]')
+    await expect(body).toContainText('GET /api/v1/accounts/{id}/balance')
+    // request parameter tree + sample JSON (highlighting is colored spans; textContent stays plain JSON)
+    const req = body.locator('[data-testid="api-detail-request"]')
+    await expect(req).toContainText('currency')
+    await expect(req).toContainText('Request 请求参数')
+    expect(req.locator('[data-testid="api-detail-json"] span.text-primary').first()).toBeVisible() // key highlight
+    // Knot stores request parameters under a `body` root — the sample mirrors the tree as stored
+    expect(JSON.parse(await req.locator('[data-testid="api-detail-json"]').textContent()!)).toEqual({ body: { currency: '' } })
+    // response: two string fields, balance + currency
+    const resp = body.locator('[data-testid="api-detail-response"]')
+    await expect(resp).toContainText('balance')
+    expect(JSON.parse(await resp.locator('[data-testid="api-detail-json"]').textContent()!)).toEqual({ body: { balance: '', currency: '' } })
+    // » collapses the sub-page
+    await page.locator('[data-testid="detail-panel-close"]').click()
+    await expect(panel).toHaveCount(0)
+  })
+
+  test('bulk delete: check two rows → toolbar delete (2) → confirm → rows gone; no per-row delete', async ({ page }) => {
+    await login(page, DEV) // entity:write; PM is read-only on this page
+    await gotoApis(page)
+
+    // rows no longer carry a delete entry (the group aside's delete is not a row action)
+    await expect(tableRows(page).first().getByRole('button', { name: '删除', exact: true })).toHaveCount(0)
+
+    // check the first two rows → the toolbar button count lights up
+    const del = page.locator('[data-testid="apis-bulk-delete"]')
+    await expect(del).toBeDisabled()
+    const boxes = tableRows(page).locator('input[type="checkbox"]')
+    await boxes.nth(0).check()
+    await boxes.nth(1).check()
+    await expect(del).toContainText('删除（2）')
+    await expect(del).toBeEnabled()
+
+    // danger confirm → both gone (the demo group has >=3 rows; remaining = baseline - 2)
+    const before = await tableRows(page).count()
+    await del.click()
+    await page.locator('dialog.modal[open]').getByRole('button', { name: /删除|确定/ }).click()
+    await expect(page.locator('.toast').filter({ hasText: '已删除 2 个接口' })).toBeVisible()
+    await expect.poll(() => tableRows(page).count(), { message: 'bulk delete should remove exactly 2 rows' }).toBe(before - 2)
+  })
+
+  test('export: a single microservice scope (no second scope selector)', async ({ page }) => {
+    await login(page, PM)
+    await gotoApis(page)
+    await page.getByRole('button', { name: '导出' }).click()
+
+    const box = page.locator('dialog[open] .modal-box')
+    await expect(box).toBeVisible()
+    // exactly one scope control: no radio group, no checked-APIs option
+    await expect(box.locator('input[type="radio"]')).toHaveCount(0)
+    const repoSel = box.locator('[data-testid="apis-export-repo"]')
+    await expect(repoSel).toHaveValue('0')
+    await expect(box).toContainText(/将导出该范围内 \d+ 个接口/)
+    // picking core-banking narrows the count to that repo's attached-group APIs
+    await repoSel.selectOption({ label: 'core-banking' })
+    await expect(box).toContainText('将导出该范围内 3 个接口')
+    await box.getByRole('button', { name: '取消' }).click()
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+  })
+})
+
 // 入口重组（apis-entry）：新建接口 / 新建分组 / 导入三入口 + 分组显式选择 + 导入格式徽标
 test.describe('API 接口页 · 入口重组', () => {
   test('顶部三入口可见（PM 只读态照常渲染且保留 btn-disabled 守卫）', async ({ page }) => {

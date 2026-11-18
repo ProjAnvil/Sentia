@@ -63,6 +63,8 @@ export const icons = {
     '<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m16 15-3-3 3-3" />',
   'panel-left-open':
     '<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m14 9 3 3-3 3" />',
+  'chevron-right':
+    '<path d="m9 18 6-6-6-6" />',
   'chevrons-up-down':
     '<path d="m7 15 5 5 5-5" /><path d="m7 9 5-5 5 5" />',
   bot:

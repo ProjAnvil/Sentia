@@ -159,7 +159,7 @@ describe('GroupModal — create flow payload byte-equal (attachNewGroup batch tr
     await pickerBtn(w, '保存').trigger('click')
     await flushPromises()
     expect(w.findAll('dialog[open]')).toHaveLength(1) // picker closed, group modal stays
-    expect(w.text()).toContain('已挂靠 2 个代码库') // committed summary
+    expect(w.text()).toContain('已归属 2 个代码库') // committed summary
     expect(w.text()).toContain('alpha-core') // committed names visible (badge summary)
     // commit: name + create → POST then ONE mapping fetch + ONE batch PUT in pick order
     await w.find('input[placeholder="如：订单服务"]').setValue('风控组')
@@ -182,7 +182,7 @@ describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetr
     const w = mountModal()
     openModal(w, { id: 7, name: '支付' }) // rename: prefilled name + attaches [2,3]
     await flushPromises()
-    expect(w.text()).toContain('已挂靠 2 个代码库') // prefill from repoLinks
+    expect(w.text()).toContain('已归属 2 个代码库') // prefill from repoLinks
     await openPicker(w)
     // seeded checkboxes reflect the current attaches
     expect((pickerCbByName(w, 'beta-pay').element as HTMLInputElement).checked).toBe(true)
@@ -191,7 +191,7 @@ describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetr
     await pickerCbByName(w, 'alpha-core').setValue(true) // attach 1
     await pickerBtn(w, '保存').trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('已挂靠 2 个代码库') // still 2: swapped 3 for 1
+    expect(w.text()).toContain('已归属 2 个代码库') // still 2: swapped 3 for 1
     await modalBtn(w, '保存').trigger('click') // rename footer button
     await flushPromises()
     // desired [2,1] vs current {2,3}: PATCH first, then detach 3 (mapping order), attach 1;
@@ -219,7 +219,7 @@ describe('GroupModal — picker cancel restores the committed selection', () => 
     await pickerCbByName(w, 'beta-pay').setValue(true)
     await pickerBtn(w, '保存').trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('已挂靠 2 个代码库')
+    expect(w.text()).toContain('已归属 2 个代码库')
     // reopen and edit: uncheck 1, check 3 — then CANCEL
     await openPicker(w)
     await pickerCbByName(w, 'alpha-core').setValue(false)
@@ -230,7 +230,7 @@ describe('GroupModal — picker cancel restores the committed selection', () => 
     // Scope to the group modal's dialog: a closed picker still renders its (hidden) DOM in
     // jsdom, so wrapper-wide text would false-positive on the picker's own list.
     const groupBox = w.findAll('dialog')[0]
-    expect(groupBox.text()).toContain('已挂靠 2 个代码库') // committed count survives the cancel
+    expect(groupBox.text()).toContain('已归属 2 个代码库') // committed count survives the cancel
     expect(groupBox.text()).toContain('alpha-core') // committed names, not the canceled edits
     expect(groupBox.text()).toContain('beta-pay')
     expect(groupBox.text()).not.toContain('gamma-risk')

@@ -111,3 +111,41 @@ export function isJsonOrEmpty(v: string): boolean {
   if (!v || !v.trim()) return true
   try { JSON.parse(v); return true } catch { return false }
 }
+
+/** Sample JSON value for one parameter node (API detail preview): scalars get type-shaped
+ * placeholders, objects/arrays recurse (arrays sample exactly one element). */
+function nodeToSample(n: ParamNode): any {
+  switch (n.type) {
+    case 'number': return 0
+    case 'boolean': return true
+    case 'array': {
+      const kids = n.children || []
+      if (!kids.length) return []
+      // one "item" child = scalar items; several = object items
+      return [kids.length === 1 && kids[0].name === 'item' ? nodeToSample(kids[0]) : Object.fromEntries(kids.map((c) => [c.name, nodeToSample(c)]))]
+    }
+    case 'object': return Object.fromEntries((n.children || []).map((c) => [c.name, nodeToSample(c)]))
+    default: return ''
+  }
+}
+
+/** Parameter tree -> sample JSON object for preview ('' when the tree has no fields). */
+export function nodesToSampleText(nodes: ParamNode[]): string {
+  if (!nodes.length) return ''
+  return JSON.stringify(Object.fromEntries(nodes.map((n) => [n.name, nodeToSample(n)])), null, 2)
+}
+
+/** Stored flat parameter rows (one paramType) -> parameter tree (GET /knot/apis/:id preview). */
+export function paramRowsToNodes(flat: ParamRow[], paramType: string): ParamNode[] {
+  const rows = flat.filter((p) => p.paramType === paramType)
+  if (!rows.length) return []
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const kids = new Map<number, ParamRow[]>()
+  const roots: ParamRow[] = []
+  for (const r of rows) {
+    if (r.parentId != null && byId.has(r.parentId)) kids.set(r.parentId, [...(kids.get(r.parentId) || []), r])
+    else roots.push(r)
+  }
+  const conv = (r: ParamRow): ParamNode => ({ name: r.name, type: r.type, required: !!r.required, description: r.description || '', children: (kids.get(r.id) || []).map(conv) })
+  return roots.map(conv)
+}

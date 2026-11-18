@@ -301,7 +301,11 @@
             </select>
             <div class="flex items-center gap-2 px-1 pt-1 min-w-0">
               <Icon name="circle-user-round" :size="18" class="shrink-0 opacity-70" />
-              <span class="text-sm truncate flex-1 min-w-0">{{ auth.user?.name }}</span>
+              <!-- User name + a smaller role line beneath (2026-11-18): active group name; admins read Administrator -->
+              <div class="flex-1 min-w-0 leading-tight">
+                <div class="text-sm truncate">{{ auth.user?.name }}</div>
+                <div class="text-xs text-base-content/50 truncate">{{ roleLabel }}</div>
+              </div>
               <button class="btn btn-ghost btn-xs shrink-0" @click="logout">{{ t('common.logout') }}</button>
             </div>
           </template>
@@ -343,6 +347,10 @@ import { useI18n } from 'vue-i18n'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 import { rbacDeniedText, menuLabel, groupName } from '../ui/labels'
+// Sidebar footer role line: active group name, admins read the Administrator label
+const roleLabel = computed(() =>
+  auth.user?.is_admin ? groupName('admin') : groupName(auth.user?.active_group || ''),
+)
 import Icon from '../ui/Icon.vue'
 
 const { t } = useI18n()

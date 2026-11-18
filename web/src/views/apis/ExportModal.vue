@@ -1,19 +1,15 @@
 <template>
-  <!-- Export (scope radio + format select + blob download) — verbatim move from APIs.vue. -->
+  <!-- Export (2026-11-18: microservice scope dropdown first, then group/checked refinement
+       + format select + blob download). -->
   <AppModal :open="dlg" :title="t('apis.exportTitle')" @close="dlg = false">
     <div class="space-y-3">
       <fieldset class="fieldset">
-        <legend class="fieldset-legend">{{ t('apis.scopeLegend') }}</legend>
-        <div class="flex flex-col gap-1">
-          <label class="label cursor-pointer justify-start gap-2">
-            <input v-model="exportScope" type="radio" value="group" class="radio radio-sm" />
-            <span class="label-text">{{ t('apis.exportGroupScope', { n: apis.length }) }}</span>
-          </label>
-          <label class="label cursor-pointer justify-start gap-2" :class="{ 'opacity-50': !checkedIds.length }">
-            <input v-model="exportScope" type="radio" value="selected" class="radio radio-sm" :disabled="!checkedIds.length" />
-            <span class="label-text">{{ t('apis.exportSelectedScope', { n: checkedIds.length }) }}</span>
-          </label>
-        </div>
+        <legend class="fieldset-legend">{{ t('apis.exportRepoLegend') }}</legend>
+        <select v-model.number="repoScope" class="select select-bordered w-full" data-testid="apis-export-repo">
+          <option :value="0">{{ t('apis.repoFilterAll') }}</option>
+          <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
+        </select>
+        <p class="text-xs text-base-content/50 mt-1">{{ t('apis.exportRepoHint', { n: exportIds.length }) }}</p>
       </fieldset>
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('apis.formatLegend') }}</legend>
@@ -35,25 +31,40 @@
 <script setup lang="ts">
 // Download orchestration: POST /knot/export (blob) → filename from content-disposition,
 // falling back to knot-export.<ext>. Blob error bodies are parsed for the coded message.
+// The microservice scope narrows the candidate set first (repo-groups attachment),
+// then the radio refines: all in scope vs the checked subset in scope.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../../api/http'
 import { toast } from '../../ui/feedback'
 import AppModal from '../../ui/AppModal.vue'
-import type { ApiItem } from './types'
+import type { ApiItem, RepoGroupLink, RepoItem } from './types'
 
-const props = defineProps<{ apis: ApiItem[]; checkedIds: number[] }>()
+const props = defineProps<{
+  /** every group with its apis (the microservice scope decides what exports) */
+  groups: { id: number; apis: ApiItem[] }[]
+  repos: RepoItem[]
+  repoLinks: RepoGroupLink[]
+}>()
 
 const { t } = useI18n()
 
 const dlg = ref(false)
-const exportScope = ref<'group' | 'selected'>('group')
 const exportFormat = ref('openapi')
-const exportIds = computed(() => (exportScope.value === 'selected' ? props.checkedIds : props.apis.map((a) => a.id)))
+const repoScope = ref(0)
+
+// The export set is exactly the microservice scope: groups attached to the selected
+// repo (0 = all groups), every API inside those groups. No second scope selector.
+const exportIds = computed(() => {
+  const groups = repoScope.value
+    ? props.groups.filter((g) => props.repoLinks.some((l) => l.repo_id === repoScope.value && l.group_id === g.id))
+    : props.groups
+  return groups.flatMap((g) => g.apis.map((a) => a.id))
+})
 
 defineExpose({
   open() {
-    exportScope.value = props.checkedIds.length ? 'selected' : 'group'
+    repoScope.value = 0
     dlg.value = true
   },
 })

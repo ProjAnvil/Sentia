@@ -148,7 +148,7 @@ describe('AttachModal — save semantics byte-equal (useGroupAttach symmetric di
       'PUT /repos/groups-batch {"changes":[{"repo_id":2,"group_ids":[]},{"repo_id":1,"group_ids":[7]},{"repo_id":5,"group_ids":[7]}]}',
     ])
     expect(w.find('dialog[open]').exists()).toBe(false) // closed on success
-    expect(toast).toHaveBeenCalledWith('挂靠已保存，图谱将重建', 'success')
+    expect(toast).toHaveBeenCalledWith('归属已保存，图谱将重建', 'success')
     expect(w.emitted('saved')).toHaveLength(1) // parent refresh signal (unchanged)
   })
 })
