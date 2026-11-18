@@ -100,9 +100,8 @@
                     </select>
                     <!-- A2: version-compare toggle (shown only with ≥2 versions in a group) -->
                     <button v-if="groupVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? t('fd.exitCompare') : t('fd.compare') }}</button>
-                    <span v-if="legacyReadonly" class="text-xs text-base-content/40" :title="t('fd.legacyReadonlyTitle')">{{ t('fd.legacyReadonly') }}</span>
-                    <button v-if="!compareMode && !legacyReadonly" class="btn btn-xs" @click="editSpec">{{ editingSpec ? t('common.cancel') : t('fd.edit') }}</button>
-                    <button v-if="!compareMode && !legacyReadonly && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">{{ t('fd.saveNewVersion') }}</button>
+                    <button v-if="!compareMode" class="btn btn-xs" @click="editSpec">{{ editingSpec ? t('common.cancel') : t('fd.edit') }}</button>
+                    <button v-if="!compareMode && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">{{ t('fd.saveNewVersion') }}</button>
                   </template>
                   <!-- System requirements tab toolbar (§9.3): default split + create -->
                   <template v-if="tab === 'sysreq'">
@@ -122,7 +121,7 @@
                     >{{ t('fd.sysreqNew') }}</DeniedButton>
                   </template>
                   <template v-if="tab === 'plan'">
-                    <!-- §9.4 g: plans shard symmetrically — pick the shard to write when saving a new version (0 = legacy full) -->
+                    <!-- §9.4 g: plans shard symmetrically — pick the shard to write when saving a new version -->
                     <select
                       v-if="sysreqs.length"
                       v-model.number="planShardSR"
@@ -130,7 +129,6 @@
                       :title="t('fd.planShardTitle')"
                       :aria-label="t('fd.planShardAria')"
                     >
-                      <option :value="0">{{ t('label.shard.legacyGroup') }}{{ t('fd.planLegacyOpt') }}</option>
                       <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">{{ sr.repo_name }} · {{ sr.title }}</option>
                     </select>
                     <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? t('common.cancel') : t('fd.edit') }}</button>
@@ -267,7 +265,7 @@ const {
   loading, error, notFound, load,
   tab, tabs, specGroupSR, specViewVer,
   workflowCard,
-  specGroups, groupVersions, legacyReadonly,
+  specGroups, groupVersions,
 } = ctx
 const wf = useWorkflowRuns(ctx)
 // SR shorthand display (human-key cutover): resolve a spec group's shard id to the system

@@ -97,10 +97,9 @@ async function editSpec() {
   editingSpec.value = false
 }
 async function saveSpec() {
+  if (specGroupSR.value <= 0) { toast(t('fd.specShardRequired'), 'error'); return }
   try {
-    const body: { content: string; system_requirement_id?: number } = { content: specDraft.value }
-    if (specGroupSR.value > 0) body.system_requirement_id = specGroupSR.value // 0/omitted = legacy full group
-    const { data } = await saveSpecApi(fid.value, body)
+    const { data } = await saveSpecApi(fid.value, { content: specDraft.value, system_requirement_id: specGroupSR.value })
     toast(t('fd.specSavedToast', { version: data.version }), 'success')
     editingSpec.value = false
     load()

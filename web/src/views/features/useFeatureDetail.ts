@@ -76,8 +76,6 @@ export interface FeatureDetailCtx {
   /** spec shard grouping + the current group's version list — stays ctx-shared: the shell toolbar (group/version selects) and SpecTab both consume it */
   specGroups: ComputedRef<SpecGroup[]>
   groupVersions: ComputedRef<SpecGroup['versions']>
-  /** the legacy full group is read-only in the shard era — consumed by the shell toolbar and SpecTab */
-  legacyReadonly: ComputedRef<boolean>
   /** entry-level inferred repo map from B2 requirement_repos — consumed by FeatureHeaderCard (and repoNameOf below) */
   derivedRepos: ComputedRef<Map<number, string>>
   /** repo display name: current repo.name first, B2 snapshot name fallback — consumed by FeatureHeaderCard and sysreqGroups */
@@ -138,15 +136,12 @@ export function useFeatureDetail(): FeatureDetailCtx {
   const featureRepoIds = ref<number[]>([])
 
   // ---------- Spec shard grouping (§9.4 b/§9.8: backend returns flat, frontend groups by system requirement) ----------
-  // Current group: 0 = legacy full group; >0 = system-requirement shard id. version increments within a shard;
-  // version lookups always happen within the group (version numbers may repeat across groups).
+  // Current group: system-requirement shard id (every spec row hangs on a shard). version increments
+  // within a shard; version lookups always happen within the group (version numbers may repeat across groups).
   const specGroupSR = ref(0)
   const specGroups = computed<SpecGroup[]>(() => groupSpecVersions(specVersions.value))
   const specGroup = computed(() => specGroups.value.find((g) => g.srId === specGroupSR.value) || null)
   const groupVersions = computed(() => specGroup.value?.versions || [])
-  // The legacy full group is read-only (§9.4 a: existing NULL rows kept read-only); purely legacy features (no
-  // shards) keep the original editing channel to avoid regression.
-  const legacyReadonly = computed(() => specGroupSR.value === 0 && specGroups.value.some((g) => g.srId > 0))
 
   const specViewVer = ref<number | null>(null)
   const specView = ref('')
@@ -208,10 +203,10 @@ export function useFeatureDetail(): FeatureDetailCtx {
     allRepos.value = d.ars || []
     sprintPick.value = d.f?.iteration_id || 0
     ensureSprints() // re-attach dropdown options (silent, all iterations)
-    // Group validity: current group → first shard group → legacy group (the shard era focuses shards by default),
-    // the view lands on that group's newest version; version increments within a shard, lookups always stay in-group.
+    // Group validity: current group → first group; the view lands on that group's newest version;
+    // version increments within a shard, lookups always stay in-group.
     if (!specGroups.value.some((g) => g.srId === specGroupSR.value)) {
-      specGroupSR.value = specGroups.value.find((g) => g.srId > 0)?.srId ?? specGroups.value[0]?.srId ?? 0
+      specGroupSR.value = specGroups.value[0]?.srId ?? 0
     }
     syncSpecView()
     if (!runs.value.some((r) => r.id === activeRun.value)) activeRun.value = runs.value[0]?.id ?? null
@@ -333,7 +328,7 @@ export function useFeatureDetail(): FeatureDetailCtx {
     tab, tabs,
     specGroupSR, specViewVer, specView, syncSpecView, specViewSyncTick,
     pageData, activeRun, workflowCard, sprintPick, featureRepoIds,
-    specGroups, groupVersions, legacyReadonly,
+    specGroups, groupVersions,
     derivedRepos, repoNameOf, sysreqGroups, reqAmbiguity,
     draftDirty,
   }

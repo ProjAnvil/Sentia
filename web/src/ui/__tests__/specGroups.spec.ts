@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
-// specGroups imports specLegacyGroupLabel from labels → i18n → DOM globals at load.
+// specGroups imports labels → i18n → DOM globals at load.
 import { describe, it, expect } from 'vitest'
 import { groupSpecVersions, specGroupLabel, type SpecVerRow } from '../specGroups'
-import { specLegacyGroupLabel } from '../labels'
-import { i18n } from '../../i18n'
 
-const row = (v: Partial<SpecVerRow>): SpecVerRow => ({
+const row = (v: Omit<Partial<SpecVerRow>, 'system_requirement_id'> & Pick<SpecVerRow, 'system_requirement_id'>): SpecVerRow => ({
   version: 1,
   content: '',
   frozen: false,
@@ -31,17 +29,6 @@ describe('groupSpecVersions', () => {
     expect(groups[0]).toMatchObject({ repoId: 1, repoName: 'svc-a', title: 'SR A' })
   })
 
-  it('null/undefined/0 sr ids all land in the legacy group (srId 0)', () => {
-    const groups = groupSpecVersions([
-      row({ system_requirement_id: null }),
-      row({ system_requirement_id: undefined }),
-      row({ system_requirement_id: 0 }),
-    ])
-    expect(groups).toHaveLength(1)
-    expect(groups[0].srId).toBe(0)
-    expect(groups[0].versions).toHaveLength(3)
-  })
-
   it('defaults missing repo metadata (repoId 0, empty strings)', () => {
     const groups = groupSpecVersions([row({ system_requirement_id: 3 })])
     expect(groups[0].repoId).toBe(0)
@@ -64,23 +51,5 @@ describe('specGroupLabel', () => {
     expect(specGroupLabel({ srId: 7, repoId: 3, repoName: 'svc', title: '', versions: [] })).toBe(
       'svc · SR7',
     )
-  })
-
-  it('the legacy group (srId 0) uses the unified constant label', () => {
-    expect(
-      specGroupLabel({ srId: 0, repoId: 0, repoName: '', title: '', versions: [] }),
-    ).toBe(specLegacyGroupLabel())
-    expect(specLegacyGroupLabel()).toBe('未分片（legacy）')
-  })
-
-  it('specLegacyGroupLabel follows the active locale (batch3 task C: was a Chinese-only constant)', () => {
-    expect(specLegacyGroupLabel()).toBe('未分片（legacy）')
-    i18n.global.locale.value = 'en-US'
-    try {
-      expect(specLegacyGroupLabel()).toBe('Unsharded (legacy)')
-      expect(specGroupLabel({ srId: 0, repoId: 0, repoName: '', title: '', versions: [] })).toBe('Unsharded (legacy)')
-    } finally {
-      i18n.global.locale.value = 'zh-CN'
-    }
   })
 })

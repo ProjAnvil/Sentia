@@ -34,8 +34,14 @@ const isDirty = computed(() => editingPlan.value && planDraft.value !== planDraf
 const planDirty = useDirtyConfirm({ isDirty: () => isDirty.value })
 watch(isDirty, (v) => { ctx.draftDirty.plan = v }, { immediate: true })
 
-// plan shard: target shard for saves (0 = legacy full) + the B5 shard version list (read-only display)
+// plan shard: target shard for saves (plans hang on system-requirement shards only) + the B5
+// shard version list (read-only display)
 const planShardSR = ref(0)
+// Default the save target to the first shard once sysreqs load (the select offers shards only).
+watch(sysreqs, (srs) => {
+  if (planShardSR.value > 0 && srs.some((s: any) => s.id === planShardSR.value)) return
+  planShardSR.value = srs[0]?.id ?? 0
+}, { immediate: true })
 const planShards = computed<any[]>(() => {
   for (const r of runs.value) {
     for (const n of nodes.value[r.id] || []) {
@@ -50,7 +56,6 @@ const planShards = computed<any[]>(() => {
 })
 function planShardLabel(p: any): string {
   const srId = Number(p?.system_requirement_id) || 0
-  if (!srId) return t('fd.planShardLegacy', { version: p?.plan_version ?? '?' })
   const sr = sysreqs.value.find((s: any) => s.id === srId)
   // The shard's identity renders through its loaded sysreq row (which also carries the SR
   // key when the title is blank); SR<id> only when the row is gone entirely — a padded id
@@ -71,10 +76,9 @@ async function editPlan() {
   editingPlan.value = false
 }
 async function savePlan() {
+  if (planShardSR.value <= 0) { toast(t('fd.planShardRequired'), 'error'); return }
   try {
-    const body: { content: string; system_requirement_id?: number } = { content: planDraft.value }
-    if (planShardSR.value > 0) body.system_requirement_id = planShardSR.value // symmetric B5 shard (§9.4 g)
-    const { data } = await savePlanApi(fid.value, body)
+    const { data } = await savePlanApi(fid.value, { content: planDraft.value, system_requirement_id: planShardSR.value })
     toast(t('fd.planSavedToast', { version: data.version }), 'success')
     editingPlan.value = false
     load()

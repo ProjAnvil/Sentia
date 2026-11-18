@@ -2,8 +2,8 @@
 // i18n (spec 2026-11-11-i18n DR4): every zh/en display value lives in the i18n dictionaries'
 // label.* namespace (moved byte-for-byte from the former in-file tables in batch3 task C);
 // the functions below resolve by current locale — components become bilingual with zero
-// changes, and the last Chinese-only constants are gone (specLegacyGroupLabel follows the
-// locale; templates reach shard/unlinked copy via label.* t() calls).
+// changes, and the last Chinese-only constants are gone (templates reach shard/unlinked
+// copy via label.* t() calls).
 // The UI layer must no longer show raw English statuses or term aliases (cycle/service [when standalone] etc.);
 // every page's badge text and class must come from this file's functions; duplicate copies get deleted as they are found.
 import { i18n } from '../i18n'
@@ -210,15 +210,6 @@ export function requirementLayerName(l: string): string {
 // vs requirement_repos entry-level inference (B2 attach).
 export function repoSourceName(s: string): string {
   return labelT(`repoSource.${s}`, s)
-}
-
-// ---------- spec/plan shard terms (materials-to-specs v2 §9.4 P1) ----------
-// legacy = the feature-level full-document row from before sharding (specs.system_requirement_id = 0/NULL),
-// kept read-only without forced attribution (§9.4 a/h); group-header copy site-wide resolves through this section.
-// Function (not constant) since batch3 task C: resolves via label.shard.legacyGroup, so EN switches live —
-// the former Chinese-only constant rendered Chinese in EN locale.
-export function specLegacyGroupLabel(): string {
-  return labelT('shard.legacyGroup', '未分片（legacy）')
 }
 
 // ---------- repo-scan import (RepoScan P0) preview-row statuses ----------

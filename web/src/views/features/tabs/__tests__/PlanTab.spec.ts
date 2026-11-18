@@ -72,8 +72,8 @@ describe('PlanTab', () => {
     expect(empty.w.find('pre').text()).toBe('（暂无）')
   })
 
-  it('edit → save (legacy target): draft starts from artifacts.plan, PUT without system_requirement_id, toast + reload', async () => {
-    const { w, load } = mountTab()
+  it('edit → save: draft starts from artifacts.plan, the default shard rides the body, toast + reload', async () => {
+    const { w, load } = mountTab({ sysreqs: SYSREQS })
     await w.vm.editPlan()
     expect(w.find('textarea').exists()).toBe(true)
     expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('# 既有 plan v1')
@@ -81,7 +81,7 @@ describe('PlanTab', () => {
     ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ data: { version: 2 } })
     await w.vm.savePlan()
     await flushPromises()
-    expect(api.put).toHaveBeenCalledWith('/features/7/plan', { content: '# 修订后的 plan' })
+    expect(api.put).toHaveBeenCalledWith('/features/7/plan', { content: '# 修订后的 plan', system_requirement_id: 11 })
     expect(toast).toHaveBeenCalledWith('Plan v2 已保存', 'success')
     expect(w.vm.editingPlan).toBe(false)
     expect(load).toHaveBeenCalledTimes(1)
@@ -100,7 +100,7 @@ describe('PlanTab', () => {
   })
 
   it('save error: toast the error, editing stays on with the draft intact', async () => {
-    const { w, load } = mountTab()
+    const { w, load } = mountTab({ sysreqs: SYSREQS })
     await w.vm.editPlan()
     await w.find('textarea').setValue('# 会失败的 plan')
     ;(api.put as ReturnType<typeof vi.fn>).mockRejectedValueOnce({ message: 'boom' })
@@ -141,7 +141,7 @@ describe('PlanTab', () => {
     expect(confirmDialog).toHaveBeenCalledTimes(1)
   })
 
-  it('B5 shard badge list: labels resolve through sysreqs, fall back to SR{id}, keep the legacy wording; invalid JSON is skipped', () => {
+  it('B5 shard badge list: labels resolve through sysreqs and fall back to SR{id}; invalid JSON is skipped', () => {
     const { w } = mountTab({
       plan: '# plan',
       sysreqs: SYSREQS,
@@ -151,7 +151,6 @@ describe('PlanTab', () => {
         5: [{ node_id: 'B5', output_json: JSON.stringify({ plans: [
           { system_requirement_id: 11, plan_version: 2 },
           { system_requirement_id: 99, plan_version: 4 },
-          { system_requirement_id: 0, plan_version: 1 },
         ] }) }],
       },
     })
@@ -159,11 +158,10 @@ describe('PlanTab', () => {
     expect(badges.map((b) => b.text())).toEqual([
       'core-banking · 余额查询-分片 plan v2',
       'SR99 plan v4',
-      'feature 全量 plan v1',
     ])
     // invalid B5 JSON on the first run is skipped; the scan lands on the next run's B5
     const later = mountTab({ plan: '# plan', runs: B5_RUNS, nodes: B5_NODES })
-    expect(later.w.findAll('.badge.font-mono').map((b) => b.text())).toEqual(['feature 全量 plan v7'])
+    expect(later.w.findAll('.badge.font-mono').map((b) => b.text())).toEqual(['SR0 plan v7'])
   })
 
   it('canWrite=false: editPlan is a no-op (the toolbar entry stays inert)', async () => {

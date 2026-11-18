@@ -166,7 +166,7 @@ describe('SpecTab', () => {
     expect((empty.w.find('textarea').element as HTMLTextAreaElement).value).toBe('artifact-legacy-fallback')
   })
 
-  it('save: shard group carries system_requirement_id, legacy omits it; toast + reload + back to view', async () => {
+  it('save: shard group carries system_requirement_id; a groupless state blocks the save; toast + reload + back to view', async () => {
     const { w, load } = mountTab() // specGroupSR defaults to shard 3
     await w.vm.editSpec()
     await w.find('textarea').setValue('# 新 spec 内容')
@@ -178,13 +178,15 @@ describe('SpecTab', () => {
     expect(w.vm.editingSpec).toBe(false)
     expect(load).toHaveBeenCalledTimes(1)
 
-    const legacy = mountTab({ specGroupSR: 0, specVersions: [{ version: 1, content: 'legacy-v1', system_requirement_id: 0 }] })
-    await legacy.w.vm.editSpec()
-    await legacy.w.find('textarea').setValue('# legacy 修订')
-    ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ data: { version: 2 } })
-    await legacy.w.vm.saveSpec()
+    // specs hang on shards only: without a shard selected the save is blocked outright, no PUT.
+    ;(api.put as ReturnType<typeof vi.fn>).mockClear()
+    const shardless = mountTab({ specGroupSR: 0, specVersions: [{ version: 1, content: 'v1', system_requirement_id: 1 }] })
+    await shardless.w.vm.editSpec()
+    await shardless.w.vm.saveSpec()
     await flushPromises()
-    expect(api.put).toHaveBeenLastCalledWith('/features/7/spec', { content: '# legacy 修订' })
+    expect(api.put).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith('请选择系统需求分片（spec 只挂分片）', 'error')
+    expect(shardless.w.vm.editingSpec).toBe(true)
   })
 
   it('save error: toast the error, editing stays on', async () => {
