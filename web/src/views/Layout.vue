@@ -614,7 +614,9 @@ watch(
   },
 )
 
-// path → store: entering a nested project route syncs the global context to its :pkey
+// path → store: entering a nested project route syncs the global context to its :pkey.
+// immediate: a cold boot directly on /projects/:pkey (shared link / fresh tab) adopts too —
+// without it only in-app SPA jumps fire the watcher and a cold visitor keeps "all projects".
 watch(
   () => route.params.pkey,
   (pkey) => {
@@ -625,6 +627,7 @@ watch(
       nextTick(() => (adopting = false))
     }
   },
+  { immediate: true },
 )
 
 // store → URL: a selected project is appended to the current page URL as its key (replace, no history entry);
