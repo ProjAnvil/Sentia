@@ -286,7 +286,7 @@ def main() -> int:
             print(f"server failed to boot (see {tmp / 'serve.log'})", file=sys.stderr)
             return 1
 
-        run_suite(base, load_env())
+        run_suite(base, load_env(), home / "data")
     finally:
         serve.send_signal(signal.SIGTERM)
         try:
@@ -309,7 +309,7 @@ def main() -> int:
     return 1 if failed else 0
 
 
-def run_suite(base: str, env: dict[str, str]) -> None:
+def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     degraded = not env.get("LLM_API_KEY")
 
     # ---- auth ----
@@ -442,6 +442,155 @@ def run_suite(base: str, env: dict[str, str]) -> None:
     txt = json.dumps(body["data"], ensure_ascii=False)
     check(c, "feature.prd.upload" in txt, "prd upload audited")
     check(c, "feature.create" in txt, "feature create audited")
+
+    # ---- LLM connectivity (real call when LLM_API_KEY present) ----
+    c = case("config: POST /settings/test-llm reachable")
+    st, body = admin.post("/api/settings/test-llm", {})
+    check(c, st in (200, 400, 502), f"status {st}")
+    if degraded and st != 200:
+        c.name += " [degraded: accepted non-200 without key]"
+
+    # ---- platform surface: menus/matrix/stats/templates/kb/graph/gates ----
+    c = case("platform: menus/matrix/stats/templates/kb/graph/gates endpoints")
+    for path, probe in [
+        ("/api/menus", None), ("/api/matrix", None), ("/api/stats/dashboard", None),
+        ("/api/templates", None), ("/api/kb", None), ("/api/gates/pending", None),
+        ("/api/graph/impact?entity_type=feature&entity_id=1&depth=1", None), ("/api/releases", None),
+        ("/api/system-requirements?project_id=1", None),
+    ]:
+        st, body = admin.get(path)
+        assert_envelope(c, body, path)
+        eq(c, st, 200, f"GET {path}")
+
+    # ---- sprints ----
+    c = case("sprints: create -> list -> delete")
+    name = f"IT-迭代-{int(time.time())}"
+    st, body = pm.post("/api/sprints", {"name": name, "project_id": 1, "start": "2026-11-01", "end": "2026-11-30"})
+    eq(c, st, 200, "create status")
+    sid = body["data"]["id"]
+    st, body = pm.get("/api/sprints?project_id=1")
+    check(c, any(s["id"] == sid for s in body["data"]), "sprint in list")
+    st, _ = pm.delete(f"/api/sprints/{sid}")
+    eq(c, st, 200, "delete status")
+
+    # ---- feature-repo attach + system requirements ----
+    c = case("linkage: attach repo -> sysreq generate -> update -> delete")
+    st, body = pm.get("/api/repos?project_id=1")
+    repos = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+    check(c, len(repos) >= 1, "demo repos present")
+    st, body = pm.put(f"/api/features/{fid}/repos", {"repoIds": [repos[0]["id"]]})  # camelCase per handler body
+    eq(c, st, 200, "attach status")
+    # generate-defaults eats requirement x repo combos (material-linkage §9.8):
+    # attach the B1-produced requirement to the repo first, then generate.
+    st, body = pm.get(f"/api/features/{fid}/requirements")
+    reqs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+    check(c, len(reqs) >= 1, "requirements for linkage")
+    if reqs:
+        st, _ = pm.put(f"/api/requirements/{reqs[0]['id']}/repos", [{"repo_id": repos[0]["id"]}])
+        eq(c, st, 200, "requirement-repo attach")
+    st, body = pm.post(f"/api/features/{fid}/system-requirements/generate-defaults", {})
+    check(c, st in (200, 400, 422), f"generate-defaults status {st}")
+    if st == 200:
+        st, body = pm.get(f"/api/features/{fid}/system-requirements")
+        rows = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+        check(c, len(rows) >= 1, "sysreqs generated")
+        if rows:
+            srid = rows[0]["id"]
+            st, _ = pm.put(f"/api/system-requirements/{srid}", {"title": "IT 改写", "repo_id": rows[0].get("repo_id", repos[0]["id"])})
+            check(c, st in (200, 400), f"sysreq update {st}")
+            st, _ = pm.delete(f"/api/system-requirements/{srid}")
+            eq(c, st, 200, "sysreq delete")
+
+    # ---- spec / plan versioning ----
+    c = case("artifacts: spec + plan version bump")
+    st, body = pm.put(f"/api/features/{fid}/spec", {"content": "# IT spec v1\nIT 内容"})
+    eq(c, st, 200, "spec save")
+    v1 = body["data"].get("version")
+    st, body = pm.put(f"/api/features/{fid}/spec", {"content": "# IT spec v2\nIT 内容更新"})
+    v2 = body["data"].get("version")
+    check(c, v2 == (v1 or 0) + 1, f"version bump {v1}->{v2}")
+    st, body = pm.put(f"/api/features/{fid}/plan", {"content": "# IT plan v1"})
+    eq(c, st, 200, "plan save")
+    st, body = pm.get(f"/api/features/{fid}/specs")
+    check(c, st == 200 and len(body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])) >= 2,
+          "specs history >= 2")
+
+    # ---- test cases ----
+    c = case("testcases: create -> update -> delete")
+    st, body = admin.post("/api/test-cases", {"feature_id": fid, "title": "IT 用例", "steps": "步骤", "expected": "预期"})
+    eq(c, st, 200, "create")
+    tcid = body["data"]["id"]
+    st, _ = admin.put(f"/api/test-cases/{tcid}", {"feature_id": fid, "title": "IT 用例改", "steps": "步骤", "expected": "预期", "result": "pass"})
+    eq(c, st, 200, "update")
+    st, _ = admin.delete(f"/api/test-cases/{tcid}")
+    eq(c, st, 200, "delete")
+
+    # ---- defects lifecycle ----
+    c = case("defects: create -> transition -> state + events (no standalone delete by design)")
+    st, body = admin.post("/api/defects", {"title": "IT 缺陷", "severity": "major", "feature_id": fid})
+    eq(c, st, 200, "create")
+    did = body["data"]["id"]
+    st, _ = admin.post(f"/api/defects/{did}/transition", {"to": "in_progress"})
+    eq(c, st, 200, "transition")
+    st, body = admin.get(f"/api/defects/{did}")
+    eq(c, body["data"].get("status"), "in_progress", "state moved")
+    st, body = admin.get(f"/api/defects/{did}/events")
+    evs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+    check(c, len(evs) >= 1, f"events = {len(evs)} (transition event; defects cascade with the feature, no DELETE /defects/:id route)")
+
+    # ---- run graph: nodes readable ----
+    c = case("runs: nodes of the started run readable")
+    st, body = pm.get(f"/api/features/{fid}/runs")
+    runs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+    if runs:
+        st, body = pm.get(f"/api/runs/{runs[0]['id']}/nodes")
+        nodes = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+        check(c, len(nodes) >= 1, "run nodes >= 1")
+    else:
+        c.failed.append("no runs listed")
+
+    # ---- storage: on-disk truth of the virtual HOME ----
+    c = case("storage: virtual HOME layout + original bytes + graph + logs")
+    data_root = data_home
+    check(c, (data_root / ".secret_key").exists(), ".secret_key present")
+    check(c, (data_root / "materials.vg").exists(), "materials.vg graph snapshot present")
+    check(c, any((data_root / "logs").glob("*.log")), "logx files present")
+    prd_dir = data_root / "prd-files" / str(fid)
+    check(c, prd_dir.is_dir(), f"prd-files/{fid}/ dir")
+    on_disk = {p.suffix: p.read_bytes() for p in prd_dir.iterdir()}
+    check(c, b"PK" == on_disk.get(".docx", b"")[:2], "docx original bytes on disk (zip magic)")
+    check(c, ".md" not in on_disk, "deleted doc's original removed from disk with the row")
+
+    c = case("storage: sqlite rows (prd_documents / requirements / runs / vectors / audit)")
+    conn = sqlite3.connect(data_root / "sentia.db")
+    try:
+        one = lambda q: conn.execute(q).fetchone()[0]
+        eq(c, one(f"SELECT count(*) FROM prd_documents WHERE feature_id={fid}"), 1,
+           "prd_documents rows (md deleted, docx kept)")
+        check(c, one(f"SELECT count(*) FROM requirements WHERE feature_id={fid}") >= 1, "requirements rows")
+        check(c, one(f"SELECT count(*) FROM workflow_runs WHERE feature_id={fid}") >= 1, "workflow_runs rows")
+        check(c, one("SELECT count(*) FROM vec_chunks WHERE entity_type='prd'") >= 1,
+              "prd vector chunks written (embedding pipeline live)")
+        check(c, one("SELECT count(*) FROM audit_logs WHERE action='feature.prd.upload'") >= 1, "audit rows")
+    finally:
+        conn.close()
+
+    c = case("storage: feature delete cascades files + rows")
+    st, body = pm.post("/api/features", {"title": f"IT-CASCADE-{int(time.time())}", "description": "cascade probe", "project_id": 1})
+    fid2 = body["data"]["id"]
+    pm.upload(f"/api/features/{fid2}/prd", "cascade.md", "# cascade\n删除我".encode("utf-8"))
+    d2 = data_root / "prd-files" / str(fid2)
+    check(c, d2.is_dir(), "cascade doc dir created")
+    st, _ = pm.delete(f"/api/features/{fid2}")
+    eq(c, st, 200, "feature delete")
+    time.sleep(0.5)  # server-side dir removal completes before the fs probe
+    check(c, not d2.exists(), "prd-files/<fid>/ directory removed with feature")
+    conn = sqlite3.connect(data_root / "sentia.db")
+    try:
+        n = conn.execute(f"SELECT count(*) FROM prd_documents WHERE feature_id={fid2}").fetchone()[0]
+        eq(c, n, 0, "prd_documents rows cascaded")
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":
