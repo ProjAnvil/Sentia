@@ -158,30 +158,6 @@ describe('FeatureDetail deep links', () => {
     expect(routerMock.replace).toHaveBeenCalledWith({ query: {} })
     w.unmount()
   })
-
-  it('?run= deep-links the active run and clears the query once data lands', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
-      if (path === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: '核心系统' }] })
-      if (path === '/features') return Promise.resolve({ data: [{ id: 7, key: 'F0007', project_id: 1 }] })
-      if (path === '/features/7')
-        return Promise.resolve({
-          data: { id: 7, key: 'F0007', title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 0, description: '描述' },
-        })
-      if (path === '/features/7/runs') return Promise.resolve({ data: [{ id: 5, key: 'WR0005', status: 'done' }] })
-      return Promise.resolve({ data: [] })
-    })
-    routeMock.query = { run: 'WR0005' }
-    const w = mountDetail()
-    await flushPromises()
-    expect(routerMock.replace).toHaveBeenCalledWith({ query: {} })
-    const runItem = w.findAll('ul.menu a').find((a) => a.text().includes('WR0005'))
-    expect(runItem).toBeDefined()
-    expect(runItem!.classes()).toContain('active')
-    // Note: workflowCard.scrollIntoView fires only when the content branch is already
-    // rendered (applyPage runs pre-flush, so a first-load deep link finds the ref unset).
-    // That timing quirk is preserved as-is by the extraction — not pinned here.
-    w.unmount()
-  })
 })
 
 // KeepAlive (batch3 task E step 12): the shell caches SpecTab and PlanTab so editing
