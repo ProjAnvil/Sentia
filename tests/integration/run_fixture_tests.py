@@ -457,9 +457,12 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     # ---- flow (B1) ----
     # Dedicated SMALL feature: with a real LLM the B-chain cost scales with the
     # shard count (B4..B6 loop per system requirement, 1-4 min per deepseek call).
-    # A one-line PRD with no requirement-repo attachment walks the legacy single-doc
-    # path — one LLM call per node — so the WHOLE B1..B8 chain fits the budget.
+    # A one-line PRD with exactly one repo attached yields exactly ONE shard —
+    # one LLM call per node — so the WHOLE B1..B8 chain fits the budget.
     # (The big fixture PRD's B1 itemization is already asserted above.)
+    # B2 attaches automatically (LLM pick, rule fallback to repos[0]) as long as a
+    # repo exists — with zero repos B4 now hard-errors (specs hang on shards only).
+    admin.post("/api/repos", {"name": f"it-flow-svc-{int(time.time())}", "project_id": 1, "url": ""})
     c = case(f"flow: whole workflow B1..B8 to done{' [degraded: rule path]' if degraded else ''}")
     st, body = pm.post("/api/features", {"title": f"IT-FLOW-{int(time.time())}", "description": "# 登录\n- 手机号验证码登录,验证码 6 位", "project_id": 1})
     flow_fid = body["data"]["id"]
@@ -505,8 +508,12 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     n_spec = conn.execute(f"SELECT count(*) FROM specs WHERE feature_id={flow_fid}").fetchone()[0]
     n_plan = conn.execute(f"SELECT count(*) FROM plans WHERE feature_id={flow_fid}").fetchone()[0]
     conn.close()
-    check(c, bool(arts.get("spec")) or n_spec > 0, f"spec produced (legacy doc or shards: {n_spec})")
-    check(c, bool(arts.get("plan")) or n_plan > 0, f"plan produced (legacy doc or shards: {n_plan})")
+    check(c, bool(arts.get("spec")) or n_spec > 0, f"spec produced (shards: {n_spec})")
+    check(c, bool(arts.get("plan")) or n_plan > 0, f"plan produced (shards: {n_plan})")
+    conn = sqlite3.connect(data_home / "sentia.db")
+    n_null = conn.execute(f"SELECT count(*) FROM specs WHERE feature_id={flow_fid} AND system_requirement_id IS NULL").fetchone()[0]
+    conn.close()
+    eq(c, n_null, 0, "no whole-doc spec rows (shards only)")
     st, body = pm.get(f"/api/features/{flow_fid}/requirements")
     reqs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
     check(c2, len(reqs) >= 1, f"requirements count = {len(reqs)}")
