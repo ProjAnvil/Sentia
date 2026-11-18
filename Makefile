@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows release it-test it-fresh it-serve
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows release example example-serve integration-test integration-serve
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -170,14 +170,25 @@ deps: ## 下载 Go 与前端依赖
 	go mod tidy
 	cd web && npm install
 
-# Integration suite (PRD-multiformat T11/T12): virtual HOME at .it-home/ (gitignored),
-# SQL+microservice fixture bundle, ordered full-domain run incl. the whole B1..B8
-# workflow. it-serve boots the seeded home for manual verification (http://localhost:8322).
-it-test: build ## 集成测试：项目内虚拟 HOME（.it-home）全量跑（复用已灌数据）
-	cd tests/integration && uv run run_fixture_tests.py
+# Examples (convention: repo-root examples/, one subdir per scenario — see
+# docker/awesome-compose & golang-standards/project-layout). A template is a
+# seedable demo world; `make example TEMPLATE=banking` materializes it under
+# .examples/<template>/ (gitignored). Unknown templates list what exists.
+TEMPLATE ?= banking
+EXAMPLE_HOME := .examples/$(TEMPLATE)
 
-it-fresh: build ## 集成测试：清空 .it-home 重灌 fixture 后全量跑
-	cd tests/integration && uv run run_fixture_tests.py --fresh
+example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=banking；只灌数据不启动）
+	@if [ ! -d examples/$(TEMPLATE) ]; then 		echo "unknown template '$(TEMPLATE)' — available: $$(ls -d examples/*/ | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
+	$(BINARY) demo --data $(EXAMPLE_HOME)
+	@echo "seeded: $(EXAMPLE_HOME) — start it: make example-serve TEMPLATE=$(TEMPLATE)"
 
-it-serve: build ## 用 .it-home 起一个验证实例（:8322，测试灌好的数据）
+example-serve: build ## 启动已灌场景（:8322，数据 .examples/$(TEMPLATE)）
+	$(BINARY) serve --addr :8322 --data $(EXAMPLE_HOME)
+
+# Integration suite (release pre-flight): fixture world at .it-home (gitignored),
+# full-domain ordered run incl. the whole B1..B8 workflow. FRESH=1 wipes first.
+integration-test: build ## 集成测试：30 用例全量（FRESH=1 清空 .it-home 重灌）
+	cd tests/integration && uv run run_fixture_tests.py $(if $(FRESH),--fresh)
+
+integration-serve: ## 用 .it-home 起验证实例（:8322，测试灌好的世界）
 	$(BINARY) serve --addr :8322 --data .it-home/data

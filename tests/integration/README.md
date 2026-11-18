@@ -6,11 +6,11 @@ Python(uv,零第三方依赖)+ 单二进制 sentia,在**项目内虚拟 HOME**(�
 
 ```bash
 cp ../../.env.template ../../.env   # 填 LLM_API_KEY(留空则降级路径,仍全绿)
-cd ../.. && make it-fresh           # 清空 .it-home → 灌 fixture → 30 用例全量
+cd ../.. && make integration-test FRESH=1           # 清空 .it-home → 灌 fixture → 30 用例全量
 ```
 
-- `make it-test`:复用已灌 home 直跑(不清数据,便于连跑定位)
-- `make it-serve`:`sentia serve --addr :8322 --data .it-home/data`——用测试灌好的世界**人工上线验证**(即生产演示的现场翻版,runbook 见 `docs/runbooks/production-demo.md`)
+- `make integration-test`:复用已灌 home 直跑(不清数据,便于连跑定位)
+- `make integration-serve`:`sentia serve --addr :8322 --data .it-home/data`——用测试灌好的世界**人工上线验证**(即生产演示的现场翻版,runbook 见 `docs/runbooks/production-demo.md`)
 - 裸跑:`uv run run_fixture_tests.py [--fresh] [--only <关键词>] [--home <dir>] [--port N]`
 
 ## 组成
