@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows release
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows release it-test it-fresh it-serve
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -169,3 +169,15 @@ lint-error-codes: ## 错误码门禁：裸出口/中文错误串/中文断言/�
 deps: ## 下载 Go 与前端依赖
 	go mod tidy
 	cd web && npm install
+
+# Integration suite (PRD-multiformat T11/T12): virtual HOME at .it-home/ (gitignored),
+# SQL+microservice fixture bundle, ordered full-domain run incl. the whole B1..B8
+# workflow. it-serve boots the seeded home for manual verification (http://localhost:8322).
+it-test: build ## 集成测试：项目内虚拟 HOME（.it-home）全量跑（复用已灌数据）
+	cd tests/integration && uv run run_fixture_tests.py
+
+it-fresh: build ## 集成测试：清空 .it-home 重灌 fixture 后全量跑
+	cd tests/integration && uv run run_fixture_tests.py --fresh
+
+it-serve: build ## 用 .it-home 起一个验证实例（:8322，测试灌好的数据）
+	$(BINARY) serve --addr :8322 --data .it-home/data

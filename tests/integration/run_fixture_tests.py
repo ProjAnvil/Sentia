@@ -45,6 +45,7 @@ FIXTURE_SQL = HERE / "fixtures" / "sentia_fixture.sql"
 FIXTURE_KEY = HERE / "fixtures" / "secret_key.b64"
 FIXTURE_MD = HERE / "fixtures" / "prd-sample.md"
 FIXTURE_DOCX = HERE / "fixtures" / "prd-sample.docx"
+DEFAULT_HOME = REPO_ROOT / ".it-home"
 
 ADMIN = {"email": "admin@sentia.local", "password": "sentia-admin"}  # cmd/sentia default admin seed
 PM = {"email": "pm@jiade.demo", "password": "demo123"}
@@ -225,14 +226,28 @@ def free_port() -> int:
     return port
 
 
-def seed_virtual_home(home: Path) -> None:
+def seed_virtual_home(home: Path, fresh: bool) -> None:
+    """Materialize the fixture world inside a PROJECT-LOCAL home (default .it-home,
+    gitignored) — never ~/.sentia, never a vanishing tmpdir, so `sentia serve --data
+    .it-home/data` after the suite is a real manual-verification instance. --fresh
+    wipes it first; an already-seeded home is reused as-is (the suite's entities are
+    timestamp-unique, re-runs accumulate harmlessly)."""
+    import shutil
     data = home / "data"
+    if fresh and home.exists():
+        shutil.rmtree(home)
+    if (data / "sentia.db").exists():
+        return  # reuse: keep the world the previous run (or a manual serve) built
     data.mkdir(parents=True)
     key = base64.b64decode(FIXTURE_KEY.read_text().strip())
     (data / ".secret_key").write_bytes(key)
     os.chmod(data / ".secret_key", 0o600)
+    for sub in ("demo-repos", "demo-db"):
+        if not (data / sub).exists():
+            shutil.copytree(HERE / "fixtures" / sub, data / sub)
+    sql = FIXTURE_SQL.read_text(encoding="utf-8").replace("{{SENTIA_IT_HOME}}", str(data))
     conn = sqlite3.connect(data / "sentia.db")
-    conn.executescript(FIXTURE_SQL.read_text(encoding="utf-8"))
+    conn.executescript(sql)
     conn.commit()
     conn.close()
 
@@ -240,9 +255,14 @@ def seed_virtual_home(home: Path) -> None:
 def main() -> int:
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--keep", action="store_true", help="keep the virtual HOME + server log for inspection")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--repo-root", default=None)
+    ap.add_argument("--home", default=None,
+                    help="virtual HOME root (default <repo>/.it-home, gitignored); serve it later with sentia serve --data <home>/data")
+    ap.add_argument("--fresh", action="store_true",
+                    help="wipe the home before seeding (default: reuse an already-seeded home)")
+    ap.add_argument("--only", default=None,
+                    help="run only cases whose name contains this substring (iteration helper)")
     args = ap.parse_args()
 
     repo_root = Path(args.repo_root).resolve() if args.repo_root else REPO_ROOT
@@ -261,13 +281,13 @@ def main() -> int:
         if r.returncode != 0:
             return 1
 
-    tmp = Path(tempfile.mkdtemp(prefix="sentia-it-home-"))
-    home = tmp / "home"
+    home = Path(args.home).resolve() if args.home else DEFAULT_HOME
     port = args.port or free_port()
     base = f"http://127.0.0.1:{port}"
 
-    seed_virtual_home(home)
-    log = (tmp / "serve.log").open("w")
+    seed_virtual_home(home, args.fresh)
+    home.mkdir(parents=True, exist_ok=True)
+    log = (home / "serve.log").open("w")
     serve = subprocess.Popen(
         [str(bin_path), "serve", "--addr", f"127.0.0.1:{port}", "--data", str(home / "data")],
         stdout=log, stderr=subprocess.STDOUT,
@@ -288,7 +308,10 @@ def main() -> int:
             print(f"server failed to boot (see {tmp / 'serve.log'})", file=sys.stderr)
             return 1
 
-        run_suite(base, load_env(), home / "data")
+        data_home_arg = home / "data"
+        run_suite(base, load_env(), data_home_arg)
+        if args.only:
+            RESULTS[:] = [c for c in RESULTS if args.only in c.name]
     finally:
         serve.send_signal(signal.SIGTERM)
         try:
@@ -304,11 +327,8 @@ def main() -> int:
         print(f"  FAIL {c.name}")
         for w in c.failed:
             print(f"       - {w}")
-    if args.keep:
-        print(f"kept virtual home + log: {tmp}")
-    else:
-        import shutil
-        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"virtual home kept (gitignored): {home} — manual verification: "
+          f"{bin_path} serve --addr :8322 --data {home / 'data'}")
     return 1 if failed else 0
 
 
@@ -329,6 +349,7 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     assert_envelope(c, body, "login body")
     admin_tok = body["data"]["token"]
     admin = Api(base, admin_tok)
+    slow = Api(base, admin_tok, timeout=1200)  # approve runs the NEXT node synchronously; deepseek SDD steps take minutes
     st, body = admin.get("/api/auth/me")
     eq(c, st, 200, "me status")
     eq(c, body["data"].get("user", {}).get("is_admin"), True, "admin flag")
@@ -434,20 +455,61 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     eq(c, body.get("code"), "PRD_FILE_UNSUPPORTED", "code")
 
     # ---- flow (B1) ----
-    c = case(f"flow: start run -> requirements produced{' [degraded: rule path]' if degraded else ''}")
-    st, body = pm.post(f"/api/features/{fid}/runs", {})
+    # Dedicated SMALL feature: with a real LLM the B-chain cost scales with the
+    # shard count (B4..B6 loop per system requirement, 1-4 min per deepseek call).
+    # A one-line PRD with no requirement-repo attachment walks the legacy single-doc
+    # path — one LLM call per node — so the WHOLE B1..B8 chain fits the budget.
+    # (The big fixture PRD's B1 itemization is already asserted above.)
+    c = case(f"flow: whole workflow B1..B8 to done{' [degraded: rule path]' if degraded else ''}")
+    st, body = pm.post("/api/features", {"title": f"IT-FLOW-{int(time.time())}", "description": "# 登录\n- 手机号验证码登录,验证码 6 位", "project_id": 1})
+    flow_fid = body["data"]["id"]
+    st, body = slow.post(f"/api/features/{flow_fid}/runs", {})  # start-run executes B1(+B2 LLM) synchronously
     eq(c, st, 200, "run start")
-    deadline = time.time() + 90
-    n = 0
+    st, body = pm.get(f"/api/features/{flow_fid}/runs")
+    runs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+    check(c, len(runs) >= 1, "run listed")
+    rid = runs[0]["id"]
+    # Drive the whole B1..B8 chain: every node parks at a gate; admin confirms each
+    # (gate roles vary per node — the sysadmin passes all of them), until the run
+    # reaches a terminal state. LLM steps run for real against .env; rule fallback
+    # otherwise. 300s budget covers deepseek latency on B4-B7.
+    terminal, approved = None, []
+    _t0 = time.time()
+    deadline = time.time() + 1800  # whole B1..B8 with a real LLM: minutes per node
     while time.time() < deadline:
-        st, body = pm.get(f"/api/features/{fid}/runs")
-        runs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
-        if runs and runs[0].get("status") not in ("running",):
+        st, body = admin.get(f"/api/runs/{rid}")
+        run = body["data"]
+        if run.get("status") in ("done", "failed", "cancelled"):
+            terminal = run["status"]
             break
-        time.sleep(1)
-    st, body = pm.get(f"/api/features/{fid}/requirements")
+        cur = run.get("current_node") or ""
+        st, body = admin.get(f"/api/runs/{rid}/nodes")
+        nodes = {n["node_id"]: n for n in (body["data"] if isinstance(body["data"], list) else body["data"].get("items", []))}
+        node = nodes.get(cur)
+        if node and node.get("status") == "waiting_gate":
+            st, body = slow.post(f"/api/runs/{rid}/nodes/{cur}/approve", {"comment": "IT gate 通过"})
+            if st != 200:
+                c.failed.append(f"approve {cur}: status {st} code {body.get('code') if isinstance(body, dict) else body}")
+                break
+            approved.append(cur)
+            print(f"    gate {cur} approved (+{int(time.time() - _t0)}s this poll cycle)", flush=True)
+        _t0 = time.time()
+        time.sleep(2)
+    check(c, terminal is not None, f"run reached terminal state (approved gates: {approved or 'none needed'})")
+    eq(c, terminal, "done", "final run status")
+
+    c2 = case(f"flow: artifacts after the full chain{' [degraded: rule-generated]' if degraded else ''}")
+    st, body = pm.get(f"/api/features/{flow_fid}/artifacts")
+    arts = body["data"] if isinstance(body["data"], dict) else {}
+    conn = sqlite3.connect(data_home / "sentia.db")
+    n_spec = conn.execute(f"SELECT count(*) FROM specs WHERE feature_id={flow_fid}").fetchone()[0]
+    n_plan = conn.execute(f"SELECT count(*) FROM plans WHERE feature_id={flow_fid}").fetchone()[0]
+    conn.close()
+    check(c, bool(arts.get("spec")) or n_spec > 0, f"spec produced (legacy doc or shards: {n_spec})")
+    check(c, bool(arts.get("plan")) or n_plan > 0, f"plan produced (legacy doc or shards: {n_plan})")
+    st, body = pm.get(f"/api/features/{flow_fid}/requirements")
     reqs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
-    check(c, len(reqs) >= 1, f"requirements count = {len(reqs)}")
+    check(c2, len(reqs) >= 1, f"requirements count = {len(reqs)}")
 
     # ---- rbac ----
     c = case("rbac: pm (no entity:write) denied on repo write")
@@ -465,7 +527,7 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
 
     # ---- LLM connectivity (real call when LLM_API_KEY present) ----
     c = case("config: POST /settings/test-llm reachable")
-    st, body = admin.post("/api/settings/test-llm", {})
+    st, body = slow.post("/api/settings/test-llm", {})
     check(c, st in (200, 400, 502), f"status {st}")
     if degraded and st != 200:
         c.name += " [degraded: accepted non-200 without key]"
@@ -502,16 +564,16 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     eq(c, st, 200, "attach status")
     # generate-defaults eats requirement x repo combos (material-linkage §9.8):
     # attach the B1-produced requirement to the repo first, then generate.
-    st, body = pm.get(f"/api/features/{fid}/requirements")
+    st, body = pm.get(f"/api/features/{flow_fid}/requirements")  # flow feature owns the B1 output
     reqs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
     check(c, len(reqs) >= 1, "requirements for linkage")
     if reqs:
         st, _ = pm.put(f"/api/requirements/{reqs[0]['id']}/repos", [{"repo_id": repos[0]["id"]}])
         eq(c, st, 200, "requirement-repo attach")
-    st, body = pm.post(f"/api/features/{fid}/system-requirements/generate-defaults", {})
+    st, body = pm.post(f"/api/features/{flow_fid}/system-requirements/generate-defaults", {})
     check(c, st in (200, 400, 422), f"generate-defaults status {st}")
     if st == 200:
-        st, body = pm.get(f"/api/features/{fid}/system-requirements")
+        st, body = pm.get(f"/api/features/{flow_fid}/system-requirements")
         rows = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
         check(c, len(rows) >= 1, "sysreqs generated")
         if rows:
@@ -560,7 +622,7 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
 
     # ---- run graph: nodes readable ----
     c = case("runs: nodes of the started run readable")
-    st, body = pm.get(f"/api/features/{fid}/runs")
+    st, body = pm.get(f"/api/features/{flow_fid}/runs")
     runs = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
     if runs:
         st, body = pm.get(f"/api/runs/{runs[0]['id']}/nodes")
@@ -568,6 +630,31 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
         check(c, len(nodes) >= 1, "run nodes >= 1")
     else:
         c.failed.append("no runs listed")
+
+    # ---- microservices: the fixture's repos actually BUILD ----
+    c = case("build: every fixture microservice compiles (go build ./...)")
+    import subprocess as _sp
+    repos_root = data_home / "demo-repos"
+    check(c, repos_root.is_dir(), "demo-repos/ present in home")
+    for d in sorted(repos_root.iterdir()):
+        if not (d / "go.mod").exists():
+            continue
+        r = _sp.run(["go", "build", "./..."], cwd=d, capture_output=True, text=True,
+                    env={**os.environ, "GOFLAGS": "-mod=mod"})
+        eq(c, r.returncode, 0, f"go build {d.name}: {r.stderr[:200]}")
+
+    # ---- API docs (Knot): the 13 demo APIs are queryable ----
+    c = case("api-docs: knot apis seeded + listable")
+    conn = sqlite3.connect(data_home / "sentia.db")
+    n_apis = conn.execute("SELECT count(*) FROM knot_apis").fetchone()[0]
+    conn.close()
+    check(c, n_apis >= 10, f"knot_apis rows = {n_apis}")
+    req = urllib.request.Request(base + "/api/knot/apis?keyword=&page=1&pageSize=100",
+                                 headers={"Authorization": f"Bearer {admin_tok}"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        payload = json.loads(resp.read())
+    items = payload.get("items", payload.get("data", {}).get("items", [])) if isinstance(payload, dict) else payload
+    check(c, len(items) >= 10, f"knot /apis list = {len(items) if isinstance(items, list) else '?'} (knot prefix bypasses the envelope)")
 
     # ---- chat: SSE ask over the uploaded PRD (RAG + LLM) ----
     c = case(f"chat: SSE ask references the uploaded PRD{' [degraded: no key -> llm_required error path]' if degraded else ''}")
@@ -626,8 +713,8 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
         one = lambda q: conn.execute(q).fetchone()[0]
         eq(c, one(f"SELECT count(*) FROM prd_documents WHERE feature_id={fid}"), 1,
            "prd_documents rows (md deleted, docx kept)")
-        check(c, one(f"SELECT count(*) FROM requirements WHERE feature_id={fid}") >= 1, "requirements rows")
-        check(c, one(f"SELECT count(*) FROM workflow_runs WHERE feature_id={fid}") >= 1, "workflow_runs rows")
+        check(c, one(f"SELECT count(*) FROM requirements WHERE feature_id={flow_fid}") >= 1, "requirements rows")
+        check(c, one(f"SELECT count(*) FROM workflow_runs WHERE feature_id={flow_fid}") >= 1, "workflow_runs rows")
         check(c, one("SELECT count(*) FROM vec_chunks WHERE entity_type='prd'") >= 1,
               "prd vector chunks written (embedding pipeline live)")
         check(c, one("SELECT count(*) FROM audit_logs WHERE action='feature.prd.upload'") >= 1, "audit rows")

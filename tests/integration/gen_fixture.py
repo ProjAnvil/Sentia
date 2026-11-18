@@ -84,8 +84,20 @@ def main() -> int:
             f"-- source: `sentia demo` snapshot, vec0 tables excluded ({skipped} tables)\n"
             f"-- regen: cd tests/integration && uv run gen_fixture.py\n"
         )
+        # Portability: repos.local_path / databases rows embed the generation-time
+        # absolute path. Rewrite those prefixes to a placeholder the runner substitutes
+        # with the real (project-local) home at seed time.
+        old_prefix = str(data)
+        ported = [ln.replace(old_prefix, "{{SENTIA_IT_HOME}}") for ln in lines]
         (FIXTURES / "sentia_fixture.sql").write_text(
-            header + "\n".join(lines) + "\n", encoding="utf-8")
+            header + "\n".join(ported) + "\n", encoding="utf-8")
+        # The buildable microservice workspaces + the per-service schema DBs the
+        # rows above point into travel with the fixture bundle.
+        for sub in ("demo-repos", "demo-db"):
+            dst = FIXTURES / sub
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(data / sub, dst)
         (FIXTURES / "secret_key.b64").write_text(
             base64.b64encode(key).decode() + "\n", encoding="utf-8")
 
