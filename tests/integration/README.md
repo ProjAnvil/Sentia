@@ -6,7 +6,7 @@ Python(uv,零第三方依赖)+ 单二进制 sentia,在**项目内虚拟 HOME**(�
 
 ```bash
 cp ../../.env.template ../../.env   # 填 LLM_API_KEY(留空则降级路径,仍全绿)
-cd ../.. && make it-fresh           # 清空 .it-home → 灌 fixture → 26 用例全量
+cd ../.. && make it-fresh           # 清空 .it-home → 灌 fixture → 30 用例全量
 ```
 
 - `make it-test`:复用已灌 home 直跑(不清数据,便于连跑定位)
@@ -21,9 +21,9 @@ cd ../.. && make it-fresh           # 清空 .it-home → 灌 fixture → 26 用
 | `run_fixture_tests.py` | 套件主体:灌 home → 起临时 serve → 26 用例 → storage report(逐文件 sha256 对照 fixture) |
 | `fixtures/` | 上述生成物(提交入库;demo schema/功能变化后 `uv run gen_fixture.py` 再生) |
 
-## 覆盖(26 用例)
+## 覆盖(30 用例)
 
-auth(401 信封/Bearer)· settings+.env 注入(**等价生产 Settings 页保存**,见 `.env.template` 头注)· test-llm 连通 · feature/PRD 全链(md+docx 上传/解析/转录终态/逐字节原件/415/dedupe/删除)· **workflow B1..B8 全链逐 gate approve 到 done** · sysreq 物料链 · spec/plan 版本 · 用例/缺陷状态机/迭代 · 7 微服务 `go build` · API 文档(Knot 13 条)· chat SSE RAG · RBAC · 审计 · **存储真值**(文件系统布局/sqlite 行/`prd` 向量写入/级联删除)
+auth(401 信封/Bearer)· settings+.env 注入(**等价生产 Settings 页保存**,见 `.env.template` 头注)· test-llm 连通 · feature/PRD 全链(md+docx 上传/解析/转录终态/逐字节原件/415/dedupe/删除)· **workflow B1..B8 全链逐 gate approve 到 done** · sysreq 物料链 · spec/plan 版本 · 用例/缺陷状态机/迭代 · 7 微服务 `go build` · API 文档(Knot 13 条)· chat SSE RAG · RBAC · **角色矩阵**(六组账户登录/菜单可见性分化/PM-越权缺陷 403/project_admin 建删项目但功能写 403/QA 缺陷全周期/开发·运维·架构只读面)· **跨组审计视角**(dev 可见 PM 的上传审计)· 审计 · **存储真值**(文件系统布局/sqlite 行/`prd` 向量写入/级联删除)
 
 ## 耗时预期
 

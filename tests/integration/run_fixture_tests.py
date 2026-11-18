@@ -518,6 +518,72 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     if isinstance(body, dict):
         check(c, body.get("code") not in (None, "OK"), "denied envelope code")
 
+    # ---- roles: every fixture group has a working account (demo users, demo123) ----
+    GROUPS = {
+        "pm@jiade.demo": "product", "dev@jiade.demo": "development",
+        "qa@jiade.demo": "testing", "ops@jiade.demo": "operations",
+        "arch@jiade.demo": "architect", "padmin@jiade.demo": "project_admin",
+    }
+    clients = {}
+    c = case("roles: all six group accounts log in with correct groups")
+    for email, group in GROUPS.items():
+        st, body = Api(base).post("/api/auth/login", {"email": email, "password": "demo123"})
+        eq(c, st, 200, f"login {email}")
+        tok_r = body["data"]["token"]
+        clients[group] = Api(base, tok_r)
+        st, body = clients[group].get("/api/auth/me")
+        eq(c, body["data"]["user"].get("active_group"), group, f"me.group {email}")
+
+    def menu_keys(api) -> set:
+        st, body = api.get("/api/menus")
+        rows = body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])
+        return {m.get("menu_key") or m.get("key") for m in rows}
+
+    c = case("roles: menu visibility splits by group")
+    pm_menus = menu_keys(pm)
+    padmin_menus = menu_keys(clients["project_admin"])
+    qa_menus = menu_keys(clients["testing"])
+    admin_menus = menu_keys(admin)
+    check(c, "features" in pm_menus and "projects" not in pm_menus and "repos" not in pm_menus,
+          f"product sees business domain only ({sorted(pm_menus & {'features', 'projects', 'repos', 'defects', 'workflows'})})")
+    check(c, "repos" in padmin_menus and "projects" in padmin_menus,
+          "project_admin sees the materials domain (repos/projects)")
+    check(c, "defects" in qa_menus and "workflows" in qa_menus, "testing sees defects + workflows")
+    check(c, len(admin_menus) >= len(pm_menus) and len(admin_menus) >= len(padmin_menus),
+          "admin sees at least as much as any group")
+
+    c = case("roles: write permissions behave per the matrix")
+    # product: feature writes yes (already proven), project/repo writes no (proven 403 above)
+    st, body = clients["product"].post("/api/defects", {"title": "PM 越权缺陷", "severity": "minor", "feature_id": fid})
+    check(c, st == 403, f"product defect write denied ({st})")
+    # project_admin: project/repo writes yes, feature writes no
+    pname = f"IT-PA-项目-{int(time.time())}"
+    st, body = clients["project_admin"].post("/api/projects", {"name": pname})
+    eq(c, st, 200, "project_admin creates project")
+    if st == 200:
+        pid = body["data"]["id"]
+        st, _ = clients["project_admin"].delete(f"/api/projects/{pid}")
+        eq(c, st, 200, "project_admin deletes project")
+    st, body = clients["project_admin"].post("/api/features", {"title": "PA 越权功能", "project_id": 1})
+    check(c, st == 403, f"project_admin feature write denied ({st})")
+    # testing: defect writes yes (full lifecycle in its own right)
+    st, body = clients["testing"].post("/api/defects", {"title": "QA 角色缺陷", "severity": "major", "feature_id": flow_fid})
+    eq(c, st, 200, "testing creates defect")
+    if st == 200:
+        qdid = body["data"]["id"]
+        st, _ = clients["testing"].post(f"/api/defects/{qdid}/transition", {"to": "in_progress"})
+        eq(c, st, 200, "testing transitions defect")
+    # development / operations / architect: read side works for everyone with feature:read
+    for g in ("development", "operations", "architect"):
+        st, body = clients[g].get("/api/features")
+        eq(c, st, 200, f"{g} reads features")
+
+    c = case("roles: audit trail cross-check from another group's eyes")
+    st, body = clients["development"].get("/api/audit?limit=200")
+    eq(c, st, 200, "development reads audit (feature:read group gate)")
+    txt = json.dumps(body["data"], ensure_ascii=False)
+    check(c, "feature.prd.upload" in txt, "development sees the PM's PRD upload in audit")
+
     # ---- audit ----
     c = case("audit: PRD upload + feature create recorded")
     st, body = admin.get("/api/audit?limit=100")
