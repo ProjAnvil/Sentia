@@ -408,6 +408,15 @@ func (SystemRequirement) TableName() string { return "system_requirements" }
 
 **B 链兼容声明（v2）**：B1–B3、B8 与 gate 机制零改动；B4/B5/B6/B7 的**步骤边界与 gate 角色不变**，仅生成粒度从 feature 细化为系统需求；AgentPipeline 对外协议不变，仅快照取数口径对齐分片。
 
+#### 9.4.1 legacy 整档路径移除（2026-11-18 用户裁决）
+
+Sentia 是新应用：**不做兼容、不做降级**。上表 a/e/f/h 行中的 legacy 回退条款全部作废，落地为：
+
+- **spec/plan 只挂系统需求分片**：`SaveSpec/SavePlan` 拒绝 `system_requirement_id<=0`；specs/plans 不再存在 NULL 整档行（写入口全封，`handleSaveSpec/handleSavePlan` 强制必填）。
+- **B4 无系统需求 = 硬错误**：进入 B4 时无分片先自动默认拆分（由 B2 挂靠推导，幂等），拆分后仍为空（零挂靠）则节点失败并指引回 B2 挂靠——不再回退 feature 级全量文档。惰性迁移（原 h 行）与「已过 B8 永不迁移」的状态豁免一并删除。
+- **B5/B6/B7 同口径**：无系统需求的 feature 一律硬错误（B4 前置保证可达）；B6 用例只按分片出（RequirementID 双填溯源不变），B7 矩阵只按 bySysReq 聚合（原 e/f 行的「老 feature 回退」条款作废）。
+- **前端**：Spec 分组下拉只含分片组（`未分片（legacy）`组与只读徽标删除），plan 保存下拉同理（默认选中第一个分片）；demo 只灌分片 spec + 分片冻结归档。
+
 ### 9.5 project 切换器（决定 4）
 
 v1 §4.1 原设计整体确认进 P0，零修改：顶栏下拉 + `?project=` URL 记忆 + localStorage 默认 + http 拦截器统一注入（Features/Sprints/Repos/Releases/TestCases/Pipelines），未关联 badge 与补挂入口同入 P0。
