@@ -271,7 +271,7 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	}
 
 	// Plan snapshot: the runner assembles execution prompts from it; a missing plan is rejected outright.
-	// A shard reference takes that shard's plan (LatestPlan internally falls back to the legacy group when no shard plan exists, for the migration window).
+	// A shard reference takes that shard's plan; without one the feature's latest shard plan is used.
 	var planContent string
 	if sr != nil {
 		planContent, err = s.St.LatestPlan(body.FeatureID, sr.ID)

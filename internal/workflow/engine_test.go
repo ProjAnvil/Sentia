@@ -185,59 +185,55 @@ func TestB4FocusShardRerun(t *testing.T) {
 	}
 }
 
-// TestB4LegacyPaths spec §9.4 c/h: a feature already past B8 (released) is never migrated;
-// an empty-attachment feature has nothing to split → falls back to the legacy feature-level full document (the
-// system_requirement_id NULL group, behavior identical to pre-sharding).
-func TestB4LegacyPaths(t *testing.T) {
+// TestB4NoShardHardErrors: specs hang on system-requirement shards only — a feature whose B2
+// attachment is empty (nothing to split) hard-errors at B4; there is no feature-level whole-document
+// fallback. A feature with attachments auto-splits and always produces shards.
+func TestB4NoShardHardErrors(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
 
-	// Already past B8: after advancing to released, default splitting is not triggered.
-	fDone, _, _ := wfFixture(t, st, "历史 feature", true)
-	for _, to := range []string{"specified", "planned", "in_test", "accepted", "released"} {
-		if err := st.AdvanceFeature(fDone.ID, to, "tester", 1); err != nil {
-			t.Fatalf("推进 %s: %v", to, err)
-		}
-	}
-	run := mustRun(t, st, fDone.ID)
-	out, err := e.b4Spec(ctx, fDone.ID, run.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sharded, _ := out["sharded"].(bool); sharded {
-		t.Fatalf("released feature 不应迁移分片: %+v", out)
-	}
-	if srs, _ := st.ListSystemRequirements(fDone.ID); len(srs) != 0 {
-		t.Fatalf("released feature 永不建系统需求, got %d", len(srs))
-	}
-	list, _ := st.ListSpecs(fDone.ID, 0)
-	if len(list) != 1 || list[0].SystemRequirementID != 0 {
-		t.Fatalf("released feature 的 spec 应为 legacy NULL 行: %+v", list)
-	}
-
-	// Empty attachment: default splitting has nothing to generate → legacy path.
+	// Empty attachment: default splitting has nothing to generate → hard error.
 	fEmpty, _, _ := wfFixture(t, st, "空挂靠", true)
 	// Clear the attachments (keep the entries)
 	reqs, _ := st.ListRequirements(fEmpty.ID)
 	if err := st.SetRequirementRepos(reqs[0].ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	run2 := mustRun(t, st, fEmpty.ID)
-	out2, err := e.b4Spec(ctx, fEmpty.ID, run2.ID, 0)
+	run := mustRun(t, st, fEmpty.ID)
+	if _, err := e.b4Spec(ctx, fEmpty.ID, run.ID, 0); err == nil {
+		t.Fatal("空挂靠 feature 的 B4 应硬错误（无整档回退）")
+	}
+
+	// With attachments the auto-split produces shards even for an already-released feature
+	// (no state-based special-casing).
+	fDone, _, _ := wfFixture(t, st, "历史 feature", true)
+	for _, to := range []string{"specified", "planned", "in_test", "accepted", "released"} {
+		if err := st.AdvanceFeature(fDone.ID, to, "tester", 1); err != nil {
+			t.Fatalf("推进 %s: %v", to, err)
+		}
+	}
+	run2 := mustRun(t, st, fDone.ID)
+	out, err := e.b4Spec(ctx, fDone.ID, run2.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sharded, _ := out2["sharded"].(bool); sharded {
-		t.Fatalf("空挂靠应回退 legacy: %+v", out2)
+	if sharded, _ := out["sharded"].(bool); !sharded {
+		t.Fatalf("有挂靠 feature 的 B4 应分片: %+v", out)
 	}
-	if out2["spec_version"].(int) != 1 {
-		t.Fatalf("legacy spec 应 v1: %+v", out2)
+	list, _ := st.ListSpecs(fDone.ID, 0)
+	if len(list) != 2 {
+		t.Fatalf("B4 应产 2 个分片, got %d", len(list))
+	}
+	for _, row := range list {
+		if row.SystemRequirementID == 0 {
+			t.Fatalf("不应存在整档行: %+v", row)
+		}
 	}
 }
 
 // TestB6ShardedDualFill spec §9.4 e: a feature with system requirements produces test cases per shard,
 // dual-filling system_requirement_id and requirement_id for traceability (a shard without entry origin has req=0);
-// an older feature without system requirements falls back to entry-level (system_requirement_id=0).
+// a feature without system requirements hard-errors (cases hang on shards only).
 func TestB6ShardedDualFill(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
@@ -296,26 +292,17 @@ func TestB6ShardedDualFill(t *testing.T) {
 		}
 	}
 
-	// legacy feature: no system requirements → entry-level, SystemRequirementID=0.
+	// Feature without system requirements: hard error (cases hang on shards only).
 	f2, _, _ := wfFixture(t, st, "老 feature", true)
 	run2 := mustRun(t, st, f2.ID)
-	if _, err := e.b6TestCases(ctx, f2.ID, run2.ID); err != nil {
-		t.Fatal(err)
-	}
-	cases2, _ := st.ListTestCases(f2.ID, 0)
-	if len(cases2) == 0 {
-		t.Fatal("legacy feature 应有条目级用例")
-	}
-	for _, c := range cases2 {
-		if c.SystemRequirementID != 0 || c.RequirementID == 0 {
-			t.Fatalf("legacy 用例应只挂条目: %+v", c)
-		}
+	if _, err := e.b6TestCases(ctx, f2.ID, run2.ID); err == nil {
+		t.Fatal("无系统需求 feature 的 B6 应硬错误")
 	}
 }
 
-// TestB7BySysReqAggregation spec §9.4 f: the aggregation key moves byReq→bySysReq; the matrix's first level
-// = system requirements (grouped by repo), rolling up to the entry level; SRs with no shard cases count as uncovered;
-// older features without system requirements fall back to byReq for compatibility.
+// TestB7BySysReqAggregation spec §9.4 f: the aggregation key is bySysReq; the matrix's first level
+// = system requirements (grouped by repo), rolling up to the entry level; SRs with no shard cases
+// count as uncovered; a feature without system requirements hard-errors.
 func TestB7BySysReqAggregation(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
@@ -369,26 +356,16 @@ func TestB7BySysReqAggregation(t *testing.T) {
 		}
 	}
 
-	// legacy fallback: no system requirements → byReq matrix.
+	// Feature without system requirements: hard error (acceptance hangs on shards only).
 	f2, _, _ := wfFixture(t, st, "老 feature", true)
-	run2 := mustRun(t, st, f2.ID)
-	if _, err := e.b6TestCases(ctx, f2.ID, run2.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.b7Acceptance(ctx, f2.ID); err != nil {
-		t.Fatal(err)
-	}
-	report2, _ := st.LatestAcceptanceReport(f2.ID)
-	if !strings.Contains(report2, "需求 × 用例矩阵") || strings.Contains(report2, "系统需求 × 用例矩阵") {
-		t.Fatalf("legacy feature 应回退 byReq 矩阵:\n%s", report2)
-	}
-	if !strings.Contains(report2, "下单") {
-		t.Fatalf("legacy 矩阵应含条目标题:\n%s", report2)
+	if _, err := e.b7Acceptance(ctx, f2.ID); err == nil {
+		t.Fatal("无系统需求 feature 的 B7 应硬错误")
 	}
 }
 
 // TestB5ShardedPlans spec §9.4 g: B5 shards symmetrically with B4 — one plan per system requirement
-// (referencing that shard's spec), version incrementing within the shard; the legacy feature single-document path is unchanged.
+// (referencing that shard's spec), version incrementing within the shard; a feature without system
+// requirements hard-errors (plans hang on shards only).
 func TestB5ShardedPlans(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
@@ -417,19 +394,11 @@ func TestB5ShardedPlans(t *testing.T) {
 		}
 	}
 
-	// legacy: no system requirements → feature-level single plan (NULL group).
+	// Feature without system requirements: hard error (plans hang on shards only).
 	f2, _, _ := wfFixture(t, st, "老 feature", false)
 	run2 := mustRun(t, st, f2.ID)
-	e.b4Spec(ctx, f2.ID, run2.ID, 0) // produce the spec first (legacy path)
-	out2, err := e.b5Plan(ctx, f2.ID, run2.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sharded, _ := out2["sharded"].(bool); sharded {
-		t.Fatalf("legacy feature 的 plan 不应分片: %+v", out2)
-	}
-	if out2["plan_version"].(int) != 1 {
-		t.Fatalf("legacy plan 应 v1: %+v", out2)
+	if _, err := e.b5Plan(ctx, f2.ID, run2.ID); err == nil {
+		t.Fatal("无系统需求 feature 的 B5 应硬错误")
 	}
 }
 

@@ -1103,41 +1103,28 @@ func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
 	return content, nil
 }
 
-// SaveSpec stores a new spec version (material-linkage spec §9.4 a): systemRequirementID>0
-// writes that system-requirement shard, version incrementing within the shard; 0 writes the legacy feature-level full document
-// (system_requirement_id=NULL, version incrementing within the NULL group — existing databases hold only NULL rows,
-// behavior identical to the old feature-scoped increment). freeze=true first freezes unfrozen versions in that scope.
+// SaveSpec stores a new spec version (material-linkage spec §9.4 a): writes the given system-requirement
+// shard, version incrementing within the shard. systemRequirementID<=0 is rejected — specs hang on
+// system-requirement shards only, there is no feature-level whole-document scope. freeze=true first
+// freezes unfrozen versions in that scope.
 func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, freeze bool) (int, error) {
+	if systemRequirementID <= 0 {
+		return 0, fmt.Errorf("SaveSpec: systemRequirementID must be > 0 (specs hang on system-requirement shards)")
+	}
 	var version int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if freeze {
-			var err error
-			if systemRequirementID > 0 {
-				err = tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ? AND frozen = 0`,
-					featureID, systemRequirementID).Error
-			} else {
-				err = tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id IS NULL AND frozen = 0`,
-					featureID).Error
-			}
-			if err != nil {
+			if err := tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ? AND frozen = 0`,
+				featureID, systemRequirementID).Error; err != nil {
 				return err
 			}
 		}
 		var maxVer int
-		if systemRequirementID > 0 {
-			tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ? AND system_requirement_id = ?`,
-				featureID, systemRequirementID).Scan(&maxVer)
-		} else {
-			tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ? AND system_requirement_id IS NULL`,
-				featureID).Scan(&maxVer)
-		}
+		tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ? AND system_requirement_id = ?`,
+			featureID, systemRequirementID).Scan(&maxVer)
 		version = maxVer + 1
-		var srID any
-		if systemRequirementID > 0 {
-			srID = systemRequirementID
-		}
 		return tx.Exec(`INSERT INTO specs(feature_id, system_requirement_id, content, version, frozen, created_at) VALUES(?,?,?,?,0,?)`,
-			featureID, srID, content, version, Now()).Error
+			featureID, systemRequirementID, content, version, Now()).Error
 	})
 	if err != nil {
 		return 0, err
@@ -1145,33 +1132,29 @@ func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, f
 	return version, nil
 }
 
-// FreezeSpec freezes the current latest spec version in the given scope (called per shard when the B4 gate passes).
-// systemRequirementID>0 freezes that shard's latest version; 0 freezes the legacy NULL group's latest (existing databases
-// hold no shard rows, behavior identical to the old feature-level freeze).
+// FreezeSpec freezes the given shard's latest version (called per shard when the B4 gate passes).
 func (s *Store) FreezeSpec(featureID, systemRequirementID int64) error {
-	if systemRequirementID > 0 {
-		return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ?
-		  AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ? AND system_requirement_id = ?)`,
-			featureID, systemRequirementID, featureID, systemRequirementID).Error
+	if systemRequirementID <= 0 {
+		return fmt.Errorf("FreezeSpec: systemRequirementID must be > 0")
 	}
-	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id IS NULL
-	  AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ? AND system_requirement_id IS NULL)`,
-		featureID, featureID).Error
+	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ?
+	  AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ? AND system_requirement_id = ?)`,
+		featureID, systemRequirementID, featureID, systemRequirementID).Error
 }
 
-// FreezeAllSpecShards freezes shard by shard (spec §9.4 b): freezes the latest version of every shard
-// under the feature (including the legacy NULL group); called by the engine when the B4 gate passes,
-// replacing the old single feature-level freeze. Databases holding only the NULL group -> unchanged behavior.
+// FreezeAllSpecShards freezes shard by shard (spec §9.4 b): freezes the latest version of every
+// system-requirement shard under the feature; called by the engine when the B4 gate passes.
 func (s *Store) FreezeAllSpecShards(featureID int64) error {
 	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ?
+	  AND system_requirement_id IS NOT NULL
 	  AND version = (SELECT MAX(s2.version) FROM specs s2
 	    WHERE s2.feature_id = specs.feature_id
-	      AND s2.system_requirement_id IS specs.system_requirement_id)`,
+	      AND s2.system_requirement_id = specs.system_requirement_id)`,
 		featureID).Error
 }
 
-// LatestSpec returns the latest spec: systemRequirementID>0 takes that shard's latest version; 0 takes the latest
-// row under the feature (shard-agnostic — legacy features are all NULL rows, behavior as before).
+// LatestSpec returns the latest spec: systemRequirementID>0 takes that shard's latest version;
+// 0 takes the latest row under the feature regardless of shard (aggregate views).
 func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string, version int, frozen bool, err error) {
 	var row struct {
 		Content string
@@ -1189,55 +1172,31 @@ func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string
 	return row.Content, row.Version, row.Frozen == 1, nil
 }
 
-// SavePlan stores a new plan version (spec §9.4 g): systemRequirementID>0 writes the shard plan
-// (version incrementing within the shard); 0 writes the legacy feature-level plan (incrementing within the NULL group).
+// SavePlan stores a new plan version (spec §9.4 g): writes the given shard's plan, version
+// incrementing within the shard. systemRequirementID<=0 is rejected — plans hang on shards only.
 func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (int, error) {
+	if systemRequirementID <= 0 {
+		return 0, fmt.Errorf("SavePlan: systemRequirementID must be > 0 (plans hang on system-requirement shards)")
+	}
 	var maxVer int
-	q := s.db.Table("plans").Select("COALESCE(MAX(version), 0)").Where("feature_id = ?", featureID)
-	if systemRequirementID > 0 {
-		q = q.Where("system_requirement_id = ?", systemRequirementID)
-	} else {
-		q = q.Where("system_requirement_id IS NULL")
-	}
-	q.Scan(&maxVer)
-	var srID any
-	if systemRequirementID > 0 {
-		srID = systemRequirementID
-	}
+	s.db.Table("plans").Select("COALESCE(MAX(version), 0)").
+		Where("feature_id = ? AND system_requirement_id = ?", featureID, systemRequirementID).Scan(&maxVer)
 	if err := s.db.Exec(`INSERT INTO plans(feature_id, system_requirement_id, content, version, created_at) VALUES(?,?,?,?,?)`,
-		featureID, srID, content, maxVer+1, Now()).Error; err != nil {
+		featureID, systemRequirementID, content, maxVer+1, Now()).Error; err != nil {
 		return 0, err
 	}
 	return maxVer + 1, nil
 }
 
-// LatestPlan returns the latest plan: systemRequirementID>0 takes that shard's latest version, falling back to the
-// legacy NULL group when no shard plan exists (during the migration window B5 may only ever have produced a feature-level plan); 0 takes
-// the latest row under the feature (legacy feature behavior unchanged).
+// LatestPlan returns the latest plan: systemRequirementID>0 takes that shard's latest version;
+// 0 takes the latest row under the feature regardless of shard (aggregate views).
 func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error) {
-	fetch := func(where string, args ...any) (string, error) {
-		var content string
-		err := s.db.Table("plans").Select("content").
-			Where("feature_id = ?", featureID).
-			Where(where, args...).
-			Order("version DESC, id DESC").Limit(1).Scan(&content).Error
-		return content, err
-	}
+	var content string
+	q := s.db.Table("plans").Select("content").Where("feature_id = ?", featureID)
 	if systemRequirementID > 0 {
-		if content, err := fetch("system_requirement_id = ?", systemRequirementID); err == nil && content != "" {
-			return content, nil
-		}
-		content, err := fetch("system_requirement_id IS NULL")
-		if err != nil {
-			return "", err
-		}
-		if content == "" {
-			return "", errors.New("no plan")
-		}
-		return content, nil
+		q = q.Where("system_requirement_id = ?", systemRequirementID)
 	}
-	content, err := fetch("1 = 1")
-	if err != nil {
+	if err := q.Order("version DESC, id DESC").Limit(1).Scan(&content).Error; err != nil {
 		return "", err
 	}
 	if content == "" {

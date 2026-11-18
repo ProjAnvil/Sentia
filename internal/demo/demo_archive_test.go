@@ -68,36 +68,28 @@ func demoFeature(t *testing.T, st *store.Store) *model.Feature {
 }
 
 // TestSeedArchivePrerequisite verifies the deliverable archive Seed fabricates behind the B1-gated
-// workflow: frozen spec rows (legacy NULL group + one system-requirement shard), at least one
-// release, and knowledge records — frozen_spec x2 + release_pkg x1 — with engine-format titles,
-// caller-computed checksums, and one direct-insert row left pending (indexed_at NULL) for the e2e
+// workflow: one frozen system-requirement shard, at least one release, and knowledge records —
+// frozen_spec x1 (save+index) + release_pkg x1 — with engine-format titles, caller-computed
+// checksums, and the release_pkg left pending (direct insert, indexed_at NULL) for the e2e
 // compensation sweep.
 func TestSeedArchivePrerequisite(t *testing.T) {
 	st := seedDemo(t)
 	f := demoFeature(t, st)
 
-	// Frozen specs: the legacy NULL group plus one system-requirement shard.
+	// Frozen specs: exactly one system-requirement shard.
 	shards, err := st.LatestFrozenSpecShards(f.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(shards) != 2 {
-		t.Fatalf("frozen shards: want NULL group + 1 shard, got %d (%+v)", len(shards), shards)
+	if len(shards) != 1 {
+		t.Fatalf("frozen shards: want 1 shard, got %d (%+v)", len(shards), shards)
 	}
-	nullVer, shardVer, hasShard := 0, 0, false
+	shardVer := 0
 	for _, sh := range shards {
 		if sh.Content == "" || sh.Version < 1 {
 			t.Fatalf("frozen shard must carry content and a positive version: %+v", sh)
 		}
-		if sh.SystemRequirementID == nil {
-			nullVer = sh.Version
-		} else {
-			shardVer = sh.Version
-			hasShard = true
-		}
-	}
-	if nullVer == 0 || !hasShard {
-		t.Fatalf("want both a NULL-group and a shard frozen row: %+v", shards)
+		shardVer = sh.Version
 	}
 	srs, err := st.ListSystemRequirements(f.ID)
 	if err != nil || len(srs) != 1 {
@@ -108,15 +100,15 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 		t.Fatalf("demo feature should have >=1 release, got %d (%v)", len(rels), err)
 	}
 
-	// Knowledge archive: frozen_spec x2 + release_pkg x1 with engine-format titles and checksums.
+	// Knowledge archive: frozen_spec x1 + release_pkg x1 with engine-format titles and checksums.
 	recs, err := st.ListKnowledgeRecords(f.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recs) != 3 {
-		t.Fatalf("knowledge records: want 3 (frozen_spec x2 + release_pkg), got %d (%+v)", len(recs), recs)
+	if len(recs) != 2 {
+		t.Fatalf("knowledge records: want 2 (frozen_spec + release_pkg), got %d (%+v)", len(recs), recs)
 	}
-	var shardRec, nullRec, relRec *model.KnowledgeRecord
+	var shardRec, relRec *model.KnowledgeRecord
 	for i := range recs {
 		r := &recs[i]
 		if r.EmbedderVer != store.LocalEmbedderVersion {
@@ -130,8 +122,6 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 			t.Fatalf("checksum must be hex(sha256(content)): %+v", r)
 		}
 		switch {
-		case r.SourceType == "frozen_spec" && r.SourceID == 0:
-			nullRec = r
 		case r.SourceType == "frozen_spec":
 			shardRec = r
 			if r.SourceID != srs[0].ID {
@@ -146,14 +136,11 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 			t.Fatalf("unexpected knowledge record: %+v", r)
 		}
 	}
-	if shardRec == nil || nullRec == nil || relRec == nil {
-		t.Fatalf("want one shard frozen_spec, one NULL-group frozen_spec and one release_pkg: %+v", recs)
+	if shardRec == nil || relRec == nil {
+		t.Fatalf("want one shard frozen_spec and one release_pkg: %+v", recs)
 	}
 	if want := fmt.Sprintf("[%s] spec 冻结 v%d", f.Title, shardVer); shardRec.Title != want {
 		t.Fatalf("frozen_spec title: want %q, got %q", want, shardRec.Title)
-	}
-	if want := fmt.Sprintf("[%s] spec 冻结 v%d", f.Title, nullVer); nullRec.Title != want {
-		t.Fatalf("pending frozen_spec title: want %q, got %q", want, nullRec.Title)
 	}
 	if want := fmt.Sprintf("[%s] 发布 %s", f.Title, rels[0].Version); relRec.Title != want {
 		t.Fatalf("release_pkg title: want %q, got %q", want, relRec.Title)
@@ -165,8 +152,8 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 	// Pending state for the e2e sweep: the direct-insert row keeps indexed_at NULL. Under OpenPlain
 	// IndexKnowledgeRecord cannot backfill (no vec0), so the indexed-path rows' state is not
 	// asserted here — the production vec0 binary backfills them, leaving exactly one NULL row.
-	if nullRec.IndexedAt != nil {
-		t.Fatalf("direct-insert pending record must keep indexed_at NULL: %+v", nullRec)
+	if relRec.IndexedAt != nil {
+		t.Fatalf("direct-insert pending record must keep indexed_at NULL: %+v", relRec)
 	}
 }
 

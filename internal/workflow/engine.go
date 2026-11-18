@@ -233,8 +233,7 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 		return err
 	}
 	// B4 architecture review passed: freeze the current spec version shard by shard (PRD acceptance "freeze the spec
-	// version after approval"; spec §9.4 b — in the shard era freeze every system-requirement shard's latest version; legacy
-	// features degrade to freezing the sole NULL group's latest version, behavior unchanged).
+	// version after approval"; spec §9.4 b — freeze every system-requirement shard's latest version).
 	if nodeID == "B4" {
 		if err := e.St.FreezeAllSpecShards(run.FeatureID); err != nil {
 			return err
@@ -650,13 +649,13 @@ func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any
 
 // ---------- B4 Generate spec (SDD: User Stories + FR numbering + SC, aligned with Spec Kit spec-template) ----------
 
-// b4Spec generates specs (material-linkage spec §9.4 c/d): feature has system requirements -> generate shard by
-// shard (one spec document per shard, version incrementing within the shard); focusSR>0 regenerates only that
-// shard (B4:SRn rejection re-runs the named shard; other shards' versions untouched). A feature without system
-// requirements first triggers the default split (lazy migration §9.4 h, idempotent reuse of
-// GenerateDefaultSystemRequirements; features past B8 never migrate); if still no system requirements after the
-// split (empty attachment, §9.8), fall back to the legacy feature-level full-document path (pre-shard behavior).
-// The B4 gate stays a single feature-level review (the architecture role reviews all shards).
+// b4Spec generates specs (material-linkage spec §9.4 c/d): generate shard by shard (one spec document
+// per system requirement, version incrementing within the shard); focusSR>0 regenerates only that
+// shard (B4:SRn rejection re-runs the named shard; other shards' versions untouched). A feature without
+// system requirements first triggers the default split (idempotent reuse of GenerateDefaultSystemRequirements,
+// derived from the B2 requirement-repo attachments); if still none after the split (empty attachment, §9.8)
+// the node fails hard — specs only ever hang on repo-scoped system requirements, there is no feature-level
+// whole-document fallback. The B4 gate stays a single feature-level review (the architecture role reviews all shards).
 func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
@@ -667,7 +666,15 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 		return nil, err
 	}
 	if len(srs) == 0 {
-		srs = e.lazySplitSystemRequirements(feat)
+		if _, err := e.St.GenerateDefaultSystemRequirements(featureID, "b4-auto-split"); err != nil {
+			return nil, fmt.Errorf("auto-split system requirements (feature %d): %w", featureID, err)
+		}
+		if srs, err = e.St.ListSystemRequirements(featureID); err != nil {
+			return nil, err
+		}
+		if len(srs) == 0 {
+			return nil, fmt.Errorf("feature %d has no system requirements: attach repos at B2 and split first (specs hang on system requirements only)", featureID)
+		}
 	}
 	report, _ := e.St.LatestExplorationReport(featureID)
 	reqs, _ := e.St.ListRequirements(featureID)
@@ -677,81 +684,46 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 	}
 	tplName, tplContent, tplVer, _ := e.templateFor(runID, "spec")
 
-	// shard path: one spec document per system requirement.
-	if len(srs) > 0 {
-		targets := srs
-		if focusSR > 0 {
-			targets = nil
-			for _, sr := range srs {
-				if sr.ID == focusSR {
-					targets = append(targets, sr)
-				}
-			}
-			if len(targets) == 0 {
-				return nil, fmt.Errorf("reject-target shard system_requirement %d does not belong to feature %d", focusSR, featureID)
+	// one spec document per system requirement (shard).
+	targets := srs
+	if focusSR > 0 {
+		targets = nil
+		for _, sr := range srs {
+			if sr.ID == focusSR {
+				targets = append(targets, sr)
 			}
 		}
-		shards := make([]map[string]any, 0, len(targets))
-		for _, sr := range targets {
-			trace := reqByID[sr.RequirementID]
-			srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
-			spec := e.renderSpec(ctx, feat.Title, truncate(sr.Description, 200), map[string]string{
-				"system_requirement_title": sr.Title,
-				"repo_name":                sr.RepoName,
-			}, []model.Requirement{srReq}, report, tplContent)
-			ver, err := e.St.SaveSpec(featureID, sr.ID, spec, false)
-			if err != nil {
-				return nil, err
-			}
-			e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: sr.ID,
-				Title: fmt.Sprintf("Spec v%d: %s @ %s", ver, sr.Title, sr.RepoName), Text: spec})
-			shards = append(shards, map[string]any{
-				"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "spec_version": ver,
-			})
+		if len(targets) == 0 {
+			return nil, fmt.Errorf("reject-target shard system_requirement %d does not belong to feature %d", focusSR, featureID)
 		}
-		// the shard list is the B4 node's output snapshot (spec §9.4 d).
-		return map[string]any{"sharded": true, "specs": shards,
-			"template": tplName, "template_version": tplVer}, nil
 	}
-
-	// legacy path: feature-level full document (system_requirement_id=NULL, existing rows read-only).
-	// Intro = hand-written Description first, else the aggregated PRD product (spec §6:
-	// the intro is a 200-rune preamble, the requirements above are the real input).
-	intro := truncate(feat.Description, 200)
-	if strings.TrimSpace(intro) == "" {
-		intro = truncate(e.St.AggregatePRDText(featureID), 200)
+	shards := make([]map[string]any, 0, len(targets))
+	for _, sr := range targets {
+		trace := reqByID[sr.RequirementID]
+		srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
+		spec := e.renderSpec(ctx, feat.Title, truncate(sr.Description, 200), map[string]string{
+			"system_requirement_title": sr.Title,
+			"repo_name":                sr.RepoName,
+		}, []model.Requirement{srReq}, report, tplContent)
+		ver, err := e.St.SaveSpec(featureID, sr.ID, spec, false)
+		if err != nil {
+			return nil, err
+		}
+		e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: sr.ID,
+			Title: fmt.Sprintf("Spec v%d: %s @ %s", ver, sr.Title, sr.RepoName), Text: spec})
+		shards = append(shards, map[string]any{
+			"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "spec_version": ver,
+		})
 	}
-	spec := e.renderSpec(ctx, feat.Title, intro, nil, reqs, report, tplContent)
-	ver, err := e.St.SaveSpec(featureID, 0, spec, false)
-	if err != nil {
-		return nil, err
-	}
-	e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: featureID,
-		Title: fmt.Sprintf("Spec v%d: %s", ver, feat.Title), Text: spec})
-	return map[string]any{"sharded": false, "spec_version": ver,
-		"specs":    []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "spec_version": ver}},
+	// the shard list is the B4 node's output snapshot (spec §9.4 d).
+	return map[string]any{"sharded": true, "specs": shards,
 		"template": tplName, "template_version": tplVer}, nil
 }
 
-// lazySplitSystemRequirements: lazy migration (spec §9.4 h) — when a feature first enters the shard-era B4 with
-// no system requirements yet, trigger the default split (idempotent reuse of the P0
-// GenerateDefaultSystemRequirements). Features past B8 (released/archived) never migrate —
-// history is read-only; a failed split (e.g. empty attachment) also returns empty, and the caller falls back to the legacy path.
-func (e *Engine) lazySplitSystemRequirements(feat *model.Feature) []model.SystemRequirement {
-	if feat.State == "released" || feat.State == "archived" {
-		return nil
-	}
-	if _, err := e.St.GenerateDefaultSystemRequirements(feat.ID, "b4-lazy-migration"); err != nil {
-		return nil
-	}
-	srs, _ := e.St.ListSystemRequirements(feat.ID)
-	return srs
-}
-
-// renderSpec renders one spec document (shared by shard and legacy): template variables are built from the requirement-unit set
-// (shard = a single system requirement, legacy = all items) + the exploration report; with an LLM available it runs the
+// renderSpec renders one spec document: template variables are built from the requirement-unit set
+// (one shard = a single system requirement) + the exploration report; with an LLM available it runs the
 // polish + evaluator-optimizer loop (PRD: used for B4 spec generation only). input is the requirement
-// input digest of this document (shard = system-requirement description, legacy = feature description).
+// input digest of this document (the shard's system-requirement description).
 func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, extra map[string]string,
 	reqs []model.Requirement, report, tplContent string) string {
 	vars := map[string]string{
@@ -906,9 +878,9 @@ func firstLine(s, def string) string {
 
 // ---------- B5 Generate plan (SDD tasks-template: Phase organization + T numbering + US traceability) ----------
 
-// b5Plan generates plans (spec §9.4 g): feature has system requirements -> shard symmetrically with B4 (one plan
-// per shard referencing that shard's latest spec, version incrementing within the shard); without system requirements
-// fall back to the legacy feature-level single-document path (behavior unchanged).
+// b5Plan generates plans (spec §9.4 g): shard symmetrically with B4 — one plan per system requirement
+// referencing that shard's latest spec, version incrementing within the shard. No system requirements =
+// hard error (B4 already guarantees they exist; plans hang on shards only).
 func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string]any, error) {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
@@ -917,57 +889,35 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 	reqs, _ := e.St.ListRequirements(featureID)
 	tplName, tplContent, tplVer, _ := e.templateFor(runID, "plan")
 	srs, _ := e.St.ListSystemRequirements(featureID)
+	if len(srs) == 0 {
+		return nil, fmt.Errorf("feature %d has no system requirements: plans hang on shards only (B4 must run first)", featureID)
+	}
 	reqByID := map[int64]model.Requirement{}
 	for _, r := range reqs {
 		reqByID[r.ID] = r
 	}
 
-	// shard path: one plan per system requirement (matching the shard spec).
-	if len(srs) > 0 {
-		plans := make([]map[string]any, 0, len(srs))
-		for _, sr := range srs {
-			spec, specVer, _, _ := e.St.LatestSpec(featureID, sr.ID)
-			trace := reqByID[sr.RequirementID]
-			srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
-			plan := e.renderPlan(ctx, featureID, feat.Title, []model.Requirement{srReq},
-				[]string{sr.RepoName}, spec, specVer, tplContent)
-			ver, err := e.St.SavePlan(featureID, sr.ID, plan)
-			if err != nil {
-				return nil, err
-			}
-			plans = append(plans, map[string]any{
-				"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "plan_version": ver,
-			})
+	plans := make([]map[string]any, 0, len(srs))
+	for _, sr := range srs {
+		spec, specVer, _, _ := e.St.LatestSpec(featureID, sr.ID)
+		trace := reqByID[sr.RequirementID]
+		srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
+		plan := e.renderPlan(ctx, featureID, feat.Title, []model.Requirement{srReq},
+			[]string{sr.RepoName}, spec, specVer, tplContent)
+		ver, err := e.St.SavePlan(featureID, sr.ID, plan)
+		if err != nil {
+			return nil, err
 		}
-		return map[string]any{"sharded": true, "plans": plans,
-			"template": tplName, "template_version": tplVer}, nil
+		plans = append(plans, map[string]any{
+			"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "plan_version": ver,
+		})
 	}
-
-	// legacy path: feature-level single document.
-	spec, specVer, _, _ := e.St.LatestSpec(featureID, 0)
-	repoIDs, _ := e.St.FeatureRepoIDs(featureID)
-	repos, _ := e.St.ListRepos(0)
-	repoNames := []string{}
-	for _, rid := range repoIDs {
-		for _, r := range repos {
-			if r.ID == rid {
-				repoNames = append(repoNames, r.Name)
-			}
-		}
-	}
-	plan := e.renderPlan(ctx, featureID, feat.Title, reqs, repoNames, spec, specVer, tplContent)
-	ver, err := e.St.SavePlan(featureID, 0, plan)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"sharded": false, "plan_version": ver,
-		"plans":            []map[string]any{{"system_requirement_id": 0, "repo_id": 0, "plan_version": ver}},
-		"template":         tplName,
-		"template_version": tplVer}, nil
+	return map[string]any{"sharded": true, "plans": plans,
+		"template": tplName, "template_version": tplVer}, nil
 }
 
-// renderPlan renders one plan document (shared by shard and legacy): Phase 1/2 shared infrastructure +
-// Phase 3+ tasks organized by requirement unit (shard = single system requirement, legacy = all items).
+// renderPlan renders one plan document: Phase 1/2 shared infrastructure +
+// Phase 3+ tasks organized by requirement unit (one shard = a single system requirement).
 func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle string,
 	reqs []model.Requirement, repoNames []string, spec string, specVer int, tplContent string) string {
 	// Phase 1/2: Setup + Foundational (shared infrastructure)
@@ -1037,15 +987,10 @@ func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle s
 
 // ---------- B6 Generate test cases (into A5) ----------
 
-// b6TestCases generates test cases (spec §9.4 e): feature has system requirements -> emit cases per system-
-// requirement shard; the TestCase carries system_requirement_id with RequirementID double-filled for tracing
-// (RequirementID=0 when the shard has no corresponding item); old features without system requirements fall back
-// to the item-level path (behavior unchanged, SystemRequirementID=0).
+// b6TestCases generates test cases (spec §9.4 e): emit cases per system-requirement shard; the TestCase
+// carries system_requirement_id with RequirementID double-filled for tracing (RequirementID=0 when the
+// shard has no corresponding item). No system requirements = hard error (B4 already guarantees they exist).
 func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[string]any, error) {
-	reqs, err := e.St.ListRequirements(featureID)
-	if err != nil {
-		return nil, err
-	}
 	env := e.St.ProbeSummary()
 	created := []int64{}
 	// For the B6 rule fallback, prefer rendering via the testcase template (A6: template wiring, version from the run pin).
@@ -1069,26 +1014,17 @@ func (e *Engine) b6TestCases(ctx context.Context, featureID, runID int64) (map[s
 	}
 
 	srs, _ := e.St.ListSystemRequirements(featureID)
-	if len(srs) > 0 {
-		for i, sr := range srs {
-			cases := e.genCasesForSource(ctx, i+1, sr.Title, sr.Description, env,
-				sr.RequirementID, sr.ID, testcaseTpl, tplErr)
-			if err := persist(cases); err != nil {
-				return nil, err
-			}
-		}
-		return map[string]any{"case_count": len(created), "sharded": true,
-			"template": tplName, "template_version": tplVer}, nil
+	if len(srs) == 0 {
+		return nil, fmt.Errorf("feature %d has no system requirements: test cases hang on shards only (B4 must run first)", featureID)
 	}
-
-	for i, r := range reqs {
-		cases := e.genCasesForSource(ctx, i+1, r.Title, r.Description, env,
-			r.ID, 0, testcaseTpl, tplErr)
+	for i, sr := range srs {
+		cases := e.genCasesForSource(ctx, i+1, sr.Title, sr.Description, env,
+			sr.RequirementID, sr.ID, testcaseTpl, tplErr)
 		if err := persist(cases); err != nil {
 			return nil, err
 		}
 	}
-	return map[string]any{"case_count": len(created), "sharded": false,
+	return map[string]any{"case_count": len(created), "sharded": true,
 		"template": tplName, "template_version": tplVer}, nil
 }
 
@@ -1099,9 +1035,9 @@ var b6Kinds = []struct{ title, given, when, expected, priority string }{
 	{"Error Path", "构造非法输入或依赖故障", "触发校验失败/依赖超时/DB 不可用", "返回明确错误码，不产生脏数据", "P2"},
 }
 
-// genCasesForSource generates cases for one requirement unit (item or system-requirement shard): LLM first,
+// genCasesForSource generates cases for one requirement unit (a system-requirement shard): LLM first,
 // rule fallback renders via the testcase template; usID is the User Story ordinal; reqID/srID are the double-filled
-// trace fields (spec §9.4 e: shard path reqID = source item (0 = none); legacy path fills reqID only).
+// trace fields (spec §9.4 e: reqID = source item, 0 = none when the shard is a purely technical requirement).
 func (e *Engine) genCasesForSource(ctx context.Context, usID int, title, desc, env string,
 	reqID, srID int64, testcaseTpl string, tplErr error) []model.TestCase {
 	var cases []model.TestCase
@@ -1167,9 +1103,9 @@ func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]mo
 
 // ---------- B7 Acceptance: requirement x case coverage matrix ----------
 
-// b7Acceptance: acceptance matrix (spec §9.4 f): feature has system requirements -> the aggregation key becomes
-// bySysReq[SystemRequirementID], the matrix's primary rows = system requirements (grouped by repo),
-// summarized up to the requirement level; old features without system requirements fall back to byReq (behavior unchanged).
+// b7Acceptance: acceptance matrix (spec §9.4 f): the aggregation key is bySysReq[SystemRequirementID],
+// the matrix's primary rows = system requirements (grouped by repo), summarized up to the requirement
+// level. No system requirements = hard error (B4 already guarantees they exist).
 func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]any, error) {
 	reqs, err := e.St.ListRequirements(featureID)
 	if err != nil {
@@ -1177,86 +1113,41 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 	}
 	cases, _ := e.St.ListTestCases(featureID, 0)
 	srs, _ := e.St.ListSystemRequirements(featureID)
+	if len(srs) == 0 {
+		return nil, fmt.Errorf("feature %d has no system requirements: acceptance hangs on shards only (B4 must run first)", featureID)
+	}
 
 	var sb strings.Builder
 	uncovered := 0
-	if len(srs) > 0 {
-		bySysReq := map[int64][]model.TestCase{}
-		legacyCases := []model.TestCase{} // legacy cases not attached to shards (item-level, migration-window residue)
-		for _, c := range cases {
-			if c.SystemRequirementID > 0 {
-				bySysReq[c.SystemRequirementID] = append(bySysReq[c.SystemRequirementID], c)
-			} else {
-				legacyCases = append(legacyCases, c)
-			}
+	bySysReq := map[int64][]model.TestCase{}
+	for _, c := range cases {
+		if c.SystemRequirementID > 0 {
+			bySysReq[c.SystemRequirementID] = append(bySysReq[c.SystemRequirementID], c)
 		}
-		sb.WriteString("# 验收报告：系统需求 × 用例矩阵\n\n")
-		// primary rows = system requirements, grouped by repo (spec §9.8: shard reports are grouped by repo)
-		repoOrder := []string{}
-		byRepo := map[string][]model.SystemRequirement{}
-		for _, sr := range srs {
-			name := sr.RepoName
-			if name == "" {
-				name = fmt.Sprintf("repo#%d", sr.RepoID)
-			}
-			if _, ok := byRepo[name]; !ok {
-				repoOrder = append(repoOrder, name)
-			}
-			byRepo[name] = append(byRepo[name], sr)
+	}
+	sb.WriteString("# 验收报告：系统需求 × 用例矩阵\n\n")
+	// primary rows = system requirements, grouped by repo (spec §9.8: shard reports are grouped by repo)
+	repoOrder := []string{}
+	byRepo := map[string][]model.SystemRequirement{}
+	for _, sr := range srs {
+		name := sr.RepoName
+		if name == "" {
+			name = fmt.Sprintf("repo#%d", sr.RepoID)
 		}
-		for _, repoName := range repoOrder {
-			fmt.Fprintf(&sb, "## 微服务 %s\n\n", repoName)
-			for _, sr := range byRepo[repoName] {
-				cs := bySysReq[sr.ID]
-				trace := ""
-				if sr.RequirementID > 0 {
-					trace = fmt.Sprintf("（溯源条目 #%d %s）", sr.RequirementID, sr.RequirementTitle)
-				}
-				fmt.Fprintf(&sb, "### %s %s\n\n", sr.Title, trace)
-				if len(cs) == 0 {
-					uncovered++
-					sb.WriteString("**未覆盖** ⚠️\n\n")
-					continue
-				}
-				writeCaseLines(&sb, cs)
-			}
+		if _, ok := byRepo[name]; !ok {
+			repoOrder = append(repoOrder, name)
 		}
-		// summarize up to the requirement level
-		sb.WriteString("## 需求条目汇总\n\n")
-		srsByReq := map[int64][]model.SystemRequirement{}
-		for _, sr := range srs {
+		byRepo[name] = append(byRepo[name], sr)
+	}
+	for _, repoName := range repoOrder {
+		fmt.Fprintf(&sb, "## 微服务 %s\n\n", repoName)
+		for _, sr := range byRepo[repoName] {
+			cs := bySysReq[sr.ID]
+			trace := ""
 			if sr.RequirementID > 0 {
-				srsByReq[sr.RequirementID] = append(srsByReq[sr.RequirementID], sr)
+				trace = fmt.Sprintf("（溯源条目 #%d %s）", sr.RequirementID, sr.RequirementTitle)
 			}
-		}
-		for _, r := range reqs {
-			srOf := srsByReq[r.ID]
-			if len(srOf) == 0 {
-				fmt.Fprintf(&sb, "- %s：无系统需求分片\n", r.Title)
-				continue
-			}
-			covered := 0
-			for _, sr := range srOf {
-				if len(bySysReq[sr.ID]) > 0 {
-					covered++
-				}
-			}
-			fmt.Fprintf(&sb, "- %s：系统需求 %d 条，已覆盖 %d 条\n", r.Title, len(srOf), covered)
-		}
-		if len(legacyCases) > 0 {
-			sb.WriteString("\n## 条目级存量用例（未挂分片）\n\n")
-			writeCaseLines(&sb, legacyCases)
-		}
-		fmt.Fprintf(&sb, "\n未覆盖系统需求数：%d\n", uncovered)
-	} else {
-		byReq := map[int64][]model.TestCase{}
-		for _, c := range cases {
-			byReq[c.RequirementID] = append(byReq[c.RequirementID], c)
-		}
-		sb.WriteString("# 验收报告：需求 × 用例矩阵\n\n")
-		for _, r := range reqs {
-			cs := byReq[r.ID]
-			fmt.Fprintf(&sb, "## %s\n\n", r.Title)
+			fmt.Fprintf(&sb, "### %s %s\n\n", sr.Title, trace)
 			if len(cs) == 0 {
 				uncovered++
 				sb.WriteString("**未覆盖** ⚠️\n\n")
@@ -1264,8 +1155,30 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 			}
 			writeCaseLines(&sb, cs)
 		}
-		fmt.Fprintf(&sb, "\n未覆盖需求条目数：%d\n", uncovered)
 	}
+	// summarize up to the requirement level
+	sb.WriteString("## 需求条目汇总\n\n")
+	srsByReq := map[int64][]model.SystemRequirement{}
+	for _, sr := range srs {
+		if sr.RequirementID > 0 {
+			srsByReq[sr.RequirementID] = append(srsByReq[sr.RequirementID], sr)
+		}
+	}
+	for _, r := range reqs {
+		srOf := srsByReq[r.ID]
+		if len(srOf) == 0 {
+			fmt.Fprintf(&sb, "- %s：无系统需求分片\n", r.Title)
+			continue
+		}
+		covered := 0
+		for _, sr := range srOf {
+			if len(bySysReq[sr.ID]) > 0 {
+				covered++
+			}
+		}
+		fmt.Fprintf(&sb, "- %s：系统需求 %d 条，已覆盖 %d 条\n", r.Title, len(srOf), covered)
+	}
+	fmt.Fprintf(&sb, "\n未覆盖系统需求数：%d\n", uncovered)
 	report := sb.String()
 	if e.LLM.Available() {
 		if summarized, err := e.LLM.Complete(ctx,
@@ -1375,12 +1288,11 @@ func contentChecksum(content string) string {
 }
 
 // archiveFrozenSpecs writes one immutable frozen_spec knowledge record per shard: the latest frozen
-// version of every system-requirement shard plus the legacy NULL group (store.LatestFrozenSpecShards
-// has exactly those NULL-safe semantics). SourceID is the shard identity (system_requirement_id, the
-// legacy NULL group archives under 0) and the title carries the feature title and frozen version for
-// the archive timeline. Re-freezing unchanged content dedupes on (source_type, source_id, checksum)
-// inside SaveKnowledgeRecord. Per-row failures are collected so one bad shard cannot drop the others;
-// the caller logs the joined error without blocking the gate.
+// version of every system-requirement shard. SourceID is the shard identity (system_requirement_id)
+// and the title carries the feature title and frozen version for the archive timeline. Re-freezing
+// unchanged content dedupes on (source_type, source_id, checksum) inside SaveKnowledgeRecord.
+// Per-row failures are collected so one bad shard cannot drop the others; the caller logs the joined
+// error without blocking the gate.
 func (e *Engine) archiveFrozenSpecs(featureID int64) error {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
@@ -1392,10 +1304,7 @@ func (e *Engine) archiveFrozenSpecs(featureID int64) error {
 	}
 	var errs []error
 	for _, sh := range shards {
-		srcID := int64(0) // legacy feature-level NULL shard archives under identity 0
-		if sh.SystemRequirementID != nil {
-			srcID = *sh.SystemRequirementID
-		}
+		srcID := sh.SystemRequirementID
 		rec := &model.KnowledgeRecord{
 			SourceType:  "frozen_spec",
 			SourceID:    srcID,

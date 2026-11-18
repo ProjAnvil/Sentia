@@ -5152,7 +5152,7 @@ func (s *Server) handleRerunNode(c *fiber.Ctx) error {
 }
 
 // handleArtifacts aggregates all artifacts of a feature (spec/plan/reports/test cases/release records).
-// spec/plan take the latest row (in the shard era = the latest shard row; legacy feature-row behavior unchanged).
+// spec/plan take the latest shard row.
 func (s *Server) handleArtifacts(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
 	spec, specVer, specFrozen, _ := s.St.LatestSpec(fid, 0)
@@ -5358,8 +5358,8 @@ var _ = time.Now
 // upload spec §7); the vision transcription stage in prdtranscribe.go (§4).
 
 // handleSaveSpec saves a manually revised spec as a new version (an edit channel besides B4-rejection re-runs).
-// body.system_requirement_id>0 writes that shard (version increments within the shard); the default writes
-// the legacy feature-level full document (NULL group, pre-shard behavior).
+// body.system_requirement_id>0 (required) writes that shard; version increments within the shard —
+// specs hang on system-requirement shards only.
 func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6
@@ -5373,7 +5373,10 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil || body.Content == "" {
 		return bodyErr(c, errors.New("content must not be empty"))
 	}
-	if body.SystemRequirementID > 0 {
+	if body.SystemRequirementID <= 0 {
+		return bodyErr(c, errors.New("system_requirement_id is required (specs hang on system-requirement shards)"))
+	}
+	{
 		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
@@ -5386,10 +5389,7 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
-	title := fmt.Sprintf("Spec v%d", ver)
-	if body.SystemRequirementID > 0 {
-		title = fmt.Sprintf("Spec SR%d v%d", body.SystemRequirementID, ver)
-	}
+	title := fmt.Sprintf("Spec SR%d v%d", body.SystemRequirementID, ver)
 	s.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: id,
 		Title: title, Text: body.Content})
 	s.St.Audit(u.ID, u.Name, "spec.update", "feature", id,
@@ -5398,7 +5398,7 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 }
 
 // handleSavePlan saves a manually revised plan as a new version (B5 acceptance: developers may edit tasks and dependencies).
-// body.system_requirement_id>0 writes that shard's plan (symmetric with B5 shards, spec §9.4 g).
+// body.system_requirement_id>0 (required) writes that shard's plan (symmetric with B5 shards, spec §9.4 g).
 func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.requireProject(c, "prd:write", s.projectOfFeature(id)) // DR6
@@ -5412,7 +5412,10 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil || body.Content == "" {
 		return bodyErr(c, errors.New("content must not be empty"))
 	}
-	if body.SystemRequirementID > 0 {
+	if body.SystemRequirementID <= 0 {
+		return bodyErr(c, errors.New("system_requirement_id is required (plans hang on system-requirement shards)"))
+	}
+	{
 		sr, err := s.St.GetSystemRequirement(body.SystemRequirementID)
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
@@ -5432,8 +5435,7 @@ func (s *Server) handleSavePlan(c *fiber.Ctx) error {
 
 // handleListSpecs lists spec versions (spec §9.4 b): ?system_requirement_id=N fetches only
 // that shard; the default fetches all shards. Rows carry shard-dimension fields (system_requirement_id /
-// repo_id / repo_name / title) so the frontend can group by shard (the response stays a flat list;
-// purely additive fields for legacy consumers).
+// repo_id / repo_name / title) so the frontend can group by shard (the response stays a flat list).
 func (s *Server) handleListSpecs(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	srID, _ := strconv.ParseInt(c.Query("system_requirement_id"), 10, 64)

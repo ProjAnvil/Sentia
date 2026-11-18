@@ -1,6 +1,7 @@
 // spec_shards_test.go: store-layer tests for the spec/plan shard read-write family (material association spec §9.4 a/b/g)
 // — version incrementing within a system requirement, per-shard freezing, shard-dimension queries,
-// LatestSpec/LatestPlan/GetSpecVersion shard positioning, and legacy NULL-group fallback compatibility.
+// LatestSpec/LatestPlan/GetSpecVersion shard positioning. Specs and plans hang on system-requirement
+// shards only; there is no feature-level whole-document scope.
 package store
 
 import (
@@ -84,9 +85,9 @@ func TestMigrateAddsShardColumnToLegacyDB(t *testing.T) {
 	if list[0].SystemRequirementID != 0 || list[0].Version != 3 || list[0].Content != "旧 spec" || !list[0].Frozen {
 		t.Fatalf("存量行应归入 legacy NULL 组且字段不变: %+v", list[0])
 	}
-	// Writes after migration: the legacy group's version starts from the legacy maximum (continuing within the NULL group).
-	if v, err := s.SaveSpec(7, 0, "新 legacy", false); err != nil || v != 4 {
-		t.Fatalf("legacy 组 version 应延续为 v4, got %d %v", v, err)
+	// Whole-document writes are rejected: specs hang on system-requirement shards only.
+	if _, err := s.SaveSpec(7, 0, "新 legacy", false); err == nil {
+		t.Fatal("SaveSpec(0) 应拒绝（spec 只挂系统需求分片）")
 	}
 	// Second open is idempotent (no repeated ALTER, no error).
 	s2, err := OpenPlain(path, nil)
@@ -115,8 +116,8 @@ func shardFixture(t *testing.T, s *Store) (f *model.Feature, sr1, sr2 *model.Sys
 }
 
 // TestSpecShardVersionIncrementWithinSystemRequirement spec §9.4 a: version incrementing
-// changes from within-feature to within-system-requirement — the two shards each start at v1, and the legacy NULL group
-// counts independently; ListSpecs filters by shard and lists everything (with repo projection).
+// is within-system-requirement — the two shards each start at v1; ListSpecs filters by shard
+// and lists everything (with repo projection).
 func TestSpecShardVersionIncrementWithinSystemRequirement(t *testing.T) {
 	s := openMaterialStore(t)
 	ensureSpecPlanTables(t, s)
@@ -131,9 +132,6 @@ func TestSpecShardVersionIncrementWithinSystemRequirement(t *testing.T) {
 	if v, err := s.SaveSpec(f.ID, sr2.ID, "sr2-v1", false); err != nil || v != 1 {
 		t.Fatalf("sr2 首版应重新从 v1 起（分片内递增）, got %d %v", v, err)
 	}
-	if v, err := s.SaveSpec(f.ID, 0, "legacy-v1", false); err != nil || v != 1 {
-		t.Fatalf("legacy NULL 组应独立从 v1 起, got %d %v", v, err)
-	}
 
 	// Shard filter: sr1 has only the v2 and v1 rows (v descending).
 	list, err := s.ListSpecs(f.ID, sr1.ID)
@@ -146,33 +144,26 @@ func TestSpecShardVersionIncrementWithinSystemRequirement(t *testing.T) {
 	if list[0].RepoName != "order-svc" || list[0].RepoID == 0 || list[0].Title == "" {
 		t.Fatalf("sr1 行应带 repo 投影与分片标题: %+v", list[0])
 	}
-	// Full list: 4 rows, legacy rows with system_requirement_id=0.
+	// Full list: 3 shard rows.
 	all, _ := s.ListSpecs(f.ID, 0)
-	if len(all) != 4 {
-		t.Fatalf("全量应 4 行, got %d", len(all))
+	if len(all) != 3 {
+		t.Fatalf("全量应 3 行, got %d", len(all))
 	}
-	legacySeen := false
 	for _, row := range all {
 		if row.SystemRequirementID == 0 {
-			legacySeen = true
-			if row.RepoName != "" || row.Title != "" {
-				t.Fatalf("legacy 行不应有分片投影: %+v", row)
-			}
+			t.Fatalf("不应存在整档行: %+v", row)
 		}
-	}
-	if !legacySeen {
-		t.Fatal("全量列表应包含 legacy NULL 行")
 	}
 }
 
 // TestFreezeSpecPerShard spec §9.4 b: FreezeSpec freezes the given shard's latest version;
-// FreezeAllSpecShards freezes each shard's latest version shard by shard (older versions not frozen; same rule for the legacy group).
+// FreezeAllSpecShards freezes each shard's latest version shard by shard (older versions not frozen).
 func TestFreezeSpecPerShard(t *testing.T) {
 	s := openMaterialStore(t)
 	ensureSpecPlanTables(t, s)
 	f, sr1, sr2 := shardFixture(t, s)
 
-	// sr1 two versions + sr2 one version + legacy one version
+	// sr1 two versions + sr2 one version
 	if _, err := s.SaveSpec(f.ID, sr1.ID, "sr1-v1", false); err != nil {
 		t.Fatal(err)
 	}
@@ -180,9 +171,6 @@ func TestFreezeSpecPerShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.SaveSpec(f.ID, sr2.ID, "sr2-v1", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SaveSpec(f.ID, 0, "legacy-v1", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,7 +184,7 @@ func TestFreezeSpecPerShard(t *testing.T) {
 		t.Fatalf("FreezeSpec(sr1) 后 sr1=%v(应冻结) sr2=%v(应未冻结)", v1Frozen, v2Frozen)
 	}
 
-	// After sr2 publishes v2, FreezeAllSpecShards: each shard (including the legacy group) freezes its latest version.
+	// After sr2 publishes v2, FreezeAllSpecShards: each shard freezes its latest version.
 	if _, err := s.SaveSpec(f.ID, sr2.ID, "sr2-v2", false); err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +203,6 @@ func TestFreezeSpecPerShard(t *testing.T) {
 	if got := frozen[sr2.ID]; !got[0] || got[1] {
 		t.Fatalf("sr2 冻结位不符（最新应冻/旧版不冻）: %v", got)
 	}
-	if got := frozen[0]; !got[0] {
-		t.Fatalf("legacy 组最新版应冻结: %v", got)
-	}
 
 	// Shard snapshot source: LatestFrozenSpecShard takes sr2's latest frozen version (v2).
 	content, ver, err := s.LatestFrozenSpecShard(f.ID, sr2.ID)
@@ -227,8 +212,8 @@ func TestFreezeSpecPerShard(t *testing.T) {
 }
 
 // TestLatestSpecPlanShardScopes spec §9.4 b/g: LatestSpec/LatestPlan shard positioning;
-// GetSpecVersion must carry the shard dimension when version numbers overlap across shards of the same feature; LatestPlan
-// falls back to the legacy NULL group when there is no shard plan (migration-window compatibility).
+// GetSpecVersion must carry the shard dimension when version numbers overlap across shards of the
+// same feature; a shard without a plan errors (plans hang on shards only).
 func TestLatestSpecPlanShardScopes(t *testing.T) {
 	s := openMaterialStore(t)
 	ensureSpecPlanTables(t, s)
@@ -262,15 +247,11 @@ func TestLatestSpecPlanShardScopes(t *testing.T) {
 	if p, err := s.LatestPlan(f.ID, sr1.ID); err != nil || p != "plan-sr1-v2" {
 		t.Fatalf("LatestPlan(sr1) = (%q,%v), want plan-sr1-v2", p, err)
 	}
-	// sr2 has no shard plan and the feature has no legacy plan → error
+	// sr2 has no shard plan → error; whole-document writes are rejected outright.
 	if _, err := s.LatestPlan(f.ID, sr2.ID); err == nil {
 		t.Fatal("sr2 无任何 plan 应报错")
 	}
-	// After adding a legacy plan, sr2 falls back and hits (migration window: B5 only ever produced feature-level plans)
-	if _, err := s.SavePlan(f.ID, 0, "plan-legacy"); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := s.LatestPlan(f.ID, sr2.ID); err != nil || p != "plan-legacy" {
-		t.Fatalf("LatestPlan(sr2) 应回退 legacy 组, got (%q,%v)", p, err)
+	if _, err := s.SavePlan(f.ID, 0, "plan-legacy"); err == nil {
+		t.Fatal("SavePlan(0) 应拒绝（plan 只挂系统需求分片）")
 	}
 }

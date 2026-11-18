@@ -195,11 +195,12 @@ func seedSpecRow(t *testing.T, s *Store, featureID int64, srID *int64, content s
 func TestLatestFrozenSpecShards(t *testing.T) {
 	s := openKnowledgeStore(t)
 	sr1 := int64(1)
-	// Feature 9, two shards: sr=1 has v1 and v2 both frozen; the NULL group has v3 frozen
-	// and v2 unfrozen. Expected per shard: the highest frozen version only.
+	// Feature 9: sr=1 has v1 and v2 both frozen (highest frozen version wins); NULL-group rows
+	// are not shards and must be excluded. sr=2 has an unfrozen v1 only -> no row.
+	sr2 := int64(2)
 	seedSpecRow(t, s, 9, &sr1, "sr1-v1", 1, true)
 	seedSpecRow(t, s, 9, &sr1, "sr1-v2", 2, true)
-	seedSpecRow(t, s, 9, nil, "null-v2", 2, false)
+	seedSpecRow(t, s, 9, &sr2, "sr2-v1", 1, false)
 	seedSpecRow(t, s, 9, nil, "null-v3", 3, true)
 	// Another feature's frozen shard must not leak into feature 9's result.
 	seedSpecRow(t, s, 10, &sr1, "other-feature", 5, true)
@@ -208,24 +209,12 @@ func TestLatestFrozenSpecShards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("rows: want 2 (one per shard), got %d: %+v", len(got), got)
+	if len(got) != 1 {
+		t.Fatalf("rows: want 1 (sr=1 only), got %d: %+v", len(got), got)
 	}
-	byShard := map[int64]FrozenSpecRow{}
-	for _, r := range got {
-		key := int64(0)
-		if r.SystemRequirementID != nil {
-			key = *r.SystemRequirementID
-		}
-		byShard[key] = r
-	}
-	sr1Row, ok := byShard[1]
-	if !ok || sr1Row.Version != 2 || sr1Row.Content != "sr1-v2" || sr1Row.ID == 0 {
-		t.Fatalf("shard sr=1: want (sr1-v2, v2, id>0), got %+v", sr1Row)
-	}
-	nullRow, ok := byShard[0]
-	if !ok || nullRow.Version != 3 || nullRow.Content != "null-v3" || nullRow.SystemRequirementID != nil {
-		t.Fatalf("NULL shard: want (null-v3, v3, nil sr), got %+v", nullRow)
+	r := got[0]
+	if r.SystemRequirementID != 1 || r.Version != 2 || r.Content != "sr1-v2" || r.ID == 0 {
+		t.Fatalf("shard sr=1: want (sr1-v2, v2, id>0), got %+v", r)
 	}
 }
 
