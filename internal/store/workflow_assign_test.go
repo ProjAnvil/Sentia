@@ -105,12 +105,17 @@ func TestListAllRunsAggregation(t *testing.T) {
 		t.Fatalf("status=running must not filter, got %d rows", len(all))
 	}
 
-	// The assignee marker surfaces in the aggregate once written.
-	if err := s.SetNodeAssignee(waiting.ID, "B4", "arch-dana"); err != nil {
+	// The assignee marker surfaces in the aggregate once written (id-keyed: the name
+	// resolves through the users join).
+	archDana := &model.User{Email: "arch-dana@t.local", Name: "arch-dana"}
+	if err := s.db.Create(archDana).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeAssignee(waiting.ID, "B4", archDana.ID); err != nil {
 		t.Fatal(err)
 	}
 	gated, _ = s.ListAllRuns("waiting_gate")
-	if len(gated) != 1 || gated[0].Current == nil || gated[0].Current.Assignee != "arch-dana" {
+	if len(gated) != 1 || gated[0].Current == nil || gated[0].Current.Assignee != "arch-dana" || gated[0].Current.AssigneeID != archDana.ID {
 		t.Fatalf("assignee not surfaced in aggregate: %+v", gated)
 	}
 }
@@ -126,17 +131,17 @@ func TestSetNodeAssigneeGuards(t *testing.T) {
 	}
 
 	// Non-waiting node (B5 is pending): rejected with the gate sentinel.
-	if err := s.SetNodeAssignee(run.ID, "B5", "dana"); err == nil || !errors.Is(err, ErrGateNotWaiting) {
+	if err := s.SetNodeAssignee(run.ID, "B5", 1); err == nil || !errors.Is(err, ErrGateNotWaiting) {
 		t.Fatalf("pending node assign = %v, want ErrGateNotWaiting", err)
 	}
 
 	// Unknown node row: ErrNotFound.
-	if err := s.SetNodeAssignee(run.ID, "B9", "dana"); err == nil || !errors.Is(err, ErrNotFound) {
+	if err := s.SetNodeAssignee(run.ID, "B9", 1); err == nil || !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown node assign = %v, want ErrNotFound", err)
 	}
 
 	// Unknown run: ErrNotFound as well (via the GetNode fallback).
-	if err := s.SetNodeAssignee(9999, "B4", "dana"); err == nil || !errors.Is(err, ErrNotFound) {
+	if err := s.SetNodeAssignee(9999, "B4", 1); err == nil || !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown run assign = %v, want ErrNotFound", err)
 	}
 
@@ -144,17 +149,25 @@ func TestSetNodeAssigneeGuards(t *testing.T) {
 	if _, err := s.SetNodeStatus(run.ID, "B4", "waiting_gate", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetNodeAssignee(run.ID, "B4", "dana"); err != nil {
+	dana := &model.User{Email: "dana@t.local", Name: "dana"}
+	erin := &model.User{Email: "erin@t.local", Name: "erin"}
+	if err := s.db.Create(dana).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Create(erin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeAssignee(run.ID, "B4", dana.ID); err != nil {
 		t.Fatalf("waiting gate assign: %v", err)
 	}
 	node, err := s.GetNode(run.ID, "B4")
-	if err != nil || node.Assignee != "dana" {
+	if err != nil || node.AssigneeID != dana.ID {
 		t.Fatalf("assignee not persisted: %+v %v", node, err)
 	}
-	if err := s.SetNodeAssignee(run.ID, "B4", "erin"); err != nil {
+	if err := s.SetNodeAssignee(run.ID, "B4", erin.ID); err != nil {
 		t.Fatal(err)
 	}
-	if node, _ = s.GetNode(run.ID, "B4"); node.Assignee != "erin" {
-		t.Fatalf("re-assign should overwrite, got %q", node.Assignee)
+	if node, _ = s.GetNode(run.ID, "B4"); node.AssigneeID != erin.ID {
+		t.Fatalf("re-assign should overwrite, got %d", node.AssigneeID)
 	}
 }

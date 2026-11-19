@@ -397,6 +397,15 @@ func (s *Store) ListRegistries() ([]model.PluginRegistry, error) {
 	return out, s.db.Order("id DESC").Find(&out).Error
 }
 
+// FindRegistryByName locates a registry row by name (nil, ErrNotFound-shaped when missing).
+func (s *Store) FindRegistryByName(name string) (*model.PluginRegistry, error) {
+	var r model.PluginRegistry
+	if err := s.db.Where("name = ?", name).First(&r).Error; err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
 // CreateRegistry registers a plugin source.
 func (s *Store) CreateRegistry(r *model.PluginRegistry) error {
 	r.CreatedAt = Now()

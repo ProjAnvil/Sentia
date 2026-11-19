@@ -1,10 +1,10 @@
-// 侧栏导航（sidebar IA 2026-11-12 §2/§7 重写）：分组二级菜单 + 手风琴 + 底部区。
+// 侧栏导航（sidebar IA 2026-11-19：旗舰区 + 产品/研发/测试/运维/元数据 五模块平铺，元数据双子块）。
 // 保形断言：nav aria-label 主导航 / header span.font-semibold 标题 / <lg 抽屉（开合+路由收起+同路由收起）/ label[for=nav-drawer]。
 import { test, expect } from '@playwright/test'
 import { login, PM, DEV, collectPageErrors } from './helpers'
 
 test.describe('侧栏导航', () => {
-  test('更名与分组结构：版本规划/业务需求在、迭代不在、研发流程/设计管理分组可见', async ({ page }) => {
+  test('分组结构：旗舰区置顶（问答/工作流）+ 五模块标签 + 元数据双子块', async ({ page }) => {
     await login(page, PM)
     const nav = page.getByRole('navigation', { name: '主导航' })
 
@@ -12,10 +12,20 @@ test.describe('侧栏导航', () => {
     await expect(nav.getByRole('link', { name: '版本规划', exact: true })).toBeVisible()
     await expect(nav.getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
     await expect(nav.getByRole('link', { name: '迭代', exact: true })).toHaveCount(0)
-    // 分组标签 li.menu-title（非链接，不扰 nav a 顺序）
-    await expect(nav.locator('li.menu-title')).toHaveText('研发流程')
-    // 设计管理为手风琴父级（summary，非链接）
-    await expect(nav.locator('summary', { hasText: '设计管理' })).toBeVisible()
+
+    // 链接序 = 旗舰区（问答、工作流）→ 五模块 → 元数据子块（首个链接必须是问答）
+    const texts = await nav.evaluate((el) => Array.from(el.querySelectorAll('a')).map((a) => (a.textContent || '').trim()))
+    expect(texts[0]).toBe('问答')
+    expect(texts[1]).toBe('工作流')
+    for (const want of ['版本规划', '业务需求', '系统需求', 'Spec 文档', 'Plan 文档', '测试用例', '缺陷管理', '发布记录', 'API 接口', '服务与代码库', '知识库']) {
+      expect(texts).toContain(want)
+    }
+    // 分组标签 li.menu-title（非链接）：五模块 + 元数据（rail 无 sr-only 的可见态）
+    const titles = await nav.locator('li.menu-title').allInnerTexts()
+    for (const want of ['产品', '研发', '测试', '运维', '元数据']) expect(titles.join('\n')).toContain(want)
+    // 元数据双子块头（设计管理/物料管理，非 summary 手风琴——2026-11-19 平铺）
+    await expect(nav.locator('[data-testid="nav-sub-design"]')).toBeVisible()
+    await expect(nav.locator('[data-testid="nav-sub-materials"]')).toBeVisible()
     // D2：dashboard 菜单下线——主导航不再有「仪表盘」链接（'/' 页面与标题保留）
     await expect(nav.getByRole('link', { name: '仪表盘' })).toHaveCount(0)
   })
@@ -37,13 +47,7 @@ test.describe('侧栏导航', () => {
     await expect(page).toHaveURL(/\/features$/)
     await expect(headerTitle).toHaveText('业务需求')
 
-    // 手风琴：设计管理分组展开→子项可见（缓存设计/API 接口）；再点收起→子项隐藏
-    await nav.locator('summary', { hasText: '设计管理' }).click()
-    await expect(nav.getByRole('link', { name: '缓存设计', exact: true })).toBeVisible()
-    await nav.locator('summary', { hasText: '设计管理' }).click()
-    await expect(nav.getByRole('link', { name: '缓存设计', exact: true })).toBeHidden()
-    // 重新展开后进入子页（active 子项自动展开，§6）
-    await nav.locator('summary', { hasText: '设计管理' }).click()
+    // 元数据·设计管理子块：平铺直链（无手风琴开合）→ API 接口子页
     await nav.getByRole('link', { name: 'API 接口', exact: true }).click()
     await expect(page).toHaveURL(/\/apis$/)
     await expect(headerTitle).toHaveText('API 接口')

@@ -18,22 +18,22 @@ test.describe('RBAC v2', () => {
     expect(tc.status()).toBe(403)
   })
 
-  test('dev：不见系统级设置页，项目实体页在、物料三菜单不在', async ({ page }) => {
+  test('dev：不见系统级设置页，项目实体页在、物料三菜单只读可见', async ({ page }) => {
     await login(page, DEV)
     const h = await authHeaders(page)
     const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
     const keys = menus.map((m: any) => m.key)
     for (const k of ['llm', 'plugins', 'org', 'audit']) expect(keys).not.toContain(k)
     for (const k of ['features', 'templates']) expect(keys).toContain(k)
-    // 物料域 material:write（spec D4）：dev 曾经 entity:write 可见 repos/projects，现收窄不可见
-    for (const k of ['projects', 'repos', 'databases']) expect(keys).not.toContain(k)
+    // 只读可见裁决（2026-11-19）：物料三菜单挂 feature:read——dev 可见（页面写门槛仍 material:write）
+    for (const k of ['projects', 'repos', 'databases']) expect(keys).toContain(k)
     // 深链兜底：大模型设置不可见 → 重定向到第一个可见分区
     await page.goto('/settings/integrations')
     await page.waitForTimeout(600)
     expect(page.url()).not.toContain('/settings/integrations')
   })
 
-  test('pm：业务区在、系统级设置不在、物料三菜单不在（D4 收窄）', async ({ page }) => {
+  test('pm：业务区在、系统级设置不在、物料三菜单只读可见', async ({ page }) => {
     await login(page, PM)
     const h = await authHeaders(page)
     const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
@@ -41,9 +41,8 @@ test.describe('RBAC v2', () => {
     expect(keys).not.toContain('llm')
     expect(keys).not.toContain('plugins')
     expect(keys).toContain('features')
-    // pm 是 owner（叠加 org:write/entity:write）但物料菜单 scope=global 纯全局判定：
-    // material:write 无叠加行 → 项目管理/服务与代码库/数据库三菜单不可见（S1 起）
-    for (const k of ['projects', 'repos', 'databases']) expect(keys).not.toContain(k)
+    // 只读可见裁决（2026-11-19）：pm 经 feature:read 见物料三菜单（页面写门槛仍 material:write）
+    for (const k of ['projects', 'repos', 'databases']) expect(keys).toContain(k)
   })
 
   test('project_admin：物料三菜单可见（material:write 唯一非 admin 持有组）', async ({ page }) => {
@@ -66,7 +65,7 @@ test.describe('RBAC v2', () => {
     const menus = await page.request.get('/api/menus', { headers: h }).then(unwrap)
     const keys = menus.map((m: any) => m.key)
     expect(keys).toContain('audit') // 架构全局 audit:read
-    expect(keys).not.toContain('repos') // S1 起 repos 为 material:write 全局判定，owner 叠加不再放行
+    expect(keys).toContain('repos') // 只读可见（2026-11-19 裁决）：arch 经 feature:read 见物料菜单
     expect(keys).not.toContain('llm')
   })
 
@@ -131,9 +130,9 @@ test.describe('RBAC v2', () => {
     await expect(page.locator('dialog[open]')).toHaveCount(0)
 
     // 关闭该 toast，为键盘路径清场（避免 dedup 合并掩盖；页面可能同时有扫描 adopt 提示，
-    // 限定到「权限」文案的那一条）
-    await page.locator('[role="status"]').filter({ hasText: /权限/ }).getByRole('button', { name: '关闭' }).click()
-    await expect(page.locator('[role="status"]').filter({ hasText: /权限/ })).toHaveCount(0)
+    // 限定到「权限」文案的那一条；.toast-item 避开页面级只读横幅的 role=alert）
+    await page.locator('.toast-item').filter({ hasText: /权限/ }).getByRole('button', { name: '关闭' }).click()
+    await expect(page.locator('.toast-item').filter({ hasText: /权限/ })).toHaveCount(0)
 
     // 键盘路径：aria-disabled 保持可聚焦，Tab 到位后 Enter 同样解释而非静默
     for (let i = 0; i < 30 && !(await add.evaluate((el) => el === document.activeElement)); i++) {

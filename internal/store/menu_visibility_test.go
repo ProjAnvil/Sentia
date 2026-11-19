@@ -235,12 +235,13 @@ func TestMenuVisibilityMatrixSnapshot(t *testing.T) {
 	for _, d := range snap.Derived {
 		derived[d.Role+"\x00"+d.MenuKey] = d.Visible
 	}
-	// development: features (feature:read=true) visible; repos (material:write=false, scope=global) not.
+	// development: features (feature:read=true) visible; repos rides the same feature:read
+	// read-only visibility (2026-11-19 ruling — the materials rows dropped from material:write).
 	if !derived["development\x00features"] {
 		t.Fatal("development×features 应派生可见")
 	}
-	if derived["development\x00repos"] {
-		t.Fatal("development×repos 全局 material:write=false 应派生不可见")
+	if !derived["development\x00repos"] {
+		t.Fatal("development×repos 应派生可见（只读可见, 2026-11-19 裁决）")
 	}
 	// probes is scope=project entity:write=false globally, but the seed owner/maintainer overlay widens
 	// entity:write — mirroring VisibleMenus' AllowedAnyProject branch for a single-group member.

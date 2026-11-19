@@ -1,5 +1,6 @@
 <template>
   <div>
+    <ReadOnlyBanner :visible="!canWrite" />
     <!-- Toolbar row (D3): filter bar left, actions right (ml-auto). Kept as the page's own
          row above the DataTable card — the #toolbar slot wraps its content in a right-pinned
          fit-content div, so a left filter group cannot span the row from inside it. -->
@@ -143,12 +144,13 @@
                     @click="scanForce(row)"
                   >{{ t('scv.forceAction') }}</button>
                 </li>
-                <!-- AI perception design (Task 10): entity:write gate; dispatch → 2s latest polling; done turns the menu item into "view draft" -->
+                <!-- AI perception design (Task 10): entity:write gate (its own canPerceive — the page's
+                     material:write canWrite must not widen/narrow this dispatch); done turns the item into "view draft" -->
                 <li>
                   <button
                     style="min-height: 36px"
-                    :class="{ 'text-primary': canWrite }"
-                    :disabled="!canWrite || perceivePhase(row.id) === 'running'"
+                    :class="{ 'text-primary': canPerceive }"
+                    :disabled="!canPerceive || perceivePhase(row.id) === 'running'"
                     @click="perceive(row)"
                   >
                     <span v-if="perceivePhase(row.id) === 'running'" class="loading loading-spinner loading-xs"></span>
@@ -344,6 +346,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
+import ReadOnlyBanner from '../ui/ReadOnlyBanner.vue'
 import { useServerPage } from '../ui/useServerPage'
 import { cachedLabelOf } from '../ui/entityKeys'
 import { useLongTask } from '../ui/useLongTask'
@@ -364,8 +367,13 @@ const RepoBrowser = defineAsyncComponent(() => import('../ui/RepoBrowser.vue'))
 const { t } = useI18n()
 
 const auth = useAuth()
-const canWrite = computed(() => auth.can('entity:write'))
-const deniedText = rbacDeniedText(['entity:write'])
+// Material-domain write gate (2026-11-19 read-only visibility ruling): the page is now visible
+// to every feature:read member; its repo-lifecycle writes follow the backend's material:write
+// (materials_guard_test contract) — development's entity:write must NOT grant repo CRUD here.
+const canWrite = computed(() => auth.can('material:write'))
+const deniedText = rbacDeniedText(['material:write'])
+// AI perception dispatch keeps its own entity:write gate (backend /perceive guard unchanged).
+const canPerceive = computed(() => auth.can('entity:write'))
 const project = useProject()
 // The unlinked badge shows only in the "all projects" view (with a specific project selected the backend filters strictly; unlinked rows don't appear)
 const isAllProjects = computed(() => project.projectId === 0)
@@ -693,7 +701,7 @@ async function pollPerceive(row: any, attempt: number) {
 }
 
 async function perceive(row: any) {
-  if (!canWrite.value) return
+  if (!canPerceive.value) return
   const state = perceiveStates.value[row.id]
   if (state?.phase === 'running') return // re-entrancy guard
   if (state?.phase === 'done' && state.path) return router.push(state.path) // "view draft" jumps to the design page

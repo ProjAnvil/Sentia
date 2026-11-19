@@ -4,8 +4,8 @@
 // no fork, no reject-target dropdown — gates are approve/reject(back one stage)/retry only, the
 // workflow launch entry lives on this page), the my-group badge (QA in testing hits the B6 gate),
 // and ADMIN assigning to QA → QA sees "assigned to me".
-// testing-gate 场景由 ADMIN API 级联造数（feature + run + 逐 gate 审批至 B6 等待），
-// 手法与 rbac.spec 的 fd-denied-expression 用例一致；finally 里删除 feature 级联清理。
+// testing-gate 场景由 ADMIN API 级联造数（feature + 真实上传的 PRD 文档（multipart md，B1 解析的输入）
+// + run + 逐 gate 审批至 B6 等待），手法与 rbac.spec 的 fd-denied-expression 用例一致；finally 里删除 feature 级联清理。
 import { test, expect } from '@playwright/test'
 import { login, QA, PADMIN, ADMIN, PM, authHeaders, expectToast, unwrap } from './helpers'
 
@@ -70,12 +70,19 @@ test.describe('工作流页面', () => {
     // the content panel defaults to the current stage (B1)
     const panel = demoRow.locator('[data-testid="wf-stage-panel"]')
     await expect(panel).toContainText('需求分析')
+    // B1 panel shape: product documents + AI key points; NO microservice attribution column
+    await expect(panel).toContainText('产品文档')
+    await expect(panel).toContainText('AI 要点提炼')
+    await expect(panel).not.toContainText('归属微服务')
     // the workflow launch entry sits in the page header
     await expect(page.locator('[data-testid="wf-start-btn"]')).toBeVisible()
   })
 
   test('ADMIN assigns the testing gate to QA → QA sees my-group + assigned-to-me; B1 dot opens the read-only panel', async ({ page }) => {
-    // ---- fixture (ADMIN API): a dedicated feature whose workflow is driven to the B6 (testing) gate
+    // ---- fixture (ADMIN API): a dedicated feature with a REAL uploaded PRD document (the
+    // pipeline input of record — B1 parses the doc's markdown, not the description), whose
+    // workflow is driven to the B6 (testing) gate
+    const PRD_MD = '# 代发工资明细导出\n支持按月导出代发明细 CSV 文件\n大额代发（单笔 ≥ 100 万元）需运营复核？\n'
     await login(page, ADMIN)
     const adminH = await authHeaders(page)
     const projects = await page.request.get('/api/projects', { headers: adminH }).then(unwrap)
@@ -83,10 +90,18 @@ test.describe('工作流页面', () => {
     const created = await page.request
       .post('/api/features', {
         headers: adminH,
-        data: { title: 'workflows-page-e2e', description: 'workflows 页面 e2e：B6 gate 指派断言专用', project_id: jiade?.id ?? 0 },
+        data: { title: 'workflows-page-e2e', description: 'workflows 页面 e2e：上传文档走 B1 解析，run 推进到 B6 gate 断言指派', project_id: jiade?.id ?? 0 },
       })
       .then(unwrap)
     const fid = created.id
+    // upload the PRD (multipart file channel; md has no images → status ready in the response)
+    const prdDoc = await page.request
+      .post(`/api/features/${fid}/prd`, {
+        headers: adminH,
+        multipart: { file: { name: 'payroll-export-prd.md', mimeType: 'text/markdown', buffer: Buffer.from(PRD_MD) } },
+      })
+      .then(unwrap)
+    expect(prdDoc.status).toBe('ready')
     try {
       const { run_id: runId } = await page.request
         .post(`/api/features/${fid}/runs`, { headers: adminH, data: {} })
@@ -137,17 +152,33 @@ test.describe('工作流页面', () => {
       await expect(qaRow).toBeVisible()
       await expect(qaRow.locator('[data-testid="wf-my-group"]')).toBeVisible()
       await expect(qaRow.locator('[data-testid="wf-assigned-me"]')).toBeVisible()
-      await expect(qaRow).toContainText('指派给 测试工程师')
+      await expect(qaRow).toContainText('测试工程师') // avatar + name (the assigneeBadge text form is gone)
 
-      // dot navigation: clicking the B1 (requirements analysis) dot shows the requirement
-      // entries in the panel below the bar; the run sits at B6 (not B1) → B1 reads as read-only.
+      // dot navigation: clicking the B1 (requirements analysis) dot shows the uploaded
+      // document plus the entries B1 distilled FROM it; the run sits at B6 (not B1) → read-only.
       await qaRow.locator('[data-testid^="wf-toggle-"]').click()
       await qaRow.locator('[data-testid="wf-step-B1"]').click()
       const panel = qaRow.locator('[data-testid="wf-stage-panel"]')
       await expect(panel).toBeVisible()
       await expect(panel).toContainText('需求分析')
-      await expect(panel).toContainText('B6 gate 指派断言专用') // the parsed entry
       await expect(panel).toContainText('只读')
+      // documents section: the uploaded PRD row; clicking its name expands the parsed content
+      await expect(panel.locator('[data-testid^="wf-prd-"]', { hasText: 'payroll-export-prd.md' })).toBeVisible()
+      await panel.locator('[data-testid^="wf-prd-"]', { hasText: 'payroll-export-prd.md' }).locator('button').click()
+      await expect(panel.locator('[data-testid^="wf-prd-parsed-"]')).toContainText('# 代发工资明细导出')
+      // key points: entries distilled from the doc (heading → entry title, body → description,
+      // the question mark → the ambiguity badge)
+      await expect(panel.locator('[data-testid="wf-keypoints-section"]')).toBeVisible()
+      await expect(panel).toContainText('代发工资明细导出')
+      await expect(panel).toContainText('支持按月导出代发明细 CSV 文件')
+      await expect(panel).toContainText('歧义')
+      // B1 stays attribution-free (that mapping is B2's output)
+      await expect(panel).not.toContainText('归属微服务')
+
+      // B2 (system resolution) dot: the same entries now carry the owning-microservice column
+      await qaRow.locator('[data-testid="wf-step-B2"]').click()
+      await expect(panel).toContainText('系统解析')
+      await expect(panel).toContainText('归属微服务')
     } finally {
       // cascade cleanup (rbac.spec pattern): drop the dedicated feature, leaving clean demo data
       await page.request

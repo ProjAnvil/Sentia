@@ -30,9 +30,10 @@ export function collectPageErrors(page: Page): string[] {
   return errors
 }
 
-// toast 文本断言：error toast 带 role=alert，其余 role=status（web/src/ui/FeedbackHost.vue）
+// toast 文本断言：error toast 带 role=alert，其余 role=status（web/src/ui/FeedbackHost.vue）。
+// 限定 .toast-item 容器：页面级 role=alert 横幅（如只读提示条）不得满足 toast 断言（否则 strict 双匹配）。
 export function expectToast(page: Page, text: string | RegExp) {
-  return expect(page.locator('[role="alert"], [role="status"]').filter({ hasText: text })).toBeVisible()
+  return expect(page.locator('.toast-item').filter({ hasText: text })).toBeVisible()
 }
 
 // DataTable 行定位：排除空态行（空态行只有一个跨列 td，无第一列实体数据）

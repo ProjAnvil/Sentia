@@ -425,9 +425,9 @@ func TestDesignMenusSeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]struct{ Label, Group string }{
-		// sidebar IA spec §2: design pages regrouped main → main.design (apis/redis-keys/database-designs/enum-designs)
-		"enum-designs":     {"Enum Designs", "main.design"},
-		"database-designs": {"Database Designs", "main.design"},
+		// sidebar IA (2026-11-19): design pages live in the main.meta design block
+		"enum-designs":     {"Enum Designs", "main.meta"},
+		"database-designs": {"Database Designs", "main.meta"},
 	}
 	counts := map[string]int{}
 	for _, m := range menus {

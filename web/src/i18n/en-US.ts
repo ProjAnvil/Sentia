@@ -10,11 +10,13 @@ export default {
     // sidebar IA (2026-11-12) new visible copy: logo aria-label, group labels, accordion parents
     home: 'Sentia Home',
     design: 'Design', materials: 'Materials',
-    group: { flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment' },
+    group: { flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment', flagship: 'Flagship', product: 'Product', dev: 'Development', test: 'Testing', ops: 'Operations', meta: 'Metadata' },
     // Pre-landed for S6-S10 pages: routes arrive in their own tasks (Layout filters by MENU_PATHS, so keyless routes never dead-link)
     'system-requirements': 'System Requirements', 'knowledge-base': 'Knowledge Base', defects: 'Defects',
     // Workflows page (2026-11-15): the global B1-B8 run list
     workflows: 'Workflows',
+    // Global shard-version list pages (sidebar IA 2026-11-19, Development module)
+    specs: 'Specs', plans: 'Plans', implementation: 'Implementation',
   },
   group: { product: 'Product', development: 'Development', testing: 'Testing', operations: 'Operations', architect: 'Architect', project_admin: 'Project Admin' , admin: 'Administrator' },
   action: {
@@ -52,7 +54,8 @@ export default {
   },
   common: {
     login: 'Sign in', email: 'Email', password: 'Password', logout: 'Sign out', settings: 'Settings',
-    collapseDetail: 'Collapse detail',
+    collapseDetail: 'Collapse detail', close: 'Close',
+    readonlyBanner: 'Read-only mode: you can browse everything, but lack edit permission on this page.',
     notFound: 'Page not found', notFoundDesc: 'This address does not exist or has moved.', backHome: 'Back to home',
     allProjects: 'All projects', manageProjects: 'Manage projects →', projectScope: 'Global project scope',
     settingsSections: 'Sections', noSections: 'No settings sections available for your role. Contact an administrator.',
@@ -316,6 +319,11 @@ export default {
     openStage: 'Open stage "{title}"',
     stageEditable: 'At this stage · editable', stageReadonly: 'Read-only',
     stageEmpty: 'No content at this stage yet',
+    // B1 panel sections: documents in full + the AI-distilled entries (no microservice attribution here)
+    prdSection: 'Product documents',
+    prdEmpty: 'No uploaded documents — this stage parsed the feature description',
+    prdViewParsed: 'View parsed content of "{name}"',
+    keyPointsSection: 'AI key points',
     ambiguity: 'Ambiguity',
     reqColTitle: 'Requirement', reqColDesc: 'Description', reqColRepos: 'Assigned microservices',
     caseColTitle: 'Case', caseColPrelude: 'Given / When / Then', caseColResult: 'Result',
@@ -342,6 +350,33 @@ export default {
       B1: 'Requirements analysis', B2: 'System resolution', B3: 'Code survey', B4: 'Generate spec',
       B5: 'Generate plan', B6: 'Generate test cases', B7: 'Acceptance', B8: 'Release docs',
     },
+  },
+
+  // Implementation page (/implementation, dev module 2026-11-19): my assigned shards + dispatch
+  impl: {
+    scopeHint: 'Showing only shards visible to you (ordinary roles see their own assignments).',
+    start: 'Start', viewPipeline: 'View progress', startTitle: 'Implement "{shard}"',
+    branchLegend: 'Target branch', executorLegend: 'Executor', noExecutor: 'No executor available (check the CLI configuration in settings)',
+    dispatchedToast: '"{shard}" dispatched',
+    noPipeline: 'Not dispatched', pipelineRunning: 'Running', pipelineReview: 'Awaiting review', pipelineSuccess: 'Done', pipelineFailed: 'Failed', pipelinePaused: 'Paused',
+    emptyGuide: 'No implementation tasks assigned to you yet — assigned shards land here.',
+    goWorkflows: 'Go to workflows',
+  },
+  // Global spec/plan version lists (sidebar IA 2026-11-19, Development module): read-only cross-feature browsing
+  shards: {
+    filterRepo: 'Microservice', filterRepoAll: 'All microservices', searchPh: 'Search feature / shard title', searchAria: 'Search',
+    colFeature: 'Feature', colShard: 'Shard (microservice · title)', colVersion: 'Latest version', colFrozen: 'Freeze state',
+    colUpdated: 'Updated', frozen: 'Frozen', draft: 'Not frozen',
+    versionSelect: 'Version', versionFrozen: ' (frozen)',
+    emptyGuide: 'No shard versions yet — they appear here once a workflow reaches "Generate spec / Generate plan".',
+    emptyFiltered: 'No shards match the current filters',
+    detailTitle: '{feature} · {repo} · {title}',
+    viewDetail: 'View shard {title} detail',
+    editBtn: 'Edit', editCancel: 'Cancel edit', editSavedToast: 'Saved new version v{version}',
+    reviseBtn: 'Agent revise', reviseTitle: 'Agent revise "{title}"',
+    reviseGuide: 'Describe the change you want — the agent reads the current document, revises it in full, and saves a new draft version.',
+    revisePlaceholder: 'e.g. switch the cache invalidation strategy to double-delete and add rollback notes…',
+    reviseSend: 'Send', reviseSavedNote: '✓ New draft v{version} saved (version list refreshed)',
   },
   // Knowledge Base page (sidebar IA §5, S7)
   kb: {
@@ -382,7 +417,7 @@ export default {
   // flow.wont_fix aligns with status.wont_fix (underscored, matching the status value).
   defect: {
     severity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },
-    status: { open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix" },
+    status: { open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix", rejected: 'Rejected' },
     source: { manual: 'Manual', pipeline: 'Pipeline' },
     flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wont_fix: "Won't Fix" },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
@@ -410,6 +445,12 @@ export default {
     metaLine: 'Source: {source} · By: {by} · Created {created} · Updated {updated}',
     detailsTitle: 'Defect Details', edit: 'Edit',
     historyTitle: 'Status History', historyEmpty: 'No transitions yet — each change will be recorded here as the status advances.',
+    // 2026-11-19 lifecycle: assignment / rejection / collaboration
+    assignee: 'Assignee', assignBtn: 'Assign', assignTitle: 'Assign defect', assignPick: 'Pick a member (development)', assignNone: 'No development members', assignConfirm: 'Confirm', assignedToast: 'Assigned to {name}',
+    rejectBtn: 'Reject', rejectTitle: 'Reject defect (reason required)', rejectReason: 'Rejection reason', rejectReasonPh: 'Explain why this defect is refused (required)', rejectConfirm: 'Confirm rejection', rejectedToast: 'Defect rejected',
+    rejectReasonLabel: 'Rejection reason: {reason}',
+    commentsTitle: 'Collaboration', commentsEmpty: 'No comments yet — registrant, assignee and participants collaborate here.',
+    commentPh: 'Write a comment (image paste supported)…', commentSend: 'Send', commentSending: 'Sending…', commentAttach: 'Add image', commentEdited: 'edited', commentEdit: 'Edit', commentSave: 'Save', commentCancel: 'Cancel', commentSavedToast: 'Comment sent', commentEditSavedToast: 'Comment updated',
     editTitle: 'Edit Defect', save: 'Save',
     transitionToast: 'Transitioned to "{status}"', savedToast: 'Defect saved',
   },
@@ -430,6 +471,7 @@ export default {
     menuGroup: {
       flow: 'Flow', design: 'Design', kb: 'Knowledge Base', materials: 'Materials',
       ai: 'AI Settings', env: 'Org & Environment', home: 'Home', settings: 'Settings',
+      flagship: 'Flagship', product: 'Product', dev: 'Development', test: 'Testing', ops: 'Operations', meta: 'Metadata',
     },
     mvAdminTitle: 'admin always sees every menu (exempt from hiding)',
     mvDerivedHidden: 'Derived invisible: requires "{action}" — grant it in the Roles × Actions Matrix',
@@ -1037,6 +1079,12 @@ export default {
     save: 'Save',
     testBtn: 'Test Connection',
     webhookTitle: 'CI Release Webhook',
+    // Per-task agent slots (2026-11-19): five generation tasks may each override the default provider
+    taskAgentsTitle: 'Task Agent Configuration',
+    taskAgentsDesc: 'Five generation tasks (requirements / spec / plan / test cases / release docs) may each carry their own provider; with "inherit" on, the runtime uses the default above (follow-style — default changes apply immediately).',
+    task_requirement: 'Requirements analysis', task_spec: 'Spec generation', task_plan: 'Plan generation', task_testcase: 'Test case generation', task_release: 'Release doc generation',
+    taskInherit: 'Inherit default', taskInheritAll: 'Inherit defaults for all', taskKeySet: 'Configured',
+    taskSavedToast: 'Task "{task}" configuration saved', taskInheritToast: '"{task}" restored to inherit the default', taskInheritAllToast: 'All tasks restored to inherit the default',
     webhookDesc: 'POSTs a release event to this URL after the B8 release confirmation.',
     storageNote: 'Settings are stored in the platform database with secrets AES-GCM encrypted; they take effect after service restart, except LLM config which applies immediately.',
     configuredMarker: '(configured)',
@@ -1452,7 +1500,7 @@ export default {
     testResult: { pass: 'Pass', fail: 'Fail', none: 'Not run' },
     defectSeverity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },
     defectStatus: {
-      open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix",
+      open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix", rejected: 'Rejected',
     },
     tplKind: { spec: 'Spec template', plan: 'Plan template', testcase: 'Test case template', release: 'Release template' },
     releaseStatus: { draft: 'Draft', archived: 'Archived' },

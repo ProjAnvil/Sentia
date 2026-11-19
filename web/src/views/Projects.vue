@@ -1,5 +1,6 @@
 <template>
   <div>
+    <ReadOnlyBanner :visible="!canWrite" />
     <div class="flex justify-end mb-3">
       <DeniedButton
         class="btn btn-primary btn-sm"
@@ -144,6 +145,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
+import ReadOnlyBanner from '../ui/ReadOnlyBanner.vue'
 import { copyText } from '../ui/clipboard'
 import AppModal from '../ui/AppModal.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'

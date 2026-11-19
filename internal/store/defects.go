@@ -47,11 +47,13 @@ type defectRow struct {
 	model.Defect
 	FeatureTitle string `gorm:"column:feature_title"`
 	RepoName     string `gorm:"column:repo_name"`
+	AssigneeName string `gorm:"column:assignee_name"`
 }
 
 func (r defectRow) toDefect() model.Defect {
 	r.Defect.FeatureTitle = r.FeatureTitle
 	r.Defect.RepoName = r.RepoName
+	r.Defect.Assignee = r.AssigneeName
 	return r.Defect
 }
 
@@ -59,9 +61,10 @@ func (r defectRow) toDefect() model.Defect {
 func (s *Store) GetDefect(id int64) (*model.Defect, error) {
 	var row defectRow
 	err := s.db.Table("defects AS d").
-		Select("d.*, f.title AS feature_title, COALESCE(r.name, '') AS repo_name").
+		Select("d.*, f.title AS feature_title, COALESCE(r.name, '') AS repo_name, COALESCE(au.name, '') AS assignee_name").
 		Joins("LEFT JOIN features f ON f.id = d.feature_id").
 		Joins("LEFT JOIN repos r ON r.id = d.repo_id").
+		Joins("LEFT JOIN users au ON au.id = d.assignee_id").
 		Where("d.id = ?", id).Scan(&row).Error
 	if err != nil {
 		return nil, err
@@ -78,9 +81,10 @@ func (s *Store) GetDefect(id int64) (*model.Defect, error) {
 // defects table.
 func (s *Store) defectListQuery() *gorm.DB {
 	return s.db.Table("defects AS d").
-		Select("d.*, f.title AS feature_title, COALESCE(r.name, '') AS repo_name").
+		Select("d.*, f.title AS feature_title, COALESCE(r.name, '') AS repo_name, COALESCE(au.name, '') AS assignee_name").
 		Joins("LEFT JOIN features f ON f.id = d.feature_id").
-		Joins("LEFT JOIN repos r ON r.id = d.repo_id")
+		Joins("LEFT JOIN repos r ON r.id = d.repo_id").
+		Joins("LEFT JOIN users au ON au.id = d.assignee_id")
 }
 
 // applyDefectListScope adds the row filters shared by the count and page
@@ -285,4 +289,84 @@ func (s *Store) UpsertAutoDefect(runID, caseID int64, title, description, precon
 	default:
 		return fmt.Errorf("auto defect lookup run %d case %d: %w", runID, caseID, err)
 	}
+}
+
+
+// ---------- 2026-11-19 lifecycle: assignment, rejection, collaboration comments ----------
+
+// SetDefectAssignee writes the lifecycle owner marker keyed by user id (2026-11-19 ruling);
+// it never changes defect status. 0 clears the marker.
+func (s *Store) SetDefectAssignee(id int64, assigneeID int64) error {
+	res := s.db.Model(&model.Defect{}).Where("id = ?", id).
+		Updates(map[string]any{"assignee_id": assigneeID, "updated_at": Now()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RejectDefect transitions to rejected with the mandatory refusal reason: the status write, the
+// persisted reason, and the history event land in one transaction (TransitionDefect shape).
+func (s *Store) RejectDefect(id int64, reason, byUser string, userID int64) error {
+	d, err := s.GetDefect(id)
+	if err != nil {
+		return err
+	}
+	if !model.CanTransitionDefect(d.Status, "rejected") {
+		return fmt.Errorf("defect state %s does not allow rejected: %w", d.Status, ErrDefectStateInvalid)
+	}
+	from := d.Status
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Defect{}).Where("id = ?", id).
+			Updates(map[string]any{"status": "rejected", "reject_reason": reason, "updated_at": Now()}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.DefectEvent{
+			DefectID: id, FromStatus: from, ToStatus: "rejected", Actor: byUser, Note: reason, At: Now(),
+		}).Error
+	})
+	if err != nil {
+		return err
+	}
+	s.Audit(userID, byUser, "defect.reject", "defect", id, reason)
+	return nil
+}
+
+// CreateDefectComment appends one collaboration comment (author = commenter name; attachments
+// is the pre-built JSON array or empty).
+func (s *Store) CreateDefectComment(c *model.DefectComment) error {
+	c.CreatedAt, c.UpdatedAt = Now(), Now()
+	return s.db.Create(c).Error
+}
+
+// ListDefectComments returns a defect's collaboration thread, oldest first.
+func (s *Store) ListDefectComments(defectID int64) ([]model.DefectComment, error) {
+	out := []model.DefectComment{}
+	err := s.db.Where("defect_id = ?", defectID).Order("id").Find(&out).Error
+	return out, err
+}
+
+// GetDefectComment fetches one comment by id.
+func (s *Store) GetDefectComment(id int64) (*model.DefectComment, error) {
+	var c model.DefectComment
+	if err := s.db.First(&c, id).Error; err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// UpdateDefectComment edits a comment's body (author edit; Edited flips on and stays on).
+func (s *Store) UpdateDefectComment(id int64, body string) error {
+	res := s.db.Model(&model.DefectComment{}).Where("id = ?", id).
+		Updates(map[string]any{"body": body, "edited": true, "updated_at": Now()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

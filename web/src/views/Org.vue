@@ -40,7 +40,7 @@
           <thead><tr><th>{{ t('org.name') }}</th><th>{{ t('org.email') }}</th><th>{{ t('org.groups') }}</th><th>{{ t('org.activeGroup') }}</th><th>{{ t('org.admin') }}</th><th>{{ t('org.credentialStatus') }}</th><th></th></tr></thead>
           <tbody>
             <tr v-for="row in users" :key="row.id">
-              <td>{{ row.name }}</td>
+              <td><span class="inline-flex items-center gap-1.5"><UserAvatar :name="row.name" size="sm" /><span>{{ row.name }}</span></span></td>
               <td>{{ row.email }}</td>
               <td>
                 <span v-for="g in (row.groups || '').split('|').filter(Boolean)" :key="g" class="badge badge-xs badge-ghost mr-1">{{ g }}</span>
@@ -230,6 +230,7 @@ import AppModal from '../ui/AppModal.vue'
 import CredentialCell from '../ui/CredentialCell.vue'
 import PresetProvision from '../ui/PresetProvision.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'
+import UserAvatar from '../ui/UserAvatar.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -328,8 +329,11 @@ const mvGroups = computed(() => {
   }
   return out
 })
-// Group header labels (sidebar IA §2 groups) ride the org.menuGroup.* dictionary keys
+// Group header labels (sidebar IA 2026-11-19 groups) ride the org.menuGroup.* dictionary keys
 const MENU_GROUP_KEYS: Record<string, string> = {
+  'main.flagship': 'org.menuGroup.flagship',
+  'main.product': 'org.menuGroup.product', 'main.dev': 'org.menuGroup.dev',
+  'main.test': 'org.menuGroup.test', 'main.ops': 'org.menuGroup.ops', 'main.meta': 'org.menuGroup.meta',
   'main.flow': 'org.menuGroup.flow', 'main.design': 'org.menuGroup.design',
   'main.kb': 'org.menuGroup.kb', 'main.materials': 'org.menuGroup.materials',
   'settings.ai': 'org.menuGroup.ai', 'settings.env': 'org.menuGroup.env',

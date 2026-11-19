@@ -21,32 +21,36 @@ type wantMenuRow struct {
 	Enabled bool
 }
 
-// iaMenuWant is the authoritative registry (sidebar IA spec §2, S6 state): groups, in-group sorts,
+// iaMenuWant is the authoritative registry (2026-11-19 IA ruling): groups, in-group sorts,
 // scopes and required actions. Labels stay the DB English baseline (zh names live in the frontend dictionary).
 var iaMenuWant = map[string]wantMenuRow{
-	// main.flow 研发流程 (spec §2 order): sprints → features → system-requirements → test-cases → defects → releases → chat.
-	// S6: system-requirements lands at sort 3; pipelines disables (its list page redirects, spec §4).
-	// T9 (spec §11): defects land at sort 5; releases/pipelines/chat shift to 6/7/8.
-	"sprints":             {"main.flow", "project", "feature:read", 1, true},
-	"features":            {"main.flow", "project", "feature:read", 2, true},
-	"system-requirements": {"main.flow", "project", "feature:read", 3, true},
-	"test-cases":          {"main.flow", "project", "feature:read", 4, true},
-	"defects":             {"main.flow", "project", "feature:read", 5, true},
-	"releases":            {"main.flow", "project", "feature:read", 6, true},
-	"pipelines":           {"main.flow", "project", "feature:read", 7, false},
-	"chat":                {"main.flow", "project", "chat:use", 8, true},
-	// Workflows page (2026-11-15): the global B1-B8 run list after chat — feature:read, no new permission code.
-	"workflows": {"main.flow", "project", "feature:read", 9, true},
-	"apis":                {"main.design", "project", "feature:read", 1, true},
-	"redis-keys":          {"main.design", "project", "feature:read", 2, true},
-	"database-designs":    {"main.design", "project", "feature:read", 3, true},
-	"enum-designs":        {"main.design", "project", "feature:read", 4, true},
-	// S7 (spec §2/§5): 知识库 standalone top-level item between 设计管理 and 物料管理 (own main.kb group)
-	"knowledge-base": {"main.kb", "project", "feature:read", 1, true},
-	// main.materials (spec §3/D4): global scope + material:write (admin + project_admin)
-	"projects":  {"main.materials", "global", "material:write", 1, true},
-	"repos":     {"main.materials", "global", "material:write", 2, true},
-	"databases": {"main.materials", "global", "material:write", 3, true},
+	// main.flagship — 问答/工作流 above every group, no category of their own.
+	"chat":      {"main.flagship", "project", "chat:use", 1, true},
+	"workflows": {"main.flagship", "project", "feature:read", 2, true},
+	// main.product 产品: 版本规划 → 业务需求
+	"sprints":  {"main.product", "project", "feature:read", 1, true},
+	"features": {"main.product", "project", "feature:read", 2, true},
+	// main.dev 研发: 系统需求 → specs → plans → implementation (pipelines disabled rollback slot)
+	"system-requirements": {"main.dev", "project", "feature:read", 1, true},
+	"specs":               {"main.dev", "project", "feature:read", 2, true},
+	"plans":               {"main.dev", "project", "feature:read", 3, true},
+	"implementation":      {"main.dev", "project", "feature:read", 4, true},
+	"pipelines":           {"main.dev", "project", "feature:read", 5, false},
+	// main.test 测试: 测试用例 → 缺陷管理
+	"test-cases": {"main.test", "project", "feature:read", 1, true},
+	"defects":    {"main.test", "project", "feature:read", 2, true},
+	// main.ops 运维: 发布记录
+	"releases": {"main.ops", "project", "feature:read", 1, true},
+	// main.meta 元数据 — design block (设计管理) sorts 1-4, materials block (物料管理) sorts 5-8
+	// (feature:read read-only visibility; writes stay page-gated on material:write).
+	"apis":             {"main.meta", "project", "feature:read", 1, true},
+	"redis-keys":       {"main.meta", "project", "feature:read", 2, true},
+	"database-designs": {"main.meta", "project", "feature:read", 3, true},
+	"enum-designs":     {"main.meta", "project", "feature:read", 4, true},
+	"projects":         {"main.meta", "global", "feature:read", 5, true},
+	"repos":            {"main.meta", "global", "feature:read", 6, true},
+	"databases":        {"main.meta", "global", "feature:read", 7, true},
+	"knowledge-base":   {"main.meta", "project", "feature:read", 8, true},
 	// settings.general (settings general tab spec 2026-11-13 §3): language preference, feature:read for everyone
 	"general": {"settings.general", "global", "feature:read", 1, true},
 	// settings.ai: llm → plugins → templates

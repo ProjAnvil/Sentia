@@ -1,5 +1,6 @@
 // Package demo 预置 Jiade 银行微缩系统演示数据（PRD 生态映射：Jiade 开箱演示）。
-// 生成 7 个微服务示例仓库（可扫描感知）、API、数据库（可 DDL 快照）、缓存设计、
+// 生成 7 个微服务示例仓库（含分层源码桩，供感知索引）、API、数据库（可 DDL 快照）、缓存设计、
+// SCV 格式四件套知识库（生产同款 sense.KBDocs 管道生成）、枚举/库表设计物料（AI 草稿+人工确认态）、
 // 一组用户和一个带 PRD 的 feature（workflow 已跑到 B1 gate）。
 package demo
 
@@ -9,6 +10,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"hash/fnv"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -20,6 +23,7 @@ import (
 	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/secrets"
+	"sentia/internal/sense"
 	"sentia/internal/store"
 	"sentia/internal/workflow"
 )
@@ -134,6 +138,48 @@ const repoStub = `package main
 func main() {}
 `
 
+// serviceFiles: per-service layered source stubs (cmd + internal/{domain,service}) so the
+// perception four-piece (SUMMARY 目录概览 / ARCHITECTURE 入口与模块) carries real banking
+// structure instead of a bare main.go. Paths are slash-form; contents stay compilable stubs.
+var serviceFiles = map[string][][2]string{
+	"core-banking": {
+		{"internal/domain/account.go", "package domain\n\n// Account 活期账户：余额快照 + 可用额 = 余额 - 冻结。\ntype Account struct {\n\tID         int64\n\tCustomerID string\n\tCurrency   string\n\tBalance    int64\n}\n"},
+		{"internal/domain/ledger.go", "package domain\n\n// LedgerEntry 复式记账分录（借贷双向），冲正写反向分录。\ntype LedgerEntry struct {\n\tID        int64\n\tAccountID int64\n\tAmount    int64\n\tDirection string // DEBIT | CREDIT\n}\n"},
+		{"internal/domain/hold.go", "package domain\n\n// Hold 资金冻结：place → capture（扣账）/ release（解冻）。\ntype Hold struct {\n\tID        int64\n\tAccountID int64\n\tAmount    int64\n\tStatus    string // placed | captured | released\n}\n"},
+		{"internal/service/posting.go", "package service\n\n// PostingService 过账：事务内写 ledger_entries 并更新 accounts 余额；冲正走反向分录。\ntype PostingService struct{}\n"},
+		{"internal/service/balance_query.go", "package service\n\n// BalanceQueryService 余额查询：accounts + holds 聚合可用余额，供网关与 payment 调用。\ntype BalanceQueryService struct{}\n"},
+	},
+	"customer": {
+		{"internal/domain/customer.go", "package domain\n\n// Customer 客户主档：KYC 状态与证件信息。\ntype Customer struct {\n\tID         int64\n\tName       string\n\tIDCard     string\n\tKYCStatus  string // pending | approved | rejected\n}\n"},
+		{"internal/service/kyc.go", "package service\n\n// KYCService 材料提交与核验流转。\ntype KYCService struct{}\n"},
+		{"internal/service/customer_reader.go", "package service\n\n// CustomerReader gRPC 只读查询：供 core-banking/payment/risk 等下游消费。\ntype CustomerReader struct{}\n"},
+	},
+	"payment": {
+		{"internal/domain/payment.go", "package domain\n\n// Payment 支付单：saga 前向（创建→授权→扣账）+ 补偿（冲正）。\ntype Payment struct {\n\tID          int64\n\tFromAccount int64\n\tToAccount   int64\n\tAmount      int64\n\tStatus      string // created | authorized | captured | failed | reversed\n\tIdemKey     string\n}\n"},
+		{"internal/domain/merchant.go", "package domain\n\n// Merchant 收单商户（MCC 分类）。\ntype Merchant struct {\n\tID   int64\n\tName string\n\tMCC  string\n}\n"},
+		{"internal/service/saga.go", "package service\n\n// SagaEngine durable 支付工作流：bank.commands 前向，失败走 core 冲正补偿。\ntype SagaEngine struct{}\n"},
+		{"internal/service/authorize.go", "package service\n\n// AuthorizeHandler 消费 risk 授权结果（bank.events risk.*）推进支付状态。\ntype AuthorizeHandler struct{}\n"},
+	},
+	"risk": {
+		{"internal/domain/rule.go", "package domain\n\n// RiskRule 风控规则（表达式引擎）。\ntype RiskRule struct {\n\tID      int64\n\tName    string\n\tExpr    string\n\tEnabled bool\n}\n"},
+		{"internal/service/scoring.go", "package service\n\n// ScoringService 实时评分：规则命中 + 黑名单，供贷款/支付 RPC 调用，结果落 authorizations。\ntype ScoringService struct{}\n"},
+		{"internal/service/authorization.go", "package service\n\n// AuthorizationService 支付授权：approve / void，事件回写 payment。\ntype AuthorizationService struct{}\n"},
+	},
+	"loan": {
+		{"internal/domain/loan.go", "package domain\n\n// Loan 借据：本金、状态机（放款→ active → overdue/settled）。\ntype Loan struct {\n\tID         int64\n\tCustomerID string\n\tPrincipal  int64\n\tStatus     string\n}\n"},
+		{"internal/domain/repayment.go", "package domain\n\n// Repayment 还款计划（到期日与金额）。\ntype Repayment struct {\n\tID     int64\n\tLoanID int64\n\tAmount int64\n\tDueAt string\n}\n"},
+		{"internal/service/approval.go", "package service\n\n// ApprovalService 贷款审批：调用风控评分后落审批结论。\ntype ApprovalService struct{}\n"},
+	},
+	"reward": {
+		{"internal/domain/points.go", "package domain\n\n// PointsAccount 积分账户（事件驱动累加）。\ntype PointsAccount struct {\n\tCustomerID string\n\tBalance    int64\n}\n"},
+		{"internal/service/earning.go", "package service\n\n// EarningService 消费 bank.events payment.completed 发放积分/券。\ntype EarningService struct{}\n"},
+	},
+	"wealth": {
+		{"internal/domain/holding.go", "package domain\n\n// Holding 持仓（产品 × 份额，净值日终重估）。\ntype Holding struct {\n\tID         int64\n\tCustomerID string\n\tProductID  string\n\tUnits      float64\n}\n"},
+		{"internal/service/order.go", "package service\n\n// OrderService 申赎订单：T+1 确认，收益日终结算。\ntype OrderService struct{}\n"},
+	},
+}
+
 // Seed 写入演示数据并启动示例 feature 的 workflow。
 func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir string) error {
 	repoDir := filepath.Join(dataDir, "demo-repos")
@@ -169,7 +215,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 			return err
 		}
 	}
-	// 3. 7 个微服务仓库（本地演示目录 + 桩代码）
+	// 3. 7 个微服务仓库（本地演示目录 + 分层桩代码）
 	repoIDs := map[string]int64{}
 	for _, svc := range services {
 		dir := filepath.Join(repoDir, svc.Name)
@@ -180,6 +226,11 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		_ = os.WriteFile(filepath.Join(dir, "cmd", svc.Name, "main.go"), []byte(stub), 0o644)
 		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module jiade/"+svc.Name+"\n\ngo 1.23\n"), 0o644)
 		_ = os.WriteFile(filepath.Join(dir, "README.md"), []byte("# "+svc.Name+"\n\n"+svc.Description+"\n"), 0o644)
+		for _, f := range serviceFiles[svc.Name] {
+			path := filepath.Join(dir, filepath.FromSlash(f[0]))
+			_ = os.MkdirAll(filepath.Dir(path), 0o755)
+			_ = os.WriteFile(path, []byte(f[1]), 0o644)
+		}
 		repo := &model.Repo{ProjectID: project.ID, Name: svc.Name, URL: dir, BranchStrategy: "trunk-based", DefaultBranch: "main", Description: svc.Description}
 		if err := st.CreateRepo(repo, ""); err != nil {
 			return err
@@ -196,6 +247,26 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	}
 	for from, calls := range byFrom {
 		_ = st.ReplaceRepoCalls(repoIDs[from], calls)
+	}
+	// 3.6 感知索引（SCV 格式四件套知识库）：每个演示库走生产同款管道——文件索引落 repo_files，
+	// sense.KBDocs 生成 README/SUMMARY/ARCHITECTURE/FILE_INDEX 落 kb_docs 并入向量索引。
+	// 演示知识库即真实感知产物；B2 系统解析的 kbExcerpt 消费同一份内容。
+	for _, svc := range services {
+		repo, err := st.GetRepo(repoIDs[svc.Name])
+		if err != nil {
+			return err
+		}
+		files := walkRepoFiles(filepath.Join(repoDir, svc.Name), repo.ID)
+		if err := st.ReplaceRepoFiles(repo.ID, files); err != nil {
+			return err
+		}
+		for kind, content := range sense.KBDocs(repo, files) {
+			if err := st.SaveKBDoc(repo.ID, kind, content); err != nil {
+				return err
+			}
+			st.IndexEntity(store.ChunkSource{EntityType: "kb", EntityID: fnvKB(repo.ID, kind),
+				Title: fmt.Sprintf("KB %s: %s", kind, repo.Name), Text: content})
+		}
 	}
 
 	// 4. API 接口：直接写 Knot 表（分组名沿用服务名，schema 转参数树，映射与迁移一致）
@@ -255,6 +326,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 			"CREATE TABLE holdings (id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, product_id TEXT NOT NULL, units REAL NOT NULL)",
 		}},
 	}
+	dbIDs := map[string]int64{}
 	for _, d := range dbs {
 		path := filepath.Join(dataDir, "demo-db", d.File)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -277,6 +349,56 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 			return err
 		}
 		if err := st.CreateDatabase(db, dsnEnc); err != nil {
+			return err
+		}
+		dbIDs[d.Repo] = db.ID
+	}
+	// 5.5 设计物料 v2（枚举/库表）：AI 感知产出的草稿经人工确认后的存量——大多数
+	// confirmed/ai（列名与上方 DDL 快照同源），loan 的两组留 draft 演示「确认/拒绝」流转。
+	enumSeeds := []struct {
+		Repo, Code, Name, Desc, Values string
+		Confirmed                      bool
+	}{
+		{"core-banking", "account_status", "账户状态", "活期账户生命周期", `{"ACTIVE": 1, "FROZEN": 2, "CLOSED": 3}`, true},
+		{"core-banking", "currency", "币种", "ISO 4217 数字代码，PRD 要求 CNY/USD/HKD 起步可扩展", `{"CNY": 156, "USD": 840, "HKD": 344}`, true},
+		{"payment", "payment_status", "支付状态", "saga 前向 + 补偿的状态机", `{"CREATED": 1, "AUTHORIZED": 2, "CAPTURED": 3, "FAILED": 4, "REVERSED": 5}`, true},
+		{"customer", "kyc_status", "KYC 状态", "材料提交后的核验流转", `{"PENDING": 0, "APPROVED": 1, "REJECTED": 2}`, true},
+		{"risk", "risk_decision", "风控决策", "授权引擎三态结论", `{"APPROVE": 1, "REVIEW": 2, "REJECT": 3}`, true},
+		{"loan", "loan_status", "借据状态", "放款到结清的状态机（草稿：逾期细分子状态待定）", `{"DISBURSING": 1, "ACTIVE": 2, "OVERDUE": 3, "SETTLED": 4, "WRITTEN_OFF": 5}`, false},
+	}
+	for _, e := range enumSeeds {
+		row := &model.EnumDesign{RepoID: repoIDs[e.Repo], ProjectID: project.ID, Code: e.Code,
+			Name: e.Name, Description: e.Desc, ValuesJSON: e.Values, Source: "ai"}
+		if e.Confirmed {
+			row.Status = "confirmed"
+			if err := st.CreateDesign(store.DesignKindEnum, row); err != nil {
+				return err
+			}
+		} else if _, _, err := st.UpsertDesignDraft(store.DesignKindEnum, row); err != nil {
+			return err
+		}
+	}
+	dbDesignSeeds := []struct {
+		Repo, Name, Desc, Tables string
+		Confirmed                bool
+	}{
+		{"core-banking", "core_db", "核心账务库：账户/分录/冻结", `{"accounts": {"columns": ["id", "customer_id", "currency", "balance"], "primary_key": "id", "note": "余额快照，可用额需减 holds"}, "ledger_entries": {"columns": ["id", "account_id", "amount", "direction", "created_at"], "primary_key": "id", "note": "复式记账，冲正写反向分录"}, "holds": {"columns": ["id", "account_id", "amount", "status"], "primary_key": "id", "note": "placed → captured/released"}}`, true},
+		{"customer", "cust_db", "客户中心库：主档与账户关系", `{"customers": {"columns": ["id", "name", "id_card", "kyc_status"], "primary_key": "id"}, "account_relations": {"columns": ["customer_id", "account_id"], "primary_key": "customer_id,account_id"}}`, true},
+		{"payment", "pay_db", "支付库：支付单/商户/saga", `{"payments": {"columns": ["id", "from_account", "to_account", "amount", "status", "idem_key"], "primary_key": "id", "unique": ["idem_key"], "note": "幂等键防重"}, "merchants": {"columns": ["id", "name", "mcc"], "primary_key": "id"}, "saga_states": {"columns": ["payment_id", "step", "state"], "primary_key": "payment_id,step", "note": "durable 工作流游标"}}`, true},
+		{"risk", "risk_db", "风控库：规则/黑名单/授权", `{"risk_rules": {"columns": ["id", "name", "expr", "enabled"], "primary_key": "id"}, "blacklist": {"columns": ["id_card", "level"], "primary_key": "id_card"}, "authorizations": {"columns": ["id", "payment_id", "decision"], "primary_key": "id"}}`, true},
+		{"loan", "loan_db", "信贷库：借据/还款（草稿：逾期表拆分待评审）", `{"loans": {"columns": ["id", "customer_id", "principal", "status"], "primary_key": "id"}, "repayments": {"columns": ["id", "loan_id", "amount", "due_date"], "primary_key": "id"}}`, false},
+		{"reward", "reward_db", "权益库：积分账户", `{"points_accounts": {"columns": ["customer_id", "balance"], "primary_key": "customer_id", "note": "事件驱动累加"}}`, false},
+		{"wealth", "wealth_db", "财富库：持仓", `{"holdings": {"columns": ["id", "customer_id", "product_id", "units"], "primary_key": "id", "note": "净值日终重估"}}`, true},
+	}
+	for _, d := range dbDesignSeeds {
+		row := &model.DatabaseDesign{RepoID: repoIDs[d.Repo], DatabaseID: dbIDs[d.Repo], Name: d.Name,
+			Description: d.Desc, TablesJSON: d.Tables, Source: "ai"}
+		if d.Confirmed {
+			row.Status = "confirmed"
+			if err := st.CreateDesign(store.DesignKindDatabase, row); err != nil {
+				return err
+			}
+		} else if _, _, err := st.UpsertDesignDraft(store.DesignKindDatabase, row); err != nil {
 			return err
 		}
 	}
@@ -391,7 +513,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := seedCompletedShowcase(st, project.ID, sprint.ID, repoIDs); err != nil {
 		return err
 	}
-	logx.L().Info(fmt.Sprintf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d", project.ID, len(services), len(apis), len(users), feature.ID, run.ID))
+	logx.L().Info(fmt.Sprintf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d 知识库=%d组 设计物料=枚举%d+库表%d", project.ID, len(services), len(apis), len(users), feature.ID, run.ID, len(services), len(enumSeeds), len(dbDesignSeeds)))
 	return nil
 }
 
@@ -458,11 +580,19 @@ func seedCompletedShowcase(st *store.Store, projectID, sprintID int64, repoIDs m
 			"# customer 分片：限额参数配置\n\n## 接口\n- GET /api/v1/customers/{id}/limits\n- PUT /api/v1/customers/{id}/limits（次日生效）。\n\n## 数据\n- customers.kyc_level；customer_limits 快照表（生效日期）。",
 			"# customer 分片计划\n\n- Phase 1：参数表与生效日期语义\n- Phase 2：配置接口 + 变更审计\n- Phase 3：缓存失效"},
 	}
+	// Implementation-page fixture: the dev lead (dev@jiade.demo) owns the showcase shards —
+	// keyed by user id (2026-11-19 ruling).
+	devLead, derr := st.GetUserByEmail("dev@jiade.demo")
+	var devLeadID int64
+	if derr == nil {
+		devLeadID = devLead.ID
+	}
 	srIDs := make([]int64, len(shards))
 	for i, d := range shards {
 		sr := &model.SystemRequirement{
 			FeatureID: feature.ID, RepoID: d.repoID, RequirementID: d.reqID,
 			Title: d.title, Description: d.desc, SortOrder: i + 1, CreatedBy: "demo",
+			AssigneeID: devLeadID,
 		}
 		if err := st.CreateSystemRequirement(sr); err != nil {
 			return err
@@ -598,13 +728,56 @@ func initGit(dir, name string) {
 	if err != nil {
 		return
 	}
-	files := []string{"go.mod", "README.md", "cmd/" + name + "/main.go"}
-	for _, f := range files {
-		if _, err := wt.Add(f); err != nil {
-			return
-		}
+	if _, err := wt.Add("."); err != nil {
+		return
 	}
 	_, _ = wt.Commit("init: "+name+" 演示桩", &git.CommitOptions{
 		Author: &object.Signature{Name: "Jiade Demo", Email: "demo@jiade.local"},
 	})
+}
+
+// walkRepoFiles collects the file index for one demo repo (path/size/content-hash),
+// mirroring the production scan walk (.git skipped; small files hashed by content).
+func walkRepoFiles(root string, repoID int64) []model.RepoFile {
+	files := []model.RepoFile{}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		h := sha256.New()
+		if info.Size() < 2<<20 {
+			if b, rerr := os.ReadFile(p); rerr == nil {
+				h.Write(b)
+			} else {
+				h.Write([]byte(rel))
+			}
+		} else {
+			h.Write([]byte(rel))
+		}
+		files = append(files, model.RepoFile{
+			RepoID: repoID, Path: filepath.ToSlash(rel), Size: info.Size(),
+			ContentHash: hex.EncodeToString(h.Sum(nil))[:8],
+		})
+		return nil
+	})
+	return files
+}
+
+// fnvKB mirrors the server's kb entity-ID derivation (repo_id × kind) so demo KB
+// chunks land on the same identity the production scan path writes.
+func fnvKB(repoID int64, kind string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(fmt.Sprintf("%d:%s", repoID, kind)))
+	return int64(h.Sum64() % (1 << 62))
 }

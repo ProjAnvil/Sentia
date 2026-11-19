@@ -1380,6 +1380,104 @@ func (s *Store) ListPlans(featureID int64) ([]PlanVersion, error) {
 	return out, err
 }
 
+// LatestShardDoc returns the newest spec/plan version of one shard (the revision editor and the
+// agent-revise tools read this; specs=true selects the specs table, false the plans table).
+func (s *Store) LatestShardDoc(srID int64, specs bool) (content string, version int, err error) {
+	table := "plans"
+	if specs {
+		table = "specs"
+	}
+	row := struct {
+		Content string
+		Version int
+	}{}
+	if err = s.db.Table(table).Select("content, version").Where("system_requirement_id = ?", srID).
+		Order("id DESC").Limit(1).Scan(&row).Error; err != nil {
+		return "", 0, err
+	}
+	return row.Content, row.Version, nil
+}
+
+// SpecVersionRow is the cross-feature list row of the global /specs page (sidebar IA 2026-11-19):
+// content stays out of the list (the detail view fetches the full text through the per-feature
+// endpoint); feature key/title ride along so rows are browsable without knowing the feature.
+type SpecVersionRow struct {
+	Version             int       `json:"version"`
+	Frozen              bool      `json:"frozen"`
+	CreatedAt           time.Time `json:"created_at"`
+	FeatureID           int64     `json:"feature_id"`
+	FeatureKey          string    `json:"feature_key"`
+	FeatureTitle        string    `json:"feature_title"`
+	SystemRequirementID int64     `json:"system_requirement_id"`
+	RepoID              int64     `json:"repo_id"`
+	RepoName            string    `json:"repo_name"`
+	Title               string    `json:"title"`
+}
+
+// ListSpecVersionsAll lists spec versions across features (the /specs page): projectIDs narrows
+// via one IN query (the DR4 member-project union; nil/empty = no narrowing caller-side filters
+// first), featureID/repoID narrow further; newest first (created_at is raw-SQL TEXT, so id DESC
+// breaks same-timestamp ties).
+func (s *Store) ListSpecVersionsAll(featureID, repoID int64, projectIDs []int64) ([]SpecVersionRow, error) {
+	out := []SpecVersionRow{}
+	q := s.db.Table("specs AS sp").
+		Select(`sp.version, sp.frozen, sp.created_at, sp.feature_id, sp.system_requirement_id,
+		  f.key AS feature_key, f.title AS feature_title,
+		  sr.repo_id, sr.title, r.name AS repo_name`).
+		Joins("JOIN features f ON f.id = sp.feature_id").
+		Joins("LEFT JOIN system_requirements sr ON sr.id = sp.system_requirement_id").
+		Joins("LEFT JOIN repos r ON r.id = sr.repo_id")
+	if featureID > 0 {
+		q = q.Where("sp.feature_id = ?", featureID)
+	}
+	if repoID > 0 {
+		q = q.Where("sr.repo_id = ?", repoID)
+	}
+	if projectIDs != nil {
+		q = q.Where("f.project_id IN ?", projectIDs)
+	}
+	err := q.Order("sp.created_at DESC, sp.id DESC").Scan(&out).Error
+	return out, err
+}
+
+// PlanVersionRow is the cross-feature list row of the global /plans page (mirrors SpecVersionRow,
+// minus the frozen flag — plans have no freeze state).
+type PlanVersionRow struct {
+	Version             int       `json:"version"`
+	CreatedAt           time.Time `json:"created_at"`
+	FeatureID           int64     `json:"feature_id"`
+	FeatureKey          string    `json:"feature_key"`
+	FeatureTitle        string    `json:"feature_title"`
+	SystemRequirementID int64     `json:"system_requirement_id"`
+	RepoID              int64     `json:"repo_id"`
+	RepoName            string    `json:"repo_name"`
+	Title               string    `json:"title"`
+}
+
+// ListPlanVersionsAll lists plan versions across features (the /plans page), mirroring
+// ListSpecVersionsAll.
+func (s *Store) ListPlanVersionsAll(featureID, repoID int64, projectIDs []int64) ([]PlanVersionRow, error) {
+	out := []PlanVersionRow{}
+	q := s.db.Table("plans AS p").
+		Select(`p.version, p.created_at, p.feature_id, p.system_requirement_id,
+		  f.key AS feature_key, f.title AS feature_title,
+		  sr.repo_id, sr.title, r.name AS repo_name`).
+		Joins("JOIN features f ON f.id = p.feature_id").
+		Joins("LEFT JOIN system_requirements sr ON sr.id = p.system_requirement_id").
+		Joins("LEFT JOIN repos r ON r.id = sr.repo_id")
+	if featureID > 0 {
+		q = q.Where("p.feature_id = ?", featureID)
+	}
+	if repoID > 0 {
+		q = q.Where("sr.repo_id = ?", repoID)
+	}
+	if projectIDs != nil {
+		q = q.Where("f.project_id IN ?", projectIDs)
+	}
+	err := q.Order("p.created_at DESC, p.id DESC").Scan(&out).Error
+	return out, err
+}
+
 // UpdateRelease allows editing a release record before confirmation (B8 acceptance).
 func (s *Store) UpdateRelease(id int64, releaseNote, rollbackNote string) error {
 	return s.db.Model(&model.Release{}).Where("id = ?", id).
@@ -1487,6 +1585,30 @@ var KnownSettings = map[string]struct {
 	// materials.vg) resolve under it instead of the startup data directory; empty
 	// = follow the startup root. Read hot (per use); non-secret.
 	"storage.dataDir": {false, "Storage Data Directory"},
+}
+
+// taskSettingDefs seeds the per-task agent configuration keys (2026-11-19): five generation
+// slots × {base, key, model}. An empty task base inherits the llm.* defaults at runtime
+// (llm.DynamicTask), so "inherit" is simply an unset row — the settings UI toggle maps to that.
+func init() {
+	taskNames := map[string]string{
+		"requirement": "Requirements Analysis", "spec": "Spec Generation", "plan": "Plan Generation",
+		"testcase": "Test Case Generation", "release": "Release Document Generation",
+	}
+	for slot, name := range taskNames {
+		KnownSettings["llm.task."+slot+".base"] = struct {
+			Secret bool
+			Name   string
+		}{false, name + " · Endpoint"}
+		KnownSettings["llm.task."+slot+".key"] = struct {
+			Secret bool
+			Name   string
+		}{true, name + " · API Key"}
+		KnownSettings["llm.task."+slot+".model"] = struct {
+			Secret bool
+			Name   string
+		}{false, name + " · Model"}
+	}
 }
 
 // SetSetting writes a setting; secret items are encrypted. Empty value = delete.

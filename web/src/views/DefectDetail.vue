@@ -45,6 +45,21 @@
                 <span v-if="transitioning === b.to" class="loading loading-spinner loading-sm"></span>
                 {{ b.label }}
               </DeniedButton>
+              <DeniedButton
+                class="btn btn-sm btn-outline"
+                :denied="!canWrite"
+                :denied-reason="deniedText"
+                data-testid="defect-assign-btn"
+                @click="openAssign"
+              >{{ t('defect.assignBtn') }}</DeniedButton>
+              <DeniedButton
+                v-if="defect.status === 'open' || defect.status === 'in_progress'"
+                class="btn btn-sm btn-error"
+                :denied="!canWrite"
+                :denied-reason="deniedText"
+                data-testid="defect-reject-btn"
+                @click="rejectDlg = true"
+              >{{ t('defect.rejectBtn') }}</DeniedButton>
             </div>
           </div>
 
@@ -75,7 +90,94 @@
               :title="t('defect.viewCase')"
               @click="jumpEntity(router, 'testcase', defect.test_case_id)"
             >{{ t('defect.caseChip', { key: caseKey || `#${defect.test_case_id}` }) }}</button>
+            <span v-if="defect.assignee" class="inline-flex items-center gap-1" :title="t('defect.assignee')">
+              <UserAvatar :name="defect.assignee" size="xs" anonymous />
+              <span class="text-xs">{{ defect.assignee }}</span>
+            </span>
             <span class="text-xs text-base-content/50">{{ t('defect.metaLine', { source: sourceName(defect.source), by: defect.created_by, created: fmtTime(defect.created_at), updated: fmtTime(defect.updated_at) }) }}</span>
+          </div>
+          <div v-if="defect.status === 'rejected' && defect.reject_reason" role="alert" class="alert alert-error alert-soft py-2 px-3 text-sm mt-2" data-testid="defect-reject-reason">
+            {{ t('defect.rejectReasonLabel', { reason: defect.reject_reason }) }}
+          </div>
+        </div>
+      </div>
+
+      <!-- Collaboration thread (2026-11-19): comments with images, full traceability -->
+      <div class="card bg-base-100 shadow-sm mt-4">
+        <div class="card-body p-5">
+          <h4 class="font-semibold mb-1">{{ t('defect.commentsTitle') }}</h4>
+          <ul v-if="comments.length">
+            <li v-for="c in comments" :key="c.id" class="group flex gap-2 py-2 border-b border-base-200 last:border-0" :data-testid="`defect-comment-${c.id}`">
+              <UserAvatar :name="c.author" size="sm" />
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-xs font-medium">{{ c.author }}</span>
+                  <span class="text-xs text-base-content/40">{{ fmtTime(c.created_at) }}</span>
+                  <span v-if="c.edited" class="badge badge-ghost badge-xs">{{ t('defect.commentEdited') }}</span>
+                  <button
+                    v-if="c.author === auth.user?.name || auth.user?.is_admin"
+                    class="btn btn-xs btn-ghost opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 ml-auto"
+                    @click="editingComment = c; editBody = c.body"
+                  >{{ t('defect.commentEdit') }}</button>
+                </div>
+                <template v-if="editingComment?.id === c.id">
+                  <textarea v-model="editBody" rows="3" class="textarea textarea-bordered w-full text-sm mt-1"></textarea>
+                  <div class="flex justify-end gap-1 mt-1">
+                    <button class="btn btn-xs" @click="editingComment = null">{{ t('defect.commentCancel') }}</button>
+                    <button class="btn btn-xs btn-primary" :disabled="commentEditBusy" @click="saveCommentEdit">{{ t('defect.commentSave') }}</button>
+                  </div>
+                </template>
+                <p v-else class="text-sm whitespace-pre-wrap break-words mt-0.5">{{ c.body }}</p>
+                <div v-if="parseAtts(c).length" class="flex gap-2 mt-1 flex-wrap">
+                  <a
+                    v-for="a in parseAtts(c)"
+                    :key="a.file"
+                    :href="attSrc(a) || '#'"
+                    target="_blank"
+                    rel="noopener"
+                    class="inline-block"
+                    :title="a.name"
+                  >
+                    <img v-if="attSrc(a)" :src="attSrc(a)" class="h-24 w-24 object-cover rounded border border-base-200 cursor-zoom-in" :alt="a.name">
+                    <span v-else class="badge badge-xs badge-ghost">{{ a.name }}</span>
+                  </a>
+                </div>
+              </div>
+            </li>
+          </ul>
+          <p v-else class="text-sm text-base-content/40 py-2">{{ t('defect.commentsEmpty') }}</p>
+
+          <!-- Composer: textarea (paste images) + file picker + send -->
+          <div class="mt-2 border-t border-base-200 pt-3">
+            <textarea
+              v-model="commentBody"
+              rows="2"
+              class="textarea textarea-bordered w-full text-sm"
+              :placeholder="t('defect.commentPh')"
+              :aria-label="t('defect.commentPh')"
+              data-testid="defect-comment-input"
+              @paste="onPaste"
+            ></textarea>
+            <div class="flex items-center gap-2 mt-1 flex-wrap">
+              <div v-if="commentFiles.length" class="flex gap-1 flex-wrap">
+                <span v-for="(f, i) in commentFiles" :key="i" class="badge badge-ghost badge-sm">
+                  {{ f.name }}
+                  <button class="ml-1" :aria-label="t('common.close')" @click="commentFiles.splice(i, 1)">✕</button>
+                </span>
+              </div>
+              <label class="btn btn-xs btn-ghost cursor-pointer">
+                <Icon name="image-plus" :size="14" />{{ t('defect.commentAttach') }}
+                <input type="file" accept="image/*" multiple class="hidden" @change="onPickFiles">
+              </label>
+              <button
+                class="btn btn-primary btn-sm ms-auto"
+                :disabled="!commentBody.trim() || commentBusy"
+                data-testid="defect-comment-send"
+                @click="sendComment"
+              >
+                <span v-if="commentBusy" class="loading loading-spinner loading-xs"></span>{{ commentBusy ? t('defect.commentSending') : t('defect.commentSend') }}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -135,6 +237,37 @@
           </div>
         </div>
       </div>
+
+      <!-- Assign dialog: development-group members -->
+      <AppModal :open="assignDlg" :title="t('defect.assignTitle')" @close="assignDlg = false">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">{{ t('defect.assignPick') }}</legend>
+          <select v-if="assignCandidates.length" v-model="assignUserId" class="select select-bordered w-full" data-testid="defect-assign-select">
+            <option v-for="u in assignCandidates" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
+          </select>
+          <p v-else class="text-xs text-warning">{{ t('defect.assignNone') }}</p>
+        </fieldset>
+        <div class="modal-action">
+          <button class="btn" @click="assignDlg = false">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary" :disabled="!assignUserId || assignBusy" data-testid="defect-assign-confirm" @click="confirmAssign">
+            <span v-if="assignBusy" class="loading loading-spinner loading-sm"></span>{{ t('defect.assignConfirm') }}
+          </button>
+        </div>
+      </AppModal>
+
+      <!-- Reject dialog: reason required (empty reason keeps the confirm button disabled) -->
+      <AppModal :open="rejectDlg" :title="t('defect.rejectTitle')" @close="rejectDlg = false">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">{{ t('defect.rejectReason') }}</legend>
+          <textarea v-model="rejectReason" rows="3" class="textarea textarea-bordered w-full" data-testid="defect-reject-reason-input" :placeholder="t('defect.rejectReasonPh')"></textarea>
+        </fieldset>
+        <div class="modal-action">
+          <button class="btn" @click="rejectDlg = false">{{ t('common.cancel') }}</button>
+          <button class="btn btn-error" :disabled="!rejectReason.trim() || rejectBusy" data-testid="defect-reject-confirm" @click="confirmReject">
+            <span v-if="rejectBusy" class="loading loading-spinner loading-sm"></span>{{ t('defect.rejectConfirm') }}
+          </button>
+        </div>
+      </AppModal>
 
       <!-- Edit dialog (defect:write): full-replace PUT (feature required, §14.5); status never changes here (transition endpoint owns it) -->
       <AppModal :open="editDlg" :title="t('defect.editTitle')" max-w="max-w-2xl" @close="editDlg = false">
@@ -210,11 +343,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
-import { getDefect, updateDefect, transitionDefect, listDefectEvents, type Defect, type DefectEvent } from '../api/defects'
+import { getDefect, updateDefect, transitionDefect, listDefectEvents, assignDefect, rejectDefect, listDefectComments, postDefectComment, editDefectComment, type Defect, type DefectEvent } from '../api/defects'
 import { toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { useForm } from '../ui/useForm'
@@ -224,6 +357,8 @@ import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { jumpEntity } from '../ui/jump'
+import UserAvatar from '../ui/UserAvatar.vue'
+import Icon from '../ui/Icon.vue'
 import { entityKeyOf, pipelineUrl, resolveDefectByKeys } from '../ui/entityKeys'
 import {
   DEFECT_SEVERITIES,
@@ -260,6 +395,7 @@ const { data: defectRef, loading, error, notFound, reload } = useAsyncPage(async
   id.value = ref.id
   const [d, e] = await Promise.all([getDefect(ref.id, true), listDefectEvents(ref.id, true)])
   events.value = (e.data || []) as DefectEvent[]
+  void loadComments() // collaboration thread rides along with every reload
   // warm chip labels (fire-and-forget; the chips keep their #id fallback until resolved)
   pipelineKey.value = ''
   caseKey.value = ''
@@ -306,9 +442,12 @@ const flowButtons = computed<FlowBtn[]>(() => {
   } else if (s === 'fixed') {
     btns.push({ to: 'verified', label: t('defect.flow.verify'), cls: 'btn-success' })
     btns.push({ to: 'open', label: t('defect.flow.reopen'), cls: 'btn-ghost' })
+  } else if (s === 'rejected') {
+    // 2026-11-19 lifecycle: back in the registrant's hands — clarify/reopen or accept the refusal
+    btns.push({ to: 'open', label: t('defect.flow.reopen'), cls: 'btn-primary' })
   }
   if (s !== 'wont_fix') {
-    // Any non-terminal state (verified included) can be closed as wont_fix
+    // Any non-terminal state (verified/rejected included) can be closed as wont_fix
     btns.push({ to: 'wont_fix', label: t('defect.flow.wont_fix'), cls: 'btn-ghost' })
   } else if (isAdmin.value) {
     btns.push({ to: 'open', label: t('defect.flow.reopen'), cls: 'btn-ghost' })
@@ -325,12 +464,145 @@ async function transition(to: string) {
   try {
     await transitionDefect(id.value, to)
     toast(t('defect.transitionToast', { status: defectStatusName(to) }), 'success')
-    await reload()
+    await reload() // the page fetcher refreshes comments along with the defect
   } catch {
     // 409 DEFECT_STATE_INVALID / 403 PERM_DENIED toast via the http.ts interceptor
   } finally {
     transitioning.value = ''
   }
+}
+
+// ---------- 2026-11-19 lifecycle: assign / reject / collaboration comments ----------
+const assignDlg = ref(false)
+const assignCandidates = ref<any[]>([])
+const assignUserId = ref(0)
+const assignBusy = ref(false)
+
+async function openAssign() {
+  assignDlg.value = true
+  assignUserId.value = assignCandidates.value.find((u: any) => u.name === defect.value?.assignee)?.id || 0
+  if (!assignCandidates.value.length) {
+    try {
+      const { data } = await api.get('/users', { _silent: true })
+      assignCandidates.value = (data || []).filter((u: any) => (u.groups || '').split('|').includes('development'))
+    } catch { assignCandidates.value = [] }
+  }
+}
+async function confirmAssign() {
+  assignBusy.value = true
+  try {
+    // Assignment is keyed by user id server-side (2026-11-19 ruling); the toast shows the name.
+    const uid = Number(assignUserId.value)
+    const name = assignCandidates.value.find((u: any) => u.id === uid)?.name || ''
+    await assignDefect(id.value, uid) // select v-model arrives as a string
+    toast(t('defect.assignedToast', { name }), 'success')
+    assignDlg.value = false
+    await reload()
+  } catch { /* interceptor toasts */ }
+  finally { assignBusy.value = false }
+}
+
+const rejectDlg = ref(false)
+const rejectReason = ref('')
+const rejectBusy = ref(false)
+async function confirmReject() {
+  if (!rejectReason.value.trim() || rejectBusy.value) return
+  rejectBusy.value = true
+  try {
+    await rejectDefect(id.value, rejectReason.value.trim())
+    toast(t('defect.rejectedToast'), 'success')
+    rejectDlg.value = false
+    rejectReason.value = ''
+    await reload()
+  } catch { /* interceptor toasts (409 state / 400 empty reason) */ }
+  finally { rejectBusy.value = false }
+}
+
+// comments thread
+const comments = ref<any[]>([])
+const commentBody = ref('')
+const commentFiles = ref<File[]>([])
+const commentBusy = ref(false)
+const editingComment = ref<any>(null)
+const editBody = ref('')
+const attachmentURLs = ref<Record<string, string>>({}) // file → object URL (authed fetch)
+
+async function loadComments() {
+  try {
+    const { data } = await listDefectComments(id.value)
+    comments.value = data || []
+  } catch { comments.value = [] }
+}
+function parseAtts(c: any): { name: string; file: string }[] {
+  try { return JSON.parse(c.attachments || '[]') } catch { return [] }
+}
+async function loadAttachment(file: string) {
+  if (attachmentURLs.value[file]) return
+  try {
+    const { data } = await api.get(`/defect-files/${file}`, { _silent: true, responseType: 'blob' })
+    attachmentURLs.value[file] = URL.createObjectURL(data)
+  } catch { /* broken thumbnail stays a placeholder */ }
+}
+function attSrc(a: { file: string }) {
+  return attachmentURLs.value[a.file] || ''
+}
+
+// Attachment fetches ride a watch (not the render path): each rendered attachment loads once,
+// and every object URL is revoked on unmount / comment reload (leak fix).
+watch(comments, (list) => {
+  const live = new Set<string>()
+  for (const c of list) for (const a of parseAtts(c)) { live.add(a.file); void loadAttachment(a.file) }
+  for (const [file, url] of Object.entries(attachmentURLs.value)) {
+    if (!live.has(file)) {
+      URL.revokeObjectURL(url)
+      delete attachmentURLs.value[file]
+    }
+  }
+}, { deep: false })
+onBeforeUnmount(() => {
+  for (const url of Object.values(attachmentURLs.value)) URL.revokeObjectURL(url)
+  attachmentURLs.value = {}
+})
+function onPickFiles(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  commentFiles.value = [...commentFiles.value, ...files.filter((f) => f.type.startsWith('image/'))].slice(0, 5)
+  input.value = '' // re-picking the same file after removing it must fire change again
+}
+function onPaste(ev: ClipboardEvent) {
+  for (const it of Array.from(ev.clipboardData?.items || [])) {
+    if (it.type.startsWith('image/')) {
+      const f = it.getAsFile()
+      if (f) { commentFiles.value = [...commentFiles.value, f].slice(0, 5); ev.preventDefault() }
+    }
+  }
+}
+async function sendComment() {
+  if (!commentBody.value.trim() || commentBusy.value) return
+  commentBusy.value = true
+  try {
+    const form = new FormData()
+    form.append('body', commentBody.value)
+    commentFiles.value.forEach((f, i) => form.append(`files[${i}]`, f))
+    await postDefectComment(id.value, form)
+    toast(t('defect.commentSavedToast'), 'success')
+    commentBody.value = ''
+    commentFiles.value = []
+    await loadComments()
+  } catch { /* interceptor toasts */ }
+  finally { commentBusy.value = false }
+}
+const commentEditBusy = ref(false)
+async function saveCommentEdit() {
+  if (!editingComment.value || !editBody.value.trim() || commentEditBusy.value) return
+  commentEditBusy.value = true
+  try {
+    await editDefectComment(editingComment.value.id, editBody.value)
+    toast(t('defect.commentEditSavedToast'), 'success')
+    editingComment.value = null
+    await loadComments()
+  } catch { /* interceptor toasts */ }
+  finally { commentEditBusy.value = false }
 }
 
 // ---------- edit dialog ----------

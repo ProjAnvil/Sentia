@@ -356,13 +356,34 @@ type Defect struct {
 	Expected      string    `json:"expected" gorm:"type:text"`
 	PipelineRunID int64     `json:"pipeline_run_id"` // P1 dedup key part, 0 = manual
 	TestCaseID    int64     `json:"test_case_id"`    // P1 dedup key part, 0 = none
+	AssigneeID    int64     `json:"assignee_id"`                    // lifecycle owner, keyed by user id (2026-11-19 ruling)
+	RejectReason  string    `json:"reject_reason" gorm:"type:text"` // mandatory refusal reason (last rejection)
 	CreatedBy     string    `json:"created_by" gorm:"size:255"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 
 	FeatureTitle string `json:"feature_title" gorm:"-"`
 	RepoName     string `json:"repo_name" gorm:"-"`
+	Assignee     string `json:"assignee" gorm:"-"` // display-name projection of AssigneeID
 }
+
+// DefectComment is one collaboration comment on a defect (2026-11-19 lifecycle ruling):
+// markdown body + image attachments. Attachments is a JSON array [{name,file}] where file is the
+// API path served by GET /defect-files/:name. Author edits keep the row (Edited=true) — nothing
+// is ever physically deleted (traceability requirement).
+type DefectComment struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	DefectID    int64     `json:"defect_id" gorm:"index"`
+	AuthorID    int64     `json:"author_id"` // edit authorization key (names are not unique)
+	Author      string    `json:"author" gorm:"size:255"`
+	Body        string    `json:"body" gorm:"type:text"`
+	Attachments string    `json:"attachments" gorm:"type:text"` // JSON [{name,file}]
+	Edited      bool      `json:"edited"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (DefectComment) TableName() string { return "defect_comments" }
 
 func (Defect) TableName() string { return "defects" }
 
@@ -374,6 +395,7 @@ type DefectEvent struct {
 	FromStatus string    `json:"from_status" gorm:"size:16"`
 	ToStatus   string    `json:"to_status" gorm:"size:16"`
 	Actor      string    `json:"actor" gorm:"size:255"`
+	Note       string    `json:"note" gorm:"type:text"` // transition note (2026-11-19: the reject reason rides here)
 	At         time.Time `json:"at"`
 }
 
@@ -513,11 +535,13 @@ type SystemRequirement struct {
 	Description   string    `json:"description" gorm:"type:text"`
 	SortOrder     int       `json:"sort_order"`
 	CreatedBy     string    `json:"created_by" gorm:"size:255"`
+	AssigneeID    int64     `json:"assignee_id"` // implementation owner, keyed by user id (2026-11-19 ruling)
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 
 	RepoName         string `json:"repo_name" gorm:"-"`
 	RequirementTitle string `json:"requirement_title" gorm:"-"`
+	Assignee         string `json:"assignee" gorm:"-"` // display-name projection of AssigneeID
 }
 
 func (SystemRequirement) TableName() string { return "system_requirements" }
@@ -560,9 +584,11 @@ type WorkflowNode struct {
 	// Assignee marks the user responsible for the current gate (workflows page,
 	// 2026-11-15): an ownership marker only — it does NOT gate approval
 	// (gateRoleAllowed is unchanged; any group member may still confirm).
-	// Stores the user name, matching the CreatedBy convention.
-	Assignee  string    `json:"assignee" gorm:"size:255"`
-	UpdatedAt time.Time `json:"updated_at"`
+	// Keyed by user id (2026-11-19 ruling: relations reference the unique userId;
+	// Assignee is the display-name projection filled by the read queries).
+	AssigneeID int64     `json:"assignee_id"`
+	Assignee   string    `json:"assignee" gorm:"-"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 func (WorkflowNode) TableName() string { return "workflow_nodes" }
@@ -662,7 +688,7 @@ func stateIndex(s string) int {
 }
 
 // DefectStatuses: the legal defect statuses (sidebar IA spec §11).
-var DefectStatuses = []string{"open", "in_progress", "fixed", "verified", "wont_fix"}
+var DefectStatuses = []string{"open", "in_progress", "fixed", "verified", "wont_fix", "rejected"}
 
 // DefectSeverities: the legal defect severity levels (sidebar IA spec §11).
 var DefectSeverities = []string{"blocker", "major", "minor"}
@@ -672,11 +698,15 @@ var DefectSeverities = []string{"blocker", "major", "minor"}
 // any -> wont_fix is terminal, plus the admin-gated reopen wont_fix -> open (modeled as a
 // legal edge; the admin check itself is a permission decision living in the HTTP layer).
 var defectTransitions = map[string][]string{
-	"open":        {"in_progress", "wont_fix"},
-	"in_progress": {"fixed", "wont_fix"},
+	"open":        {"in_progress", "rejected", "wont_fix"},
+	"in_progress": {"fixed", "rejected", "wont_fix"},
 	"fixed":       {"verified", "open", "wont_fix"},
 	"verified":    {"wont_fix"},
 	"wont_fix":    {"open"}, // admin only (guarded in the transition handler)
+	// rejected (2026-11-19 lifecycle ruling): the assigned developer refuses with a mandatory
+	// reason; the defect returns to the registrant's hands — reopen (open) after clarification or
+	// reassignment, or close (wont_fix) when the refusal is accepted.
+	"rejected": {"open", "wont_fix"},
 }
 
 // CanTransitionDefect reports whether from -> to is a legal defect transition.

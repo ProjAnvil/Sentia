@@ -177,7 +177,7 @@ func (s *Store) migrateBase() error {
 		&model.TestCase{}, &model.Template{}, &model.Feature{}, &model.Sprint{},
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // material linkage v2 (spec §9.2/§9.3)
-		&model.Defect{}, &model.DefectEvent{}, // defect domain (sidebar IA spec §11)
+		&model.Defect{}, &model.DefectEvent{}, &model.DefectComment{}, // defect domain (sidebar IA spec §11 + 2026-11-19 comments)
 		&model.WorkflowRun{}, &model.WorkflowNode{},
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
@@ -245,6 +245,13 @@ func (s *Store) migrateBase() error {
 			return fmt.Errorf("create table failed: %w", err)
 		}
 	}
+	// Hot-path indexes (after rawTables — review 2026-11-19): the global shard lists run correlated subqueries on
+	// specs.system_requirement_id / agent_pipelines.system_requirement_id; raw tables carry no
+	// gorm tags, so the indexes live here.
+	idxSQL := []string{
+		`CREATE INDEX IF NOT EXISTS idx_specs_sr ON specs(system_requirement_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_pipelines_sr ON agent_pipelines(system_requirement_id)`,
+	}
 	// Material linkage P1 (spec §9.4 a/g): backfill shard columns onto existing specs/plans (NULL =
 	// legacy feature-level full document, kept read-only).
 	for _, tbl := range []string{"specs", "plans"} {
@@ -252,6 +259,11 @@ func (s *Store) migrateBase() error {
 			if err := s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN system_requirement_id INTEGER`, tbl)).Error; err != nil {
 				return fmt.Errorf("%s add sharding column: %w", tbl, err)
 			}
+		}
+	}
+	for _, q := range idxSQL {
+		if err := s.db.Exec(q).Error; err != nil {
+			return fmt.Errorf("index ensure: %w", err)
 		}
 	}
 	// Batch orchestration (Task 11): perception_tasks gains batch_id (0/NULL = standalone single-repo
@@ -538,42 +550,46 @@ func (s *Store) SeedGroupsOnly() error {
 }
 
 // SeedMenuRegistryOnly: menu registry only (lightweight test entry).
-// Sidebar IA spec §2/§3 regrouping — value domain main.flow|main.design|main.kb|main.materials|settings.general|settings.ai|settings.env
-// (legacy main/settings rows keep rendering). Rows upsert on the key: an existing database converges to the
-// built-in groups/sorts/enabled on restart (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
+// Sidebar IA (2026-11-19 ruling) — value domain main.flagship|main.product|main.dev|main.test|main.ops|main.meta|settings.general|settings.ai|settings.env.
+// Flagship: chat + workflows float ABOVE the five modules, no category of their own.
+// Five modules: product(sprints/features) dev(system-requirements/specs/plans) test(test-cases/defects) ops(releases)
+// meta(design children + materials children incl. knowledge-base). Materials rows drop to feature:read
+// (read-only visibility ruling: menus stay visible without write permission; pages keep their write gates).
+// Rows upsert on the key: an existing database converges to the built-in groups/sorts/enabled on restart
+// (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
-		// main.flow — delivery flow (spec §2 order): sprints → features → system-requirements → test-cases → defects → releases → chat.
-		{Key: "sprints", Label: "Sprints", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		{Key: "features", Label: "Features", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
-		// S6 (spec §3/§5): the new system-requirements page lands between features and test-cases.
-		{Key: "system-requirements", Label: "System Requirements", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
-		{Key: "test-cases", Label: "Test Cases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
-		// T9 (spec §11): defects land between test-cases and releases; flow sorts after them shift by one.
-		{Key: "defects", Label: "Defects", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: true},
-		{Key: "releases", Label: "Releases", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 6, Enabled: true},
-		// S6 (spec §4): the /pipelines list page redirects to /system-requirements?view=executions, so the
-		// menu row disables (routes /pipelines/new and /pipelines/:id stay; the row itself is kept for rollback).
-		{Key: "pipelines", Label: "Pipelines", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 7, Enabled: false},
-		{Key: "chat", Label: "Chat", Group: "main.flow", Scope: "project", RequiredAction: "chat:use", Sort: 8, Enabled: true},
-		// Workflows page (2026-11-15): the global B1-B8 run list lands after chat —
-		// feature:read visibility (every flow-bucket role), no new permission code.
-		{Key: "workflows", Label: "Workflows", Group: "main.flow", Scope: "project", RequiredAction: "feature:read", Sort: 9, Enabled: true},
-		// main.design — design management: apis → redis-keys → database-designs → enum-designs.
-		// Design materials v2 (Task 6) keep feature:read visibility; the write side stays on entity:write.
-		{Key: "apis", Label: "APIs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		{Key: "redis-keys", Label: "Cache Design", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
-		{Key: "database-designs", Label: "Database Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
-		{Key: "enum-designs", Label: "Enum Designs", Group: "main.design", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
-		// S7 (spec §2/§5): knowledge base is its own top-level item after design management and before materials —
-		// the dedicated main.kb group value renders as a single-link bucket there (Layout bucket order),
-		// no sort interplay with the flow/design/materials groups.
-		{Key: "knowledge-base", Label: "Knowledge Base", Group: "main.kb", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		// main.materials — materials management (spec §3/D4): global scope, material:write — admin + project_admin only.
-		{Key: "projects", Label: "Projects", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 1, Enabled: true},
-		{Key: "repos", Label: "Services & Repos", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 2, Enabled: true},
-		{Key: "databases", Label: "Databases", Group: "main.materials", Scope: "global", RequiredAction: "material:write", Sort: 3, Enabled: true},
+		// main.flagship — the two flagship entries above every group (2026-11-19 ruling): no category.
+		{Key: "chat", Label: "Chat", Group: "main.flagship", Scope: "project", RequiredAction: "chat:use", Sort: 1, Enabled: true},
+		{Key: "workflows", Label: "Workflows", Group: "main.flagship", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		// main.product: sprints (release planning) → features
+		{Key: "sprints", Label: "Sprints", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		{Key: "features", Label: "Features", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		// main.dev: system requirements → spec docs → plan docs (the global shard-version list pages, 2026-11-19).
+		{Key: "system-requirements", Label: "System Requirements", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		{Key: "specs", Label: "Specs", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		{Key: "plans", Label: "Plans", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
+		// Implementation page (dev module, 2026-11-19): my assigned spec/plan shards + one-click dispatch.
+		{Key: "implementation", Label: "Implementation", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		// pipelines disabled row rides in main.dev (rollback slot): /pipelines list redirects to executions view.
+		{Key: "pipelines", Label: "Pipelines", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: false},
+		// main.test: test cases → defects
+		{Key: "test-cases", Label: "Test Cases", Group: "main.test", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		{Key: "defects", Label: "Defects", Group: "main.test", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		// main.ops: releases
+		{Key: "releases", Label: "Releases", Group: "main.ops", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		// main.meta — the design block: apis → redis-keys → database-designs → enum-designs.
+		{Key: "apis", Label: "APIs", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		{Key: "redis-keys", Label: "Cache Design", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		{Key: "database-designs", Label: "Database Designs", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
+		{Key: "enum-designs", Label: "Enum Designs", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		// main.meta — the materials block: feature:read read-only visibility (writes stay
+		// material:write-gated in the pages); knowledge-base rides the block as repo-scoped generated content.
+		{Key: "projects", Label: "Projects", Group: "main.meta", Scope: "global", RequiredAction: "feature:read", Sort: 5, Enabled: true},
+		{Key: "repos", Label: "Services & Repos", Group: "main.meta", Scope: "global", RequiredAction: "feature:read", Sort: 6, Enabled: true},
+		{Key: "databases", Label: "Databases", Group: "main.meta", Scope: "global", RequiredAction: "feature:read", Sort: 7, Enabled: true},
+		{Key: "knowledge-base", Label: "Knowledge Base", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 8, Enabled: true},
 		// settings.general — general settings (settings general tab spec 2026-11-13 §3): language preference
 		// page, feature:read so every signed-in member sees it; bucket order precedes settings.ai/settings.env.
 		{Key: "general", Label: "General", Group: "settings.general", Scope: "global", RequiredAction: "feature:read", Sort: 1, Enabled: true},

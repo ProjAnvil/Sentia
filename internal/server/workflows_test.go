@@ -93,7 +93,11 @@ func TestWorkflowsListEndpoint(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := st.SetNodeAssignee(waiting.ID, "B4", "dana"); err != nil {
+	dana := &model.User{Email: "wf-dana@test.local", Name: "dana"}
+	if err := st.DB().Create(dana).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNodeAssignee(waiting.ID, "B4", dana.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -202,11 +206,16 @@ func TestAssignNodeAPI(t *testing.T) {
 		return code, eb
 	}
 	nodeAssignee := func() string {
-		node, err := st.GetNode(run.ID, "B4")
+		nodes, err := st.ListRunNodes(run.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return node.Assignee
+		for _, n := range nodes {
+			if n.NodeID == "B4" {
+				return n.Assignee
+			}
+		}
+		return ""
 	}
 
 	// Happy path: the assigner only needs gate:confirm; the in-group target is written.

@@ -403,6 +403,29 @@ func TestB5ShardedPlans(t *testing.T) {
 }
 
 // TestParseRejectTarget spec §9.4 c: rejection-target encoding parsing (legacy encoding compatible).
+// kbExcerpt: SUMMARY wins over README/ARCHITECTURE, empty kinds are skipped,
+// and long content is capped at 800 runes.
+func TestKbExcerpt(t *testing.T) {
+	if got := kbExcerpt(nil); got != "" {
+		t.Fatalf("no docs: want empty excerpt, got %q", got)
+	}
+	if got := kbExcerpt([]model.KBDoc{
+		{Kind: "README", Content: "readme body"},
+		{Kind: "SUMMARY", Content: "summary body"},
+	}); got != "summary body" {
+		t.Fatalf("SUMMARY should outrank README: got %q", got)
+	}
+	if got := kbExcerpt([]model.KBDoc{
+		{Kind: "ARCHITECTURE", Content: " arch body "},
+	}); got != "arch body" {
+		t.Fatalf("fallback to ARCHITECTURE, trimmed: got %q", got)
+	}
+	long := strings.Repeat("x", 900)
+	if got := kbExcerpt([]model.KBDoc{{Kind: "SUMMARY", Content: long}}); len([]rune(got)) != 800 {
+		t.Fatalf("excerpt cap: want 800 runes, got %d", len([]rune(got)))
+	}
+}
+
 func TestParseRejectTarget(t *testing.T) {
 	cases := []struct {
 		in   string

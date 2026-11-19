@@ -26,7 +26,7 @@ func openDefectStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Project{}, &model.Feature{}, &model.Repo{},
+	if err := db.AutoMigrate(&model.Project{}, &model.Feature{}, &model.Repo{}, &model.User{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.Defect{}, &model.DefectEvent{}); err != nil {
 		t.Fatal(err)
 	}

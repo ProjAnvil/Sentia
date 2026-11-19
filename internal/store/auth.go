@@ -412,11 +412,24 @@ func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
 		if m.Scope == "project" && !ok {
 			ok = s.AllowedAnyProject(u, m.RequiredAction)
 		}
+		// Read-only visibility ruling (2026-11-19): the materials rows dropped to feature:read so every
+		// member sees them read-only; their owning action material:write must ALSO reveal them — a
+		// project_admin without feature:read keeps its domain (materials_guard_test regression contract).
+		if !ok {
+			if alt := altMenuAction[m.Key]; alt != "" && s.Allowed(u, alt) {
+				ok = true
+			}
+		}
 		if ok && !hidden[m.Key] {
 			out = append(out, m)
 		}
 	}
 	return out, nil
+}
+
+// altMenuAction: menu keys whose owning action reveals the row in addition to RequiredAction.
+var altMenuAction = map[string]string{
+	"projects": "material:write", "repos": "material:write", "databases": "material:write",
 }
 
 // ListMenuRegistry: the full menu registry (for admin display, including enabled=false).
@@ -607,6 +620,13 @@ func (s *Store) MenuVisibilityMatrix() (*MenuVisibilitySnapshot, error) {
 			vis := allowed[r+"\x00"+m.RequiredAction]
 			if !vis && m.Scope == "project" {
 				vis = overlayActions[m.RequiredAction]
+			}
+			// Mirror VisibleMenus' altMenuAction branch (read-only visibility ruling 2026-11-19):
+			// the owning action reveals a row in addition to RequiredAction.
+			if !vis {
+				if alt := altMenuAction[m.Key]; alt != "" {
+					vis = allowed[r+"\x00"+alt]
+				}
 			}
 			derived = append(derived, model.RoleMenuVisible{Role: r, MenuKey: m.Key, Visible: vis})
 		}

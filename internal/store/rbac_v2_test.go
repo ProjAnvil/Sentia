@@ -132,10 +132,12 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 	if has(devMenus, "llm") || has(devMenus, "plugins") || has(devMenus, "org") || has(devMenus, "audit") {
 		t.Fatalf("dev 不应见系统级设置页: %+v", devMenus)
 	}
-	// sidebar IA spec D4: dev is denied material:write → all three materials menus hidden (scope=global, no overlay widening)
+	// Read-only visibility ruling (2026-11-19): the materials rows dropped to feature:read — dev
+	// now SEES all three read-only (page writes stay material:write-gated; D4's narrowing concern
+	// moved from menu visibility to the write gates).
 	for _, k := range []string{"projects", "repos", "databases"} {
-		if has(devMenus, k) {
-			t.Fatalf("dev 不应见物料菜单 %s（material:write 收窄, spec D4）: %+v", k, devMenus)
+		if !has(devMenus, k) {
+			t.Fatalf("dev 应见物料菜单 %s（只读可见, 2026-11-19 裁决）: %+v", k, devMenus)
 		}
 	}
 	// sidebar IA spec D2: dashboard disabled in the registry → invisible to everyone.
@@ -143,31 +145,33 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 	if has(devMenus, "dashboard") || has(devMenus, "pipelines") {
 		t.Fatalf("dashboard/pipelines 已下线（enabled=false, spec D2/§4）: %+v", devMenus)
 	}
-	for _, k := range []string{"sprints", "features", "system-requirements", "test-cases", "releases", "chat", "apis", "templates", "probes", "knowledge-base"} {
+	for _, k := range []string{"sprints", "features", "system-requirements", "specs", "plans", "test-cases", "releases", "chat", "workflows", "implementation", "apis", "templates", "probes", "knowledge-base"} {
 		if !has(devMenus, k) {
 			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
 		}
 	}
-	// main.flow in-group ordering (spec §2/S6: sprints → features → system-requirements → test-cases → releases → chat)
-	flowOrder := []string{"sprints", "features", "system-requirements", "test-cases", "releases", "chat"}
+	// main.dev in-group ordering (2026-11-19 IA: system-requirements → specs → plans)
+	devOrder := []string{"system-requirements", "specs", "plans", "implementation"}
 	last := -1
-	for _, k := range flowOrder {
+	for _, k := range devOrder {
 		for _, m := range devMenus {
-			if m.Key == k && m.Group == "main.flow" {
+			if m.Key == k && m.Group == "main.dev" {
 				if m.Sort <= last {
-					t.Fatalf("main.flow 顺序不符: %s sort=%d (prev=%d)", k, m.Sort, last)
+					t.Fatalf("main.dev 顺序不符: %s sort=%d (prev=%d)", k, m.Sort, last)
 				}
 				last = m.Sort
 			}
 		}
 	}
-	// arch: audit:read global ✓; llm/plugins hidden; repos no longer overlay-visible (materials domain is global, spec §3)
+	// arch: audit:read global ✓; llm/plugins hidden; repos visible read-only via feature:read
+	// (2026-11-19 ruling — the old "owner overlay must not widen the global materials domain"
+	// concern moved from menu visibility to the page-level material:write gates).
 	archMenus, _ := s.VisibleMenus(arch)
 	if !has(archMenus, "audit") || has(archMenus, "llm") || has(archMenus, "plugins") {
 		t.Fatalf("arch 菜单不符（应见审计/不见大模型插件）: %+v", archMenus)
 	}
-	if has(archMenus, "repos") {
-		t.Fatalf("arch 经 owner 叠加不应再见 repos（物料域 global 判定, spec §3）: %+v", archMenus)
+	if !has(archMenus, "repos") {
+		t.Fatalf("arch 应见 repos（只读可见, 2026-11-19 裁决）: %+v", archMenus)
 	}
 }
 

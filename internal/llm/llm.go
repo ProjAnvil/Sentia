@@ -352,6 +352,78 @@ func (d *Dynamic) WithTools(ctx context.Context, system, user string, tools []To
 	return d.current().WithTools(ctx, d.maskOutbound(system), d.maskOutbound(user), tools)
 }
 
+// ---------- Task-scoped providers: per-task agent config slots (2026-11-19) ----------
+
+// Task slot ids (workflow node side of the per-task agent configuration): requirement = B1
+// requirements analysis, spec = B4, plan = B5, testcase = B6, release = B8 document generation.
+const (
+	TaskRequirement = "requirement"
+	TaskSpec        = "spec"
+	TaskPlan        = "plan"
+	TaskTestcase    = "testcase"
+	TaskRelease     = "release"
+)
+
+// Tasks is the canonical slot list (settings UI iterates this order).
+var Tasks = []string{TaskRequirement, TaskSpec, TaskPlan, TaskTestcase, TaskRelease}
+
+// DynamicTask wraps a task-scoped provider: settings keys llm.task.<slot>.{base,model,key}
+// override the global llm.* trio for that slot; an empty task base inherits the default
+// (the "inherit default" switch in the settings UI writes an empty base). Masking applies
+// on every call like Dynamic.
+type DynamicTask struct {
+	Src  SettingGetter
+	Task string
+}
+
+// NewDynamicTask builds the task-scoped provider for one slot.
+func NewDynamicTask(src SettingGetter, task string) *DynamicTask { return &DynamicTask{Src: src, Task: task} }
+
+// setting reads slot-first, default-fallback: the task key when non-empty, else llm.<field>.
+func (d *DynamicTask) setting(field string) string {
+	if v := strings.TrimSpace(d.Src.GetSetting("llm.task." + d.Task + "." + field)); v != "" {
+		return v
+	}
+	return d.Src.GetSetting("llm." + field)
+}
+
+func (d *DynamicTask) current() Provider {
+	base := d.setting("base")
+	if base == "" {
+		return &noop{}
+	}
+	model := d.setting("model")
+	if model == "" {
+		model = "gpt-4o-mini"
+	}
+	return &openAI{
+		base:   strings.TrimRight(base, "/"),
+		key:    d.setting("key"),
+		model:  model,
+		client: &http.Client{Timeout: 120 * time.Second},
+	}
+}
+
+func (d *DynamicTask) Available() bool { return d.current().Available() }
+func (d *DynamicTask) Complete(ctx context.Context, system, user string) (string, error) {
+	return d.current().Complete(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user))
+}
+func (d *DynamicTask) Stream(ctx context.Context, system, user string) (<-chan string, <-chan error) {
+	return d.current().Stream(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user))
+}
+func (d *DynamicTask) Structured(ctx context.Context, system, user string, schema map[string]any) (json.RawMessage, error) {
+	return d.current().Structured(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user), schema)
+}
+func (d *DynamicTask) WithTools(ctx context.Context, system, user string, tools []Tool) (string, error) {
+	return d.current().WithTools(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user), tools)
+}
+
+// maskOutbound is the free function half of Dynamic.maskOutbound (shared with DynamicTask).
+func maskOutbound(src SettingGetter, s string) string {
+	d := &Dynamic{Src: src}
+	return d.maskOutbound(s)
+}
+
 // TestConnection runs a short-timeout connectivity test with the current settings.
 func (d *Dynamic) TestConnection(ctx context.Context) (string, error) {
 	if !d.Available() {

@@ -45,7 +45,7 @@ func MaterializePlugins(pluginsDir string, items []model.PluginItem) ([]Material
 	for _, it := range items {
 		p, err := materializeOne(pluginsDir, it)
 		if err != nil {
-			return nil, err
+			return nil, &MaterializeError{Plugin: it.Name, Err: err}
 		}
 		out = append(out, p)
 	}
@@ -122,6 +122,16 @@ func materializeOne(pluginsDir string, it model.PluginItem) (MaterializedPlugin,
 		return MaterializedPlugin{}, fmt.Errorf("plugin %s source type %q unsupported (must be market|git|local)", it.Name, it.SourceType)
 	}
 }
+
+// MaterializeError names the plugin a materialization failed for (the runner keys its
+// superpowers degradation on this type, not on error text).
+type MaterializeError struct {
+	Plugin string
+	Err    error
+}
+
+func (e *MaterializeError) Error() string { return fmt.Sprintf("plugin %s: %v", e.Plugin, e.Err) }
+func (e *MaterializeError) Unwrap() error { return e.Err }
 
 // safePathSegment rejects segments containing path separators or "." / "..", preventing a plugin name/rev
 // from escaping pluginsDir (name@rev is concatenated straight into the path).

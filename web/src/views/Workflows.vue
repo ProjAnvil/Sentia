@@ -55,8 +55,11 @@
             <span v-if="isAssignedToMe(r)" class="badge badge-xs badge-info" data-testid="wf-assigned-me">{{ t('workflows.badgeAssignedToMe') }}</span>
             <span class="text-xs text-base-content/50">{{ t('workflows.colInitiator') }}：{{ r.created_by || '—' }} · {{ fmtDate(r.updated_at) }}</span>
             <span v-if="r.current" class="text-xs text-base-content/70 ms-auto flex items-center gap-1 flex-wrap">
-              {{ t('workflows.currentNode') }}：<span class="font-medium">{{ r.current.title }}</span>
-              <span v-if="r.current.assignee" class="badge badge-soft badge-info badge-xs">{{ t('workflows.assigneeBadge', { name: r.current.assignee }) }}</span>
+              {{ t('workflows.currentNode') }}：<span class="font-medium">{{ stageTitle(r.current) }}</span>
+              <span v-if="r.current.assignee" class="inline-flex items-center gap-1" :title="t('workflows.assigneeBadge', { name: r.current.assignee })">
+                <UserAvatar :name="r.current.assignee" size="xs" anonymous :ring="isAssignedToMe(r)" />
+                <span class="max-w-24 truncate">{{ r.current.assignee }}</span>
+              </span>
             </span>
             <button
               class="btn btn-xs btn-ghost"
@@ -82,9 +85,12 @@
               class="flex items-center gap-2 mt-3 flex-wrap border-b border-base-200 pb-2"
               data-testid="wf-stage-actions"
             >
-              <span class="text-xs text-base-content/50">{{ t('workflows.currentNode') }}：{{ currentNode(r)!.title }}</span>
+              <span class="text-xs text-base-content/50">{{ t('workflows.currentNode') }}：{{ stageTitle(currentNode(r)!) }}</span>
               <span class="badge badge-xs" :class="nodeStatusBadgeClass(currentNode(r)!.status)">{{ nodeStatusName(currentNode(r)!.status) }}</span>
-              <span v-if="currentNode(r)!.assignee" class="badge badge-xs badge-soft badge-info">{{ t('workflows.assigneeBadge', { name: currentNode(r)!.assignee }) }}</span>
+              <span v-if="currentNode(r)!.assignee" class="inline-flex items-center gap-1" :title="t('workflows.assigneeBadge', { name: currentNode(r)!.assignee })">
+                <UserAvatar :name="currentNode(r)!.assignee" size="xs" anonymous :ring="isAssignedToMe(r)" />
+                <span class="text-xs max-w-24 truncate">{{ currentNode(r)!.assignee }}</span>
+              </span>
               <DeniedButton
                 v-if="currentNode(r)!.status === 'waiting_gate'"
                 class="btn btn-success btn-xs"
@@ -131,19 +137,92 @@
               data-testid="wf-stage-panel"
             >
               <div class="flex items-center gap-2 flex-wrap mb-2">
-                <h4 class="font-semibold text-sm">{{ selectedNode(r)!.title }}</h4>
+                <h4 class="font-semibold text-sm">{{ stageTitle(selectedNode(r)!) }}</h4>
                 <span class="badge badge-xs" :class="nodeStatusBadgeClass(selectedNode(r)!.status)">{{ nodeStatusName(selectedNode(r)!.status) }}</span>
-                <span class="badge badge-xs" :class="stageEditable ? 'badge-success' : 'badge-ghost'">{{ stageEditable ? t('workflows.stageEditable') : t('workflows.stageReadonly') }}</span>
+                <span v-if="selectedNode(r)!.node_id === 'B1'" class="badge badge-xs" :class="stageEditable ? 'badge-success' : 'badge-ghost'">{{ stageEditable ? t('workflows.stageEditable') : t('workflows.stageReadonly') }}</span>
                 <span v-if="selectedNode(r)!.gate_comment" class="text-xs text-warning">{{ t('workflows.gateComment', { comment: selectedNode(r)!.gate_comment }) }}</span>
                 <span v-if="selectedNode(r)!.error" class="text-xs text-error">{{ selectedNode(r)!.error }}</span>
               </div>
               <div v-if="stageLoading" class="text-xs text-base-content/40 py-6 text-center">{{ t('common.loading') }}</div>
               <template v-else>
-                <!-- B1/B2 (requirements analysis / system resolution): requirement entries; editable at B1 when the run sits there -->
-                <template v-if="['B1', 'B2'].includes(selectedNode(r)!.node_id)">
+                <!-- B1 (requirements analysis): the uploaded documents in full + the AI-distilled
+                     requirement entries — NO microservice attribution at this stage (that mapping
+                     is B2's output); entries stay editable while the run sits at B1 -->
+                <template v-if="selectedNode(r)!.node_id === 'B1'">
+                  <h5 class="text-xs font-semibold text-base-content/50 mb-1" data-testid="wf-prd-section">{{ t('workflows.prdSection') }}</h5>
+                  <div v-if="(stageData?.docs || []).length" class="overflow-x-auto rounded border border-base-200 mb-3">
+                    <table class="table table-sm">
+                      <thead><tr><th>{{ t('fd.colName') }}</th><th>{{ t('fd.prdColStatus') }}</th><th>{{ t('fd.prdColStats') }}</th></tr></thead>
+                      <tbody>
+                        <template v-for="d in stageData?.docs || []" :key="d.id">
+                          <tr :data-testid="`wf-prd-${d.id}`">
+                            <!-- name expands the parsed transcription in place (detail-only payload) -->
+                            <td class="text-xs">
+                              <button
+                                class="btn btn-xs btn-ghost btn-link px-0 font-normal no-underline"
+                                :aria-label="t('workflows.prdViewParsed', { name: d.original_name })"
+                                :aria-expanded="prdOpen[d.id] ? 'true' : 'false'"
+                                @click="togglePrd(d, r.feature_id)"
+                              >{{ d.original_name }}</button>
+                            </td>
+                            <td><span class="badge badge-xs" :class="prdStatusOf(d).cls">{{ prdStatusOf(d).text }}</span></td>
+                            <td class="text-xs whitespace-nowrap">{{ t('fd.prdDocStats', { n: d.chars, tables: d.tables, images: d.images }) }}</td>
+                          </tr>
+                          <tr v-if="prdOpen[d.id]">
+                            <td colspan="3">
+                              <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-96 overflow-y-auto" :data-testid="`wf-prd-parsed-${d.id}`">{{ prdParsed[d.id] ?? t('common.loading') }}</pre>
+                            </td>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p v-else class="text-xs text-base-content/40 mb-3">{{ t('workflows.prdEmpty') }}</p>
+
+                  <h5 class="text-xs font-semibold text-base-content/50 mb-1" data-testid="wf-keypoints-section">{{ t('workflows.keyPointsSection') }}</h5>
                   <div class="overflow-x-auto rounded border border-base-200">
                     <table class="table table-sm">
-                      <thead><tr><th>{{ t('workflows.reqColTitle') }}</th><th>{{ t('workflows.reqColDesc') }}</th><th>{{ t('workflows.reqColRepos') }}</th><th v-if="stageEditable" class="w-24"></th></tr></thead>
+                      <thead><tr><th>{{ t('workflows.reqColTitle') }}</th><th>{{ t('workflows.reqColDesc') }}</th><th v-if="stageEditable" class="w-24"></th></tr></thead>
+                      <tbody>
+                        <tr v-for="req in stageData?.requirements || []" :key="req.id" :data-testid="`wf-req-${req.id}`">
+                          <td class="text-xs align-top">
+                            {{ req.title }}
+                            <span v-if="req.ambiguity" class="badge badge-xs badge-warning ml-1" :title="req.ambiguity">{{ t('workflows.ambiguity') }}</span>
+                          </td>
+                          <td class="text-xs align-top max-w-md">
+                            <p class="whitespace-pre-wrap">{{ req.description }}</p>
+                            <p v-if="req.ambiguity" class="text-warning whitespace-pre-wrap">⚠ {{ req.ambiguity }}</p>
+                          </td>
+                          <td v-if="stageEditable" class="text-right whitespace-nowrap">
+                            <button class="btn btn-xs btn-ghost" @click="editReq = { ...req }">{{ t('workflows.reqEdit') }}</button>
+                            <button class="btn btn-xs btn-ghost text-error" @click="removeReq(req)">{{ t('workflows.reqDelete') }}</button>
+                          </td>
+                        </tr>
+                        <!-- inline edit row (editable stage only) -->
+                        <tr v-if="editReq" data-testid="wf-req-edit-row">
+                          <td colspan="3">
+                            <form class="flex gap-2 items-start flex-wrap" @submit.prevent="saveReq">
+                              <input v-model="editReq.title" class="input input-bordered input-xs flex-1 min-w-40" :aria-label="t('workflows.reqTitle')" required>
+                              <textarea v-model="editReq.description" class="textarea textarea-bordered textarea-xs flex-[2] min-w-60" rows="2" :aria-label="t('workflows.reqDesc')" />
+                              <input v-model="editReq.ambiguity" class="input input-bordered input-xs flex-1 min-w-32" :aria-label="t('workflows.reqAmbiguity')" :placeholder="t('workflows.reqAmbiguityPh')">
+                              <div class="flex gap-1">
+                                <button type="submit" class="btn btn-xs btn-primary" data-testid="wf-req-save">{{ t('workflows.reqSave') }}</button>
+                                <button type="button" class="btn btn-xs" @click="editReq = null">{{ t('workflows.reqCancel') }}</button>
+                              </div>
+                            </form>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p v-if="!(stageData?.requirements || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
+                </template>
+                <!-- B2 (system resolution): every B1 entry mapped onto the registered
+                     microservices — repo badges carry the pick reason on hover -->
+                <template v-else-if="selectedNode(r)!.node_id === 'B2'">
+                  <div class="overflow-x-auto rounded border border-base-200">
+                    <table class="table table-sm">
+                      <thead><tr><th>{{ t('workflows.reqColTitle') }}</th><th>{{ t('workflows.reqColDesc') }}</th><th>{{ t('workflows.reqColRepos') }}</th></tr></thead>
                       <tbody>
                         <tr v-for="req in stageData?.requirements || []" :key="req.id" :data-testid="`wf-req-${req.id}`">
                           <td class="text-xs align-top">
@@ -155,25 +234,12 @@
                             <p v-if="req.ambiguity" class="text-warning whitespace-pre-wrap">⚠ {{ req.ambiguity }}</p>
                           </td>
                           <td class="align-top">
-                            <span v-for="rr in req.repos || []" :key="rr.repo_id" class="badge badge-xs badge-outline mr-1">{{ rr.repo_name }}</span>
-                          </td>
-                          <td v-if="stageEditable" class="text-right whitespace-nowrap">
-                            <button class="btn btn-xs btn-ghost" @click="editReq = { ...req }">{{ t('workflows.reqEdit') }}</button>
-                            <button class="btn btn-xs btn-ghost text-error" @click="removeReq(req)">{{ t('workflows.reqDelete') }}</button>
-                          </td>
-                        </tr>
-                        <!-- inline edit row (B1, editable stage only) -->
-                        <tr v-if="editReq" data-testid="wf-req-edit-row">
-                          <td colspan="4">
-                            <form class="flex gap-2 items-start flex-wrap" @submit.prevent="saveReq">
-                              <input v-model="editReq.title" class="input input-bordered input-xs flex-1 min-w-40" :aria-label="t('workflows.reqTitle')" required>
-                              <textarea v-model="editReq.description" class="textarea textarea-bordered textarea-xs flex-[2] min-w-60" rows="2" :aria-label="t('workflows.reqDesc')" />
-                              <input v-model="editReq.ambiguity" class="input input-bordered input-xs flex-1 min-w-32" :aria-label="t('workflows.reqAmbiguity')" :placeholder="t('workflows.reqAmbiguityPh')">
-                              <div class="flex gap-1">
-                                <button type="submit" class="btn btn-xs btn-primary" data-testid="wf-req-save">{{ t('workflows.reqSave') }}</button>
-                                <button type="button" class="btn btn-xs" @click="editReq = null">{{ t('workflows.reqCancel') }}</button>
-                              </div>
-                            </form>
+                            <span
+                              v-for="rr in req.repos || []"
+                              :key="rr.repo_id"
+                              class="badge badge-xs badge-outline mr-1 cursor-help"
+                              :title="rr.reason || rr.repo_name"
+                            >{{ rr.repo_name }}</span>
                           </td>
                         </tr>
                       </tbody>
@@ -275,14 +341,21 @@
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('workflows.assignPick') }}</legend>
         <div v-if="assignLoading" class="text-xs text-base-content/40 py-2">{{ t('common.loading') }}</div>
-        <select
-          v-else-if="assignCandidates.length"
-          v-model="assignUserId"
-          class="select select-bordered w-full"
-          data-testid="wf-assign-select"
-        >
-          <option v-for="u in assignCandidates" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
-        </select>
+        <template v-else-if="assignCandidates.length">
+          <select
+            v-model="assignUserId"
+            class="select select-bordered w-full"
+            data-testid="wf-assign-select"
+          >
+            <option v-for="u in assignCandidates" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
+          </select>
+          <!-- Chosen-member preview: avatar + name + email (native select options cannot carry markup) -->
+          <div v-if="assignPreview" class="flex items-center gap-2 mt-2">
+            <UserAvatar :name="assignPreview.name" size="sm" :title="`${assignPreview.name} · ${assignPreview.email}`" />
+            <span class="text-sm truncate">{{ assignPreview.name }}</span>
+            <span class="text-xs text-base-content/50 truncate">{{ assignPreview.email }}</span>
+          </div>
+        </template>
         <p v-else class="text-xs text-warning">{{ t('workflows.assignNone') }}</p>
       </fieldset>
       <div class="modal-action">
@@ -346,6 +419,7 @@ import ErrorState from '../ui/ErrorState.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import RunChain from './workflows/RunChain.vue'
+import UserAvatar from '../ui/UserAvatar.vue'
 
 const { t } = useI18n()
 const auth = useAuth()
@@ -380,8 +454,8 @@ polling.start()
 // My-group gate: the waiting gate's owning group is among my groups
 const isMyGroupGate = (r: any) =>
   r.status === 'waiting_gate' && !!r.current?.gate_role && auth.groups.includes(r.current.gate_role)
-// Assigned to me: the current gate's ownership marker carries my name
-const isAssignedToMe = (r: any) => !!r.current?.assignee && r.current.assignee === auth.user?.name
+// Assigned to me: the marker is keyed by user id (2026-11-19 ruling); name is display-only
+const isAssignedToMe = (r: any) => !!r.current?.assignee_id && r.current.assignee_id === auth.user?.id
 
 const canConfirm = computed(() => auth.can('gate:confirm'))
 // Mirror of the feature page's write gate (feature:write + prd:write)
@@ -391,11 +465,42 @@ const deniedText = rbacDeniedText(['feature:write', 'prd:write'])
 
 const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2) } catch { return s } }
 
+// Stage display title: the i18n steps dictionary is the single title source (same as
+// the stage bar) — runs created before the 2026-11-18 stage rename persist the old
+// node titles ("上传产品文档"…), and the panel must never disagree with the bar.
+function stageTitle(n: any): string {
+  return t(`workflows.steps.${n?.node_id}`)
+}
+
 // ---------- stage panel (click a stage dot → its content below the bar) ----------
 const selectedStage = ref<Record<number, string>>({})   // runId → node_id
 const stageCache = ref<Record<string, any>>({})         // `${runId}:${nodeId}` → fetched payload
 const stageLoading = ref(false)
 const editReq = ref<any>(null)
+
+// B1 document reader: one detail fetch per doc (parsed_markdown is detail-only),
+// cached; the open flag rides the row so each doc expands independently.
+const prdOpen = ref<Record<number, boolean>>({})
+const prdParsed = ref<Record<number, string>>({})
+
+async function togglePrd(d: any, fid: number) {
+  prdOpen.value[d.id] = !prdOpen.value[d.id]
+  if (prdOpen.value[d.id] && prdParsed.value[d.id] === undefined) {
+    try {
+      const { data } = await api.get(`/features/${fid}/prd/${d.id}`, { _silent: true })
+      prdParsed.value[d.id] = data?.parsed_markdown || ''
+    } catch { /* silent: the row shows the empty-parsed copy */ prdParsed.value[d.id] = '' }
+  }
+}
+
+// Compact status cell for the B1 docs table (same states as PrdDocsCard on the
+// feature page; read-oriented here — the workflow panel never manages uploads).
+function prdStatusOf(d: any): { cls: string; text: string } {
+  if (d.status === 'parsing') return { cls: 'badge-warning', text: t('fd.prdStatusParsing') }
+  if (d.status === 'failed') return { cls: 'badge-error', text: t('fd.prdStatusFailed') }
+  if (d.images > 0 && d.images_done < d.images) return { cls: 'badge-info', text: t('fd.prdTranscribing', { done: d.images_done, total: d.images }) }
+  return { cls: 'badge-success', text: t('fd.prdStatusReady') }
+}
 
 // The run's current node row (drives the action row under the bar)
 function currentNode(r: any): any {
@@ -438,7 +543,16 @@ async function selectStage(r: any, nodeId: string, refresh = false) {
   stageLoading.value = true
   const fid = r.feature_id
   try {
-    if (nodeId === 'B1' || nodeId === 'B2') {
+    if (nodeId === 'B1') {
+      // B1 (requirements analysis): the uploaded documents in full + the AI-distilled
+      // requirement entries — no microservice attribution here (that is B2's output).
+      const [{ data: reqs }, { data: prdPage }] = await Promise.all([
+        api.get(`/features/${fid}/requirements`, { _silent: true }),
+        api.get(`/features/${fid}/prd`, { _silent: true }),
+      ])
+      stageCache.value[key] = { requirements: reqs || [], docs: prdPage?.items || [] }
+    } else if (nodeId === 'B2') {
+      // B2 (system resolution): each entry mapped to owning microservices with reasons.
       const [{ data: reqs }, { data: repoPage }] = await Promise.all([
         api.get(`/features/${fid}/requirements`, { _silent: true }),
         api.get('/repos', { _silent: true, params: { page: 1, size: 100 } }),
@@ -555,10 +669,19 @@ async function toggleChain(r: any) {
 }
 
 // ---------- gate decisions: approve / reject (back to the previous stage) / retry ----------
+// dropStageCache: a gate decision re-executes downstream nodes — the run's cached stage
+// payloads are stale (e.g. a B2 panel kept showing no repo mappings after the run passed B2).
+function dropStageCache(r: any) {
+  for (const key of Object.keys(stageCache.value)) {
+    if (key.startsWith(`${r.id}:`)) delete stageCache.value[key]
+  }
+}
+
 async function approve(r: any, n: any) {
   try {
     // Gate "approve" skips confirmation: the button itself is the explicit approval action
     await approveNode(r.id, n.node_id, t('workflows.approveComment'))
+    dropStageCache(r)
     reload()
   } catch { /* interceptor toasts the coded failure */ }
 }
@@ -572,10 +695,11 @@ function prevNodeId(r: any, n: any): string {
 }
 
 async function reject(r: any, n: any) {
-  const value = await promptDialog(t('workflows.rejectLabel'), t('workflows.rejectPromptTitle', { title: n.title }), '', true)
+  const value = await promptDialog(t('workflows.rejectLabel'), t('workflows.rejectPromptTitle', { title: stageTitle(n) }), '', true)
   if (value === null) return
   try {
     await rejectNode(r.id, n.node_id, { comment: value, reject_target: prevNodeId(r, n) })
+    dropStageCache(r)
     reload()
   } catch { /* interceptor toasts */ }
 }
@@ -583,6 +707,7 @@ async function reject(r: any, n: any) {
 async function retry(r: any, n: any) {
   try {
     await rerunNode(r.id, n.node_id)
+    dropStageCache(r)
     reload()
   } catch { /* interceptor toasts */ }
 }
@@ -664,6 +789,11 @@ async function openAssign(r: any) {
 function closeAssign() {
   assignTarget.value = null
 }
+
+// Chosen-member preview next to the assign select (avatar + identity, native options stay plain text)
+const assignPreview = computed(() =>
+  assignCandidates.value.find((u: any) => u.id === assignUserId.value) || null,
+)
 
 async function confirmAssign() {
   const r = assignTarget.value

@@ -124,7 +124,7 @@ describe('defect severities / statuses', () => {
   })
 
   it('exports the value domains mirrored from the model layer', () => {
-    expect([...DEFECT_STATUSES]).toEqual(['open', 'in_progress', 'fixed', 'verified', 'wont_fix'])
+    expect([...DEFECT_STATUSES]).toEqual(['open', 'in_progress', 'fixed', 'verified', 'wont_fix', 'rejected'])
     expect([...DEFECT_SEVERITIES]).toEqual(['blocker', 'major', 'minor'])
   })
 })

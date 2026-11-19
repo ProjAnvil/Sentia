@@ -2,9 +2,8 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import { login, PM, DEV, tableRows, expectToast } from './helpers'
 
-// 顶部导航到 /apis（sidebar IA：API 接口为「设计管理」手风琴子项）
+// 顶部导航到 /apis（sidebar IA 2026-11-19：API 接口为「元数据 · 设计管理」子块子项，平铺直链）
 async function gotoApis(page: Page) {
-  await page.getByRole('navigation', { name: '主导航' }).locator('summary', { hasText: '设计管理' }).click()
   await page.getByRole('link', { name: 'API 接口' }).click()
   await expect(page).toHaveURL(/\/apis$/)
 }

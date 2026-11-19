@@ -136,6 +136,7 @@ export const defectStatusClass: Record<string, string> = {
   fixed: 'badge-soft badge-warning',
   verified: 'badge-soft badge-success',
   wont_fix: 'badge-soft badge-neutral',
+  rejected: 'badge-soft badge-error',
 }
 
 export function defectStatusBadgeClass(s: string): string {
@@ -143,7 +144,7 @@ export function defectStatusBadgeClass(s: string): string {
 }
 
 // Value domains mirrored from model.DefectStatuses / DefectSeverities (filter options, flow buttons)
-export const DEFECT_STATUSES = ['open', 'in_progress', 'fixed', 'verified', 'wont_fix'] as const
+export const DEFECT_STATUSES = ['open', 'in_progress', 'fixed', 'verified', 'wont_fix', 'rejected'] as const
 export const DEFECT_SEVERITIES = ['blocker', 'major', 'minor'] as const
 
 // Scale-readiness D5: value domain mirrored from model.FeatureStates (Features filter

@@ -19,6 +19,11 @@ const routes: RouteRecordRaw[] = [
       { path: 'projects/:pkey/pipelines/:plkey', component: () => import('./views/PipelineDetail.vue') },
       // System requirements page (sidebar IA §5): global list of feature×repo requirement units; ?view=executions = running view
       { path: 'system-requirements', component: () => import('./views/SystemRequirements.vue') },
+      // Global shard-version list pages (sidebar IA 2026-11-19, dev module): read-only spec/plan browsing
+      { path: 'specs', component: () => import('./views/shards/SpecsView.vue') },
+      { path: 'plans', component: () => import('./views/shards/PlansView.vue') },
+      // Implementation page (dev module, 2026-11-19): my assigned spec/plan shards + one-click dispatch
+      { path: 'implementation', component: () => import('./views/Implementation.vue') },
       // Workflows page (2026-11-15): the global B1-B8 run list — waiting gates first,
       // expandable chain per run, gate assignment (approval itself stays on FeatureDetail)
       { path: 'workflows', component: () => import('./views/Workflows.vue') },

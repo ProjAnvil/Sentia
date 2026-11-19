@@ -1,5 +1,6 @@
 <template>
   <div>
+    <ReadOnlyBanner :visible="!canWrite" />
     <div class="flex justify-end items-center mb-3 flex-wrap gap-2">
       <!-- Microservice filter (2026-11-18): top-right, beside the create entry -->
       <select
@@ -155,6 +156,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
+import ReadOnlyBanner from '../ui/ReadOnlyBanner.vue'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
@@ -168,8 +170,10 @@ import type { DiffLine } from '../ui/diff'
 
 const { t } = useI18n()
 const auth = useAuth()
-const canWrite = computed(() => auth.can('entity:write'))
-const deniedText = rbacDeniedText(['entity:write'])
+// Material-domain write gate (2026-11-19 read-only visibility ruling): follows the backend's
+// material:write guards on POST/DELETE /databases — entity:write must not grant datasource CRUD.
+const canWrite = computed(() => auth.can('material:write'))
+const deniedText = rbacDeniedText(['material:write'])
 
 const route = useRoute()
 const router = useRouter()

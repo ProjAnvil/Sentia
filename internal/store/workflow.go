@@ -152,11 +152,12 @@ func (s *Store) ListRuns(featureID int64) ([]model.WorkflowRun, error) {
 // RunCurrentNode is the gate-facing aggregate of a run's current node
 // (workflows page, 2026-11-15).
 type RunCurrentNode struct {
-	NodeID   string `json:"node_id"`
-	Title    string `json:"title"`
-	Status   string `json:"status"`
-	GateRole string `json:"gate_role"`
-	Assignee string `json:"assignee"`
+	NodeID     string `json:"node_id"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	GateRole   string `json:"gate_role"`
+	AssigneeID int64  `json:"assignee_id"`
+	Assignee   string `json:"assignee"` // display-name projection
 }
 
 // RunListRow is one row of the global run list (GET /api/runs, workflows page):
@@ -192,11 +193,12 @@ type runListFlatRow struct {
 	CreatedBy   string    `gorm:"column:created_by"`
 	CreatedAt   time.Time `gorm:"column:created_at"`
 	UpdatedAt   time.Time `gorm:"column:updated_at"`
-	CurNodeID   string    `gorm:"column:cur_node_id"`
-	CurTitle    string    `gorm:"column:cur_title"`
-	CurStatus   string    `gorm:"column:cur_status"`
-	CurGateRole string    `gorm:"column:cur_gate_role"`
-	CurAssignee string    `gorm:"column:cur_assignee"`
+	CurNodeID     string `gorm:"column:cur_node_id"`
+	CurTitle      string `gorm:"column:cur_title"`
+	CurStatus     string `gorm:"column:cur_status"`
+	CurGateRole   string `gorm:"column:cur_gate_role"`
+	CurAssigneeID int64  `gorm:"column:cur_assignee_id"`
+	CurAssignee   string `gorm:"column:cur_assignee"`
 }
 
 // ListAllRuns aggregates every run with its current node for the workflows
@@ -210,9 +212,10 @@ func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 			w.status, w.current_node,
 			w.branch_of, w.created_by, w.created_at, w.updated_at,
 			n.node_id AS cur_node_id, n.title AS cur_title, n.status AS cur_status,
-			n.gate_role AS cur_gate_role, n.assignee AS cur_assignee`).
+			n.gate_role AS cur_gate_role, n.assignee_id AS cur_assignee_id, au.name AS cur_assignee`).
 		Joins("JOIN features f ON f.id = w.feature_id").
-		Joins("LEFT JOIN workflow_nodes n ON n.run_id = w.id AND n.node_id = w.current_node")
+		Joins("LEFT JOIN workflow_nodes n ON n.run_id = w.id AND n.node_id = w.current_node").
+		Joins("LEFT JOIN users au ON au.id = n.assignee_id")
 	if status == "waiting_gate" {
 		q = q.Where("w.status = ?", status)
 	}
@@ -229,7 +232,7 @@ func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 		if r.CurNodeID != "" {
 			row.Current = &RunCurrentNode{
 				NodeID: r.CurNodeID, Title: r.CurTitle, Status: r.CurStatus,
-				GateRole: r.CurGateRole, Assignee: r.CurAssignee,
+				GateRole: r.CurGateRole, AssigneeID: r.CurAssigneeID, Assignee: r.CurAssignee,
 			}
 		}
 		out = append(out, row)
@@ -238,8 +241,21 @@ func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 }
 
 func (s *Store) ListRunNodes(runID int64) ([]model.WorkflowNode, error) {
-	out := []model.WorkflowNode{}
-	return out, s.db.Where("run_id = ?", runID).Order("step").Find(&out).Error
+	type nodeRow struct {
+		model.WorkflowNode
+		AssigneeName string `gorm:"column:assignee_name"`
+	}
+	rows := []nodeRow{}
+	err := s.db.Table("workflow_nodes AS n").
+		Select("n.*, au.name AS assignee_name").
+		Joins("LEFT JOIN users au ON au.id = n.assignee_id").
+		Where("n.run_id = ?", runID).Order("n.step").Scan(&rows).Error
+	out := make([]model.WorkflowNode, len(rows))
+	for i := range rows {
+		rows[i].WorkflowNode.Assignee = rows[i].AssigneeName
+		out[i] = rows[i].WorkflowNode
+	}
+	return out, err
 }
 
 func (s *Store) GetNode(runID int64, nodeID string) (*model.WorkflowNode, error) {
@@ -274,15 +290,16 @@ func (s *Store) SetNodeInput(runID int64, nodeID, inputJSON string) error {
 }
 
 // SetNodeAssignee writes the gate ownership marker (workflows page, 2026-11-15):
-// assignee is the target user's name; it never touches node/run status and does
+// assigneeID keys the target user (2026-11-19 ruling: relations reference the unique
+// userId; display names resolve at read time); it never touches node/run status and does
 // not gate approval. The waiting_gate pre-check is folded into the UPDATE's
 // WHERE (atomic conditional update, mirroring PauseRun): a node that left the
 // waiting state between read and write yields ErrGateNotWaiting; a missing node
 // row yields ErrNotFound (via the GetNode fallback).
-func (s *Store) SetNodeAssignee(runID int64, nodeID, assignee string) error {
+func (s *Store) SetNodeAssignee(runID int64, nodeID string, assigneeID int64) error {
 	res := s.db.Model(&model.WorkflowNode{}).
 		Where("run_id = ? AND node_id = ? AND status = ?", runID, nodeID, "waiting_gate").
-		Updates(map[string]any{"assignee": assignee, "updated_at": Now()})
+		Updates(map[string]any{"assignee_id": assigneeID, "updated_at": Now()})
 	if res.Error != nil {
 		return res.Error
 	}

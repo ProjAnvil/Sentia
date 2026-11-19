@@ -94,80 +94,102 @@
           </button>
         </div>
 
-        <!-- Grouped two-level nav (sidebar IA §2): group labels are li.menu-title non-links; design/materials groups
-             are accordions in full mode, dropdown flyouts in rail mode (§14.1) — overflow must not clip the flyout there -->
+        <!-- Sidebar IA (2026-11-19 ruling): flagship zone (chat/workflows, no category) above the five
+             modules product/dev/test/ops/meta; meta carries the two sub-blocks design/materials.
+             Rail mode: module titles go sr-only, the meta group becomes one dropdown flyout. -->
         <nav
           class="menu px-2 py-2 gap-1 flex-1 min-h-0"
           :class="isRail ? 'overflow-visible' : 'overflow-y-auto'"
           :aria-label="t('layout.mainNav')"
         >
-          <li v-if="nav.flow.length" class="menu-title" :class="{ 'sr-only': isRail }">{{ t('menu.group.flow') }}</li>
-          <li v-for="item in nav.flow" :key="item.path">
+          <!-- Flagship zone: heavier weight + larger glyph + taller row, divider below -->
+          <li v-for="item in nav.flagship" :key="item.path">
             <router-link
               :to="item.path"
-              :class="linkClass(item)"
+              :class="[linkClass(item), 'font-medium py-2.5']"
               :aria-disabled="item.denied ? 'true' : undefined"
               :title="isRail ? undefined : item.denied || undefined"
               :data-tip="isRail ? item.name : undefined"
               @click="drawerOpen = false"
             >
-              <Icon :name="item.icon" :size="18" class="shrink-0" />
+              <Icon :name="item.icon" :size="20" class="shrink-0" />
               <span :class="{ 'sr-only': isRail }">{{ item.name }}</span>
             </router-link>
           </li>
+          <li class="my-1" aria-hidden="true"><hr class="border-base-300/70" /></li>
 
-          <!-- Design management group — two shapes (§14.1): rail = daisyUI dropdown flyout (pure CSS hover/focus-within,
-               no JS open state; dropdown-end+dropdown-right opens the panel to the icon's right, bottom-aligned),
-               full sidebar = native details accordion (daisyUI menu renders chevron + nested ul indent) unchanged -->
+          <!-- The four flat modules (product/dev/test/ops): low-key section titles + links -->
+          <template v-for="g in nav.modules" :key="g.key">
+            <li class="menu-title text-xs font-medium text-base-content/50 pt-2" :class="{ 'sr-only': isRail }">
+              {{ t(`menu.group.${g.key}`) }}
+            </li>
+            <li v-for="item in g.items" :key="item.path">
+              <router-link
+                :to="item.path"
+                :class="linkClass(item)"
+                :aria-disabled="item.denied ? 'true' : undefined"
+                :title="isRail ? undefined : item.denied || undefined"
+                :data-tip="isRail ? item.name : undefined"
+                @click="drawerOpen = false"
+              >
+                <Icon :name="item.icon" :size="18" class="shrink-0" />
+                <span :class="{ 'sr-only': isRail }">{{ item.name }}</span>
+              </router-link>
+            </li>
+          </template>
+
+          <!-- Meta module — two sub-blocks. Full sidebar: sub-block headers + indented link lists
+               (left hairline); rail: one dropdown flyout carrying both blocks (the established
+               §14.1 CSS-hover shape — no JS open state, dropdown-end+dropdown-right). -->
+          <li v-if="nav.metaItems.length" class="menu-title text-xs font-medium text-base-content/50 pt-2" :class="{ 'sr-only': isRail }">
+            {{ t('menu.group.meta') }}
+          </li>
           <li
-            v-if="nav.design.length"
             :class="isRail ? 'dropdown dropdown-hover dropdown-end dropdown-right' : undefined"
             @keydown.esc="onFlyoutEsc"
-            @mouseenter="isRail && setFlyoutOpen('design', true)"
-            @mouseleave="isRail && setFlyoutOpen('design', false)"
-            @focusin="isRail && setFlyoutOpen('design', true)"
-            @focusout="isRail && onFlyoutFocusout('design', $event)"
+            @mouseenter="isRail && setFlyoutOpen('meta', true)"
+            @mouseleave="isRail && setFlyoutOpen('meta', false)"
+            @focusin="isRail && setFlyoutOpen('meta', true)"
+            @focusout="isRail && onFlyoutFocusout('meta', $event)"
           >
             <template v-if="isRail">
-              <!-- The [tabindex]:first-child trigger is the established daisyUI dropdown focus shape (same as the top project switcher);
-                   no tooltip on the group name — the panel itself carries the menu-title header, avoiding tooltip/panel overlap -->
               <div
                 tabindex="0"
                 role="button"
                 aria-haspopup="true"
-                :aria-expanded="flyoutOpen.design"
-                aria-controls="flyout-design"
-                :aria-label="t('menu.design')"
+                :aria-expanded="flyoutOpen.meta"
+                aria-controls="flyout-meta"
+                :aria-label="t('menu.group.meta')"
               >
-                <Icon name="drafting-compass" :size="18" class="shrink-0" />
-                <span class="sr-only">{{ t('menu.design') }}</span>
+                <Icon name="package" :size="18" class="shrink-0" />
+                <span class="sr-only">{{ t('menu.group.meta') }}</span>
               </div>
               <ul
-                id="flyout-design"
-                class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48 max-h-72 overflow-y-auto"
+                id="flyout-meta"
+                class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-56 max-h-80 overflow-y-auto"
               >
-                <li class="menu-title">{{ t('menu.design') }}</li>
-                <li v-for="item in nav.design" :key="item.path">
-                  <router-link
-                    :to="item.path"
-                    :class="flyoutLinkClass(item)"
-                    :aria-disabled="item.denied ? 'true' : undefined"
-                    :title="item.denied || undefined"
-                    @click="onFlyoutChildClick"
-                  >
+                <li class="menu-title text-xs">{{ t('menu.group.meta') }}</li>
+                <li class="menu-title text-[11px] font-normal text-base-content/40">{{ t('menu.design') }}</li>
+                <li v-for="item in nav.metaDesign" :key="item.path">
+                  <router-link :to="item.path" :class="flyoutLinkClass(item)" :aria-disabled="item.denied ? 'true' : undefined" :title="item.denied || undefined" @click="onFlyoutChildClick">
+                    <Icon :name="item.icon" :size="18" class="shrink-0" />
+                    <span>{{ item.name }}</span>
+                  </router-link>
+                </li>
+                <li class="menu-title text-[11px] font-normal text-base-content/40">{{ t('menu.materials') }}</li>
+                <li v-for="item in nav.metaMaterials" :key="item.path">
+                  <router-link :to="item.path" :class="flyoutLinkClass(item)" :aria-disabled="item.denied ? 'true' : undefined" :title="item.denied || undefined" @click="onFlyoutChildClick">
                     <Icon :name="item.icon" :size="18" class="shrink-0" />
                     <span>{{ item.name }}</span>
                   </router-link>
                 </li>
               </ul>
             </template>
-            <details v-else :open="isGroupOpen('design')" @toggle="onGroupToggle('design', $event)">
-              <summary>
-                <Icon name="drafting-compass" :size="18" class="shrink-0" />
-                <span>{{ t('menu.design') }}</span>
-              </summary>
-              <ul>
-                <li v-for="item in nav.design" :key="item.path">
+            <template v-else>
+              <!-- Sub-block 1: design management -->
+              <div data-testid="nav-sub-design" class="text-[11px] font-normal text-base-content/40 px-3 pt-1">{{ t('menu.design') }}</div>
+              <ul class="pl-3 border-l border-base-200 ms-3 my-0.5">
+                <li v-for="item in nav.metaDesign" :key="item.path">
                   <router-link
                     :to="item.path"
                     :class="linkClass(item)"
@@ -180,71 +202,10 @@
                   </router-link>
                 </li>
               </ul>
-            </details>
-          </li>
-
-          <!-- Knowledge base (sidebar IA §2): standalone top-level item between the two accordions —
-               the main.kb registry bucket renders as one link (same shape as Chat, minus the grayed state) -->
-          <li v-if="nav.kb">
-            <router-link
-              :to="nav.kb.path"
-              :class="linkClass(nav.kb)"
-              :data-tip="isRail ? nav.kb.name : undefined"
-              @click="drawerOpen = false"
-            >
-              <Icon :name="nav.kb.icon" :size="18" class="shrink-0" />
-              <span :class="{ 'sr-only': isRail }">{{ nav.kb.name }}</span>
-            </router-link>
-          </li>
-
-          <!-- Materials group (v-if: hidden entirely when the role sees no material rows) — same two shapes as design (§14.1) -->
-          <li
-            v-if="nav.materials.length"
-            :class="isRail ? 'dropdown dropdown-hover dropdown-end dropdown-right' : undefined"
-            @keydown.esc="onFlyoutEsc"
-            @mouseenter="isRail && setFlyoutOpen('materials', true)"
-            @mouseleave="isRail && setFlyoutOpen('materials', false)"
-            @focusin="isRail && setFlyoutOpen('materials', true)"
-            @focusout="isRail && onFlyoutFocusout('materials', $event)"
-          >
-            <template v-if="isRail">
-              <div
-                tabindex="0"
-                role="button"
-                aria-haspopup="true"
-                :aria-expanded="flyoutOpen.materials"
-                aria-controls="flyout-materials"
-                :aria-label="t('menu.materials')"
-              >
-                <Icon name="boxes" :size="18" class="shrink-0" />
-                <span class="sr-only">{{ t('menu.materials') }}</span>
-              </div>
-              <ul
-                id="flyout-materials"
-                class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-48 max-h-72 overflow-y-auto"
-              >
-                <li class="menu-title">{{ t('menu.materials') }}</li>
-                <li v-for="item in nav.materials" :key="item.path">
-                  <router-link
-                    :to="item.path"
-                    :class="flyoutLinkClass(item)"
-                    :aria-disabled="item.denied ? 'true' : undefined"
-                    :title="item.denied || undefined"
-                    @click="onFlyoutChildClick"
-                  >
-                    <Icon :name="item.icon" :size="18" class="shrink-0" />
-                    <span>{{ item.name }}</span>
-                  </router-link>
-                </li>
-              </ul>
-            </template>
-            <details v-else :open="isGroupOpen('materials')" @toggle="onGroupToggle('materials', $event)">
-              <summary>
-                <Icon name="boxes" :size="18" class="shrink-0" />
-                <span>{{ t('menu.materials') }}</span>
-              </summary>
-              <ul>
-                <li v-for="item in nav.materials" :key="item.path">
+              <!-- Sub-block 2: materials management -->
+              <div data-testid="nav-sub-materials" class="text-[11px] font-normal text-base-content/40 px-3 pt-1">{{ t('menu.materials') }}</div>
+              <ul class="pl-3 border-l border-base-200 ms-3 my-0.5">
+                <li v-for="item in nav.metaMaterials" :key="item.path">
                   <router-link
                     :to="item.path"
                     :class="linkClass(item)"
@@ -257,22 +218,7 @@
                   </router-link>
                 </li>
               </ul>
-            </details>
-          </li>
-
-          <!-- Chat: last main-nav item (main.flow sort 7 per S6 seed); grayed without chat:use -->
-          <li v-if="nav.chat">
-            <router-link
-              :to="nav.chat.path"
-              :class="linkClass(nav.chat)"
-              :aria-disabled="nav.chat.denied ? 'true' : undefined"
-              :title="isRail ? undefined : nav.chat.denied || undefined"
-              :data-tip="isRail ? nav.chat.name : undefined"
-              @click="drawerOpen = false"
-            >
-              <Icon :name="nav.chat.icon" :size="18" class="shrink-0" />
-              <span :class="{ 'sr-only': isRail }">{{ nav.chat.name }}</span>
-            </router-link>
+            </template>
           </li>
         </nav>
 
@@ -300,7 +246,7 @@
               <option v-for="g in auth.groups" :key="g" :value="g">{{ groupName(g) }}</option>
             </select>
             <div class="flex items-center gap-2 px-1 pt-1 min-w-0">
-              <Icon name="circle-user-round" :size="18" class="shrink-0 opacity-70" />
+              <UserAvatar :name="auth.user?.name" size="sm" :title="`${auth.user?.name || ''} · ${roleLabel}`" />
               <!-- User name + a smaller role line beneath (2026-11-18): active group name; admins read Administrator -->
               <div class="flex-1 min-w-0 leading-tight">
                 <div class="text-sm truncate">{{ auth.user?.name }}</div>
@@ -322,7 +268,7 @@
               <Icon name="settings" :size="18" />
             </router-link>
             <span class="inline-flex justify-center py-1.5 tooltip tooltip-right mx-auto" :data-tip="auth.user?.name">
-              <Icon name="circle-user-round" :size="18" class="opacity-70" />
+              <UserAvatar :name="auth.user?.name" size="sm" />
               <span class="sr-only">{{ auth.user?.name }}</span>
             </span>
             <button
@@ -352,6 +298,7 @@ const roleLabel = computed(() =>
   auth.user?.is_admin ? groupName('admin') : groupName(auth.user?.active_group || ''),
 )
 import Icon from '../ui/Icon.vue'
+import UserAvatar from '../ui/UserAvatar.vue'
 
 const { t } = useI18n()
 const auth = useAuth()
@@ -373,6 +320,8 @@ watch(
 // pipelines keeps its mapping only for the disabled registry row's potential rollback — its route redirects.
 const MENU_PATHS: Record<string, string> = {
   features: '/features', 'system-requirements': '/system-requirements', workflows: '/workflows', pipelines: '/pipelines', apis: '/apis',
+  // Global shard-version list pages (sidebar IA 2026-11-19, dev module)
+  specs: '/specs', plans: '/plans', implementation: '/implementation',
   // Menu KEYS stay the RBAC matrix's historical ids; only the mapped page paths moved to
   // /design/* (platform hardening §3 rename).
   'redis-keys': '/design/cache', 'enum-designs': '/design/enum', 'database-designs': '/design/db',
@@ -384,32 +333,32 @@ const MENU_PATHS: Record<string, string> = {
 const MENU_ICONS: Record<string, string> = {
   sprints: 'milestone', features: 'clipboard-list', 'system-requirements': 'layers', 'test-cases': 'flask-conical',
   defects: 'bug', releases: 'rocket', pipelines: 'workflow', chat: 'message-square', 'knowledge-base': 'book-open',
-  workflows: 'workflow',
+  workflows: 'workflow', specs: 'file-text', plans: 'list-checks', implementation: 'hammer',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
 }
-// Static fallback (when /menus is unavailable): business sections + chat grayed (B2 policy).
-// Mirrors the S6 seed minus the disabled dashboard/pipelines rows; materials rows omitted — they are
-// material:write (admin/project_admin only) and the degraded path has no matrix to gate them with.
+// Static fallback (when /menus is unavailable): the 2026-11-19 IA shape (flagship + five modules);
+// chat keeps its grayed-without-chat:use policy (B2).
 // i18n (P1 final): labels carry the English DB baseline (the menu.* dictionary's en values) —
 // toItems resolves names via menuLabel → menu.* dictionary keys, so zh still renders verbatim
 // (every key below has a menu.* entry) and an en locale no longer falls through to zh data.
 const FALLBACK: { key: string; label: string; group: string; sort: number }[] = [
-  { key: 'sprints', label: 'Sprints', group: 'main.flow', sort: 1 },
-  { key: 'features', label: 'Features', group: 'main.flow', sort: 2 },
-  { key: 'system-requirements', label: 'System Requirements', group: 'main.flow', sort: 3 },
-  { key: 'test-cases', label: 'Test Cases', group: 'main.flow', sort: 4 },
-  { key: 'defects', label: 'Defects', group: 'main.flow', sort: 5 },
-  { key: 'releases', label: 'Releases', group: 'main.flow', sort: 6 },
-  { key: 'apis', label: 'APIs', group: 'main.design', sort: 1 },
-  { key: 'redis-keys', label: 'Cache Design', group: 'main.design', sort: 2 },
-  { key: 'database-designs', label: 'Database Designs', group: 'main.design', sort: 3 },
-  { key: 'enum-designs', label: 'Enum Designs', group: 'main.design', sort: 4 },
-  // S7: knowledge base requires feature:read (degraded-path users still see it; the page has its own four-state fallback)
-  { key: 'knowledge-base', label: 'Knowledge Base', group: 'main.kb', sort: 1 },
-  { key: 'chat', label: 'Chat', group: 'main.flow', sort: 7 },
-  // Workflows page (2026-11-15): feature:read like the rest of the flow bucket
-  { key: 'workflows', label: 'Workflows', group: 'main.flow', sort: 8 },
+  { key: 'chat', label: 'Chat', group: 'main.flagship', sort: 1 },
+  { key: 'workflows', label: 'Workflows', group: 'main.flagship', sort: 2 },
+  { key: 'sprints', label: 'Sprints', group: 'main.product', sort: 1 },
+  { key: 'features', label: 'Features', group: 'main.product', sort: 2 },
+  { key: 'system-requirements', label: 'System Requirements', group: 'main.dev', sort: 1 },
+  { key: 'specs', label: 'Specs', group: 'main.dev', sort: 2 },
+  { key: 'plans', label: 'Plans', group: 'main.dev', sort: 3 },
+  { key: 'implementation', label: 'Implementation', group: 'main.dev', sort: 4 },
+  { key: 'test-cases', label: 'Test Cases', group: 'main.test', sort: 1 },
+  { key: 'defects', label: 'Defects', group: 'main.test', sort: 2 },
+  { key: 'releases', label: 'Releases', group: 'main.ops', sort: 1 },
+  { key: 'apis', label: 'APIs', group: 'main.meta', sort: 1 },
+  { key: 'redis-keys', label: 'Cache Design', group: 'main.meta', sort: 2 },
+  { key: 'database-designs', label: 'Database Designs', group: 'main.meta', sort: 3 },
+  { key: 'enum-designs', label: 'Enum Designs', group: 'main.meta', sort: 4 },
+  { key: 'knowledge-base', label: 'Knowledge Base', group: 'main.meta', sort: 8 },
 ]
 
 interface NavItem {
@@ -437,16 +386,21 @@ function toItems(rows: { key: string; label?: string; path: string }[]): NavItem
   }))
 }
 
-// Grouped nav: flow items (chat detached — it renders last per the S1 sort), the two accordion groups,
-// the standalone knowledge-base link (main.kb, spec §2 positions it between the accordions), chat last
+// Grouped nav (2026-11-19 IA): the flagship pair, the four flat modules, and the meta group's two
+// sub-blocks (design sorts 1-4, materials 5-8 — the split rides the key sets, not the sorts).
 const nav = computed(() => {
   const bySort = (a: { sort: number }, b: { sort: number }) => a.sort - b.sort
+  const grp = (g: string) => toItems(menuRows.value.filter((r) => r.group === g).sort(bySort))
+  const DESIGN_KEYS = ['apis', 'redis-keys', 'database-designs', 'enum-designs']
+  const meta = grp('main.meta')
   return {
-    flow: toItems(menuRows.value.filter((r) => r.group === 'main.flow' && r.key !== 'chat').sort(bySort)),
-    design: toItems(menuRows.value.filter((r) => r.group === 'main.design').sort(bySort)),
-    materials: toItems(menuRows.value.filter((r) => r.group === 'main.materials').sort(bySort)),
-    kb: toItems(menuRows.value.filter((r) => r.group === 'main.kb'))[0],
-    chat: toItems(menuRows.value.filter((r) => r.key === 'chat'))[0],
+    flagship: grp('main.flagship'),
+    modules: (['product', 'dev', 'test', 'ops'] as const)
+      .map((key) => ({ key, items: grp(`main.${key}`) }))
+      .filter((g) => g.items.length),
+    metaDesign: meta.filter((r) => DESIGN_KEYS.includes(r.key)),
+    metaMaterials: meta.filter((r) => !DESIGN_KEYS.includes(r.key)),
+    metaItems: meta,
   }
 })
 
@@ -458,10 +412,9 @@ const isActive = (path: string) => (path === '/' ? route.path === '/' : route.pa
 // '/' keeps its Dashboard title (D2 removed the menu item, not the home page), so the post-login header stays on the Dashboard title.
 const title = computed(() => {
   const flat: { path: string; name: string }[] = [{ path: '/', name: menuLabel('dashboard', 'Dashboard') }]
-  flat.push(...nav.value.flow, ...nav.value.design)
-  if (nav.value.kb) flat.push(nav.value.kb)
-  flat.push(...nav.value.materials)
-  if (nav.value.chat) flat.push(nav.value.chat)
+  flat.push(...nav.value.flagship)
+  for (const g of nav.value.modules) flat.push(...g.items)
+  flat.push(...nav.value.metaItems)
   if (hasSettings.value) flat.push({ path: '/settings', name: t('common.settings') })
   return flat.find((m) => isActive(m.path))?.name || 'Sentia'
 })
@@ -505,47 +458,16 @@ function onMqChange(e: MediaQueryListEvent) {
   isDesktop.value = e.matches
 }
 
-// ---------- accordion open state: persisted set + auto-expand on active child ----------
-const MENU_OPEN_KEY = 'sentia_menu_open'
-function loadOpenGroups(): string[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(MENU_OPEN_KEY) || '[]')
-    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : []
-  } catch {
-    return []
-  }
-}
-const openGroups = ref<string[]>(loadOpenGroups())
-watch(openGroups, (v) => localStorage.setItem(MENU_OPEN_KEY, JSON.stringify(v)))
-
-function setOpen(key: string, open: boolean) {
-  openGroups.value = open
-    ? [...new Set([...openGroups.value, key])]
-    : openGroups.value.filter((k) => k !== key)
-}
-// Effective open = user-persisted state ∪ groups with an active child (auto-expand, §6)
-const isGroupOpen = (key: 'design' | 'materials') => {
-  const active =
-    key === 'design'
-      ? nav.value.design.some((i) => isActive(i.path))
-      : nav.value.materials.some((i) => isActive(i.path))
-  return openGroups.value.includes(key) || active
-}
-// details @toggle: sync user toggles back into the persisted state
-function onGroupToggle(key: 'design' | 'materials', e: Event) {
-  setOpen(key, (e.target as HTMLDetailsElement).open)
-}
-
 // ---------- aria-expanded/aria-controls for the pure-CSS dropdowns (T9 rider) ----------
 // The panels open/close purely via CSS (:hover / :focus-within), so there is no JS "open" state to bind.
 // The bindings below mirror exactly those CSS conditions: mouseenter/mouseleave track :hover,
 // focusin/focusout (with a relatedTarget containment check) track :focus-within — the reflected
 // aria-expanded stays truthful, the panel mechanics remain CSS-only.
-const flyoutOpen = reactive({ design: false, materials: false })
-function setFlyoutOpen(key: 'design' | 'materials', open: boolean) {
+const flyoutOpen = reactive({ meta: false })
+function setFlyoutOpen(key: 'meta', open: boolean) {
   flyoutOpen[key] = open
 }
-function onFlyoutFocusout(key: 'design' | 'materials', e: FocusEvent) {
+function onFlyoutFocusout(key: 'meta', e: FocusEvent) {
   if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) flyoutOpen[key] = false
 }
 // Project switcher is a focus-only dropdown (no hover): track :focus-within on the wrapper

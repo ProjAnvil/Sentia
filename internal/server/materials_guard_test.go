@@ -152,13 +152,14 @@ func TestMaterialsReadGate(t *testing.T) {
 	// /api/groups joins the whitelist (S6 rider from the S5 review): Projects.vue loads it together
 	// with /api/projects for the 归属组 dropdown — without the branch padmin's /materials/projects
 	// 403s mid-page and the project list never renders.
-	for _, p := range []string{"/api/projects", "/api/repos", "/api/databases", "/api/groups"} {
+	// /api/matrix joins (2026-11-19): read-only permission metadata feeding frontend can().
+	for _, p := range []string{"/api/projects", "/api/repos", "/api/databases", "/api/groups", "/api/matrix"} {
 		if code, raw = designReq(t, app, padmin, "GET", p, nil); code != fiber.StatusOK {
 			t.Errorf("project_admin GET %s = %d %s（期望 200）", p, code, raw)
 		}
 	}
 
-	// Outside the five whitelisted paths (/api/menus + the four list GETs above) the gate is unchanged: no feature:read → 403.
+	// Outside the six whitelisted paths (/api/menus + the five list GETs above) the gate is unchanged: no feature:read → 403.
 	if code, raw = designReq(t, app, padmin, "GET", "/api/features", nil); code != fiber.StatusForbidden {
 		t.Errorf("project_admin GET /api/features = %d %s（期望 403, 读门仅物料五路径放宽）", code, raw)
 	}

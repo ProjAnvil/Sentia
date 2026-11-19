@@ -18,6 +18,9 @@ export interface Defect {
   expected: string
   pipeline_run_id: number // P1 dedup key part, 0 = none
   test_case_id: number // P1 dedup key part, 0 = none
+  assignee_id?: number // lifecycle owner, keyed by user id
+  assignee?: string // display-name projection
+  reject_reason?: string // mandatory refusal reason (last rejection)
   created_by: string
   created_at: string
   updated_at: string
@@ -66,3 +69,25 @@ export const transitionDefect = (id: number | string, to: string) =>
 
 export const listDefectEvents = (id: number | string, silent = true) =>
   api.get(`/defects/${id}/events`, silent ? { _silent: true } : undefined)
+
+// ---------- 2026-11-19 lifecycle: assignment / rejection / collaboration comments ----------
+export interface DefectComment {
+  id: number
+  defect_id: number
+  author: string
+  body: string
+  attachments: string // JSON [{name,file}]
+  edited: boolean
+  created_at: string
+  updated_at: string
+}
+export const assignDefect = (id: number | string, userId: number) =>
+  api.put(`/defects/${id}/assign`, { user_id: userId })
+export const rejectDefect = (id: number | string, reason: string) =>
+  api.post(`/defects/${id}/reject`, { reason })
+export const listDefectComments = (id: number | string) =>
+  api.get(`/defects/${id}/comments`, { _silent: true })
+export const postDefectComment = (id: number | string, form: FormData) =>
+  api.post(`/defects/${id}/comments`, form, { _silent: true, headers: { 'Content-Type': 'multipart/form-data' } })
+export const editDefectComment = (cid: number | string, body: string) =>
+  api.put(`/defect-comments/${cid}`, { body })

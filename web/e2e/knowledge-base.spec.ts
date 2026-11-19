@@ -1,30 +1,27 @@
 import { test, expect } from '@playwright/test'
 import { login, ADMIN, DEV, authHeaders, expectToast, unwrap } from './helpers'
 
-// 知识库页（sidebar IA spec §2/§5，S7 + §14.10 升级）：repo 分组四件套浏览 + md 渲染 + 跨库搜索。
-// demo seed 不写 kb_docs（感知索引用户手动触发）——首用例断言空态引导 + 侧栏位置；
-// 第二用例以 DEV（Jiade 项目 maintainer 叠加 kb:write）POST /repos/:id/kb 造出真实四件套后深链进入，
+// 知识库页（sidebar IA 2026-11-19：元数据·物料管理子块内）：repo 分组四件套浏览 + md 渲染 + 跨库搜索。
+// demo seed 走生产感知管道预置全库四件套——空态断言用孤立项目深链（?project=）；
+// 第二用例以 DEV（Jiade 项目 maintainer 叠加 kb:write）POST /repos/:id/kb 再生成真实四件套后深链进入，
 // 覆盖左 repo 列表/active 态/kind tabs/md 渲染（sense.KBDocs 的 `#/##` 标题成 h1/h2）；
 // 第三用例再造一个库验证跨库搜索过滤/命中计数/首个匹配 kind 自动选中/空结果清除恢复
 // （用例间串行，造数用例必须排在空态用例之后）。
 test.describe('知识库页', () => {
-  test('侧栏入口位于设计管理与物料管理之间；demo 无数据 → 空态引导去代码库', async ({ page }) => {
-    // 位置断言需要同时见 设计管理+物料管理 两组——唯 admin（PM 无物料组、padmin 无 feature:read）
+  test('侧栏入口位于元数据·物料管理子块（服务与代码库之后）；孤立项目 → 空态引导去代码库', async ({ page }) => {
     await login(page, ADMIN)
     const nav = page.getByRole('navigation', { name: '主导航' })
 
-    // spec §2：知识库是设计管理手风琴与物料管理手风琴之间的独立顶层项（main.kb 桶）
+    // 2026-11-19 IA：知识库挂 元数据 模块的物料管理子块（repo 生成的知识 = 物料域），
+    // 排在 服务与代码库/数据库 之后；设计管理子块在前
     const kbLink = nav.getByRole('link', { name: '知识库', exact: true })
     await expect(kbLink).toBeVisible()
-    const order = await nav.evaluate((el) =>
-      // 直接子 li 的首行文本：分组标题/手风琴父级取其名，普通项即链接名
-      Array.from(el.children).map((li) => (li.textContent || '').trim().split('\n')[0] || ''),
-    )
-    const designIdx = order.findIndex((t) => t.includes('设计管理'))
-    const kbIdx = order.findIndex((t) => t === '知识库')
-    const materialsIdx = order.findIndex((t) => t.includes('物料管理'))
-    expect(kbIdx).toBeGreaterThan(designIdx)
-    expect(materialsIdx).toBeGreaterThan(kbIdx)
+    const texts = await nav.evaluate((el) => Array.from(el.querySelectorAll('a')).map((a) => (a.textContent || '').trim()))
+    const designIdx = texts.findIndex((t) => t === 'API 接口')
+    const reposIdx = texts.findIndex((t) => t === '服务与代码库')
+    const kbIdx = texts.findIndex((t) => t === '知识库')
+    expect(designIdx).toBeGreaterThanOrEqual(0)
+    expect(kbIdx).toBeGreaterThan(reposIdx)
 
     // 点击进入：URL/顶栏标题
     await kbLink.click()
@@ -93,7 +90,8 @@ test.describe('知识库页', () => {
     await login(page, DEV)
     const h = await authHeaders(page)
 
-    // 第二用例已对 core-banking 造数；这里再对 payment 跑感知索引，列表 ≥2 项才可验证过滤
+    // 第二用例已对 core-banking 造数；这里再对 payment 跑感知索引，确保两库均有四件套
+    // （demo seed 亦已为全部 7 库预置感知知识库，故列表基线与命中数一律运行时取值，不断言具体数字）
     const repos = await page.request.get('/api/repos', { headers: h }).then(unwrap)
     const payment = repos.find((r: any) => r.name === 'payment')
     expect(payment).toBeTruthy()
@@ -103,18 +101,24 @@ test.describe('知识库页', () => {
     const list = page.getByRole('navigation', { name: '代码库列表' })
     await expect(list.locator('button', { hasText: 'core-banking' })).toBeVisible()
     await expect(list.locator('button', { hasText: 'payment' })).toBeVisible()
+    const total = await list.locator('button').count()
 
-    // 按 repo 名过滤（name/content includes，防抖 300ms）：列表只剩 payment 且自动选中，命中计数 1/2
+    // 按 repo 名/内容过滤（includes，防抖 300ms）：列表收窄（'payment' 会连带内容提及
+    // payment 的库，如 customer/core-banking 的桩注释），首个命中自动选中，计数 matched/total。
+    // menu-active 断言先等待防抖过滤落定（结果数组在防抖窗内暂为空），计数在其后读取
     const box = page.getByRole('searchbox', { name: '搜索知识库' })
     await box.fill('payment')
-    await expect(list.locator('button')).toHaveCount(1)
-    await expect(list.locator('button', { hasText: 'payment' })).toHaveClass(/menu-active/)
-    await expect(page.getByText('命中 1 / 2 个代码库')).toBeVisible()
+    const hits = list.locator('button')
+    await expect(hits.first()).toHaveClass(/menu-active/)
+    const matched = await hits.count()
+    expect(matched).toBeGreaterThan(0)
+    expect(matched).toBeLessThan(total)
+    await expect(page.getByText(`命中 ${matched} / ${total} 个代码库`)).toBeVisible()
 
-    // 内容命中跨库：`# 文件索引` 是每个 FILE_INDEX 文档的标题——两库都在列表，
+    // 内容命中跨库：`# 文件索引` 是每个 FILE_INDEX 文档的标题——全部库都在列表，
     // 且当前 repo 自动跳到首个匹配 kind（FILE_INDEX tab 选中）
     await box.fill('文件索引')
-    await expect(list.locator('button')).toHaveCount(2)
+    await expect(list.locator('button')).toHaveCount(total)
     await expect(page.getByRole('tab', { name: 'FILE_INDEX' })).toHaveAttribute('aria-selected', 'true')
 
     // 无命中词：空结果态 + 清除按钮恢复全列表
@@ -122,7 +126,7 @@ test.describe('知识库页', () => {
     const empty = page.locator('.card-body', { hasText: '没有匹配的知识库内容' })
     await expect(empty).toBeVisible()
     await empty.getByRole('button', { name: '清除搜索' }).click()
-    await expect(list.locator('button')).toHaveCount(2)
+    await expect(list.locator('button')).toHaveCount(total)
     await expect(list.locator('button', { hasText: 'core-banking' })).toBeVisible()
   })
 

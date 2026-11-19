@@ -38,7 +38,8 @@ describe('RunChain', () => {
     expect(steps[3].text()).toContain('生成 spec')
     expect(steps[5].text()).toContain('生成测试用例')
     expect(steps[7].text()).toContain('发布文档填写')
-    // no owning-group chips anywhere (the zh group names 产品/测试 collide with stage titles; 架构/运维 don't, and no .badge may render at all)
+    // no owning-group chips anywhere (the zh group names for product/testing collide
+    // with stage titles; architect/operations don't — and no .badge may render at all)
     expect(w.text()).not.toContain('架构')
     expect(w.text()).not.toContain('运维')
     expect(w.findAll('.badge').length).toBe(0)

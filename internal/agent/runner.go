@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"errors"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -301,7 +302,24 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		return fail(err)
 	}
 	plugins, err := MaterializePlugins(filepath.Join(r.DataDir, "agent", "plugins"), items)
-	if err != nil {
+	var matErr *MaterializeError
+	if errors.As(err, &matErr) && matErr.Plugin == "superpowers" {
+		// The default SDD plugin degrades, never blocks (2026-11-19): an offline upstream drops
+		// superpowers from this dispatch with a warning event; the run continues on the built-in
+		// prompt. Any other plugin materialization still fails the pipeline.
+		r.emit(p.ID, "plugin", "superpowers 物化失败,本次按内置 prompt 继续: "+err.Error(), nil)
+		var kept []MaterializedPlugin
+		for _, it := range items {
+			if it.Name != "superpowers" {
+				if mp, merr := MaterializePlugins(filepath.Join(r.DataDir, "agent", "plugins"), []model.PluginItem{it}); merr == nil {
+					kept = append(kept, mp...)
+				} else {
+					return fail(merr)
+				}
+			}
+		}
+		plugins = kept
+	} else if err != nil {
 		return fail(err)
 	}
 	if len(plugins) > 0 {
@@ -316,7 +334,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		Ctx:             WithPipelineID(ctx, p.ID), // injected before Run, otherwise Interrupt is a no-op
 		Worktree:        wt.Dir,
 		SystemPrompt:    buildSystemPrompt(p),
-		UserPrompt:      "按 plan 逐任务实施,完成后提交到当前分支",
+		UserPrompt:      "按 plan 逐任务实施,完成后提交到当前分支(遵循 superpowers SDD 工作流)",
 		Plugins:         plugins,
 		BudgetUSD:       p.BudgetUSD, // 0 = executor falls back to the setting
 		ResumeSessionID: p.SessionID, // non-empty = pause/resume restores the session
@@ -603,7 +621,8 @@ func parsePluginSnapshot(raw string) ([]model.PluginItem, error) {
 // runnerPreamble is the fixed preamble sent to the executor: role + safety constraints.
 const runnerPreamble = "你是 Sentia 派出的编码 agent,在一个独立的 worktree 分支上完成功能开发任务。" +
 	"约束:仅修改当前分支检出目录内的文件;不要切换分支、不要执行 push、不要改动 git 远端配置;" +
-	"严格按 spec 与 plan 实施;完成后把全部变更提交到当前分支。"
+	"严格按 spec 与 plan 实施;完成后把全部变更提交到当前分支。" +
+	"当 superpowers 插件可用时,遵循其 SDD 工作流执行(spec 为事实来源,按 plan 逐任务实施,实现前先写测试)。"
 
 // buildSystemPrompt assembles the executor SystemPrompt: preamble + full spec + full plan.
 // TODO(P1): inject repo API context (knotapi.ListAPIsByGroupIDs, when the feature is linked to

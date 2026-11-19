@@ -25,7 +25,7 @@ func openMaterialStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Project{}, &model.Sprint{}, &model.Feature{},
+	if err := db.AutoMigrate(&model.Project{}, &model.Sprint{}, &model.Feature{}, &model.User{},
 		&model.Repo{}, &model.RepoFile{}, &model.RepoGroup{}, &model.Database{},
 		&model.Requirement{}, &model.RequirementRepo{},
 		&model.FeatureRepo{}, &model.SystemRequirement{},

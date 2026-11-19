@@ -135,6 +135,8 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	// MaterialsGraphPath so both sides resolve identically (storage.dataDir wins over the
 	// startup DataDir); reloadGraph re-derives it after the storage migration moves the file.
 	s.graphPath = MaterialsGraphPath(st, dataDir)
+	// Default SDD plugin (2026-11-19 ruling): best-effort superpowers install at boot (offline = warn + retry next start).
+	go s.ensureDefaultSDDPlugin()
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
 	// are kept as-is and only bound to registry codes here — exits without an explicit code
 	// still resolve to one via Respond's second-level decoding. Idempotent: re-registering the same sentinel is a no-op.
@@ -342,7 +344,10 @@ func (s *Server) Handler() *fiber.App {
 		// /api/groups joins the OR-pattern (S6 rider from the S5 review): Projects.vue loads it together
 		// with /api/projects for the owning-group dropdown — without it padmin's /materials/projects 403s
 		// mid-page and the project list never renders.
-		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" || p == "/api/groups" {
+		// /api/matrix joins too (2026-11-19 read-only visibility ruling): it is read-only permission
+		// metadata feeding the frontend can() affordances — without it padmin's can(material:write) is
+		// false and its OWN materials pages render as read-only (write buttons disabled).
+		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" || p == "/api/groups" || p == "/api/matrix" {
 			if s.St.Allowed(u, "feature:read") || s.St.Allowed(u, "material:write") {
 				return c.Next()
 			}
@@ -461,6 +466,9 @@ func (s *Server) Handler() *fiber.App {
 
 	// A5 Test cases
 	api.Get("/test-cases", s.handleTestCases)
+	// Global spec/plan version lists (sidebar IA 2026-11-19, dev module): read-side feature:read.
+	api.Get("/specs", s.handleSpecsPage)
+	api.Get("/plans", s.handlePlansPage)
 	api.Post("/test-cases", s.handleCreateTestCase)
 	api.Put("/test-cases/:id", s.handleUpdateTestCase)
 	api.Delete("/test-cases/:id", s.handleDeleteTestCase)
@@ -511,6 +519,12 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/features/:id/system-requirements/generate-defaults", s.handleGenerateDefaultSysReqs)
 	api.Put("/system-requirements/:id", s.handleUpdateSystemRequirement)
 	api.Delete("/system-requirements/:id", s.handleDeleteSystemRequirement)
+	// Implementation page (dev module, 2026-11-19): assigned shards + one-click dispatch.
+	api.Get("/implementation", s.handleImplementationList)
+	api.Put("/system-requirements/:id/assign", s.handleAssignShard)
+	// Shard revision (2026-11-19): manual md-editor save + agent-chat revision with tools.
+	api.Put("/system-requirements/:id/content", s.handleSaveShardContent)
+	api.Post("/system-requirements/:id/revise", s.handleReviseShard)
 
 	// Defect management (sidebar IA spec §11): CRUD + state machine + status history.
 	// Reads ride the group feature:read gate; writes are defect:write (testing/development/admin).
@@ -520,6 +534,14 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/defects/:id", s.handleUpdateDefect)
 	api.Post("/defects/:id/transition", s.handleTransitionDefect)
 	api.Get("/defects/:id/events", s.handleDefectEvents)
+	// 2026-11-19 lifecycle: assignment, developer rejection (mandatory reason), collaboration
+	// comments with image attachments (multipart), comment edit, attachment serving.
+	api.Put("/defects/:id/assign", s.handleAssignDefect)
+	api.Post("/defects/:id/reject", s.handleRejectDefect)
+	api.Get("/defects/:id/comments", s.handleDefectComments)
+	api.Post("/defects/:id/comments", s.handleCreateDefectComment)
+	api.Put("/defect-comments/:id", s.handleEditDefectComment)
+	api.Get("/defect-files/:name", s.handleDefectFile)
 
 	// G1 Material graph
 	api.Get("/graph/impact", s.handleGraphImpact)
@@ -4634,6 +4656,80 @@ func (s *Server) handleSystemRequirementsGlobal(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
+// handleImplementationList serves the dev-module implementation page (2026-11-19): assigned
+// spec/plan shards with their latest pipeline + spec state. Visibility ruling: ordinary roles
+// see only shards assigned to them; admins and the architect group (cross-cutting shard
+// review) see all.
+func (s *Server) handleImplementationList(c *fiber.Ctx) error {
+	u := userOf(c)
+	if u == nil {
+		return errcode.Fail(c, errcode.AUTH_UNAUTHENTICATED, "authentication required")
+	}
+	ids, all := s.scopeProjectList(c, 0)
+	list, err := s.St.ListSystemRequirementsGlobal(ids, all, false)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	seeAll := u.IsAdmin || s.groupOfUser(u, "architect")
+	out := make([]store.SysReqListItem, 0, len(list))
+	for _, it := range list {
+		// Visibility keyed by user id (2026-11-19 ruling): display names carry no uniqueness.
+		if seeAll || it.AssigneeID == u.ID {
+			out = append(out, it)
+		}
+	}
+	return c.JSON(out)
+}
+
+// handleAssignShard writes the implementation-owner marker (implementation page assignment):
+// feature:write holders (architect/admin flow) assign a member by name; the marker locks nothing.
+func (s *Server) handleAssignShard(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	// Project-scoped check (review 2026-11-19): the sibling shard endpoints all scope through
+	// projectOfSystemRequirement — a global require would 403 overlay-granted users on their own
+	// project's shards (DR2/DR5).
+	u, err := s.requireProject(c, "feature:write", s.projectOfSystemRequirement(id))
+	if err != nil {
+		return err
+	}
+	var body struct {
+		UserID int64 `json:"user_id"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.UserID < 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "user_id must be a non-negative integer")
+	}
+	if body.UserID > 0 {
+		if _, uerr := s.St.GetUser(body.UserID); uerr != nil {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Sprintf("user %d not found", body.UserID))
+		}
+	}
+	if err := s.St.SetShardAssignee(id, body.UserID); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "shard.assign", "system_requirement", id, fmt.Sprintf("user_id=%d", body.UserID))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// groupOfUser reports whether one of the user's groups equals g.
+func (s *Server) groupOfUser(u *model.User, g string) bool {
+	groups, err := s.St.GroupsOf(u.ID)
+	if err != nil {
+		return false
+	}
+	for _, x := range groups {
+		if x == g {
+			return true
+		}
+	}
+	return false
+}
+
 // handleSystemRequirements lists the system requirements of a feature (with repo-name/item-title projections).
 func (s *Server) handleSystemRequirements(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
@@ -4931,7 +5027,7 @@ func (s *Server) handleNodeAssign(c *fiber.Ctx) error {
 	if !s.gateRoleAllowed(target, nodeRow.GateRole) {
 		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, node, nodeRow.GateRole)
 	}
-	if err := s.St.SetNodeAssignee(rid, node, target.Name); err != nil {
+	if err := s.St.SetNodeAssignee(rid, node, target.ID); err != nil {
 		// Coded exits: gate-state conflicts surface as 409 via the sentinel
 		// binding (same as approve); a vanished node row keeps 404.
 		if errors.Is(err, store.ErrGateNotWaiting) {
@@ -5456,6 +5552,44 @@ func (s *Server) handleListPlans(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
+}
+
+// handleSpecsPage serves the global /specs list (sidebar IA 2026-11-19, dev module): every
+// spec version across features with feature key/title + shard repo projections; DR4 narrows
+// non-sysadmins to the union of member projects (handleTestCases pattern).
+func (s *Server) handleSpecsPage(c *fiber.Ctx) error {
+	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
+	repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	// One query for the whole scope (review 2026-11-19): the per-project fan-out swallowed
+	// per-project errors and returned partial lists as 200. nil = no narrowing (sysadmin).
+	ids, all := s.scopeProjectList(c, projectID)
+	scope := ids
+	if all {
+		scope = nil
+	}
+	out, err := s.St.ListSpecVersionsAll(featureID, repoID, scope)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(out)
+}
+
+// handlePlansPage serves the global /plans list, mirroring handleSpecsPage (no frozen flag).
+func (s *Server) handlePlansPage(c *fiber.Ctx) error {
+	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
+	repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
+	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	ids, all := s.scopeProjectList(c, projectID)
+	scope := ids
+	if all {
+		scope = nil
+	}
+	out, err := s.St.ListPlanVersionsAll(featureID, repoID, scope)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(out)
 }
 
 // featureRecordRow is the list projection of a knowledge record (knowledge-archive spec §3.3):

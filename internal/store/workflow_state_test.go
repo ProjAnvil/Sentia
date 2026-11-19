@@ -27,7 +27,7 @@ func openWorkflowStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Project{}, &model.Feature{}, &model.AuditLog{},
+	if err := db.AutoMigrate(&model.Project{}, &model.Feature{}, &model.AuditLog{}, &model.User{},
 		&model.Template{}, &model.WorkflowRun{}, &model.WorkflowNode{}); err != nil {
 		t.Fatal(err)
 	}

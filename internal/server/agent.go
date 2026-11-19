@@ -20,6 +20,7 @@ import (
 	"sentia/internal/agent"
 	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
@@ -757,6 +758,47 @@ func (s *Server) resolveRegistryHead(reg *model.PluginRegistry) (string, error) 
 		return "", fmt.Errorf("failed to resolve registry HEAD: %w", err)
 	}
 	return hash, nil
+}
+
+// ensureDefaultSDDPlugin seeds the default SDD plugin (2026-11-19 ruling): obra/superpowers
+// carries the spec→plan→implement workflow skills; every fresh instance ships it installed and
+// enabled, so dispatch snapshots pin its rev and the executor runs the SDD methodology. Best-effort
+// at boot — an offline host warns and retries on the next start (a present-but-disabled item is
+// never re-enabled: disabling in the plugin center is a durable admin decision).
+func (s *Server) ensureDefaultSDDPlugin() {
+	const name = "superpowers"
+	if existing, err := s.St.GetPluginByName(name); err == nil {
+		if existing.Enabled {
+			return // already installed and on
+		}
+		logx.L().Info("default SDD plugin present but disabled; keeping the admin decision")
+		return
+	}
+	// Find-or-create by name (review 2026-11-19): a name column without a unique index must not
+	// accumulate one duplicate registry row per failed offline boot.
+	reg := &model.PluginRegistry{Name: name, GitURL: "https://github.com/obra/" + name, AddedBy: "system"}
+	created := false
+	if existing, ferr := s.St.FindRegistryByName(name); ferr == nil && existing != nil {
+		reg = existing
+	} else if err := s.St.CreateRegistry(reg); err != nil {
+		logx.L().Warn(fmt.Sprintf("default SDD plugin registry seed failed (retry on next start): %v", err))
+		return
+	} else {
+		created = true
+	}
+	_ = created
+	rev, err := s.resolveRegistryHead(reg)
+	if err != nil {
+		logx.L().Warn(fmt.Sprintf("default SDD plugin rev resolution failed (offline? retry on next start): %v", err))
+		return
+	}
+	item := &model.PluginItem{Name: name, RegistryID: reg.ID, SourceType: "git", Rev: rev, Enabled: true, InstalledBy: "system"}
+	if err := s.St.UpsertPlugin(item); err != nil {
+		logx.L().Warn(fmt.Sprintf("default SDD plugin install failed (retry on next start): %v", err))
+		return
+	}
+	s.St.Audit(0, "system", "plugin.install", "plugin", item.ID, fmt.Sprintf("%s(git) rev=%s [default SDD seed]", name, rev))
+	logx.L().Info(fmt.Sprintf("default SDD plugin installed: %s@%s", name, rev))
 }
 
 // resolvePluginRev normalizes the rev pin of market/git plugins: empty or "HEAD" resolves to the

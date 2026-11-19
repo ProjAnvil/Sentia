@@ -10,11 +10,13 @@ export default {
     // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
     home: 'Sentia 首页',
     design: '设计管理', materials: '物料管理',
-    group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境' },
+    group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境', flagship: '拳头功能', product: '产品', dev: '研发', test: '测试', ops: '运维', meta: '元数据' },
     // S6-S10 page strings pre-landed: routes wire up in their own tasks (Layout filters via MENU_PATHS; keys without routes never dead-link)
     'system-requirements': '系统需求', 'knowledge-base': '知识库', defects: '缺陷管理',
     // Workflows page (2026-11-15): the global B1-B8 run list
     workflows: '工作流',
+    // Global shard-version list pages (sidebar IA 2026-11-19, 研发 module)
+    specs: 'Spec 文档', plans: 'Plan 文档', implementation: '实现',
   },
   group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构', project_admin: '项目管理' , admin: '系统管理员' },
   action: {
@@ -52,7 +54,8 @@ export default {
   },
   common: {
     login: '登录', email: '邮箱', password: '密码', logout: '退出', settings: '设置',
-    collapseDetail: '收起详情',
+    collapseDetail: '收起详情', close: '关闭',
+    readonlyBanner: '当前为只读模式：你可以浏览全部内容，但没有该页面的编辑权限。',
     notFound: '页面不存在', notFoundDesc: '地址不存在或已被移动。', backHome: '返回首页',
     allProjects: '全部项目', manageProjects: '管理项目 →', projectScope: '全局项目范围',
     settingsSections: '设置分区', noSections: '当前角色无可访问的设置分区，如需配置请联系系统管理员。',
@@ -316,6 +319,11 @@ export default {
     openStage: '查看「{title}」阶段内容',
     stageEditable: '停留本阶段 · 可编辑', stageReadonly: '只读',
     stageEmpty: '该阶段暂无内容',
+    // B1 panel sections: documents in full + the AI-distilled entries (no microservice attribution here)
+    prdSection: '产品文档',
+    prdEmpty: '无上传文档——本阶段从业务需求描述解析',
+    prdViewParsed: '查看「{name}」解析内容',
+    keyPointsSection: 'AI 要点提炼',
     ambiguity: '歧义',
     reqColTitle: '需求条目', reqColDesc: '描述', reqColRepos: '归属微服务',
     caseColTitle: '用例', caseColPrelude: '前置 / 步骤 / 预期', caseColResult: '结果',
@@ -342,6 +350,33 @@ export default {
       B1: '需求分析', B2: '系统解析', B3: '代码探查', B4: '生成 spec',
       B5: '生成 plan', B6: '生成测试用例', B7: '验收', B8: '发布文档填写',
     },
+  },
+
+  // Implementation page (/implementation, dev module 2026-11-19): my assigned shards + dispatch
+  impl: {
+    scopeHint: '当前仅显示与你有关系的分片（普通角色只见被派给自己的任务）。',
+    start: '开始实现', viewPipeline: '查看进度', startTitle: '开始实现「{shard}」',
+    branchLegend: '目标分支', executorLegend: '执行器', noExecutor: '无可用执行器（请在设置中检查 CLI 配置）',
+    dispatchedToast: '「{shard}」已派发实现',
+    noPipeline: '未派发', pipelineRunning: '实现中', pipelineReview: '待验收', pipelineSuccess: '已完成', pipelineFailed: '失败', pipelinePaused: '已暂停',
+    emptyGuide: '暂无被派的实现任务——分片指派给你后会出现在这里。',
+    goWorkflows: '去工作流',
+  },
+  // Global spec/plan version lists (sidebar IA 2026-11-19, 研发 module): read-only cross-feature browsing
+  shards: {
+    filterRepo: '微服务筛选', filterRepoAll: '全部微服务', searchPh: '搜索 Feature / 分片标题', searchAria: '搜索',
+    colFeature: '业务需求', colShard: '分片（微服务 · 标题）', colVersion: '最新版本', colFrozen: '冻结态',
+    colUpdated: '更新时间', frozen: '已冻结', draft: '未冻结',
+    versionSelect: '版本', versionFrozen: '（已冻结）',
+    emptyGuide: '还没有分片版本——工作流跑到「生成 spec / 生成 plan」后出现在这里。',
+    emptyFiltered: '当前过滤条件下没有匹配的分片',
+    detailTitle: '{feature} · {repo} · {title}',
+    viewDetail: '查看分片 {title} 详情',
+    editBtn: '编辑', editCancel: '取消编辑', editSavedToast: '已保存新版本 v{version}',
+    reviseBtn: 'Agent 修订', reviseTitle: 'Agent 修订「{title}」',
+    reviseGuide: '向 agent 描述你要修改的内容——它会读取当前文档、修订全文并保存为新草稿版本。',
+    revisePlaceholder: '例如：把缓存失效策略改为双删，并补充回滚说明…',
+    reviseSend: '发送', reviseSavedNote: '✓ 新草稿 v{version} 已落库（版本列表已刷新）',
   },
   // Knowledge base page (sidebar IA §5, S7)
   kb: {
@@ -381,7 +416,7 @@ export default {
   // flow.wont_fix and status.wont_fix key names aligned (both underscored, matching the status values).
   defect: {
     severity: { blocker: '阻塞', major: '严重', minor: '一般' },
-    status: { open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复' },
+    status: { open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复', rejected: '已拒绝' },
     source: { manual: '手动', pipeline: '流水线' },
     flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wont_fix: '不予修复' },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
@@ -409,6 +444,12 @@ export default {
     metaLine: '来源：{source} · 提交人：{by} · 创建于 {created} · 更新于 {updated}',
     detailsTitle: '缺陷详情', edit: '编辑',
     historyTitle: '状态历史', historyEmpty: '暂无流转记录——推进状态后这里会记录每一步变化。',
+    // 2026-11-19 lifecycle: assignment / rejection / collaboration
+    assignee: '被指派人', assignBtn: '指派', assignTitle: '指派缺陷', assignPick: '选择成员（开发组）', assignNone: '开发组暂无成员', assignConfirm: '确认指派', assignedToast: '已指派给 {name}',
+    rejectBtn: '拒绝', rejectTitle: '拒绝缺陷（必填理由）', rejectReason: '拒绝理由', rejectReasonPh: '说明为什么拒绝这个缺陷（必填）', rejectConfirm: '确认拒绝', rejectedToast: '缺陷已拒绝',
+    rejectReasonLabel: '拒绝理由：{reason}',
+    commentsTitle: '协作沟通', commentsEmpty: '暂无评论——登记方、被指派方与参与者在这里协作留痕。',
+    commentPh: '输入评论（支持粘贴图片）…', commentSend: '发送', commentSending: '发送中…', commentAttach: '添加图片', commentEdited: '已编辑', commentEdit: '编辑', commentSave: '保存', commentCancel: '取消', commentSavedToast: '评论已发送', commentEditSavedToast: '评论已更新',
     editTitle: '编辑缺陷', save: '保存',
     transitionToast: '已流转到「{status}」', savedToast: '缺陷已保存',
   },
@@ -429,6 +470,7 @@ export default {
     menuGroup: {
       flow: '研发流程', design: '设计管理', kb: '知识库', materials: '物料管理',
       ai: 'AI 设置', env: '组织与环境', home: '主页', settings: '设置',
+      flagship: '拳头功能', product: '产品', dev: '研发', test: '测试', ops: '运维', meta: '元数据',
     },
     mvAdminTitle: 'admin 始终可见全部菜单（豁免隐藏）',
     mvDerivedHidden: '派生不可见：需「{action}」权限，请到「角色 × 动作矩阵」授权',
@@ -1035,6 +1077,12 @@ export default {
     save: '保存',
     testBtn: '测试连接',
     webhookTitle: 'CI 发布 Webhook',
+    // Per-task agent slots (2026-11-19): five generation tasks may each override the default provider
+    taskAgentsTitle: '任务级 Agent 配置',
+    taskAgentsDesc: '五个生成任务（需求分析/Spec/Plan/测试用例/发布文档）可各配独立 provider；「继承默认」开启时运行时直接使用上方默认配置（跟随式——改默认即生效）。',
+    task_requirement: '需求分析', task_spec: 'Spec 生成', task_plan: 'Plan 生成', task_testcase: '测试用例生成', task_release: '发布文档生成',
+    taskInherit: '继承默认', taskInheritAll: '全部继承默认', taskKeySet: '已配置',
+    taskSavedToast: '「{task}」任务配置已保存', taskInheritToast: '「{task}」已恢复继承默认配置', taskInheritAllToast: '全部任务已恢复继承默认配置',
     webhookDesc: 'B8 发布确认后向该地址 POST 发布事件。',
     storageNote: '设置保存在平台数据库中，密钥项 AES-GCM 加密；服务重启后生效，LLM 配置即时生效。',
     configuredMarker: '（已配置）',
@@ -1450,7 +1498,7 @@ export default {
     testResult: { pass: '通过', fail: '失败', none: '未执行' },
     defectSeverity: { blocker: '阻塞', major: '严重', minor: '一般' },
     defectStatus: {
-      open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复',
+      open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复', rejected: '已拒绝',
     },
     tplKind: { spec: 'spec 模板', plan: 'plan 模板', testcase: '用例模板', release: '发布模板' },
     releaseStatus: { draft: '草稿', archived: '已归档' },

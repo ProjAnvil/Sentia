@@ -92,9 +92,9 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     await login(page, ADMIN)
     await page.goto('/settings/org')
     await page.getByRole('tab', { name: '菜单可见性' }).click()
-    // 分组头行 + 菜单行渲染（spec §12 分组头 colspan 分隔行）
-    await expect(page.getByText('研发流程')).toBeVisible()
-    await expect(page.getByText('物料管理')).toBeVisible()
+    // 分组头行 + 菜单行渲染（spec §12 分组头 colspan 分隔行；2026-11-19 IA 组名）
+    await expect(page.getByText('研发')).toBeVisible()
+    await expect(page.getByText('元数据')).toBeVisible()
 
     // defects 行：admin 列（最后一列）勾选且锁定（is_admin 豁免）
     const defectsRow = page.locator('tr', { hasText: 'defects' })
@@ -103,9 +103,10 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     await expect(adminBox).toBeChecked()
     await expect(adminBox).toBeDisabled()
 
-    // repos 行（material:write 全局判定 dev 不可见）：development 列派生不可见 → disabled
-    const reposRow = page.locator('tr', { hasText: 'repos' })
-    await expect(reposRow.locator('input[type="checkbox"]').nth(1)).toBeDisabled()
+    // llm 行（llm:write 全局判定 dev 不可见）：development 列派生不可见 → disabled
+    //（repos 行 2026-11-19 只读可见裁决后 dev 已派生可见，不再作不可见样本）
+    const llmRow = page.locator('tr', { hasText: 'llm' })
+    await expect(llmRow.locator('input[type="checkbox"]').nth(1)).toBeDisabled()
 
     // development × defects 取消勾选 → PUT 即时落库（列序 product(0) development(1)…admin(last)）。
     // uncheck 在 change 处理器的异步 PUT 完成前即返回，轮询等待覆盖行出现。

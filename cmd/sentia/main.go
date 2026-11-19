@@ -53,7 +53,9 @@ func main() {
 var version = "dev"
 
 func usage() {
-	fmt.Println("Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data <dir>]   启动(前端已内嵌,单二进制)\n  sentia demo  [--data <dir>]   预置 Jiade 银行演示数据\n  sentia agent [--data <dir>] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）\n  sentia version   打印版本\n（数据目录默认 ~/.sentia(Linux/macOS 为 $HOME/.sentia,Windows 为 %USERPROFILE%\\.sentia);\n自定义安装位置用 --data <绝对路径> 或环境变量 SENTIA_DATA——与默认位置完全等价)")
+	// "%s" verb (not Println): the literal carries %USERPROFILE%, which trips go vet's
+	// printf-directive check on the whole Print family when passed as a bare argument.
+	fmt.Printf("%s\n", "Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data <dir>]   启动(前端已内嵌,单二进制)\n  sentia demo  [--data <dir>]   预置 Jiade 银行演示数据\n  sentia agent [--data <dir>] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）\n  sentia version   打印版本\n（数据目录默认 ~/.sentia(Linux/macOS 为 $HOME/.sentia,Windows 为 %USERPROFILE%\\.sentia);\n自定义安装位置用 --data <绝对路径> 或环境变量 SENTIA_DATA——与默认位置完全等价)")
 }
 
 func demoCmd() {
@@ -103,6 +105,9 @@ func demoCmd() {
 		logx.Fatal("knot engine init failed: ", err)
 	}
 	eng := workflow.New(st, llm.NewDynamic(st))
+	// Per-task agent configuration (2026-11-19): each generation slot may override the
+	// default provider; an empty task base inherits llm.* (settings UI inherit switch).
+	eng.LLMFor = func(task string) llm.Provider { return llm.NewDynamicTask(st, task) }
 	if err := demo.Seed(st, eng, vault, *dataDir); err != nil {
 		logx.Fatal("demo data generation failed: ", err)
 	}
@@ -178,6 +183,9 @@ func serve() {
 		logx.L().Warn("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
 	}
 	eng := workflow.New(st, provider)
+	// Per-task agent configuration (2026-11-19): generation slots resolve their own provider
+	// (llm.NewDynamicTask falls back to the llm.* defaults on an empty task base).
+	eng.LLMFor = func(task string) llm.Provider { return llm.NewDynamicTask(st, task) }
 	// D7: the materials.vg path derivation lives in the server package (storage.dataDir
 	// setting wins over the startup --data dir); main only opens the initial graph, and
 	// server.MaterialsGraphPath guarantees the initial open and the server's later
