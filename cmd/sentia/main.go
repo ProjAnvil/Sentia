@@ -55,13 +55,18 @@ var version = "dev"
 func usage() {
 	// "%s" verb (not Println): the literal carries %USERPROFILE%, which trips go vet's
 	// printf-directive check on the whole Print family when passed as a bare argument.
-	fmt.Printf("%s\n", "Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data <dir>]   启动(前端已内嵌,单二进制)\n  sentia demo  [--data <dir>]   预置 Jiade 银行演示数据\n  sentia agent [--data <dir>] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）\n  sentia version   打印版本\n（数据目录默认 ~/.sentia(Linux/macOS 为 $HOME/.sentia,Windows 为 %USERPROFILE%\\.sentia);\n自定义安装位置用 --data <绝对路径> 或环境变量 SENTIA_DATA——与默认位置完全等价)")
+	fmt.Printf("%s\n", "Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data <dir>]   启动(前端已内嵌,单二进制)\n  sentia demo  [--data <dir>] [--lang en|zhcn]   预置 Jiade 银行演示数据（默认全英文，--lang zhcn 全中文）\n  sentia agent [--data <dir>] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）\n  sentia version   打印版本\n（数据目录默认 ~/.sentia(Linux/macOS 为 $HOME/.sentia,Windows 为 %USERPROFILE%\\.sentia);\n自定义安装位置用 --data <绝对路径> 或环境变量 SENTIA_DATA——与默认位置完全等价)")
 }
 
 func demoCmd() {
 	fs := flag.NewFlagSet("demo", flag.ExitOnError)
 	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
+	langFlag := fs.String("lang", "en", "种子文案语言 en|zhcn（默认英文，zhcn=全中文）")
 	_ = fs.Parse(os.Args[2:])
+	lang, err := demo.ParseLang(*langFlag)
+	if err != nil {
+		logx.Fatal(err)
+	}
 	// Logging first (before any store open) so every later line lands in
 	// <dataDir>/logs (platform hardening T2).
 	logx.Setup(*dataDir)
@@ -96,7 +101,7 @@ func demoCmd() {
 	migrateEnvSetting(st, "SENTIA_LLM_MODEL", "llm.model")
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
-		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}, model.CredentialStateNormal); err != nil {
+		if _, err := st.CreateUser("admin@sentia.local", demo.AdminName(lang), envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}, model.CredentialStateNormal); err != nil {
 			logx.Fatal("create admin failed: ", err)
 		}
 	}
@@ -108,7 +113,7 @@ func demoCmd() {
 	// Per-task agent configuration (2026-11-19): each generation slot may override the
 	// default provider; an empty task base inherits llm.* (settings UI inherit switch).
 	eng.LLMFor = func(task string) llm.Provider { return llm.NewDynamicTask(st, task) }
-	if err := demo.Seed(st, eng, vault, *dataDir); err != nil {
+	if err := demo.Seed(st, eng, vault, *dataDir, lang); err != nil {
 		logx.Fatal("demo data generation failed: ", err)
 	}
 	logx.L().Info("demo data generated. Log in with pm@jiade.demo / dev@jiade.demo etc. (password demo123) to explore.")

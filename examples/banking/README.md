@@ -15,7 +15,7 @@
 make example TEMPLATE=banking        # 灌到 .examples/banking/
 make example-serve TEMPLATE=banking  # :8322 打开演示
 # 或最短路径:
-make demo
+make demo   # 默认英文种子；LANG=zhcn 灌全中文世界
 ```
 
 ## 演示脚本

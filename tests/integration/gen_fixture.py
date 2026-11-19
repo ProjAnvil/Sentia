@@ -46,7 +46,9 @@ def main() -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="sentia-fixture-gen-") as tmp:
         data = Path(tmp) / "data"
-        r = subprocess.run([str(BIN), "demo", "--data", str(data)],
+        # --lang zhcn: the IT suite asserts the Chinese fixture world (demo i18n batch
+        # 2026-11-19: `sentia demo` defaults to English content).
+        r = subprocess.run([str(BIN), "demo", "--lang", "zhcn", "--data", str(data)],
                            capture_output=True, text=True)
         if r.returncode != 0:
             print(f"sentia demo failed:\n{r.stdout}\n{r.stderr}", file=sys.stderr)

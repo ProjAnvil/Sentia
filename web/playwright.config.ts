@@ -42,7 +42,9 @@ export default defineConfig({
         // seed plants one deliberately-pending knowledge record for the pending-index
         // badge specs (feature-archive E2/E5), and the phase-2 boot sweep in either the
         // demo or the serve process would consume it before any test observes it.
-        `SENTIA_NO_BOOT_SWEEP=1 ${BIN} demo --data ${DATA_DIR}`,
+        // --lang zhcn: the e2e suite asserts the Chinese fixture world (2026-11-19 demo
+        // i18n batch: `sentia demo` defaults to English content).
+        `SENTIA_NO_BOOT_SWEEP=1 ${BIN} demo --lang zhcn --data ${DATA_DIR}`,
         `SENTIA_NO_BOOT_SWEEP=1 exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
       ].join(' && '),
       url: `${BASE}/`,

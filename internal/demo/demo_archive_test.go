@@ -26,6 +26,8 @@ import (
 
 // seedDemo opens a plain (no vec0) store and runs the full demo seed, mirroring the production
 // demo command wiring: vault, base seed, knot tables, dynamic-LLM engine (unavailable → rule-based).
+// Pinned to the zhcn bundle: these tests assert the Chinese fixture world (the e2e/IT suites
+// seed --lang zhcn too; the demo command default switched to English in the 2026-11-19 batch).
 func seedDemo(t *testing.T) *store.Store {
 	t.Helper()
 	dir := t.TempDir()
@@ -45,7 +47,7 @@ func seedDemo(t *testing.T) *store.Store {
 	if _, err := knotapi.New(st.DB()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Seed(st, workflow.New(st, llm.NewDynamic(st)), vault, dir); err != nil {
+	if err := Seed(st, workflow.New(st, llm.NewDynamic(st)), vault, dir, LangZhCN); err != nil {
 		t.Fatal(err)
 	}
 	return st

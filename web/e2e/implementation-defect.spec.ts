@@ -19,7 +19,7 @@ test.describe('实现页（研发模块）', () => {
     await expect(row).toBeVisible()
     await expect(row).toContainText('payment')
     await expect(row).toContainText('v2')
-    await expect(row).toContainText('开发组长')
+    await expect(row).toContainText('周明远')
 
     // dispatch modal: prefilled branch; e2e has no executor → the no-executor copy, confirm disabled
     await row.locator('[data-testid^="impl-start-"]').click()
@@ -61,10 +61,10 @@ test.describe('缺陷生命周期（指派/拒绝/协作）', () => {
       await page.locator('[data-testid="defect-assign-btn"]').click()
       const select = page.locator('[data-testid="defect-assign-select"]')
       await expect(select).toBeVisible()
-      await select.selectOption({ label: '开发组长（dev@jiade.demo）' })
+      await select.selectOption({ label: '周明远（dev@jiade.demo）' })
       await page.locator('[data-testid="defect-assign-confirm"]').click()
-      await expectToast(page, '已指派给 开发组长')
-      await expect(page.locator('span[title="被指派人"]')).toContainText('开发组长')
+      await expectToast(page, '已指派给 周明远')
+      await expect(page.locator('span[title="被指派人"]')).toContainText('周明远')
 
       // ---- reject requires a reason: empty keeps confirm disabled, filled succeeds (DEV)
       await login(page, DEV)

@@ -141,10 +141,10 @@ test.describe('工作流页面', () => {
       const select = page.locator('[data-testid="wf-assign-select"]')
       await expect(select).toBeVisible()
       const options = select.locator('option')
-      expect(await options.allTextContents()).toEqual(['测试工程师（qa@jiade.demo）', '陈测试（qa2@jiade.demo）'])
-      await select.selectOption({ label: '测试工程师（qa@jiade.demo）' })
+      expect(await options.allTextContents()).toEqual(['吴倩文（qa@jiade.demo）', '陈思远（qa2@jiade.demo）'])
+      await select.selectOption({ label: '吴倩文（qa@jiade.demo）' })
       await page.locator('[data-testid="wf-assign-confirm"]').click()
-      await expectToast(page, '已指派给 测试工程师')
+      await expectToast(page, '已指派给 吴倩文')
 
       // ---- QA view: my-group badge (testing owns the B6 gate) + assigned-to-me
       await login(page, QA)
@@ -153,7 +153,7 @@ test.describe('工作流页面', () => {
       await expect(qaRow).toBeVisible()
       await expect(qaRow.locator('[data-testid="wf-my-group"]')).toBeVisible()
       await expect(qaRow.locator('[data-testid="wf-assigned-me"]')).toBeVisible()
-      await expect(qaRow).toContainText('测试工程师') // avatar + name (the assigneeBadge text form is gone)
+      await expect(qaRow).toContainText('吴倩文') // avatar + name (the assigneeBadge text form is gone)
 
       // dot navigation: clicking the B1 (requirements analysis) dot shows the uploaded
       // document plus the entries B1 distilled FROM it; the run sits at B6 (not B1) → read-only.

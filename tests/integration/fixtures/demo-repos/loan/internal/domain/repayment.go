@@ -5,5 +5,5 @@ type Repayment struct {
 	ID     int64
 	LoanID int64
 	Amount int64
-	DueAt string
+	DueAt  string
 }

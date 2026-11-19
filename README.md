@@ -17,7 +17,7 @@
 ## 启动
 
 ```bash
-make demo        # 生成 Jiade 演示数据并启动（演示账号 pm@jiade.demo / demo123）
+make demo        # 生成 Jiade 演示数据并启动（默认英文种子；LANG=zhcn 全中文）（演示账号 pm@jiade.demo / demo123）
 # 或
 make run         # 构建并启动空库（含首次使用引导）
 ```

@@ -4,7 +4,7 @@
 // 深链重定向断言走 settings 分区（Settings.vue 既有「不可见即重定向到首个可见分区」机制）；
 // 主导航菜单隐藏后侧栏无该项即可——主页面深链照常渲染是 B2 既有政策（读浏览不受限）。
 import { test, expect, type Page } from '@playwright/test'
-import { login, ADMIN, DEV, authHeaders, unwrap, wrappedErr } from './helpers'
+import { login, ADMIN, DEV, DEV2, authHeaders, unwrap, wrappedErr } from './helpers'
 
 async function resetOverlay(page: Page) {
   await login(page, ADMIN)
@@ -56,7 +56,9 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     expect(put1.ok()).toBeTruthy()
     expect(put2.ok()).toBeTruthy()
 
-    await login(page, DEV)
+    // DEV2 = 普通 development 成员（无 lead 组）：hide 覆盖按组生效的对照用户——
+    // DEV 本人持 development_lead，templates 经 lead 组仍可见（2026-11-20 模板管理批）。
+    await login(page, DEV2)
     const dev = await authHeaders(page)
     const keys = await page.request
       .get('/api/menus', { headers: dev })

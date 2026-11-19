@@ -3,12 +3,12 @@ import { expect, type Page } from '@playwright/test'
 // Jiade 演示数据预置用户（internal/demo/demo.go，密码统一 demo123）
 // pm=产品组（feature:read/write ✓ gate:confirm ✓ entity:write ✗）
 // dev=开发组（额外 entity:write ✓，用于模板/接口写路径）
-export const PM = { email: 'pm@jiade.demo', password: 'demo123', name: '产品经理' }
-export const DEV = { email: 'dev@jiade.demo', password: 'demo123', name: '开发组长' }
+export const PM = { email: 'pm@jiade.demo', password: 'demo123', name: '林晓岚' }
+export const DEV = { email: 'dev@jiade.demo', password: 'demo123', name: '周明远' }
 // sidebar IA §3/D4：project_admin 组持 material:write——物料管理组唯一非 admin 可见角色（dev 现不可见）
-export const PADMIN = { email: 'padmin@jiade.demo', password: 'demo123', name: '项目管理' }
+export const PADMIN = { email: 'padmin@jiade.demo', password: 'demo123', name: '方雨桐' }
 // sidebar IA §11/S9 seed：testing 组持 defect:write（与 development/admin 并列）——缺陷写路径用户
-export const QA = { email: 'qa@jiade.demo', password: 'demo123', name: '测试工程师' }
+export const QA = { email: 'qa@jiade.demo', password: 'demo123', name: '吴倩文' }
 // 系统管理员（cmd/sentia demo/serve 首启创建）：唯一同时见研发/设计/知识库/物料全部分组的用户
 export const ADMIN = { email: 'admin@sentia.local', password: 'sentia-admin', name: '系统管理员' }
 
@@ -42,7 +42,10 @@ export function tableRows(page: Page) {
 }
 
 // RBAC v2：架构师（全局 架构 组 + Jiade 项目 owner，demo seed）
-export const ARCH = { email: 'arch@jiade.demo', password: 'demo123', name: '架构师' }
+export const ARCH = { email: 'arch@jiade.demo', password: 'demo123', name: '沈立群' }
+// 普通开发成员（项目 member、无负责人 designation）：模板管理（template:write）不可见的对照用户（2026-11-20 项目owner裁决）
+export const DEV2 = { email: 'dev2@jiade.demo', password: 'demo123', name: '王浩然' }
+export const QA2 = { email: 'qa2@jiade.demo', password: 'demo123', name: '陈思远' }
 
 // RBAC v2：page.request 不共享 localStorage（Bearer token），鉴权头手工附加
 export async function authHeaders(page: Page): Promise<Record<string, string>> {

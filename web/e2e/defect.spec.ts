@@ -65,7 +65,7 @@ test.describe('缺陷管理', () => {
     await expect(page.getByRole('button', { name: '标记修复' })).toBeVisible()
     await expect(page.getByRole('button', { name: '开始处理' })).toHaveCount(0)
     await expect(history).toHaveCount(1)
-    await expect(history.first()).toContainText('测试工程师')
+    await expect(history.first()).toContainText('吴倩文')
 
     // in_progress → fixed
     await page.getByRole('button', { name: '标记修复' }).click()
@@ -83,7 +83,7 @@ test.describe('缺陷管理', () => {
     // Last event: fixed → verified, performed by the tester
     await expect(history.last()).toContainText('已修复')
     await expect(history.last()).toContainText('已验证')
-    await expect(history.last()).toContainText('测试工程师')
+    await expect(history.last()).toContainText('吴倩文')
   })
 
   test('③ 深链不存在 id：NotFoundState 出现且可返回列表', async ({ page }) => {

@@ -15,7 +15,8 @@ Sentia 演示场景目录(惯例:仓库根 `examples/`,一场景一子目录,同
 ```bash
 make example TEMPLATE=banking        # 灌场景到 .examples/banking/(gitignored,不启动)
 make example-serve TEMPLATE=banking  # 用该场景起 :8322
-make demo                            # banking 的 seed+前台启动(最短路径)
+make demo                            # banking 的 seed+前台启动(最短路径,默认英文)
+make demo LANG=zhcn                  # 同上,全中文种子
 ```
 
 ## 新增一个模板

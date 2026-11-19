@@ -78,8 +78,8 @@ stop: ## 停止后台进程（按 $(PID_FILE)，未运行则提示）
 
 restart: stop start ## 重启（stop + start）
 
-demo: build ## 生成 Jiade 演示数据并前台启动（演示账号 pm@jiade.demo / demo123）
-	$(BINARY) demo --data $(DATA_DIR)
+demo: build ## 生成 Jiade 演示数据并前台启动（演示账号 pm@jiade.demo / demo123；LANG=zhcn 全中文，默认英文）
+	$(BINARY) demo $(if $(LANG),--lang $(LANG)) --data $(DATA_DIR)
 	$(BINARY) serve --addr $(ADDR) --data $(DATA_DIR)
 
 serve: ## 前台直接启动（用已有二进制，不重新构建）
@@ -177,11 +177,11 @@ deps: ## 下载 Go 与前端依赖
 TEMPLATE ?= banking
 EXAMPLE_HOME := .examples/$(TEMPLATE)
 
-example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=banking；先清后灌，只灌数据不启动）
+example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=banking；LANG=zhcn 全中文，默认英文；先清后灌，只灌数据不启动）
 	@if [ ! -d examples/$(TEMPLATE) ]; then \
 		echo "unknown template '$(TEMPLATE)' - available: $$(ls -d examples/*/ | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
 	rm -rf $(EXAMPLE_HOME)
-	$(BINARY) demo --data $(EXAMPLE_HOME)
+	$(BINARY) demo $(if $(LANG),--lang $(LANG)) --data $(EXAMPLE_HOME)
 	@touch $(EXAMPLE_HOME)/.seeded
 	@echo "seeded: $(EXAMPLE_HOME) - start it: make example-serve TEMPLATE=$(TEMPLATE)"
 
