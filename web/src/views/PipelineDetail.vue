@@ -181,7 +181,7 @@
                   </tbody>
                 </table>
                 <template v-if="testReport.failed > 0 && testReport.raw_tail">
-                  <div class="text-xs font-semibold text-error mt-4 mb-1">{{ t('pd.rawTailTitle') }}</div>
+                  <div class="text-xs font-semibold text-error mt-4 mb-2">{{ t('pd.rawTailTitle') }}</div>
                   <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ testReport.raw_tail }}</pre>
                 </template>
               </template>
@@ -206,7 +206,6 @@
               </div>
 
               <div class="flex items-center gap-2 flex-wrap mb-3">
-                <span class="badge badge-outline badge-sm font-mono" :title="diff?.branch || pipeline.branch_name">{{ diff?.branch || pipeline.branch_name }}</span>
                 <span class="badge badge-sm" :class="(diff?.pushed ?? pipeline.pushed) ? 'badge-success' : 'badge-warning'">
                   {{ (diff?.pushed ?? pipeline.pushed) ? t('pd.pushed') : t('pd.notPushed') }}
                 </span>

@@ -171,3 +171,20 @@ const SDDPerceptionTemplate = `# 感知任务：设计物料提取
 - 证据不足时不要臆造：只落有代码依据的发现；
 - 完成后直接输出总结（发现了什么、写了哪些草稿、有什么存疑），不再调用工具。
 `
+
+// sddRequirementTemplate: the B1 requirement-distillation prompt (template-mgmt spec
+// 2026-11-20 §D7). It carries ONLY the prompt text — the structured-output JSON schema
+// stays in code (llmParsePRD) so a broken template can never kill structured parsing;
+// the rule fallback is unaffected. The rendered prompt is sent with the PRD shard as
+// the user message; the model must answer in the schema's shape (title/description/
+// ambiguity entries).
+const sddRequirementTemplate = `You are the requirements analyst. Split the PRD below into requirement entries.
+
+Rules:
+- One entry per testable requirement (functional or non-functional); keep granularity
+  suitable for later spec/plan sharding by service.
+- For each entry write: a short imperative title, a one-to-three sentence description,
+  and an ambiguity note.
+- Record ambiguity (open questions, TBDs, undefined ranges, conflicting statements) in
+  the ambiguity field; use an empty string when the entry is unambiguous.
+- Do not invent requirements the PRD does not state; do not drop constraints.`

@@ -51,7 +51,7 @@
           </div>
           <!-- Global lists stay flat pages; the global project context was adopted from this
                route's :pkey (Layout watcher), so Layout re-appends ?project=<key> on arrival. -->
-          <div class="flex items-center gap-2 flex-wrap mt-1">
+          <div class="flex items-center gap-2 flex-wrap mt-3">
             <router-link to="/features" class="btn btn-xs btn-outline">{{ t('menu.features') }}</router-link>
             <router-link to="/materials/repos" class="btn btn-xs btn-outline">{{ t('menu.repos') }}</router-link>
             <router-link to="/sprints" class="btn btn-xs btn-outline">{{ t('menu.sprints') }}</router-link>

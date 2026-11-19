@@ -137,8 +137,11 @@ describe('FeatureHeaderCard', () => {
     const { w } = mountCard({ featureRepoIds: [101] }) // derived 102 rides the requirement fixture
     expect(w.text()).toContain('core-banking')
     expect(w.text()).toContain('声明')
-    expect(w.text()).toContain('PRD 声明') // repoSourceName('declared')
-    expect(w.text()).toContain('条目归属') // repoSourceName('derived')
+    // 文字降噪(2026-11-20)：来源标签并入徽标 title，不再渲染 10px 文本
+    const srcBadge = w.findAll('button.badge').find((b) => b.text() === 'core-banking')!
+    expect(srcBadge.attributes('title')).toContain('PRD 声明')
+    const derivedBadge = w.findAll('button.badge').find((b) => b.text() === 'portal')!
+    expect(derivedBadge.attributes('title')).toContain('条目归属') // 来源并入徽标 title（降噪 2026-11-20）
     await w.findAll('button').find((b) => b.text() === 'portal')!.trigger('click')
     expect(jumpEntity).toHaveBeenCalledWith(expect.anything(), 'repo', 102, 'portal')
 

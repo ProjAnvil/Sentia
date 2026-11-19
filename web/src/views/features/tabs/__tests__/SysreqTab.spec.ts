@@ -105,7 +105,7 @@ describe('SysreqTab', () => {
     expect(stats.text()).toContain('系统需求 3')
     expect(stats.text()).toContain('微服务 2')
 
-    const groups = w.findAll('.p-2.border-b')
+    const groups = w.findAll('.p-3.border-b')
     expect(groups.map((g) => g.find('button.link').text())).toEqual(['core-banking', 'portal'])
     expect(groups[0].find('.badge.badge-xs.badge-ghost').text()).toBe('2 条')
 

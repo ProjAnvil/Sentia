@@ -54,7 +54,9 @@
             <span v-if="isMyGroupGate(r)" class="badge badge-xs badge-warning" data-testid="wf-my-group">{{ t('workflows.badgeMyGroup') }}</span>
             <span v-if="isAssignedToMe(r)" class="badge badge-xs badge-info" data-testid="wf-assigned-me">{{ t('workflows.badgeAssignedToMe') }}</span>
             <span class="text-xs text-base-content/50">{{ t('workflows.colInitiator') }}：{{ r.created_by || '—' }} · {{ fmtDate(r.updated_at) }}</span>
-            <span v-if="r.current" class="text-xs text-base-content/70 ms-auto flex items-center gap-1 flex-wrap">
+            <!-- Hidden while expanded: the stage-actions row below is the single current-stage surface
+                   (text-noise pass 2026-11-20: 当前节点/assignee was rendered twice when expanded) -->
+            <span v-if="r.current && !expanded[r.id]" class="text-xs text-base-content/70 ms-auto flex items-center gap-1 flex-wrap">
               {{ t('workflows.currentNode') }}：<span class="font-medium">{{ stageTitle(r.current) }}</span>
               <span v-if="r.current.assignee" class="inline-flex items-center gap-1" :title="t('workflows.assigneeBadge', { name: r.current.assignee })">
                 <UserAvatar :name="r.current.assignee" size="xs" anonymous :ring="isAssignedToMe(r)" />
@@ -82,7 +84,7 @@
             <!-- Current-stage actions: bound to the run's current node, not the selection -->
             <div
               v-if="currentNode(r)"
-              class="flex items-center gap-2 mt-3 flex-wrap border-b border-base-200 pb-2"
+              class="flex items-center gap-2 mt-4 flex-wrap border-b border-base-200 pb-3 mb-1"
               data-testid="wf-stage-actions"
             >
               <span class="text-xs text-base-content/50">{{ t('workflows.currentNode') }}：{{ stageTitle(currentNode(r)!) }}</span>
@@ -133,10 +135,10 @@
             <!-- Selected stage's content panel (page-width, below the bar) -->
             <div
               v-if="selectedNode(r)"
-              class="mt-3"
+              class="mt-4"
               data-testid="wf-stage-panel"
             >
-              <div class="flex items-center gap-2 flex-wrap mb-2">
+              <div class="flex items-center gap-2 flex-wrap mb-3">
                 <h4 class="font-semibold text-sm">{{ stageTitle(selectedNode(r)!) }}</h4>
                 <span class="badge badge-xs" :class="nodeStatusBadgeClass(selectedNode(r)!.status)">{{ nodeStatusName(selectedNode(r)!.status) }}</span>
                 <span v-if="selectedNode(r)!.node_id === 'B1'" class="badge badge-xs" :class="stageEditable ? 'badge-success' : 'badge-ghost'">{{ stageEditable ? t('workflows.stageEditable') : t('workflows.stageReadonly') }}</span>
@@ -149,7 +151,7 @@
                      requirement entries — NO microservice attribution at this stage (that mapping
                      is B2's output); entries stay editable while the run sits at B1 -->
                 <template v-if="selectedNode(r)!.node_id === 'B1'">
-                  <h5 class="text-xs font-semibold text-base-content/50 mb-1" data-testid="wf-prd-section">{{ t('workflows.prdSection') }}</h5>
+                  <h5 class="text-xs font-semibold text-base-content/50 mb-2" data-testid="wf-prd-section">{{ t('workflows.prdSection') }}</h5>
                   <div v-if="(stageData?.docs || []).length" class="overflow-x-auto rounded border border-base-200 mb-3">
                     <table class="table table-sm">
                       <thead><tr><th>{{ t('fd.colName') }}</th><th>{{ t('fd.prdColStatus') }}</th><th>{{ t('fd.prdColStats') }}</th></tr></thead>
@@ -179,7 +181,7 @@
                   </div>
                   <p v-else class="text-xs text-base-content/40 mb-3">{{ t('workflows.prdEmpty') }}</p>
 
-                  <h5 class="text-xs font-semibold text-base-content/50 mb-1" data-testid="wf-keypoints-section">{{ t('workflows.keyPointsSection') }}</h5>
+                  <h5 class="text-xs font-semibold text-base-content/50 mb-2" data-testid="wf-keypoints-section">{{ t('workflows.keyPointsSection') }}</h5>
                   <div class="overflow-x-auto rounded border border-base-200">
                     <table class="table table-sm">
                       <thead><tr><th>{{ t('workflows.reqColTitle') }}</th><th>{{ t('workflows.reqColDesc') }}</th><th v-if="stageEditable" class="w-24"></th></tr></thead>
@@ -251,9 +253,9 @@
                 <pre v-else-if="selectedNode(r)!.node_id === 'B3'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3">{{ stageData?.exploration || t('workflows.stageEmpty') }}</pre>
                 <!-- B4: spec shards (latest per shard), two columns on wide screens -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B4'">
-                  <div class="grid gap-2 lg:grid-cols-2">
+                  <div class="grid gap-3 lg:grid-cols-2">
                     <div v-for="g in stageData?.specGroups || []" :key="g.srId" class="card bg-base-200/40 border border-base-200 shadow-none">
-                      <div class="card-body p-3 gap-1">
+                      <div class="card-body p-4 gap-2">
                         <div class="flex items-center gap-1.5">
                           <span class="font-medium text-xs">{{ g.repoName }} · {{ g.title }}</span>
                           <span class="badge badge-xs badge-ghost font-mono">v{{ g.versions[0]?.version }}</span>
@@ -266,9 +268,9 @@
                 </template>
                 <!-- B5: plan shards -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B5'">
-                  <div class="grid gap-2 lg:grid-cols-2">
+                  <div class="grid gap-3 lg:grid-cols-2">
                     <div v-for="p in stageData?.plans || []" :key="p.system_requirement_id" class="card bg-base-200/40 border border-base-200 shadow-none">
-                      <div class="card-body p-3 gap-1">
+                      <div class="card-body p-4 gap-2">
                         <div class="flex items-center gap-1.5">
                           <span class="font-medium text-xs">{{ p.repo_name }} · {{ p.title }}</span>
                           <span class="badge badge-xs badge-ghost font-mono">v{{ p.version }}</span>
@@ -301,8 +303,8 @@
                 <pre v-else-if="selectedNode(r)!.node_id === 'B7'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3">{{ stageData?.acceptance || t('workflows.stageEmpty') }}</pre>
                 <!-- B8: releases -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B8'">
-                  <div v-for="rel in stageData?.releases || []" :key="rel.id" class="card bg-base-200/40 border border-base-200 shadow-none mb-2">
-                    <div class="card-body p-3 gap-1">
+                  <div v-for="rel in stageData?.releases || []" :key="rel.id" class="card bg-base-200/40 border border-base-200 shadow-none mb-3">
+                    <div class="card-body p-4 gap-2">
                       <div class="flex items-center gap-1.5">
                         <span class="font-medium text-xs font-mono">{{ rel.version }}</span>
                         <span class="badge badge-xs badge-ghost">{{ rel.status }}</span>

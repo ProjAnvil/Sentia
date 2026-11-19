@@ -166,11 +166,10 @@ function showImpact(type: string, id: number) {
           <span v-for="m in microRepos" :key="m.repo_id" class="flex items-center gap-1">
             <button
               class="badge badge-outline badge-sm hover:badge-primary"
-              :title="t('fd.viewRepo', { name: m.repo_name })"
+              :title="t('fd.viewRepo', { name: m.repo_name }) + ' · ' + repoSourceName(m.declared && m.derived ? 'declared' : m.declared ? 'declared' : 'derived') + (m.declared && m.derived ? '+' + repoSourceName('derived') : '')"
               @click="jumpEntity(router, 'repo', m.repo_id, m.repo_name)"
             >{{ m.repo_name }}</button>
-            <span v-if="m.declared && m.derived" class="text-[10px] text-base-content/40">{{ repoSourceName('declared') }}+{{ repoSourceName('derived') }}</span>
-            <span v-else class="text-[10px] text-base-content/40">{{ repoSourceName(m.declared ? 'declared' : 'derived') }}</span>
+<!-- Text-noise pass: the 10px source suffixes folded into the badge title below -->
           </span>
           <span v-if="!microRepos.length" class="text-xs text-base-content/40 py-1">{{ t('fd.microEmpty') }}</span>
           <DeniedButton

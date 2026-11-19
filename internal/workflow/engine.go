@@ -32,6 +32,61 @@ type Engine struct {
 	LLMFor func(task string) llm.Provider
 	// OnGateWait: notification callback when a node enters gate waiting (optional; the server injects webhook/audit).
 	OnGateWait func(featureID int64, nodeID, title string)
+	// DocGen: the optional superpowers document generator (template-mgmt spec 2026-11-20
+	// §D6). When non-nil and the run's pinned engine for the kind is "superpowers", B4/B5
+	// generate shard documents through it; ANY failure degrades the whole node to the
+	// built-in template-render path (never blocks — same degradation policy as the coding
+	// runner's superpowers fallback).
+	DocGen DocGenerator
+}
+
+// DocGenInput is one shard-document generation request (kind spec|plan). Context is
+// fully self-contained text — the generator needs no store access.
+type DocGenInput struct {
+	Kind         string
+	FeatureTitle string
+	ShardTitle   string
+	RepoName     string
+	Requirements string // the shard's requirement-unit digest (title/description/ambiguity)
+	Exploration  string // latest exploration report ("" when none)
+	Spec         string // latest spec content (plan generation only; "" for specs)
+}
+
+// DocGenerator generates one document via the superpowers SDD path (server-side
+// implementation; the engine package stays decoupled from the agent package).
+type DocGenerator interface {
+	GenerateDoc(ctx context.Context, in DocGenInput) (string, error)
+}
+
+// engineTemplateDegraded marks a superpowers-pinned node that fell back to the
+// template-render path (node output "engine" field; spec §D6).
+const engineTemplateDegraded = "template-degraded"
+
+// genShardDocs runs the superpowers path over every shard target; all-or-nothing so a
+// node never mixes engines across shards (spec §D6). specOf (plan generation) feeds each
+// shard's latest spec as context; nil on the spec path. Returns the documents keyed by
+// system-requirement id, or nil + the first failure cause.
+func (e *Engine) genShardDocs(ctx context.Context, kind string, targets []model.SystemRequirement,
+	featureTitle, report string, specOf func(model.SystemRequirement) string) (map[int64]string, string) {
+	docs := make(map[int64]string, len(targets))
+	for _, sr := range targets {
+		in := DocGenInput{
+			Kind: kind, FeatureTitle: featureTitle, ShardTitle: sr.Title, RepoName: sr.RepoName,
+			Requirements: sr.Title + "\n" + sr.Description, Exploration: report,
+		}
+		if specOf != nil {
+			in.Spec = specOf(sr)
+		}
+		doc, err := e.DocGen.GenerateDoc(ctx, in)
+		if err != nil {
+			return nil, fmt.Sprintf("shard %d: %v", sr.ID, err)
+		}
+		if strings.TrimSpace(doc) == "" {
+			return nil, fmt.Sprintf("shard %d: empty document", sr.ID)
+		}
+		docs[sr.ID] = doc
+	}
+	return docs, ""
 }
 
 // taskLLM picks the provider for one generation task (B1→requirement, B4→spec, B5→plan,
@@ -213,7 +268,7 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 	var err error
 	switch nodeID {
 	case "B1":
-		out, err = e.b1ParsePRD(ctx, featureID, input)
+		out, err = e.b1ParsePRD(ctx, featureID, runID, input)
 	case "B2":
 		out, err = e.b2RecommendRepos(ctx, featureID)
 	case "B3":
@@ -283,7 +338,7 @@ func (e *Engine) RejectGate(runID int64, nodeID, comment, rejectTarget, userName
 // document shards at ## boundaries — the retired global 100k cap does not exist here.
 const prdShardRunes = 60000
 
-func (e *Engine) b1ParsePRD(ctx context.Context, featureID int64, input map[string]any) (map[string]any, error) {
+func (e *Engine) b1ParsePRD(ctx context.Context, featureID, runID int64, input map[string]any) (map[string]any, error) {
 	prd := str(input["prd_text"])
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
@@ -298,14 +353,14 @@ func (e *Engine) b1ParsePRD(ctx context.Context, featureID int64, input map[stri
 				if d.Status == "failed" || strings.TrimSpace(d.ParsedMarkdown) == "" {
 					continue
 				}
-				items = append(items, e.parseOnePRD(ctx, feat.Title+"\n"+d.ParsedMarkdown)...)
+				items = append(items, e.parseOnePRD(ctx, runID, feat.Title+"\n"+d.ParsedMarkdown)...)
 			}
 		}
 		if len(items) == 0 {
-			items = e.parseOnePRD(ctx, feat.Title+"\n"+feat.Description)
+			items = e.parseOnePRD(ctx, runID, feat.Title+"\n"+feat.Description)
 		}
 	} else {
-		items = e.parseOnePRD(ctx, prd)
+		items = e.parseOnePRD(ctx, runID, prd)
 	}
 	if err := e.St.ReplaceRequirements(featureID, items); err != nil {
 		return nil, err
@@ -327,7 +382,7 @@ func (e *Engine) b1ParsePRD(ctx context.Context, featureID int64, input map[stri
 // document shards at ## boundaries for the LLM pass; the rule fallback covers all
 // shards when the LLM pass yields nothing (per-doc LLM-else-rule, mirroring the
 // pre-batching semantics at document granularity).
-func (e *Engine) parseOnePRD(ctx context.Context, text string) []model.Requirement {
+func (e *Engine) parseOnePRD(ctx context.Context, runID int64, text string) []model.Requirement {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -335,7 +390,7 @@ func (e *Engine) parseOnePRD(ctx context.Context, text string) []model.Requireme
 	var items []model.Requirement
 	if e.taskLLM(llm.TaskRequirement).Available() {
 		for _, sh := range shards {
-			if parsed, err := e.llmParsePRD(ctx, sh); err == nil && len(parsed) > 0 {
+			if parsed, err := e.llmParsePRD(ctx, runID, sh); err == nil && len(parsed) > 0 {
 				items = append(items, parsed...)
 			}
 		}
@@ -384,7 +439,17 @@ func shardPRDAtH2(text string, budget int) []string {
 	return shards
 }
 
-func (e *Engine) llmParsePRD(ctx context.Context, prd string) ([]model.Requirement, error) {
+// llmParsePRD maps one PRD text into requirement entries via the task-scoped LLM.
+// Template-mgmt spec 2026-11-20 §D7: the system prompt comes from the run-pinned
+// requirement template (fallback: the built-in constant) — the JSON schema stays in
+// code so a broken template cannot kill structured parsing; the rule fallback path
+// (ruleParsePRD) is unaffected.
+func (e *Engine) llmParsePRD(ctx context.Context, runID int64, prd string) ([]model.Requirement, error) {
+	sysPrompt := "You are the requirements analyst. Split the PRD below into requirement entries. " +
+		"Record ambiguity in the ambiguity field; leave it an empty string when unambiguous."
+	if _, content, _, terr := e.templateFor(runID, "requirement"); terr == nil && strings.TrimSpace(content) != "" {
+		sysPrompt = content
+	}
 	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -398,8 +463,7 @@ func (e *Engine) llmParsePRD(ctx context.Context, prd string) ([]model.Requireme
 			}},
 		},
 	}
-	raw, err := e.taskLLM(llm.TaskRequirement).Structured(ctx,
-		"你是需求分析师。把 PRD 拆成需求条目。有歧义处写入 ambiguity，无歧义留空字符串。",
+	raw, err := e.taskLLM(llm.TaskRequirement).Structured(ctx, sysPrompt,
 		"PRD 内容：\n"+prd, schema)
 	if err != nil {
 		return nil, err
@@ -747,6 +811,39 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 		}
 	}
 	shards := make([]map[string]any, 0, len(targets))
+	// Engine routing (template-mgmt spec 2026-11-20 §D6): superpowers when the run pin
+	// says so and the generator is wired; any failure degrades the whole node to template
+	// rendering (all-or-nothing keeps shards on one engine).
+	engine := e.St.RunEngineOf(runID, "spec")
+	engineUsed := store.GenEngineTemplate
+	if engine == store.GenEngineSuperpowers {
+		switch {
+		case e.DocGen == nil:
+			engineUsed = engineTemplateDegraded
+			logx.L().Warn("[workflow] B4 superpowers engine configured but no generator wired; rendering templates")
+		default:
+			docs, reason := e.genShardDocs(ctx, "spec", targets, feat.Title, report, nil)
+			if docs == nil {
+				engineUsed = engineTemplateDegraded
+				logx.L().Warn("[workflow] B4 superpowers generation degraded to templates: " + reason)
+			} else {
+				engineUsed = store.GenEngineSuperpowers
+				for _, sr := range targets {
+					ver, err := e.St.SaveSpec(featureID, sr.ID, docs[sr.ID], false)
+					if err != nil {
+						return nil, err
+					}
+					e.St.IndexEntity(store.ChunkSource{EntityType: "spec", EntityID: sr.ID,
+						Title: fmt.Sprintf("Spec v%d: %s @ %s", ver, sr.Title, sr.RepoName), Text: docs[sr.ID]})
+					shards = append(shards, map[string]any{
+						"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "spec_version": ver,
+					})
+				}
+				return map[string]any{"sharded": true, "specs": shards, "engine": engineUsed,
+					"template": tplName, "template_version": tplVer}, nil
+			}
+		}
+	}
 	for _, sr := range targets {
 		trace := reqByID[sr.RequirementID]
 		srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
@@ -765,7 +862,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 		})
 	}
 	// the shard list is the B4 node's output snapshot (spec §9.4 d).
-	return map[string]any{"sharded": true, "specs": shards,
+	return map[string]any{"sharded": true, "specs": shards, "engine": engineUsed,
 		"template": tplName, "template_version": tplVer}, nil
 }
 
@@ -947,6 +1044,40 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 	}
 
 	plans := make([]map[string]any, 0, len(srs))
+	// Engine routing (template-mgmt spec 2026-11-20 §D6): same all-or-nothing policy as
+	// B4 — superpowers over every shard, any failure degrades the whole node.
+	engine := e.St.RunEngineOf(runID, "plan")
+	engineUsed := store.GenEngineTemplate
+	if engine == store.GenEngineSuperpowers {
+		specOf := func(sr model.SystemRequirement) string {
+			spec, _, _, _ := e.St.LatestSpec(featureID, sr.ID)
+			return spec
+		}
+		switch {
+		case e.DocGen == nil:
+			engineUsed = engineTemplateDegraded
+			logx.L().Warn("[workflow] B5 superpowers engine configured but no generator wired; rendering templates")
+		default:
+			docs, reason := e.genShardDocs(ctx, "plan", srs, feat.Title, "", specOf)
+			if docs == nil {
+				engineUsed = engineTemplateDegraded
+				logx.L().Warn("[workflow] B5 superpowers generation degraded to templates: " + reason)
+			} else {
+				engineUsed = store.GenEngineSuperpowers
+				for _, sr := range srs {
+					ver, err := e.St.SavePlan(featureID, sr.ID, docs[sr.ID])
+					if err != nil {
+						return nil, err
+					}
+					plans = append(plans, map[string]any{
+						"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "plan_version": ver,
+					})
+				}
+				return map[string]any{"sharded": true, "plans": plans, "engine": engineUsed,
+					"template": tplName, "template_version": tplVer}, nil
+			}
+		}
+	}
 	for _, sr := range srs {
 		spec, specVer, _, _ := e.St.LatestSpec(featureID, sr.ID)
 		trace := reqByID[sr.RequirementID]
@@ -961,7 +1092,7 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 			"system_requirement_id": sr.ID, "repo_id": sr.RepoID, "plan_version": ver,
 		})
 	}
-	return map[string]any{"sharded": true, "plans": plans,
+	return map[string]any{"sharded": true, "plans": plans, "engine": engineUsed,
 		"template": tplName, "template_version": tplVer}, nil
 }
 

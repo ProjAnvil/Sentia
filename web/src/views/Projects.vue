@@ -46,7 +46,8 @@
               <button class="link link-hover" :title="t('proj.viewRepos', { name: row.name })" @click="goRepos(row)">{{ row.repo_count }}</button>
             </td>
             <td class="text-right whitespace-nowrap">
-              <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('proj.edit') }}</DeniedButton>
+              <!-- Project content edit: owner-only (2026-11-20 ruling) — material:write keeps create/delete -->
+              <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!isOwner(row)" :denied-reason="ownerDeniedText" @click="openEdit(row)">{{ t('proj.edit') }}</DeniedButton>
               <button class="btn btn-xs btn-ghost text-primary" @click="openMembers(row)">{{ t('proj.members') }}</button>
               <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('proj.del') }}</DeniedButton>
             </td>
@@ -103,17 +104,44 @@
     <AppModal :open="memberDlg" :title="memberProject ? t('proj.membersTitle', { name: memberProject.name }) : t('proj.membersLabel')" @close="memberDlg = false">
       <div class="overflow-x-auto">
         <table class="table table-zebra table-sm">
-          <thead><tr><th>{{ t('proj.colUserName') }}</th><th>{{ t('proj.colRole') }}</th><th></th></tr></thead>
+          <thead><tr><th>{{ t('proj.colUserName') }}</th><th>{{ t('proj.colRole') }}</th><th>{{ t('proj.colLead') }}</th><th></th></tr></thead>
           <tbody>
             <tr v-for="m in members" :key="m.user_id">
               <td>{{ m.user?.name || `#${m.user_id}` }}</td>
-              <td><span class="badge badge-sm badge-ghost">{{ m.role }}</span></td>
+              <td>
+                <!-- Role: owners/sysadmins may change a member's project role in place -->
+                <select
+                  v-if="isOwner(memberProject)"
+                  :data-testid="`proj-member-role-${m.user_id}`"
+                  class="select select-bordered select-xs"
+                  :value="m.role"
+                  :aria-label="t('proj.colRole')"
+                  @change="setMemberRole(m, ($event.target as HTMLSelectElement).value)"
+                ><option v-for="r in memberRoles" :key="r" :value="r">{{ t(`proj.role_${r}`) }}</option></select>
+                <span v-else class="badge badge-sm badge-ghost">{{ t(`proj.role_${m.role}`) }}</span>
+              </td>
+              <td>
+                <!-- Function lead (2026-11-20): per-project designation, owner-only -->
+                <select
+                  v-if="isOwner(memberProject)"
+                  :data-testid="`proj-member-lead-${m.user_id}`"
+                  class="select select-bordered select-xs"
+                  :value="m.lead_group || ''"
+                  :aria-label="t('proj.colLead')"
+                  @change="setMemberLead(m, ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="">{{ t('proj.leadNone') }}</option>
+                  <option v-for="lg in leadGroups" :key="lg" :value="lg">{{ t(`proj.lead_${lg}`) }}</option>
+                </select>
+                <span v-else-if="m.lead_group" class="badge badge-sm badge-success badge-ghost">{{ t(`proj.lead_${m.lead_group}`) }}</span>
+                <span v-else class="text-base-content/40">—</span>
+              </td>
               <td class="text-right">
-                <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="removeMember(m)">{{ t('proj.removeBtn') }}</DeniedButton>
+                <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canManageMembers" :denied-reason="deniedText" @click="removeMember(m)">{{ t('proj.removeBtn') }}</DeniedButton>
               </td>
             </tr>
-            <tr v-if="membersLoading"><td colspan="3" class="text-center py-4"><span class="loading loading-sm"></span></td></tr>
-            <tr v-else-if="!members.length"><td colspan="3" class="text-center opacity-50">{{ t('proj.noMembers') }}</td></tr>
+            <tr v-if="membersLoading"><td colspan="4" class="text-center py-4"><span class="loading loading-sm"></span></td></tr>
+            <tr v-else-if="!members.length"><td colspan="4" class="text-center opacity-50">{{ t('proj.noMembers') }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -128,9 +156,11 @@
         </fieldset>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('proj.colRole') }}</legend>
-          <input v-model="memberForm.role" class="input input-bordered w-full" placeholder="owner/member" />
+          <select v-model="memberForm.role" class="select select-bordered w-full">
+            <option v-for="r in memberRoles" :key="r" :value="r">{{ t(`proj.role_${r}`) }}</option>
+          </select>
         </fieldset>
-        <DeniedButton class="btn btn-primary" :denied="!canWrite" :denied-reason="deniedText" @click="addMember">{{ t('proj.addBtn') }}</DeniedButton>
+        <DeniedButton class="btn btn-primary" :denied="!canManageMembers" :denied-reason="deniedText" @click="addMember">{{ t('proj.addBtn') }}</DeniedButton>
       </div>
       <div class="modal-action">
         <button class="btn" @click="memberDlg = false">{{ t('proj.close') }}</button>
@@ -188,6 +218,20 @@ onUnmounted(() => {
 // open the form only to hit a 403 toast — caught by the e2e baseline repair batch).
 const canWrite = computed(() => auth.can('material:write'))
 const deniedText = rbacDeniedText(['material:write'])
+
+// Project ownership (2026-11-20 ruling): the creator/admin owns the project's content and
+// configuration; rows carry my_role from the backend. The edit gate and the in-modal
+// role/lead selects hang off this; material:write keeps create/delete only.
+const isAdmin = computed(() => !!auth.user?.is_admin)
+function isOwner(row: any): boolean {
+  return !!row && (isAdmin.value || row.my_role === 'owner')
+}
+const ownerDeniedText = computed(() => t('proj.ownerDenied'))
+// Member add/remove follows the org:write overlay (owner/maintainer) — an owner without
+// material:write still manages their project's members.
+const canManageMembers = computed(() => isOwner(memberProject.value) || canWrite.value)
+const memberRoles = ['owner', 'maintainer', 'member']
+const leadGroups = ['product', 'development', 'testing', 'operations']
 
 // Four-state data source (review #2): _silent per the useAsyncPage contract — failures
 // surface through ErrorState, not toasts. list/groups read off the page data.
@@ -321,6 +365,22 @@ async function addMember() {
     memberForm.value = { user_id: '', role: 'member' }
     loadMembers()
   } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
+}
+// In-place role change (owner/sysadmin only — the API enforces the same server-side).
+async function setMemberRole(m: any, role: string) {
+  try {
+    await api.post(`/projects/${memberProject.value.id}/members`, { user_id: m.user_id, role })
+    toast(t('proj.roleUpdated', { name: m.user?.name || m.user_id }), 'success')
+    loadMembers()
+  } catch { loadMembers() /* errors already toasted by the interceptor; restore the select */ }
+}
+// Function-lead designation (2026-11-20): rides the project overlay (template:write et al).
+async function setMemberLead(m: any, leadGroup: string) {
+  try {
+    await api.put(`/projects/${memberProject.value.id}/members/${m.user_id}/lead`, { lead_group: leadGroup })
+    toast(t('proj.leadUpdated', { name: m.user?.name || m.user_id, lead: leadGroup ? t(`proj.lead_${leadGroup}`) : t('proj.leadNone') }), 'success')
+    loadMembers()
+  } catch { loadMembers() }
 }
 async function removeMember(m: any) {
   const name = m.user?.name || `#${m.user_id}`

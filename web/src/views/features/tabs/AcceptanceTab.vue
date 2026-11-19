@@ -75,8 +75,8 @@ function reqLabel(requirementId: number, title?: string): string {
     <p v-if="!sysreqs.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('fd.acceptNoReq') }}</p>
     <!-- Shard matrix: top-level rows = system requirements, grouped by repo -->
     <div v-else class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
-      <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
-        <div class="flex items-center gap-2 mb-1">
+      <div v-for="g in sysreqGroups" :key="g.repoId" class="p-3 border-b border-base-200 last:border-b-0">
+        <div class="flex items-center gap-2 mb-2">
           <button
             class="link link-hover text-xs font-semibold"
             :title="t('fd.viewRepo', { name: g.repoName })"
@@ -120,8 +120,8 @@ function reqLabel(requirementId: number, title?: string): string {
     </div>
     <!-- Requirement-entry summary (one level up from shards) -->
     <div class="mt-3">
-      <h5 class="text-xs font-semibold mb-1">{{ t('fd.reqSummaryTitle') }}</h5>
-      <ul class="text-xs space-y-1">
+      <h5 class="text-xs font-semibold mb-2">{{ t('fd.reqSummaryTitle') }}</h5>
+      <ul class="text-xs space-y-1.5">
         <li v-for="s in reqSummary" :key="s.req.id" class="flex items-center gap-1 flex-wrap">
           <span>{{ s.req.title }}</span>
           <span v-if="s.req.ambiguity" class="text-warning" :title="s.req.ambiguity">⚠</span>

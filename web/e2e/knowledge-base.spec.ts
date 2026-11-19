@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, ADMIN, DEV, authHeaders, expectToast, unwrap } from './helpers'
+import { login, ADMIN, DEV, DEV2, authHeaders, expectToast, unwrap } from './helpers'
 
 // 知识库页（sidebar IA 2026-11-19：元数据·物料管理子块内）：repo 分组四件套浏览 + md 渲染 + 跨库搜索。
 // demo seed 走生产感知管道预置全库四件套——空态断言用孤立项目深链（?project=）；
@@ -266,8 +266,9 @@ test.describe('知识库页', () => {
     await expect(page.locator('.md-body')).not.toContainText('e2e-edit-marker')
   })
 
-  test('DEV 只读（全局 kb:write=false）：管理按钮渲染但 denied（aria-disabled+视觉）；FILE_INDEX 无编辑入口', async ({ page }) => {
-    await login(page, DEV)
+  test('DEV2 只读（member 无 overlay）：管理按钮渲染但 denied（aria-disabled+视觉）；FILE_INDEX 无编辑入口', async ({ page }) => {
+    // 2026-11-20 项目owner裁决后 DEV=maintainer（overlay 授 kb:write）——只读对照换成 DEV2（member、无 designation）
+    await login(page, DEV2)
     await page.goto('/knowledge-base')
 
     // 单项目视图（?project= 深链）：平铺无分组头

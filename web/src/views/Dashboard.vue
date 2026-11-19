@@ -52,7 +52,8 @@
               :key="`${p.run_id}:${p.node_id}`"
               class="flex items-center gap-2 py-2 border-b border-base-200 last:border-0 flex-wrap text-sm"
             >
-              <span class="badge badge-sm badge-outline">{{ p.gate_role }}</span>
+              <!-- Text-noise pass: the group heading already names the role when grouped -->
+              <span v-if="pendingGroups.length === 1" class="badge badge-sm badge-outline">{{ p.gate_role }}</span>
               <button
                 class="link link-primary"
                 @click="goPending(p)"

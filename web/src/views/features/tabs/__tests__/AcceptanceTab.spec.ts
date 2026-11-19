@@ -86,7 +86,7 @@ describe('AcceptanceTab', () => {
     expect(stats.text()).toContain('未执行 0')
 
     // shard matrix: two repo groups in backend order, rows = system requirements
-    const groups = w.findAll('.p-2.border-b')
+    const groups = w.findAll('.p-3.border-b')
     expect(groups.map((g) => g.find('button').text())).toEqual(['core-banking', 'portal'])
     const core = groups[0].findAll('tbody tr')
     expect(core).toHaveLength(2)

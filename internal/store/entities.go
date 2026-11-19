@@ -925,6 +925,28 @@ func (s *Store) ListReleases(featureID, projectID int64) ([]model.Release, error
 	return out, q.Order("r.id DESC").Scan(&out).Error
 }
 
+// GetReleaseDetail fetches one release with its cross-entity key chain (feature key +
+// project key) — the URL-addressable release panel's payload (2026-11-20 shareable-detail
+// ruling). Missing feature/project degrade to empty strings, never an error.
+func (s *Store) GetReleaseDetail(id int64) (*model.Release, string, string, error) {
+	var rel model.Release
+	if err := s.db.First(&rel, id).Error; err != nil {
+		return nil, "", "", err
+	}
+	featureKey, projectKey := "", ""
+	if f, err := s.GetFeature(rel.FeatureID); err == nil {
+		rel.FeatureTitle = f.Title
+		featureKey = f.Key
+		if f.Key != "" {
+			var p model.Project
+			if err := s.db.Select("key").Where("id = ?", f.ProjectID).First(&p).Error; err == nil {
+				projectKey = p.Key
+			}
+		}
+	}
+	return &rel, featureKey, projectKey, nil
+}
+
 // ---------- Environment probing (A11) ----------
 
 func (s *Store) ReplaceProbes(results []model.ProbeResult) error {
@@ -1585,6 +1607,15 @@ var KnownSettings = map[string]struct {
 	// materials.vg) resolve under it instead of the startup data directory; empty
 	// = follow the startup root. Read hot (per use); non-secret.
 	"storage.dataDir": {false, "Storage Data Directory"},
+	// Generation engines (template-mgmt spec 2026-11-20 §D4): spec/plan documents route
+	// superpowers|template; reads whitelist invalid values back to the superpowers
+	// default (Store.GenEngineSetting). Values are frozen per run at CreateRun.
+	"gen.spec.engine": {false, "Spec Generation Engine"},
+	"gen.plan.engine": {false, "Plan Generation Engine"},
+	// Superpowers doc-generation timeout (seconds, default 300): the per-node
+	// executor call budget before the node degrades to template rendering.
+	"gen.spec.timeout": {false, "Spec Generation Timeout (seconds)"},
+	"gen.plan.timeout": {false, "Plan Generation Timeout (seconds)"},
 }
 
 // taskSettingDefs seeds the per-task agent configuration keys (2026-11-19): five generation

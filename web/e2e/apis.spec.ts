@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
-import { login, PM, DEV, tableRows, expectToast } from './helpers'
+import { login, PM, DEV, QA2, tableRows, expectToast } from './helpers'
 
 // 顶部导航到 /apis（sidebar IA 2026-11-19：API 接口为「元数据 · 设计管理」子块子项，平铺直链）
 async function gotoApis(page: Page) {
@@ -89,9 +89,17 @@ test.describe('APIs page · microservice filter / detail / bulk delete', () => {
     const resp = body.locator('[data-testid="api-detail-response"]')
     await expect(resp).toContainText('balance')
     expect(JSON.parse(await resp.locator('[data-testid="api-detail-json"]').textContent()!)).toEqual({ body: { balance: '', currency: '' } })
-    // » collapses the sub-page
+    // URL sync (shareable-detail ruling 2026-11-20): ?api=<id> rides the address bar —
+    // closing strips it, and a shared deep link reopens the same detail on arrival.
+    await expect(page).toHaveURL(/\?api=\d+/)
+    const sharedUrl = page.url()
     await page.locator('[data-testid="detail-panel-close"]').click()
     await expect(panel).toHaveCount(0)
+    await expect(page).not.toHaveURL(/\?api=/)
+    await page.goto(sharedUrl)
+    await expect(panel).toBeVisible()
+    await expect(panel).toContainText('查询余额')
+    await page.locator('[data-testid="detail-panel-close"]').click()
   })
 
   test('bulk delete: check two rows → toolbar delete (2) → confirm → rows gone; no per-row delete', async ({ page }) => {
@@ -141,8 +149,9 @@ test.describe('APIs page · microservice filter / detail / bulk delete', () => {
 
 // 入口重组（apis-entry）：新建接口 / 新建分组 / 导入三入口 + 分组显式选择 + 导入格式徽标
 test.describe('API 接口页 · 入口重组', () => {
-  test('顶部三入口可见（PM 只读态照常渲染且保留 btn-disabled 守卫）', async ({ page }) => {
-    await login(page, PM)
+  test('顶部三入口可见（无权成员只读态照常渲染且保留 btn-disabled 守卫）', async ({ page }) => {
+    // 2026-11-20 项目owner裁决后 PM=demo 项目 owner（overlay 授 entity:write）——只读对照换成 QA2（member、无 designation）
+    await login(page, QA2)
     await gotoApis(page)
 
     const create = page.getByRole('button', { name: '新建接口' })
@@ -379,8 +388,8 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     await importBox.getByRole('button', { name: '取消' }).click()
     await expect(page.locator('dialog[open]')).toHaveCount(0)
 
-    // PM（无 entity:write）空态双入口照常渲染且 btn-disabled（写守卫与常态一致）
-    await login(page, PM)
+    // 无权成员（无 entity:write）空态双入口照常渲染且 btn-disabled（写守卫与常态一致）
+    await login(page, QA2)
     await gotoApis(page)
     const create = page.getByRole('button', { name: '新建分组' })
     const importEntry = page.getByRole('button', { name: '导入文件' })

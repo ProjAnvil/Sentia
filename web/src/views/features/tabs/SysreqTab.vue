@@ -100,8 +100,8 @@ defineExpose({ openCreate: openSysreq, generateDefaults, generating })
       <span class="badge badge-sm badge-ghost">{{ t('fd.statRepos', { n: sysreqGroups.length }) }}</span>
     </div>
     <div class="overflow-x-auto max-h-80 overflow-y-auto rounded border border-base-200">
-      <div v-for="g in sysreqGroups" :key="g.repoId" class="p-2 border-b border-base-200 last:border-b-0">
-        <div class="flex items-center gap-2 mb-1">
+      <div v-for="g in sysreqGroups" :key="g.repoId" class="p-3 border-b border-base-200 last:border-b-0">
+        <div class="flex items-center gap-2 mb-2">
           <button
             class="link link-hover text-xs font-semibold"
             :title="t('fd.viewRepo', { name: g.repoName })"

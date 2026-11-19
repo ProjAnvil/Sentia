@@ -43,7 +43,7 @@ func TestShardPRDAtH2SplitsAtHeadings(t *testing.T) {
 func TestParseOnePRDRuleFallback(t *testing.T) {
 	e, _ := newEngine(t) // noop LLM -> rule path
 	doc := "## 登录\n- 手机号验证码登录\n\n## 支付\n- 余额支付\n- 票据支付"
-	items := e.parseOnePRD(t.Context(), doc)
+	items := e.parseOnePRD(t.Context(), 0, doc)
 	if len(items) < 2 {
 		t.Fatalf("rule fallback must itemize both sections, got %d: %+v", len(items), items)
 	}

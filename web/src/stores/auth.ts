@@ -30,17 +30,24 @@ export const useAuth = defineStore('auth', {
     llmAvailable: false,
     matrix: [] as RoleMatrixEntry[],
     menus: [] as MenuRow[],
+    // granted_actions (GET /auth/me): global matrix ∪ any-project overlay through effective
+    // roles (owner + implicit "lead", 2026-11-20 project-owner ruling). Project-derived
+    // rights (template:write for owners/function leads) only surface here — the plain
+    // matrix above carries global-group rows alone.
+    grantedActions: null as string[] | null,
     // Onboarding gates (spec §4.1): first_run = no non-admin member exists yet;
     // the user object itself carries credential_state.
     firstRun: false,
   }),
   getters: {
     loggedIn: () => !!localStorage.getItem('sentia_token'),
-    // can(action): admin passes through; otherwise user groups ∩ matrix(role=group, action).allowed.
-    // Graying out/blocking affects only write affordances; read browsing is unrestricted (consistent with backend 403 behavior).
+    // can(action): admin passes through; granted_actions (when loaded) decides; the plain
+    // global matrix stays as the pre-me-load fallback. Graying out/blocking affects only
+    // write affordances; read browsing is unrestricted (consistent with backend 403 behavior).
     can(state) {
       return (action: string): boolean => {
         if (state.user?.is_admin) return true
+        if (state.grantedActions) return state.grantedActions.includes(action)
         if (!state.groups.length || !state.matrix.length) return false
         return state.groups.some((g) =>
           state.matrix.some((m) => m.role === g && m.action === action && m.allowed),
@@ -69,6 +76,7 @@ export const useAuth = defineStore('auth', {
       this.groups = []
       this.matrix = []
       this.menus = []
+      this.grantedActions = null
       this.firstRun = false
     },
     async fetchMe() {
@@ -83,6 +91,7 @@ export const useAuth = defineStore('auth', {
       this.llmAvailable = me.data.llm_available
       this.matrix = matrix.data || []
       this.menus = menus.data || []
+      this.grantedActions = me.data.granted_actions || null
       this.firstRun = !!me.data.first_run
       // Compensating redirect (Review Focus 1): a fresh reload navigates before the
       // session user is loaded, so the guard had null state. Once it arrives, an

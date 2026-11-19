@@ -19,7 +19,6 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div data-testid="onboard-option-manual" class="card card-border bg-base-100">
             <div class="card-body">
-              <span class="badge badge-ghost self-start">{{ t('onboard.optionManualTitle') }}</span>
               <h2 class="card-title">{{ t('onboard.optionManualTitle') }}</h2>
               <p class="text-sm text-base-content/60">{{ t('onboard.optionManualDesc') }}</p>
               <div class="card-actions justify-end">

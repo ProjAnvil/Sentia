@@ -40,11 +40,15 @@ test.describe('项目管理（物料域 /materials/projects）', () => {
     let passed = false
     try {
       await expect(page.getByRole('cell', { name, exact: true })).toBeVisible()
-      // 成员弹窗：新造项目无成员 → 空态文案 + 添加成员区存在。
+      // 成员弹窗：创建者即项目负责人（2026-11-20 裁决：creator auto-owner）——ADMIN 造的项目
+      // 成员表里可见系统管理员（项目负责人），添加成员区存在。
       await page.getByRole('row', { name }).getByRole('button', { name: '成员' }).click()
       const dlg = page.getByRole('dialog')
       await expect(dlg).toBeVisible()
-      await expect(dlg.getByText('暂无成员')).toBeVisible()
+      const adminRow = dlg.getByRole('row', { name: /系统管理员/ })
+      await expect(adminRow).toBeVisible()
+      // creator auto-owner（2026-11-20 裁决）：ADMIN 造的项目首行成员角色 = owner
+      await expect(adminRow.locator('select').first()).toHaveValue('owner')
       await expect(dlg.getByText('添加成员')).toBeVisible()
       await dlg.getByRole('button', { name: '关闭' }).click()
       passed = true

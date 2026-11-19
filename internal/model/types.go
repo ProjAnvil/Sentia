@@ -74,6 +74,12 @@ type Project struct {
 	StartDate   string    `json:"start_date" gorm:"size:32"`
 	EndDate     string    `json:"end_date" gorm:"size:32"`
 	CreatedAt   time.Time `json:"created_at"`
+
+	// Per-viewer membership annotations (not persisted; the projects list fills them
+	// from the current user's membership rows — the frontend gates the per-project
+	// edit/lead affordances on them, 2026-11-20 project-owner ruling).
+	MyRole string `json:"my_role" gorm:"-"`
+	MyLead string `json:"my_lead" gorm:"-"`
 }
 
 func (Project) TableName() string { return "projects" }
@@ -82,6 +88,11 @@ type ProjectMember struct {
 	ProjectID int64  `json:"project_id" gorm:"primaryKey"`
 	UserID    int64  `json:"user_id" gorm:"primaryKey"`
 	Role      string `json:"role" gorm:"size:64;default:member"` // role within the project
+	// LeadGroup: per-project function leadership designation (project-owner ruling
+	// 2026-11-20) — which functional group this member leads in THIS project
+	// (product|development|testing|operations; "" = not a lead). A non-empty value
+	// grants the implicit "lead" overlay role (e.g. template:write) in this project.
+	LeadGroup string `json:"lead_group" gorm:"size:32;not null;default:''"`
 	User      User   `json:"user" gorm:"foreignKey:UserID;references:ID"`
 }
 
@@ -562,6 +573,13 @@ type WorkflowRun struct {
 	// {kind:{name,version}}, e.g. {"spec":{"name":"spec-default","version":2}}).
 	// Empty = not recorded (legacy data; generation falls back to the then-current default templates). Branch runs inherit the parent run's pins.
 	TemplateVersions string `json:"template_versions" gorm:"type:text;column:template_versions"`
+
+	// Engines holds the per-kind generation-engine pins frozen at run creation
+	// (template-mgmt spec 2026-11-20 §D5, JSON {kind:"superpowers"|"template"} for spec/plan):
+	// a mid-run settings flip must not change a feature's engine mid-flight, and a B4 shard
+	// rejection re-run must stay on the engine the earlier shards used. Empty = legacy run;
+	// readers fall back to the live gen.<kind>.engine setting.
+	Engines string `json:"engines" gorm:"type:text;column:engines"`
 }
 
 func (WorkflowRun) TableName() string { return "workflow_runs" }
@@ -741,6 +759,8 @@ func NextState(from string) string {
 }
 
 // BuiltinGroups: the five built-in groups (C4) + project_admin (sidebar IA spec §3: materials-domain owner, material:write).
+// Function leads are NOT global groups — leadership is a per-project designation on the
+// membership row (ProjectMember.LeadGroup, project-owner ruling 2026-11-20).
 var BuiltinGroups = []string{"product", "development", "testing", "operations", "architect", "project_admin"}
 
 // WorkflowStepDef: the eight step definitions of the main workflow (B1-B8).

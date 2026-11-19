@@ -3,15 +3,80 @@
     <div class="flex justify-end mb-3">
       <DeniedButton
         class="btn btn-primary btn-sm"
+        data-testid="templates-create"
         :denied="!canWrite"
         :denied-reason="deniedText"
         @click="openCreate"
       >{{ t('tpl.create') }}</DeniedButton>
     </div>
 
+    <!-- Generation strategy (template-mgmt spec 2026-11-20 §2): spec/plan superpowers
+         toggles. Writers get a switch; read-only visitors get a state capsule (never a
+         disabled control — it stays keyboard/screen-reader meaningful). -->
+    <div
+      v-if="canWrite || engines.spec || engines.plan"
+      class="rounded-lg border border-base-200 p-3 mb-3"
+      :data-testid="'tpl-strategy'"
+    >
+      <p class="text-xs font-medium text-base-content/60 mb-2">{{ t('tpl.superTitle') }}</p>
+      <div class="space-y-2">
+        <div v-for="k in routableKinds" :key="k" class="flex items-center gap-3">
+          <template v-if="canWrite">
+            <input
+              :id="`super-${k}`"
+              :data-testid="`templates-super-toggle-${k}`"
+              type="checkbox"
+              role="switch"
+              class="toggle"
+              :checked="engines[k] === 'superpowers'"
+              :aria-label="t('tpl.superAria', { kind: tplKindName(k) })"
+              @change="toggleEngine(k as 'spec' | 'plan')"
+            />
+            <label :for="`super-${k}`" class="text-sm">{{ t('tpl.superLabel', { kind: tplKindName(k) }) }}</label>
+          </template>
+          <template v-else>
+            <span
+              :data-testid="`templates-super-state-${k}`"
+              class="badge badge-ghost badge-sm"
+              :title="t('tpl.superReadOnly')"
+            >{{ engines[k] === 'superpowers' ? t('tpl.superStateOn') : t('tpl.superStateOff') }}</span>
+            <span class="text-sm text-base-content/60">{{ t('tpl.superLabel', { kind: tplKindName(k) }) }}</span>
+          </template>
+          <p class="text-xs text-base-content/40 hidden sm:block">
+            {{ engines[k] === 'superpowers' ? t('tpl.superOnHint') : t('tpl.superOffHint') }}
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Kind filter (microservice-filter precedent: horizontal category = a filter,
+         top-right). Kind options come from the template kinds themselves. -->
+    <div class="flex justify-end mb-3">
+      <select
+        v-model="kindFilter"
+        data-testid="templates-kind-filter"
+        class="select select-bordered select-sm w-44"
+        :aria-label="t('tpl.kindFilterAria')"
+      >
+        <option value="">{{ t('tpl.kindFilterAll') }}</option>
+        <option v-for="k in kindOptions" :key="k" :value="k">{{ tplKindName(k) }}</option>
+      </select>
+    </div>
+
+    <!-- Fallback banner: visible when a routable kind's engine is ON (informational —
+         the custom templates below stay fully editable and serve as the degraded path). -->
+    <div
+      v-if="fallbackKinds.length"
+      data-testid="templates-fallback-banner"
+      aria-live="polite"
+      class="rounded-lg bg-info/10 border border-info/30 p-2 text-xs text-info leading-relaxed mb-3"
+    >
+      {{ t('tpl.fallbackBanner', { kind: fallbackKinds.map(tplKindName).join(' / ') }) }}
+    </div>
+
     <DataTable
       v-model:page="page"
-      :rows="list"
+      :rows="filteredList"
       :loading="loading"
       :error="error"
       :columns="7"
@@ -24,7 +89,9 @@
       <template #row="{ row }">
         <tr>
           <td>{{ row.name }}</td>
-          <td><span class="badge badge-xs badge-ghost">{{ tplKindName(row.kind) }}</span></td>
+          <td>
+            <span class="badge badge-xs badge-ghost">{{ tplKindName(row.kind) }}</span>
+          </td>
           <td>v{{ row.version }}</td>
           <td><span v-if="row.is_default" class="badge badge-xs badge-success">{{ t('tpl.isDefault') }}</span></td>
           <td>
@@ -37,6 +104,15 @@
             <!-- E4: edit entry (GET backfill → PUT; content changes produce a new version) -->
             <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('tpl.edit') }}</DeniedButton>
             <button class="btn btn-xs btn-ghost" @click="preview(row)">{{ t('tpl.preview') }}</button>
+            <DeniedButton
+              v-if="!row.is_default"
+              class="btn btn-xs btn-ghost text-primary"
+              :data-testid="'templates-set-default'"
+              :denied="!canWrite"
+              :denied-reason="deniedText"
+              :aria-label="t('tpl.setDefaultAria', { name: row.name })"
+              @click="setDefault(row)"
+            >{{ t('tpl.setDefault') }}</DeniedButton>
           </td>
         </tr>
       </template>
@@ -67,14 +143,15 @@
             <legend class="fieldset-legend">{{ t('tpl.type') }}</legend>
             <!-- Locked in edit mode (a historical version's kind is immutable) -->
             <select v-if="!form.id" v-model="form.kind" class="select select-bordered w-full">
-              <option value="spec">spec</option><option value="plan">plan</option>
-              <option value="testcase">testcase</option><option value="release">release</option>
+              <option v-for="k in kindOptions" :key="k" :value="k">{{ tplKindName(k) }}</option>
             </select>
             <p v-else class="text-sm py-2">{{ tplKindName(form.kind) }}<span class="text-xs text-base-content/40 ml-1">{{ t('tpl.kindLocked') }}</span></p>
           </fieldset>
         </div>
         <div class="grid grid-cols-2 gap-3">
-          <label class="label cursor-pointer justify-start gap-2">
+          <!-- is_default only writable at create; afterwards the inline row action owns it
+               (single write path, template-mgmt spec §2). -->
+          <label v-if="!form.id" class="label cursor-pointer justify-start gap-2">
             <input v-model="form.is_default" type="checkbox" class="checkbox checkbox-sm" />
             <span class="label-text">{{ t('tpl.setDefault') }}</span>
           </label>
@@ -116,7 +193,9 @@
             </div>
             <div class="flex flex-col min-w-0">
               <div class="flex items-center justify-between gap-2 mb-1">
-                <p class="text-xs text-base-content/40">{{ rightMode === 'diff' ? diffLabel : t('tpl.livePreview') }}</p>
+                <!-- Text-noise pass (2026-11-20): the toggle beside it already says livePreview;
+                     only the DIFF BASELINE (vs which version) is unique information worth a label. -->
+                <p v-if="!form.id || rightMode === 'diff'" class="text-xs text-base-content/40">{{ rightMode === 'diff' ? diffLabel : t('tpl.livePreview') }}</p>
                 <!-- Diff toggle only in edit mode (create has no previous version) -->
                 <div v-if="form.id" class="join">
                   <button
@@ -154,7 +233,7 @@
       </div>
     </AppModal>
 
-    <!-- S8: preview modal renders markdown (also the read-only path: !entity:write users get preview only, no textarea) -->
+    <!-- S8: preview modal renders markdown (also the read-only path: !template:write users get preview only, no textarea) -->
     <AppModal :open="pvDlg" :title="t('tpl.pvTitle')" max-w="max-w-3xl" @close="pvDlg = false">
       <div class="md-body max-h-[65vh] overflow-auto" v-html="pvRendered"></div>
       <div class="modal-action"><button class="btn" @click="pvDlg = false">{{ t('tpl.close') }}</button></div>
@@ -180,14 +259,20 @@ import { useAuth } from '../stores/auth'
 
 const { t } = useI18n()
 const auth = useAuth()
-const canWrite = computed(() => auth.can('entity:write'))
-const deniedText = rbacDeniedText(['entity:write'])
+// Template management action (template-mgmt spec 2026-11-20 §D2): lead groups + admin.
+const canWrite = computed(() => auth.can('template:write'))
+const deniedText = rbacDeniedText(['template:write'])
+
+// All manageable kinds (order = filter order); routableKinds carry the engine toggle.
+const kindOptions = ['requirement', 'spec', 'plan', 'testcase', 'release', 'perception']
+const routableKinds = ['spec', 'plan']
 
 const page = ref(1)
 const dlg = ref(false)
 const pvDlg = ref(false)
 const pv = ref('')
 const saving = ref(false)
+const kindFilter = ref('')
 // Pre-edit snapshot (decides "content changed → new version" vs "metadata only")
 const original = ref<any>(null)
 // Previous-version row found in the list (same name+kind, version-1); list rows carry content,
@@ -195,6 +280,9 @@ const original = ref<any>(null)
 const prevVersion = ref<any>(null)
 // Right pane mode: live preview | diff vs previous version
 const rightMode = ref<'preview' | 'diff'>('preview')
+
+// Live generation engines (GET /templates/engines; superpowers | template).
+const engines = ref<{ spec: string; plan: string }>({ spec: 'superpowers', plan: 'superpowers' })
 
 const { form, errors, run, reset } = useForm(
   {
@@ -206,17 +294,51 @@ const { form, errors, run, reset } = useForm(
       { type: 'max', value: 100, msg: 'rollout-max' },
     ],
   },
-  { id: null as number | null, version: 0, name: '', kind: 'spec', content: '', is_default: false, rollout: 100 },
+  { id: null as number | null, version: 0, name: '', kind: 'requirement', content: '', is_default: false, rollout: 100 },
 )
 
 const { data, loading, error, reload } = useAsyncPage(async () => {
-  const { data } = await api.get('/templates', { _silent: true })
-  return data || []
+  const [tplRes, engRes] = await Promise.all([
+    api.get('/templates', { _silent: true }),
+    api.get('/templates/engines', { _silent: true }),
+  ])
+  if (engRes.data?.spec) engines.value = { spec: engRes.data.spec, plan: engRes.data.plan }
+  return tplRes.data || []
 })
 const list = computed(() => data.value || [])
+const filteredList = computed(() =>
+  kindFilter.value ? (list.value as any[]).filter((r) => r.kind === kindFilter.value) : list.value,
+)
 
 const matchTemplate = (row: any, kw: string) =>
   `${row.name} ${row.kind}`.toLowerCase().includes(kw.toLowerCase())
+
+// Kinds whose engine is superpowers (drives the fallback banner).
+const fallbackKinds = computed(() => routableKinds.filter((k) => engines.value[k as 'spec' | 'plan'] === 'superpowers'))
+
+// Optimistic toggle; a failed PUT reverts through reload + error toast.
+async function toggleEngine(kind: 'spec' | 'plan') {
+  const next = engines.value[kind] === 'superpowers' ? 'template' : 'superpowers'
+  const prev = engines.value[kind]
+  engines.value = { ...engines.value, [kind]: next }
+  try {
+    const { data } = await api.put('/templates/engines', { [kind]: next })
+    if (data?.spec) engines.value = { spec: data.spec, plan: data.plan }
+    toast(t('tpl.superToast', { kind: tplKindName(kind) }), 'success')
+  } catch (e) {
+    engines.value = { ...engines.value, [kind]: prev }
+    toast(errMsg(e), 'error')
+  }
+}
+
+// Inline set-default (metadata-only PUT: absent name/content keep their values).
+async function setDefault(row: any) {
+  try {
+    await api.put(`/templates/${row.id}`, { is_default: true })
+    toast(t('tpl.toastDefault', { name: row.name }), 'success')
+    reload()
+  } catch (e) { toast(errMsg(e), 'error') }
+}
 
 // S8 live preview + variable chips (extracted from the CURRENT content — always accurate)
 const rendered = computed(() => renderMarkdown(form.content))
@@ -239,7 +361,7 @@ function openCreate() {
   original.value = null
   prevVersion.value = null
   rightMode.value = 'preview'
-  reset({ id: null, version: 0, name: '', kind: 'spec', content: '', is_default: false, rollout: 100 })
+  reset({ id: null, version: 0, name: '', kind: 'requirement', content: '', is_default: false, rollout: 100 })
   dlg.value = true
 }
 
@@ -267,7 +389,6 @@ async function save() {
         const { data } = await api.put(`/templates/${form.id}`, {
           name: form.name,
           content: form.content,
-          is_default: !!form.is_default,
           rollout: form.rollout,
         })
         // Save toast distinguishes "new version / metadata only" (E4)

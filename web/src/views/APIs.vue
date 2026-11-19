@@ -40,7 +40,7 @@
     </template>
 
     <ApiFormModal ref="apiForm" :groups="groups" @saved="refresh" />
-    <ApiDetailPanel :open="detailOpen" :api-id="detailId" @close="detailOpen = false" />
+    <ApiDetailPanel :open="detailOpen" :api-id="detailId" @close="closeDetail" />
     <ImportModal ref="importModal" @imported="refresh" />
     <ExportModal ref="exportModal" :groups="groups" :repos="repos" :repo-links="repoLinks" />
     <GroupModal ref="groupModal" :repos="repos" :repo-links="repoLinks" @saved="onGroupSaved" />
@@ -53,7 +53,8 @@
 // to the views/apis/* children and the mutation flows that need cross-child coordination
 // (selection after create, refresh after attach). Data loading/search/deep-link live in
 // useApisData; each modal owns its own form + save orchestration.
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
@@ -159,10 +160,33 @@ const actingId = ref<number | null>(null)
 const bulkBusy = ref(false)
 const detailOpen = ref(false)
 const detailId = ref<number | null>(null)
+// URL sync (?api=<id>, shareable-detail ruling 2026-11-20): the detail panel's state
+// lives in the address bar; a shared link opens the same API detail on arrival.
+const route = useRoute()
+const router = useRouter()
+function syncDetailQuery(v: string) {
+  const rest = { ...route.query }
+  if (v) rest.api = v
+  else delete rest.api
+  router.replace({ query: rest })
+}
 function openDetail(row: ApiItem) {
   detailId.value = row.id
   detailOpen.value = true
+  syncDetailQuery(String(row.id))
 }
+function closeDetail() {
+  detailOpen.value = false
+  syncDetailQuery('')
+}
+// Deep link: ?api=<id> opens the panel immediately (the panel fetches by id itself).
+onMounted(() => {
+  const q = String(Array.isArray(route.query.api) ? route.query.api[0] : route.query.api || '')
+  if (q && /^\d+$/.test(q)) {
+    detailId.value = Number(q)
+    detailOpen.value = true
+  }
+})
 async function bulkDelete() {
   if (!checkedIds.value.length || bulkBusy.value) return
   if (!(await confirmDialog(t('apis.bulkDeleteConfirm', { n: checkedIds.value.length }), undefined, { tone: 'danger' }))) return

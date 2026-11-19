@@ -135,6 +135,9 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	// MaterialsGraphPath so both sides resolve identically (storage.dataDir wins over the
 	// startup DataDir); reloadGraph re-derives it after the storage migration moves the file.
 	s.graphPath = MaterialsGraphPath(st, dataDir)
+	// Superpowers document generation (template-mgmt spec 2026-11-20 §D6): the server owns
+	// the agent-plugin wiring, so it injects the generator into the workflow engine here.
+	e.DocGen = &superpowersDocGen{st: st, dataDir: dataDir}
 	// Default SDD plugin (2026-11-19 ruling): best-effort superpowers install at boot (offline = warn + retry next start).
 	go s.ensureDefaultSDDPlugin()
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
@@ -392,6 +395,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/projects/:id/members", s.handleProjectMembers)
 	api.Post("/projects/:id/members", s.handleAddProjectMember)
 	api.Delete("/projects/:id/members/:uid", s.handleRemoveProjectMember)
+	// Per-project function-lead designation (2026-11-20 ruling): owner/sysadmin only.
+	api.Put("/projects/:id/members/:uid/lead", s.handleSetMemberLead)
 
 	// A2 Repositories
 	api.Get("/repos", s.handleRepos)
@@ -476,6 +481,10 @@ func (s *Server) Handler() *fiber.App {
 	// A6 Templates
 	api.Get("/templates", s.handleTemplates)
 	api.Post("/templates", s.handleCreateTemplate)
+	// Generation engines (template-mgmt spec 2026-11-20 §D4): spec/plan superpowers toggles.
+	// Registered BEFORE /templates/:id — "engines" must not be parsed as an id param.
+	api.Get("/templates/engines", s.handleGetTemplateEngines)
+	api.Put("/templates/engines", s.handlePutTemplateEngines)
 	api.Get("/templates/:id", s.handleGetTemplate)
 	api.Put("/templates/:id", s.handleUpdateTemplate)
 
@@ -551,6 +560,9 @@ func (s *Server) Handler() *fiber.App {
 
 	// A10 Release records
 	api.Get("/releases", s.handleReleases)
+	// Shareable release detail (URL-addressable panel, 2026-11-20 ruling): the row
+	// payload carries the feature/project key chain for cross-entity links.
+	api.Get("/releases/:id", s.handleGetRelease)
 	api.Put("/releases/:id", s.handleUpdateRelease)
 	api.Post("/releases/:id/archive", s.handleArchiveRelease)
 	api.Post("/releases/:id/resend-webhook", s.handleResendWebhook)
@@ -764,6 +776,7 @@ func (s *Server) handleMe(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{
 		"user": u, "groups": groups, "llm_available": s.LLM.Available(), "first_run": firstRun,
+		"granted_actions": s.St.EffectiveActions(u),
 	})
 }
 
@@ -1134,6 +1147,26 @@ func (s *Server) handleProjects(c *fiber.Ctx) error {
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	// Per-viewer membership annotations (2026-11-20): the frontend gates per-project
+	// edit (owner) and lead-designation affordances on these two fields.
+	u := userOf(c)
+	var pms []model.ProjectMember
+	if !u.IsAdmin {
+		_ = s.St.DB().Select("project_id", "role", "lead_group").Where("user_id = ?", u.ID).Find(&pms).Error
+	}
+	byPID := map[int64]model.ProjectMember{}
+	for _, pm := range pms {
+		byPID[pm.ProjectID] = pm
+	}
+	for i := range list {
+		if u.IsAdmin {
+			list[i].MyRole = "owner" // the admin bypass reads as ownership in the UI
+			continue
+		}
+		if pm, ok := byPID[list[i].ID]; ok {
+			list[i].MyRole, list[i].MyLead = pm.Role, pm.LeadGroup
+		}
+	}
 	return c.JSON(list)
 }
 
@@ -1154,6 +1187,11 @@ func (s *Server) handleCreateProject(c *fiber.Ctx) error {
 	if err := s.St.CreateProject(&p); err != nil {
 		return bodyErr(c, err)
 	}
+	// The creator is the project owner (2026-11-20 ruling): project content/config
+	// edits and lead designations belong to the owner from the first minute.
+	if err := s.St.SetProjectMember(p.ID, u.ID, "owner"); err != nil {
+		logx.L().Warn(fmt.Sprintf("project create: owner membership for user %d failed: %v", u.ID, err))
+	}
 	s.St.Audit(u.ID, u.Name, "project.create", "project", p.ID, p.Name)
 	s.touchGraph()
 	s.St.IndexEntity(store.ChunkSource{EntityType: "project", EntityID: p.ID, Title: "项目 " + p.Name, Text: p.Name + "\n" + p.Description})
@@ -1161,11 +1199,16 @@ func (s *Server) handleCreateProject(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
-	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was feature:write
+	// Project-owner ruling (2026-11-20): project content/config is owner(+sysadmin)-only —
+	// material:write keeps CREATE/DELETE in the materials domain, the content edit moved.
+	id, ierr := idParam(c, "id")
+	if ierr != nil {
+		return bodyErr(c, ierr)
+	}
+	u, err := s.requireProjectOwner(c, id)
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var p model.Project
 	if err := c.BodyParser(&p); err != nil {
 		return bodyErr(c, err)
@@ -1233,6 +1276,35 @@ func (s *Server) handleRemoveProjectMember(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "project.member.remove", "project", pid, fmt.Sprintf("user=%d", uid))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// handleSetMemberLead designates/clears one member's function lead in the project
+// (2026-11-20 ruling): the LeadGroup grant rides the project overlay (template:write
+// via the implicit "lead" role); owner/sysadmin only.
+func (s *Server) handleSetMemberLead(c *fiber.Ctx) error {
+	pid, perr := idParam(c, "id")
+	if perr != nil {
+		return bodyErr(c, perr)
+	}
+	uid, uerr := idParam(c, "uid")
+	if uerr != nil {
+		return bodyErr(c, uerr)
+	}
+	u, err := s.requireProjectOwner(c, pid)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		LeadGroup string `json:"lead_group"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.SetProjectMemberLead(pid, uid, strings.TrimSpace(body.LeadGroup)); err != nil {
+		return bodyErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "project.member.lead", "project", pid, fmt.Sprintf("user=%d lead=%s", uid, body.LeadGroup))
 	return c.JSON(fiber.Map{"ok": true})
 }
 
@@ -4043,7 +4115,10 @@ func (s *Server) handleTemplates(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleCreateTemplate(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	// Project-scoped management (2026-11-20 rework): admin globally OR project owner /
+	// function lead via the any-project overlay — templates stay global entities, the
+	// right to manage them is project-derived.
+	u, err := s.requireAnyProject(c, "template:write")
 	if err != nil {
 		return err
 	}
@@ -4087,7 +4162,7 @@ func (s *Server) handleGetTemplate(c *fiber.Ctx) error {
 // versions are immutable and kept for traceability); unchanged content updates metadata only (name/is_default/rollout;
 // metadata absent from the request keeps its current value). The response echoes the effective row (with the new version number on content change).
 func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	u, err := s.requireAnyProject(c, "template:write")
 	if err != nil {
 		return err
 	}
@@ -4118,6 +4193,47 @@ func (s *Server) handleUpdateTemplate(c *fiber.Ctx) error {
 	}
 	s.St.Audit(u.ID, u.Name, "template.update", "template", t.ID, detail)
 	return c.JSON(t)
+}
+
+// handleGetTemplateEngines returns the LIVE spec/plan generation engines (spec §D4).
+// The read is auth-open like the template list: the values also matter to run forms
+// (showing which engine a new run will use), not only to managers.
+func (s *Server) handleGetTemplateEngines(c *fiber.Ctx) error {
+	return c.JSON(fiber.Map{
+		"spec": s.St.GenEngineSetting("spec"),
+		"plan": s.St.GenEngineSetting("plan"),
+	})
+}
+
+// handlePutTemplateEngines flips one generation engine (template:write; values
+// whitelisted server-side too — the store read path never trusts free text).
+func (s *Server) handlePutTemplateEngines(c *fiber.Ctx) error {
+	u, err := s.requireAnyProject(c, "template:write")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Spec string `json:"spec"`
+		Plan string `json:"plan"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	for _, e := range []struct {
+		kind, val string
+	}{{"spec", body.Spec}, {"plan", body.Plan}} {
+		if e.val == "" {
+			continue // absent key = untouched
+		}
+		if e.val != store.GenEngineSuperpowers && e.val != store.GenEngineTemplate {
+			return bodyErr(c, fmt.Errorf("engine for %s must be %s|%s", e.kind, store.GenEngineSuperpowers, store.GenEngineTemplate))
+		}
+		if err := s.St.SetGenEngineSetting(e.kind, e.val); err != nil {
+			return bodyErr(c, err)
+		}
+		s.St.Audit(u.ID, u.Name, "template.engine", "setting", 0, fmt.Sprintf("%s=%s", e.kind, e.val))
+	}
+	return c.JSON(fiber.Map{"spec": s.St.GenEngineSetting("spec"), "plan": s.St.GenEngineSetting("plan")})
 }
 
 // ---------- A8 Sprints ----------
@@ -4927,9 +5043,9 @@ func (s *Server) handleStartRun(c *fiber.Ctx) error {
 		pins := s.St.RunTemplatePins(run.ID) // CreateRun already froze the default pins; explicitly pinned kinds are overridden here
 		for kind, pin := range body.TemplateVersions {
 			switch kind {
-			case "spec", "plan", "testcase", "release":
+			case "spec", "plan", "testcase", "release", "requirement":
 			default:
-				return bodyErr(c, fmt.Errorf("template_versions kind %q invalid (must be spec|plan|testcase|release)", kind))
+				return bodyErr(c, fmt.Errorf("template_versions kind %q invalid (must be spec|plan|testcase|release|requirement)", kind))
 			}
 			if strings.TrimSpace(pin.Name) == "" || pin.Version <= 0 {
 				return bodyErr(c, fmt.Errorf("pin for kind %s must contain name and a positive integer version", kind))
@@ -5666,6 +5782,20 @@ func (s *Server) handleFeatureRecordDetail(c *fiber.Ctx) error {
 		}
 	}
 	return errcode.Fail(c, errcode.NOT_FOUND)
+}
+
+// handleGetRelease serves the URL-addressable release detail: the row plus the
+// feature/project key chain so the panel can deep-link into the feature page.
+func (s *Server) handleGetRelease(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	rel, featureKey, projectKey, gerr := s.St.GetReleaseDetail(id)
+	if gerr != nil {
+		return errcode.FailWrap(c, gerr, errcode.INTERNAL_ERROR, gerr)
+	}
+	return c.JSON(fiber.Map{"release": rel, "feature_key": featureKey, "project_key": projectKey})
 }
 
 func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {

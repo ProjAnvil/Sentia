@@ -11,8 +11,75 @@ import (
 	"sentia/internal/model"
 )
 
-// templateKinds: the four kinds whose template-version pins a run records (A6-4).
-var templateKinds = []string{"spec", "plan", "testcase", "release"}
+// templateKinds: the kinds whose template-version pins a run records (A6-4; requirement
+// joined in the template-mgmt batch 2026-11-20 — B1's extraction prompt is template-driven).
+var templateKinds = []string{"spec", "plan", "testcase", "release", "requirement"}
+
+// Generation engines (template-mgmt spec 2026-11-20 §D4): spec/plan documents route
+// either through the superpowers agent path or the custom-template render path.
+const (
+	GenEngineSuperpowers = "superpowers"
+	GenEngineTemplate    = "template"
+)
+
+// genEngineSettingKeys: the settings keys backing each routable kind.
+var genEngineSettingKeys = map[string]string{"spec": "gen.spec.engine", "plan": "gen.plan.engine"}
+
+// GenEngineSetting resolves the LIVE engine for a kind: the settings value when it is a
+// valid engine word, else the shipped default (superpowers). Invalid values never route
+// anywhere else — the read side whitelists (spec §D4).
+func (s *Store) GenEngineSetting(kind string) string {
+	if key, ok := genEngineSettingKeys[kind]; ok {
+		switch v := s.GetSetting(key); v {
+		case GenEngineTemplate:
+			return GenEngineTemplate
+		case GenEngineSuperpowers:
+			return GenEngineSuperpowers
+		}
+	}
+	return GenEngineSuperpowers
+}
+
+// SetGenEngineSetting persists one engine toggle (values whitelisted by the caller/API too).
+func (s *Store) SetGenEngineSetting(kind, engine string) error {
+	key, ok := genEngineSettingKeys[kind]
+	if !ok {
+		return fmt.Errorf("kind %q has no generation engine", kind)
+	}
+	return s.SetSetting(key, engine)
+}
+
+// enginePinsJSON serializes the engine pin snapshot frozen at run creation.
+func (s *Store) enginePinsJSON() string {
+	pins := map[string]string{}
+	for kind := range genEngineSettingKeys {
+		pins[kind] = s.GenEngineSetting(kind)
+	}
+	b, err := json.Marshal(pins)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// RunEngineOf resolves the engine a run uses for a kind: the pin frozen at creation
+// (branch runs inherited it); missing/invalid pins fall back to the live setting
+// (legacy runs predate the column — spec §D5).
+func (s *Store) RunEngineOf(runID int64, kind string) string {
+	run, err := s.GetRun(runID)
+	if err == nil && run.Engines != "" {
+		pins := map[string]string{}
+		if json.Unmarshal([]byte(run.Engines), &pins) == nil {
+			switch pins[kind] {
+			case GenEngineTemplate:
+				return GenEngineTemplate
+			case GenEngineSuperpowers:
+				return GenEngineSuperpowers
+			}
+		}
+	}
+	return s.GenEngineSetting(kind)
+}
 
 // State-machine guard sentinels (spec 8-P1.2): plain errors so this package
 // stays free of errcode imports; server startup binds them to domain codes
@@ -105,6 +172,18 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 				return err
 			}
 			run.TemplateVersions = tv
+		}
+		// Template-mgmt spec 2026-11-20 §D5: freeze the spec/plan generation-engine pins the same
+		// way (branch runs inherit the parent's pins so a fork keeps the engine baseline).
+		if branchOf > 0 {
+			tx.Raw(`SELECT engines FROM workflow_runs WHERE id = ?`, branchOf).Scan(&run.Engines)
+		} else {
+			run.Engines = s.enginePinsJSON()
+		}
+		if run.Engines != "" {
+			if err := tx.Exec(`UPDATE workflow_runs SET engines=? WHERE id=?`, run.Engines, run.ID).Error; err != nil {
+				return err
+			}
 		}
 		for _, def := range model.WorkflowSteps {
 			node := model.WorkflowNode{

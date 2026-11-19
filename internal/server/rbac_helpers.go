@@ -81,6 +81,18 @@ func (s *Server) projectOfRelease(id int64) int64 {
 	return s.projectOfFeature(rel.FeatureID)
 }
 
+// requireProjectOwner: the 2026-11-20 project-owner ruling — a project's content and
+// configuration (update, member lead designation) belong to its owner and sysadmins;
+// maintainers and function leads work the project's entities but cannot change its settings.
+func (s *Server) requireProjectOwner(c *fiber.Ctx, projectID int64) (*model.User, error) {
+	u := userOf(c)
+	if u.IsAdmin || s.St.IsSysAdmin(u) || s.St.IsProjectOwner(u.ID, projectID) {
+		return u, nil
+	}
+	s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0, "project-owner "+c.Method()+" "+c.Path())
+	return nil, errcode.New(errcode.PERM_DENIED, "project owner")
+}
+
 // requireAnyProject: project-agnostic tool endpoints (fs/browse, scan-disk): global allows OR any
 // member-role overlay allows.
 func (s *Server) requireAnyProject(c *fiber.Ctx, action string) (*model.User, error) {

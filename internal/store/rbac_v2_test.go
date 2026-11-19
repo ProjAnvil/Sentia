@@ -145,10 +145,15 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 	if has(devMenus, "dashboard") || has(devMenus, "pipelines") {
 		t.Fatalf("dashboard/pipelines 已下线（enabled=false, spec D2/§4）: %+v", devMenus)
 	}
-	for _, k := range []string{"sprints", "features", "system-requirements", "specs", "plans", "test-cases", "releases", "chat", "workflows", "implementation", "apis", "templates", "probes", "knowledge-base"} {
+	for _, k := range []string{"sprints", "features", "system-requirements", "specs", "plans", "test-cases", "releases", "chat", "workflows", "implementation", "apis", "probes", "knowledge-base"} {
 		if !has(devMenus, k) {
 			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
 		}
+	}
+	// Template management (2026-11-20 spec D2): the templates menu now rides
+	// template:write — a plain development member no longer sees it (leads do).
+	if has(devMenus, "templates") {
+		t.Fatalf("dev 不应见 templates（template:write 收口, 2026-11-20）: %+v", devMenus)
 	}
 	// main.dev in-group ordering (2026-11-19 IA: system-requirements → specs → plans)
 	devOrder := []string{"system-requirements", "specs", "plans", "implementation"}

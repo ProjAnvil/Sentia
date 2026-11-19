@@ -268,7 +268,7 @@ function closeDetail() {
             data-testid="shard-version-select"
           >
             <option v-for="(v, i) in detail.versions" :key="i" :value="i">
-              v{{ v.version }}{{ kind === 'specs' && v.frozen ? t('shards.versionFrozen') : '' }}
+              v{{ v.version }}
             </option>
           </select>
           <span v-if="kind === 'specs' && currentVersion" class="badge badge-xs" :class="currentVersion.frozen ? 'badge-success' : 'badge-ghost'">

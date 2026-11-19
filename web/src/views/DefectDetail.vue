@@ -105,9 +105,9 @@
       <!-- Collaboration thread (2026-11-19): comments with images, full traceability -->
       <div class="card bg-base-100 shadow-sm mt-4">
         <div class="card-body p-5">
-          <h4 class="font-semibold mb-1">{{ t('defect.commentsTitle') }}</h4>
+          <h4 class="font-semibold mb-2">{{ t('defect.commentsTitle') }}</h4>
           <ul v-if="comments.length">
-            <li v-for="c in comments" :key="c.id" class="group flex gap-2 py-2 border-b border-base-200 last:border-0" :data-testid="`defect-comment-${c.id}`">
+            <li v-for="c in comments" :key="c.id" class="group flex gap-2 py-3 border-b border-base-200 last:border-0" :data-testid="`defect-comment-${c.id}`">
               <UserAvatar :name="c.author" size="sm" />
               <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
@@ -186,7 +186,7 @@
         <!-- Fields card: description + reproduction trio; edit modal gated by defect:write -->
         <div class="card bg-base-100 shadow-sm">
           <div class="card-body p-5">
-            <div class="flex items-center justify-between mb-1">
+            <div class="flex items-center justify-between mb-2">
               <h4 class="font-semibold">{{ t('defect.detailsTitle') }}</h4>
               <DeniedButton
                 class="btn btn-xs btn-ghost"
@@ -219,7 +219,7 @@
         <!-- Status history: simple list (badge + actor + time, spec §11 says no timeline) -->
         <div class="card bg-base-100 shadow-sm self-start">
           <div class="card-body p-5">
-            <h4 class="font-semibold mb-1">{{ t('defect.historyTitle') }}</h4>
+            <h4 class="font-semibold mb-2">{{ t('defect.historyTitle') }}</h4>
             <ul v-if="events.length" class="text-sm">
               <li
                 v-for="e in events"

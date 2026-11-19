@@ -16,13 +16,21 @@
       </template>
       <template #row="{ row, highlighted }">
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
-          <td class="font-mono">{{ row.version }}</td>
+          <td class="font-mono">
+            <!-- Shareable-detail ruling (2026-11-20): the row itself opens the detail —
+                 a right panel whose state rides ?release=<key|id> in the URL. -->
+            <button
+              class="btn btn-xs btn-ghost btn-link px-0 font-mono no-underline"
+              :aria-label="t('rel.openDetail', { version: row.version })"
+              :data-testid="`rel-open-${row.id}`"
+              @click="openDetail(row)"
+            >{{ row.version }}</button>
+          </td>
           <td>{{ row.feature_title }}</td>
           <td><span class="badge badge-sm" :class="releaseStatusBadgeClass(row.status)">{{ releaseStatusName(row.status) }}</span></td>
           <td class="max-w-48 truncate text-xs" :title="row.webhook_status">{{ row.webhook_status }}</td>
           <td class="text-xs">{{ row.created_at }}</td>
           <td class="text-right whitespace-nowrap">
-            <button class="btn btn-xs btn-ghost" @click="preview(row)">{{ t('rel.view') }}</button>
             <DeniedButton
               v-if="row.status === 'draft'"
               class="btn btn-xs btn-ghost text-primary"
@@ -49,13 +57,7 @@
       </template>
     </DataTable>
 
-    <AppModal :open="dlg" :title="current?.version || ''" max-w="max-w-2xl" @close="dlg = false">
-      <h4 class="font-medium text-sm mt-1">Release Note</h4>
-      <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 mt-1 max-h-56 overflow-auto">{{ current?.release_note }}</pre>
-      <h4 class="font-medium text-sm mt-3">{{ t('rel.rollbackNote') }}</h4>
-      <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 mt-1 max-h-40 overflow-auto">{{ current?.rollback_note }}</pre>
-      <div class="modal-action"><button class="btn" @click="dlg = false">{{ t('rel.close') }}</button></div>
-    </AppModal>
+    <ReleaseDetailPanel :open="detailOpen" :release-id="detailId" @close="closeDetail" />
   </div>
 </template>
 
@@ -67,8 +69,8 @@ import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
-import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import ReleaseDetailPanel from './releases/ReleaseDetailPanel.vue'
 import { releaseStatusName, releaseStatusBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
@@ -82,9 +84,12 @@ const route = useRoute()
 const router = useRouter()
 const page = ref(1)
 const keyword = ref('')
-const dlg = ref(false)
-const current = ref<any>(null)
 const busyId = ref<number | null>(null)
+
+// Detail panel + URL sync (?release=<key|id>): the panel state lives in the address
+// bar — a colleague can open the same release straight from a shared link.
+const detailOpen = ref(false)
+const detailId = ref<number | null>(null)
 
 // P1-7 jump context (release entity target page). Human-key cutover: ?focus=<key> resolves
 // to the row id once the list lands.
@@ -95,7 +100,13 @@ onMounted(() => {
   const kw = route.query.keyword
   if (kw) keyword.value = String(kw)
   focusKey.value = String(Array.isArray(f) ? f[0] : f || '')
-  if (focusKey.value || kw) router.replace({ query: {} })
+  // Clear consumed jump params but PRESERVE ?release= (shared deep links, 2026-11-20).
+  if (focusKey.value || kw) {
+    const rest = { ...route.query }
+    delete rest.focus
+    delete rest.keyword
+    router.replace({ query: rest })
+  }
 })
 
 const { data, loading, error, reload } = useAsyncPage(async () => {
@@ -104,17 +115,46 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
 })
 const list = computed(() => data.value || [])
 watch(list, (rows) => {
-  if (!focusKey.value || !rows?.length) return
-  const row = rows.find((r) => String(r.key || '') === focusKey.value)
-  if (!row) return
-  focusKey.value = ''
-  highlightId.value = row.id
+  if (!rows?.length) return
+  if (focusKey.value) {
+    const row = rows.find((r) => String(r.key || '') === focusKey.value)
+    if (row) {
+      focusKey.value = ''
+      highlightId.value = row.id
+    }
+  }
+  // Shared link (?release=RL0001 / numeric id): open the detail panel on arrival.
+  if (pendingDetail.value) {
+    const row = rows.find((r) => (r.key || String(r.id)) === pendingDetail.value)
+    if (row) {
+      detailId.value = row.id
+      detailOpen.value = true
+    }
+    pendingDetail.value = ''
+  }
 }, { immediate: true })
 
 const matchRelease = (row: any, kw: string) =>
   `${row.version} ${row.feature_title || ''}`.toLowerCase().includes(kw.toLowerCase())
 
-function preview(row: any) { current.value = row; dlg.value = true }
+// openDetail: prefer the human key in the URL, fall back to the numeric id (legacy
+// rows); deep-link mount resolution runs once the list has landed (below).
+const pendingDetail = ref(String(Array.isArray(route.query.release) ? route.query.release[0] : route.query.release || ''))
+function syncDetailQuery(v: string) {
+  const rest = { ...route.query }
+  if (v) rest.release = v
+  else delete rest.release
+  router.replace({ query: rest })
+}
+function openDetail(row: any) {
+  detailId.value = row.id
+  detailOpen.value = true
+  syncDetailQuery(row.key || String(row.id))
+}
+function closeDetail() {
+  detailOpen.value = false
+  syncDetailQuery('')
+}
 
 // No permission guards: archive/resend entries are DeniedButtons, which intercept a denied
 // click with an explaining toast before these handlers can run (disabled-semantics matrix).

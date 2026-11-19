@@ -433,7 +433,17 @@ func (s *Store) Seed() error {
 		{"admin", "kb:write", true}, {"project_admin", "kb:write", false},
 		{"product", "kb:write", false}, {"development", "kb:write", false},
 		{"testing", "kb:write", false}, {"operations", "kb:write", false}, {"architect", "kb:write", false},
+		// Document-template management (template-mgmt spec 2026-11-20 §D2, reworked 2026-11-20
+		// evening per the project-owner ruling): global matrix keeps admin-only; project
+		// owners/function leads reach it through the project overlay below. The four *_lead
+		// global groups shipped for a few hours unreleased — the cleanup below removes any
+		// rows they left in dev databases (FirstOrCreate never deletes).
+		{"admin", "template:write", true}, {"project_admin", "template:write", false},
+		{"product", "template:write", false}, {"development", "template:write", false},
+		{"testing", "template:write", false}, {"operations", "template:write", false}, {"architect", "template:write", false},
 	}
+	_ = s.db.Exec(`DELETE FROM role_matrix WHERE action = 'template:write' AND role LIKE '%\\_lead' ESCAPE '\\'`).Error
+	_ = s.db.Exec(`DELETE FROM groups_ WHERE name IN ('product_lead','development_lead','testing_lead','operations_lead')`).Error
 	for _, m := range matrix {
 		entry := model.RoleMatrixEntry{Role: m.role, Action: m.action, Allowed: m.allow}
 		if err := s.db.Where(model.RoleMatrixEntry{Role: m.role, Action: m.action}).
@@ -455,6 +465,9 @@ func (s *Store) Seed() error {
 		// KB management (kb-management spec §5.2): owner/maintainer already manage the project's materials —
 		// denying them its KB docs would split the domain. Widens kb:write to own projects only.
 		{"owner", "kb:write", true}, {"maintainer", "kb:write", true},
+		// Template management (2026-11-20 project-owner ruling): "lead" is the IMPLICIT project
+		// role granted to any member with a LeadGroup designation; owners hold it ex officio.
+		{"owner", "template:write", true}, {"lead", "template:write", true},
 	}
 	for _, m := range overlays {
 		entry := model.ProjectRoleMatrix{ProjectRole: m.role, Action: m.action, Allowed: m.allow}
@@ -482,6 +495,9 @@ func (s *Store) Seed() error {
 		// Task 9: versioned template for the perception agent system prompt (perception.
 		// systemPrompt fetches the default version at runtime and appends the task block).
 		{"Perception Default", "perception", SDDPerceptionTemplate},
+		// Requirement distillation prompt (template-mgmt spec 2026-11-20 §D7): B1's
+		// llmParsePRD renders this as its system prompt; schema stays code-side.
+		{"Requirement Default", "requirement", sddRequirementTemplate},
 	}
 	for _, t := range tpls {
 		var n int64
@@ -599,7 +615,9 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// settings.ai: llm → plugins → templates.
 		{Key: "llm", Label: "Model Settings", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 1, Enabled: true},
 		{Key: "plugins", Label: "Plugins", Group: "settings.ai", Scope: "global", RequiredAction: "plugin:write", Sort: 2, Enabled: true},
-		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "entity:write", Sort: 3, Enabled: true},
+		// Templates menu (template-mgmt spec 2026-11-20 §D2): management gated to the lead
+		// groups' template:write (deny-only visibility; entity:write previously held it).
+		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "template:write", Sort: 3, Enabled: true},
 		// settings.env — organization & environment: probes → org → audit.
 		{Key: "probes", Label: "Probes", Group: "settings.env", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
 		{Key: "org", Label: "Organization & Roles", Group: "settings.env", Scope: "global", RequiredAction: "org:write", Sort: 2, Enabled: true},

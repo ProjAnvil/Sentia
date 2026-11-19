@@ -98,7 +98,7 @@ const rowBusy = (r: any) => ['queued', 'dispatching', 'coding', 'testing', 'repo
     <ErrorState v-else-if="error" :error="error" @retry="reload" />
 
     <template v-else-if="rows.length">
-      <div v-for="r in rows" :key="r.id" class="card bg-base-100 shadow-sm mb-2" :data-testid="`impl-row-${r.id}`">
+      <div v-for="r in rows" :key="r.id" class="card bg-base-100 shadow-sm mb-3" :data-testid="`impl-row-${r.id}`">
         <div class="card-body p-4">
           <div class="flex items-center gap-2 flex-wrap text-sm">
             <span class="font-medium">{{ r.title }}</span>

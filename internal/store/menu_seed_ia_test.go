@@ -57,7 +57,7 @@ var iaMenuWant = map[string]wantMenuRow{
 	// settings.ai: llm → plugins → templates
 	"llm":       {"settings.ai", "global", "llm:write", 1, true},
 	"plugins":   {"settings.ai", "global", "plugin:write", 2, true},
-	"templates": {"settings.ai", "project", "entity:write", 3, true},
+	"templates": {"settings.ai", "project", "template:write", 3, true},
 	// settings.env 组织与环境: probes → org → audit
 	"probes": {"settings.env", "project", "entity:write", 1, true},
 	"org":    {"settings.env", "global", "org:write", 2, true},

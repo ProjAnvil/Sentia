@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -299,8 +300,10 @@ func (s *Store) IsSysAdmin(u *model.User) bool {
 }
 
 // AllowedWithProject decides an action, allowing project-overlay widening: admin / global allow -> pass;
-// otherwise projectID must be among the user's member projects AND (member role, action) overlay-allowed -> pass.
-// Widen-only: once globally allowed, a project cannot narrow it (DR2).
+// otherwise projectID must be among the user's member projects AND (effective role, action) overlay-allowed
+// -> pass. Effective roles = the member row's Role plus the IMPLICIT "lead" role when the row carries a
+// LeadGroup designation (2026-11-20 project-owner ruling). Widen-only: once globally allowed, a project
+// cannot narrow it (DR2).
 func (s *Store) AllowedWithProject(u *model.User, action string, projectID int64) bool {
 	if u == nil {
 		return false
@@ -311,13 +314,13 @@ func (s *Store) AllowedWithProject(u *model.User, action string, projectID int64
 	if projectID <= 0 {
 		return false
 	}
-	role := s.projectRoleOf(u.ID, projectID)
-	if role == "" {
+	roles := s.effectiveProjectRoles(u.ID, projectID)
+	if len(roles) == 0 {
 		return false
 	}
 	var n int64
 	s.db.Model(&model.ProjectRoleMatrix{}).
-		Where("project_role = ? AND action = ? AND allowed = 1", role, action).
+		Where("project_role IN ? AND action = ? AND allowed = 1", roles, action).
 		Count(&n)
 	return n > 0
 }
@@ -331,16 +334,134 @@ func (s *Store) AllowedAnyProject(u *model.User, action string) bool {
 	if s.Allowed(u, action) {
 		return true
 	}
-	var roles []string
-	if err := s.db.Model(&model.ProjectMember{}).Where("user_id = ?", u.ID).
-		Distinct().Pluck("role", &roles).Error; err != nil || len(roles) == 0 {
+	var rows []model.ProjectMember
+	if err := s.db.Select("role", "lead_group").Where("user_id = ?", u.ID).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return false
+	}
+	roleSet := map[string]bool{}
+	for _, r := range rows {
+		roleSet[r.Role] = true
+		if r.LeadGroup != "" {
+			roleSet["lead"] = true
+		}
+	}
+	roles := make([]string, 0, len(roleSet))
+	for r := range roleSet {
+		roles = append(roles, r)
 	}
 	var n int64
 	s.db.Model(&model.ProjectRoleMatrix{}).
 		Where("project_role IN ? AND action = ? AND allowed = 1", roles, action).
 		Count(&n)
 	return n > 0
+}
+
+// effectiveProjectRoles: the member row's Role plus the implicit "lead" overlay role when
+// the row designates a function lead (LeadGroup non-empty). Empty slice = non-member.
+func (s *Store) effectiveProjectRoles(userID, projectID int64) []string {
+	var pm model.ProjectMember
+	if err := s.db.Where("project_id = ? AND user_id = ?", projectID, userID).
+		Limit(1).Find(&pm).Error; err != nil || pm.UserID == 0 {
+		return nil
+	}
+	roles := []string{pm.Role}
+	if pm.LeadGroup != "" {
+		roles = append(roles, "lead")
+	}
+	return roles
+}
+
+// IsProjectOwner: the member row carries Role "owner" (admins pass at the call site via
+// IsAdmin — the 2026-11-20 ruling: only the project owner and sysadmins may modify a
+// project's content and configuration).
+func (s *Store) IsProjectOwner(userID, projectID int64) bool {
+	if projectID <= 0 {
+		return false
+	}
+	var pm model.ProjectMember
+	if err := s.db.Where("project_id = ? AND user_id = ? AND role = ?", projectID, userID, "owner").
+		Limit(1).Find(&pm).Error; err != nil {
+		return false
+	}
+	return pm.UserID != 0
+}
+
+// LeadGroups: the valid per-project function-lead designations (a subset of BuiltinGroups —
+// leadership exists for the four delivery functions, not architect/project_admin).
+var LeadGroups = []string{"product", "development", "testing", "operations"}
+
+// SetProjectMemberLead sets/clears one member's function-lead designation ("" clears).
+// Caller guards ownership; validation here keeps the column's value domain tight.
+func (s *Store) SetProjectMemberLead(projectID, userID int64, leadGroup string) error {
+	if leadGroup != "" {
+		valid := false
+		for _, g := range LeadGroups {
+			if g == leadGroup {
+				valid = true
+			}
+		}
+		if !valid {
+			return fmt.Errorf("lead group %q invalid (must be product|development|testing|operations or empty)", leadGroup)
+		}
+	}
+	res := s.db.Model(&model.ProjectMember{}).
+		Where("project_id = ? AND user_id = ?", projectID, userID).
+		Update("lead_group", leadGroup)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("user %d is not a member of project %d", userID, projectID)
+	}
+	return nil
+}
+
+// EffectiveActions: the actions the user may perform ANYWHERE — the global matrix union
+// the any-project overlay through effective roles (member role + implicit "lead"). /auth/me
+// ships it as granted_actions; the frontend can() consults it (project-derived rights like
+// template:write for owners/leads otherwise never surface through the global matrix alone).
+func (s *Store) EffectiveActions(u *model.User) []string {
+	if u == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	if u.IsAdmin {
+		set["*"] = true
+	}
+	if groups, err := s.GroupsOf(u.ID); err == nil {
+		var acts []string
+		_ = s.db.Model(&model.RoleMatrixEntry{}).
+			Where("role IN ? AND allowed = 1", groups).Distinct().Pluck("action", &acts).Error
+		for _, a := range acts {
+			set[a] = true
+		}
+	}
+	var rows []model.ProjectMember
+	if err := s.db.Select("role", "lead_group").Where("user_id = ?", u.ID).Find(&rows).Error; err == nil && len(rows) > 0 {
+		roleSet := map[string]bool{}
+		for _, r := range rows {
+			roleSet[r.Role] = true
+			if r.LeadGroup != "" {
+				roleSet["lead"] = true
+			}
+		}
+		roles := make([]string, 0, len(roleSet))
+		for r := range roleSet {
+			roles = append(roles, r)
+		}
+		var acts []string
+		_ = s.db.Model(&model.ProjectRoleMatrix{}).
+			Where("project_role IN ? AND allowed = 1", roles).Distinct().Pluck("action", &acts).Error
+		for _, a := range acts {
+			set[a] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for a := range set {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // projectRoleOf returns the user's role within a project; empty string for non-members.

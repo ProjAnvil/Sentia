@@ -1,9 +1,13 @@
 import { test, expect } from '@playwright/test'
-import { login, DEV, PM } from './helpers'
+import { login, authHeaders, unwrap, expectToast, DEV, DEV2 } from './helpers'
+
+// 模板管理（2026-11-20 模板管理批起 permission=template:write）：DEV(dev@) 持
+// development_lead（demo 种子最小布线），DEV2(dev2@) 是无 lead 组的普通 development
+// 成员——只读访客角色已不存在（deny-only 菜单：无 template:write 即整页不可见）。
 
 test.describe('模板版本化编辑', () => {
   test('改内容保存后版本号 +1，列表同时保留两个版本', async ({ page }) => {
-    await login(page, DEV) // entity:write（开发组）
+    await login(page, DEV) // development_lead → template:write
     await page.goto('/settings/templates')
 
     // 每次运行用唯一模板名（可重复执行，不依赖 demo 原有模板）
@@ -45,7 +49,7 @@ test.describe('模板版本化编辑', () => {
 
   // S8: md 编辑器——左右分栏实时预览 + 变量清单 + 与上一版 diff（保存即新版本机制不变）
   test('md 编辑器：分栏实时预览、变量 chips、与上一版 diff', async ({ page }) => {
-    await login(page, DEV) // entity:write（开发组）
+    await login(page, DEV) // development_lead → template:write
     await page.goto('/settings/templates')
 
     const name = `e2e-md-${Date.now()}`
@@ -83,7 +87,7 @@ test.describe('模板版本化编辑', () => {
     await expect(modal.getByText('与打开时内容对比（当前为首个版本）')).toBeVisible()
     const diffBox = modal.locator('div.font-mono.text-xs.leading-5')
     await expect(diffBox).toContainText('v1 标题')
-    await expect(diffBox).toContainText('v2 标题（改）')
+    await expect(diffBox).toContainText('v2 标题')
 
     // 6) 保存 → 新版本 v2（现有 PUT 版本化机制）
     await modal.getByRole('button', { name: '保存' }).click()
@@ -102,25 +106,50 @@ test.describe('模板版本化编辑', () => {
     await expect(diffBox).toContainText('v1 标题')
     await modal.getByRole('button', { name: '取消' }).click()
   })
+})
 
-  // S8: 只读角色（PM 无 entity:write）仅预览——渲染 md、无 textarea、写入口禁用
-  test('只读角色仅预览：md 渲染、无编辑入口', async ({ page }) => {
-    await login(page, PM) // 产品组：entity:write ✗
+test.describe('模板管理（template:write 收口 + superpowers 开关）', () => {
+  test('lead：策略开关默认开、降级 banner、种类筛选、切换落库并恢复', async ({ page }) => {
+    await login(page, DEV)
     await page.goto('/settings/templates')
 
-    // 写入口禁用（新建 / 编辑）
-    await expect(page.getByRole('button', { name: '新建模板' })).toHaveClass(/btn-disabled/)
-    const specRow = page.locator('table tbody tr:has-text("Spec Default")').first()
-    await expect(specRow.getByRole('button', { name: '编辑' })).toHaveClass(/btn-disabled/)
+    // 策略条：spec/plan 默认 superpowers（开）
+    await expect(page.getByTestId('templates-super-toggle-spec')).toBeChecked()
+    await expect(page.getByTestId('templates-super-toggle-plan')).toBeChecked()
+    await expect(page.getByTestId('templates-fallback-banner')).toBeVisible()
 
-    // 预览：渲染 md（种子 Spec Default 以 # Feature Specification 开头）+ 变量高亮，模态内无 textarea
-    await specRow.getByRole('button', { name: '预览' }).click()
-    const modal = page.locator('dialog[open]')
-    await expect(modal).toContainText('模板预览')
-    await expect(modal.locator('.md-body h1')).toContainText('Feature Specification')
-    await expect(modal.locator('.md-body .badge').filter({ hasText: 'feature_title' })).toBeVisible()
-    await expect(modal.locator('textarea')).toHaveCount(0)
-    await modal.getByRole('button', { name: '关闭' }).click()
-    await expect(modal).toHaveCount(0)
+    // 种类筛选：需求提炼模板（本批新 kind）可筛出 Requirement Default
+    await page.getByTestId('templates-kind-filter').selectOption('requirement')
+    const rows = page.locator('table tbody tr:has(td:nth-child(2))')
+    await expect(rows.filter({ hasText: 'Requirement Default' })).toBeVisible()
+    await expect(rows.filter({ hasText: 'Spec Default' })).toHaveCount(0)
+
+    // 降级语义由页首 banner 承载（行内徽标已并入 banner，文字降噪 2026-11-20）
+    await page.getByTestId('templates-kind-filter').selectOption('spec')
+    await expect(page.getByTestId('templates-fallback-banner')).toBeVisible()
+
+    // 关闭 spec 开关：toast + 状态落库（API 读取）+ 恢复（后续套件依赖默认开）
+    await page.getByTestId('templates-super-toggle-spec').uncheck()
+    await expectToast(page, '生成方式已更新')
+    await expect(page.getByTestId('templates-super-toggle-spec')).not.toBeChecked()
+    const h = await authHeaders(page)
+    const engines = await page.request.get('/api/templates/engines', { headers: h }).then(unwrap)
+    expect(engines.spec).toBe('template')
+    expect(engines.plan).toBe('superpowers')
+    await page.request.put('/api/templates/engines', { headers: h, data: { spec: 'superpowers' } })
+  })
+
+  test('普通成员（无 lead 组）：菜单不含 templates、写接口 403、深链重定向', async ({ page }) => {
+    await login(page, DEV2)
+    const h = await authHeaders(page)
+    const keys = await page.request.get('/api/menus', { headers: h }).then(unwrap).then((ms: any[]) => ms.map((m) => m.key))
+    expect(keys).not.toContain('templates')
+    const put = await page.request.put('/api/templates/engines', { headers: h, data: { spec: 'template' } })
+    expect(put.status()).toBe(403)
+    const post = await page.request.post('/api/templates', { headers: h, data: { name: 'x', kind: 'spec', content: '# x' } })
+    expect(post.status()).toBe(403)
+    // 设置区深链不落不可见分区：重定向到通用分区（2026-11-13 §C）
+    await page.goto('/settings/templates')
+    await expect(page).toHaveURL(/\/settings\/general$/)
   })
 })

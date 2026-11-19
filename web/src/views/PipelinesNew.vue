@@ -165,16 +165,9 @@
 
     <!-- Dispatch confirmation modal (AppModal, E2/P2-1) -->
     <AppModal :open="confirmDlg" :title="t('pn.confirmTitle')" @close="confirmDlg = false">
-      <table class="table table-zebra table-sm">
-        <tbody>
-          <tr><td class="w-28 text-base-content/60">Feature</td><td class="text-sm"><span class="font-mono">{{ feature?.key }}</span> {{ feature?.title }}</td></tr>
-          <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">{{ selectedShard.key }}</span></td></tr>
-          <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFrozen') }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">{{ t('pn.notFrozen') }}</span></td></tr>
-          <tr><td class="text-base-content/60">{{ t('pn.repoBranchRow') }}</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
-          <tr><td class="text-base-content/60">{{ t('pn.executorRow') }}</td><td class="text-sm">{{ executor }}</td></tr>
-        </tbody>
-      </table>
-      <p class="text-xs text-base-content/50 mt-3">{{ t('pn.dispatchNote') }}</p>
+      <!-- Text-noise pass (2026-11-20): step 4's summary card behind this modal already shows
+           the full dispatch summary — the modal repeats only the confirmation ask, not the table. -->
+      <p class="text-sm text-base-content/70">{{ t('pn.confirmHint') }}</p>
       <!-- 409 (e.g. a pipeline already running for the repo) shown inline, modal stays open -->
       <div v-if="submitErr" role="alert" class="alert alert-error text-sm mt-3 py-2">
         <span>{{ submitErr }}</span>
