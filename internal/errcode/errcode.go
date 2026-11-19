@@ -257,7 +257,14 @@ func Respond(c *fiber.Ctx, err error) error {
 	// The err attr renders the wrapped error itself (%v of err): for coded
 	// errors that is "CODE: message", not the bare cause text.
 	attrs = append(attrs, "err", err)
-	logx.L().Error("request error", attrs...)
+	// Log level by code: an expired session hitting protected endpoints is routine
+	// client turnover (a stale localStorage token after a reseed/restart fires three
+	// 401s per reload until re-login) — Warn keeps the error stream for real faults.
+	if code == AUTH_UNAUTHENTICATED {
+		logx.L().Warn("request error", attrs...)
+	} else {
+		logx.L().Error("request error", attrs...)
+	}
 	if jerr := c.Status(status).JSON(body); jerr != nil {
 		return jerr
 	}
