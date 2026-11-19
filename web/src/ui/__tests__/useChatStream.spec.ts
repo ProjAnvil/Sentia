@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+// useChatStream.spec.ts: the /chat SSE client (chat-daisyui-redesign §3) — frame parsing
+// (session/delta/citations/done/error), malformed-frame tolerance, unknown-event skipping,
+// and the abort path (onAborted, never onError). fetch is stubbed with a ReadableStream
+// so the reader loop runs against real byte framing. jsdom docblock: the composable reads
+// the Bearer token from localStorage at send time.
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { useChatStream } from '../useChatStream'
+
+function sseBody(frames: string[]): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder()
+  return new ReadableStream({
+    start(ctrl) {
+      for (const f of frames) ctrl.enqueue(enc.encode(f))
+      ctrl.close()
+    },
+  })
+}
+
+function stubFetch(frames: string[]) {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, body: sseBody(frames) })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+beforeEach(() => {
+  localStorage.setItem('sentia_token', 'test-token')
+})
+
+describe('useChatStream', () => {
+  it('dispatches session → citations → delta → done in order', async () => {
+    stubFetch([
+      'event: session\ndata: {"session_id":7}\n\n',
+      'event: citations\ndata: {"citations":[{"entity_type":"api","entity_id":1,"title":"t"}],"memory":"m"}\n\n',
+      'event: delta\ndata: {"text":"hel"}\n\n',
+      'event: delta\ndata: {"text":"lo"}\n\n',
+      'event: done\ndata: {"text":"hello","citations":[{"entity_type":"api","entity_id":1,"title":"t"}],"impacts":[],"degraded":true,"intent":"general"}\n\n',
+    ])
+    const order: string[] = []
+    const s = useChatStream()
+    await s.send(0, 'q', {
+      onSession: (id) => order.push(`session:${id}`),
+      onMeta: (cites, mem) => order.push(`citations:${cites.length}:${mem}`),
+      onDelta: (tx) => order.push(`delta:${tx}`),
+      onDone: (ans) => order.push(`done:${ans.degraded}`),
+      onError: () => order.push('error'),
+      onAborted: () => order.push('aborted'),
+    })
+    expect(order).toEqual(['session:7', 'citations:1:m', 'delta:hel', 'delta:lo', 'done:true'])
+    expect(s.streaming.value).toBe(false)
+  })
+
+  it('drops malformed frames and unknown event names without losing the stream', async () => {
+    stubFetch([
+      'event: delta\ndata: {broken json}\n\n',
+      'event: future_event\ndata: {"x":1}\n\n',
+      'event: delta\ndata: {"text":"ok"}\n\n',
+    ])
+    const deltas: string[] = []
+    const s = useChatStream()
+    await s.send(0, 'q', { onDelta: (t) => deltas.push(t), onError: () => deltas.push('ERR') })
+    expect(deltas).toEqual(['ok'])
+  })
+
+  it('error event exits through onError with the payload text', async () => {
+    stubFetch(['event: error\ndata: {"error":"boom","code":"INTERNAL_ERROR"}\n\n'])
+    const errs: string[] = []
+    const s = useChatStream()
+    await s.send(0, 'q', { onError: (e) => errs.push(e.message) })
+    expect(errs).toEqual(['boom'])
+    expect(s.streaming.value).toBe(false)
+  })
+
+  it('stop() aborts the reader: onAborted fires, onError stays silent', async () => {
+    const enc = new TextEncoder()
+    // The mock body mirrors the browser behavior the abort relies on: cancelling the
+    // fetch's signal errors the stream, so the pending read() rejects with AbortError.
+    let failStream: (() => void) | null = null
+    const body = new ReadableStream({
+      start(ctrl) {
+        ctrl.enqueue(enc.encode('event: delta\ndata: {"text":"partial"}\n\n'))
+        failStream = () => ctrl.error(new DOMException('The operation was aborted.', 'AbortError'))
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => failStream?.(), { once: true })
+      return Promise.resolve({ ok: true, body })
+    }))
+    const seen: string[] = []
+    const s = useChatStream()
+    const p = s.send(0, 'q', {
+      onDelta: () => seen.push('delta'),
+      onError: () => seen.push('error'),
+      onAborted: () => seen.push('aborted'),
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    s.stop()
+    await p
+    expect(seen).toContain('delta')
+    expect(seen).toContain('aborted')
+    expect(seen).not.toContain('error')
+    expect(s.streaming.value).toBe(false)
+  })
+})

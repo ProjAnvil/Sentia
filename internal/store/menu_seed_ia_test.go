@@ -24,9 +24,10 @@ type wantMenuRow struct {
 // iaMenuWant is the authoritative registry (2026-11-19 IA ruling): groups, in-group sorts,
 // scopes and required actions. Labels stay the DB English baseline (zh names live in the frontend dictionary).
 var iaMenuWant = map[string]wantMenuRow{
-	// main.flagship — 问答/工作流 above every group, no category of their own.
+	// main.flagship — 问答/工作流/看板 above every group, no category of their own.
 	"chat":      {"main.flagship", "project", "chat:use", 1, true},
 	"workflows": {"main.flagship", "project", "feature:read", 2, true},
+	"kanban":    {"main.flagship", "project", "feature:read", 3, true},
 	// main.product 产品: 版本规划 → 业务需求
 	"sprints":  {"main.product", "project", "feature:read", 1, true},
 	"features": {"main.product", "project", "feature:read", 2, true},

@@ -27,6 +27,9 @@ const routes: RouteRecordRaw[] = [
       // Workflows page (2026-11-15): the global B1-B8 run list — waiting gates first,
       // expandable chain per run, gate assignment (approval itself stays on FeatureDetail)
       { path: 'workflows', component: () => import('./views/Workflows.vue') },
+      // Group kanban boards (2026-11-19-kanban-group-board): role-perspective read-only
+      // staging of BR/SR/DF lifecycles; ?view=pm|dev|qa & ?mine=1 carry the board state.
+      { path: 'kanban', component: () => import('./views/Kanban.vue') },
       // sidebar IA §4: the global /pipelines list migrates into system-requirements' executions
       // view; the route redirects (old addresses/bookmarks keep working). /pipelines/new stays a
       // real route; pipeline detail lives at /projects/:pkey/pipelines/:plkey (human-key cutover).

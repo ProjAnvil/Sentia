@@ -6,6 +6,7 @@ package store
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -79,6 +80,8 @@ type SysReqListItem struct {
 	FeatureID             int64  `json:"feature_id"`
 	FeatureKey            string `json:"feature_key"`
 	FeatureTitle          string `json:"feature_title"`
+	ProjectID             int64  `json:"project_id"`
+	ProjectKey            string `json:"project_key"`
 	RepoID                int64  `json:"repo_id"`
 	RepoName              string `json:"repo_name"`
 	Title                 string `json:"title"`
@@ -86,6 +89,7 @@ type SysReqListItem struct {
 	RequirementKey        string `json:"requirement_key"`
 	RequirementTitle      string `json:"requirement_title"`
 	SpecVersionCount      int64  `json:"spec_version_count"`
+	PlanVersionCount      int64  `json:"plan_version_count"`
 	RunningPipelines      int64  `json:"running_pipelines"`
 	AssigneeID            int64  `json:"assignee_id"`
 	Assignee              string `json:"assignee"`
@@ -93,6 +97,7 @@ type SysReqListItem struct {
 	LatestPipelineStatus  string `json:"latest_pipeline_status"`
 	LatestSpecVersion     int64  `json:"latest_spec_version"`
 	LatestSpecFrozen      bool   `json:"latest_spec_frozen"`
+	UpdatedAt             time.Time `json:"updated_at"`
 }
 
 // sysReqRunningStatuses builds the SQL IN-list of running statuses for the running-pipeline
@@ -116,16 +121,20 @@ func sysReqRunningStatusSQL() string {
 func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all, executionsOnly bool) ([]SysReqListItem, error) {
 	runningSQL := "SELECT COUNT(*) FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id AND ap.status IN " + sysReqRunningStatusSQL()
 	q := s.db.Table("system_requirements AS sr").
-		Select(`sr.id, sr.key, sr.feature_id, f.key AS feature_key, f.title AS feature_title, sr.repo_id, r.name AS repo_name,
-		  sr.title, sr.requirement_id, COALESCE(q.key, '') AS requirement_key, COALESCE(q.title, '') AS requirement_title,
+		Select(`sr.id, sr.key, sr.feature_id, f.key AS feature_key, f.title AS feature_title, f.project_id, p.key AS project_key,
+		  sr.repo_id, r.name AS repo_name, sr.title, sr.requirement_id,
+		  COALESCE(q.key, '') AS requirement_key, COALESCE(q.title, '') AS requirement_title,
 		  (SELECT COUNT(*) FROM specs sp WHERE sp.system_requirement_id = sr.id) AS spec_version_count,
+		  (SELECT COUNT(*) FROM plans pl WHERE pl.system_requirement_id = sr.id) AS plan_version_count,
 		  (` + runningSQL + `) AS running_pipelines,
 		  sr.assignee_id AS assignee_id, COALESCE(au.name, '') AS assignee,
 		  COALESCE((SELECT ap.id FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), 0) AS latest_pipeline_id,
 		  COALESCE((SELECT ap.status FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), '') AS latest_pipeline_status,
 		  COALESCE((SELECT sp.version FROM specs sp WHERE sp.id = (SELECT MAX(sp2.id) FROM specs sp2 WHERE sp2.system_requirement_id = sr.id)), 0) AS latest_spec_version,
-		  COALESCE((SELECT sp.frozen FROM specs sp WHERE sp.id = (SELECT MAX(sp2.id) FROM specs sp2 WHERE sp2.system_requirement_id = sr.id)), 0) AS latest_spec_frozen`).
+		  COALESCE((SELECT sp.frozen FROM specs sp WHERE sp.id = (SELECT MAX(sp2.id) FROM specs sp2 WHERE sp2.system_requirement_id = sr.id)), 0) AS latest_spec_frozen,
+		  sr.updated_at`).
 		Joins("JOIN features f ON f.id = sr.feature_id").
+		Joins("JOIN projects p ON p.id = f.project_id").
 		Joins("JOIN repos r ON r.id = sr.repo_id").
 		Joins("LEFT JOIN requirements q ON q.id = sr.requirement_id").
 		Joins("LEFT JOIN users au ON au.id = sr.assignee_id").

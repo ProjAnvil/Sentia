@@ -319,7 +319,8 @@ watch(
 // Menu key ↔ route (RBAC v2: /menus sends only key/label/group; the path mapping is maintained in the frontend).
 // pipelines keeps its mapping only for the disabled registry row's potential rollback — its route redirects.
 const MENU_PATHS: Record<string, string> = {
-  features: '/features', 'system-requirements': '/system-requirements', workflows: '/workflows', pipelines: '/pipelines', apis: '/apis',
+  features: '/features', 'system-requirements': '/system-requirements', workflows: '/workflows',
+  kanban: '/kanban', pipelines: '/pipelines', apis: '/apis',
   // Global shard-version list pages (sidebar IA 2026-11-19, dev module)
   specs: '/specs', plans: '/plans', implementation: '/implementation',
   // Menu KEYS stay the RBAC matrix's historical ids; only the mapped page paths moved to
@@ -333,7 +334,7 @@ const MENU_PATHS: Record<string, string> = {
 const MENU_ICONS: Record<string, string> = {
   sprints: 'milestone', features: 'clipboard-list', 'system-requirements': 'layers', 'test-cases': 'flask-conical',
   defects: 'bug', releases: 'rocket', pipelines: 'workflow', chat: 'message-square', 'knowledge-base': 'book-open',
-  workflows: 'workflow', specs: 'file-text', plans: 'list-checks', implementation: 'hammer',
+  workflows: 'workflow', kanban: 'kanban', specs: 'file-text', plans: 'list-checks', implementation: 'hammer',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
 }
@@ -345,6 +346,7 @@ const MENU_ICONS: Record<string, string> = {
 const FALLBACK: { key: string; label: string; group: string; sort: number }[] = [
   { key: 'chat', label: 'Chat', group: 'main.flagship', sort: 1 },
   { key: 'workflows', label: 'Workflows', group: 'main.flagship', sort: 2 },
+  { key: 'kanban', label: 'Kanban', group: 'main.flagship', sort: 3 },
   { key: 'sprints', label: 'Sprints', group: 'main.product', sort: 1 },
   { key: 'features', label: 'Features', group: 'main.product', sort: 2 },
   { key: 'system-requirements', label: 'System Requirements', group: 'main.dev', sort: 1 },

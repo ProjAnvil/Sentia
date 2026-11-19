@@ -10,9 +10,10 @@ import (
 	"sentia/internal/model"
 )
 
-// openSysReqGlobalStore extends openMaterialStore with the raw-SQL specs table (same DDL as
-// store.Open; AutoMigrate cannot model it) and agent_pipeline_tasks (CreatePipeline writes a
-// task row per repo-carrying pipeline) — the spec-version count is a correlated subquery on specs.
+// openSysReqGlobalStore extends openMaterialStore with the raw-SQL specs/plans tables (same
+// DDL as store.Open; AutoMigrate cannot model them) and agent_pipeline_tasks (CreatePipeline
+// writes a task row per repo-carrying pipeline) — the version counts are correlated subqueries
+// on specs (plan_version_count joined for the kanban dev board, 2026-11-19).
 func openSysReqGlobalStore(t *testing.T) *Store {
 	t.Helper()
 	s := openMaterialStore(t)
@@ -26,6 +27,15 @@ func openSysReqGlobalStore(t *testing.T) *Store {
 	  content TEXT NOT NULL,
 	  version INTEGER NOT NULL,
 	  frozen INTEGER NOT NULL DEFAULT 0,
+	  created_at TEXT NOT NULL)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Exec(`CREATE TABLE IF NOT EXISTS plans (
+	  id INTEGER PRIMARY KEY AUTOINCREMENT,
+	  feature_id INTEGER NOT NULL,
+	  system_requirement_id INTEGER,
+	  content TEXT NOT NULL,
+	  version INTEGER NOT NULL,
 	  created_at TEXT NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}

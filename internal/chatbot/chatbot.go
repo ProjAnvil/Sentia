@@ -173,11 +173,19 @@ func (b *Bot) Ask(ctx context.Context, u *model.User, sessionID int64, question 
 
 // StreamAsk: streaming answer (SSE). The prep stage is non-streaming; answer generation streams (PRD section 5).
 // onDelta receives incremental text; when degraded, onDelta receives the full chunk list and then returns.
+// onMeta (nullable) fires once right after prep with the retrieval hits and the session memory
+// summary (chat-redesign spec §3.2: the `citations` SSE event, so the retrieval drawer can
+// populate while the answer still streams); the summary read is repeated below when the LLM
+// path needs it for the prompt — one extra cheap store read, kept for signature clarity.
 func (b *Bot) StreamAsk(ctx context.Context, u *model.User, sessionID int64, question string,
-	onDelta func(string) error) (*Answer, error) {
+	onDelta func(string) error, onMeta func(citations []model.Citation, memorySummary string)) (*Answer, error) {
 	citations, _, err := b.prepare(u, question, sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if onMeta != nil {
+		mem, _ := b.memorySummary(sessionID)
+		onMeta(citations, mem)
 	}
 	_ = b.appendMessage(sessionID, "user", question)
 	intent := b.intent(question)

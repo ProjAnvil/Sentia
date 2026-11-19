@@ -15,6 +15,8 @@ export default {
     'system-requirements': '系统需求', 'knowledge-base': '知识库', defects: '缺陷管理',
     // Workflows page (2026-11-15): the global B1-B8 run list
     workflows: '工作流',
+    // Group kanban boards (flagship, 2026-11-19): role-perspective staging of BR/SR/DF
+    kanban: '看板',
     // Global shard-version list pages (sidebar IA 2026-11-19, 研发 module)
     specs: 'Spec 文档', plans: 'Plan 文档', implementation: '实现',
   },
@@ -349,6 +351,24 @@ export default {
     steps: {
       B1: '需求分析', B2: '系统解析', B3: '代码探查', B4: '生成 spec',
       B5: '生成 plan', B6: '生成测试用例', B7: '验收', B8: '发布文档填写',
+    },
+  },
+
+  // Group kanban boards (/kanban, flagship 2026-11-19): role tabs, columns, card foot
+  kanban: {
+    viewTabsAria: '看板视角切换',
+    view: { pm: '产品视角（业务需求）', dev: '研发视角（系统需求）', qa: '测试视角（缺陷）' },
+    onlyMine: '只看我的', refresh: '刷新',
+    truncated: '卡片过多，每列仅显示最近 {n} 张',
+    loadingAria: '看板加载中', loadFailed: '看板加载失败',
+    emptyColumn: '暂无卡片', unassigned: '未指派',
+    cardJumpHint: '打开「{title}」详情',
+    col: {
+      no_run: '未启动', done: '已完成', blocked: '受阻/驳回',
+      no_spec: '未生成 spec', spec: 'spec 已生成', plan: 'plan 已生成',
+      implementing: '实现中', waiting_review: '待评审', success: '已完成', failed: '失败/取消',
+      open: '待处理', in_progress: '修复中', fixed: '待验证', verified: '已验证',
+      rejected: '已拒绝（退回）', wont_fix: '不修复（终态）',
     },
   },
 
@@ -709,6 +729,20 @@ export default {
     send: '发送',
     footnote: '回答视角跟随当前激活组（右上角切换）。LLM 未配置时返回检索片段列表。',
     degradedToast: 'LLM 未配置，已返回检索片段',
+    // Retrieval drawer + stream controls (chat-daisyui-redesign 2026-11-19 §5)
+    retrievalTitle: '检索与记忆',
+    tabCitations: '引用', tabImpacts: '影响面', tabMemory: '会话记忆',
+    citationsEmpty: '本次回答无引用物料',
+    citationsLoading: '正在检索相关物料',
+    viewCitation: '查看物料',
+    impactsEmpty: '影响面分析仅在相关问题时生成',
+    memorySummaryTitle: '会话摘要',
+    memoryEmpty: '会话摘要将在消息超过阈值后生成',
+    recentMessages: '近期消息',
+    citationCount: '引用 {n}',
+    stop: '停止', stopped: '已停止，保留已生成部分',
+    jumpBottom: '回到最新',
+    streamingAria: '正在生成回答',
   },
   // Probes page: switch card + readonly toolchain table (i18n P1 Task 2)
   probe: {

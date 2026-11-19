@@ -3,14 +3,17 @@ import { describe, it, expect } from 'vitest'
 import { icons, getIconBody } from '../icons'
 
 // Sidebar-IA spec §2/D5: the hand-picked lucide subset the rail/flyout relies on,
-// plus folder-plus/upload for the APIs-page toolbar entries (apis-entry redesign).
+// plus folder-plus/upload for the APIs-page toolbar entries (apis-entry redesign)
+// and the dev-module shard pages' file-text/list-checks/hammer (2026-11-19: the
+// menu registry had configured these names before they existed — Icon.vue's circle
+// placeholder showed instead).
 const EXPECTED_NAMES = [
   'book-open', 'bot', 'boxes', 'bug', 'chevron-right',
     'chevrons-up-down', 'circle-user-round',
-  'clipboard-list', 'database', 'database-zap', 'drafting-compass', 'flask-conical',
-  'folder-kanban', 'folder-plus', 'git-branch', 'hexagon', 'languages', 'layers',
-  'list-tree', 'log-out', 'message-square', 'milestone', 'panel-left-close',
-  'panel-left-open', 'plus', 'rocket', 'server', 'settings', 'upload', 'workflow',
+  'clipboard-list', 'database', 'database-zap', 'drafting-compass', 'file-text', 'flask-conical',
+  'folder-kanban', 'folder-plus', 'git-branch', 'hammer', 'hexagon', 'kanban', 'languages', 'layers',
+  'list-checks', 'list-tree', 'log-out', 'message-square', 'milestone', 'panel-left-close',
+  'panel-left-open', 'plus', 'refresh-cw', 'rocket', 'server', 'settings', 'upload', 'workflow',
   'braces',
 ]
 

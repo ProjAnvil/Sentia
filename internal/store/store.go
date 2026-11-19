@@ -560,9 +560,12 @@ func (s *Store) SeedGroupsOnly() error {
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
-		// main.flagship — the two flagship entries above every group (2026-11-19 ruling): no category.
+		// main.flagship — the flagship entries above every group (2026-11-19 ruling): no category.
 		{Key: "chat", Label: "Chat", Group: "main.flagship", Scope: "project", RequiredAction: "chat:use", Sort: 1, Enabled: true},
 		{Key: "workflows", Label: "Workflows", Group: "main.flagship", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
+		// Group kanban boards (flagship, 2026-11-19-kanban-group-board spec): read stays
+		// feature:read; per-view visibility is group-based inside the page.
+		{Key: "kanban", Label: "Kanban", Group: "main.flagship", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
 		// main.product: sprints (release planning) → features
 		{Key: "sprints", Label: "Sprints", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "features", Label: "Features", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},

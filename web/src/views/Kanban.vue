@@ -1,0 +1,234 @@
+<template>
+  <div class="flex flex-col h-[calc(100vh-120px)] min-h-0 gap-3" data-testid="kanban-page">
+    <!-- Toolbar: view tabs (multi-role users) + only-mine + reload (spec §5.2/§4) -->
+    <div class="flex flex-wrap items-center gap-3">
+      <div v-if="views.length > 1" role="tablist" :aria-label="t('kanban.viewTabsAria')" class="tabs tabs-boxed">
+        <button
+          v-for="v in views"
+          :key="v"
+          role="tab"
+          class="tab"
+          :class="{ 'tab-active': v === view }"
+          :aria-selected="v === view"
+          :data-testid="`kanban-tab-${v}`"
+          @click="switchView(v)"
+        >{{ t(`kanban.view.${v}`) }}</button>
+      </div>
+      <h2 v-else class="text-base font-semibold">{{ t(`kanban.view.${view}`) }}</h2>
+      <label class="label cursor-pointer gap-2 py-0 text-sm">
+        <span class="label-text">{{ t('kanban.onlyMine') }}</span>
+        <input
+          type="checkbox"
+          class="toggle toggle-sm toggle-primary"
+          :checked="mine"
+          data-testid="kanban-mine"
+          @change="toggleMine(($event.target as HTMLInputElement).checked)"
+        />
+      </label>
+      <button class="btn btn-ghost btn-sm btn-square" :title="t('kanban.refresh')" :aria-label="t('kanban.refresh')" @click="load()">
+        <Icon name="refresh-cw" :size="16" />
+      </button>
+      <span v-if="truncated" class="text-xs text-warning" role="status">{{ t('kanban.truncated', { n: limit }) }}</span>
+    </div>
+
+    <!-- Board: one column per lifecycle stage, horizontal scroll on overflow -->
+    <div v-if="initialLoading" class="flex-1 flex gap-3 overflow-hidden" role="status" :aria-label="t('kanban.loadingAria')">
+      <div v-for="i in 5" :key="i" class="w-72 shrink-0 card bg-base-100 shadow-sm p-3 space-y-2">
+        <div class="skeleton h-5 w-2/3"></div>
+        <div class="skeleton h-16 w-full"></div>
+        <div class="skeleton h-16 w-full"></div>
+      </div>
+    </div>
+    <div v-else-if="error" class="flex-1 flex items-center justify-center">
+      <ErrorState :error="error" :title="t('kanban.loadFailed')">
+        <template #action>
+          <button class="btn btn-sm btn-outline" @click="load()">{{ t('errstate.retry') }}</button>
+        </template>
+      </ErrorState>
+    </div>
+    <div v-else ref="boardEl" class="flex-1 flex gap-3 overflow-x-auto pb-2">
+      <section
+        v-for="colId in columns"
+        :key="colId"
+        class="w-72 shrink-0 flex flex-col rounded-xl bg-base-200/50 min-h-0"
+        :data-testid="`kanban-col-${colId}`"
+        :aria-label="colTitle(colId)"
+      >
+        <header class="flex items-center gap-2 px-3 py-2 border-b border-base-300">
+          <span class="text-sm font-semibold truncate">{{ colTitle(colId) }}</span>
+          <span class="badge badge-sm badge-ghost">{{ byColumn[colId]?.length || 0 }}</span>
+        </header>
+        <div class="flex-1 overflow-y-auto p-2 space-y-2">
+          <p v-if="!byColumn[colId]?.length" class="text-xs text-base-content/40 px-1 py-2">{{ t('kanban.emptyColumn') }}</p>
+          <article
+            v-for="c in byColumn[colId]"
+            :key="c.key"
+            role="button"
+            tabindex="0"
+            class="card bg-base-100 shadow-sm p-3 cursor-pointer hover:shadow-md focus-visible:outline outline-primary"
+            :data-testid="`kanban-card-${c.key}`"
+            :title="t('kanban.cardJumpHint', { title: c.title })"
+            @click="jumpCard(c)"
+            @keydown.enter.prevent="jumpCard(c)"
+            @keydown.space.prevent="jumpCard(c)"
+          >
+            <div class="flex items-center gap-2">
+              <span class="badge badge-xs badge-outline font-mono">{{ c.key }}</span>
+              <span v-if="badgeOf(c)" class="badge badge-xs" :class="badgeClass(c)">{{ badgeOf(c) }}</span>
+            </div>
+            <p class="text-sm mt-1.5 line-clamp-2">{{ c.title }}</p>
+            <p v-if="c.meta?.feature_title || c.meta?.repo_name" class="text-xs text-base-content/60 mt-1 truncate">
+              <template v-if="c.meta?.feature_title">{{ c.meta.feature_title }}</template>
+              <template v-if="c.meta?.feature_title && c.meta?.repo_name"> · </template>
+              <template v-if="c.meta?.repo_name">{{ c.meta.repo_name }}</template>
+            </p>
+            <p v-if="c.meta?.reject_reason" class="text-xs text-error mt-1 line-clamp-2" :title="c.meta.reject_reason">
+              {{ c.meta.reject_reason }}
+            </p>
+            <footer class="flex items-center justify-between gap-2 mt-2 text-xs text-base-content/50">
+              <span class="truncate">{{ c.assignee || t('kanban.unassigned') }}</span>
+              <time :datetime="c.updated_at">{{ fmtDate(c.updated_at) }}</time>
+            </footer>
+          </article>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+// Kanban (/kanban, flagship 2026-11-19-kanban-group-board spec): group-perspective
+// read-only boards. The backend picks the allowed views from the user's groups and
+// stages every card into its lifecycle column; this page only renders and jumps.
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { api } from '../api/http'
+import { useProject } from '../stores/project'
+import ErrorState from '../ui/ErrorState.vue'
+import Icon from '../ui/Icon.vue'
+import {
+  defectSeverityBadgeClass, defectSeverityName,
+  defectStatusBadgeClass, defectStatusName,
+  pipelineStatusBadgeClass, pipelineStatusName,
+  runStatusBadgeClass, runStatusName,
+} from '../ui/labels'
+import { fmtDate } from '../ui/format'
+
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const project = useProject()
+
+interface KanbanCard {
+  key: string
+  id: number
+  title: string
+  column_id: string
+  route: string
+  assignee: string
+  updated_at: string
+  meta?: {
+    feature_title?: string
+    repo_name?: string
+    badge?: string
+    reject_reason?: string
+  }
+}
+interface KanbanPayload {
+  view: string
+  mine: boolean
+  truncated: boolean
+  columns: string[]
+  cards: KanbanCard[]
+  views: string[]
+}
+
+const limit = 200 // mirrors the backend KanbanColumnLimit (spec §3.2)
+const views = ref<string[]>([])
+const view = ref('')
+const mine = ref(false)
+const truncated = ref(false)
+const columns = ref<string[]>([])
+const cards = ref<KanbanCard[]>([])
+const initialLoading = ref(true)
+const error = ref<any>(null)
+
+const byColumn = computed(() => {
+  const map: Record<string, KanbanCard[]> = {}
+  for (const c of cards.value) (map[c.column_id] ||= []).push(c)
+  return map
+})
+
+// Column titles: PM's B1..B8 reuse the workflows stage dictionary (single source; the
+// aux columns and the dev/qa domains are kanban-owned keys).
+function colTitle(id: string): string {
+  if (view.value === 'pm' && /^B[1-8]$/.test(id)) return t(`workflows.steps.${id}`)
+  return t(`kanban.col.${id}`)
+}
+
+function badgeOf(c: KanbanCard): string {
+  const raw = c.meta?.badge || ''
+  if (!raw) return ''
+  if (view.value === 'pm') return runStatusName(raw)
+  if (view.value === 'dev') return pipelineStatusName(raw)
+  return defectSeverityName(raw)
+}
+function badgeClass(c: KanbanCard): string {
+  const raw = c.meta?.badge || ''
+  if (view.value === 'pm') return runStatusBadgeClass(raw)
+  if (view.value === 'dev') return pipelineStatusBadgeClass(raw)
+  return defectSeverityBadgeClass(raw)
+}
+
+function jumpCard(c: KanbanCard) {
+  router.push(c.route)
+}
+
+// URL is the state carrier (user ruling: path=identity, query=state) — view/mine
+// sync both ways so refresh/back keep the board.
+async function load() {
+  error.value = null
+  try {
+    const { data } = await api.get<KanbanPayload>('/kanban', {
+      params: { view: view.value || undefined, mine: mine.value ? 1 : undefined },
+      _silent: true,
+    })
+    views.value = data.views
+    view.value = data.view
+    truncated.value = data.truncated
+    columns.value = data.columns
+    cards.value = data.cards
+    const q: Record<string, string> = {}
+    if (data.view) q.view = data.view
+    if (mine.value) q.mine = '1'
+    router.replace({ query: q })
+  } catch (e: any) {
+    error.value = e
+  } finally {
+    initialLoading.value = false
+  }
+}
+
+function switchView(v: string) {
+  if (v === view.value) return
+  view.value = v
+  cards.value = []
+  load()
+}
+function toggleMine(on: boolean) {
+  mine.value = on
+  load()
+}
+
+// Project switch re-scopes the board (ids arrive via the http interceptor).
+watch(() => project.projectId, () => {
+  if (!initialLoading.value) load()
+})
+
+onMounted(() => {
+  view.value = typeof route.query.view === 'string' ? route.query.view : ''
+  mine.value = route.query.mine === '1'
+  load()
+})
+</script>

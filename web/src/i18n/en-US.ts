@@ -15,6 +15,7 @@ export default {
     'system-requirements': 'System Requirements', 'knowledge-base': 'Knowledge Base', defects: 'Defects',
     // Workflows page (2026-11-15): the global B1-B8 run list
     workflows: 'Workflows',
+    kanban: 'Kanban',
     // Global shard-version list pages (sidebar IA 2026-11-19, Development module)
     specs: 'Specs', plans: 'Plans', implementation: 'Implementation',
   },
@@ -349,6 +350,24 @@ export default {
     steps: {
       B1: 'Requirements analysis', B2: 'System resolution', B3: 'Code survey', B4: 'Generate spec',
       B5: 'Generate plan', B6: 'Generate test cases', B7: 'Acceptance', B8: 'Release docs',
+    },
+  },
+
+  // Group kanban boards (/kanban, flagship 2026-11-19): role tabs, columns, card foot
+  kanban: {
+    viewTabsAria: 'Kanban view switch',
+    view: { pm: 'Product view (requirements)', dev: 'Dev view (system requirements)', qa: 'QA view (defects)' },
+    onlyMine: 'Only mine', refresh: 'Refresh',
+    truncated: 'Too many cards — each column shows the newest {n} only',
+    loadingAria: 'Loading board', loadFailed: 'Failed to load board',
+    emptyColumn: 'No cards', unassigned: 'Unassigned',
+    cardJumpHint: 'Open "{title}" detail',
+    col: {
+      no_run: 'Not started', done: 'Done', blocked: 'Blocked/rejected',
+      no_spec: 'No spec yet', spec: 'Spec generated', plan: 'Plan generated',
+      implementing: 'Implementing', waiting_review: 'Awaiting review', success: 'Succeeded', failed: 'Failed/cancelled',
+      open: 'Open', in_progress: 'Fixing', fixed: 'Awaiting verify', verified: 'Verified',
+      rejected: 'Rejected (returned)', wont_fix: "Won't fix (final)",
     },
   },
 
@@ -711,6 +730,20 @@ export default {
     send: 'Send',
     footnote: 'Answers follow the active group (switch at the top right). Without an LLM configured, retrieved snippets are returned.',
     degradedToast: 'LLM not configured; retrieved snippets returned',
+    // Retrieval drawer + stream controls (chat-daisyui-redesign 2026-11-19 §5)
+    retrievalTitle: 'Retrieval & Memory',
+    tabCitations: 'Citations', tabImpacts: 'Impact', tabMemory: 'Session Memory',
+    citationsEmpty: 'No cited materials for this answer',
+    citationsLoading: 'Retrieving related materials',
+    viewCitation: 'View material',
+    impactsEmpty: 'Impact analysis appears only for relevant questions',
+    memorySummaryTitle: 'Session Summary',
+    memoryEmpty: 'Summary is generated after the conversation grows',
+    recentMessages: 'Recent Messages',
+    citationCount: '{n} citations',
+    stop: 'Stop', stopped: 'Stopped; generated part is kept',
+    jumpBottom: 'Jump to latest',
+    streamingAria: 'Generating answer',
   },
   // Probes page: switch card + readonly toolchain table (i18n P1 Task 2)
   probe: {

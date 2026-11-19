@@ -526,6 +526,9 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/system-requirements/:id/content", s.handleSaveShardContent)
 	api.Post("/system-requirements/:id/revise", s.handleReviseShard)
 
+	// Group kanban boards (flagship, 2026-11-19): read-only role-perspective projections.
+	api.Get("/kanban", s.handleKanban)
+
 	// Defect management (sidebar IA spec §11): CRUD + state machine + status history.
 	// Reads ride the group feature:read gate; writes are defect:write (testing/development/admin).
 	api.Get("/defects", s.handleDefects)
@@ -5333,6 +5336,11 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 		ans, err := s.Bot.StreamAsk(ctx, u, sessID, msg, func(delta string) error {
 			send("delta", fiber.Map{"text": delta})
 			return nil
+		}, func(citations []model.Citation, memorySummary string) {
+			// Retrieval meta event (chat-redesign spec §3.2): the hits + session summary
+			// are known right after prep — the retrieval drawer populates while the
+			// answer still streams. Additive: older clients ignore unknown event names.
+			send("citations", fiber.Map{"citations": citations, "memory": memorySummary})
 		})
 		if err != nil {
 			// The error event gains a code field (additive, error-code spec red line 7): use the attached
