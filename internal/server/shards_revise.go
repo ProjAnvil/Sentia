@@ -38,7 +38,7 @@ func (s *Server) shardDocTools(sr *model.SystemRequirement, kind string) []llm.T
 			Name:        kind + "_save_draft",
 			Description: "Save the FULL revised " + kind + " document as a new draft version. Args: {content: string} — the complete markdown, never a fragment.",
 			Parameters: map[string]any{
-				"type": "object",
+				"type":       "object",
 				"properties": map[string]any{"content": map[string]any{"type": "string"}},
 				"required":   []string{"content"},
 			},

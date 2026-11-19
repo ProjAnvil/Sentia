@@ -322,7 +322,7 @@ var gitPushRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])git\s+push\b`)
 // canUseToolPolicy returns the permission callback whose sole allowed push target is taskBranch.
 func canUseToolPolicy(taskBranch string) claude.CanUseToolFunc {
 	task := normalizeBranch(taskBranch)
-	return func(toolName string, input map[string]interface{}, _ claude.ToolPermissionContext) (claude.PermissionResult, error) {
+	return func(toolName string, input map[string]any, _ claude.ToolPermissionContext) (claude.PermissionResult, error) {
 		if !strings.EqualFold(toolName, "Bash") {
 			return allow(), nil // non-Bash tools go to the SDK PermissionMode
 		}

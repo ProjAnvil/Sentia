@@ -12,6 +12,7 @@ import { fmtDate } from '../../ui/format'
 import PageSkeleton from '../../ui/PageSkeleton.vue'
 import ErrorState from '../../ui/ErrorState.vue'
 import DetailPanel from '../../ui/DetailPanel.vue'
+import KeyBadge from '../../ui/KeyBadge.vue'
 
 const props = defineProps<{ kind: 'specs' | 'plans' }>()
 
@@ -220,7 +221,7 @@ function closeDetail() {
               @keydown.enter.prevent="openDetail(row)"
             >
               <td class="text-xs align-top whitespace-nowrap">
-                <span class="badge badge-ghost badge-xs font-mono mr-1">{{ row.feature_key }}</span>
+                <KeyBadge size="xs" class="mr-1">{{ row.feature_key }}</KeyBadge>
                 <span class="align-middle">{{ row.feature_title }}</span>
               </td>
               <td class="text-xs align-top">
@@ -232,7 +233,7 @@ function closeDetail() {
                   @keydown.enter.prevent="openDetail(row)"
                 >{{ row.title }}</button>
               </td>
-              <td class="align-top"><span class="badge badge-ghost badge-xs font-mono">v{{ row.version }}</span></td>
+              <td class="align-top"><KeyBadge size="xs">v{{ row.version }}</KeyBadge></td>
               <td v-if="kind === 'specs'" class="align-top">
                 <span class="badge badge-xs" :class="row.frozen ? 'badge-success' : 'badge-ghost'">
                   {{ row.frozen ? t('shards.frozen') : t('shards.draft') }}
@@ -316,7 +317,7 @@ function closeDetail() {
         >
           <div class="flex items-center gap-2 px-4 py-3 border-b border-base-200">
             <h3 class="font-semibold text-sm flex-1 truncate">{{ t('shards.reviseTitle', { title: detail.shard.title }) }}</h3>
-            <span class="badge badge-ghost badge-xs font-mono">{{ kind }} v{{ currentVersion?.version }}</span>
+            <KeyBadge size="xs">{{ kind }} v{{ currentVersion?.version }}</KeyBadge>
             <button class="btn btn-xs btn-ghost" :aria-label="t('common.collapseDetail')" data-testid="shard-revise-close" @click="reviseOpen = false">
               <Icon name="chevron-right" :size="16" />
             </button>

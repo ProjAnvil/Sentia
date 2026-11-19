@@ -73,6 +73,7 @@ const (
 	DESIGN_NOT_FOUND              Code = "DESIGN_NOT_FOUND"
 	DESIGN_DUPLICATE_KEY          Code = "DESIGN_DUPLICATE_KEY"
 	TEMPLATE_NOT_FOUND            Code = "TEMPLATE_NOT_FOUND"
+	RELEASE_NOT_FOUND             Code = "RELEASE_NOT_FOUND"
 	SPRINT_NOT_FOUND              Code = "SPRINT_NOT_FOUND"
 	SYSREQ_NOT_FOUND              Code = "SYSREQ_NOT_FOUND"
 	SPEC_VERSION_NOT_FOUND        Code = "SPEC_VERSION_NOT_FOUND"
@@ -283,6 +284,7 @@ func init() {
 
 	// server.go:1976,2008.
 	Register(TEMPLATE_NOT_FOUND, 404, "template not found")
+	Register(RELEASE_NOT_FOUND, 404, "release not found")
 
 	// server.go:2613.
 	Register(SPRINT_NOT_FOUND, 404, "sprint not found")

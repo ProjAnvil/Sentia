@@ -18,10 +18,10 @@ const (
 	MaxUploadBytes = 20 << 20 // 20MB
 	MaxFetchBytes  = 5 << 20  // 5MB
 	MaxPDFPages    = 500
-	MaxImages      = 10    // per document, sent to transcription
-	MaxImageBytes  = 5 << 20 // per image
+	MaxImages      = 10        // per document, sent to transcription
+	MaxImageBytes  = 5 << 20   // per image
 	MaxZipBytes    = 100 << 20 // decompressed budget for docx/xlsx (zip-bomb guard)
-	MaxSheetRows   = 2000  // xlsx rows per sheet, truncated beyond
+	MaxSheetRows   = 2000      // xlsx rows per sheet, truncated beyond
 )
 
 // ExtractedImage is one image handed to the vision transcription stage (base64 happens

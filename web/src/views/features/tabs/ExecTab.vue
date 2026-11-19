@@ -14,6 +14,7 @@ import { useI18n } from 'vue-i18n'
 import { usePolling } from '../../../ui/usePolling'
 import { listPipelines } from '../../../api/pipelines'
 import { PIPELINE_STAGES, pipelineStageName, stageDotClass } from '../../../ui/pipelineStage'
+import StatusBadge from '../../../ui/StatusBadge.vue'
 import { pipelineStatusName, pipelineStatusBadgeClass } from '../../../ui/labels'
 import { fmtDate } from '../../../ui/format'
 
@@ -100,7 +101,7 @@ onMounted(() => {
                 ></span>
               </div>
             </td>
-            <td><span class="badge badge-sm" :class="pipelineStatusBadgeClass(p.status)">{{ pipelineStatusName(p.status) }}</span></td>
+            <td><StatusBadge size="sm" :name="pipelineStatusName(p.status)" :cls="pipelineStatusBadgeClass(p.status)" /></td>
             <td class="text-xs">{{ fmtDate(p.created_at) }}</td>
           </tr>
         </tbody>

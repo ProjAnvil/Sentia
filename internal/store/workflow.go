@@ -261,23 +261,23 @@ type RunListRow struct {
 // runListFlatRow is the SQL projection of ListAllRuns: run summary columns
 // plus the cur_* aliases of the LEFT JOINed current-node row.
 type runListFlatRow struct {
-	ID          int64     `gorm:"column:id"`
-	Key         string    `gorm:"column:key"`
-	FeatureID   int64     `gorm:"column:feature_id"`
-	FeatureKey  string    `gorm:"column:feature_key"`
-	FeatureName string    `gorm:"column:feature_name"`
-	Status      string    `gorm:"column:status"`
-	CurrentNode string    `gorm:"column:current_node"`
-	BranchOf    int64     `gorm:"column:branch_of"`
-	CreatedBy   string    `gorm:"column:created_by"`
-	CreatedAt   time.Time `gorm:"column:created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at"`
-	CurNodeID     string `gorm:"column:cur_node_id"`
-	CurTitle      string `gorm:"column:cur_title"`
-	CurStatus     string `gorm:"column:cur_status"`
-	CurGateRole   string `gorm:"column:cur_gate_role"`
-	CurAssigneeID int64  `gorm:"column:cur_assignee_id"`
-	CurAssignee   string `gorm:"column:cur_assignee"`
+	ID            int64     `gorm:"column:id"`
+	Key           string    `gorm:"column:key"`
+	FeatureID     int64     `gorm:"column:feature_id"`
+	FeatureKey    string    `gorm:"column:feature_key"`
+	FeatureName   string    `gorm:"column:feature_name"`
+	Status        string    `gorm:"column:status"`
+	CurrentNode   string    `gorm:"column:current_node"`
+	BranchOf      int64     `gorm:"column:branch_of"`
+	CreatedBy     string    `gorm:"column:created_by"`
+	CreatedAt     time.Time `gorm:"column:created_at"`
+	UpdatedAt     time.Time `gorm:"column:updated_at"`
+	CurNodeID     string    `gorm:"column:cur_node_id"`
+	CurTitle      string    `gorm:"column:cur_title"`
+	CurStatus     string    `gorm:"column:cur_status"`
+	CurGateRole   string    `gorm:"column:cur_gate_role"`
+	CurAssigneeID int64     `gorm:"column:cur_assignee_id"`
+	CurAssignee   string    `gorm:"column:cur_assignee"`
 }
 
 // ListAllRuns aggregates every run with its current node for the workflows

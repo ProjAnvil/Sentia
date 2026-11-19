@@ -249,7 +249,7 @@ func TestReposGroupsBatchMixedInvalid(t *testing.T) {
 	code, body := designReq(t, app, token, fiber.MethodPut, "/api/repos/groups-batch", map[string]any{
 		"changes": []map[string]any{
 			{"repo_id": f.r1, "group_ids": []uint{f.g1, f.g2}}, // valid on its own
-			{"repo_id": f.r2, "group_ids": []uint{999999}},      // unknown group id
+			{"repo_id": f.r2, "group_ids": []uint{999999}},     // unknown group id
 		},
 	})
 	if code != fiber.StatusBadRequest || !jsonCodeEquals(body, "VALIDATION_INVALID_PARAM") {

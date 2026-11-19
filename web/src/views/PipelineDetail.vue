@@ -14,7 +14,7 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/pipelines">{{ t('menu.pipelines') }}</router-link></li>
-          <li class="opacity-60" aria-current="page"><span class="badge badge-ghost badge-sm font-mono">{{ pipeline.key }}</span></li>
+          <li class="opacity-60" aria-current="page"><KeyBadge>{{ pipeline.key }}</KeyBadge></li>
         </ul>
       </div>
       <!-- Header card: key badge + feature link + spec version + executor + status + actions -->
@@ -22,13 +22,13 @@
         <div class="card-body p-5">
           <div class="flex items-center gap-3 flex-wrap">
             <h3 class="text-lg font-bold">{{ t('pd.title', { key: pipeline.key }) }}</h3>
-            <span class="badge" :class="pipelineStatusBadgeClass(pipeline.status)">{{ pipelineStatusName(pipeline.status) }}</span>
+            <StatusBadge :name="pipelineStatusName(pipeline.status)" :cls="pipelineStatusBadgeClass(pipeline.status)" />
             <a
               class="link link-primary text-sm cursor-pointer"
               :title="t('pd.viewFeature', { key: featureKey })"
               @click="goFeature"
             >Feature {{ featureKey || '…' }}</a>
-            <span class="badge badge-ghost badge-sm font-mono">spec v{{ pipeline.spec_version }}</span>
+            <KeyBadge>spec v{{ pipeline.spec_version }}</KeyBadge>
             <span class="badge badge-outline badge-sm">{{ pipeline.executor }}</span>
             <span class="text-xs text-base-content/50 font-mono truncate max-w-56" :title="pipeline.branch_name">{{ pipeline.branch_name }}</span>
             <div class="ml-auto flex items-center gap-2">
@@ -256,6 +256,8 @@ import { usePolling } from '../ui/usePolling'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 import { pipelineStatusName, pipelineStatusBadgeClass } from '../ui/labels'
 import { featureRefOf, featureUrl, resolvePipelineByKeys } from '../ui/entityKeys'
 

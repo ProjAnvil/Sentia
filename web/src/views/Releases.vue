@@ -27,7 +27,7 @@
             >{{ row.version }}</button>
           </td>
           <td>{{ row.feature_title }}</td>
-          <td><span class="badge badge-sm" :class="releaseStatusBadgeClass(row.status)">{{ releaseStatusName(row.status) }}</span></td>
+          <td><StatusBadge size="sm" :name="releaseStatusName(row.status)" :cls="releaseStatusBadgeClass(row.status)" /></td>
           <td class="max-w-48 truncate text-xs" :title="row.webhook_status">{{ row.webhook_status }}</td>
           <td class="text-xs">{{ row.created_at }}</td>
           <td class="text-right whitespace-nowrap">
@@ -70,6 +70,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
 import ReleaseDetailPanel from './releases/ReleaseDetailPanel.vue'
 import { releaseStatusName, releaseStatusBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'

@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sentia/internal/textutil"
 	"strings"
 	"sync"
 
@@ -63,7 +64,7 @@ func (r *eventRecorder) AfterModel(_ context.Context, state map[string]any) (map
 	if msgs, ok := state["messages"].([]messages.Message); ok && len(msgs) > 0 {
 		last := msgs[len(msgs)-1]
 		detail = fmt.Sprintf("turn=%d tool_calls=%d content=%q",
-			turn, len(last.ToolCalls), truncateRunes(messages.Text(last), 120))
+			turn, len(last.ToolCalls), textutil.Truncate(messages.Text(last), 120))
 	}
 	r.st.Audit(0, "perception", EventModelCall, "perception", r.taskID, detail)
 	return nil, nil
@@ -75,7 +76,7 @@ func (r *eventRecorder) AfterModel(_ context.Context, state map[string]any) (map
 func (r *eventRecorder) WrapToolCall(ctx context.Context, request middleware.ToolCallRequest, handler middleware.ToolHandler) (messages.Message, error) {
 	args, _ := json.Marshal(request.ToolCall.Args)
 	r.st.Audit(0, "perception", EventToolCall, "perception", r.taskID,
-		fmt.Sprintf("tool=%s args=%s", request.ToolCall.Name, truncateRunes(string(args), 200)))
+		fmt.Sprintf("tool=%s args=%s", request.ToolCall.Name, textutil.Truncate(string(args), 200)))
 	r.mu.Lock()
 	r.toolCalls++
 	r.mu.Unlock()
@@ -122,13 +123,4 @@ func (r *eventRecorder) snapshot() (modelCalls, toolCalls int, drafts map[string
 		drafts[kind] = append([]int64(nil), ids...)
 	}
 	return r.modelCalls, r.toolCalls, drafts
-}
-
-// truncateRunes truncates by rune (Chinese-safe).
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }

@@ -182,9 +182,9 @@ func TestAssignNodeAPI(t *testing.T) {
 		}
 		return u
 	}
-	pmer := mkUser("wf-product@test.local", "wf-product", "product")     // gate:confirm holder
-	arch := mkUser("wf-arch@test.local", "wf-arch", "architect")         // in B4 gate group
-	ops := mkUser("wf-ops@test.local", "wf-ops", "operations")           // outside B4 gate group
+	pmer := mkUser("wf-product@test.local", "wf-product", "product")       // gate:confirm holder
+	arch := mkUser("wf-arch@test.local", "wf-arch", "architect")           // in B4 gate group
+	ops := mkUser("wf-ops@test.local", "wf-ops", "operations")             // outside B4 gate group
 	padmin := mkUser("wf-padmin@test.local", "wf-padmin", "project_admin") // no gate:confirm
 	// An admin target: outside every gate group yet assignable (gateRoleAllowed
 	// judges the target, and admin targets pass).

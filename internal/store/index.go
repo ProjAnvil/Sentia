@@ -33,7 +33,7 @@ type VersionedEmbedder interface {
 }
 
 // embedderVersion returns the retrieval domain of emb: a VersionedEmbedder reports its own version
-// (an empty one falls back — the migration relies on embedder_ver never being ''); anything else,
+// (an empty one falls back — the migration relies on embedder_ver never being ”); anything else,
 // including a nil embedder (OpenPlain) and the pre-versioning local embedder, is the local-v1 domain.
 func embedderVersion(emb Embedder) string {
 	if v, ok := emb.(VersionedEmbedder); ok && v.Version() != "" {

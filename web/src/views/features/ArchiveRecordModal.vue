@@ -14,6 +14,7 @@ import { errMsg } from '../../api/http'
 import { getFeatureRecord } from '../../api/featureRecords'
 import type { FeatureRecord, FeatureRecordDetail } from './types'
 import AppModal from '../../ui/AppModal.vue'
+import StatusBadge from '../../ui/StatusBadge.vue'
 import { indexedBadge, recordTypeBadgeClass, recordTypeName } from '../../ui/labels'
 
 const props = defineProps<{
@@ -94,11 +95,9 @@ watch(
     <template v-else>
       <!-- Meta row: type badge + created_at + index badge (when indexed, the title hovers the indexed-at time) -->
       <div v-if="active" data-testid="archive-record-meta" class="mb-2 flex flex-wrap items-center gap-2">
-        <span class="badge badge-sm shrink-0" :class="recordTypeBadgeClass(active.source_type)">
-          {{ recordTypeName(active.source_type) }}
-        </span>
+        <StatusBadge size="sm" class="shrink-0" :name="recordTypeName(active.source_type)" :cls="recordTypeBadgeClass(active.source_type)" />
         <span class="font-mono text-xs text-base-content/60">{{ active.created_at }}</span>
-        <span class="badge badge-sm shrink-0" :class="indexed.cls" :title="active.indexed_at || undefined">{{ indexed.name }}</span>
+        <StatusBadge size="sm" class="shrink-0" :name="indexed.name" :cls="indexed.cls" :title="active.indexed_at || undefined" />
       </div>
       <!-- Archive full text: read-only pre, scrolls within 70vh -->
       <pre

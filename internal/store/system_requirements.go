@@ -75,29 +75,29 @@ func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequireme
 // Implementation-page extensions (2026-11-19): assignee + the latest pipeline (id/status) and
 // the latest spec version/frozen state — the 实现 page renders exactly these.
 type SysReqListItem struct {
-	ID                    int64  `json:"id"`
-	Key                   string `json:"key"`
-	FeatureID             int64  `json:"feature_id"`
-	FeatureKey            string `json:"feature_key"`
-	FeatureTitle          string `json:"feature_title"`
-	ProjectID             int64  `json:"project_id"`
-	ProjectKey            string `json:"project_key"`
-	RepoID                int64  `json:"repo_id"`
-	RepoName              string `json:"repo_name"`
-	Title                 string `json:"title"`
-	RequirementID         int64  `json:"requirement_id"`
-	RequirementKey        string `json:"requirement_key"`
-	RequirementTitle      string `json:"requirement_title"`
-	SpecVersionCount      int64  `json:"spec_version_count"`
-	PlanVersionCount      int64  `json:"plan_version_count"`
-	RunningPipelines      int64  `json:"running_pipelines"`
-	AssigneeID            int64  `json:"assignee_id"`
-	Assignee              string `json:"assignee"`
-	LatestPipelineID      int64  `json:"latest_pipeline_id"`
-	LatestPipelineStatus  string `json:"latest_pipeline_status"`
-	LatestSpecVersion     int64  `json:"latest_spec_version"`
-	LatestSpecFrozen      bool   `json:"latest_spec_frozen"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	ID                   int64     `json:"id"`
+	Key                  string    `json:"key"`
+	FeatureID            int64     `json:"feature_id"`
+	FeatureKey           string    `json:"feature_key"`
+	FeatureTitle         string    `json:"feature_title"`
+	ProjectID            int64     `json:"project_id"`
+	ProjectKey           string    `json:"project_key"`
+	RepoID               int64     `json:"repo_id"`
+	RepoName             string    `json:"repo_name"`
+	Title                string    `json:"title"`
+	RequirementID        int64     `json:"requirement_id"`
+	RequirementKey       string    `json:"requirement_key"`
+	RequirementTitle     string    `json:"requirement_title"`
+	SpecVersionCount     int64     `json:"spec_version_count"`
+	PlanVersionCount     int64     `json:"plan_version_count"`
+	RunningPipelines     int64     `json:"running_pipelines"`
+	AssigneeID           int64     `json:"assignee_id"`
+	Assignee             string    `json:"assignee"`
+	LatestPipelineID     int64     `json:"latest_pipeline_id"`
+	LatestPipelineStatus string    `json:"latest_pipeline_status"`
+	LatestSpecVersion    int64     `json:"latest_spec_version"`
+	LatestSpecFrozen     bool      `json:"latest_spec_frozen"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 // sysReqRunningStatuses builds the SQL IN-list of running statuses for the running-pipeline

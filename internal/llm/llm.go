@@ -377,7 +377,9 @@ type DynamicTask struct {
 }
 
 // NewDynamicTask builds the task-scoped provider for one slot.
-func NewDynamicTask(src SettingGetter, task string) *DynamicTask { return &DynamicTask{Src: src, Task: task} }
+func NewDynamicTask(src SettingGetter, task string) *DynamicTask {
+	return &DynamicTask{Src: src, Task: task}
+}
 
 // setting reads slot-first, default-fallback: the task key when non-empty, else llm.<field>.
 func (d *DynamicTask) setting(field string) string {

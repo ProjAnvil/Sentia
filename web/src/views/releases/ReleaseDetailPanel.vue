@@ -8,8 +8,8 @@
     <div v-else-if="detail" class="space-y-4" data-testid="release-detail-body">
       <!-- Identity: key + version + status -->
       <div class="flex items-center gap-2 flex-wrap">
-        <span v-if="detail.release.key" class="badge badge-ghost badge-sm font-mono">{{ detail.release.key }}</span>
-        <span class="badge badge-sm" :class="releaseStatusBadgeClass(detail.release.status)">{{ releaseStatusName(detail.release.status) }}</span>
+        <KeyBadge v-if="detail.release.key">{{ detail.release.key }}</KeyBadge>
+        <StatusBadge size="sm" :name="releaseStatusName(detail.release.status)" :cls="releaseStatusBadgeClass(detail.release.status)" />
         <span class="text-xs text-base-content/50">{{ fmtDate(detail.release.created_at) }}</span>
       </div>
 
@@ -54,6 +54,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../../api/http'
 import DetailPanel from '../../ui/DetailPanel.vue'
+import StatusBadge from '../../ui/StatusBadge.vue'
+import KeyBadge from '../../ui/KeyBadge.vue'
 import { renderMarkdown } from '../../ui/markdown'
 import { releaseStatusBadgeClass, releaseStatusName } from '../../ui/labels'
 import { fmtDate } from '../../ui/format'

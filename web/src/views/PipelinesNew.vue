@@ -141,7 +141,7 @@
         <table class="table table-zebra table-sm">
           <tbody>
             <tr><td class="w-32 text-base-content/60">Feature</td><td class="text-sm"><span class="font-mono">{{ feature?.key }}</span> {{ feature?.title }}</td></tr>
-            <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<span class="badge badge-xs badge-ghost ml-2 font-mono">{{ selectedShard.key }}</span></td></tr>
+            <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<KeyBadge size="xs" class="ml-2">{{ selectedShard.key }}</KeyBadge></td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFrozen') }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">{{ t('pn.notFrozen') }}</span></td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.repoBranchRow') }}</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.executorRow') }}</td><td class="text-sm">{{ executor }}</td></tr>
@@ -213,6 +213,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import RepoPicker from '../ui/RepoPicker.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 import { useForm } from '../ui/useForm'
 import { featureStateName, rbacDeniedText } from '../ui/labels'
 import { groupSpecVersions, specGroupLabel, type SpecGroup, type SpecVerRow } from '../ui/specGroups'

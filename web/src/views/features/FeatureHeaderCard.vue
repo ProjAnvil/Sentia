@@ -19,6 +19,8 @@ import {
   featureStateName, featureStateBadgeClass, repoSourceName,
 } from '../../ui/labels'
 import DeniedButton from '../../ui/DeniedButton.vue'
+import StatusBadge from '../../ui/StatusBadge.vue'
+import KeyBadge from '../../ui/KeyBadge.vue'
 import { FeatureDetailKey } from './useFeatureDetail'
 import PrdModal from './modals/PrdModal.vue'
 import ImpactModal from './modals/ImpactModal.vue'
@@ -128,8 +130,8 @@ function showImpact(type: string, id: number) {
   <div class="card bg-base-100 shadow-sm">
     <div class="card-body p-5">
       <div class="flex items-center gap-2 flex-wrap">
-        <h3 class="text-lg font-bold"><span class="badge badge-ghost badge-sm font-mono align-middle">{{ feature.key }}</span> {{ feature.title }}</h3>
-        <span class="badge" :class="featureStateBadgeClass(feature.state)">{{ featureStateName(feature.state) }}</span>
+        <h3 class="text-lg font-bold"><KeyBadge class="align-middle">{{ feature.key }}</KeyBadge> {{ feature.title }}</h3>
+        <StatusBadge :name="featureStateName(feature.state)" :cls="featureStateBadgeClass(feature.state)" />
         <!-- Link-chain chips (§4.5/§9.6-4): project / sprint can jump via jump.ts -->
         <button
           class="badge badge-ghost badge-sm hover:badge-primary"

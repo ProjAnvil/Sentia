@@ -291,7 +291,6 @@ func (s *Store) UpsertAutoDefect(runID, caseID int64, title, description, precon
 	}
 }
 
-
 // ---------- 2026-11-19 lifecycle: assignment, rejection, collaboration comments ----------
 
 // SetDefectAssignee writes the lifecycle owner marker keyed by user id (2026-11-19 ruling);

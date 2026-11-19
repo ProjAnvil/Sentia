@@ -17,6 +17,7 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import AppModal from '../ui/AppModal.vue'
 import UserAvatar from '../ui/UserAvatar.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 import { executors as fetchExecutors } from '../api/pipelines'
 import { pipelineUrl } from '../ui/entityKeys'
 
@@ -102,10 +103,10 @@ const rowBusy = (r: any) => ['queued', 'dispatching', 'coding', 'testing', 'repo
         <div class="card-body p-4">
           <div class="flex items-center gap-2 flex-wrap text-sm">
             <span class="font-medium">{{ r.title }}</span>
-            <span class="badge badge-ghost badge-xs font-mono">{{ r.feature_key }}</span>
+            <KeyBadge size="xs">{{ r.feature_key }}</KeyBadge>
             <span class="text-xs text-base-content/50 truncate max-w-48">{{ r.feature_title }}</span>
             <span class="badge badge-xs badge-outline">{{ r.repo_name }}</span>
-            <span class="badge badge-ghost badge-xs font-mono">v{{ r.latest_spec_version }}</span>
+            <KeyBadge size="xs">v{{ r.latest_spec_version }}</KeyBadge>
             <span class="badge badge-xs" :class="r.latest_spec_frozen ? 'badge-success' : 'badge-ghost'">
               {{ r.latest_spec_frozen ? t('shards.frozen') : t('shards.draft') }}
             </span>

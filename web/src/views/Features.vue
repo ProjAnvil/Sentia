@@ -75,7 +75,7 @@
           </td>
           <td>{{ row.title }}</td>
           <td>{{ row.project_name }}</td>
-          <td><span class="badge badge-sm" :class="featureStateBadgeClass(row.state)">{{ featureStateName(row.state) }}</span></td>
+          <td><StatusBadge size="sm" :name="featureStateName(row.state)" :cls="featureStateBadgeClass(row.state)" /></td>
           <td>{{ row.sprint_name }}</td>
           <td>{{ row.created_by }}</td>
         </tr>
@@ -194,6 +194,7 @@ import { useServerPage } from '../ui/useServerPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
 import { useForm } from '../ui/useForm'
 import { FEATURE_STATES, featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'

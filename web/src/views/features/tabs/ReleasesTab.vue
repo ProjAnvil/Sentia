@@ -13,6 +13,7 @@ import { errMsg } from '../../../api/http'
 import { archiveRelease as archiveReleaseApi } from '../../../api/features'
 import { toast, confirmDialog } from '../../../ui/feedback'
 import DeniedButton from '../../../ui/DeniedButton.vue'
+import StatusBadge from '../../../ui/StatusBadge.vue'
 import ReleaseModal from '../modals/ReleaseModal.vue'
 import { releaseStatusName, releaseStatusBadgeClass } from '../../../ui/labels'
 
@@ -63,7 +64,7 @@ async function archiveRelease(rel: any) {
     <div v-for="rel in releases" :key="rel.id" class="mb-3">
       <div class="flex items-center gap-2">
         <b>{{ rel.version }}</b>
-        <span class="badge badge-xs" :class="releaseStatusBadgeClass(rel.status)">{{ releaseStatusName(rel.status) }}</span>
+        <StatusBadge size="xs" :name="releaseStatusName(rel.status)" :cls="releaseStatusBadgeClass(rel.status)" />
         <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="editRelease(rel)">{{ t('fd.edit') }}</DeniedButton>
         <!-- I-2: archive's backend permission code is gate:confirm (not feature:write), so the
              denial rides canConfirm/confirmDeniedText; archiving-id stays a native state disable. -->

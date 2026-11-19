@@ -21,7 +21,7 @@ import (
 // fallback path exercised here is exactly its behavior.
 type stubEmbedder struct{ dim int }
 
-func (e *stubEmbedder) Dim() int { return e.dim }
+func (e *stubEmbedder) Dim() int                        { return e.dim }
 func (e *stubEmbedder) Embed(string) ([]float32, error) { return make([]float32, e.dim), nil }
 
 // stubVersionedEmbedder implements VersionedEmbedder with a fixed version.
@@ -46,7 +46,7 @@ func openDomainStore(t *testing.T, emb Embedder) *Store {
 // TestEmbedderVersion covers the domain-key helper: a plain embedder (the LocalEmbedder surface)
 // and a nil embedder (OpenPlain without vector indexing) both fall back to the local-v1 domain;
 // a VersionedEmbedder reports its own generation; an empty Version() also falls back so the
-// migration invariant "embedder_ver is never ''" holds.
+// migration invariant "embedder_ver is never ”" holds.
 func TestEmbedderVersion(t *testing.T) {
 	tests := []struct {
 		name string
@@ -140,8 +140,8 @@ func TestSetEmbedderConcurrentSwap(t *testing.T) {
 
 // TestMigrateBackfillsVecChunkEmbedderVer reproduces the real upgrade path: a database written
 // before the embedder_ver column existed is re-opened after the phase-2 model lands. AutoMigrate
-// ALTER TABLE ADD COLUMN fills the legacy row with NULL (not ''), so the backfill must match NULL
-// as well as '' (in-app zero-value writes). Already-stamped rows keep their domain and a second
+// ALTER TABLE ADD COLUMN fills the legacy row with NULL (not ”), so the backfill must match NULL
+// as well as ” (in-app zero-value writes). Already-stamped rows keep their domain and a second
 // re-open changes nothing (idempotent).
 func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 	path := t.TempDir() + "/legacy.db"

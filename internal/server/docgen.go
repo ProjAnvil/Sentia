@@ -34,7 +34,7 @@ type superpowersDocGen struct {
 
 // docGenTimeout reads gen.<kind>.timeout (seconds); 0/invalid falls back to 300s.
 func (g *superpowersDocGen) docGenTimeout(kind string) time.Duration {
-	if v, err := strconv.Atoi(strings.TrimSpace(g.st.GetSetting("gen."+kind+".timeout"))); err == nil && v > 0 {
+	if v, err := strconv.Atoi(strings.TrimSpace(g.st.GetSetting("gen." + kind + ".timeout"))); err == nil && v > 0 {
 		return time.Duration(v) * time.Second
 	}
 	return 300 * time.Second
@@ -90,12 +90,12 @@ func (g *superpowersDocGen) GenerateDoc(ctx context.Context, in workflow.DocGenI
 	tctx, cancel := context.WithTimeout(ctx, g.docGenTimeout(in.Kind))
 	defer cancel()
 	res, err := ex.Run(agent.ExecInput{
-		Ctx:         tctx,
-		Worktree:    dir,
+		Ctx:          tctx,
+		Worktree:     dir,
 		SystemPrompt: docGenSystemPrompt(in.Kind),
-		UserPrompt:  docGenUserPrompt(in),
-		Plugins:     mps,
-		MaxTurns:    40,
+		UserPrompt:   docGenUserPrompt(in),
+		Plugins:      mps,
+		MaxTurns:     40,
 		OnEvent: func(channel, text string, _ map[string]any) {
 			// Progress bridge: keep node-level visibility without a pipeline identity
 			// (events land in the server log; the workflows drawer shows the doc result).

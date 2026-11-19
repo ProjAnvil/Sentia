@@ -49,8 +49,8 @@
             @click="toggleChain(r)"
           >
             <span class="link link-hover font-medium">{{ r.feature_name }}</span>
-            <span class="badge badge-ghost badge-xs font-mono">{{ t('workflows.runLabel', { key: r.key }) }}</span>
-            <span class="badge badge-xs" :class="runStatusBadgeClass(r.status)">{{ runStatusName(r.status) }}</span>
+            <KeyBadge size="xs">{{ t('workflows.runLabel', { key: r.key }) }}</KeyBadge>
+            <StatusBadge size="xs" :name="runStatusName(r.status)" :cls="runStatusBadgeClass(r.status)" />
             <span v-if="isMyGroupGate(r)" class="badge badge-xs badge-warning" data-testid="wf-my-group">{{ t('workflows.badgeMyGroup') }}</span>
             <span v-if="isAssignedToMe(r)" class="badge badge-xs badge-info" data-testid="wf-assigned-me">{{ t('workflows.badgeAssignedToMe') }}</span>
             <span class="text-xs text-base-content/50">{{ t('workflows.colInitiator') }}：{{ r.created_by || '—' }} · {{ fmtDate(r.updated_at) }}</span>
@@ -88,7 +88,7 @@
               data-testid="wf-stage-actions"
             >
               <span class="text-xs text-base-content/50">{{ t('workflows.currentNode') }}：{{ stageTitle(currentNode(r)!) }}</span>
-              <span class="badge badge-xs" :class="nodeStatusBadgeClass(currentNode(r)!.status)">{{ nodeStatusName(currentNode(r)!.status) }}</span>
+              <StatusBadge size="xs" :name="nodeStatusName(currentNode(r)!.status)" :cls="nodeStatusBadgeClass(currentNode(r)!.status)" />
               <span v-if="currentNode(r)!.assignee" class="inline-flex items-center gap-1" :title="t('workflows.assigneeBadge', { name: currentNode(r)!.assignee })">
                 <UserAvatar :name="currentNode(r)!.assignee" size="xs" anonymous :ring="isAssignedToMe(r)" />
                 <span class="text-xs max-w-24 truncate">{{ currentNode(r)!.assignee }}</span>
@@ -140,7 +140,7 @@
             >
               <div class="flex items-center gap-2 flex-wrap mb-3">
                 <h4 class="font-semibold text-sm">{{ stageTitle(selectedNode(r)!) }}</h4>
-                <span class="badge badge-xs" :class="nodeStatusBadgeClass(selectedNode(r)!.status)">{{ nodeStatusName(selectedNode(r)!.status) }}</span>
+                <StatusBadge size="xs" :name="nodeStatusName(selectedNode(r)!.status)" :cls="nodeStatusBadgeClass(selectedNode(r)!.status)" />
                 <span v-if="selectedNode(r)!.node_id === 'B1'" class="badge badge-xs" :class="stageEditable ? 'badge-success' : 'badge-ghost'">{{ stageEditable ? t('workflows.stageEditable') : t('workflows.stageReadonly') }}</span>
                 <span v-if="selectedNode(r)!.gate_comment" class="text-xs text-warning">{{ t('workflows.gateComment', { comment: selectedNode(r)!.gate_comment }) }}</span>
                 <span v-if="selectedNode(r)!.error" class="text-xs text-error">{{ selectedNode(r)!.error }}</span>
@@ -258,7 +258,7 @@
                       <div class="card-body p-4 gap-2">
                         <div class="flex items-center gap-1.5">
                           <span class="font-medium text-xs">{{ g.repoName }} · {{ g.title }}</span>
-                          <span class="badge badge-xs badge-ghost font-mono">v{{ g.versions[0]?.version }}</span>
+                          <KeyBadge size="xs">v{{ g.versions[0]?.version }}</KeyBadge>
                         </div>
                         <pre class="text-xs whitespace-pre-wrap">{{ g.versions[0]?.content }}</pre>
                       </div>
@@ -273,7 +273,7 @@
                       <div class="card-body p-4 gap-2">
                         <div class="flex items-center gap-1.5">
                           <span class="font-medium text-xs">{{ p.repo_name }} · {{ p.title }}</span>
-                          <span class="badge badge-xs badge-ghost font-mono">v{{ p.version }}</span>
+                          <KeyBadge size="xs">v{{ p.version }}</KeyBadge>
                         </div>
                         <pre class="text-xs whitespace-pre-wrap">{{ p.content }}</pre>
                       </div>
@@ -422,6 +422,8 @@ import DeniedButton from '../ui/DeniedButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import RunChain from './workflows/RunChain.vue'
 import UserAvatar from '../ui/UserAvatar.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 
 const { t } = useI18n()
 const auth = useAuth()

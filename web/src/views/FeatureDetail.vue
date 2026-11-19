@@ -17,7 +17,7 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/features">{{ t('menu.features') }}</router-link></li>
-          <li class="opacity-60" aria-current="page"><span class="badge badge-ghost badge-sm font-mono">{{ feature.key }}</span> {{ feature.title }}</li>
+          <li class="opacity-60" aria-current="page"><KeyBadge>{{ feature.key }}</KeyBadge> {{ feature.title }}</li>
         </ul>
       </div>
       <!-- Header card (batch3 task E step 10): link chain / microservice declaration /
@@ -228,6 +228,7 @@ import DeniedButton from '../ui/DeniedButton.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 import ArchiveTab from './features/ArchiveTab.vue'
 import ArchiveRecordModal from './features/ArchiveRecordModal.vue'
 import FeatureHeaderCard from './features/FeatureHeaderCard.vue'

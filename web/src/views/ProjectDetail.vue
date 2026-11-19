@@ -13,7 +13,7 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/materials/projects">{{ t('menu.projects') }}</router-link></li>
-          <li class="opacity-60" aria-current="page"><span class="badge badge-ghost badge-sm font-mono">{{ proj.key }}</span> {{ proj.name }}</li>
+          <li class="opacity-60" aria-current="page"><KeyBadge>{{ proj.key }}</KeyBadge> {{ proj.name }}</li>
         </ul>
       </div>
 
@@ -94,6 +94,7 @@ import { useAsyncPage } from '../ui/useAsyncPage'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 
 const route = useRoute()
 const router = useRouter()

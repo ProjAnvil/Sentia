@@ -62,6 +62,7 @@ var specTable = []struct {
 	{"DESIGN_NOT_FOUND", 404, "design not found"},
 	{"DESIGN_DUPLICATE_KEY", 409, "design with same key exists in repo"},
 	{"TEMPLATE_NOT_FOUND", 404, "template not found"},
+	{"RELEASE_NOT_FOUND", 404, "release not found"},
 	{"SPRINT_NOT_FOUND", 404, "sprint not found"},
 	{"SYSREQ_NOT_FOUND", 404, "system requirement not found"},
 	{"SPEC_VERSION_NOT_FOUND", 404, "spec version not found"},
@@ -133,8 +134,8 @@ var specTable = []struct {
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 77 {
-		t.Fatalf("hardcoded spec table must hold 77 codes, got %d", len(specTable))
+	if len(specTable) != 78 {
+		t.Fatalf("hardcoded spec table must hold 78 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

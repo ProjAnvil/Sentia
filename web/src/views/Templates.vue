@@ -175,7 +175,7 @@
         <!-- S8: variable placeholder chips, extracted live from the content being edited -->
         <div v-if="variables.length" class="flex flex-wrap items-center gap-1.5" :aria-label="t('tpl.vars')">
           <span class="text-xs text-base-content/50">{{ t('tpl.vars') }}</span>
-          <span v-for="v in variables" :key="v" class="badge badge-ghost badge-sm font-mono">{{ v }}</span>
+          <KeyBadge v-for="v in variables" :key="v">{{ v }}</KeyBadge>
         </div>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('tpl.contentLegend', { syntax: varSyntax }) }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -251,6 +251,7 @@ import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import DiffView from '../ui/DiffView.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 import { lineDiff } from '../ui/diff'
 import { extractVariables, renderMarkdown } from '../ui/markdown'
 import { useForm } from '../ui/useForm'

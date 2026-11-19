@@ -6,6 +6,7 @@
 // flip via indexedBadge(indexed_at): when indexed the title hovers the indexed-at time;
 // pending (warning = not finished, not a fault) has no title.
 import { computed } from 'vue'
+import StatusBadge from '../../ui/StatusBadge.vue'
 import type { FeatureRecord } from './types'
 import { indexedBadge, recordTypeBadgeClass, recordTypeName } from '../../ui/labels'
 
@@ -23,9 +24,9 @@ const indexed = computed(() => indexedBadge(props.record.indexed_at))
     @click="emit('open', record)"
   >
     <div class="flex items-center gap-2">
-      <span class="badge shrink-0" :class="recordTypeBadgeClass(record.source_type)">{{ recordTypeName(record.source_type) }}</span>
+      <StatusBadge class="shrink-0" :name="recordTypeName(record.source_type)" :cls="recordTypeBadgeClass(record.source_type)" />
       <span class="min-w-0 flex-1 truncate font-medium">{{ record.title }}</span>
-      <span class="badge shrink-0" :class="indexed.cls" :title="record.indexed_at || undefined">{{ indexed.name }}</span>
+      <StatusBadge class="shrink-0" :name="indexed.name" :cls="indexed.cls" :title="record.indexed_at || undefined" />
     </div>
     <div class="mt-1 font-mono text-xs text-base-content/50">{{ record.created_at }}</div>
   </button>

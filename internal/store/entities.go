@@ -1380,13 +1380,13 @@ func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, 
 
 // PlanVersion is one plan row with its shard's repo/title projections (mirrors SpecVersion).
 type PlanVersion struct {
-	Version             int64     `json:"version"`
-	Content             string    `json:"content"`
-	CreatedAt           string    `json:"created_at"`
-	SystemRequirementID int64     `json:"system_requirement_id"`
-	RepoID              int64     `json:"repo_id"`
-	RepoName            string    `json:"repo_name"`
-	Title               string    `json:"title"`
+	Version             int64  `json:"version"`
+	Content             string `json:"content"`
+	CreatedAt           string `json:"created_at"`
+	SystemRequirementID int64  `json:"system_requirement_id"`
+	RepoID              int64  `json:"repo_id"`
+	RepoName            string `json:"repo_name"`
+	Title               string `json:"title"`
 }
 
 // ListPlans lists a feature's plan versions with shard projections, newest first per shard.

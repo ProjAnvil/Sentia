@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sentia/internal/textutil"
 	"strings"
 
 	"sentia/internal/graph"
@@ -39,21 +40,24 @@ type Answer struct {
 }
 
 // GroupPrompts tailors the answering persona per group (D2 two-layer tailoring, part 1: system-prompt role definition).
+// Keys are the English group names (i18n DR3 baseline; migrateI18nBackfill rewrote
+// legacy zh active_group values) — the pre-cleanup map mixed zh keys for three groups
+// with English keys for two, so product/development/testing personas never matched.
 var GroupPrompts = map[string]string{
-	"产品":         "你是研发平台的问答助手。用户来自产品组。回答侧重需求覆盖、验收标准、feature 进度。",
-	"开发":         "你是研发平台的问答助手。用户来自开发组。回答侧重 spec、接口定义、DB schema、DDL diff、影响面。",
-	"测试":         "你是研发平台的问答助手。用户来自测试组。回答侧重用例覆盖、边界条件、历史缺陷。",
-	"operations": "你是研发平台的问答助手。用户来自运维组。回答侧重发布单、变更记录、回滚、机器环境。",
-	"architect":  "你是研发平台的问答助手。用户来自架构组。回答侧重跨服务影响、依赖关系、技术债、变更串联审计。",
+	"product":     "你是研发平台的问答助手。用户来自产品组。回答侧重需求覆盖、验收标准、feature 进度。",
+	"development": "你是研发平台的问答助手。用户来自开发组。回答侧重 spec、接口定义、DB schema、DDL diff、影响面。",
+	"testing":     "你是研发平台的问答助手。用户来自测试组。回答侧重用例覆盖、边界条件、历史缺陷。",
+	"operations":  "你是研发平台的问答助手。用户来自运维组。回答侧重发布单、变更记录、回滚、机器环境。",
+	"architect":   "你是研发平台的问答助手。用户来自架构组。回答侧重跨服务影响、依赖关系、技术债、变更串联审计。",
 }
 
 // GroupBoostTypes: per-group retrieval emphasis boosts (D2 two-layer tailoring, part 2).
 var GroupBoostTypes = map[string][]string{
-	"产品":         {"feature", "requirement", "acceptance"},
-	"开发":         {"spec", "api", "redis_key", "kb"},
-	"测试":         {"testcase", "acceptance"},
-	"operations": {"release", "probe"},
-	"architect":  {"exploration", "spec", "api"},
+	"product":     {"feature", "requirement", "acceptance"},
+	"development": {"spec", "api", "redis_key", "kb"},
+	"testing":     {"testcase", "acceptance"},
+	"operations":  {"release", "probe"},
+	"architect":   {"exploration", "spec", "api"},
 }
 
 func groupPrompt(group string) string {
@@ -258,7 +262,7 @@ func (b *Bot) agentTools(u *model.User) []llm.Tool {
 				}
 				items := []item{}
 				for i, c := range chunks {
-					items = append(items, item{No: i + 1, Title: c.Title, Text: truncate(c.Text, 200)})
+					items = append(items, item{No: i + 1, Title: c.Title, Text: textutil.Truncate(c.Text, 200)})
 				}
 				bb, _ := json.Marshal(items)
 				return string(bb), nil
@@ -368,7 +372,7 @@ func (b *Bot) maybeCompact(ctx context.Context, sessionID int64) error {
 		fmt.Fprintf(&sb, "【历史摘要】%s\n", sess.Summary)
 	}
 	for _, m := range messages {
-		fmt.Fprintf(&sb, "%s: %s\n", m.Role, truncate(m.Content, 500))
+		fmt.Fprintf(&sb, "%s: %s\n", m.Role, textutil.Truncate(m.Content, 500))
 	}
 	newSummary := sb.String()
 	if b.LLM.Available() {
@@ -397,18 +401,10 @@ func toCitations(chunks []store.SearchChunk) []model.Citation {
 	for _, c := range chunks {
 		out = append(out, model.Citation{
 			EntityType: c.EntityType, EntityID: c.EntityID,
-			Title: c.Title, Excerpt: truncate(c.Text, 200),
+			Title: c.Title, Excerpt: textutil.Truncate(c.Text, 200),
 		})
 	}
 	return out
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }
 
 func contains(list []string, v string) bool {

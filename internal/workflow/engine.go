@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sentia/internal/textutil"
 	"strings"
 	"time"
 
@@ -847,7 +848,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 	for _, sr := range targets {
 		trace := reqByID[sr.RequirementID]
 		srReq := model.Requirement{Title: sr.Title, Description: sr.Description, Ambiguity: trace.Ambiguity}
-		spec := e.renderSpec(ctx, feat.Title, truncate(sr.Description, 200), map[string]string{
+		spec := e.renderSpec(ctx, feat.Title, textutil.Truncate(sr.Description, 200), map[string]string{
 			"system_requirement_title": sr.Title,
 			"repo_name":                sr.RepoName,
 		}, []model.Requirement{srReq}, report, tplContent)
@@ -899,7 +900,7 @@ func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, ext
 		}
 		// evaluator-optimizer loop: generate -> self-review -> revise per comments, at most 2 rounds;
 		// exits on review PASS or when the LLM is unavailable.
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			critique, err := e.taskLLM(llm.TaskSpec).Complete(ctx,
 				"你是严格的架构评审。检查 spec 的完整性、与需求条目的一致性、可执行性。只输出问题列表；没有问题输出 PASS。",
 				spec)
@@ -1560,14 +1561,6 @@ func render(tpl string, vars map[string]string) string {
 		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
 	}
 	return out
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }
 
 func str(v any) string {

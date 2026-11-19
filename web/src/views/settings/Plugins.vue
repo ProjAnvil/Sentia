@@ -121,7 +121,7 @@
                   <div class="min-w-0">
                     <div class="flex items-center gap-2 flex-wrap">
                       <span class="font-semibold">{{ item.name }}</span>
-                      <span class="badge badge-ghost badge-sm font-mono">{{ item.version || '—' }}</span>
+                      <KeyBadge>{{ item.version || '—' }}</KeyBadge>
                       <span v-if="installedMap.has(item.name)" class="badge badge-sm" :class="updatable(item) ? 'badge-warning' : 'badge-neutral'">
                         {{ updatable(item) ? t('plugin.installedUpdatable', { version: item.version || 'HEAD' }) : t('plugin.installed') }}
                       </span>
@@ -206,6 +206,7 @@ import type { PluginCatalogItem, PluginItem, PluginRegistry } from '../../api/pl
 import { confirmDialog, toast } from '../../ui/feedback'
 import AppModal from '../../ui/AppModal.vue'
 import DeniedButton from '../../ui/DeniedButton.vue'
+import KeyBadge from '../../ui/KeyBadge.vue'
 import PageSkeleton from '../../ui/PageSkeleton.vue'
 import ErrorState from '../../ui/ErrorState.vue'
 import { useForm } from '../../ui/useForm'

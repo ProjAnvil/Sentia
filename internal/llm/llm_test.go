@@ -112,3 +112,59 @@ type mapGetter func(key string) string
 func (f mapGetter) GetSetting(key string) string { return f(key) }
 
 var _ = io.Discard
+
+// ---------- settings-shaped logic (cleanup coverage pass, 2026-11-20) ----------
+
+type mapSrc map[string]string
+
+func (m mapSrc) GetSetting(key string) string { return m[key] }
+
+func TestMaskOutboundRules(t *testing.T) {
+	d := &Dynamic{Src: mapSrc{"llm.mask": strings.Join([]string{"sk-[A-Za-z0-9]+", "((broken", `\bPII\w*`}, "\n")}}
+	got := d.maskOutbound("token sk-abc123 and PIIphone here")
+	if strings.Contains(got, "sk-abc123") || !strings.Contains(got, "[已脱敏]") {
+		t.Fatalf("valid rules must redact, got %q", got)
+	}
+	if strings.Contains(got, "PIIphone") {
+		t.Fatalf("the rule after an invalid line must still apply, got %q", got)
+	}
+	if got := (&Dynamic{Src: mapSrc{}}).maskOutbound("sk-1"); got != "sk-1" {
+		t.Fatalf("no mask setting must pass through, got %q", got)
+	}
+	if got := d.maskOutbound(""); got != "" {
+		t.Fatalf("empty input must stay empty, got %q", got)
+	}
+}
+
+func TestTaskSettingOverrideChain(t *testing.T) {
+	src := mapSrc{
+		"llm.base": "https://global.example/v1", "llm.key": "gk", "llm.model": "gm",
+		"llm.task.spec.base": "https://spec.example/v1", "llm.task.spec.model": "sm",
+	}
+	d := NewDynamicTask(src, "spec")
+	if got := d.setting("base"); got != "https://spec.example/v1" {
+		t.Fatalf("task base must win, got %q", got)
+	}
+	if got := d.setting("key"); got != "gk" {
+		t.Fatalf("empty task key must inherit the default, got %q", got)
+	}
+	if got := d.setting("model"); got != "sm" {
+		t.Fatalf("task model must win, got %q", got)
+	}
+	src["llm.task.spec.model"] = "   "
+	if got := d.setting("model"); got != "gm" {
+		t.Fatalf("whitespace slot value must inherit the default, got %q", got)
+	}
+	if got := NewDynamicTask(src, "release").setting("base"); got != "https://global.example/v1" {
+		t.Fatalf("unmapped task must inherit, got %q", got)
+	}
+}
+
+func TestDynamicUnavailableWithoutBase(t *testing.T) {
+	if NewDynamic(mapSrc{}).Available() {
+		t.Fatal("no llm.base setting means unavailable")
+	}
+	if !NewDynamic(mapSrc{"llm.base": "https://x.example/v1"}).Available() {
+		t.Fatal("a configured base must be available")
+	}
+}

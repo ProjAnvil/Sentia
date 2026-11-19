@@ -27,7 +27,7 @@
         <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
           <td>{{ row.title }}</td>
           <td class="max-w-44 truncate">{{ row.requirement_title }}</td>
-          <td><span class="badge badge-sm" :class="testResultBadgeClass(row.result)">{{ testResultName(row.result) }}</span></td>
+          <td><StatusBadge size="sm" :name="testResultName(row.result)" :cls="testResultBadgeClass(row.result)" /></td>
           <td class="max-w-56 truncate text-xs" :title="row.env_runtime">{{ row.env_runtime }}</td>
           <td class="text-right whitespace-nowrap">
             <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('tc.edit') }}</DeniedButton>
@@ -69,6 +69,7 @@ import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import TestCaseDialog from '../ui/TestCaseDialog.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
 import { testResultName, testResultBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 

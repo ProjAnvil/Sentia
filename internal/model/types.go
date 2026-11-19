@@ -365,8 +365,8 @@ type Defect struct {
 	Preconditions string    `json:"preconditions" gorm:"type:text"`
 	Steps         string    `json:"steps" gorm:"type:text"`
 	Expected      string    `json:"expected" gorm:"type:text"`
-	PipelineRunID int64     `json:"pipeline_run_id"` // P1 dedup key part, 0 = manual
-	TestCaseID    int64     `json:"test_case_id"`    // P1 dedup key part, 0 = none
+	PipelineRunID int64     `json:"pipeline_run_id"`                // P1 dedup key part, 0 = manual
+	TestCaseID    int64     `json:"test_case_id"`                   // P1 dedup key part, 0 = none
 	AssigneeID    int64     `json:"assignee_id"`                    // lifecycle owner, keyed by user id (2026-11-19 ruling)
 	RejectReason  string    `json:"reject_reason" gorm:"type:text"` // mandatory refusal reason (last rejection)
 	CreatedBy     string    `json:"created_by" gorm:"size:255"`
@@ -964,15 +964,15 @@ type PRDDocument struct {
 	Ext            string    `json:"ext" gorm:"size:16;not null"`            // pdf|docx|xlsx|md|txt
 	MimeType       string    `json:"mime_type" gorm:"size:128;not null"`     // whitelist mapping, never the upload header
 	Size           int64     `json:"size"`
-	SHA256         string    `json:"sha256" gorm:"size:64;index;not null"` // per-feature dedupe
-	Source         string    `json:"source" gorm:"size:16;not null"`      // upload | url
+	SHA256         string    `json:"sha256" gorm:"size:64;index;not null"`             // per-feature dedupe
+	Source         string    `json:"source" gorm:"size:16;not null"`                   // upload | url
 	Status         string    `json:"status" gorm:"size:16;not null;default:'parsing'"` // parsing|ready|failed
-	ParsedMarkdown string    `json:"parsed_markdown" gorm:"type:text"`                // product; transcription appends in place
-	Chars          int       `json:"chars"`       // product rune count
-	Tables         int       `json:"tables"`      // markdown tables extracted
-	Images         int       `json:"images"`      // images extracted (sent to transcription)
-	ImagesDone     int       `json:"images_done"` // processed (incl. degraded) — resume cursor
-	Degraded       string    `json:"degraded" gorm:"type:text"` // JSON [{"image":n,"reason":"..."}]
+	ParsedMarkdown string    `json:"parsed_markdown" gorm:"type:text"`                 // product; transcription appends in place
+	Chars          int       `json:"chars"`                                            // product rune count
+	Tables         int       `json:"tables"`                                           // markdown tables extracted
+	Images         int       `json:"images"`                                           // images extracted (sent to transcription)
+	ImagesDone     int       `json:"images_done"`                                      // processed (incl. degraded) — resume cursor
+	Degraded       string    `json:"degraded" gorm:"type:text"`                        // JSON [{"image":n,"reason":"..."}]
 	CreatedBy      string    `json:"created_by" gorm:"size:255"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`

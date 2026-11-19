@@ -324,7 +324,7 @@ func (s *Store) migrateBase() error {
 
 // backfillVecEmbedderVer stamps legacy vec_chunks rows into the local-v1 domain — every row
 // predating the embedder_ver column (NULL after the AutoMigrate ALTER; SQLite fills existing rows
-// with NULL, never '') and every zero-value write ('') was written by the local embedder. Rows
+// with NULL, never ”) and every zero-value write (”) was written by the local embedder. Rows
 // already carrying a domain (incl. rembed:*) are never touched, keeping re-runs no-ops.
 func (s *Store) backfillVecEmbedderVer() error {
 	if err := s.db.Exec(`UPDATE vec_chunks SET embedder_ver = ? WHERE embedder_ver IS NULL OR embedder_ver = ''`,

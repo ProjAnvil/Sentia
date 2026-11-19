@@ -47,7 +47,7 @@
                   <!-- feature key (mono inline — nested mini-table, copy affordance lives on the Features page) -->
                   <td class="font-mono text-xs">{{ f.key || f.id }}</td>
                   <td>{{ f.title }}</td>
-                  <td><span class="badge badge-xs" :class="featureStateBadgeClass(f.state)">{{ featureStateName(f.state) }}</span></td>
+                  <td><StatusBadge size="xs" :name="featureStateName(f.state)" :cls="featureStateBadgeClass(f.state)" /></td>
                 </tr>
               </tbody>
             </table>
@@ -152,6 +152,7 @@ import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
 import { useForm } from '../ui/useForm'
 import { fmtDate } from '../ui/format'
 import { jumpEntity } from '../ui/jump'

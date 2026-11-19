@@ -304,7 +304,7 @@ func TestHookFailureFailsCreate(t *testing.T) {
 }
 
 // TestSkipHooksBypassLeavesEmptyAndHookToleratesMapDest: SkipHooks (the sanctioned GORM
-// bypass) lands a '' row without the hook firing — the partial-index + backfill design
+// bypass) lands a ” row without the hook firing — the partial-index + backfill design
 // tolerates it; and a map destination (no struct Key field) must not panic the hook.
 func TestSkipHooksBypassLeavesEmptyAndHookToleratesMapDest(t *testing.T) {
 	db := openKeysDB(t)

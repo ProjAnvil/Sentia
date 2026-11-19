@@ -74,7 +74,7 @@
           >
             <div class="flex items-center gap-2">
               <span class="badge badge-xs badge-outline font-mono">{{ c.key }}</span>
-              <span v-if="badgeOf(c)" class="badge badge-xs" :class="badgeClass(c)">{{ badgeOf(c) }}</span>
+              <StatusBadge v-if="badgeOf(c)" size="xs" :name="badgeOf(c)" :cls="badgeClass(c)" />
             </div>
             <p class="text-sm mt-1.5 line-clamp-2">{{ c.title }}</p>
             <p v-if="c.meta?.feature_title || c.meta?.repo_name" class="text-xs text-base-content/60 mt-1 truncate">
@@ -107,6 +107,7 @@ import { api } from '../api/http'
 import { useProject } from '../stores/project'
 import ErrorState from '../ui/ErrorState.vue'
 import Icon from '../ui/Icon.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
 import {
   defectSeverityBadgeClass, defectSeverityName,
   defectStatusBadgeClass, defectStatusName,

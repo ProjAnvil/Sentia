@@ -71,11 +71,11 @@
               :title="t('defect.viewDefect', { key: row.key || `#${row.id}`, title: row.title })"
               @click="goDefect(row)"
             >
-              <span class="badge badge-ghost badge-sm font-mono mr-1">{{ row.key || `#${row.id}` }}</span>{{ row.title }}
+              <KeyBadge class="mr-1">{{ row.key || `#${row.id}` }}</KeyBadge>{{ row.title }}
             </button>
           </td>
-          <td><span class="badge badge-sm" :class="defectSeverityBadgeClass(row.severity)">{{ defectSeverityName(row.severity) }}</span></td>
-          <td><span class="badge badge-sm" :class="defectStatusBadgeClass(row.status)">{{ defectStatusName(row.status) }}</span></td>
+          <td><StatusBadge size="sm" :name="defectSeverityName(row.severity)" :cls="defectSeverityBadgeClass(row.severity)" /></td>
+          <td><StatusBadge size="sm" :name="defectStatusName(row.status)" :cls="defectStatusBadgeClass(row.status)" /></td>
           <td class="text-xs">{{ sourceName(row.source) }}</td>
           <td class="max-w-44 truncate text-xs" :title="row.feature_title">{{ row.feature_title || '—' }}</td>
           <td class="max-w-44 truncate text-xs" :title="row.repo_name">{{ row.repo_name || '—' }}</td>
@@ -193,6 +193,8 @@ import { defectUrl } from '../ui/entityKeys'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 import { useForm } from '../ui/useForm'
 import {
   DEFECT_SEVERITIES, DEFECT_STATUSES,

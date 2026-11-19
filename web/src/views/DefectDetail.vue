@@ -17,7 +17,7 @@
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
           <li><router-link to="/defects">{{ t('menu.defects') }}</router-link></li>
-          <li class="opacity-60" aria-current="page"><span class="badge badge-ghost badge-sm font-mono">{{ defect.key }}</span> {{ defect.title }}</li>
+          <li class="opacity-60" aria-current="page"><KeyBadge>{{ defect.key }}</KeyBadge> {{ defect.title }}</li>
         </ul>
       </div>
 
@@ -26,9 +26,9 @@
         <div class="card-body p-5">
           <div class="flex items-start gap-3 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap min-w-0">
-              <h3 class="text-lg font-bold truncate"><span class="badge badge-ghost badge-sm font-mono align-middle">{{ defect.key }}</span> {{ defect.title }}</h3>
-              <span class="badge" :class="defectSeverityBadgeClass(defect.severity)">{{ defectSeverityName(defect.severity) }}</span>
-              <span class="badge" :class="defectStatusBadgeClass(defect.status)">{{ defectStatusName(defect.status) }}</span>
+              <h3 class="text-lg font-bold truncate"><KeyBadge class="align-middle">{{ defect.key }}</KeyBadge> {{ defect.title }}</h3>
+              <StatusBadge :name="defectSeverityName(defect.severity)" :cls="defectSeverityBadgeClass(defect.severity)" />
+              <StatusBadge :name="defectStatusName(defect.status)" :cls="defectStatusBadgeClass(defect.status)" />
             </div>
             <!-- Flow button group per the state machine (spec §11): server rejects illegal edges with 409 -->
             <div class="flex items-center gap-2 ml-auto flex-wrap">
@@ -226,9 +226,9 @@
                 :key="e.id"
                 class="flex items-center gap-2 py-2 border-b border-base-200 last:border-0 flex-wrap"
               >
-                <span class="badge badge-sm" :class="defectStatusBadgeClass(e.from_status)">{{ defectStatusName(e.from_status) }}</span>
+                <StatusBadge size="sm" :name="defectStatusName(e.from_status)" :cls="defectStatusBadgeClass(e.from_status)" />
                 <span class="text-base-content/40" aria-hidden="true">→</span>
-                <span class="badge badge-sm" :class="defectStatusBadgeClass(e.to_status)">{{ defectStatusName(e.to_status) }}</span>
+                <StatusBadge size="sm" :name="defectStatusName(e.to_status)" :cls="defectStatusBadgeClass(e.to_status)" />
                 <span class="text-xs text-base-content/60">{{ e.actor }}</span>
                 <span class="text-xs text-base-content/40 ms-auto">{{ fmtTime(e.at) }}</span>
               </li>
@@ -356,6 +356,8 @@ import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
 import { jumpEntity } from '../ui/jump'
 import UserAvatar from '../ui/UserAvatar.vue'
 import Icon from '../ui/Icon.vue'
