@@ -135,12 +135,13 @@ test.describe('工作流页面', () => {
       await expect(actions).toContainText('当前阶段：生成测试用例')
       await expect(actions.getByRole('button', { name: '通过', exact: true })).toBeVisible()
 
-      // assign: the picker lists only testing-group members (the QA engineer) → confirm → toast
+      // assign: the picker lists only testing-group members (QA engineer + the volume-batch
+      // second tester, 2026-11-19 fixture) → confirm → toast
       await row.locator('[data-testid="wf-assign-btn"]').click()
       const select = page.locator('[data-testid="wf-assign-select"]')
       await expect(select).toBeVisible()
       const options = select.locator('option')
-      expect(await options.allTextContents()).toEqual(['测试工程师（qa@jiade.demo）'])
+      expect(await options.allTextContents()).toEqual(['测试工程师（qa@jiade.demo）', '陈测试（qa2@jiade.demo）'])
       await select.selectOption({ label: '测试工程师（qa@jiade.demo）' })
       await page.locator('[data-testid="wf-assign-confirm"]').click()
       await expectToast(page, '已指派给 测试工程师')

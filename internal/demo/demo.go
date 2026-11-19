@@ -111,6 +111,10 @@ var users = []struct {
 	// sidebar IA §3/D4：project_admin 组（项目管理）持有 material:write——
 	// 物料管理组（projects/repos/databases 菜单+CRUD）唯一非 admin 可见角色，e2e 物料可见性断言依赖此用户。
 	{"padmin@jiade.demo", "项目管理", "demo123", "project_admin"},
+	// volume pass (2026-11-19)：加厚种子的承接账号——新分片指派给王开发而非开发组长
+	// （implementation 页/kanban mine=1 的 dev 视角契约钉死在 showcase 三分片），陈测试承接缺陷注册与评论。
+	{"dev2@jiade.demo", "王开发", "demo123", "development"},
+	{"qa2@jiade.demo", "陈测试", "demo123", "testing"},
 }
 
 const prd = `# 对公账户余额查询（PRD 示例）
@@ -159,6 +163,7 @@ var serviceFiles = map[string][][2]string{
 		{"internal/domain/merchant.go", "package domain\n\n// Merchant 收单商户（MCC 分类）。\ntype Merchant struct {\n\tID   int64\n\tName string\n\tMCC  string\n}\n"},
 		{"internal/service/saga.go", "package service\n\n// SagaEngine durable 支付工作流：bank.commands 前向，失败走 core 冲正补偿。\ntype SagaEngine struct{}\n"},
 		{"internal/service/authorize.go", "package service\n\n// AuthorizeHandler 消费 risk 授权结果（bank.events risk.*）推进支付状态。\ntype AuthorizeHandler struct{}\n"},
+		{"internal/service/reconciliation.go", "package service\n\n// ReconciliationService 对账：渠道订单 × 账务流水核对，差异打标与补单。\ntype ReconciliationService struct{}\n"},
 	},
 	"risk": {
 		{"internal/domain/rule.go", "package domain\n\n// RiskRule 风控规则（表达式引擎）。\ntype RiskRule struct {\n\tID      int64\n\tName    string\n\tExpr    string\n\tEnabled bool\n}\n"},
@@ -169,6 +174,7 @@ var serviceFiles = map[string][][2]string{
 		{"internal/domain/loan.go", "package domain\n\n// Loan 借据：本金、状态机（放款→ active → overdue/settled）。\ntype Loan struct {\n\tID         int64\n\tCustomerID string\n\tPrincipal  int64\n\tStatus     string\n}\n"},
 		{"internal/domain/repayment.go", "package domain\n\n// Repayment 还款计划（到期日与金额）。\ntype Repayment struct {\n\tID     int64\n\tLoanID int64\n\tAmount int64\n\tDueAt string\n}\n"},
 		{"internal/service/approval.go", "package service\n\n// ApprovalService 贷款审批：调用风控评分后落审批结论。\ntype ApprovalService struct{}\n"},
+		{"internal/service/overdue.go", "package service\n\n// OverdueService 逾期日批：按到期日扫描借据，M1/M3 分级产出提醒指令。\ntype OverdueService struct{}\n"},
 	},
 	"reward": {
 		{"internal/domain/points.go", "package domain\n\n// PointsAccount 积分账户（事件驱动累加）。\ntype PointsAccount struct {\n\tCustomerID string\n\tBalance    int64\n}\n"},
@@ -177,6 +183,7 @@ var serviceFiles = map[string][][2]string{
 	"wealth": {
 		{"internal/domain/holding.go", "package domain\n\n// Holding 持仓（产品 × 份额，净值日终重估）。\ntype Holding struct {\n\tID         int64\n\tCustomerID string\n\tProductID  string\n\tUnits      float64\n}\n"},
 		{"internal/service/order.go", "package service\n\n// OrderService 申赎订单：T+1 确认，收益日终结算。\ntype OrderService struct{}\n"},
+		{"internal/service/pricing.go", "package service\n\n// PricingService 净值定价与收益聚合：昨日/本周/本月口径，日终重估后刷新缓存。\ntype PricingService struct{}\n"},
 	},
 }
 
@@ -186,13 +193,17 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		return err
 	}
-	// 1. 项目与迭代
+	// 1. 项目与迭代（volume pass：双 sprint——A 已收尾（10-26~11-08），B 进行中（11-16~11-29））
 	project := &model.Project{Name: "Jiade 银行微缩系统", Description: "预置 7 微服务银行系统，演示 Sentia 感知一家公司", GroupName: "development"}
 	if err := st.CreateProject(project); err != nil {
 		return err
 	}
-	sprint := &model.Sprint{ProjectID: project.ID, Name: "迭代 1", StartDate: "2026-11-09", EndDate: "2026-11-22"}
+	sprint := &model.Sprint{ProjectID: project.ID, Name: "迭代 1 · 支付账务基线", StartDate: "2026-10-26", EndDate: "2026-11-08"}
 	if err := st.CreateSprint(sprint); err != nil {
+		return err
+	}
+	sprintB := &model.Sprint{ProjectID: project.ID, Name: "迭代 2 · 财富信贷与体验", StartDate: "2026-11-16", EndDate: "2026-11-29"}
+	if err := st.CreateSprint(sprintB); err != nil {
 		return err
 	}
 	// 2. 用户
@@ -205,6 +216,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	projectRoles := map[string]string{
 		"pm@jiade.demo": "owner", "dev@jiade.demo": "maintainer", "arch@jiade.demo": "maintainer",
 		"qa@jiade.demo": "member", "ops@jiade.demo": "member",
+		"dev2@jiade.demo": "member", "qa2@jiade.demo": "member",
 	}
 	for email, role := range projectRoles {
 		mu, err := st.GetUserByEmail(email)
@@ -513,7 +525,19 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := seedCompletedShowcase(st, project.ID, sprint.ID, repoIDs); err != nil {
 		return err
 	}
-	logx.L().Info(fmt.Sprintf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d 知识库=%d组 设计物料=枚举%d+库表%d", project.ID, len(services), len(apis), len(users), feature.ID, run.ID, len(services), len(enumSeeds), len(dbDesignSeeds)))
+	// 9.1 The in-flight main feature moves to sprint B (volume narrative: 迭代 2 picked up
+	// the parked balance-query work); the two finished features stay in sprint A.
+	if err := st.DB().Model(&model.Feature{}).Where("id = ?", feature.ID).Update("iteration_id", sprintB.ID).Error; err != nil {
+		return err
+	}
+	// 10. Volume pass (2026-11-19-demo-banking-fixture spec): two-phase sprint narrative,
+	// full-column kanban boards and 5-10+ rows per sidebar page.
+	if err := seedVolume(st, project.ID, sprint.ID, sprintB.ID, repoIDs, dbIDs); err != nil {
+		return err
+	}
+	logx.L().Info(fmt.Sprintf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d 知识库=%d组 设计物料=枚举%d+库表%d（另：加厚批次 features+%d 缺陷+%d API+%d）",
+		project.ID, len(services), len(apis)+len(volAPIs), len(users), feature.ID, run.ID, len(services),
+		len(enumSeeds)+3, len(dbDesignSeeds)+2, len(volFeatures), len(volDefects), len(volAPIs)))
 	return nil
 }
 

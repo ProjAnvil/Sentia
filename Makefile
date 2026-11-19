@@ -185,11 +185,12 @@ example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=bank
 	@touch $(EXAMPLE_HOME)/.seeded
 	@echo "seeded: $(EXAMPLE_HOME) - start it: make example-serve TEMPLATE=$(TEMPLATE)"
 
-example-serve: build ## 启动场景（:8322）。无 seed 标记（含 serve 自建空壳库）先自动重灌
-	@if [ ! -f $(EXAMPLE_HOME)/.seeded ]; then \
-		echo "no seeded world at $(EXAMPLE_HOME) - seeding '$(TEMPLATE)'"; \
-		$(MAKE) --no-print-directory example TEMPLATE=$(TEMPLATE); \
-	fi
+example-serve: build ## 启动场景（:8322）。每次清空重灌（2026-11-19 裁决：示例世界不保留，永远从最新 demo seed 重建）
+	@if lsof -ti :8322 >/dev/null 2>&1; then \
+		echo "port 8322 busy — a serve is still running on this example (wiping under it corrupts its DB). Stop it first:"; \
+		echo "  lsof -ti :8322 | xargs kill"; exit 1; fi
+	@echo "reseeding '$(TEMPLATE)' from scratch (any stale world is wiped)"
+	$(MAKE) --no-print-directory example TEMPLATE=$(TEMPLATE)
 	$(BINARY) serve --addr :8322 --data $(EXAMPLE_HOME)
 
 # Integration suite (release pre-flight): fixture world at .it-home (gitignored),

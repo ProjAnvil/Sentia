@@ -65,8 +65,11 @@ func TestSeedPerceptionFixture(t *testing.T) {
 	}
 }
 
-// Enum/database designs: the confirmed/ai majority plus exactly three seeded draft
-// rows (loan enum, loan db, reward db) left pending for the confirm-flow demo.
+// Enum/database designs: the confirmed/ai majority plus the seeded draft rows left
+// pending for the confirm-flow demo. Volume pass (2026-11-19): enums add 2 confirmed
+// (wealth nav_frequency / payment transfer_channel) + 1 draft (loan overdue_level);
+// db designs MERGE the sprint-B tables into the existing wealth_db/loan_db rows, so
+// their row counts stay unchanged.
 func TestSeedDesignMaterialsFixture(t *testing.T) {
 	st := seedDemo(t)
 
@@ -87,8 +90,8 @@ func TestSeedDesignMaterialsFixture(t *testing.T) {
 			confirmedAI++
 		}
 	}
-	if drafts != 1 || confirmedAI != 5 {
-		t.Fatalf("enums: want 1 draft + 5 confirmed/ai, got %d draft + %d confirmed/ai", drafts, confirmedAI)
+	if drafts != 2 || confirmedAI != 7 {
+		t.Fatalf("enums: want 2 draft + 7 confirmed/ai, got %d draft + %d confirmed/ai", drafts, confirmedAI)
 	}
 
 	anyDBs, err := st.ListDesigns(store.DesignKindDatabase, 0)
@@ -120,4 +123,53 @@ func TestSeedDesignMaterialsFixture(t *testing.T) {
 		}
 	}
 	t.Fatalf("core_db confirmed design with ledger tables not found")
+}
+
+// TestSeedVolumeFixture: the 2026-11-19 thickening pass floors — every sidebar page
+// carries 5+ rows, the two sprints exist, and the kanban board inputs are complete
+// (defect status set + run shape set). Counts verified against the seeded temp DB.
+func TestSeedVolumeFixture(t *testing.T) {
+	st := seedDemo(t)
+	type tc struct {
+		name, sql string
+		want      int64
+	}
+	cases := []tc{
+		{"sprints", `SELECT COUNT(*) FROM sprints`, 2},
+		{"features", `SELECT COUNT(*) FROM features`, 16},
+		{"requirements", `SELECT COUNT(*) FROM requirements`, 20},
+		{"system_requirements", `SELECT COUNT(*) FROM system_requirements`, 15},
+		{"specs", `SELECT COUNT(*) FROM specs`, 20},
+		{"plans", `SELECT COUNT(*) FROM plans`, 10},
+		{"test_cases", `SELECT COUNT(*) FROM test_cases`, 16},
+		{"defects", `SELECT COUNT(*) FROM defects`, 8},
+		{"defect statuses", `SELECT COUNT(DISTINCT status) FROM defects`, 6},
+		{"releases", `SELECT COUNT(*) FROM releases`, 6},
+		{"workflow_runs", `SELECT COUNT(*) FROM workflow_runs`, 14},
+		{"pipelines", `SELECT COUNT(*) FROM agent_pipelines`, 6},
+		{"apis", `SELECT COUNT(*) FROM knot_apis`, 29},
+		{"redis keys", `SELECT COUNT(*) FROM redis_keys`, 10},
+		{"knowledge records", `SELECT COUNT(*) FROM knowledge_records`, 11},
+		{"pending archive rows", `SELECT COUNT(*) FROM knowledge_records WHERE indexed_at IS NULL`, 1},
+	}
+	for _, c := range cases {
+		var got int64
+		if err := st.DB().Raw(c.sql).Scan(&got).Error; err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got < c.want {
+			t.Fatalf("%s: want >= %d, got %d", c.name, c.want, got)
+		}
+	}
+	// Kanban run shapes: waiting at architect/testing/operations gates + paused + rejected
+	// + done coexist; the PM/DEV todo contract pins the original B1 run as the ONLY
+	// product/development waiting gate.
+	var productDevWaiting int64
+	if err := st.DB().Raw(`SELECT COUNT(*) FROM workflow_runs r JOIN workflow_nodes n ON n.run_id = r.id AND n.node_id = r.current_node
+	  WHERE r.status = 'waiting_gate' AND n.status = 'waiting_gate' AND n.gate_role IN ('product','development')`).Scan(&productDevWaiting).Error; err != nil {
+		t.Fatal(err)
+	}
+	if productDevWaiting != 1 {
+		t.Fatalf("product/development waiting gates = %d, want exactly 1 (dashboard e2e contract)", productDevWaiting)
+	}
 }

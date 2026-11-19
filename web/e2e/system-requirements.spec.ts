@@ -7,20 +7,15 @@ import { login, PM, authHeaders, tableRows, unwrap } from './helpers'
 // 筛选行为/Feature 执行 tab（用例间串行，造数用例必须排在空态用例之后）。
 // 单文件重跑安全（S6 review minor）：reuseExistingServer 复用存活后端时旧分片会残留——
 // 造数标题带 Date.now 后缀避免 strict-mode 多行命中，且每个用例开头按前缀清掉历史残留。
+// 2026-11-19 加厚批次：demo 种子现带 16 条分片（showcase 三分片 + volume 批次），空态用例
+// 改为全删——本文件字母序（s-y）在 showcase/shards/kanban/implementation 之后，先到的断言
+// 已消费完种子分片，这里清场不影响它们。
 const SR_PREFIX = 'e2e 余额查询分片'
-// T5 demo seed 的归档前置分片（feature「对公账户余额查询」×core-banking）：与 e2e 造数无关，
-// 删除只影响本页列表展示（knowledge_records 行已落库，归档 e2e 不依赖该分片行存续）。
-// The showcase shards (feature 行内转账限额管理, the fully-completed chain) are dropped too —
-// showcase.spec.ts runs before this file (sh < sy) and its panel assertions already consumed them.
-const DEMO_ARCHIVE_SR = '余额查询与缓存失效'
-const SHOWCASE_SRS = ['转账限额校验', '超限人工审核', '限额参数配置']
 async function cleanupE2eShards(page: Page) {
   const h = await authHeaders(page)
   const list = (await page.request.get('/api/system-requirements', { headers: h }).then(unwrap)) as any[]
   for (const sr of Array.isArray(list) ? list : []) {
-    if (String(sr.title || '').startsWith(SR_PREFIX) || sr.title === DEMO_ARCHIVE_SR || SHOWCASE_SRS.includes(sr.title)) {
-      await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
-    }
+    await page.request.delete(`/api/system-requirements/${sr.id}`, { headers: h })
   }
 }
 

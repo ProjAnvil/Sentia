@@ -131,8 +131,9 @@ test.describe('APIs page · microservice filter / detail / bulk delete', () => {
     await expect(repoSel).toHaveValue('0')
     await expect(box).toContainText(/将导出该范围内 \d+ 个接口/)
     // picking core-banking narrows the count to that repo's attached-group APIs
+    // (demo 13 + 2026-11-19 加厚批次 +1 → core-banking 组 4 条)
     await repoSel.selectOption({ label: 'core-banking' })
-    await expect(box).toContainText('将导出该范围内 3 个接口')
+    await expect(box).toContainText('将导出该范围内 4 个接口')
     await box.getByRole('button', { name: '取消' }).click()
     await expect(page.locator('dialog[open]')).toHaveCount(0)
   })

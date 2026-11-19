@@ -551,8 +551,11 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     padmin_menus = menu_keys(clients["project_admin"])
     qa_menus = menu_keys(clients["testing"])
     admin_menus = menu_keys(admin)
-    check(c, "features" in pm_menus and "projects" not in pm_menus and "repos" not in pm_menus,
-          f"product sees business domain only ({sorted(pm_menus & {'features', 'projects', 'repos', 'defects', 'workflows'})})")
+    # 2026-11-19 sidebar IA: materials menus (projects/repos) are read-only VISIBLE to every
+    # signed-in member — the product check is the business domain + the flagship kanban; the
+    # write side of the split lives in the write-matrix case below.
+    check(c, "features" in pm_menus and "defects" in pm_menus and "workflows" in pm_menus and "kanban" in pm_menus,
+          f"product sees business domain + flagship ({sorted(pm_menus & {'features', 'defects', 'workflows', 'kanban'})})")
     check(c, "repos" in padmin_menus and "projects" in padmin_menus,
           "project_admin sees the materials domain (repos/projects)")
     check(c, "defects" in qa_menus and "workflows" in qa_menus, "testing sees defects + workflows")
@@ -656,15 +659,20 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
             st, _ = pm.delete(f"/api/system-requirements/{srid}")
             eq(c, st, 200, "sysreq delete")
 
-    # ---- spec / plan versioning ----
+    # ---- spec / plan versioning (shard-only world, 2026-11-18 §9.4.1: specs/plans hang
+    # on system-requirement shards — the legacy whole-doc save is gone) ----
     c = case("artifacts: spec + plan version bump")
-    st, body = pm.put(f"/api/features/{fid}/spec", {"content": "# IT spec v1\nIT 内容"})
+    st, body = pm.post(f"/api/features/{fid}/system-requirements",
+                       {"title": "IT 分片", "repo_id": repos[0]["id"], "description": "shard for spec/plan versions"})
+    eq(c, st, 200, "sysreq create for artifacts")
+    art_srid = body["data"]["id"]
+    st, body = pm.put(f"/api/features/{fid}/spec", {"content": "# IT spec v1\nIT 内容", "system_requirement_id": art_srid})
     eq(c, st, 200, "spec save")
     v1 = body["data"].get("version")
-    st, body = pm.put(f"/api/features/{fid}/spec", {"content": "# IT spec v2\nIT 内容更新"})
+    st, body = pm.put(f"/api/features/{fid}/spec", {"content": "# IT spec v2\nIT 内容更新", "system_requirement_id": art_srid})
     v2 = body["data"].get("version")
     check(c, v2 == (v1 or 0) + 1, f"version bump {v1}->{v2}")
-    st, body = pm.put(f"/api/features/{fid}/plan", {"content": "# IT plan v1"})
+    st, body = pm.put(f"/api/features/{fid}/plan", {"content": "# IT plan v1", "system_requirement_id": art_srid})
     eq(c, st, 200, "plan save")
     st, body = pm.get(f"/api/features/{fid}/specs")
     check(c, st == 200 and len(body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])) >= 2,
