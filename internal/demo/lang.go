@@ -6,7 +6,10 @@
 // guards the parity on the counts the fixture tests pin.
 package demo
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Lang selects the demo seed content language (demo --lang flag).
 type Lang string
@@ -17,11 +20,26 @@ const (
 )
 
 // ParseLang resolves a --lang flag value; empty means the English default.
+// Locale-shaped values normalize too ($LANG copies like en_US.UTF-8, zh-CN,
+// zh_CN@pinyin → en / zhcn): strip the codeset after "." and the modifier after
+// "@", unify "-" to "_", then match the primary language subtag.
 func ParseLang(s string) (Lang, error) {
 	switch s {
 	case "", string(LangEN):
 		return LangEN, nil
 	case string(LangZhCN):
+		return LangZhCN, nil
+	}
+	norm := s
+	if i := strings.IndexAny(norm, ".@"); i >= 0 {
+		norm = norm[:i]
+	}
+	norm = strings.ReplaceAll(norm, "-", "_")
+	base, _, _ := strings.Cut(norm, "_")
+	switch strings.ToLower(base) {
+	case "en":
+		return LangEN, nil
+	case "zh":
 		return LangZhCN, nil
 	}
 	return "", fmt.Errorf("unsupported demo language %q (want en|zhcn)", s)
