@@ -113,9 +113,9 @@ func TestSeedEnglishWorld(t *testing.T) {
 func TestSeedLanguageParity(t *testing.T) {
 	counts := func(st *store.Store) map[string]int64 {
 		out := map[string]int64{}
-		tables := []string{"sprints", "features", "requirements", "system_requirements", "specs",
-			"plans", "test_cases", "defects", "releases", "workflow_runs", "agent_pipelines",
-			"knot_apis", "redis_keys", "knowledge_records", "chat_sessions", "users"}
+		tables := []string{"app_flow_sprints", "app_flow_features", "app_flow_requirements", "app_flow_system_requirements", "app_flow_specs",
+			"app_flow_plans", "app_quality_test_cases", "app_quality_defects", "app_flow_releases", "app_flow_runs", "app_agent_pipelines",
+			"knot_apis", "app_design_redis_keys", "app_kb_archives", "app_chat_sessions", "sys_auth_users"}
 		for _, tbl := range tables {
 			var n int64
 			if err := st.DB().Table(tbl).Count(&n).Error; err != nil {

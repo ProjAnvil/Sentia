@@ -23,7 +23,7 @@ func openKnowledgeStore(t *testing.T) *Store {
 	return s
 }
 
-// krCount returns the total number of knowledge_records rows.
+// krCount returns the total number of app_kb_archives rows.
 func krCount(t *testing.T, s *Store) int64 {
 	t.Helper()
 	var n int64
@@ -186,7 +186,7 @@ func seedSpecRow(t *testing.T, s *Store, featureID int64, srID *int64, content s
 	if frozen {
 		f = 1
 	}
-	if err := s.db.Exec(`INSERT INTO specs(feature_id, system_requirement_id, content, version, frozen, created_at)
+	if err := s.db.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, frozen, created_at)
 		VALUES(?,?,?,?,?,?)`, featureID, srID, content, version, f, Now()).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -256,19 +256,19 @@ func TestIndexKnowledgeRecordNoBackfillOnFailure(t *testing.T) {
 }
 
 // okEmbedder is the healthy counterpart of errEmbedder: a zero vector per call. Combined with the
-// plain-table vec_chunks_vec stand-in below it lets the *success* half of the index write path
+// plain-table app_chat_vec_chunks_vec stand-in below it lets the *success* half of the index write path
 // (indexed_at backfill, sweep counting) run under OpenPlain — vec0's MATCH search stays e2e-only.
 type okEmbedder struct{}
 
 func (okEmbedder) Dim() int                        { return EmbedDim }
 func (okEmbedder) Embed(string) ([]float32, error) { return make([]float32, EmbedDim), nil }
 
-// fakeVecTable pre-creates vec_chunks_vec as a plain stand-in table: IndexEntity only issues
+// fakeVecTable pre-creates app_chat_vec_chunks_vec as a plain stand-in table: IndexEntity only issues
 // rowid-keyed INSERT/DELETE against it, both satisfiable by a regular table, so the success path
 // becomes testable without the vec0 module (which test binaries cannot load).
 func fakeVecTable(t *testing.T, s *Store) {
 	t.Helper()
-	if err := s.db.Exec(`CREATE TABLE vec_chunks_vec (rowid INTEGER PRIMARY KEY, embedding BLOB)`).Error; err != nil {
+	if err := s.db.Exec(`CREATE TABLE app_chat_vec_chunks_vec (rowid INTEGER PRIMARY KEY, embedding BLOB)`).Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -300,7 +300,7 @@ func TestIndexKnowledgeRecordSuccessBackfills(t *testing.T) {
 		t.Fatal("indexed_at not backfilled after a successful index write")
 	}
 	var chunks int64
-	if err := s.db.Table("vec_chunks").
+	if err := s.db.Table("app_chat_vec_chunks").
 		Where("entity_type = ? AND entity_id = ?", "archive", rec.ID).Count(&chunks).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestSweepPendingIndexRecordsCountsIndexed(t *testing.T) {
 func TestSweepPendingIndexRecords(t *testing.T) {
 	s := openKnowledgeStore(t)
 	// Two pending rows (indexed_at NULL). The success path (n=2, indexed_at set) cannot run under
-	// OpenPlain — the vec_chunks_vec insert fails and rolls back — and is left to e2e/manual checks.
+	// OpenPlain — the app_chat_vec_chunks_vec insert fails and rolls back — and is left to e2e/manual checks.
 	for i, cs := range []string{"c1", "c2"} {
 		created, err := s.SaveKnowledgeRecord(&model.KnowledgeRecord{
 			SourceType: "frozen_spec", SourceID: int64(i + 1), FeatureID: 4,

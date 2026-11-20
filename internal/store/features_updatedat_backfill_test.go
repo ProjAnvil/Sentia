@@ -40,7 +40,7 @@ func seedLegacyFeatures(t *testing.T, path string) {
 	// Row 1: the legacy shape under test — UTC created_at (CreateFeature precedent)
 	// beside a local-offset updated_at written by pre-branch auto-touch. Fractional
 	// seconds included: RFC3339Nano is the driver's actual storage format.
-	if err := db.Exec(`INSERT INTO features (project_id, title, state, created_at, updated_at) VALUES
+	if err := db.Exec(`INSERT INTO app_flow_features (project_id, title, state, created_at, updated_at) VALUES
 	  (0, 'legacy-local', 'released', '2026-02-03T04:05:06Z', '2026-03-04T05:06:07.123456789+08:00'),
 	  (0, 'already-utc', 'draft',   '2026-01-01T00:00:00Z', '2026-01-01T01:02:03Z')`).Error; err != nil {
 		t.Fatalf("seed rows: %v", err)
@@ -54,7 +54,7 @@ func seedLegacyFeatures(t *testing.T, path string) {
 func rawFeatureUpdatedAt(t *testing.T, s *Store, id int64) string {
 	t.Helper()
 	var raw string
-	if err := s.DB().Raw(`SELECT updated_at FROM features WHERE id = ?`, id).Scan(&raw).Error; err != nil {
+	if err := s.DB().Raw(`SELECT updated_at FROM app_flow_features WHERE id = ?`, id).Scan(&raw).Error; err != nil {
 		t.Fatalf("read raw features.updated_at: %v", err)
 	}
 	return raw
@@ -95,7 +95,7 @@ func TestFeaturesUpdatedAtBackfill(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if err := s2.DB().Exec(`UPDATE features SET updated_at = '2026-05-05T05:05:05+08:00' WHERE id = 1`).Error; err != nil {
+	if err := s2.DB().Exec(`UPDATE app_flow_features SET updated_at = '2026-05-05T05:05:05+08:00' WHERE id = 1`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := s2.Close(); err != nil {

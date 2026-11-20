@@ -119,8 +119,8 @@ func TestGetReleaseDetailKeyChainEdges(t *testing.T) {
 	if err := st.CreateFeature(f); err != nil {
 		t.Fatal(err)
 	}
-	_ = st.DB().Exec("UPDATE projects SET key = '' WHERE id = ?", proj.ID).Error
-	_ = st.DB().Exec("UPDATE features SET key = '' WHERE id = ?", f.ID).Error
+	_ = st.DB().Exec("UPDATE app_org_projects SET key = '' WHERE id = ?", proj.ID).Error
+	_ = st.DB().Exec("UPDATE app_flow_features SET key = '' WHERE id = ?", f.ID).Error
 	rel := &model.Release{FeatureID: f.ID, Version: "v0.1", Status: "draft"}
 	if err := st.CreateRelease(rel); err != nil {
 		t.Fatal(err)
@@ -152,14 +152,14 @@ func TestRunEngineOfLegacyRunsFallBackToLiveSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Exec("UPDATE workflow_runs SET engines = '' WHERE id = ?", run.ID).Error; err != nil {
+	if err := st.DB().Exec("UPDATE app_flow_runs SET engines = '' WHERE id = ?", run.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got := st.RunEngineOf(run.ID, "spec"); got != GenEngineTemplate {
 		t.Fatalf("legacy run must fall back to the live setting, got %s", got)
 	}
 	// Corrupt JSON also falls back rather than erroring.
-	if err := st.DB().Exec("UPDATE workflow_runs SET engines = '{bad json' WHERE id = ?", run.ID).Error; err != nil {
+	if err := st.DB().Exec("UPDATE app_flow_runs SET engines = '{bad json' WHERE id = ?", run.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got := st.RunEngineOf(run.ID, "plan"); got != GenEngineSuperpowers {

@@ -101,11 +101,11 @@ func (s *Store) KanbanPMBoard(projectIDs []int64, all bool, mineName string) ([]
 		ProjectKey    string    `gorm:"column:project_key"`
 		RequirementAt time.Time `gorm:"column:requirement_at"`
 	}
-	q := s.db.Table("requirements AS q").
+	q := s.db.Table("app_flow_requirements AS q").
 		Select(`q.id, q.key, q.title, q.feature_id, f.key AS feature_key, f.title AS feature_title,
 		  f.created_by AS feature_owner, p.key AS project_key, q.created_at AS requirement_at`).
-		Joins("JOIN features f ON f.id = q.feature_id").
-		Joins("JOIN projects p ON p.id = f.project_id").
+		Joins("JOIN app_flow_features f ON f.id = q.feature_id").
+		Joins("JOIN app_org_projects p ON p.id = f.project_id").
 		Order("q.feature_id DESC, q.id")
 	if !all {
 		if len(projectIDs) == 0 {
@@ -231,10 +231,10 @@ func (s *Store) KanbanQABoard(projectIDs []int64, all bool, mineName string, min
 		FeatureKey string `gorm:"column:feature_key"`
 		ProjectKey string `gorm:"column:project_key"`
 	}
-	q := s.db.Table("defects AS d").
+	q := s.db.Table("app_quality_defects AS d").
 		Select(`d.*, f.key AS feature_key, p.key AS project_key`).
-		Joins("JOIN features f ON f.id = d.feature_id").
-		Joins("JOIN projects p ON p.id = f.project_id").
+		Joins("JOIN app_flow_features f ON f.id = d.feature_id").
+		Joins("JOIN app_org_projects p ON p.id = f.project_id").
 		Where("d.feature_id > 0"). // defensive: unanchored defects are invisible (spec §6.7)
 		Order("d.updated_at DESC, d.id DESC")
 	if !all {

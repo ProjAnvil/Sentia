@@ -138,7 +138,7 @@ func TestListReposPageLegacyDB(t *testing.T) {
 	pageOrphanRepo(t, s, "legacy-b")
 
 	// Degrade to the pre-D1 schema: drop updated_at by table rebuild.
-	if err := s.db.Exec(`CREATE TABLE repos_old AS SELECT id, project_id, name, url, local_path, last_head, token_enc, branch_strategy, default_branch, description, created_at FROM repos; DROP TABLE repos; ALTER TABLE repos_old RENAME TO repos;`).Error; err != nil {
+	if err := s.db.Exec(`CREATE TABLE repos_old AS SELECT id, project_id, name, url, local_path, last_head, token_enc, branch_strategy, default_branch, description, created_at FROM app_material_repos; DROP TABLE app_material_repos; ALTER TABLE repos_old RENAME TO app_material_repos;`).Error; err != nil {
 		t.Fatalf("schema downgrade: %v", err)
 	}
 	// A fresh open AutoMigrates the column back; emulate that on the open handle.

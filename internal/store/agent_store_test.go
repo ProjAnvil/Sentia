@@ -501,7 +501,7 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	if err := s.ReviewPipeline(old.ID, true, "ok", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`UPDATE agent_pipelines SET finished_at = '2020-01-02 03:04:05' WHERE id = ?`, old.ID).Error; err != nil {
+	if err := db.Exec(`UPDATE app_agent_pipelines SET finished_at = '2020-01-02 03:04:05' WHERE id = ?`, old.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -655,7 +655,7 @@ func TestGetSpecVersion(t *testing.T) {
 	s := openAgentStore(t)
 	db := s.DB()
 	// specs/plans are raw tables (store.go rawTables); the test DB is built by hand (including the P1 shard columns).
-	if err := db.Exec(`CREATE TABLE IF NOT EXISTS specs (
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS app_flow_specs (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  system_requirement_id INTEGER,
@@ -665,7 +665,7 @@ func TestGetSpecVersion(t *testing.T) {
 	  created_at TEXT NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`CREATE TABLE IF NOT EXISTS plans (
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS app_flow_plans (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  system_requirement_id INTEGER,
@@ -682,17 +682,17 @@ func TestGetSpecVersion(t *testing.T) {
 		{1, 1, true}, {1, 2, false}, {2, 1, false},
 	}
 	for _, r := range specRows {
-		if err := db.Exec(`INSERT INTO specs(feature_id, content, version, frozen, created_at) VALUES(?,?,?,?,?)`,
+		if err := db.Exec(`INSERT INTO app_flow_specs(feature_id, content, version, frozen, created_at) VALUES(?,?,?,?,?)`,
 			r.fid, "spec-f"+strconv.FormatInt(r.fid, 10)+"-v"+strconv.Itoa(r.version),
 			r.version, r.frozen, Now()).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Exec(`INSERT INTO plans(feature_id, content, version, created_at) VALUES(1,?,?,?)`,
+	if err := db.Exec(`INSERT INTO app_flow_plans(feature_id, content, version, created_at) VALUES(1,?,?,?)`,
 		"plan-v1", 1, Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO plans(feature_id, content, version, created_at) VALUES(1,?,?,?)`,
+	if err := db.Exec(`INSERT INTO app_flow_plans(feature_id, content, version, created_at) VALUES(1,?,?,?)`,
 		"plan-v2", 2, Now()).Error; err != nil {
 		t.Fatal(err)
 	}

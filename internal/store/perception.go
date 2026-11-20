@@ -47,10 +47,10 @@ func (s *Store) EnqueuePerception(repoID int64, kinds []string) (int64, error) {
 		}
 	}
 	var id int64
-	err := s.db.Raw(`INSERT INTO perception_tasks (repo_id, kinds, status, created_at)
+	err := s.db.Raw(`INSERT INTO app_material_perception_tasks (repo_id, kinds, status, created_at)
 		SELECT ?, ?, ?, ?
 		WHERE NOT EXISTS (
-			SELECT 1 FROM perception_tasks
+			SELECT 1 FROM app_material_perception_tasks
 			WHERE repo_id = ? AND status IN (?, ?))
 		RETURNING id`,
 		repoID, strings.Join(kinds, ","), perceptionStatusQueued, Now(),
@@ -72,9 +72,9 @@ func (s *Store) ClaimNextPerception() (*model.PerceptionTask, error) {
 	var claimed model.PerceptionTask
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var id int64
-		if err := tx.Raw(`UPDATE perception_tasks
+		if err := tx.Raw(`UPDATE app_material_perception_tasks
 			SET status='running', started_at=?
-			WHERE id = (SELECT id FROM perception_tasks WHERE status='queued' ORDER BY id LIMIT 1)
+			WHERE id = (SELECT id FROM app_material_perception_tasks WHERE status='queued' ORDER BY id LIMIT 1)
 			RETURNING id`, Now()).Scan(&id).Error; err != nil {
 			return err
 		}
@@ -214,17 +214,17 @@ func (s *Store) EnqueuePerceptionBatch(repoIDs []int64, kinds []string, batchID 
 			}
 		} else {
 			var maxBatch int64
-			if err := tx.Raw(`SELECT COALESCE(MAX(batch_id), 0) FROM perception_tasks`).Scan(&maxBatch).Error; err != nil {
+			if err := tx.Raw(`SELECT COALESCE(MAX(batch_id), 0) FROM app_material_perception_tasks`).Scan(&maxBatch).Error; err != nil {
 				return err
 			}
 			target = maxBatch + 1
 		}
 		for _, repoID := range repoIDs {
 			var id int64
-			if err := tx.Raw(`INSERT INTO perception_tasks (repo_id, kinds, status, batch_id, created_at)
+			if err := tx.Raw(`INSERT INTO app_material_perception_tasks (repo_id, kinds, status, batch_id, created_at)
 				SELECT ?, ?, ?, ?, ?
 				WHERE NOT EXISTS (
-					SELECT 1 FROM perception_tasks
+					SELECT 1 FROM app_material_perception_tasks
 					WHERE repo_id = ? AND status IN (?, ?))
 				RETURNING id`,
 				repoID, joined, perceptionStatusQueued, target, Now(),
@@ -377,7 +377,7 @@ func (s *Store) repoNames(repoIDs []int64) map[int64]string {
 		ID   int64
 		Name string
 	}
-	if err := s.db.Table("repos").Select("id, name").Where("id IN ?", repoIDs).Scan(&rows).Error; err != nil {
+	if err := s.db.Table("app_material_repos").Select("id, name").Where("id IN ?", repoIDs).Scan(&rows).Error; err != nil {
 		return names
 	}
 	for _, r := range rows {

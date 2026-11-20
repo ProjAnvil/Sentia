@@ -87,9 +87,9 @@ func (f *fakeRunStore) ClaimPipeline(runnerID string) (*model.AgentPipeline, err
 	var claimed model.AgentPipeline
 	err := f.db.Transaction(func(tx *gorm.DB) error {
 		var id int64
-		if err := tx.Raw(`UPDATE agent_pipelines
+		if err := tx.Raw(`UPDATE app_agent_pipelines
 			SET status='dispatching', stage='dispatching', started_at=?, heartbeat_at=?
-			WHERE id = (SELECT id FROM agent_pipelines WHERE status='queued' ORDER BY id LIMIT 1)
+			WHERE id = (SELECT id FROM app_agent_pipelines WHERE status='queued' ORDER BY id LIMIT 1)
 			RETURNING id`, time.Now().UTC(), time.Now().UTC()).Scan(&id).Error; err != nil {
 			return err
 		}

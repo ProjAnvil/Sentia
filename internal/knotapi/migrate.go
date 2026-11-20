@@ -104,12 +104,12 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 	}
 	// RepoID -> repo name (group name); deleted repos get a "repo-<id>" placeholder so no data is lost.
 	names := map[int64]string{}
-	if db.Migrator().HasTable("repos") {
+	if db.Migrator().HasTable(model.TableAppMaterialRepos) {
 		rows := []struct {
 			ID   int64
 			Name string
 		}{}
-		if err := db.Table("repos").Select("id, name").Scan(&rows).Error; err != nil {
+		if err := db.Table("app_material_repos").Select("id, name").Scan(&rows).Error; err != nil {
 			return fmt.Errorf("read repos: %w", err)
 		}
 		for _, r := range rows {
@@ -165,14 +165,14 @@ func MigrateLegacyAPIs(db *gorm.DB) error {
 //
 // server.New calls it after MigrateLegacyAPIs.
 func BackfillRepoGroups(db *gorm.DB) error {
-	if !db.Migrator().HasTable("repos") || !db.Migrator().HasTable(knotmodels.Group{}.TableName()) {
+	if !db.Migrator().HasTable(model.TableAppMaterialRepos) || !db.Migrator().HasTable(knotmodels.Group{}.TableName()) {
 		return nil
 	}
 	var repos []struct {
 		ID   int64
 		Name string
 	}
-	if err := db.Table("repos").Select("id, name").Find(&repos).Error; err != nil {
+	if err := db.Table("app_material_repos").Select("id, name").Find(&repos).Error; err != nil {
 		return fmt.Errorf("read repos: %w", err)
 	}
 	if len(repos) == 0 {

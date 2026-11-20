@@ -100,7 +100,7 @@ func TestDeleteFeatureAtomicOnCascadeFailure(t *testing.T) {
 	if err := s.DB().Create(&model.FeatureRepo{FeatureID: f1.ID, RepoID: r1.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Exec("DROP TABLE feature_repos").Error; err != nil {
+	if err := s.DB().Exec("DROP TABLE app_flow_feature_repos").Error; err != nil {
 		t.Fatal(err)
 	}
 

@@ -69,11 +69,11 @@ type FrozenSpecRow struct {
 func (s *Store) LatestFrozenSpecShards(featureID int64) ([]FrozenSpecRow, error) {
 	out := []FrozenSpecRow{}
 	err := s.db.Raw(`SELECT s.id, s.system_requirement_id, s.content, s.version
-	  FROM specs s
+	  FROM app_flow_specs s
 	  WHERE s.feature_id = ?
 	    AND s.system_requirement_id IS NOT NULL
 	    AND s.frozen = 1
-	    AND s.version = (SELECT MAX(s2.version) FROM specs s2
+	    AND s.version = (SELECT MAX(s2.version) FROM app_flow_specs s2
 	      WHERE s2.feature_id = s.feature_id
 	        AND s2.system_requirement_id = s.system_requirement_id
 	        AND s2.frozen = 1)

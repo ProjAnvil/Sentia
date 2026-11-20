@@ -1,6 +1,6 @@
 // Package store: RAG vector index (D1) — the material graph and chatbot share one index layer.
 // Retrieval is RBAC-constrained (D4): chunks record allowed_roles; an empty array means visible to everyone.
-// Vectors live in the sqlite-vec virtual table vec_chunks_vec; GORM manages only the chunk primary table.
+// Vectors live in the sqlite-vec virtual table app_chat_vec_chunks_vec; GORM manages only the chunk primary table.
 package store
 
 import (
@@ -42,7 +42,7 @@ func embedderVersion(emb Embedder) string {
 	return LocalEmbedderVersion
 }
 
-// domainFilter builds the vec_chunks domain predicate injected into every search JOIN (phase-2
+// domainFilter builds the app_chat_vec_chunks domain predicate injected into every search JOIN (phase-2
 // domain isolation: vectors from different embedder generations never mix in retrieval). Extracted
 // as a pure constructor so tests can assert the SQL itself — vec0 is unavailable in test binaries.
 // The version is embedder-defined (never user input); single quotes are stripped anyway so a
@@ -267,10 +267,10 @@ func (s *Store) IndexEntity(src ChunkSource) error {
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var ids []int64
-		tx.Table("vec_chunks").Where("entity_type = ? AND entity_id = ? AND embedder_ver = ?", src.EntityType, src.EntityID, ver).
+		tx.Table("app_chat_vec_chunks").Where("entity_type = ? AND entity_id = ? AND embedder_ver = ?", src.EntityType, src.EntityID, ver).
 			Pluck("id", &ids)
 		if len(ids) > 0 {
-			tx.Exec(`DELETE FROM vec_chunks_vec WHERE rowid IN ?`, ids)
+			tx.Exec(`DELETE FROM app_chat_vec_chunks_vec WHERE rowid IN ?`, ids)
 		}
 		tx.Where("entity_type = ? AND entity_id = ? AND embedder_ver = ?", src.EntityType, src.EntityID, ver).Delete(&model.VecChunk{})
 		for _, ch := range chunks {
@@ -289,7 +289,7 @@ func (s *Store) IndexEntity(src ChunkSource) error {
 			if err := tx.Create(&chunk).Error; err != nil {
 				return err
 			}
-			if err := tx.Exec(`INSERT INTO vec_chunks_vec(rowid, embedding) VALUES(?,?)`, chunk.ID, blob).Error; err != nil {
+			if err := tx.Exec(`INSERT INTO app_chat_vec_chunks_vec(rowid, embedding) VALUES(?,?)`, chunk.ID, blob).Error; err != nil {
 				return err
 			}
 		}
@@ -300,10 +300,10 @@ func (s *Store) IndexEntity(src ChunkSource) error {
 // RemoveIndex deletes a material's index.
 func (s *Store) RemoveIndex(entityType string, entityID int64) error {
 	var ids []int64
-	s.db.Table("vec_chunks").Where("entity_type = ? AND entity_id = ?", entityType, entityID).
+	s.db.Table("app_chat_vec_chunks").Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		Pluck("id", &ids)
 	if len(ids) > 0 {
-		s.db.Exec(`DELETE FROM vec_chunks_vec WHERE rowid IN ?`, ids)
+		s.db.Exec(`DELETE FROM app_chat_vec_chunks_vec WHERE rowid IN ?`, ids)
 	}
 	return s.db.Where("entity_type = ? AND entity_id = ?", entityType, entityID).Delete(&model.VecChunk{}).Error
 }
@@ -337,7 +337,7 @@ func (s *Store) Search(query string, userGroups []string, boostTypes []string, k
 		return nil, err
 	}
 	rows, err := s.db.Raw(`SELECT c.id, c.entity_type, c.entity_id, c.title, c.chunk_text, c.allowed_roles, v.distance
-	  FROM vec_chunks_vec v JOIN vec_chunks c ON c.id = v.rowid
+	  FROM app_chat_vec_chunks_vec v JOIN app_chat_vec_chunks c ON c.id = v.rowid
 	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type != 'chat' AND `+domainFilter(ver)+`
 	  ORDER BY v.distance`, blob, k*4).Rows()
 	if err != nil {
@@ -400,9 +400,9 @@ func (s *Store) SearchInSession(sessionID int64, query string, k int) ([]SearchC
 		return nil, err
 	}
 	rows, err := s.db.Raw(`SELECT c.id, c.entity_id, c.title, c.chunk_text, v.distance
-	  FROM vec_chunks_vec v JOIN vec_chunks c ON c.id = v.rowid
+	  FROM app_chat_vec_chunks_vec v JOIN app_chat_vec_chunks c ON c.id = v.rowid
 	  WHERE v.embedding MATCH ? AND k = ? AND c.entity_type = 'chat' AND `+domainFilter(ver)+`
-	    AND c.entity_id IN (SELECT id FROM chat_messages WHERE session_id = ?)
+	    AND c.entity_id IN (SELECT id FROM app_chat_messages WHERE session_id = ?)
 	  ORDER BY v.distance`, blob, k*2, sessionID).Rows()
 	if err != nil {
 		return nil, err
@@ -449,17 +449,17 @@ func (s *Store) IndexChatMessage(msgID int64, content string) {
 	if err := s.db.Create(&chunk).Error; err != nil {
 		return
 	}
-	_ = s.db.Exec(`INSERT INTO vec_chunks_vec(rowid, embedding) VALUES(?,?)`, chunk.ID, blob).Error
+	_ = s.db.Exec(`INSERT INTO app_chat_vec_chunks_vec(rowid, embedding) VALUES(?,?)`, chunk.ID, blob).Error
 }
 
 // PruneChatChunks prunes message vectors outside the compaction window.
 func (s *Store) PruneChatChunks(sessionID int64, beforeID int64) {
 	var ids []int64
-	s.db.Table("vec_chunks").Where("entity_type = 'chat' AND entity_id IN (?)",
-		s.db.Table("chat_messages").Select("id").Where("session_id = ? AND id < ?", sessionID, beforeID)).
+	s.db.Table("app_chat_vec_chunks").Where("entity_type = 'chat' AND entity_id IN (?)",
+		s.db.Table("app_chat_messages").Select("id").Where("session_id = ? AND id < ?", sessionID, beforeID)).
 		Pluck("id", &ids)
 	if len(ids) > 0 {
-		s.db.Exec(`DELETE FROM vec_chunks_vec WHERE rowid IN ?`, ids)
+		s.db.Exec(`DELETE FROM app_chat_vec_chunks_vec WHERE rowid IN ?`, ids)
 		s.db.Where("entity_type = 'chat' AND id IN ?", ids).Delete(&model.VecChunk{})
 	}
 }
@@ -477,10 +477,10 @@ func intersect(a, b []string) bool {
 
 // ReindexAll rebuilds the full index (collect walks all materials and calls emit).
 func (s *Store) ReindexAll(collect func(emit func(ChunkSource) error) error) error {
-	if err := s.db.Exec(`DELETE FROM vec_chunks_vec`).Error; err != nil {
+	if err := s.db.Exec(`DELETE FROM app_chat_vec_chunks_vec`).Error; err != nil {
 		return fmt.Errorf("clear vector table: %w", err)
 	}
-	if err := s.db.Exec(`DELETE FROM vec_chunks`).Error; err != nil {
+	if err := s.db.Exec(`DELETE FROM app_chat_vec_chunks`).Error; err != nil {
 		return err
 	}
 	return collect(s.IndexEntity)
@@ -492,7 +492,7 @@ func (s *Store) ReindexAll(collect func(emit func(ChunkSource) error) error) err
 // empty source domain means there is nothing to migrate.
 func (s *Store) CountDomainChunks(ver string) int64 {
 	var n int64
-	if err := s.db.Raw(`SELECT COUNT(*) FROM vec_chunks WHERE embedder_ver = ? AND entity_type <> 'chat'`, ver).
+	if err := s.db.Raw(`SELECT COUNT(*) FROM app_chat_vec_chunks WHERE embedder_ver = ? AND entity_type <> 'chat'`, ver).
 		Scan(&n).Error; err != nil {
 		return 0
 	}
@@ -512,12 +512,12 @@ type domainChunk struct {
 
 // collectDomainChunks selects every material chunk of one retrieval domain (copy-based rebuild,
 // step 1). Chat message vectors are skipped — they belong to in-session memory, not the material
-// index. Reads touch only the plain vec_chunks table (no vec0), so this half is unit-testable on
+// index. Reads touch only the plain app_chat_vec_chunks table (no vec0), so this half is unit-testable on
 // OpenPlain databases.
 func (s *Store) collectDomainChunks(from string) ([]domainChunk, error) {
 	var out []domainChunk
 	if err := s.db.Raw(`SELECT id, entity_type, entity_id, title, chunk_text, allowed_roles
-	  FROM vec_chunks WHERE embedder_ver = ? AND entity_type <> 'chat' ORDER BY id`, from).
+	  FROM app_chat_vec_chunks WHERE embedder_ver = ? AND entity_type <> 'chat' ORDER BY id`, from).
 		Scan(&out).Error; err != nil {
 		return nil, fmt.Errorf("collect %s domain chunks: %w", from, err)
 	}
@@ -561,7 +561,7 @@ func (s *Store) ReindexDomain(from, to string) error {
 			if err := tx.Create(&row).Error; err != nil {
 				return fmt.Errorf("copy %s/%d chunk row: %w", ch.EntityType, ch.EntityID, err)
 			}
-			if err := tx.Exec(`INSERT INTO vec_chunks_vec(rowid, embedding) VALUES(?,?)`, row.ID, blob).Error; err != nil {
+			if err := tx.Exec(`INSERT INTO app_chat_vec_chunks_vec(rowid, embedding) VALUES(?,?)`, row.ID, blob).Error; err != nil {
 				return fmt.Errorf("copy %s/%d vector row: %w", ch.EntityType, ch.EntityID, err)
 			}
 		}

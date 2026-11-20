@@ -135,22 +135,22 @@ func TestSeedVolumeFixture(t *testing.T) {
 		want      int64
 	}
 	cases := []tc{
-		{"sprints", `SELECT COUNT(*) FROM sprints`, 2},
-		{"features", `SELECT COUNT(*) FROM features`, 16},
-		{"requirements", `SELECT COUNT(*) FROM requirements`, 20},
-		{"system_requirements", `SELECT COUNT(*) FROM system_requirements`, 15},
-		{"specs", `SELECT COUNT(*) FROM specs`, 20},
-		{"plans", `SELECT COUNT(*) FROM plans`, 10},
-		{"test_cases", `SELECT COUNT(*) FROM test_cases`, 16},
-		{"defects", `SELECT COUNT(*) FROM defects`, 8},
-		{"defect statuses", `SELECT COUNT(DISTINCT status) FROM defects`, 6},
-		{"releases", `SELECT COUNT(*) FROM releases`, 6},
-		{"workflow_runs", `SELECT COUNT(*) FROM workflow_runs`, 14},
-		{"pipelines", `SELECT COUNT(*) FROM agent_pipelines`, 6},
+		{"sprints", `SELECT COUNT(*) FROM app_flow_sprints`, 2},
+		{"features", `SELECT COUNT(*) FROM app_flow_features`, 16},
+		{"requirements", `SELECT COUNT(*) FROM app_flow_requirements`, 20},
+		{"system_requirements", `SELECT COUNT(*) FROM app_flow_system_requirements`, 15},
+		{"specs", `SELECT COUNT(*) FROM app_flow_specs`, 20},
+		{"plans", `SELECT COUNT(*) FROM app_flow_plans`, 10},
+		{"test_cases", `SELECT COUNT(*) FROM app_quality_test_cases`, 16},
+		{"defects", `SELECT COUNT(*) FROM app_quality_defects`, 8},
+		{"defect statuses", `SELECT COUNT(DISTINCT status) FROM app_quality_defects`, 6},
+		{"releases", `SELECT COUNT(*) FROM app_flow_releases`, 6},
+		{"workflow_runs", `SELECT COUNT(*) FROM app_flow_runs`, 14},
+		{"pipelines", `SELECT COUNT(*) FROM app_agent_pipelines`, 6},
 		{"apis", `SELECT COUNT(*) FROM knot_apis`, 29},
-		{"redis keys", `SELECT COUNT(*) FROM redis_keys`, 10},
-		{"knowledge records", `SELECT COUNT(*) FROM knowledge_records`, 11},
-		{"pending archive rows", `SELECT COUNT(*) FROM knowledge_records WHERE indexed_at IS NULL`, 1},
+		{"redis keys", `SELECT COUNT(*) FROM app_design_redis_keys`, 10},
+		{"knowledge records", `SELECT COUNT(*) FROM app_kb_archives`, 11},
+		{"pending archive rows", `SELECT COUNT(*) FROM app_kb_archives WHERE indexed_at IS NULL`, 1},
 	}
 	for _, c := range cases {
 		var got int64
@@ -165,7 +165,7 @@ func TestSeedVolumeFixture(t *testing.T) {
 	// + done coexist; the PM/DEV todo contract pins the original B1 run as the ONLY
 	// product/development waiting gate.
 	var productDevWaiting int64
-	if err := st.DB().Raw(`SELECT COUNT(*) FROM workflow_runs r JOIN workflow_nodes n ON n.run_id = r.id AND n.node_id = r.current_node
+	if err := st.DB().Raw(`SELECT COUNT(*) FROM app_flow_runs r JOIN app_flow_nodes n ON n.run_id = r.id AND n.node_id = r.current_node
 	  WHERE r.status = 'waiting_gate' AND n.status = 'waiting_gate' AND n.gate_role IN ('product','development')`).Scan(&productDevWaiting).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -45,10 +45,10 @@ type ProjectWithCounts struct {
 
 func (s *Store) ListProjects() ([]ProjectWithCounts, error) {
 	out := []ProjectWithCounts{}
-	err := s.db.Table("projects AS p").
+	err := s.db.Table("app_org_projects AS p").
 		Select(`p.*,
-		  (SELECT COUNT(*) FROM features f WHERE f.project_id = p.id) AS feature_count,
-		  (SELECT COUNT(*) FROM repos r WHERE r.project_id = p.id) AS repo_count`).
+		  (SELECT COUNT(*) FROM app_flow_features f WHERE f.project_id = p.id) AS feature_count,
+		  (SELECT COUNT(*) FROM app_material_repos r WHERE r.project_id = p.id) AS repo_count`).
 		Order("p.id DESC").Scan(&out).Error
 	return out, err
 }
@@ -112,7 +112,7 @@ func (s *Store) ProjectsOfRepos(repoIDs []int64) map[int64]int64 {
 		ID        int64
 		ProjectID int64
 	}
-	if err := s.db.Table("repos").Select("id, project_id").Where("id IN ?", repoIDs).Scan(&rows).Error; err != nil {
+	if err := s.db.Table("app_material_repos").Select("id, project_id").Where("id IN ?", repoIDs).Scan(&rows).Error; err != nil {
 		return out
 	}
 	for _, r := range rows {
@@ -122,7 +122,7 @@ func (s *Store) ProjectsOfRepos(repoIDs []int64) map[int64]int64 {
 }
 
 // ListRepos lists repos; projectID>0 filters by project (project switcher, spec §4.1:
-// 0/absent = all; a concrete project filters strictly). LEFT JOIN projects: repos without a project
+// 0/absent = all; a concrete project filters strictly). LEFT JOIN app_org_projects: repos without a project
 // (project_id=0) stay visible in the "all" view (ProjectName empty; the frontend adds a badge).
 // Legacy full read for the bare-array /repos shape; the paginated counterpart is ListReposPage.
 func (s *Store) ListRepos(projectID int64) ([]model.Repo, error) {
@@ -153,16 +153,16 @@ type repoRow struct {
 func (s *Store) repoListQuery() *gorm.DB {
 	// api_count is counted via the repo_groups association table (ADR 0003; the knot_ prefix, see internal/knotapi).
 	// Counts 0 while the knot tables are not yet created (graph.New on first startup precedes engine table creation); listing is never blocked.
-	apiCount := `(SELECT COUNT(*) FROM knot_apis ka JOIN repo_groups rg ON rg.group_id = ka.group_id WHERE rg.repo_id = r.id) AS api_count`
-	if !s.db.Migrator().HasTable("knot_apis") || !s.db.Migrator().HasTable("repo_groups") {
+	apiCount := `(SELECT COUNT(*) FROM knot_apis ka JOIN app_material_repo_groups rg ON rg.group_id = ka.group_id WHERE rg.repo_id = r.id) AS api_count`
+	if !s.db.Migrator().HasTable("knot_apis") || !s.db.Migrator().HasTable(model.TableAppMaterialRepoGroups) {
 		apiCount = `0 AS api_count`
 	}
-	return s.db.Table("repos AS r").
+	return s.db.Table("app_material_repos AS r").
 		Select(`r.*, p.name AS project_name,
-		  (SELECT COUNT(*) FROM repo_files f WHERE f.repo_id = r.id) AS file_count,
+		  (SELECT COUNT(*) FROM app_material_repo_files f WHERE f.repo_id = r.id) AS file_count,
 		  ` + apiCount + `,
-		  (SELECT COUNT(*) FROM databases_ d WHERE d.repo_id = r.id) AS db_count`).
-		Joins("LEFT JOIN projects p ON p.id = r.project_id")
+		  (SELECT COUNT(*) FROM app_material_databases d WHERE d.repo_id = r.id) AS db_count`).
+		Joins("LEFT JOIN app_org_projects p ON p.id = r.project_id")
 }
 
 // applyRepoListScope adds the row filters shared by the count and page halves
@@ -293,7 +293,7 @@ func (s *Store) listReposPage(projectIDs []int64, search string, page, size int,
 
 	var total int64
 	if withCount {
-		if err := applyRepoListScope(s.db.Table("repos AS r"), projectIDs, search).Count(&total).Error; err != nil {
+		if err := applyRepoListScope(s.db.Table("app_material_repos AS r"), projectIDs, search).Count(&total).Error; err != nil {
 			return nil, 0, err
 		}
 	}
@@ -346,9 +346,9 @@ func (s *Store) DeleteDatabase(id int64) error {
 
 func (s *Store) ListDatabases() ([]model.Database, error) {
 	out := []model.Database{}
-	err := s.db.Table("databases_ AS d").
+	err := s.db.Table("app_material_databases AS d").
 		Select(`d.*, r.name AS repo_name`).
-		Joins("JOIN repos r ON r.id = d.repo_id").
+		Joins("JOIN app_material_repos r ON r.id = d.repo_id").
 		Order("d.id DESC").Scan(&out).Error
 	if err != nil {
 		return out, err
@@ -359,7 +359,7 @@ func (s *Store) ListDatabases() ([]model.Database, error) {
 		DatabaseID int64 `gorm:"column:database_id"`
 		V          int   `gorm:"column:v"`
 	}
-	if err := s.db.Table("schema_snapshots").
+	if err := s.db.Table("app_material_schema_snapshots").
 		Select("database_id, MAX(version) AS v").
 		Group("database_id").Scan(&vers).Error; err == nil {
 		byID := map[int64]int{}
@@ -440,9 +440,9 @@ func (s *Store) DeleteRedisKey(id int64) error {
 
 func (s *Store) ListRedisKeys(repoID int64) ([]model.RedisKeyDesign, error) {
 	out := []model.RedisKeyDesign{}
-	q := s.db.Table("redis_keys AS k").
+	q := s.db.Table("app_design_redis_keys AS k").
 		Select("k.*, r.name AS repo_name").
-		Joins("JOIN repos r ON r.id = k.repo_id")
+		Joins("JOIN app_material_repos r ON r.id = k.repo_id")
 	if repoID > 0 {
 		q = q.Where("k.repo_id = ?", repoID)
 	}
@@ -452,9 +452,9 @@ func (s *Store) ListRedisKeys(repoID int64) ([]model.RedisKeyDesign, error) {
 // ListRedisKeysByFeature fetches keys attached to a feature (A4 acceptance).
 func (s *Store) ListRedisKeysByFeature(featureID int64) ([]model.RedisKeyDesign, error) {
 	out := []model.RedisKeyDesign{}
-	return out, s.db.Table("redis_keys AS k").
+	return out, s.db.Table("app_design_redis_keys AS k").
 		Select("k.*, r.name AS repo_name").
-		Joins("JOIN repos r ON r.id = k.repo_id").
+		Joins("JOIN app_material_repos r ON r.id = k.repo_id").
 		Where("k.feature_id = ?", featureID).
 		Order("k.id DESC").Scan(&out).Error
 }
@@ -465,9 +465,9 @@ func (s *Store) ListRedisKeysByRepos(repoIDs []int64) ([]model.RedisKeyDesign, e
 	if len(repoIDs) == 0 {
 		return out, nil
 	}
-	return out, s.db.Table("redis_keys AS k").
+	return out, s.db.Table("app_design_redis_keys AS k").
 		Select("k.*, r.name AS repo_name").
-		Joins("JOIN repos r ON r.id = k.repo_id").
+		Joins("JOIN app_material_repos r ON r.id = k.repo_id").
 		Where("k.repo_id IN ?", repoIDs).
 		Order("k.id DESC").Scan(&out).Error
 }
@@ -503,15 +503,15 @@ func (s *Store) ListTestCases(featureID, projectID int64) ([]model.TestCase, err
 		SystemRequirementTitle string `gorm:"column:system_requirement_title"`
 	}
 	rows := []caseRow{}
-	q := s.db.Table("test_cases AS c").
+	q := s.db.Table("app_quality_test_cases AS c").
 		Select("c.*, r.title AS requirement_title, sr.title AS system_requirement_title").
-		Joins("LEFT JOIN requirements r ON r.id = c.requirement_id").
-		Joins("LEFT JOIN system_requirements sr ON sr.id = c.system_requirement_id")
+		Joins("LEFT JOIN app_flow_requirements r ON r.id = c.requirement_id").
+		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = c.system_requirement_id")
 	if featureID > 0 {
 		q = q.Where("c.feature_id = ?", featureID)
 	}
 	if projectID > 0 {
-		q = q.Joins("JOIN features f ON f.id = c.feature_id").Where("f.project_id = ?", projectID)
+		q = q.Joins("JOIN app_flow_features f ON f.id = c.feature_id").Where("f.project_id = ?", projectID)
 	}
 	err := q.Order("c.id").Scan(&rows).Error
 	out := make([]model.TestCase, len(rows))
@@ -671,10 +671,10 @@ func (s *Store) DeleteFeature(id int64) error {
 
 func (s *Store) GetFeature(id int64) (*model.Feature, error) {
 	var f model.Feature
-	err := s.db.Table("features AS f").
+	err := s.db.Table("app_flow_features AS f").
 		Select("f.*, p.name AS project_name, sp.name AS sprint_name").
-		Joins("JOIN projects p ON p.id = f.project_id").
-		Joins("LEFT JOIN sprints sp ON sp.id = f.iteration_id").
+		Joins("JOIN app_org_projects p ON p.id = f.project_id").
+		Joins("LEFT JOIN app_flow_sprints sp ON sp.id = f.iteration_id").
 		Where("f.id = ?", id).Scan(&f).Error
 	if err != nil {
 		return nil, err
@@ -697,10 +697,10 @@ func (s *Store) ListFeaturesBySprint(sprintID int64) ([]model.Feature, error) {
 // featureListQuery builds the shared features list projection (project and
 // sprint name backfills) over the aliased features table.
 func (s *Store) featureListQuery() *gorm.DB {
-	return s.db.Table("features AS f").
+	return s.db.Table("app_flow_features AS f").
 		Select("f.*, p.name AS project_name, sp.name AS sprint_name").
-		Joins("JOIN projects p ON p.id = f.project_id").
-		Joins("LEFT JOIN sprints sp ON sp.id = f.iteration_id")
+		Joins("JOIN app_org_projects p ON p.id = f.project_id").
+		Joins("LEFT JOIN app_flow_sprints sp ON sp.id = f.iteration_id")
 }
 
 // applyFeatureListScope adds the row filters shared by the count and page
@@ -790,7 +790,7 @@ func (s *Store) ListFeaturesPageScoped(projectIDs []int64, q, status string, pag
 }
 
 // listFeaturesPage is the shared core of the two paginated reads: one COUNT
-// (the INNER JOIN projects is kept — it hides orphaned features from the list,
+// (the INNER JOIN app_org_projects is kept — it hides orphaned features from the list,
 // so the count must agree with the page) plus the LIMIT/OFFSET page over the
 // identical WHERE, ordered updated_at DESC.
 func (s *Store) listFeaturesPage(projectIDs []int64, search, state string, page, size int) ([]model.Feature, int64, error) {
@@ -798,7 +798,7 @@ func (s *Store) listFeaturesPage(projectIDs []int64, search, state string, page,
 
 	var total int64
 	if err := applyFeatureListScope(
-		s.db.Table("features AS f").Joins("JOIN projects p ON p.id = f.project_id"),
+		s.db.Table("app_flow_features AS f").Joins("JOIN app_org_projects p ON p.id = f.project_id"),
 		projectIDs, search, state).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -846,7 +846,7 @@ func (s *Store) FeatureCycleStats() (map[string]any, error) {
 		Released    int64   `json:"released"`
 		AvgCycleDay float64 `json:"avg_cycle_days"`
 	}
-	err := s.db.Table("features").Select(
+	err := s.db.Table("app_flow_features").Select(
 		`COUNT(*) AS total,
 		 SUM(CASE WHEN state = 'released' THEN 1 ELSE 0 END) AS released,
 		 AVG(CASE WHEN state = 'released' THEN (julianday(updated_at) - julianday(created_at)) END) AS avg_cycle_day`).
@@ -871,8 +871,8 @@ func (s *Store) DeleteSprint(id int64) error {
 
 func (s *Store) ListSprints(projectID int64) ([]model.Sprint, error) {
 	out := []model.Sprint{}
-	q := s.db.Table("sprints AS s").
-		Select("s.*, (SELECT COUNT(*) FROM features f WHERE f.iteration_id = s.id) AS feature_count")
+	q := s.db.Table("app_flow_sprints AS s").
+		Select("s.*, (SELECT COUNT(*) FROM app_flow_features f WHERE f.iteration_id = s.id) AS feature_count")
 	if projectID > 0 {
 		q = q.Where("s.project_id = ?", projectID)
 	}
@@ -913,9 +913,9 @@ func (s *Store) UpdateReleasePayload(id int64, payload string) error {
 // by project via a feature join (spec §4.1: 0/absent = all).
 func (s *Store) ListReleases(featureID, projectID int64) ([]model.Release, error) {
 	out := []model.Release{}
-	q := s.db.Table("releases AS r").
+	q := s.db.Table("app_flow_releases AS r").
 		Select("r.*, f.title AS feature_title").
-		Joins("JOIN features f ON f.id = r.feature_id")
+		Joins("JOIN app_flow_features f ON f.id = r.feature_id")
 	if featureID > 0 {
 		q = q.Where("r.feature_id = ?", featureID)
 	}
@@ -1026,8 +1026,8 @@ func (s *Store) DeleteRequirement(id int64) error {
 
 func (s *Store) ListRequirements(featureID int64) ([]model.Requirement, error) {
 	out := []model.Requirement{}
-	err := s.db.Table("requirements AS r").
-		Select(`r.*, (SELECT COUNT(*) FROM test_cases c WHERE c.requirement_id = r.id) AS case_count`).
+	err := s.db.Table("app_flow_requirements AS r").
+		Select(`r.*, (SELECT COUNT(*) FROM app_quality_test_cases c WHERE c.requirement_id = r.id) AS case_count`).
 		Where("r.feature_id = ?", featureID).
 		Order("r.id").Scan(&out).Error
 	if err != nil {
@@ -1035,9 +1035,9 @@ func (s *Store) ListRequirements(featureID int64) ([]model.Requirement, error) {
 	}
 	for i := range out {
 		var repos []model.RequirementRepo
-		if err := s.db.Table("requirement_repos AS rr").
+		if err := s.db.Table("app_flow_requirement_repos AS rr").
 			Select("rr.*, rp.name AS repo_name").
-			Joins("JOIN repos rp ON rp.id = rr.repo_id").
+			Joins("JOIN app_material_repos rp ON rp.id = rr.repo_id").
 			Where("rr.requirement_id = ?", out[i].ID).Scan(&repos).Error; err == nil {
 			out[i].Repos = repos
 		}
@@ -1046,7 +1046,7 @@ func (s *Store) ListRequirements(featureID int64) ([]model.Requirement, error) {
 }
 
 // SetRequirementRepos persists the B2 confirmation. Spec §9.2: this write point of requirement_repos
-// also merges additions into feature_repos (PRD-level declarations); attachment removal/clearing never touches existing declarations.
+// also merges additions into app_flow_feature_repos (PRD-level declarations); attachment removal/clearing never touches existing declarations.
 func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("requirement_id = ?", reqID).Delete(&model.RequirementRepo{}).Error; err != nil {
@@ -1075,10 +1075,10 @@ func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) 
 // FeatureRepoIDs aggregates the repos attached to all requirement items of a feature.
 func (s *Store) FeatureRepoIDs(featureID int64) ([]int64, error) {
 	var ids []int64
-	err := s.db.Table("requirement_repos").
+	err := s.db.Table("app_flow_requirement_repos").
 		Distinct("repo_id").
 		Where("requirement_id IN (?)",
-			s.db.Table("requirements").Select("id").Where("feature_id = ?", featureID)).
+			s.db.Table("app_flow_requirements").Select("id").Where("feature_id = ?", featureID)).
 		Pluck("repo_id", &ids).Error
 	return ids, err
 }
@@ -1086,13 +1086,13 @@ func (s *Store) FeatureRepoIDs(featureID int64) ([]int64, error) {
 // ---------- Exploration reports / spec / plan ----------
 
 func (s *Store) SaveExplorationReport(featureID int64, content string) error {
-	return s.db.Exec(`INSERT INTO exploration_reports(feature_id, content, created_at) VALUES(?,?,?)`,
+	return s.db.Exec(`INSERT INTO app_flow_exploration_reports(feature_id, content, created_at) VALUES(?,?,?)`,
 		featureID, content, Now()).Error
 }
 
 func (s *Store) LatestExplorationReport(featureID int64) (string, error) {
 	var content string
-	err := s.db.Table("exploration_reports").
+	err := s.db.Table("app_flow_exploration_reports").
 		Select("content").Where("feature_id = ?", featureID).
 		Order("id DESC").Limit(1).Scan(&content).Error
 	if err != nil {
@@ -1106,14 +1106,14 @@ func (s *Store) LatestExplorationReport(featureID int64) (string, error) {
 
 // SaveAcceptanceReport stores the B7 acceptance report.
 func (s *Store) SaveAcceptanceReport(featureID int64, content string) error {
-	return s.db.Exec(`INSERT INTO acceptance_reports(feature_id, content, created_at) VALUES(?,?,?)`,
+	return s.db.Exec(`INSERT INTO app_flow_acceptance_reports(feature_id, content, created_at) VALUES(?,?,?)`,
 		featureID, content, Now()).Error
 }
 
 // LatestAcceptanceReport returns a feature's latest acceptance-report content.
 func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
 	var content string
-	err := s.db.Table("acceptance_reports").
+	err := s.db.Table("app_flow_acceptance_reports").
 		Select("content").Where("feature_id = ?", featureID).
 		Order("id DESC").Limit(1).Scan(&content).Error
 	if err != nil {
@@ -1136,16 +1136,16 @@ func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, f
 	var version int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if freeze {
-			if err := tx.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ? AND frozen = 0`,
+			if err := tx.Exec(`UPDATE app_flow_specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ? AND frozen = 0`,
 				featureID, systemRequirementID).Error; err != nil {
 				return err
 			}
 		}
 		var maxVer int
-		tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM specs WHERE feature_id = ? AND system_requirement_id = ?`,
+		tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM app_flow_specs WHERE feature_id = ? AND system_requirement_id = ?`,
 			featureID, systemRequirementID).Scan(&maxVer)
 		version = maxVer + 1
-		return tx.Exec(`INSERT INTO specs(feature_id, system_requirement_id, content, version, frozen, created_at) VALUES(?,?,?,?,0,?)`,
+		return tx.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, frozen, created_at) VALUES(?,?,?,?,0,?)`,
 			featureID, systemRequirementID, content, version, Now()).Error
 	})
 	if err != nil {
@@ -1159,19 +1159,19 @@ func (s *Store) FreezeSpec(featureID, systemRequirementID int64) error {
 	if systemRequirementID <= 0 {
 		return fmt.Errorf("FreezeSpec: systemRequirementID must be > 0")
 	}
-	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ?
-	  AND version = (SELECT MAX(version) FROM specs WHERE feature_id = ? AND system_requirement_id = ?)`,
+	return s.db.Exec(`UPDATE app_flow_specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ?
+	  AND version = (SELECT MAX(version) FROM app_flow_specs WHERE feature_id = ? AND system_requirement_id = ?)`,
 		featureID, systemRequirementID, featureID, systemRequirementID).Error
 }
 
 // FreezeAllSpecShards freezes shard by shard (spec §9.4 b): freezes the latest version of every
 // system-requirement shard under the feature; called by the engine when the B4 gate passes.
 func (s *Store) FreezeAllSpecShards(featureID int64) error {
-	return s.db.Exec(`UPDATE specs SET frozen = 1 WHERE feature_id = ?
+	return s.db.Exec(`UPDATE app_flow_specs SET frozen = 1 WHERE feature_id = ?
 	  AND system_requirement_id IS NOT NULL
-	  AND version = (SELECT MAX(s2.version) FROM specs s2
-	    WHERE s2.feature_id = specs.feature_id
-	      AND s2.system_requirement_id = specs.system_requirement_id)`,
+	  AND version = (SELECT MAX(s2.version) FROM app_flow_specs s2
+	    WHERE s2.feature_id = app_flow_specs.feature_id
+	      AND s2.system_requirement_id = app_flow_specs.system_requirement_id)`,
 		featureID).Error
 }
 
@@ -1183,7 +1183,7 @@ func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string
 		Version int
 		Frozen  int
 	}
-	q := s.db.Table("specs").Select("content, version, frozen").Where("feature_id = ?", featureID)
+	q := s.db.Table("app_flow_specs").Select("content, version, frozen").Where("feature_id = ?", featureID)
 	if systemRequirementID > 0 {
 		q = q.Where("system_requirement_id = ?", systemRequirementID)
 	}
@@ -1201,9 +1201,9 @@ func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (
 		return 0, fmt.Errorf("SavePlan: systemRequirementID must be > 0 (plans hang on system-requirement shards)")
 	}
 	var maxVer int
-	s.db.Table("plans").Select("COALESCE(MAX(version), 0)").
+	s.db.Table("app_flow_plans").Select("COALESCE(MAX(version), 0)").
 		Where("feature_id = ? AND system_requirement_id = ?", featureID, systemRequirementID).Scan(&maxVer)
-	if err := s.db.Exec(`INSERT INTO plans(feature_id, system_requirement_id, content, version, created_at) VALUES(?,?,?,?,?)`,
+	if err := s.db.Exec(`INSERT INTO app_flow_plans(feature_id, system_requirement_id, content, version, created_at) VALUES(?,?,?,?,?)`,
 		featureID, systemRequirementID, content, maxVer+1, Now()).Error; err != nil {
 		return 0, err
 	}
@@ -1214,7 +1214,7 @@ func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (
 // 0 takes the latest row under the feature regardless of shard (aggregate views).
 func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error) {
 	var content string
-	q := s.db.Table("plans").Select("content").Where("feature_id = ?", featureID)
+	q := s.db.Table("app_flow_plans").Select("content").Where("feature_id = ?", featureID)
 	if systemRequirementID > 0 {
 		q = q.Where("system_requirement_id = ?", systemRequirementID)
 	}
@@ -1229,7 +1229,7 @@ func (s *Store) LatestPlan(featureID, systemRequirementID int64) (string, error)
 
 // The ExplorationReport table is not modeled (raw SQL); create the table here since AutoMigrate cannot.
 func (s *Store) ensureReportTable() error {
-	return s.db.Exec(`CREATE TABLE IF NOT EXISTS exploration_reports (
+	return s.db.Exec(`CREATE TABLE IF NOT EXISTS app_flow_exploration_reports (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  content TEXT NOT NULL,
@@ -1290,9 +1290,9 @@ type KBRepoDocs struct {
 // all: optional projectID filter (0 = every repo, unlinked included); otherwise the member-project
 // union (an empty ID set short-circuits to an empty list, not 403, to avoid project probing).
 func (s *Store) ListKBAggregate(projectIDs []int64, all bool, projectID int64) ([]KBRepoDocs, error) {
-	q := s.db.Table("repos AS r").
+	q := s.db.Table("app_material_repos AS r").
 		Select("r.id AS repo_id, r.name AS repo_name, k.kind AS kind, k.content AS content").
-		Joins("JOIN kb_docs k ON k.repo_id = r.id")
+		Joins("JOIN app_kb_docs k ON k.repo_id = r.id")
 	if all {
 		if projectID > 0 {
 			q = q.Where("r.project_id = ?", projectID)
@@ -1365,11 +1365,11 @@ type SpecVersion struct {
 // Rows carry the shard's repo / title projections so the frontend can group by system_requirement_id.
 func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, error) {
 	out := []SpecVersion{}
-	q := s.db.Table("specs AS sp").
+	q := s.db.Table("app_flow_specs AS sp").
 		Select(`sp.version, sp.content, sp.frozen, sp.created_at, sp.system_requirement_id,
 		  sr.repo_id, sr.title, r.name AS repo_name`).
-		Joins("LEFT JOIN system_requirements sr ON sr.id = sp.system_requirement_id").
-		Joins("LEFT JOIN repos r ON r.id = sr.repo_id").
+		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = sp.system_requirement_id").
+		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id").
 		Where("sp.feature_id = ?", featureID)
 	if systemRequirementID > 0 {
 		q = q.Where("sp.system_requirement_id = ?", systemRequirementID)
@@ -1392,11 +1392,11 @@ type PlanVersion struct {
 // ListPlans lists a feature's plan versions with shard projections, newest first per shard.
 func (s *Store) ListPlans(featureID int64) ([]PlanVersion, error) {
 	out := []PlanVersion{}
-	err := s.db.Table("plans AS p").
+	err := s.db.Table("app_flow_plans AS p").
 		Select(`p.version, p.content, p.created_at, p.system_requirement_id,
 		  sr.repo_id, sr.title, r.name AS repo_name`).
-		Joins("LEFT JOIN system_requirements sr ON sr.id = p.system_requirement_id").
-		Joins("LEFT JOIN repos r ON r.id = sr.repo_id").
+		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = p.system_requirement_id").
+		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id").
 		Where("p.feature_id = ?", featureID).
 		Order("p.system_requirement_id, p.version DESC").Scan(&out).Error
 	return out, err
@@ -1442,13 +1442,13 @@ type SpecVersionRow struct {
 // breaks same-timestamp ties).
 func (s *Store) ListSpecVersionsAll(featureID, repoID int64, projectIDs []int64) ([]SpecVersionRow, error) {
 	out := []SpecVersionRow{}
-	q := s.db.Table("specs AS sp").
+	q := s.db.Table("app_flow_specs AS sp").
 		Select(`sp.version, sp.frozen, sp.created_at, sp.feature_id, sp.system_requirement_id,
 		  f.key AS feature_key, f.title AS feature_title,
 		  sr.repo_id, sr.title, r.name AS repo_name`).
-		Joins("JOIN features f ON f.id = sp.feature_id").
-		Joins("LEFT JOIN system_requirements sr ON sr.id = sp.system_requirement_id").
-		Joins("LEFT JOIN repos r ON r.id = sr.repo_id")
+		Joins("JOIN app_flow_features f ON f.id = sp.feature_id").
+		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = sp.system_requirement_id").
+		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id")
 	if featureID > 0 {
 		q = q.Where("sp.feature_id = ?", featureID)
 	}
@@ -1480,13 +1480,13 @@ type PlanVersionRow struct {
 // ListSpecVersionsAll.
 func (s *Store) ListPlanVersionsAll(featureID, repoID int64, projectIDs []int64) ([]PlanVersionRow, error) {
 	out := []PlanVersionRow{}
-	q := s.db.Table("plans AS p").
+	q := s.db.Table("app_flow_plans AS p").
 		Select(`p.version, p.created_at, p.feature_id, p.system_requirement_id,
 		  f.key AS feature_key, f.title AS feature_title,
 		  sr.repo_id, sr.title, r.name AS repo_name`).
-		Joins("JOIN features f ON f.id = p.feature_id").
-		Joins("LEFT JOIN system_requirements sr ON sr.id = p.system_requirement_id").
-		Joins("LEFT JOIN repos r ON r.id = sr.repo_id")
+		Joins("JOIN app_flow_features f ON f.id = p.feature_id").
+		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = p.system_requirement_id").
+		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id")
 	if featureID > 0 {
 		q = q.Where("p.feature_id = ?", featureID)
 	}
@@ -1520,10 +1520,10 @@ func (s *Store) ProcessStats() map[string]any {
 		Count int64  `json:"count"`
 	}
 	var months []monthRow
-	s.db.Table("workflow_runs").Select("substr(created_at, 1, 7) AS month, COUNT(*) AS count").
+	s.db.Table("app_flow_runs").Select("substr(created_at, 1, 7) AS month, COUNT(*) AS count").
 		Where("status = 'done'").Group("month").Order("month DESC").Limit(6).Scan(&months)
 	var weeklyActive int64
-	s.db.Table("chat_messages").Where("substr(created_at, 1, 10) >= date('now', '-7 days')").
+	s.db.Table("app_chat_messages").Where("substr(created_at, 1, 10) >= date('now', '-7 days')").
 		Distinct("session_id").Count(&weeklyActive)
 	return map[string]any{
 		"gate_pass_rate":        passRate,
@@ -1567,7 +1567,7 @@ type Setting struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func (Setting) TableName() string { return "settings" }
+func (Setting) TableName() string { return model.TableSysCoreSettings }
 
 // KnownSettings defines the legal settings: whether a secret + display name.
 var KnownSettings = map[string]struct {

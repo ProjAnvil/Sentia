@@ -1,4 +1,4 @@
-// index_domain_test.go: phase-2 embedding-domain isolation (rembed spec) — the vec_chunks
+// index_domain_test.go: phase-2 embedding-domain isolation (rembed spec) — the app_chat_vec_chunks
 // embedder_ver column, the legacy-row migration backfill, the embedder-version helper, and the
 // domain-filter SQL constructor. All tests run on OpenPlain databases (the vec0 module is
 // unavailable in test binaries), so retrieval is asserted at the SQL level and IndexEntity keeps
@@ -68,7 +68,7 @@ func TestEmbedderVersion(t *testing.T) {
 }
 
 // TestStoreEmbedderVersionAndSetEmbedder: the exported accessors — EmbedderVersion follows the
-// active embedder across SetEmbedder swaps (settings-driven provider reload shape).
+// active embedder across SetEmbedder swaps (sys_core_settings-driven provider reload shape).
 func TestStoreEmbedderVersionAndSetEmbedder(t *testing.T) {
 	s := openDomainStore(t, nil)
 	if got := s.EmbedderVersion(); got != LocalEmbedderVersion {
@@ -154,11 +154,11 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 	if err := s.db.Exec(`DROP INDEX IF EXISTS idx_vec_ver`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.Exec(`ALTER TABLE vec_chunks DROP COLUMN embedder_ver`).Error; err != nil {
+	if err := s.db.Exec(`ALTER TABLE app_chat_vec_chunks DROP COLUMN embedder_ver`).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []int64{1, 2} {
-		if err := s.db.Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, created_at)
+		if err := s.db.Exec(`INSERT INTO app_chat_vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, created_at)
 		  VALUES ('feature', ?, 'legacy', 'text', '[]', ?)`, id, Now()).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +176,7 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 	}
 	for _, id := range []int64{1, 2} {
 		var got sql.NullString
-		if err := s.db.Raw(`SELECT embedder_ver FROM vec_chunks WHERE entity_id = ?`, id).Scan(&got).Error; err != nil {
+		if err := s.db.Raw(`SELECT embedder_ver FROM app_chat_vec_chunks WHERE entity_id = ?`, id).Scan(&got).Error; err != nil {
 			t.Fatal(err)
 		}
 		if !got.Valid || got.String != LocalEmbedderVersion {
@@ -189,7 +189,7 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 		id  int64
 		ver sql.NullString
 	}{{3, sql.NullString{String: "", Valid: true}}, {4, sql.NullString{String: "rembed:keep", Valid: true}}} {
-		if err := s.db.Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
+		if err := s.db.Exec(`INSERT INTO app_chat_vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
 		  VALUES ('feature', ?, 'legacy', 'text', '[]', ?, ?)`, r.id, r.ver, Now()).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +207,7 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 		want := map[int64]string{1: LocalEmbedderVersion, 2: LocalEmbedderVersion, 3: LocalEmbedderVersion, 4: "rembed:keep"}
 		for id, w := range want {
 			var got sql.NullString
-			if err := s.db.Raw(`SELECT embedder_ver FROM vec_chunks WHERE entity_id = ?`, id).Scan(&got).Error; err != nil {
+			if err := s.db.Raw(`SELECT embedder_ver FROM app_chat_vec_chunks WHERE entity_id = ?`, id).Scan(&got).Error; err != nil {
 				t.Fatal(err)
 			}
 			if !got.Valid || got.String != w {
@@ -222,7 +222,7 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 
 // TestBackfillVecEmbedderVerErrorArm: the backfill's only failure mode is the UPDATE itself
 // erroring (a broken database handle) — induced here by closing the underlying sql.DB so the
-// wrap ("vec_chunks embedder_ver backfill") surfaces instead of a bare driver error.
+// wrap ("app_chat_vec_chunks embedder_ver backfill") surfaces instead of a bare driver error.
 func TestBackfillVecEmbedderVerErrorArm(t *testing.T) {
 	s := openDomainStore(t, nil)
 	sqlDB, err := s.db.DB()
@@ -238,7 +238,7 @@ func TestBackfillVecEmbedderVerErrorArm(t *testing.T) {
 }
 
 // TestIndexEntityStillFailsOnPlainDB pins the OpenPlain regression surface: with an embedder
-// injected, IndexEntity reaches the vec_chunks_vec insert and fails for lack of the vec0 virtual
+// injected, IndexEntity reaches the app_chat_vec_chunks_vec insert and fails for lack of the vec0 virtual
 // table, exactly as before domain filtering (test binaries cannot load vec0).
 func TestIndexEntityStillFailsOnPlainDB(t *testing.T) {
 	s := openDomainStore(t, &stubEmbedder{dim: 384})
@@ -275,11 +275,11 @@ func TestDomainFilter(t *testing.T) {
 
 // ---------- copy-based domain rebuild (Task 12: ReindexDomain) ----------
 
-// insertDomainChunk writes a vec_chunks row raw, so a plain (vec0-less) database can still carry
+// insertDomainChunk writes a app_chat_vec_chunks row raw, so a plain (vec0-less) database can still carry
 // domain payload for the rebuild tests — same manual-INSERT pattern as the migration test above.
 func insertDomainChunk(t *testing.T, s *Store, entityType string, entityID int64, title, chunk, roles, ver string) {
 	t.Helper()
-	if err := s.db.Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
+	if err := s.db.Exec(`INSERT INTO app_chat_vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
 	  VALUES (?, ?, ?, ?, ?, ?, ?)`, entityType, entityID, title, chunk, roles, ver, Now()).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func insertDomainChunk(t *testing.T, s *Store, entityType string, entityID int64
 func countDomainRows(t *testing.T, s *Store, ver string) int {
 	t.Helper()
 	var n int64
-	if err := s.db.Raw(`SELECT COUNT(*) FROM vec_chunks WHERE embedder_ver = ?`, ver).Scan(&n).Error; err != nil {
+	if err := s.db.Raw(`SELECT COUNT(*) FROM app_chat_vec_chunks WHERE embedder_ver = ?`, ver).Scan(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	return int(n)

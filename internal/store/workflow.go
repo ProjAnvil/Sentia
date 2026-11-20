@@ -147,13 +147,13 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 		}
 		if branchOf > 0 {
 			// the branch inherits snapshots of the parent run's completed nodes.
-			if err := tx.Exec(`INSERT INTO workflow_nodes(run_id,node_id,step,title,status,input_json,output_json,snapshot_version,gate_role,gate_comment,error,updated_at)
-			  SELECT ?,node_id,step,title,status,input_json,output_json,snapshot_version,gate_role,gate_comment,error,updated_at FROM workflow_nodes WHERE run_id=?`,
+			if err := tx.Exec(`INSERT INTO app_flow_nodes(run_id,node_id,step,title,status,input_json,output_json,snapshot_version,gate_role,gate_comment,error,updated_at)
+			  SELECT ?,node_id,step,title,status,input_json,output_json,snapshot_version,gate_role,gate_comment,error,updated_at FROM app_flow_nodes WHERE run_id=?`,
 				run.ID, branchOf).Error; err != nil {
 				return err
 			}
 			var cur string
-			tx.Raw(`SELECT current_node FROM workflow_runs WHERE id = ?`, branchOf).Scan(&cur)
+			tx.Raw(`SELECT current_node FROM app_flow_runs WHERE id = ?`, branchOf).Scan(&cur)
 			run.CurrentNode = cur
 			if err := tx.Model(run).Update("current_node", cur).Error; err != nil {
 				return err
@@ -163,12 +163,12 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 		// a branch run inherits the parent run's pins (the fork keeps the same template baseline).
 		tv := ""
 		if branchOf > 0 {
-			tx.Raw(`SELECT template_versions FROM workflow_runs WHERE id = ?`, branchOf).Scan(&tv)
+			tx.Raw(`SELECT template_versions FROM app_flow_runs WHERE id = ?`, branchOf).Scan(&tv)
 		} else if b, err := json.Marshal(s.defaultTemplatePins()); err == nil {
 			tv = string(b)
 		}
 		if tv != "" {
-			if err := tx.Exec(`UPDATE workflow_runs SET template_versions=? WHERE id=?`, tv, run.ID).Error; err != nil {
+			if err := tx.Exec(`UPDATE app_flow_runs SET template_versions=? WHERE id=?`, tv, run.ID).Error; err != nil {
 				return err
 			}
 			run.TemplateVersions = tv
@@ -176,12 +176,12 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 		// Template-mgmt spec 2026-11-20 §D5: freeze the spec/plan generation-engine pins the same
 		// way (branch runs inherit the parent's pins so a fork keeps the engine baseline).
 		if branchOf > 0 {
-			tx.Raw(`SELECT engines FROM workflow_runs WHERE id = ?`, branchOf).Scan(&run.Engines)
+			tx.Raw(`SELECT engines FROM app_flow_runs WHERE id = ?`, branchOf).Scan(&run.Engines)
 		} else {
 			run.Engines = s.enginePinsJSON()
 		}
 		if run.Engines != "" {
-			if err := tx.Exec(`UPDATE workflow_runs SET engines=? WHERE id=?`, run.Engines, run.ID).Error; err != nil {
+			if err := tx.Exec(`UPDATE app_flow_runs SET engines=? WHERE id=?`, run.Engines, run.ID).Error; err != nil {
 				return err
 			}
 		}
@@ -205,9 +205,9 @@ func (s *Store) CreateRun(featureID int64, branchOf int64, createdBy string) (*m
 
 func (s *Store) GetRun(id int64) (*model.WorkflowRun, error) {
 	var run model.WorkflowRun
-	err := s.db.Table("workflow_runs AS w").
+	err := s.db.Table("app_flow_runs AS w").
 		Select("w.*, f.title AS feature_title").
-		Joins("JOIN features f ON f.id = w.feature_id").
+		Joins("JOIN app_flow_features f ON f.id = w.feature_id").
 		Where("w.id = ?", id).Scan(&run).Error
 	if err != nil {
 		return nil, err
@@ -220,9 +220,9 @@ func (s *Store) GetRun(id int64) (*model.WorkflowRun, error) {
 
 func (s *Store) ListRuns(featureID int64) ([]model.WorkflowRun, error) {
 	out := []model.WorkflowRun{}
-	err := s.db.Table("workflow_runs AS w").
+	err := s.db.Table("app_flow_runs AS w").
 		Select("w.*, f.title AS feature_title").
-		Joins("JOIN features f ON f.id = w.feature_id").
+		Joins("JOIN app_flow_features f ON f.id = w.feature_id").
 		Where("w.feature_id = ?", featureID).
 		Order("w.id DESC").Scan(&out).Error
 	return out, err
@@ -240,7 +240,7 @@ type RunCurrentNode struct {
 }
 
 // RunListRow is one row of the global run list (GET /api/runs, workflows page):
-// the run summary (feature_name joined from features.title, ListRuns style)
+// the run summary (feature_name joined from app_flow_features.title, ListRuns style)
 // plus the current node's aggregate. Current is nil when the run's current_node
 // has no node row (defensive: CreateRun seeds all eight nodes).
 type RunListRow struct {
@@ -286,15 +286,15 @@ type runListFlatRow struct {
 // empty string) returns all runs — the caller's query string passes through.
 func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 	flat := []runListFlatRow{}
-	q := s.db.Table("workflow_runs AS w").
+	q := s.db.Table("app_flow_runs AS w").
 		Select(`w.id, w.key, w.feature_id, f.key AS feature_key, f.title AS feature_name,
 			w.status, w.current_node,
 			w.branch_of, w.created_by, w.created_at, w.updated_at,
 			n.node_id AS cur_node_id, n.title AS cur_title, n.status AS cur_status,
 			n.gate_role AS cur_gate_role, n.assignee_id AS cur_assignee_id, au.name AS cur_assignee`).
-		Joins("JOIN features f ON f.id = w.feature_id").
-		Joins("LEFT JOIN workflow_nodes n ON n.run_id = w.id AND n.node_id = w.current_node").
-		Joins("LEFT JOIN users au ON au.id = n.assignee_id")
+		Joins("JOIN app_flow_features f ON f.id = w.feature_id").
+		Joins("LEFT JOIN app_flow_nodes n ON n.run_id = w.id AND n.node_id = w.current_node").
+		Joins("LEFT JOIN sys_auth_users au ON au.id = n.assignee_id")
 	if status == "waiting_gate" {
 		q = q.Where("w.status = ?", status)
 	}
@@ -325,9 +325,9 @@ func (s *Store) ListRunNodes(runID int64) ([]model.WorkflowNode, error) {
 		AssigneeName string `gorm:"column:assignee_name"`
 	}
 	rows := []nodeRow{}
-	err := s.db.Table("workflow_nodes AS n").
+	err := s.db.Table("app_flow_nodes AS n").
 		Select("n.*, au.name AS assignee_name").
-		Joins("LEFT JOIN users au ON au.id = n.assignee_id").
+		Joins("LEFT JOIN sys_auth_users au ON au.id = n.assignee_id").
 		Where("n.run_id = ?", runID).Order("n.step").Scan(&rows).Error
 	out := make([]model.WorkflowNode, len(rows))
 	for i := range rows {
@@ -349,7 +349,7 @@ func (s *Store) GetNode(runID int64, nodeID string) (*model.WorkflowNode, error)
 func (s *Store) SetNodeStatus(runID int64, nodeID, status, outputJSON, errMsg string) (int, error) {
 	var ver int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(`SELECT snapshot_version FROM workflow_nodes WHERE run_id = ? AND node_id = ?`, runID, nodeID).
+		if err := tx.Raw(`SELECT snapshot_version FROM app_flow_nodes WHERE run_id = ? AND node_id = ?`, runID, nodeID).
 			Scan(&ver).Error; err != nil {
 			return err
 		}
@@ -357,14 +357,14 @@ func (s *Store) SetNodeStatus(runID int64, nodeID, status, outputJSON, errMsg st
 		if outputJSON == "" {
 			outputJSON = "{}"
 		}
-		return tx.Exec(`UPDATE workflow_nodes SET status=?, output_json=?, snapshot_version=?, error=?, updated_at=? WHERE run_id=? AND node_id=?`,
+		return tx.Exec(`UPDATE app_flow_nodes SET status=?, output_json=?, snapshot_version=?, error=?, updated_at=? WHERE run_id=? AND node_id=?`,
 			status, outputJSON, ver, errMsg, Now(), runID, nodeID).Error
 	})
 	return ver, err
 }
 
 func (s *Store) SetNodeInput(runID int64, nodeID, inputJSON string) error {
-	return s.db.Exec(`UPDATE workflow_nodes SET input_json=?, updated_at=? WHERE run_id=? AND node_id=?`,
+	return s.db.Exec(`UPDATE app_flow_nodes SET input_json=?, updated_at=? WHERE run_id=? AND node_id=?`,
 		inputJSON, Now(), runID, nodeID).Error
 }
 
@@ -436,10 +436,10 @@ type PendingGateRow struct {
 // wait first). Repo attachments and wait duration are filled in by the caller (handler).
 func (s *Store) ListPendingGateNodes() ([]PendingGateRow, error) {
 	out := []PendingGateRow{}
-	err := s.db.Table("workflow_nodes AS n").
+	err := s.db.Table("app_flow_nodes AS n").
 		Select("n.run_id, w.key AS run_key, n.node_id, n.step, n.title, n.gate_role, n.updated_at, w.feature_id, f.key AS feature_key, f.title AS feature_title").
-		Joins("JOIN workflow_runs w ON w.id = n.run_id").
-		Joins("JOIN features f ON f.id = w.feature_id").
+		Joins("JOIN app_flow_runs w ON w.id = n.run_id").
+		Joins("JOIN app_flow_features f ON f.id = w.feature_id").
 		Where("n.status = ? AND w.status = ?", "waiting_gate", "waiting_gate").
 		Order("n.updated_at ASC").Scan(&out).Error
 	return out, err
@@ -460,7 +460,7 @@ func (s *Store) DecideGate(runID int64, nodeID string, approve bool, comment, us
 		return ErrGateReasonRequired
 	}
 	if approve {
-		if err := s.db.Exec(`UPDATE workflow_nodes SET status='done', gate_comment=?, updated_at=? WHERE run_id=? AND node_id=?`,
+		if err := s.db.Exec(`UPDATE app_flow_nodes SET status='done', gate_comment=?, updated_at=? WHERE run_id=? AND node_id=?`,
 			comment, Now(), runID, nodeID).Error; err != nil {
 			return err
 		}
@@ -470,7 +470,7 @@ func (s *Store) DecideGate(runID int64, nodeID string, approve bool, comment, us
 		s.Audit(userID, userName, "gate.approve", "workflow_run", runID, fmt.Sprintf("%s 通过: %s", nodeID, comment))
 		return nil
 	}
-	if err := s.db.Exec(`UPDATE workflow_nodes SET status='rejected', gate_comment=?, reject_target=?, updated_at=? WHERE run_id=? AND node_id=?`,
+	if err := s.db.Exec(`UPDATE app_flow_nodes SET status='rejected', gate_comment=?, reject_target=?, updated_at=? WHERE run_id=? AND node_id=?`,
 		comment, rejectTarget, Now(), runID, nodeID).Error; err != nil {
 		return err
 	}
@@ -491,7 +491,7 @@ func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 		Target  string `gorm:"column:reject_target"`
 		RejStep int    `gorm:"column:step"`
 	}
-	err := s.db.Table("workflow_nodes").
+	err := s.db.Table("app_flow_nodes").
 		Select("node_id, reject_target, step").
 		Where("run_id = ? AND status = 'rejected' AND reject_target != ''", runID).
 		Order("step").Limit(1).Scan(&rej).Error
@@ -500,18 +500,18 @@ func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 	}
 	tgtNode, _ := model.ParseRejectTarget(rej.Target)
 	var tgtStep int
-	if err := s.db.Table("workflow_nodes").
+	if err := s.db.Table("app_flow_nodes").
 		Select("step").Where("run_id = ? AND node_id = ?", runID, tgtNode).
 		Scan(&tgtStep).Error; err != nil || tgtStep == 0 {
 		// target step missing: clear the marker and degrade to re-running this node.
-		_ = s.db.Exec(`UPDATE workflow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
+		_ = s.db.Exec(`UPDATE app_flow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
 		return false, nil
 	}
-	if err := s.db.Exec(`UPDATE workflow_nodes SET status='pending', output_json='{}', error=''
+	if err := s.db.Exec(`UPDATE app_flow_nodes SET status='pending', output_json='{}', error=''
 		WHERE run_id=? AND step >= ? AND step <= ?`, runID, tgtStep, rej.RejStep).Error; err != nil {
 		return false, err
 	}
-	_ = s.db.Exec(`UPDATE workflow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
+	_ = s.db.Exec(`UPDATE app_flow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
 	return true, nil
 }
 
@@ -524,7 +524,7 @@ func (s *Store) PendingRejectTarget(runID int64) (nodeID, target string, ok bool
 		NodeID string `gorm:"column:node_id"`
 		Target string `gorm:"column:reject_target"`
 	}
-	err := s.db.Table("workflow_nodes").
+	err := s.db.Table("app_flow_nodes").
 		Select("node_id, reject_target").
 		Where("run_id = ? AND status = 'rejected' AND reject_target != ''", runID).
 		Order("step").Limit(1).Scan(&rej).Error
@@ -554,7 +554,7 @@ func (s *Store) BranchFromGate(runID int64, nodeID, createdBy string) (int64, er
 // NextPendingNode finds the first pending/rejected node in a run.
 func (s *Store) NextPendingNode(runID int64) (string, bool) {
 	var nodeID string
-	err := s.db.Raw(`SELECT node_id FROM workflow_nodes WHERE run_id=? AND status IN ('pending','rejected') ORDER BY step LIMIT 1`, runID).
+	err := s.db.Raw(`SELECT node_id FROM app_flow_nodes WHERE run_id=? AND status IN ('pending','rejected') ORDER BY step LIMIT 1`, runID).
 		Scan(&nodeID).Error
 	return nodeID, err == nil && nodeID != ""
 }

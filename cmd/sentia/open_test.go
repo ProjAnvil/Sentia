@@ -201,14 +201,14 @@ func TestOpenStoreWithEmbedderNoBootSweep(t *testing.T) {
 		t.Fatalf("openStoreWithEmbedder() unexpected error: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if err := st.DB().Exec(`INSERT INTO knowledge_records (source_type, source_id, title, content, checksum, created_at)
+	if err := st.DB().Exec(`INSERT INTO app_kb_archives (source_type, source_id, title, content, checksum, created_at)
 	  VALUES ('frozen_spec', NULL, 'pending fixture', 'text', 'abc', '2026-11-14 00:00:00')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	// Give a (wrongly started) sweep a beat, then assert the row stayed pending.
 	time.Sleep(200 * time.Millisecond)
 	var n int64
-	if err := st.DB().Raw(`SELECT COUNT(*) FROM knowledge_records WHERE indexed_at IS NULL`).Scan(&n).Error; err != nil {
+	if err := st.DB().Raw(`SELECT COUNT(*) FROM app_kb_archives WHERE indexed_at IS NULL`).Scan(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -272,7 +272,7 @@ func TestOpenStoreWithEmbedderSelectError(t *testing.T) {
 // domain helpers of internal/store are not exported).
 func insertVerChunk(t *testing.T, st *store.Store, ver string, entityID int64) {
 	t.Helper()
-	if err := st.DB().Exec(`INSERT INTO vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
+	if err := st.DB().Exec(`INSERT INTO app_chat_vec_chunks (entity_type, entity_id, title, chunk_text, allowed_roles, embedder_ver, created_at)
 	  VALUES ('feature', ?, 'title', 'chunk', '[]', ?, '2026-11-14 00:00:00')`, entityID, ver).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func insertVerChunk(t *testing.T, st *store.Store, ver string, entityID int64) {
 func countVerChunks(t *testing.T, st *store.Store, ver string) int64 {
 	t.Helper()
 	var n int64
-	if err := st.DB().Raw(`SELECT COUNT(*) FROM vec_chunks WHERE embedder_ver = ?`, ver).Scan(&n).Error; err != nil {
+	if err := st.DB().Raw(`SELECT COUNT(*) FROM app_chat_vec_chunks WHERE embedder_ver = ?`, ver).Scan(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	return n

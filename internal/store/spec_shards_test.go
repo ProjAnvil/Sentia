@@ -21,7 +21,7 @@ import (
 func ensureSpecPlanTables(t *testing.T, s *Store) {
 	t.Helper()
 	db := s.DB()
-	if err := db.Exec(`CREATE TABLE IF NOT EXISTS specs (
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS app_flow_specs (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  system_requirement_id INTEGER,
@@ -31,7 +31,7 @@ func ensureSpecPlanTables(t *testing.T, s *Store) {
 	  created_at TEXT NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`CREATE TABLE IF NOT EXISTS plans (
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS app_flow_plans (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  system_requirement_id INTEGER,
@@ -54,7 +54,7 @@ func TestMigrateAddsShardColumnToLegacyDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := dbOld.Exec(`CREATE TABLE specs (
+	if err := dbOld.Exec(`CREATE TABLE app_flow_specs (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  content TEXT NOT NULL,
@@ -63,7 +63,7 @@ func TestMigrateAddsShardColumnToLegacyDB(t *testing.T) {
 	  created_at TEXT NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := dbOld.Exec(`INSERT INTO specs(feature_id, content, version, frozen, created_at) VALUES(7,'旧 spec',3,1,?)`, Now()).Error; err != nil {
+	if err := dbOld.Exec(`INSERT INTO app_flow_specs(feature_id, content, version, frozen, created_at) VALUES(7,'旧 spec',3,1,?)`, Now()).Error; err != nil {
 		t.Fatal(err)
 	}
 	sqlDB, _ := dbOld.DB()
@@ -75,7 +75,7 @@ func TestMigrateAddsShardColumnToLegacyDB(t *testing.T) {
 		t.Fatalf("升级迁移失败: %v", err)
 	}
 	defer s.Close()
-	if !s.DB().Migrator().HasColumn("specs", "system_requirement_id") {
+	if !s.DB().Migrator().HasColumn("app_flow_specs", "system_requirement_id") {
 		t.Fatal("迁移后 specs 应有 system_requirement_id 列")
 	}
 	list, err := s.ListSpecs(7, 0)

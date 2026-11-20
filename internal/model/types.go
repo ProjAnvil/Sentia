@@ -22,7 +22,7 @@ type User struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-func (User) TableName() string { return "users" }
+func (User) TableName() string { return TableSysAuthUsers }
 
 // Credential lifecycle states (member onboarding spec §5.4). CredentialStateDisabled
 // is a P2 placeholder: no disabling behavior exists in P0/P1.
@@ -47,14 +47,14 @@ var GroupDisplayMap = map[string]string{
 	"project_admin": "Project Admin",
 }
 
-func (Group) TableName() string { return "groups_" }
+func (Group) TableName() string { return TableSysRbacGroups }
 
 type UserGroup struct {
 	UserID  int64 `json:"user_id" gorm:"primaryKey"`
 	GroupID int64 `json:"group_id" gorm:"primaryKey"`
 }
 
-func (UserGroup) TableName() string { return "user_groups" }
+func (UserGroup) TableName() string { return TableSysRbacUserGroups }
 
 // OrgNode types (org-chart spec 2026-11-20): departments are ou-like containers,
 // groups are groupOfNames-like people groupings — both are tree nodes.
@@ -85,7 +85,7 @@ type OrgNode struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-func (OrgNode) TableName() string { return "org_nodes" }
+func (OrgNode) TableName() string { return TableSysOrgNodes }
 
 // UserOrgNode: the membership edge — one user may hold many identities across nodes
 // (multi-identity by design, capped in the store layer). IsLead marks the administrative
@@ -99,7 +99,7 @@ type UserOrgNode struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func (UserOrgNode) TableName() string { return "user_org_nodes" }
+func (UserOrgNode) TableName() string { return TableSysOrgMembers }
 
 type Session struct {
 	Token     string    `json:"-" gorm:"primaryKey;size:64"`
@@ -108,7 +108,7 @@ type Session struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func (Session) TableName() string { return "sessions" }
+func (Session) TableName() string { return TableSysAuthSessions }
 
 type Project struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -127,7 +127,7 @@ type Project struct {
 	MyLead string `json:"my_lead" gorm:"-"`
 }
 
-func (Project) TableName() string { return "projects" }
+func (Project) TableName() string { return TableAppOrgProjects }
 
 type ProjectMember struct {
 	ProjectID int64  `json:"project_id" gorm:"primaryKey"`
@@ -141,7 +141,7 @@ type ProjectMember struct {
 	User      User   `json:"user" gorm:"foreignKey:UserID;references:ID"`
 }
 
-func (ProjectMember) TableName() string { return "project_members" }
+func (ProjectMember) TableName() string { return TableAppOrgProjectMembers }
 
 // RoleMatrix: role x action authorization (A7/C2).
 type RoleMatrixEntry struct {
@@ -150,7 +150,7 @@ type RoleMatrixEntry struct {
 	Allowed bool   `json:"allowed"`
 }
 
-func (RoleMatrixEntry) TableName() string { return "role_matrix" }
+func (RoleMatrixEntry) TableName() string { return TableSysRbacMatrix }
 
 // ProjectRoleMatrix: in-project role x action overlay (RBAC v2 spec §1/DR2): widen-only —
 // global matrix denies, project overlay allows -> pass; global allow always passes. project_role takes
@@ -161,10 +161,10 @@ type ProjectRoleMatrix struct {
 	Allowed     bool   `json:"allowed"`
 }
 
-func (ProjectRoleMatrix) TableName() string { return "project_role_matrix" }
+func (ProjectRoleMatrix) TableName() string { return TableSysRbacProjectMatrix }
 
 // MenuRegistry: menu registry (DR1) — presentation metadata only, **no allowed field**:
-// visibility derives purely from role_matrix (+ project overlay), eliminating dual permission sources that could drift.
+// visibility derives purely from sys_rbac_matrix (+ project overlay), eliminating dual permission sources that could drift.
 type MenuRegistry struct {
 	Key   string `json:"key" gorm:"primaryKey;size:64"`
 	Label string `json:"label" gorm:"size:64"`
@@ -180,7 +180,7 @@ type MenuRegistry struct {
 	Enabled        bool   `json:"enabled" gorm:"default:true"`
 }
 
-func (MenuRegistry) TableName() string { return "menu_registry" }
+func (MenuRegistry) TableName() string { return TableSysRbacMenus }
 
 // MenuVisibility: deny-only menu-visibility overlay (sidebar IA spec §12/D11) — a row exists only when an
 // admin has explicitly hidden a menu for a role; absence inherits the derived (matrix) visibility. It is a
@@ -193,7 +193,7 @@ type MenuVisibility struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func (MenuVisibility) TableName() string { return "menu_visibility" }
+func (MenuVisibility) TableName() string { return TableSysRbacMenuVisibility }
 
 // RoleMenuVisible: derived (pre-overlay) visibility of one menu for a standalone role — the GET
 // /menu-visibility payload cell consumed by the Org.vue checkbox matrix for its three-state semantics.
@@ -233,7 +233,7 @@ type Repo struct {
 	StructureStatus string `json:"structure_status,omitempty" gorm:"-"`
 }
 
-func (Repo) TableName() string { return "repos" }
+func (Repo) TableName() string { return TableAppMaterialRepos }
 
 // RepoGroup associates a repo with a Knot API group (ADR 0003: a Sentia-maintained association table
 // replacing the "group name = repo name" weak link — repo renames never break the link; no host fields added on the Knot side).
@@ -242,7 +242,7 @@ type RepoGroup struct {
 	GroupID uint  `json:"group_id" gorm:"primaryKey;autoIncrement:false"`
 }
 
-func (RepoGroup) TableName() string { return "repo_groups" }
+func (RepoGroup) TableName() string { return TableAppMaterialRepoGroups }
 
 // KBDoc is a knowledge-base document produced by the perception engine (format follows the SCV four-piece set).
 type KBDoc struct {
@@ -253,7 +253,7 @@ type KBDoc struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func (KBDoc) TableName() string { return "kb_docs" }
+func (KBDoc) TableName() string { return TableAppKbDocs }
 
 type RepoFile struct {
 	RepoID      int64  `json:"repo_id" gorm:"primaryKey"`
@@ -262,7 +262,7 @@ type RepoFile struct {
 	ContentHash string `json:"content_hash" gorm:"size:64"`
 }
 
-func (RepoFile) TableName() string { return "repo_files" }
+func (RepoFile) TableName() string { return TableAppMaterialRepoFiles }
 
 // A3 API entities are retired: the data plane is carried by the embedded Knot engine (internal/knotapi, knot_-prefixed tables).
 // The old apis table remains as dormant legacy data, migrated into Knot tables at startup by knotapi.MigrateLegacyAPIs.
@@ -281,7 +281,7 @@ type Database struct {
 	LatestSnapshot int `json:"latest_snapshot" gorm:"-"`
 }
 
-func (Database) TableName() string { return "databases_" }
+func (Database) TableName() string { return TableAppMaterialDatabases }
 
 // SchemaSnapshot is the complete schema snapshot of one DDL perception.
 type SchemaSnapshot struct {
@@ -292,7 +292,7 @@ type SchemaSnapshot struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-func (SchemaSnapshot) TableName() string { return "schema_snapshots" }
+func (SchemaSnapshot) TableName() string { return TableAppMaterialSchemaSnapshots }
 
 // SchemaDiff is the difference between two snapshots (A4 diff, versioned).
 type SchemaDiff struct {
@@ -304,7 +304,7 @@ type SchemaDiff struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-func (SchemaDiff) TableName() string { return "schema_diffs" }
+func (SchemaDiff) TableName() string { return TableAppMaterialSchemaDiffs }
 
 // RepoCall is an inter-service call relation (sources: gRPC sync reads / messaging async) — data source of the graph CALLS edges.
 type RepoCall struct {
@@ -314,7 +314,7 @@ type RepoCall struct {
 	Note       string `json:"note" gorm:"type:text"`
 }
 
-func (RepoCall) TableName() string { return "repo_calls" }
+func (RepoCall) TableName() string { return TableAppMaterialRepoCalls }
 
 // RedisKeyDesign: cache key design (A4, manual entry; design materials v2 add Status/Source,
 // legacy rows backfilled to confirmed/manual by migration).
@@ -333,7 +333,7 @@ type RedisKeyDesign struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-func (RedisKeyDesign) TableName() string { return "redis_keys" }
+func (RedisKeyDesign) TableName() string { return TableAppDesignRedisKeys }
 
 // EnumDesign: enum design material (design materials v2) — AI perception produces drafts, humans confirm
 // them to confirmed; natural key (repo_id, code).
@@ -351,7 +351,7 @@ type EnumDesign struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-func (EnumDesign) TableName() string { return "enum_designs" }
+func (EnumDesign) TableName() string { return TableAppDesignEnums }
 
 // DatabaseDesign: table-design material (design materials v2), TablesJSON holds the schema snapshot;
 // natural key (repo_id, name).
@@ -368,7 +368,7 @@ type DatabaseDesign struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-func (DatabaseDesign) TableName() string { return "database_designs" }
+func (DatabaseDesign) TableName() string { return TableAppDesignTables }
 
 type TestCase struct {
 	ID            int64  `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -390,7 +390,7 @@ type TestCase struct {
 	SystemRequirementTitle string `json:"system_requirement_title" gorm:"-"`
 }
 
-func (TestCase) TableName() string { return "test_cases" }
+func (TestCase) TableName() string { return TableAppQualityTestCases }
 
 // Defect: a quality defect tracked through its own state machine (sidebar IA spec §11).
 // MVP rows are filed manually by testers/developers (Source=manual); the P1 pipeline
@@ -439,9 +439,9 @@ type DefectComment struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-func (DefectComment) TableName() string { return "defect_comments" }
+func (DefectComment) TableName() string { return TableAppQualityDefectComments }
 
-func (Defect) TableName() string { return "defects" }
+func (Defect) TableName() string { return TableAppQualityDefects }
 
 // DefectEvent: one applied status transition of a defect (sidebar IA spec §11) —
 // the detail page's status-history list (GET /defects/:id/events) renders these rows.
@@ -455,7 +455,7 @@ type DefectEvent struct {
 	At         time.Time `json:"at"`
 }
 
-func (DefectEvent) TableName() string { return "defect_events" }
+func (DefectEvent) TableName() string { return TableAppQualityDefectEvents }
 
 // Template: generation template (A6), versioned.
 type Template struct {
@@ -469,7 +469,7 @@ type Template struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func (Template) TableName() string { return "templates" }
+func (Template) TableName() string { return TableSysFlowTemplates }
 
 // TplPin: template-version pin (A6-4: workflow runs pin/replay "which version was in effect").
 type TplPin struct {
@@ -494,7 +494,7 @@ type Feature struct {
 	SprintName string `json:"sprint_name" gorm:"-"`
 }
 
-func (Feature) TableName() string { return "features" }
+func (Feature) TableName() string { return TableAppFlowFeatures }
 
 // Sprint cycle (A8).
 type Sprint struct {
@@ -507,7 +507,7 @@ type Sprint struct {
 	FeatureCount int    `json:"feature_count" gorm:"-"`
 }
 
-func (Sprint) TableName() string { return "sprints" }
+func (Sprint) TableName() string { return TableAppFlowSprints }
 
 type Release struct {
 	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -523,7 +523,7 @@ type Release struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-func (Release) TableName() string { return "releases" }
+func (Release) TableName() string { return TableAppFlowReleases }
 
 // ProbeResult: environment probe result (A11), stored as environment material.
 type ProbeResult struct {
@@ -536,7 +536,7 @@ type ProbeResult struct {
 	DiscoveredAt time.Time `json:"discovered_at"`
 }
 
-func (ProbeResult) TableName() string { return "probes" }
+func (ProbeResult) TableName() string { return TableAppMaterialProbes }
 
 // ---------- B. Workflow layer ----------
 
@@ -554,7 +554,7 @@ type Requirement struct {
 	Repos     []RequirementRepo `json:"repos" gorm:"-"`
 }
 
-func (Requirement) TableName() string { return "requirements" }
+func (Requirement) TableName() string { return TableAppFlowRequirements }
 
 // RequirementRepo is the B2 artifact: requirement item <-> repo association + recommendation rationale.
 type RequirementRepo struct {
@@ -564,7 +564,7 @@ type RequirementRepo struct {
 	Reason        string `json:"reason" gorm:"type:text"`
 }
 
-func (RequirementRepo) TableName() string { return "requirement_repos" }
+func (RequirementRepo) TableName() string { return TableAppFlowRequirementRepos }
 
 // FeatureRepo is the PRD (feature) level declared microservice scope: which repos this PRD involves
 // (material-linkage spec §9.2). Coexists with item-level requirement_repos: declarations are grow-only
@@ -575,7 +575,7 @@ type FeatureRepo struct {
 	RepoID    int64 `json:"repo_id" gorm:"primaryKey;autoIncrement:false"`
 }
 
-func (FeatureRepo) TableName() string { return "feature_repos" }
+func (FeatureRepo) TableName() string { return TableAppFlowFeatureRepos }
 
 // SystemRequirement: a business requirement (feature) landed onto a single microservice (repo) — a requirement
 // unit (material-linkage spec §9.3). The source PRD item is nullable (RequirementID=0 marks a technical
@@ -600,7 +600,7 @@ type SystemRequirement struct {
 	Assignee         string `json:"assignee" gorm:"-"` // display-name projection of AssigneeID
 }
 
-func (SystemRequirement) TableName() string { return "system_requirements" }
+func (SystemRequirement) TableName() string { return TableAppFlowSystemRequirements }
 
 type WorkflowRun struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -627,7 +627,7 @@ type WorkflowRun struct {
 	Engines string `json:"engines" gorm:"type:text;column:engines"`
 }
 
-func (WorkflowRun) TableName() string { return "workflow_runs" }
+func (WorkflowRun) TableName() string { return TableAppFlowRuns }
 
 type WorkflowNode struct {
 	RunID       int64  `json:"run_id" gorm:"primaryKey"`
@@ -654,7 +654,7 @@ type WorkflowNode struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-func (WorkflowNode) TableName() string { return "workflow_nodes" }
+func (WorkflowNode) TableName() string { return TableAppFlowNodes }
 
 // GateDecision: approve / reject.
 type GateDecision struct {
@@ -675,7 +675,7 @@ type ChatSession struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-func (ChatSession) TableName() string { return "chat_sessions" }
+func (ChatSession) TableName() string { return TableAppChatSessions }
 
 type ChatMessage struct {
 	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -685,9 +685,9 @@ type ChatMessage struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func (ChatMessage) TableName() string { return "chat_messages" }
+func (ChatMessage) TableName() string { return TableAppChatMessages }
 
-// VecChunk is a RAG index chunk (D1). Vectors live in the vec0 virtual table vec_chunks_vec.
+// VecChunk is a RAG index chunk (D1). Vectors live in the vec0 virtual table app_chat_vec_chunks_vec.
 type VecChunk struct {
 	ID           int64  `json:"id" gorm:"primaryKey;autoIncrement"`
 	EntityType   string `json:"entity_type" gorm:"size:32;index:idx_vec_entity,priority:1"`
@@ -703,7 +703,7 @@ type VecChunk struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-func (VecChunk) TableName() string { return "vec_chunks" }
+func (VecChunk) TableName() string { return TableAppChatVecChunks }
 
 // Citation: material citation (D3).
 type Citation struct {
@@ -725,7 +725,7 @@ type AuditLog struct {
 	Detail     string    `json:"detail" gorm:"type:text"`
 }
 
-func (AuditLog) TableName() string { return "audit_logs" }
+func (AuditLog) TableName() string { return TableSysCoreAuditLogs }
 
 // ---------- Constants ----------
 
@@ -891,7 +891,7 @@ type AgentPipeline struct {
 	RepoName string `json:"repo_name" gorm:"-"`
 }
 
-func (AgentPipeline) TableName() string { return "agent_pipelines" }
+func (AgentPipeline) TableName() string { return TableAppAgentPipelines }
 
 // AgentPipelineTask: reserved for multi-repo; P0 is one task per pipeline. From P1 (§9.4 g) SystemRequirementID
 // maps one-to-one to a system requirement, and the reserved field activates directly (reusing the pipeline shard reference).
@@ -904,7 +904,7 @@ type AgentPipelineTask struct {
 	DispatchStatus      string `json:"dispatch_status"` // pending|done|failed
 }
 
-func (AgentPipelineTask) TableName() string { return "agent_pipeline_tasks" }
+func (AgentPipelineTask) TableName() string { return TableAppAgentPipelineTasks }
 
 // AgentPipelineEvent: pipeline event stream (dispatch|agent|plugin|test|system channels); seq unique within the pipeline.
 type AgentPipelineEvent struct {
@@ -916,7 +916,7 @@ type AgentPipelineEvent struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-func (AgentPipelineEvent) TableName() string { return "agent_pipeline_events" }
+func (AgentPipelineEvent) TableName() string { return TableAppAgentPipelineEvents }
 
 // PluginRegistry: plugin marketplace/git registry entry.
 type PluginRegistry struct {
@@ -927,7 +927,7 @@ type PluginRegistry struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func (PluginRegistry) TableName() string { return "plugin_registries" }
+func (PluginRegistry) TableName() string { return TableAppAgentPluginRegistries }
 
 // PluginItem: installed plugin — source market|git|local; rev is the pinned commit.
 type PluginItem struct {
@@ -948,7 +948,7 @@ type PluginItem struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func (PluginItem) TableName() string { return "plugin_items" }
+func (PluginItem) TableName() string { return TableAppAgentPlugins }
 
 // ---------- F. AI perception layer (2026-11-11 spec Task 8+) ----------
 
@@ -970,7 +970,7 @@ type PerceptionTask struct {
 	FinishedAt time.Time `json:"finished_at"`
 }
 
-func (PerceptionTask) TableName() string { return "perception_tasks" }
+func (PerceptionTask) TableName() string { return TableAppMaterialPerceptionTasks }
 
 // ---------- G. Knowledge archive (2026-11-14 knowledge-archive spec §4.1) ----------
 
@@ -991,7 +991,7 @@ type KnowledgeRecord struct {
 	CreatedAt   time.Time
 }
 
-func (KnowledgeRecord) TableName() string { return "knowledge_records" }
+func (KnowledgeRecord) TableName() string { return TableAppKbArchives }
 
 // ---------- H. PRD documents (2026-11-17 PRD multiformat upload spec §2) ----------
 
@@ -1023,4 +1023,4 @@ type PRDDocument struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-func (PRDDocument) TableName() string { return "prd_documents" }
+func (PRDDocument) TableName() string { return TableAppFlowPrds }

@@ -375,7 +375,7 @@ func (s *Server) handleOnboarding(c *fiber.Ctx) error {
 	s.St.DB().Model(&model.Repo{}).Count(&repos)
 	s.St.DB().Model(&model.User{}).Where("is_admin = 0").Count(&users)
 	s.St.DB().Model(&model.Feature{}).Count(&features)
-	s.St.DB().Table("repo_files").Distinct("repo_id").Count(&files)
+	s.St.DB().Table("app_material_repo_files").Distinct("repo_id").Count(&files)
 	llmSet := s.St.GetSetting("llm.base") != ""
 	webhookSet := s.St.GetSetting("ci.webhook") != ""
 	steps := []map[string]any{

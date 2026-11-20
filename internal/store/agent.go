@@ -108,7 +108,7 @@ func (s *Store) fillPipelineRepoNames(list []*model.AgentPipeline) {
 		ID   int64
 		Name string
 	}{}
-	if err := s.db.Table("repos").Select("id, name").Where("id IN ?", keys).Scan(&names).Error; err != nil {
+	if err := s.db.Table("app_material_repos").Select("id, name").Where("id IN ?", keys).Scan(&names).Error; err != nil {
 		return
 	}
 	byID := map[int64]string{}
@@ -175,9 +175,9 @@ func (s *Store) ClaimPipeline(runnerID string) (*model.AgentPipeline, error) {
 	var claimed model.AgentPipeline
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var id int64
-		if err := tx.Raw(`UPDATE agent_pipelines
+		if err := tx.Raw(`UPDATE app_agent_pipelines
 			SET status='dispatching', stage='dispatching', started_at=?, heartbeat_at=?
-			WHERE id = (SELECT id FROM agent_pipelines WHERE status='queued' ORDER BY id LIMIT 1)
+			WHERE id = (SELECT id FROM app_agent_pipelines WHERE status='queued' ORDER BY id LIMIT 1)
 			RETURNING id`, Now(), Now()).Scan(&id).Error; err != nil {
 			return err
 		}
@@ -502,7 +502,7 @@ func (s *Store) GetSpecVersion(featureID, systemRequirementID int64, version int
 		Content string
 		Frozen  int
 	}
-	q := s.db.Table("specs").Select("content, frozen").
+	q := s.db.Table("app_flow_specs").Select("content, frozen").
 		Where("feature_id = ? AND version = ?", featureID, version)
 	if systemRequirementID > 0 {
 		q = q.Where("system_requirement_id = ?", systemRequirementID)
@@ -527,7 +527,7 @@ func (s *Store) LatestFrozenSpecShard(featureID, systemRequirementID int64) (con
 		Content string
 		Version int
 	}
-	err = s.db.Table("specs").Select("content, version").
+	err = s.db.Table("app_flow_specs").Select("content, version").
 		Where("feature_id = ? AND system_requirement_id = ? AND frozen = 1", featureID, systemRequirementID).
 		Order("version DESC").Limit(1).Scan(&row).Error
 	if err != nil {
@@ -545,7 +545,7 @@ func (s *Store) LatestFrozenSpecShard(featureID, systemRequirementID int64) (con
 // same (feature_id, key) overwrites (idempotent). The table is raw and hand-created
 // (store.go rawTables, same pattern as specs).
 func (s *Store) SetFeatureArtifact(featureID int64, key, content string) error {
-	return s.db.Exec(`INSERT INTO artifacts(feature_id, key, content, updated_at)
+	return s.db.Exec(`INSERT INTO app_flow_artifacts(feature_id, key, content, updated_at)
 		VALUES(?,?,?,?)
 		ON CONFLICT(feature_id, key) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at`,
 		featureID, key, content, Now()).Error

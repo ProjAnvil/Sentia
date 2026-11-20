@@ -5,12 +5,12 @@ Runs `sentia demo` into a throwaway directory, then snapshots that world into tw
 committed files under fixtures/:
 
   sentia_fixture.sql  — the whole demo DB as portable SQL. The vec0 virtual table
-                        family (vec_chunks_vec*) is EXCLUDED: those need the
+                        family (app_chat_vec_chunks_vec*) is EXCLUDED: those need the
                         sqlite-vec extension to even CREATE, which a plain python
                         sqlite3 (used by the runner to seed the virtual HOME)
                         cannot load; sentia's own migration recreates the vec0
                         table at boot, and nothing in the suite asserts on
-                        pre-existing vectors. `vec_chunks` (the plain GORM row
+                        pre-existing vectors. `app_chat_vec_chunks` (the plain GORM row
                         table) IS kept.
   secret_key.b64      — the demo instance's .secret_key (base64). The fixture DB
                         carries enc:-prefixed secrets (llm.key) bound to this key;
@@ -37,7 +37,7 @@ FIXTURES = HERE / "fixtures"
 
 # vec0 shadow + virtual tables: created by sqlite-vec, unreadable/uncreatable
 # without the extension — always dropped from the dump (see module docstring).
-VEC0_PREFIXES = ('CREATE VIRTUAL TABLE "vec_chunks_vec', 'INSERT INTO "vec_chunks_vec')
+VEC0_PREFIXES = ('CREATE VIRTUAL TABLE "app_chat_vec_chunks_vec', 'INSERT INTO "app_chat_vec_chunks_vec')
 
 
 def main() -> int:
@@ -64,7 +64,7 @@ def main() -> int:
         out.execute(f"ATTACH DATABASE '{data / 'sentia.db'}' AS src")
         rows = out.execute(
             "SELECT name, sql FROM src.sqlite_master "
-            "WHERE type='table' AND name NOT LIKE 'vec_chunks_vec%' "
+            "WHERE type='table' AND name NOT LIKE 'app_chat_vec_chunks_vec%' "
             "AND name NOT LIKE 'sqlite_%'").fetchall()
         skipped = 0
         for name, ddl in rows:
@@ -73,7 +73,7 @@ def main() -> int:
         out.commit()
         # vec0 family count, for the header note
         skipped = out.execute(
-            "SELECT count(*) FROM src.sqlite_master WHERE name LIKE 'vec_chunks_vec%'").fetchone()[0]
+            "SELECT count(*) FROM src.sqlite_master WHERE name LIKE 'app_chat_vec_chunks_vec%'").fetchone()[0]
         out.execute("DETACH DATABASE src")
         lines = list(out.iterdump())
         out.close()

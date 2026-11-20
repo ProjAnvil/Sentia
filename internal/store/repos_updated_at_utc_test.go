@@ -43,7 +43,7 @@ func forceLocalShanghai(t *testing.T) {
 func rawRepoUpdatedAt(t *testing.T, s *Store, id int64) string {
 	t.Helper()
 	var raw string
-	if err := s.db.Raw(`SELECT updated_at FROM repos WHERE id = ?`, id).Scan(&raw).Error; err != nil {
+	if err := s.db.Raw(`SELECT updated_at FROM app_material_repos WHERE id = ?`, id).Scan(&raw).Error; err != nil {
 		t.Fatalf("read raw updated_at: %v", err)
 	}
 	return raw

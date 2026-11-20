@@ -89,7 +89,7 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 		if err != nil || a != UpsertActionReplaced {
 			t.Fatalf("同键二次应 replaced, got %q err=%v", a, err)
 		}
-		if n := countDesignRows(t, s, "enum_designs"); n != 1 {
+		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 1 {
 			t.Fatalf("同键两次后应仍 1 行, got %d", n)
 		}
 		list, err := s.ListDesigns(DesignKindEnum, repo.ID)
@@ -118,7 +118,7 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 		if err != nil || a != UpsertActionReplaced {
 			t.Fatalf("同键二次应 replaced, got %q err=%v", a, err)
 		}
-		if n := countDesignRows(t, s, "database_designs"); n != 1 {
+		if n := countDesignRows(t, s, model.TableAppDesignTables); n != 1 {
 			t.Fatalf("同键两次后应仍 1 行, got %d", n)
 		}
 		got, err := s.GetDesign(DesignKindDatabase, 1)
@@ -146,7 +146,7 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 		if err != nil || a != UpsertActionReplaced {
 			t.Fatalf("同键二次应 replaced, got %q err=%v", a, err)
 		}
-		if n := countDesignRows(t, s, "redis_keys"); n != 1 {
+		if n := countDesignRows(t, s, model.TableAppDesignRedisKeys); n != 1 {
 			t.Fatalf("同键两次后应仍 1 行, got %d", n)
 		}
 		list, err := s.ListDesigns(DesignKindRedisKey, repo.ID)
@@ -184,7 +184,7 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 		if err != nil || a != UpsertActionSkippedConfirmed {
 			t.Fatalf("confirmed 同键应 skipped_confirmed, got %q err=%v", a, err)
 		}
-		if n := countDesignRows(t, s, "enum_designs"); n != 1 {
+		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 1 {
 			t.Fatalf("不应新增行, got %d", n)
 		}
 		got, _ := s.GetDesign(DesignKindEnum, 1)
@@ -314,7 +314,7 @@ func TestConfirmDesign(t *testing.T) {
 		if err := s.DeleteDesign(DesignKindEnum, e.ID); err != nil {
 			t.Fatal(err)
 		}
-		if n := countDesignRows(t, s, "enum_designs"); n != 1 { // Only C1 remains (the confirmed row of the first subtest)
+		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 1 { // Only C1 remains (the confirmed row of the first subtest)
 			t.Fatalf("删除后行数不符, got %d", n)
 		}
 	})
@@ -335,7 +335,7 @@ type legacyRedisKeyRow struct {
 	CreatedAt     time.Time
 }
 
-func (legacyRedisKeyRow) TableName() string { return "redis_keys" }
+func (legacyRedisKeyRow) TableName() string { return model.TableAppDesignRedisKeys }
 
 // legacyRedisKeysDB builds the DB with the old model and inserts rows (simulating a legacy DB from before design artifacts v2).
 func legacyRedisKeysDB(t *testing.T, path string, patterns []string) {
@@ -391,7 +391,7 @@ func TestRedisKeyBackfill(t *testing.T) {
 				t.Fatalf("存量行应保留内容并回填 confirmed/manual, got %+v", k)
 			}
 		}
-		if !s.DB().Migrator().HasIndex("redis_keys", "idx_redis_keys_repo_pattern") {
+		if !s.DB().Migrator().HasIndex(model.TableAppDesignRedisKeys, "idx_redis_keys_repo_pattern") {
 			t.Fatal("存量无重复应建唯一索引")
 		}
 		// Second open: backfill is idempotent, values stable.
@@ -418,7 +418,7 @@ func TestRedisKeyBackfill(t *testing.T) {
 			t.Fatalf("重复存量下迁移不应失败: %v", err)
 		}
 		defer s.Close()
-		if s.DB().Migrator().HasIndex("redis_keys", "idx_redis_keys_repo_pattern") {
+		if s.DB().Migrator().HasIndex(model.TableAppDesignRedisKeys, "idx_redis_keys_repo_pattern") {
 			t.Fatal("存量有重复时不应建唯一索引")
 		}
 		// Duplicate-key old rows are already backfilled confirmed: same-key upsert → skipped_confirmed (query-based decision).

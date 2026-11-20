@@ -482,10 +482,10 @@ func TestMigrateReloadFailureReportsAppliedCutover(t *testing.T) {
 	}
 	// Injection seam 1: empty the material rows AFTER the graph built (the
 	// open graph keeps its nodes; a rebuild produces an empty graph).
-	if err := st.DB().Exec("DELETE FROM repos").Error; err != nil {
+	if err := st.DB().Exec("DELETE FROM app_material_repos").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Exec("DELETE FROM projects").Error; err != nil {
+	if err := st.DB().Exec("DELETE FROM app_org_projects").Error; err != nil {
 		t.Fatal(err)
 	}
 	// Injection seam 2: corrupt the snapshot so the moved vg cannot load and

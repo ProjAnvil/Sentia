@@ -153,7 +153,7 @@ func TestHasNonAdminUser(t *testing.T) {
 // normal with an empty stash — no backfill script (spec §6.1).
 func TestAutoMigrateLegacyRowsDefaultNormal(t *testing.T) {
 	st := newCredentialStore(t)
-	if err := st.db.Exec("INSERT INTO users (email, name, password_hash, is_admin, active_group, created_at) VALUES ('legacy@x.io', 'Legacy', 'h', 0, 'product', ?)", time.Now()).Error; err != nil {
+	if err := st.db.Exec("INSERT INTO sys_auth_users (email, name, password_hash, is_admin, active_group, created_at) VALUES ('legacy@x.io', 'Legacy', 'h', 0, 'product', ?)", time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
 	u, err := st.GetUserByEmail("legacy@x.io")

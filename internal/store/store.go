@@ -53,7 +53,7 @@ type Store struct {
 // embedderBox wraps one Embedder for atomic.Pointer storage.
 type embedderBox struct{ emb Embedder }
 
-// SetVault injects the credential encryptor (for storing settings secrets).
+// SetVault injects the credential encryptor (for storing sys_core_settings secrets).
 func (s *Store) SetVault(v *secrets.Vault) { s.vault = v }
 
 // Embedder encodes text into fixed-length vectors (pluggable: local hash or remote model).
@@ -62,7 +62,7 @@ type Embedder interface {
 	Embed(text string) ([]float32, error)
 }
 
-// SetEmbedder injects (or swaps) the embedder after open — the settings-driven provider reload
+// SetEmbedder injects (or swaps) the embedder after open — the sys_core_settings-driven provider reload
 // shape. The retrieval domain (EmbedderVersion) follows the active embedder. The swap is atomic
 // (D9 hot reload swaps from a background goroutine while readers run); readers must go through
 // Embedder, never the field.
@@ -158,7 +158,7 @@ func (s *Store) migrate() error {
 	}
 	// vec0 virtual table (sqlite-vec): GORM does not manage virtual tables; create manually.
 	if err := s.db.Exec(fmt.Sprintf(
-		`CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks_vec USING vec0(embedding float[%d])`, EmbedDim)).Error; err != nil {
+		`CREATE VIRTUAL TABLE IF NOT EXISTS app_chat_vec_chunks_vec USING vec0(embedding float[%d])`, EmbedDim)).Error; err != nil {
 		return fmt.Errorf("vec0 virtual table: %w", err)
 	}
 	return nil
@@ -183,7 +183,7 @@ func (s *Store) migrateBase() error {
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
 		&model.PluginRegistry{}, &model.PluginItem{},
-		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from agent_pipelines)
+		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from app_agent_pipelines)
 		&model.KnowledgeRecord{}, // immutable knowledge archive (knowledge-archive spec §4.1)
 		&model.PRDDocument{},     // PRD source files + extraction products (PRD multiformat spec §2)
 	)
@@ -199,7 +199,7 @@ func (s *Store) migrateBase() error {
 	if err := s.backfillKeys(); err != nil {
 		return err
 	}
-	// Phase-2 domain isolation (rembed spec): once vec_chunks gains embedder_ver, rows written
+	// Phase-2 domain isolation (rembed spec): once app_chat_vec_chunks gains embedder_ver, rows written
 	// before the column existed carry NULL (SQLite ALTER TABLE ADD COLUMN fills legacy rows with
 	// NULL, not '') and in-app zero-value writes carry '' — they were all written by the local
 	// embedder, so stamp them into the local-v1 domain. Idempotent: repeated opens no-op.
@@ -208,7 +208,7 @@ func (s *Store) migrateBase() error {
 	}
 	// specs / plans / exploration_reports go through raw SQL; create tables manually.
 	rawTables := []string{
-		`CREATE TABLE IF NOT EXISTS specs (
+		`CREATE TABLE IF NOT EXISTS app_flow_specs (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
 		  feature_id INTEGER NOT NULL,
 		  system_requirement_id INTEGER,
@@ -216,24 +216,24 @@ func (s *Store) migrateBase() error {
 		  version INTEGER NOT NULL,
 		  frozen INTEGER NOT NULL DEFAULT 0,
 		  created_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS plans (
+		`CREATE TABLE IF NOT EXISTS app_flow_plans (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
 		  feature_id INTEGER NOT NULL,
 		  system_requirement_id INTEGER,
 		  content TEXT NOT NULL,
 		  version INTEGER NOT NULL,
 		  created_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS exploration_reports (
+		`CREATE TABLE IF NOT EXISTS app_flow_exploration_reports (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
 		  feature_id INTEGER NOT NULL,
 		  content TEXT NOT NULL,
 		  created_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS acceptance_reports (
+		`CREATE TABLE IF NOT EXISTS app_flow_acceptance_reports (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
 		  feature_id INTEGER NOT NULL,
 		  content TEXT NOT NULL,
 		  created_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS artifacts (
+		`CREATE TABLE IF NOT EXISTS app_flow_artifacts (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
 		  feature_id INTEGER NOT NULL,
 		  key TEXT NOT NULL,
@@ -247,15 +247,15 @@ func (s *Store) migrateBase() error {
 		}
 	}
 	// Hot-path indexes (after rawTables — review 2026-11-19): the global shard lists run correlated subqueries on
-	// specs.system_requirement_id / agent_pipelines.system_requirement_id; raw tables carry no
+	// specs.system_requirement_id / app_agent_pipelines.system_requirement_id; raw tables carry no
 	// gorm tags, so the indexes live here.
 	idxSQL := []string{
-		`CREATE INDEX IF NOT EXISTS idx_specs_sr ON specs(system_requirement_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_pipelines_sr ON agent_pipelines(system_requirement_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_specs_sr ON app_flow_specs(system_requirement_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_pipelines_sr ON app_agent_pipelines(system_requirement_id)`,
 	}
 	// Material linkage P1 (spec §9.4 a/g): backfill shard columns onto existing specs/plans (NULL =
 	// legacy feature-level full document, kept read-only).
-	for _, tbl := range []string{"specs", "plans"} {
+	for _, tbl := range []string{"app_flow_specs", "app_flow_plans"} {
 		if !s.db.Migrator().HasColumn(tbl, "system_requirement_id") {
 			if err := s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN system_requirement_id INTEGER`, tbl)).Error; err != nil {
 				return fmt.Errorf("%s add sharding column: %w", tbl, err)
@@ -267,68 +267,68 @@ func (s *Store) migrateBase() error {
 			return fmt.Errorf("index ensure: %w", err)
 		}
 	}
-	// Batch orchestration (Task 11): perception_tasks gains batch_id (0/NULL = standalone single-repo
+	// Batch orchestration (Task 11): app_material_perception_tasks gains batch_id (0/NULL = standalone single-repo
 	// task). AutoMigrate covers struct-driven fresh DBs; the explicit HasColumn-guarded ALTER follows
 	// the plans-shard precedent so existing deployments get the column deterministically (idempotent).
-	if !s.db.Migrator().HasColumn("perception_tasks", "batch_id") {
-		if err := s.db.Exec(`ALTER TABLE perception_tasks ADD COLUMN batch_id INTEGER`).Error; err != nil {
+	if !s.db.Migrator().HasColumn(model.TableAppMaterialPerceptionTasks, "batch_id") {
+		if err := s.db.Exec(`ALTER TABLE app_material_perception_tasks ADD COLUMN batch_id INTEGER`).Error; err != nil {
 			return fmt.Errorf("perception_tasks add batch_id: %w", err)
 		}
 	}
-	// One-time A6 rollout backfill: templates that predate the rollout column get 0, treated as 100% full rollout.
+	// One-time A6 rollout backfill: sys_flow_templates that predate the rollout column get 0, treated as 100% full rollout.
 	if s.GetSetting("tpl.rollout.backfill") == "" {
-		if err := s.db.Exec(`UPDATE templates SET rollout = 100 WHERE rollout = 0`).Error; err != nil {
+		if err := s.db.Exec(`UPDATE sys_flow_templates SET rollout = 100 WHERE rollout = 0`).Error; err != nil {
 			return fmt.Errorf("template gray-release backfill: %w", err)
 		}
-		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('tpl.rollout.backfill','1',0,?)`, Now())
+		_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('tpl.rollout.backfill','1',0,?)`, Now())
 	}
-	// Design materials v2 (Task 5): after redis_keys gains status/source columns, existing rows are
+	// Design materials v2 (Task 5): after app_design_redis_keys gains status/source columns, existing rows are
 	// backfilled once to confirmed/manual (idempotency-key guard, WHERE empty-value fallback).
 	if s.GetSetting("redis_keys.backfill") == "" {
-		if err := s.db.Exec(`UPDATE redis_keys SET status = 'confirmed', source = 'manual'
+		if err := s.db.Exec(`UPDATE app_design_redis_keys SET status = 'confirmed', source = 'manual'
 		  WHERE status IS NULL OR status = ''`).Error; err != nil {
 			return fmt.Errorf("redis_keys status backfill: %w", err)
 		}
-		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('redis_keys.backfill','1',0,?)`, Now()).Error
+		_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('redis_keys.backfill','1',0,?)`, Now()).Error
 	}
-	// Final review I2: features rows predating the explicit-UTC AdvanceFeature stamp carry
+	// Final review I2: app_flow_features rows predating the explicit-UTC AdvanceFeature stamp carry
 	// LOCAL-offset updated_at text (legacy GORM auto-touch, e.g. +08:00 hosts); the column is
-	// time.Time serialized as RFC3339 text, and the paginated /features list orders by it as
+	// time.Time serialized as RFC3339 text, and the paginated /app_flow_features list orders by it as
 	// stored strings — those rows mis-sort until re-touched. One-shot backfill re-stamps from
 	// created_at (written UTC by CreateFeature since the beginning). Defects are NOT covered:
 	// every defect write path already stamps store.Now() UTC (reviewer-verified), so no local-
-	// offset defect rows exist. repos.updated_at is introduced by this branch: pre-branch rows
+	// offset defect rows exist. app_material_repos.updated_at is introduced by this branch: pre-branch rows
 	// migrate as NULL and deliberately sort last (model.Repo comment), so they need no backfill.
 	if s.GetSetting("scale.updatedat.backfill") == "" {
-		if err := s.db.Exec(`UPDATE features SET updated_at = created_at
+		if err := s.db.Exec(`UPDATE app_flow_features SET updated_at = created_at
 		  WHERE updated_at NOT LIKE '%Z' AND updated_at NOT LIKE '%+00:00'`).Error; err != nil {
 			return fmt.Errorf("features updated_at UTC backfill: %w", err)
 		}
-		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('scale.updatedat.backfill','1',0,?)`, Now()).Error
+		_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('scale.updatedat.backfill','1',0,?)`, Now()).Error
 	}
-	// redis_keys natural-key unique index: created only when existing rows have no duplicates (never forced;
+	// app_design_redis_keys natural-key unique index: created only when existing rows have no duplicates (never forced;
 	// UpsertDesignDraft keeps a query-based fallback decision).
 	var redisKeyDups int64
 	if err := s.db.Raw(`SELECT COUNT(*) FROM (
-		  SELECT repo_id, key_pattern FROM redis_keys GROUP BY repo_id, key_pattern HAVING COUNT(*) > 1)`).
+		  SELECT repo_id, key_pattern FROM app_design_redis_keys GROUP BY repo_id, key_pattern HAVING COUNT(*) > 1)`).
 		Scan(&redisKeyDups).Error; err != nil {
 		return fmt.Errorf("redis_keys natural-key dedup: %w", err)
 	}
 	if redisKeyDups == 0 {
 		if err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_redis_keys_repo_pattern
-		  ON redis_keys(repo_id, key_pattern)`).Error; err != nil {
+		  ON app_design_redis_keys(repo_id, key_pattern)`).Error; err != nil {
 			return fmt.Errorf("redis_keys unique index: %w", err)
 		}
 	}
 	return nil
 }
 
-// backfillVecEmbedderVer stamps legacy vec_chunks rows into the local-v1 domain — every row
+// backfillVecEmbedderVer stamps legacy app_chat_vec_chunks rows into the local-v1 domain — every row
 // predating the embedder_ver column (NULL after the AutoMigrate ALTER; SQLite fills existing rows
 // with NULL, never ”) and every zero-value write (”) was written by the local embedder. Rows
 // already carrying a domain (incl. rembed:*) are never touched, keeping re-runs no-ops.
 func (s *Store) backfillVecEmbedderVer() error {
-	if err := s.db.Exec(`UPDATE vec_chunks SET embedder_ver = ? WHERE embedder_ver IS NULL OR embedder_ver = ''`,
+	if err := s.db.Exec(`UPDATE app_chat_vec_chunks SET embedder_ver = ? WHERE embedder_ver IS NULL OR embedder_ver = ''`,
 		LocalEmbedderVersion).Error; err != nil {
 		return fmt.Errorf("vec_chunks embedder_ver backfill: %w", err)
 	}
@@ -383,7 +383,7 @@ func (s *Store) ListAudit(f AuditFilter) ([]model.AuditLog, error) {
 	return out, q.Find(&out).Error
 }
 
-// Seed writes built-in groups, the default role x action matrix, and default templates.
+// Seed writes built-in groups, the default role x action matrix, and default sys_flow_templates.
 func (s *Store) Seed() error {
 	if err := s.SeedGroupsOnly(); err != nil {
 		return err
@@ -417,12 +417,12 @@ func (s *Store) Seed() error {
 		{"testing", "plugin:write", false}, {"operations", "plugin:write", false}, {"architect", "plugin:write", false},
 		{"admin", "audit:read", true}, {"architect", "audit:read", true}, {"product", "audit:read", false},
 		{"development", "audit:read", false}, {"testing", "audit:read", false}, {"operations", "audit:read", false},
-		// Materials domain (sidebar IA spec §3/D4): projects/repos/databases CRUD moves to material:write.
-		// Narrowing is intentional — development previously wrote repos/databases via entity:write and now does not (spec D4).
+		// Materials domain (sidebar IA spec §3/D4): app_org_projects/app_material_repos/databases CRUD moves to material:write.
+		// Narrowing is intentional — development previously wrote app_material_repos/databases via entity:write and now does not (spec D4).
 		{"admin", "material:write", true}, {"project_admin", "material:write", true},
 		{"product", "material:write", false}, {"development", "material:write", false},
 		{"testing", "material:write", false}, {"operations", "material:write", false}, {"architect", "material:write", false},
-		// Defect domain (sidebar IA spec §11): testers and developers file and work defects; admin too.
+		// Defect domain (sidebar IA spec §11): testers and developers file and work app_quality_defects; admin too.
 		// Other roles stay absent (= denied by default).
 		{"testing", "defect:write", true}, {"development", "defect:write", true},
 		{"admin", "defect:write", true},
@@ -443,8 +443,8 @@ func (s *Store) Seed() error {
 		{"product", "template:write", false}, {"development", "template:write", false},
 		{"testing", "template:write", false}, {"operations", "template:write", false}, {"architect", "template:write", false},
 	}
-	_ = s.db.Exec(`DELETE FROM role_matrix WHERE action = 'template:write' AND role LIKE '%\\_lead' ESCAPE '\\'`).Error
-	_ = s.db.Exec(`DELETE FROM groups_ WHERE name IN ('product_lead','development_lead','testing_lead','operations_lead')`).Error
+	_ = s.db.Exec(`DELETE FROM sys_rbac_matrix WHERE action = 'template:write' AND role LIKE '%\\_lead' ESCAPE '\\'`).Error
+	_ = s.db.Exec(`DELETE FROM sys_rbac_groups WHERE name IN ('product_lead','development_lead','testing_lead','operations_lead')`).Error
 	for _, m := range matrix {
 		entry := model.RoleMatrixEntry{Role: m.role, Action: m.action, Allowed: m.allow}
 		if err := s.db.Where(model.RoleMatrixEntry{Role: m.role, Action: m.action}).
@@ -456,15 +456,15 @@ func (s *Store) Seed() error {
 	// FirstOrCreate does not overwrite existing rows, so old databases need one explicit convergence (idempotency key prevents re-runs).
 	// Two generations of role keys coexist: the legacy Chinese role key and the post-i18n English key ('development') both converge.
 	if s.GetSetting("rbac.prdsplit.backfill") == "" {
-		_ = s.db.Exec(`UPDATE role_matrix SET allowed = 0 WHERE role IN ('开发','development') AND action IN ('prd:write','testcase:write')`).Error
-		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('rbac.prdsplit.backfill','1',0,?)`, Now()).Error
+		_ = s.db.Exec(`UPDATE sys_rbac_matrix SET allowed = 0 WHERE role IN ('开发','development') AND action IN ('prd:write','testcase:write')`).Error
+		_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('rbac.prdsplit.backfill','1',0,?)`, Now()).Error
 	}
 	// Project overlay matrix (DR2: widen-only, never narrow): owner/maintainer may manage this project's materials and members.
 	overlays := []ra{
 		{"owner", "entity:write", true}, {"owner", "org:write", true}, {"owner", "gate:confirm", true},
 		{"maintainer", "entity:write", true}, {"maintainer", "org:write", true}, {"maintainer", "gate:confirm", true},
 		// KB management (kb-management spec §5.2): owner/maintainer already manage the project's materials —
-		// denying them its KB docs would split the domain. Widens kb:write to own projects only.
+		// denying them its KB docs would split the domain. Widens kb:write to own app_org_projects only.
 		{"owner", "kb:write", true}, {"maintainer", "kb:write", true},
 		// Template management (2026-11-20 project-owner ruling): "lead" is the IMPLICIT project
 		// role granted to any member with a LeadGroup designation; owners hold it ex officio.
@@ -480,10 +480,10 @@ func (s *Store) Seed() error {
 	// One-time i18n migration (spec 2026-11-11-i18n DR2/DR3/DR5): anglicize existing-database configuration.
 	if s.GetSetting("i18n.backfill") == "" {
 		s.migrateI18nBackfill()
-		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('i18n.backfill','1',0,?)`, Now()).Error
+		_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('i18n.backfill','1',0,?)`, Now()).Error
 	}
 	// One-time org-tree seed (org-chart spec 2026-11-20): six top-level nodes named
-	// after the builtin role groups + a COPY of user_groups as initial memberships
+	// after the builtin role groups + a COPY of sys_rbac_user_groups as initial memberships
 	// (is_lead=false). The RBAC tables themselves stay untouched — roles and org
 	// structure are orthogonal; the copy only fills the tree on day one. Later org
 	// edits are never overwritten (idempotency key). Failure warns and retries next
@@ -492,7 +492,7 @@ func (s *Store) Seed() error {
 		if err := s.seedOrgFromGroups(); err != nil {
 			fmt.Printf("[seed] org backfill failed (will retry next start): %v\n", err)
 		} else {
-			_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('org.seed.backfill','1',0,?)`, Now()).Error
+			_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('org.seed.backfill','1',0,?)`, Now()).Error
 		}
 	}
 	// Menu registry seed (DR1: presentation metadata only; visibility is decided by Store.VisibleMenus).
@@ -547,11 +547,11 @@ func (s *Store) Seed() error {
 func (s *Store) migrateI18nBackfill() {
 	groupMap := map[string]string{"产品": "product", "开发": "development", "测试": "testing", "运维": "operations", "架构": "architect"}
 	for zh, en := range groupMap {
-		_ = s.db.Exec(`UPDATE groups_ SET name = ?, display = ? WHERE name = ?`, en, zh, zh).Error
-		_ = s.db.Exec(`UPDATE role_matrix SET role = ? WHERE role = ?`, en, zh).Error
-		_ = s.db.Exec(`UPDATE users SET active_group = ? WHERE active_group = ?`, en, zh).Error
+		_ = s.db.Exec(`UPDATE sys_rbac_groups SET name = ?, display = ? WHERE name = ?`, en, zh, zh).Error
+		_ = s.db.Exec(`UPDATE sys_rbac_matrix SET role = ? WHERE role = ?`, en, zh).Error
+		_ = s.db.Exec(`UPDATE sys_auth_users SET active_group = ? WHERE active_group = ?`, en, zh).Error
 	}
-	_ = s.db.Exec(`UPDATE groups_ SET display = name WHERE display = '' AND name IN ('product','development','testing','operations','architect')`).Error
+	_ = s.db.Exec(`UPDATE sys_rbac_groups SET display = name WHERE display = '' AND name IN ('product','development','testing','operations','architect')`).Error
 	menuLabels := map[string]string{
 		"dashboard": "Dashboard", "features": "Features", "pipelines": "Pipelines", "apis": "APIs",
 		"redis-keys": "Cache Design", "test-cases": "Test Cases", "sprints": "Sprints", "releases": "Releases",
@@ -560,11 +560,11 @@ func (s *Store) migrateI18nBackfill() {
 		"projects": "Projects", "audit": "Audit Log",
 	}
 	for key, en := range menuLabels {
-		_ = s.db.Exec(`UPDATE menu_registry SET label = ? WHERE key = ?`, en, key).Error
+		_ = s.db.Exec(`UPDATE sys_rbac_menus SET label = ? WHERE key = ?`, en, key).Error
 	}
 	tplNames := map[string]string{"spec-默认": "Spec Default", "plan-默认": "Plan Default", "testcase-默认": "Testcase Default", "release-默认": "Release Default"}
 	for zh, en := range tplNames {
-		_ = s.db.Exec(`UPDATE templates SET name = ? WHERE name = ?`, en, zh).Error
+		_ = s.db.Exec(`UPDATE sys_flow_templates SET name = ? WHERE name = ?`, en, zh).Error
 	}
 }
 
@@ -580,13 +580,13 @@ func (s *Store) SeedGroupsOnly() error {
 }
 
 // SeedMenuRegistryOnly: menu registry only (lightweight test entry).
-// Sidebar IA (2026-11-19 ruling) — value domain main.flagship|main.product|main.dev|main.test|main.ops|main.meta|settings.general|settings.ai|settings.env.
+// Sidebar IA (2026-11-19 ruling) — value domain main.flagship|main.product|main.dev|main.test|main.ops|main.meta|sys_core_settings.general|sys_core_settings.ai|sys_core_settings.env.
 // Flagship: chat + workflows float ABOVE the five modules, no category of their own.
-// Five modules: product(sprints/features) dev(system-requirements/specs/plans) test(test-cases/defects) ops(releases)
+// Five modules: product(app_flow_sprints/app_flow_features) dev(system-app_flow_requirements/specs/plans) test(test-cases/app_quality_defects) ops(app_flow_releases)
 // meta(design children + materials children incl. knowledge-base). Materials rows drop to feature:read
 // (read-only visibility ruling: menus stay visible without write permission; pages keep their write gates).
 // Rows upsert on the key: an existing database converges to the built-in groups/sorts/enabled on restart
-// (spec §13 "menu_registry 迁移幂等"); repeated runs change nothing.
+// (spec §13 "sys_rbac_menus 迁移幂等"); repeated runs change nothing.
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{
@@ -596,10 +596,10 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// Group kanban boards (flagship, 2026-11-19-kanban-group-board spec): read stays
 		// feature:read; per-view visibility is group-based inside the page.
 		{Key: "kanban", Label: "Kanban", Group: "main.flagship", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
-		// main.product: sprints (release planning) → features
+		// main.product: app_flow_sprints (release planning) → app_flow_features
 		{Key: "sprints", Label: "Sprints", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "features", Label: "Features", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
-		// main.dev: system requirements → spec docs → plan docs (the global shard-version list pages, 2026-11-19).
+		// main.dev: system app_flow_requirements → spec docs → plan docs (the global shard-version list pages, 2026-11-19).
 		{Key: "system-requirements", Label: "System Requirements", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "specs", Label: "Specs", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		{Key: "plans", Label: "Plans", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
@@ -607,10 +607,10 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "implementation", Label: "Implementation", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
 		// pipelines disabled row rides in main.dev (rollback slot): /pipelines list redirects to executions view.
 		{Key: "pipelines", Label: "Pipelines", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 5, Enabled: false},
-		// main.test: test cases → defects
+		// main.test: test cases → app_quality_defects
 		{Key: "test-cases", Label: "Test Cases", Group: "main.test", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "defects", Label: "Defects", Group: "main.test", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
-		// main.ops: releases
+		// main.ops: app_flow_releases
 		{Key: "releases", Label: "Releases", Group: "main.ops", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		// main.meta — the design block: apis → redis-keys → database-designs → enum-designs.
 		{Key: "apis", Label: "APIs", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
@@ -623,16 +623,16 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "repos", Label: "Services & Repos", Group: "main.meta", Scope: "global", RequiredAction: "feature:read", Sort: 6, Enabled: true},
 		{Key: "databases", Label: "Databases", Group: "main.meta", Scope: "global", RequiredAction: "feature:read", Sort: 7, Enabled: true},
 		{Key: "knowledge-base", Label: "Knowledge Base", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 8, Enabled: true},
-		// settings.general — general settings (settings general tab spec 2026-11-13 §3): language preference
-		// page, feature:read so every signed-in member sees it; bucket order precedes settings.ai/settings.env.
+		// sys_core_settings.general — general sys_core_settings (sys_core_settings general tab spec 2026-11-13 §3): language preference
+		// page, feature:read so every signed-in member sees it; bucket order precedes sys_core_settings.ai/sys_core_settings.env.
 		{Key: "general", Label: "General", Group: "settings.general", Scope: "global", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		// settings.ai: llm → plugins → templates.
+		// sys_core_settings.ai: llm → plugins → sys_flow_templates.
 		{Key: "llm", Label: "Model Settings", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 1, Enabled: true},
 		{Key: "plugins", Label: "Plugins", Group: "settings.ai", Scope: "global", RequiredAction: "plugin:write", Sort: 2, Enabled: true},
 		// Templates menu (template-mgmt spec 2026-11-20 §D2): management gated to the lead
 		// groups' template:write (deny-only visibility; entity:write previously held it).
 		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "template:write", Sort: 3, Enabled: true},
-		// settings.env — organization & environment: probes → org → audit.
+		// sys_core_settings.env — organization & environment: app_material_probes → org → audit.
 		{Key: "probes", Label: "Probes", Group: "settings.env", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
 		{Key: "org", Label: "Organization & Roles", Group: "settings.env", Scope: "global", RequiredAction: "org:write", Sort: 2, Enabled: true},
 		{Key: "audit", Label: "Audit Log", Group: "settings.env", Scope: "global", RequiredAction: "audit:read", Sort: 3, Enabled: true},
@@ -644,8 +644,8 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// Raw upsert on the primary key: GORM's Create path force-substitutes the column default (true) into
 		// zero-valued `enabled` fields carrying the default tag, so dashboard's Enabled=false can never be
 		// bound through the ORM. A plain ON CONFLICT statement is deterministic here and converges legacy
-		// rows (old main/settings groups, enabled dashboard) on restart; repeated runs change nothing.
-		if err := s.db.Exec(`INSERT INTO menu_registry ("key", label, "group", scope, required_action, sort, enabled)
+		// rows (old main/sys_core_settings groups, enabled dashboard) on restart; repeated runs change nothing.
+		if err := s.db.Exec(`INSERT INTO sys_rbac_menus ("key", label, "group", scope, required_action, sort, enabled)
 			  VALUES (?, ?, ?, ?, ?, ?, ?)
 			  ON CONFLICT("key") DO UPDATE SET
 			    label = excluded.label, "group" = excluded."group", scope = excluded.scope,

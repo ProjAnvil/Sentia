@@ -505,13 +505,13 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     st, body = pm.get(f"/api/features/{flow_fid}/artifacts")
     arts = body["data"] if isinstance(body["data"], dict) else {}
     conn = sqlite3.connect(data_home / "sentia.db")
-    n_spec = conn.execute(f"SELECT count(*) FROM specs WHERE feature_id={flow_fid}").fetchone()[0]
-    n_plan = conn.execute(f"SELECT count(*) FROM plans WHERE feature_id={flow_fid}").fetchone()[0]
+    n_spec = conn.execute(f"SELECT count(*) FROM app_flow_specs WHERE feature_id={flow_fid}").fetchone()[0]
+    n_plan = conn.execute(f"SELECT count(*) FROM app_flow_plans WHERE feature_id={flow_fid}").fetchone()[0]
     conn.close()
     check(c, bool(arts.get("spec")) or n_spec > 0, f"spec produced (shards: {n_spec})")
     check(c, bool(arts.get("plan")) or n_plan > 0, f"plan produced (shards: {n_plan})")
     conn = sqlite3.connect(data_home / "sentia.db")
-    n_null = conn.execute(f"SELECT count(*) FROM specs WHERE feature_id={flow_fid} AND system_requirement_id IS NULL").fetchone()[0]
+    n_null = conn.execute(f"SELECT count(*) FROM app_flow_specs WHERE feature_id={flow_fid} AND system_requirement_id IS NULL").fetchone()[0]
     conn.close()
     eq(c, n_null, 0, "no whole-doc spec rows (shards only)")
     st, body = pm.get(f"/api/features/{flow_fid}/requirements")
@@ -792,13 +792,13 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     conn = sqlite3.connect(data_root / "sentia.db")
     try:
         one = lambda q: conn.execute(q).fetchone()[0]
-        eq(c, one(f"SELECT count(*) FROM prd_documents WHERE feature_id={fid}"), 1,
+        eq(c, one(f"SELECT count(*) FROM app_flow_prds WHERE feature_id={fid}"), 1,
            "prd_documents rows (md deleted, docx kept)")
-        check(c, one(f"SELECT count(*) FROM requirements WHERE feature_id={flow_fid}") >= 1, "requirements rows")
-        check(c, one(f"SELECT count(*) FROM workflow_runs WHERE feature_id={flow_fid}") >= 1, "workflow_runs rows")
-        check(c, one("SELECT count(*) FROM vec_chunks WHERE entity_type='prd'") >= 1,
+        check(c, one(f"SELECT count(*) FROM app_flow_requirements WHERE feature_id={flow_fid}") >= 1, "requirements rows")
+        check(c, one(f"SELECT count(*) FROM app_flow_runs WHERE feature_id={flow_fid}") >= 1, "workflow_runs rows")
+        check(c, one("SELECT count(*) FROM app_chat_vec_chunks WHERE entity_type='prd'") >= 1,
               "prd vector chunks written (embedding pipeline live)")
-        check(c, one("SELECT count(*) FROM audit_logs WHERE action='feature.prd.upload'") >= 1, "audit rows")
+        check(c, one("SELECT count(*) FROM sys_core_audit_logs WHERE action='feature.prd.upload'") >= 1, "audit rows")
     finally:
         conn.close()
 
@@ -814,7 +814,7 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     check(c, not d2.exists(), "prd-files/<fid>/ directory removed with feature")
     conn = sqlite3.connect(data_root / "sentia.db")
     try:
-        n = conn.execute(f"SELECT count(*) FROM prd_documents WHERE feature_id={fid2}").fetchone()[0]
+        n = conn.execute(f"SELECT count(*) FROM app_flow_prds WHERE feature_id={fid2}").fetchone()[0]
         eq(c, n, 0, "prd_documents rows cascaded")
     finally:
         conn.close()

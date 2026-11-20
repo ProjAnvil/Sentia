@@ -42,11 +42,11 @@ const DesignStatusConfirmed = designStatusConfirmed
 func (k DesignKind) table() (string, error) {
 	switch k {
 	case DesignKindEnum:
-		return "enum_designs", nil
+		return model.TableAppDesignEnums, nil
 	case DesignKindDatabase:
-		return "database_designs", nil
+		return model.TableAppDesignTables, nil
 	case DesignKindRedisKey:
-		return "redis_keys", nil
+		return model.TableAppDesignRedisKeys, nil
 	default:
 		return "", fmt.Errorf("store: unknown design kind %q", string(k))
 	}
@@ -66,7 +66,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 		if !ok {
 			return 0, "", fmt.Errorf("store: %s requires *model.EnumDesign, got %T", kind, row)
 		}
-		confirmed, draftID, err := s.probeDesignDraft("enum_designs", map[string]any{"repo_id": r.RepoID, "code": r.Code})
+		confirmed, draftID, err := s.probeDesignDraft(model.TableAppDesignEnums, map[string]any{"repo_id": r.RepoID, "code": r.Code})
 		if err != nil {
 			return 0, "", err
 		}
@@ -91,7 +91,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 		if !ok {
 			return 0, "", fmt.Errorf("store: %s requires *model.DatabaseDesign, got %T", kind, row)
 		}
-		confirmed, draftID, err := s.probeDesignDraft("database_designs", map[string]any{"repo_id": r.RepoID, "name": r.Name})
+		confirmed, draftID, err := s.probeDesignDraft(model.TableAppDesignTables, map[string]any{"repo_id": r.RepoID, "name": r.Name})
 		if err != nil {
 			return 0, "", err
 		}
@@ -116,7 +116,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 		if !ok {
 			return 0, "", fmt.Errorf("store: %s requires *model.RedisKeyDesign, got %T", kind, row)
 		}
-		confirmed, draftID, err := s.probeDesignDraft("redis_keys", map[string]any{"repo_id": r.RepoID, "key_pattern": r.KeyPattern})
+		confirmed, draftID, err := s.probeDesignDraft(model.TableAppDesignRedisKeys, map[string]any{"repo_id": r.RepoID, "key_pattern": r.KeyPattern})
 		if err != nil {
 			return 0, "", err
 		}

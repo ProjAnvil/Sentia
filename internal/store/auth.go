@@ -136,8 +136,8 @@ type UserWithGroups struct {
 
 func (s *Store) ListUsers() ([]UserWithGroups, error) {
 	out := []UserWithGroups{}
-	err := s.db.Table("users AS u").
-		Select(`u.*, (SELECT group_concat(g.name, '|') FROM user_groups ug JOIN groups_ g ON g.id = ug.group_id WHERE ug.user_id = u.id) AS groups`).
+	err := s.db.Table("sys_auth_users AS u").
+		Select(`u.*, (SELECT group_concat(g.name, '|') FROM sys_rbac_user_groups ug JOIN sys_rbac_groups g ON g.id = ug.group_id WHERE ug.user_id = u.id) AS groups`).
 		Order("u.id").Scan(&out).Error
 	return out, err
 }
@@ -147,19 +147,19 @@ func (s *Store) ListUsers() ([]UserWithGroups, error) {
 // members of one org node, leadOnly to that node's leads. Zero filters = ListUsers.
 func (s *Store) ListUsersFiltered(search string, nodeID int64, leadOnly bool) ([]UserWithGroups, error) {
 	out := []UserWithGroups{}
-	q := s.db.Table("users AS u").
-		Select(`u.*, (SELECT group_concat(g.name, '|') FROM user_groups ug JOIN groups_ g ON g.id = ug.group_id WHERE ug.user_id = u.id) AS groups`)
+	q := s.db.Table("sys_auth_users AS u").
+		Select(`u.*, (SELECT group_concat(g.name, '|') FROM sys_rbac_user_groups ug JOIN sys_rbac_groups g ON g.id = ug.group_id WHERE ug.user_id = u.id) AS groups`)
 	if search != "" {
 		like := "%" + search + "%"
 		q = q.Where("u.name LIKE ? OR u.email LIKE ?", like, like)
 	}
 	if nodeID != 0 {
-		q = q.Joins("JOIN user_org_nodes uon ON uon.user_id = u.id AND uon.node_id = ?", nodeID)
+		q = q.Joins("JOIN sys_org_members uon ON uon.user_id = u.id AND uon.node_id = ?", nodeID)
 		if leadOnly {
 			q = q.Where("uon.is_lead = 1")
 		}
 	} else if leadOnly {
-		q = q.Joins("JOIN user_org_nodes uon ON uon.user_id = u.id AND uon.is_lead = 1")
+		q = q.Joins("JOIN sys_org_members uon ON uon.user_id = u.id AND uon.is_lead = 1")
 	}
 	err := q.Order("u.id").Scan(&out).Error
 	return out, err
@@ -222,8 +222,8 @@ func (s *Store) SetUserGroup(userID int64, groupName string, member bool) error 
 // GroupsOf returns the group names a user belongs to.
 func (s *Store) GroupsOf(userID int64) ([]string, error) {
 	var names []string
-	err := s.db.Table("user_groups ug").
-		Joins("JOIN groups_ g ON g.id = ug.group_id").
+	err := s.db.Table("sys_rbac_user_groups ug").
+		Joins("JOIN sys_rbac_groups g ON g.id = ug.group_id").
 		Where("ug.user_id = ?", userID).
 		Pluck("g.name", &names).Error
 	return names, err
@@ -232,9 +232,9 @@ func (s *Store) GroupsOf(userID int64) ([]string, error) {
 // GroupMembers returns the members of a group.
 func (s *Store) GroupMembers(groupName string) ([]model.User, error) {
 	out := []model.User{}
-	err := s.db.Table("users u").
-		Joins("JOIN user_groups ug ON ug.user_id = u.id").
-		Joins("JOIN groups_ g ON g.id = ug.group_id").
+	err := s.db.Table("sys_auth_users u").
+		Joins("JOIN sys_rbac_user_groups ug ON ug.user_id = u.id").
+		Joins("JOIN sys_rbac_groups g ON g.id = ug.group_id").
 		Where("g.name = ?", groupName).
 		Scan(&out).Error
 	return out, err

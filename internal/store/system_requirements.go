@@ -53,11 +53,11 @@ func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequireme
 		AssigneeName     string `gorm:"column:assignee_name"`
 	}
 	rows := []srRow{}
-	err := s.db.Table("system_requirements AS sr").
+	err := s.db.Table("app_flow_system_requirements AS sr").
 		Select("sr.*, r.name AS repo_name, q.title AS requirement_title, au.name AS assignee_name").
-		Joins("JOIN repos r ON r.id = sr.repo_id").
-		Joins("LEFT JOIN requirements q ON q.id = sr.requirement_id").
-		Joins("LEFT JOIN users au ON au.id = sr.assignee_id").
+		Joins("JOIN app_material_repos r ON r.id = sr.repo_id").
+		Joins("LEFT JOIN app_flow_requirements q ON q.id = sr.requirement_id").
+		Joins("LEFT JOIN sys_auth_users au ON au.id = sr.assignee_id").
 		Where("sr.feature_id = ?", featureID).
 		Order("sr.sort_order, sr.id").Scan(&rows).Error
 	out := make([]model.SystemRequirement, len(rows))
@@ -119,25 +119,25 @@ func sysReqRunningStatusSQL() string {
 // spec version/frozen). executionsOnly (view=executions) keeps only shards with
 // running_pipelines > 0. all=false narrows to the given project ids (empty slice = none).
 func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all, executionsOnly bool) ([]SysReqListItem, error) {
-	runningSQL := "SELECT COUNT(*) FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id AND ap.status IN " + sysReqRunningStatusSQL()
-	q := s.db.Table("system_requirements AS sr").
+	runningSQL := "SELECT COUNT(*) FROM app_agent_pipelines ap WHERE ap.system_requirement_id = sr.id AND ap.status IN " + sysReqRunningStatusSQL()
+	q := s.db.Table("app_flow_system_requirements AS sr").
 		Select(`sr.id, sr.key, sr.feature_id, f.key AS feature_key, f.title AS feature_title, f.project_id, p.key AS project_key,
 		  sr.repo_id, r.name AS repo_name, sr.title, sr.requirement_id,
 		  COALESCE(q.key, '') AS requirement_key, COALESCE(q.title, '') AS requirement_title,
-		  (SELECT COUNT(*) FROM specs sp WHERE sp.system_requirement_id = sr.id) AS spec_version_count,
-		  (SELECT COUNT(*) FROM plans pl WHERE pl.system_requirement_id = sr.id) AS plan_version_count,
+		  (SELECT COUNT(*) FROM app_flow_specs sp WHERE sp.system_requirement_id = sr.id) AS spec_version_count,
+		  (SELECT COUNT(*) FROM app_flow_plans pl WHERE pl.system_requirement_id = sr.id) AS plan_version_count,
 		  (` + runningSQL + `) AS running_pipelines,
 		  sr.assignee_id AS assignee_id, COALESCE(au.name, '') AS assignee,
-		  COALESCE((SELECT ap.id FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), 0) AS latest_pipeline_id,
-		  COALESCE((SELECT ap.status FROM agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), '') AS latest_pipeline_status,
-		  COALESCE((SELECT sp.version FROM specs sp WHERE sp.id = (SELECT MAX(sp2.id) FROM specs sp2 WHERE sp2.system_requirement_id = sr.id)), 0) AS latest_spec_version,
-		  COALESCE((SELECT sp.frozen FROM specs sp WHERE sp.id = (SELECT MAX(sp2.id) FROM specs sp2 WHERE sp2.system_requirement_id = sr.id)), 0) AS latest_spec_frozen,
+		  COALESCE((SELECT ap.id FROM app_agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), 0) AS latest_pipeline_id,
+		  COALESCE((SELECT ap.status FROM app_agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), '') AS latest_pipeline_status,
+		  COALESCE((SELECT sp.version FROM app_flow_specs sp WHERE sp.id = (SELECT MAX(sp2.id) FROM app_flow_specs sp2 WHERE sp2.system_requirement_id = sr.id)), 0) AS latest_spec_version,
+		  COALESCE((SELECT sp.frozen FROM app_flow_specs sp WHERE sp.id = (SELECT MAX(sp2.id) FROM app_flow_specs sp2 WHERE sp2.system_requirement_id = sr.id)), 0) AS latest_spec_frozen,
 		  sr.updated_at`).
-		Joins("JOIN features f ON f.id = sr.feature_id").
-		Joins("JOIN projects p ON p.id = f.project_id").
-		Joins("JOIN repos r ON r.id = sr.repo_id").
-		Joins("LEFT JOIN requirements q ON q.id = sr.requirement_id").
-		Joins("LEFT JOIN users au ON au.id = sr.assignee_id").
+		Joins("JOIN app_flow_features f ON f.id = sr.feature_id").
+		Joins("JOIN app_org_projects p ON p.id = f.project_id").
+		Joins("JOIN app_material_repos r ON r.id = sr.repo_id").
+		Joins("LEFT JOIN app_flow_requirements q ON q.id = sr.requirement_id").
+		Joins("LEFT JOIN sys_auth_users au ON au.id = sr.assignee_id").
 		Order("sr.feature_id DESC, sr.sort_order, sr.id")
 	if !all {
 		if len(projectIDs) == 0 {
@@ -182,10 +182,10 @@ func (s *Store) GenerateDefaultSystemRequirements(featureID int64, createdBy str
 		RepoName         string `gorm:"column:repo_name"`
 	}
 	combos := []comboRow{}
-	err := s.db.Table("requirement_repos AS rr").
+	err := s.db.Table("app_flow_requirement_repos AS rr").
 		Select("rr.requirement_id, rr.repo_id, q.title AS requirement_title, q.description, r.name AS repo_name").
-		Joins("JOIN requirements q ON q.id = rr.requirement_id").
-		Joins("JOIN repos r ON r.id = rr.repo_id").
+		Joins("JOIN app_flow_requirements q ON q.id = rr.requirement_id").
+		Joins("JOIN app_material_repos r ON r.id = rr.repo_id").
 		Where("q.feature_id = ?", featureID).
 		Order("rr.requirement_id, rr.repo_id").Scan(&combos).Error
 	if err != nil {

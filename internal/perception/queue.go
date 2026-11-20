@@ -20,7 +20,7 @@ const emptyPollInterval = time.Second
 // StartConsumer starts a single consumer goroutine (v1: one in-process consumer): it polls
 // ClaimNextPerception, invokes run on a claimed task, then FinishPerception persists the terminal
 // state and result. Task 11 run contract: run returns (resultJSON, err) — on success the returned
-// JSON is persisted verbatim into perception_tasks.result (RunPerception's summary carries the
+// JSON is persisted verbatim into app_material_perception_tasks.result (RunPerception's summary carries the
 // attributed draft ids that BatchView reads back); a run error -> failed, the error message
 // replaces the result. A nil run returns without starting (unwired guard). On ctx cancellation the
 // goroutine exits (the in-flight task's run receives the same ctx, and finalization still runs —

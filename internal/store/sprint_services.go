@@ -46,14 +46,14 @@ func (s *Store) SprintServices(sprintID int64) ([]SprintService, error) {
 		Repo    int64 `gorm:"column:repo_id"`
 	}
 	frEdges := []edge{}
-	if err := s.db.Table("feature_repos").Select("feature_id, repo_id").
+	if err := s.db.Table("app_flow_feature_repos").Select("feature_id, repo_id").
 		Where("feature_id IN ?", fids).Scan(&frEdges).Error; err != nil {
 		return nil, err
 	}
 	rrEdges := []edge{}
-	if err := s.db.Table("requirement_repos AS rr").
+	if err := s.db.Table("app_flow_requirement_repos AS rr").
 		Select("q.feature_id, rr.repo_id").
-		Joins("JOIN requirements q ON q.id = rr.requirement_id").
+		Joins("JOIN app_flow_requirements q ON q.id = rr.requirement_id").
 		Where("q.feature_id IN ?", fids).Scan(&rrEdges).Error; err != nil {
 		return nil, err
 	}
@@ -79,9 +79,9 @@ func (s *Store) SprintServices(sprintID int64) ([]SprintService, error) {
 		RepoID int64 `gorm:"column:repo_id"`
 		N      int64 `gorm:"column:n"`
 	}{}
-	if err := s.db.Table("requirement_repos AS rr").
+	if err := s.db.Table("app_flow_requirement_repos AS rr").
 		Select("rr.repo_id, COUNT(DISTINCT rr.requirement_id) AS n").
-		Joins("JOIN requirements q ON q.id = rr.requirement_id").
+		Joins("JOIN app_flow_requirements q ON q.id = rr.requirement_id").
 		Where("q.feature_id IN ?", fids).
 		Group("rr.repo_id").Scan(&reqRows).Error; err != nil {
 		return nil, err

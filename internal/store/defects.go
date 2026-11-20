@@ -60,11 +60,11 @@ func (r defectRow) toDefect() model.Defect {
 // GetDefect fetches one defect (ErrNotFound when missing) with feature-title and repo-name projections.
 func (s *Store) GetDefect(id int64) (*model.Defect, error) {
 	var row defectRow
-	err := s.db.Table("defects AS d").
+	err := s.db.Table("app_quality_defects AS d").
 		Select("d.*, f.title AS feature_title, COALESCE(r.name, '') AS repo_name, COALESCE(au.name, '') AS assignee_name").
-		Joins("LEFT JOIN features f ON f.id = d.feature_id").
-		Joins("LEFT JOIN repos r ON r.id = d.repo_id").
-		Joins("LEFT JOIN users au ON au.id = d.assignee_id").
+		Joins("LEFT JOIN app_flow_features f ON f.id = d.feature_id").
+		Joins("LEFT JOIN app_material_repos r ON r.id = d.repo_id").
+		Joins("LEFT JOIN sys_auth_users au ON au.id = d.assignee_id").
 		Where("d.id = ?", id).Scan(&row).Error
 	if err != nil {
 		return nil, err
@@ -80,11 +80,11 @@ func (s *Store) GetDefect(id int64) (*model.Defect, error) {
 // repo-name backfills, the same columns GetDefect selects) over the aliased
 // defects table.
 func (s *Store) defectListQuery() *gorm.DB {
-	return s.db.Table("defects AS d").
+	return s.db.Table("app_quality_defects AS d").
 		Select("d.*, f.title AS feature_title, COALESCE(r.name, '') AS repo_name, COALESCE(au.name, '') AS assignee_name").
-		Joins("LEFT JOIN features f ON f.id = d.feature_id").
-		Joins("LEFT JOIN repos r ON r.id = d.repo_id").
-		Joins("LEFT JOIN users au ON au.id = d.assignee_id")
+		Joins("LEFT JOIN app_flow_features f ON f.id = d.feature_id").
+		Joins("LEFT JOIN app_material_repos r ON r.id = d.repo_id").
+		Joins("LEFT JOIN sys_auth_users au ON au.id = d.assignee_id")
 }
 
 // applyDefectListScope adds the row filters shared by the count and page
@@ -164,7 +164,7 @@ func (s *Store) listDefectsPage(status, severity string, featureID int64, projec
 
 	var total int64
 	if err := applyDefectListScope(
-		s.db.Table("defects AS d").Joins("LEFT JOIN features f ON f.id = d.feature_id"),
+		s.db.Table("app_quality_defects AS d").Joins("LEFT JOIN app_flow_features f ON f.id = d.feature_id"),
 		status, severity, featureID, projectIDs, search).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}

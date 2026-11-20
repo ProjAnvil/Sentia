@@ -16,7 +16,7 @@ import (
 )
 
 // openMaterialStore builds a temp DB: it covers the tables involved in the material-association v2 tests
-// (ListRepos's computed-column subqueries depend on repo_files / databases_, so they are built as well).
+// (ListRepos's computed-column subqueries depend on app_material_repo_files / databases_, so they are built as well).
 func openMaterialStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := gorm.Open(gormlite.Open(t.TempDir()+"/material.db"), &gorm.Config{
@@ -141,7 +141,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 }
 
 // TestSetRequirementReposMergesFeatureRepos spec §9.2: the B2 attachment write point automatically
-// merges into feature_repos, only adding, never removing (attachment shrink/clear does not delete declarations back); repeated attachments are idempotent.
+// merges into app_flow_feature_repos, only adding, never removing (attachment shrink/clear does not delete declarations back); repeated attachments are idempotent.
 func TestSetRequirementReposMergesFeatureRepos(t *testing.T) {
 	s := openMaterialStore(t)
 	p := matProject(t, s, "proj")

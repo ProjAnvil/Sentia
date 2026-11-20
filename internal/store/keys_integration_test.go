@@ -157,7 +157,7 @@ func TestKeysBackfillIdempotent(t *testing.T) {
 	// database state); the column default leaves key=''. updated_at carries a fixed UTC text
 	// so the no-auto-touch assertion below is exact.
 	for _, title := range []string{"legacy-1", "legacy-2", "legacy-3"} {
-		if err := s.DB().Exec(`INSERT INTO features (project_id, title, state, created_at, updated_at)
+		if err := s.DB().Exec(`INSERT INTO app_flow_features (project_id, title, state, created_at, updated_at)
 		  VALUES(0, ?, 'draft', '2026-01-01T00:00:00Z', '2026-01-01T01:02:03Z')`, title).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +211,7 @@ func TestKeysBackfillIdempotent(t *testing.T) {
 // GORM) stays legal and gets keyed by the next backfill run.
 func TestKeysBackfillUniqueIndexAndEmptyRows(t *testing.T) {
 	s := openKeyedStore(t)
-	if err := s.DB().Exec(`INSERT INTO features (project_id, title, state, created_at, updated_at)
+	if err := s.DB().Exec(`INSERT INTO app_flow_features (project_id, title, state, created_at, updated_at)
 	  VALUES(0, 'legacy', 'draft', ?, ?)`, Now(), Now()).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -220,11 +220,11 @@ func TestKeysBackfillUniqueIndexAndEmptyRows(t *testing.T) {
 	}
 
 	// Duplicate of the issued F0001 must fail; an empty key must pass (partial index).
-	if err := s.DB().Exec(`INSERT INTO features (project_id, title, state, "key", created_at, updated_at)
+	if err := s.DB().Exec(`INSERT INTO app_flow_features (project_id, title, state, "key", created_at, updated_at)
 	  VALUES(0, 'dupe', 'draft', 'F0001', ?, ?)`, Now(), Now()).Error; err == nil {
 		t.Fatal("duplicate issued key accepted by partial unique index")
 	}
-	if err := s.DB().Exec(`INSERT INTO features (project_id, title, state, created_at, updated_at)
+	if err := s.DB().Exec(`INSERT INTO app_flow_features (project_id, title, state, created_at, updated_at)
 	  VALUES(0, 'empty', 'draft', ?, ?)`, Now(), Now()).Error; err != nil {
 		t.Fatalf("empty-key insert rejected: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestKeysBackfillUniqueIndexAndEmptyRows(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("empty keys remain after backfill: %d", n)
 	}
-	if err := s.DB().Raw(`SELECT COUNT(DISTINCT "key") FROM features`).Scan(&n).Error; err != nil {
+	if err := s.DB().Raw(`SELECT COUNT(DISTINCT "key") FROM app_flow_features`).Scan(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	var total int64

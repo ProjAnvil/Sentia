@@ -52,7 +52,7 @@ func TestNextFirstAndSequence(t *testing.T) {
 		}
 	}
 	// Two-char prefix formats identically.
-	if err := db.Exec(`INSERT INTO key_counters(prefix, next) VALUES('BR', 40)`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO sys_core_key_counters(prefix, next) VALUES('BR', 40)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	got, err := Next(db, "BR")
@@ -64,7 +64,7 @@ func TestNextFirstAndSequence(t *testing.T) {
 // TestNextPastCap: the four-digit padding is a minimum, not a cap — 9999 rolls into 10000.
 func TestNextPastCap(t *testing.T) {
 	db := openKeysDB(t)
-	if err := db.Exec(`INSERT INTO key_counters(prefix, next) VALUES('F', 9999)`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO sys_core_key_counters(prefix, next) VALUES('F', 9999)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []string{"F10000", "F10001", "F10002"} {
@@ -288,7 +288,7 @@ func TestHookFailureFailsCreate(t *testing.T) {
 	if err := db.AutoMigrate(&model.Feature{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`DROP TABLE key_counters`).Error; err != nil {
+	if err := db.Exec(`DROP TABLE sys_core_key_counters`).Error; err != nil {
 		t.Fatal(err)
 	}
 	f := &model.Feature{Title: "no-counter"}
@@ -319,7 +319,7 @@ func TestSkipHooksBypassLeavesEmptyAndHookToleratesMapDest(t *testing.T) {
 		t.Fatalf("SkipHooks create unexpectedly keyed: %q", f.Key)
 	}
 	// Map destination: the hook's dest walk must skip (no Key field) rather than panic.
-	if err := db.Table("features").Create(map[string]any{"title": "maprow", "state": "draft", "project_id": 0}).Error; err != nil {
+	if err := db.Table("app_flow_features").Create(map[string]any{"title": "maprow", "state": "draft", "project_id": 0}).Error; err != nil {
 		t.Fatalf("map-dest create failed: %v", err)
 	}
 	// The normal path keeps issuing; both bypassed rows stay '' (backfill's job, covered in store tests).

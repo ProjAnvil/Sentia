@@ -112,7 +112,7 @@ func (s *Store) CountAPIsByRepo(repoID int64) int64 {
 	}
 	var n int64
 	if err := s.db.Table("knot_apis ka").
-		Joins("JOIN repo_groups rg ON rg.group_id = ka.group_id").
+		Joins("JOIN app_material_repo_groups rg ON rg.group_id = ka.group_id").
 		Where("rg.repo_id = ?", repoID).
 		Count(&n).Error; err != nil {
 		return 0

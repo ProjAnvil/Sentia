@@ -13,14 +13,14 @@ import (
 // openSysReqGlobalStore extends openMaterialStore with the raw-SQL specs/plans tables (same
 // DDL as store.Open; AutoMigrate cannot model them) and agent_pipeline_tasks (CreatePipeline
 // writes a task row per repo-carrying pipeline) — the version counts are correlated subqueries
-// on specs (plan_version_count joined for the kanban dev board, 2026-11-19).
+// on app_flow_specs (plan_version_count joined for the kanban dev board, 2026-11-19).
 func openSysReqGlobalStore(t *testing.T) *Store {
 	t.Helper()
 	s := openMaterialStore(t)
 	if err := s.DB().AutoMigrate(&model.AgentPipelineTask{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Exec(`CREATE TABLE IF NOT EXISTS specs (
+	if err := s.DB().Exec(`CREATE TABLE IF NOT EXISTS app_flow_specs (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  system_requirement_id INTEGER,
@@ -30,7 +30,7 @@ func openSysReqGlobalStore(t *testing.T) *Store {
 	  created_at TEXT NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Exec(`CREATE TABLE IF NOT EXISTS plans (
+	if err := s.DB().Exec(`CREATE TABLE IF NOT EXISTS app_flow_plans (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT,
 	  feature_id INTEGER NOT NULL,
 	  system_requirement_id INTEGER,

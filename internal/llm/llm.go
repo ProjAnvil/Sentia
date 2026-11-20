@@ -313,7 +313,7 @@ func (d *Dynamic) maskOutbound(s string) string {
 	return s
 }
 
-// Dynamic builds a provider from settings on every call: saving in the web UI takes effect immediately, no restart needed.
+// Dynamic builds a provider from sys_core_settings on every call: saving in the web UI takes effect immediately, no restart needed.
 type Dynamic struct {
 	Src SettingGetter
 }

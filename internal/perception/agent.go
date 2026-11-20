@@ -51,7 +51,7 @@ type Deps struct {
 	RecursionLimit int
 }
 
-// NewChatModel builds a langchain-golang OpenAI-compatible ChatModel from Settings
+// NewChatModel builds a langchain-golang OpenAI-compatible ChatModel from sys_core_settings
 // (Chat Completions API; llm.base/llm.model read directly, llm.key goes through GetSetting's
 // vault decryption). llm.base unconfigured -> explicit error (the perception task immediately fails).
 func NewChatModel(st *store.Store) (language.ChatModel, error) {

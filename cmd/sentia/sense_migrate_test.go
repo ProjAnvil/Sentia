@@ -29,7 +29,7 @@ func migrateSenseStore(t *testing.T) *store.Store {
 // row can only have been written against the DB directly — exactly how the test plants it).
 func seedLegacySenseInterval(t *testing.T, s *store.Store, val string) {
 	t.Helper()
-	if err := s.DB().Exec(`INSERT INTO settings (key, value, is_secret, updated_at) VALUES ('repo.sense_interval', ?, 0, '2026-11-01 00:00:00')`, val).Error; err != nil {
+	if err := s.DB().Exec(`INSERT INTO sys_core_settings (key, value, is_secret, updated_at) VALUES ('repo.sense_interval', ?, 0, '2026-11-01 00:00:00')`, val).Error; err != nil {
 		t.Fatal(err)
 	}
 }

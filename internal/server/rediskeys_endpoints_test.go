@@ -27,7 +27,7 @@ import (
 // regular table, so the redis-keys endpoints' index side effects are testable without vec0.
 func fakeRedisVecTable(t *testing.T, st *store.Store) {
 	t.Helper()
-	if err := st.DB().Exec(`CREATE TABLE vec_chunks_vec (rowid INTEGER PRIMARY KEY, embedding BLOB)`).Error; err != nil {
+	if err := st.DB().Exec(`CREATE TABLE app_chat_vec_chunks_vec (rowid INTEGER PRIMARY KEY, embedding BLOB)`).Error; err != nil {
 		t.Fatal(err)
 	}
 }

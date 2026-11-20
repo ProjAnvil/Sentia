@@ -1,5 +1,5 @@
 // Package keys issues human-readable entity keys (human-key spec): one global counter per
-// prefix (table key_counters, two columns), key format prefix + %04d, counting from 0 with
+// prefix (table sys_core_key_counters, two columns), key format prefix + %04d, counting from 0 with
 // the first allocation being 0001 (0000 is never issued), growing past 9999 as %04d dictates
 // (10000, 10001, ... no cap). Counting is per prefix across the whole database (no project
 // dimension), so issued keys are unique by construction.
@@ -27,11 +27,11 @@ const (
 	PrefixTestCase          = "TC" // test_cases
 	PrefixSprint            = "SP" // sprints
 	PrefixRelease           = "RL" // releases
-	PrefixWorkflowRun       = "WR" // workflow_runs
-	PrefixDefect            = "DF" // defects
-	PrefixRepo              = "RP" // repos
-	PrefixDatabase          = "DB" // databases_
-	PrefixPipeline          = "PL" // agent_pipelines
+	PrefixWorkflowRun       = "WR" // app_flow_runs
+	PrefixDefect            = "DF" // app_quality_defects
+	PrefixRepo              = "RP" // app_material_repos
+	PrefixDatabase          = "DB" // app_material_databases
+	PrefixPipeline          = "PL" // app_agent_pipelines
 )
 
 // Entry is one model→prefix registration row. Table is carried alongside so the store
@@ -49,18 +49,18 @@ type Entry struct {
 // registry is the ordered prefix registry: 12 entities (human-key spec). Order defines the
 // deterministic backfill order; it is irrelevant for live issuance (per-prefix counters).
 var registry = []Entry{
-	{model.Project{}, PrefixProject, "projects"},
-	{model.Feature{}, PrefixFeature, "features"},
-	{model.Requirement{}, PrefixRequirement, "requirements"},
-	{model.SystemRequirement{}, PrefixSystemRequirement, "system_requirements"},
-	{model.TestCase{}, PrefixTestCase, "test_cases"},
-	{model.Sprint{}, PrefixSprint, "sprints"},
-	{model.Release{}, PrefixRelease, "releases"},
-	{model.WorkflowRun{}, PrefixWorkflowRun, "workflow_runs"},
-	{model.Defect{}, PrefixDefect, "defects"},
-	{model.Repo{}, PrefixRepo, "repos"},
-	{model.Database{}, PrefixDatabase, "databases_"},
-	{model.AgentPipeline{}, PrefixPipeline, "agent_pipelines"},
+	{model.Project{}, PrefixProject, model.TableAppOrgProjects},
+	{model.Feature{}, PrefixFeature, model.TableAppFlowFeatures},
+	{model.Requirement{}, PrefixRequirement, model.TableAppFlowRequirements},
+	{model.SystemRequirement{}, PrefixSystemRequirement, model.TableAppFlowSystemRequirements},
+	{model.TestCase{}, PrefixTestCase, model.TableAppQualityTestCases},
+	{model.Sprint{}, PrefixSprint, model.TableAppFlowSprints},
+	{model.Release{}, PrefixRelease, model.TableAppFlowReleases},
+	{model.WorkflowRun{}, PrefixWorkflowRun, model.TableAppFlowRuns},
+	{model.Defect{}, PrefixDefect, model.TableAppQualityDefects},
+	{model.Repo{}, PrefixRepo, model.TableAppMaterialRepos},
+	{model.Database{}, PrefixDatabase, model.TableAppMaterialDatabases},
+	{model.AgentPipeline{}, PrefixPipeline, model.TableAppAgentPipelines},
 }
 
 // Registry returns the model→prefix registry in stable order (callers must not mutate it).
@@ -80,10 +80,10 @@ func PrefixOf(v any) string { return prefixByType[reflect.TypeOf(v)] }
 // EnsureTable creates the counter table (idempotent). Deliberately two columns only
 // (human-key spec): prefix TEXT PRIMARY KEY, next INTEGER NOT NULL.
 func EnsureTable(db *gorm.DB) error {
-	if err := db.Exec(`CREATE TABLE IF NOT EXISTS key_counters (
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS sys_core_key_counters (
 	  prefix TEXT PRIMARY KEY,
 	  next INTEGER NOT NULL)`).Error; err != nil {
-		return fmt.Errorf("key_counters: %w", err)
+		return fmt.Errorf("sys_core_key_counters: %w", err)
 	}
 	return nil
 }
@@ -106,11 +106,11 @@ func Next(tx *gorm.DB, prefix string) (string, error) {
 		return "", fmt.Errorf("keys: empty prefix")
 	}
 	tx = tx.Session(&gorm.Session{NewDB: true})
-	if err := tx.Exec(`INSERT OR IGNORE INTO key_counters(prefix, next) VALUES(?, 0)`, prefix).Error; err != nil {
+	if err := tx.Exec(`INSERT OR IGNORE INTO sys_core_key_counters(prefix, next) VALUES(?, 0)`, prefix).Error; err != nil {
 		return "", fmt.Errorf("keys: init counter %s: %w", prefix, err)
 	}
 	var next int64
-	if err := tx.Raw(`UPDATE key_counters SET next = next + 1 WHERE prefix = ? RETURNING next`, prefix).
+	if err := tx.Raw(`UPDATE sys_core_key_counters SET next = next + 1 WHERE prefix = ? RETURNING next`, prefix).
 		Scan(&next).Error; err != nil {
 		return "", fmt.Errorf("keys: advance counter %s: %w", prefix, err)
 	}

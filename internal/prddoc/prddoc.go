@@ -33,7 +33,7 @@ type ExtractedImage struct {
 
 // ExtractResult is the product of one source file: markdown body with inline [图N]
 // placeholders, extracted (whitelisted, budgeted) images, and human-readable skip notes
-// the caller merges into prd_documents.degraded.
+// the caller merges into app_flow_prds.degraded.
 type ExtractResult struct {
 	Markdown string
 	Tables   int

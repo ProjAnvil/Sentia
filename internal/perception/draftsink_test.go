@@ -77,7 +77,7 @@ func TestRunPerceptionResultCarriesDraftIDs(t *testing.T) {
 }
 
 // TestConsumerPersistsRunResult: the Task 11 run contract end to end — a run func returning
-// (resultJSON, error) has its JSON persisted verbatim into perception_tasks.result on success.
+// (resultJSON, error) has its JSON persisted verbatim into app_material_perception_tasks.result on success.
 func TestConsumerPersistsRunResult(t *testing.T) {
 	st := openPerceptionStore(t)
 	repoID := perceptionRepo(t, st)

@@ -95,11 +95,11 @@ func kanbanSeed(t *testing.T, s *Store) *kanbanEnv {
 	if err := s.DB().Create(&[]*model.SystemRequirement{e.srA, e.srB}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Exec(`INSERT INTO specs(feature_id, system_requirement_id, content, version, frozen, created_at)
+	if err := s.DB().Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, frozen, created_at)
 		VALUES(?,?,?,1,1,?)`, e.f1.ID, e.srB.ID, "spec-b", time.Now().Format(time.RFC3339)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Exec(`INSERT INTO plans(feature_id, system_requirement_id, content, version, created_at)
+	if err := s.DB().Exec(`INSERT INTO app_flow_plans(feature_id, system_requirement_id, content, version, created_at)
 		VALUES(?,?,?,1,?)`, e.f1.ID, e.srB.ID, "plan-b", time.Now().Format(time.RFC3339)).Error; err != nil {
 		t.Fatal(err)
 	}

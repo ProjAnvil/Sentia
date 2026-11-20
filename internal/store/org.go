@@ -76,7 +76,7 @@ func (s *Store) OrgTree(withMembers bool) ([]*OrgTreeNode, error) {
 		Lead   int
 	}
 	var counts []cnt
-	if err := s.db.Table("user_org_nodes").
+	if err := s.db.Table("sys_org_members").
 		Select("node_id, COUNT(*) AS member, SUM(CASE WHEN is_lead THEN 1 ELSE 0 END) AS lead").
 		Group("node_id").Scan(&counts).Error; err != nil {
 		return nil, err
@@ -88,9 +88,9 @@ func (s *Store) OrgTree(withMembers bool) ([]*OrgTreeNode, error) {
 	}
 	if withMembers {
 		var ms []OrgMember
-		if err := s.db.Table("user_org_nodes uon").
+		if err := s.db.Table("sys_org_members uon").
 			Select("uon.node_id, uon.user_id, uon.is_lead, u.name, u.email").
-			Joins("JOIN users u ON u.id = uon.user_id").
+			Joins("JOIN sys_auth_users u ON u.id = uon.user_id").
 			Order("uon.node_id, uon.is_lead DESC, u.name").Scan(&ms).Error; err != nil {
 			return nil, err
 		}
@@ -136,13 +136,13 @@ func (s *Store) OrgNodeMembers(nodeID int64, limit, offset int) ([]OrgMember, in
 		offset = 0
 	}
 	var total int64
-	if err := s.db.Table("user_org_nodes").Where("node_id = ?", nodeID).Count(&total).Error; err != nil {
+	if err := s.db.Table("sys_org_members").Where("node_id = ?", nodeID).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	out := []OrgMember{}
-	err := s.db.Table("user_org_nodes uon").
+	err := s.db.Table("sys_org_members uon").
 		Select("uon.node_id, uon.user_id, uon.is_lead, u.name, u.email").
-		Joins("JOIN users u ON u.id = uon.user_id").
+		Joins("JOIN sys_auth_users u ON u.id = uon.user_id").
 		Where("uon.node_id = ?", nodeID).
 		Order("uon.is_lead DESC, u.name").
 		Limit(limit).Offset(offset).Scan(&out).Error
@@ -454,7 +454,7 @@ func (s *Store) seedOrgFromGroups() error {
 			UserID  int64
 			GroupID int64
 		}
-		if err := tx.Table("user_groups").Select("user_id, group_id").Scan(&rows).Error; err != nil {
+		if err := tx.Table("sys_rbac_user_groups").Select("user_id, group_id").Scan(&rows).Error; err != nil {
 			return err
 		}
 		for _, r := range rows {
