@@ -78,8 +78,13 @@ stop: ## 停止后台进程（按 $(PID_FILE)，未运行则提示）
 
 restart: stop start ## 重启（stop + start）
 
+# LANG (demo seed language): the makefile default must beat the inherited locale
+# environment ($LANG=en_US.UTF-8 etc. leaks into every make invocation and used to
+# surface as an invalid --lang). Command-line LANG=zhcn still wins over this default.
+LANG := en
+
 demo: build ## 生成 Jiade 演示数据并前台启动（演示账号 pm@jiade.demo / demo123；LANG=zhcn 全中文，默认英文）
-	$(BINARY) demo $(if $(LANG),--lang $(LANG)) --data $(DATA_DIR)
+	$(BINARY) demo --lang $(LANG) --data $(DATA_DIR)
 	$(BINARY) serve --addr $(ADDR) --data $(DATA_DIR)
 
 serve: ## 前台直接启动（用已有二进制，不重新构建）
@@ -181,7 +186,7 @@ example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=bank
 	@if [ ! -d examples/$(TEMPLATE) ]; then \
 		echo "unknown template '$(TEMPLATE)' - available: $$(ls -d examples/*/ | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
 	rm -rf $(EXAMPLE_HOME)
-	$(BINARY) demo $(if $(LANG),--lang $(LANG)) --data $(EXAMPLE_HOME)
+	$(BINARY) demo --lang $(LANG) --data $(EXAMPLE_HOME)
 	@touch $(EXAMPLE_HOME)/.seeded
 	@echo "seeded: $(EXAMPLE_HOME) - start it: make example-serve TEMPLATE=$(TEMPLATE)"
 
