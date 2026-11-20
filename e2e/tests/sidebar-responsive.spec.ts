@@ -31,14 +31,17 @@ test.describe('sidebar responsive forms', () => {
     await page.setViewportSize({ width: 1280, height: 420 })
     await login(page, PM)
     // The demo menu (flagship + five modules + meta) overflows 420px: the nav is the scroller
-    const overflows = await page.evaluate(
+    const state = await page.evaluate(
       (sel) => {
         const nav = document.querySelector(sel)
-        return nav ? nav.scrollHeight > nav.clientHeight : false
+        return nav ? { vertical: nav.scrollHeight > nav.clientHeight, spillX: nav.scrollWidth - nav.clientWidth } : null
       },
       NAV,
     )
-    expect(overflows).toBe(true)
+    expect(state.vertical).toBe(true)
+    // daisyUI 5 .menu defaults to flex-flow:column wrap — a capped-height menu wraps
+    // into columns to the RIGHT instead of scrolling (the 2026-11-20 regression)
+    expect(state.spillX).toBeLessThanOrEqual(1)
     await expect(page.getByRole('button', { name: '退出', exact: true })).toBeVisible()
     // Scrolling the nav to its end must not leak into the document
     await page.locator(NAV).evaluate((el) => {
@@ -79,10 +82,11 @@ test.describe('sidebar responsive forms', () => {
     expect((await aside.boundingBox())!.width).toBeGreaterThan(180)
     await page.getByRole('button', { name: '收起侧栏' }).click()
     await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible()
-    expect((await aside.boundingBox())!.width).toBeLessThan(80)
+    // the aside animates width over 200ms — wait out the transition before measuring
+    await page.waitForFunction(() => document.querySelector('aside')!.getBoundingClientRect().width < 80)
     await expect(page.getByRole('button', { name: '退出', exact: true })).toBeVisible()
     await page.getByRole('button', { name: '展开侧栏' }).click()
-    expect((await aside.boundingBox())!.width).toBeGreaterThan(180)
+    await page.waitForFunction(() => document.querySelector('aside')!.getBoundingClientRect().width > 180)
     await expectNoErrors(errors)
   })
 
@@ -96,7 +100,9 @@ test.describe('sidebar responsive forms', () => {
     await page.getByRole('button', { name: '登录' }).click()
     await expect(page).toHaveURL(/\/$/)
     await expect(page.locator('aside')).toBeHidden()
-    await page.getByRole('button', { name: '打开导航' }).click()
+    // the ☰ toggle is a <label for="nav-drawer"> (daisyUI drawer pattern) — role is
+    // generic, not button; address it structurally
+    await page.getByRole('banner').locator('label[for="nav-drawer"]').click()
     await expect(page.locator('aside')).toBeVisible()
     // self-stretch: the aside fills the overlay (≈ the 700px viewport), footer pinned
     const asideBox = (await page.locator('aside').boundingBox())!

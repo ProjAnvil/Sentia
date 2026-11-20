@@ -103,7 +103,7 @@
               :data-testid="`org-user-addto-${u.id}`"
               @click.stop
             >{{ t('org.addTo') }} <span class="text-[10px] opacity-60" aria-hidden="true">▾</span></button>
-            <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-20 p-1 shadow border border-base-200 w-60 max-h-64 overflow-y-auto">
+            <ul tabindex="0" class="dropdown-content menu flex-nowrap bg-base-100 rounded-box z-20 p-1 shadow border border-base-200 w-60 max-h-64 overflow-y-auto">
               <li v-if="!flatNodes.length"><span class="text-xs text-base-content/40">{{ t('org.emptyTree') }}</span></li>
               <li v-for="n in flatNodes" :key="n.id">
                 <button class="text-sm" :data-testid="`org-addto-item-${u.id}-${n.id}`" @click.stop="pickAttach(u, n, $event)">

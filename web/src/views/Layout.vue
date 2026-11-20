@@ -75,7 +75,7 @@
               <span class="truncate">{{ currentProjectName }}</span>
               <span class="text-xs opacity-60">▾</span>
             </div>
-            <ul id="nav-project-menu" tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
+            <ul id="nav-project-menu" tabindex="0" class="dropdown-content menu flex-nowrap bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 min-w-48 max-h-72 overflow-y-auto">
               <li>
                 <button :class="{ active: project.projectId === 0 }" @click="pickProject(0)">{{ t('common.allProjects') }}</button>
               </li>
@@ -101,7 +101,7 @@
              modules product/dev/test/ops/meta; meta carries the two sub-blocks design/materials.
              Rail mode: module titles go sr-only, the meta group becomes one dropdown flyout. -->
         <nav
-          class="menu px-2 py-2 gap-1 flex-1 min-h-0"
+          class="menu w-full flex-nowrap px-2 py-2 gap-1 flex-1 min-h-0"
           :class="isRail ? 'overflow-visible' : 'overflow-y-auto'"
           :aria-label="t('layout.mainNav')"
         >
@@ -169,7 +169,7 @@
               </div>
               <ul
                 id="flyout-meta"
-                class="dropdown-content menu bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-56 max-h-80 overflow-y-auto"
+                class="dropdown-content menu flex-nowrap bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-56 max-h-80 overflow-y-auto"
               >
                 <li class="menu-title text-xs">{{ t('menu.group.meta') }}</li>
                 <li class="menu-title text-[11px] font-normal text-base-content/40">{{ t('menu.design') }}</li>

@@ -101,7 +101,7 @@
           <button class="btn btn-ghost btn-xs btn-square" :aria-label="t('common.close')" @click="pickUser = null">✕</button>
         </div>
         <div class="text-xs text-base-content/50">{{ t('org.pickNodeTitle') }}</div>
-        <ul class="menu menu-sm p-0 gap-0.5 overflow-y-auto">
+        <ul class="menu menu-sm flex-nowrap p-0 gap-0.5 overflow-y-auto">
           <li v-for="n in flatNodes" :key="n.id">
             <button
               class="text-sm"
