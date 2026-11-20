@@ -73,8 +73,10 @@
         >
           <div v-for="(m, i) in messages" :key="i" class="chat" :class="m.role === 'user' ? 'chat-end' : 'chat-start'">
             <template v-if="m.role === 'assistant'">
+              <!-- agent tool timeline (UIUX §1): lives above the bubble, collapses after the turn -->
+              <ToolTimeline v-if="m.events?.length" :events="m.events" :live="m.pending" class="w-full max-w-[80%] mb-1" />
               <!-- pending: prep runs before the first delta — dots hold the slot (§3.3) -->
-              <div v-if="m.pending" class="chat-bubble bg-base-200 text-base-content">
+              <div v-if="m.pending && !m.events?.length" class="chat-bubble bg-base-200 text-base-content">
                 <span class="loading loading-dots loading-sm"></span>
               </div>
               <div
@@ -83,6 +85,15 @@
                 :class="{ 'opacity-70': m.failed || m.stopped }"
                 v-html="renderMarkdown(m.content)"
               ></div>
+              <!-- HITL confirmation card (UIUX §2): inline, never a modal -->
+              <ConfirmCard
+                v-if="m.confirm"
+                :confirmation="m.confirm"
+                :state="m.confirmState"
+                @decision="(d) => onConfirmDecision(m, d)"
+              />
+              <!-- result / permission / plan cards from tool results (UIUX §3/§4) -->
+              <Cards v-for="(card, j) in cardsOf(m)" :key="j" :card="card" class="chat-start-item" />
               <!-- citation badge: the retrieval drawer entry point (kept off failed/empty bubbles) -->
               <button
                 v-if="m.citations?.length"
@@ -100,7 +111,12 @@
                 <button class="btn btn-xs" @click="resend(m.content || lastUserQuestion)">{{ t('chat.resend') }}</button>
               </div>
             </template>
-            <div v-else class="chat-bubble chat-bubble-primary max-w-[80%] whitespace-pre-wrap text-sm">{{ m.content }}</div>
+            <template v-else>
+              <div class="chat-bubble chat-bubble-primary max-w-[80%] whitespace-pre-wrap text-sm">{{ m.content }}</div>
+              <div v-if="m.attachments?.length" class="flex flex-wrap gap-1 justify-end mt-0.5">
+                <span v-for="a in m.attachments" :key="a.id" class="badge badge-sm badge-ghost gap-1">📎 {{ a.name }}</span>
+              </div>
+            </template>
           </div>
           <!-- stick-to-bottom released: jump back to latest (§3.5) -->
           <button
@@ -112,7 +128,24 @@
           >↓</button>
         </div>
         <div class="p-3 border-t border-base-300">
+          <div v-if="pendingAttachments.length" class="flex flex-wrap gap-1 mb-2">
+            <span v-for="a in pendingAttachments" :key="a.id" class="badge badge-sm gap-1" data-testid="chat-attach-chip">
+              📎 {{ a.name }}
+              <button class="btn btn-ghost btn-xs" :aria-label="t('chat.attachRemove')" @click="pendingAttachments = pendingAttachments.filter((x) => x.id !== a.id)">✕</button>
+            </span>
+          </div>
           <div class="flex gap-2 items-end">
+            <button
+              class="btn btn-ghost btn-square btn-sm"
+              :aria-label="t('chat.attach')"
+              :disabled="!canChat || uploading"
+              data-testid="chat-attach-btn"
+              @click="(fileInput as HTMLInputElement)?.click()"
+            >
+              <span v-if="uploading" class="loading loading-spinner loading-xs"></span>
+              <span v-else>📎</span>
+            </button>
+            <input ref="fileInput" type="file" class="hidden" accept=".pdf,.docx,.xlsx,.txt,.md" @change="onAttach" />
             <textarea
               v-model="question"
               class="textarea textarea-bordered flex-1"
@@ -258,7 +291,10 @@ import { jumpEntity } from '../ui/jump'
 import { cachedEntityKeyOf } from '../ui/entityKeys'
 import { renderMarkdown } from '../ui/markdown'
 import { useMermaidIn } from '../ui/useMermaid'
-import { useChatStream, type StreamCitation } from '../ui/useChatStream'
+import { useChatStream, type StreamCitation, type ToolEvent } from '../ui/useChatStream'
+import ToolTimeline from '../ui/chat/ToolTimeline.vue'
+import ConfirmCard from '../ui/chat/ConfirmCard.vue'
+import Cards from '../ui/chat/Cards.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -341,15 +377,40 @@ async function openSession(id: number) {
   liveCitations.value = []
   liveImpacts.value = []
   citationsLoading.value = false
+  pendingAttachments.value = []
   try {
     const { data } = await api.get(`/chat/sessions/${id}/messages`, { _silent: true })
-    messages.value = data.map((m: any) => ({ role: m.role, content: m.content }))
+    messages.value = data.map((m: any) => {
+      const msg: any = { role: m.role, content: m.content }
+      // Replay the agent-tool event log (agent-tools spec 2026-11-21): the timeline,
+      // cards, and a still-pending/decided confirmation restore from ChatMessage.Events.
+      if (m.events) {
+        try {
+          const events: ToolEvent[] = JSON.parse(m.events)
+          msg.events = events
+          const req = [...events].reverse().find((e) => e.type === 'confirmation_request')
+          const decided = [...events].reverse().find((e) => e.type === 'confirmation_decided')
+          if (req?.confirmation) {
+            msg.confirm = req.confirmation
+            msg.confirmState = decided ? (decided.decision === 'approve' ? 'approved' : 'rejected') : 'pending'
+          }
+        } catch {
+          msg.events = []
+        }
+      }
+      return msg
+    })
   } catch (e) {
     openError.value = errMsg(e)
   } finally {
     opening.value = false
     scrollToBottom(true)
   }
+}
+
+// Cards of one message: the card payloads of finished tool calls (result / permission / plan).
+function cardsOf(m: any): Record<string, any>[] {
+  return (m.events || []).filter((e: ToolEvent) => e.type === 'tool_end' && e.card).map((e: ToolEvent) => e.card)
 }
 
 // IME guard (PM-P0-4): while a Chinese/Japanese/Korean IME is composing, the
@@ -364,11 +425,16 @@ function onEnterKey(e: KeyboardEvent) {
 async function send(q0?: string) {
   if (!canChat.value) return
   const q = (q0 ?? question.value).trim()
-  if (!q || streaming.value) return
-  lastUserQuestion.value = q
+  if ((!q && !pendingAttachments.value.length) || streaming.value) return
+  // Attachment references ride the message text (the model learns the ids; tools
+  // like sentia_start_workflow_run take attachment_id directly).
+  const attachLines = pendingAttachments.value.map((a) => `[attachment id=${a.id} name=${a.name}]`).join('\n')
+  const full = attachLines ? (q ? q + '\n' : '') + attachLines : q
+  lastUserQuestion.value = full
   if (!q0) question.value = ''
-  messages.value.push({ role: 'user', content: q })
-  assistant = { role: 'assistant', content: '', pending: true }
+  messages.value.push({ role: 'user', content: q || t('chat.attachOnly'), attachments: [...pendingAttachments.value] })
+  pendingAttachments.value = []
+  assistant = { role: 'assistant', content: '', pending: true, events: [] }
   messages.value.push(assistant)
   // streaming is owned by the composable (its own re-entry guard reads the same ref —
   // setting it here would make send() bail before the fetch ever fires).
@@ -377,27 +443,47 @@ async function send(q0?: string) {
   liveCitations.value = []
   liveImpacts.value = []
   scrollToBottom(true)
-  await stream.send(currentSession.value, q, {
-    onSession(id) {
+  await stream.send(currentSession.value, full, turnHandlers(assistant))
+  assistantLive.value = false
+}
+
+// turnHandlers: the SSE callbacks of one assistant turn (ask or resume share them —
+// a resume continues the same bubble: tool events append, deltas append).
+function turnHandlers(target: any) {
+  return {
+    onSession(id: number) {
       currentSession.value = id
       loadSessions()
     },
-    onDelta(text) {
-      if (!assistant) return
-      assistant.pending = false
+    onDelta(text: string) {
+      if (!target) return
+      target.pending = false
       assistantLive.value = true
-      assistant.content += text
+      target.content += text
       scrollToBottom()
     },
-    onMeta(citations) {
+    onMeta(citations: StreamCitation[]) {
       liveCitations.value = citations
       citationsLoading.value = false
     },
-    onDone(ans) {
-      if (assistant) {
-        assistant.pending = false
-        assistant.citations = ans.citations
-        assistant.impacts = ans.impacts
+    onToolEvent(ev: ToolEvent) {
+      if (!target) return
+      target.pending = false
+      target.events = [...(target.events || []), ev]
+      scrollToBottom()
+    },
+    onConfirm(payload: any) {
+      if (!target) return
+      target.confirm = payload
+      target.confirmState = 'pending'
+      scrollToBottom()
+    },
+    onDone(ans: any) {
+      if (target) {
+        target.pending = false
+        target.citations = ans.citations
+        target.impacts = ans.impacts
+        if (!target.content && ans.text) target.content = ans.text
       }
       if (ans.citations?.length && liveCitations.value.length === 0) liveCitations.value = ans.citations
       liveImpacts.value = ans.impacts || []
@@ -405,24 +491,58 @@ async function send(q0?: string) {
       if (ans.degraded) toast(t('chat.degradedToast'), 'warning')
       loadSessions()
     },
-    onError(e) {
+    onError(e: Error) {
       // inline "answer interrupted [resend]" at the assistant bubble position, not just a toast
-      if (assistant) {
-        assistant.pending = false
-        assistant.failed = true
+      if (target) {
+        target.pending = false
+        target.failed = true
+        if (target.confirmState === 'executing') target.confirmState = 'pending'
       }
       citationsLoading.value = false
       toast(e.message || t('common.requestFailed'), 'error')
     },
     onAborted() {
-      if (assistant) {
-        assistant.pending = false
-        assistant.stopped = true // partial text kept (§3.4)
+      if (target) {
+        target.pending = false
+        target.stopped = true // partial text kept (§3.4)
       }
       citationsLoading.value = false
     },
-  })
-  assistantLive.value = false
+  }
+}
+
+// onConfirmDecision answers a paused HITL confirmation through the same SSE surface
+// (resume): the turn continues into the same bubble — the tool executes on approve.
+async function onConfirmDecision(m: any, decision: 'approve' | 'reject') {
+  if (!m?.confirm || streaming.value) return
+  m.confirmState = 'executing'
+  await stream.resume(currentSession.value, m.confirm.thread_id, decision, turnHandlers(m))
+  if (m.confirmState === 'executing') m.confirmState = decision === 'approve' ? 'approved' : 'rejected'
+}
+
+// ---------- attachments (S2 flagship: PRD upload inside chat) ----------
+const pendingAttachments = ref<{ id: number; name: string }[]>([])
+const uploading = ref(false)
+const fileInput = ref<HTMLInputElement>()
+
+async function onAttach(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || uploading.value) return
+  uploading.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('session_id', String(currentSession.value || 0))
+    const { data } = await api.post('/chat/attachments', form, { _silent: true })
+    pendingAttachments.value.push({ id: data.id, name: data.name })
+    toast(t('chat.attachDone', { n: data.chars }), 'success')
+  } catch (e2) {
+    toast(errMsg(e2), 'error', 'CHAT_ATTACHMENT_UNSUPPORTED')
+  } finally {
+    uploading.value = false
+  }
 }
 
 // Resend: call send again with the original question (a new user+assistant round appends)

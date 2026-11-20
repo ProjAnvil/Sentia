@@ -839,6 +839,17 @@ export default {
     askPh: '问点什么，例如：余额查询功能的 spec 是什么？（Enter 发送，Shift+Enter 换行）',
     send: '发送',
     footnote: '回答视角跟随当前激活组（右上角切换）。LLM 未配置时返回检索片段列表。',
+    // Agent tool layer (2026-11-21): timeline / confirmation / permission / result cards / attachments
+    toolsSummary: '执行了 {n} 个操作', toolsPendingConfirm: '1 个待确认',
+    confirmTitle: '待确认的操作（{n} 项）', confirmApprove: '确认执行', confirmCancel: '取消',
+    confirmExecuting: '执行中…', confirmApproved: '已确认执行', confirmRejected: '已取消', confirmExpired: '确认已过期，请重新发起',
+    permYouHold: '你已持有 {action} 权限', permMissing: '当前用户没有 {action} 权限',
+    permMember: '成员', permLead: '负责人', permNoHolder: '项目内暂无成员持有该权限，请联系项目负责人或系统管理员',
+    permVia: { project: '项目角色', owner: '项目负责人', sysadmin: '系统管理员', global: '全局角色' },
+    resultKind: { feature: '业务功能', defect: '缺陷', run: '工作流 run' }, resultOpen: '打开',
+    planTitle: '工作流 run 预览',
+    planPrd: 'PRD「{name}」（{n} 字）将登记为该功能的 PRD 文档', planNoPrd: '未提供 PRD（run 将仅基于功能描述启动）',
+    attach: '上传附件', attachRemove: '移除附件', attachDone: '附件已解析（{n} 字）', attachOnly: '（附件）',
     degradedToast: 'LLM 未配置，已返回检索片段',
     // Retrieval drawer + stream controls (chat-daisyui-redesign 2026-11-19 §5)
     retrievalTitle: '检索与记忆',

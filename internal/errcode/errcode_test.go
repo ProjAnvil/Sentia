@@ -129,6 +129,11 @@ var specTable = []struct {
 	{"ORG_NODE_HAS_CHILDREN", 409, "node has child nodes"},
 	{"ORG_ATTACHMENT_REQUIRED", 409, "user is not attached to the node"},
 	{"ORG_MEMBERSHIP_LIMIT", 409, "user already holds {max} org identities"},
+	// Agent-tools batch (2026-11-21): chat-attachment family (+3), mirrors the PRD
+	// channel semantics (internal/prddoc is the single whitelist/size source).
+	{"CHAT_ATTACHMENT_UNSUPPORTED", 415, "unsupported file type: {ext} (supported: .pdf / .docx / .xlsx / .txt / .md)"},
+	{"CHAT_ATTACHMENT_TOO_LARGE", 413, "file exceeds 20MB limit"},
+	{"CHAT_ATTACHMENT_EXTRACT_FAILED", 422, "text extraction failed: {err}"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
@@ -142,8 +147,8 @@ var specTable = []struct {
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 85 {
-		t.Fatalf("hardcoded spec table must hold 85 codes, got %d", len(specTable))
+	if len(specTable) != 88 {
+		t.Fatalf("hardcoded spec table must hold 88 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

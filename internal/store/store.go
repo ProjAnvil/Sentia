@@ -181,7 +181,7 @@ func (s *Store) migrateBase() error {
 		&model.Defect{}, &model.DefectEvent{}, &model.DefectComment{}, // defect domain (sidebar IA spec §11 + 2026-11-19 comments)
 		&model.DocComment{}, // forum-style comments on feature/spec/plan details (2026-11-20)
 		&model.WorkflowRun{}, &model.WorkflowNode{},
-		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
+		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatAttachment{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
 		&model.PluginRegistry{}, &model.PluginItem{},
 		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from app_agent_pipelines)
@@ -343,9 +343,17 @@ func (s *Store) backfillVecEmbedderVer() error {
 
 // Audit appends one audit-log entry.
 func (s *Store) Audit(userID int64, userName, action, entityType string, entityID int64, detail string) {
+	s.AuditVia(userID, userName, action, entityType, entityID, detail, "", "")
+}
+
+// AuditVia appends one audit-log entry carrying the execution surface and request id
+// (agent-tools spec 2026-11-21): via "agent" marks a chat-agent tool acting on behalf of
+// the user, "mcp" an external MCP client call; "" keeps the plain web-handler semantics.
+func (s *Store) AuditVia(userID int64, userName, action, entityType string, entityID int64, detail, via, requestID string) {
 	_ = s.db.Create(&model.AuditLog{
 		Ts: Now(), UserID: userID, UserName: userName,
 		Action: action, EntityType: entityType, EntityID: entityID, Detail: detail,
+		Via: via, RequestID: requestID,
 	}).Error
 }
 

@@ -1,14 +1,25 @@
-// chat_handlers.go: chatbot sessions and the SSE ask endpoint.
+// chat_handlers.go: chatbot sessions, the SSE ask endpoint (plain + agent paths), chat
+// attachments, and the who-can reverse permission query (agent-tools spec 2026-11-21).
 package server
 
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"sentia/internal/chatbot"
 	"sentia/internal/errcode"
 	"sentia/internal/model"
+	"sentia/internal/prddoc"
+	"sentia/internal/store"
 	"sentia/internal/textutil"
 
 	"github.com/gofiber/fiber/v2"
@@ -47,31 +58,62 @@ func (s *Server) handleChatMessages(c *fiber.Ctx) error {
 	return c.JSON(list)
 }
 
-// handleChat: SSE streaming Q&A (prep is non-streaming; the answer streams).
+// chatRequestBody is the /api/chat body: a plain ask, or — with Resume set — the
+// user's decision on a paused confirmation (thread_id comes from the
+// confirmation_request event; the same SSE surface continues the turn).
+type chatRequestBody struct {
+	SessionID int64  `json:"session_id"`
+	Message   string `json:"message"`
+	Resume    *struct {
+		ThreadID string `json:"thread_id"`
+		Decision string `json:"decision"` // approve | reject
+	} `json:"resume"`
+}
+
+// agentCapable reports whether the agent path can run this turn: the provider is
+// configured AND a function-calling ChatModel can be built from the settings.
+// Any miss falls back to the plain streaming path (degradation D6 unchanged).
+func (s *Server) agentCapable() bool {
+	return s.Bot.LLM.Available() && s.Bot.AgentModelReady()
+}
+
+// handleChat: SSE streaming Q&A. Prep is non-streaming; the answer streams —
+// char-by-char on the plain path, one chunk per model call on the agent path,
+// plus the agent's tool_start / tool_end / confirmation_request events.
 func (s *Server) handleChat(c *fiber.Ctx) error {
 	if _, err := s.require(c, "chat:use"); err != nil {
 		return err
 	}
 	u := userOf(c)
-	var body struct {
-		SessionID int64  `json:"session_id"`
-		Message   string `json:"message"`
+	var body chatRequestBody
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, errors.New("invalid body"))
 	}
-	if err := c.BodyParser(&body); err != nil || body.Message == "" {
+	isResume := body.Resume != nil
+	if !isResume && body.Message == "" {
 		return bodyErr(c, errors.New("message must not be empty"))
 	}
-	if body.SessionID == 0 {
+	if isResume && (body.Resume.ThreadID == "" ||
+		(body.Resume.Decision != "approve" && body.Resume.Decision != "reject")) {
+		return bodyErr(c, errors.New("resume requires thread_id and decision approve|reject"))
+	}
+	if body.SessionID == 0 && !isResume {
 		id, err := s.Bot.NewSession(u.ID, textutil.Truncate(body.Message, 20))
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 		body.SessionID = id
 	}
+	if body.SessionID == 0 {
+		return bodyErr(c, errors.New("session_id required"))
+	}
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
 	c.Set("Connection", "keep-alive")
 	sessID := body.SessionID
 	msg := body.Message
+	requestID := errcode.RequestIDOf(c)
+	useAgent := s.agentCapable()
 	ctx := context.Background()
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
 		send := func(ev string, v any) {
@@ -80,29 +122,182 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 			_ = w.Flush()
 		}
 		send("session", fiber.Map{"session_id": sessID})
-		ans, err := s.Bot.StreamAsk(ctx, u, sessID, msg, func(delta string) error {
-			send("delta", fiber.Map{"text": delta})
-			return nil
-		}, func(citations []model.Citation, memorySummary string) {
-			// Retrieval meta event (chat-redesign spec §3.2): the hits + session summary
-			// are known right after prep — the retrieval drawer populates while the
-			// answer still streams. Additive: older clients ignore unknown event names.
-			send("citations", fiber.Map{"citations": citations, "memory": memorySummary})
-		})
-		if err != nil {
-			// The error event gains a code field (additive, error-code spec red line 7): use the attached
-			// code if present, fall back to INTERNAL_ERROR; the error text stays as-is.
-			// Payload uses a plain map (JSON identical to the errcode.Respond
-			// shape); it is an SSE event body, not an HTTP error exit, so it
-			// must not go through Respond.
-			sseCode := errcode.CodeOf(err)
-			if sseCode == "" {
-				sseCode = errcode.INTERNAL_ERROR
-			}
-			send("error", map[string]any{"error": err.Error(), "code": string(sseCode)})
-			return
+
+		switch {
+		case useAgent && isResume:
+			s.streamAgentResume(ctx, send, u, sessID, body.Resume.ThreadID, body.Resume.Decision, requestID)
+		case isResume:
+			// A pending confirmation whose agent surface vanished (settings changed
+			// mid-pause): the thread cannot resume — tell the client instead of
+			// silently running the plain path with an empty message.
+			send("error", map[string]any{"error": "agent unavailable, confirmation expired — start again", "code": "INTERNAL_ERROR"})
+		case useAgent:
+			s.streamAgentAsk(ctx, send, u, sessID, msg, requestID)
+		default:
+			s.streamPlain(ctx, send, u, sessID, msg)
 		}
-		send("done", ans)
 	})
 	return nil
+}
+
+// streamPlain is the pre-agent streaming path, byte-for-byte the old event contract.
+func (s *Server) streamPlain(ctx context.Context, send func(string, any), u *model.User, sessID int64, msg string) {
+	ans, err := s.Bot.StreamAsk(ctx, u, sessID, msg, func(delta string) error {
+		send("delta", fiber.Map{"text": delta})
+		return nil
+	}, func(citations []model.Citation, memorySummary string) {
+		// Retrieval meta event (chat-redesign spec §3.2): the hits + session summary
+		// are known right after prep — the retrieval drawer populates while the
+		// answer still streams. Additive: older clients ignore unknown event names.
+		send("citations", fiber.Map{"citations": citations, "memory": memorySummary})
+	})
+	if err != nil {
+		s.sendStreamError(send, err)
+		return
+	}
+	send("done", ans)
+}
+
+// streamAgentAsk runs one full agent turn: retrieval meta first (the prep behind the
+// user prompt), then the live tool/text events, then done — carrying confirmation
+// when the run paused.
+func (s *Server) streamAgentAsk(ctx context.Context, send func(string, any), u *model.User, sessID int64, msg, requestID string) {
+	citations, _, err := s.Bot.PrepareMeta(u, msg, sessID)
+	if err == nil {
+		mem, _ := s.Bot.MemorySummaryText(sessID)
+		send("citations", fiber.Map{"citations": citations, "memory": mem})
+	}
+	_ = s.Bot.AppendMessage(sessID, "user", msg)
+
+	events := agentSSE(send)
+	ans, log, err := s.Bot.RunAgentTurn(ctx, u, sessID, msg, requestID, events)
+	if err != nil {
+		s.sendStreamError(send, err)
+		return
+	}
+	ans.Citations = citations
+	ans.ToolEvents = log
+	persist, _ := json.Marshal(log)
+	_ = s.Bot.AppendMessageEvents(sessID, "assistant", ans.Text, string(persist))
+	send("done", ans)
+}
+
+// streamAgentResume continues a paused confirmation: the turn's follow-up events
+// stream through the same surface and fold back into the paused assistant message.
+func (s *Server) streamAgentResume(ctx context.Context, send func(string, any), u *model.User, sessID int64, thread, decision, requestID string) {
+	events := agentSSE(send)
+	ans, log, err := s.Bot.ResumeAgentTurn(ctx, u, sessID, thread, decision, requestID, events)
+	if err != nil {
+		s.sendStreamError(send, err)
+		return
+	}
+	ans.ToolEvents = log
+	s.Bot.ResolveAgentMessage(sessID, thread, ans.Text, log)
+	send("done", ans)
+}
+
+// agentSSE wires the AgentEvents callbacks onto SSE frames.
+func agentSSE(send func(string, any)) *chatbot.AgentEvents {
+	return &chatbot.AgentEvents{
+		OnDelta:     func(text string) { send("delta", fiber.Map{"text": text}) },
+		OnToolStart: func(name string, args map[string]any) { send("tool_start", fiber.Map{"name": name, "args": args}) },
+		OnToolEnd: func(name string, res map[string]any, denied bool) {
+			send("tool_end", fiber.Map{"name": name, "denied": denied, "content": res["content"], "card": res["card"]})
+		},
+		OnConfirm: func(p chatbot.ConfirmPayload) { send("confirmation_request", p) },
+	}
+}
+
+func (s *Server) sendStreamError(send func(string, any), err error) {
+	// The error event keeps its code field (error-code spec red line 7): the attached
+	// code if present, INTERNAL_ERROR otherwise. It is an SSE event body, not an HTTP
+	// error exit, so it must not go through errcode.Respond.
+	sseCode := errcode.CodeOf(err)
+	if sseCode == "" {
+		sseCode = errcode.INTERNAL_ERROR
+	}
+	send("error", map[string]any{"error": err.Error(), "code": string(sseCode)})
+}
+
+// ---------- Chat attachments (S2 flagship: upload a PRD inside chat) ----------
+
+// chatMIME reuses the PRD whitelist: only formats the extractor understands become
+// attachments (.pdf / .docx / .xlsx / .txt / .md).
+func chatAttachmentOK(ext string) bool {
+	switch ext {
+	case ".pdf", ".docx", ".xlsx", ".txt", ".md":
+		return true
+	}
+	return false
+}
+
+func (s *Server) handleChatAttachment(c *fiber.Ctx) error {
+	if _, err := s.require(c, "chat:use"); err != nil {
+		return err
+	}
+	u := userOf(c)
+	fh, err := c.FormFile("file")
+	if err != nil || fh == nil {
+		return bodyErr(c, errors.New("missing file"))
+	}
+	var sessionID int64
+	if v := c.FormValue("session_id"); v != "" {
+		fmt.Sscanf(v, "%d", &sessionID)
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, prddoc.MaxUploadBytes+1))
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if len(data) > prddoc.MaxUploadBytes {
+		return errcode.Fail(c, errcode.CHAT_ATTACHMENT_TOO_LARGE,
+			fmt.Sprintf("file exceeds %dMB limit", prddoc.MaxUploadBytes>>20))
+	}
+	ext := strings.ToLower(filepath.Ext(fh.Filename))
+	if !chatAttachmentOK(ext) {
+		return errcode.Fail(c, errcode.CHAT_ATTACHMENT_UNSUPPORTED,
+			"unsupported file type "+ext+" (supported: .pdf / .docx / .xlsx / .txt / .md)")
+	}
+	res, err := prddoc.ExtractFile(fh.Filename, data)
+	if err != nil {
+		return errcode.Fail(c, errcode.CHAT_ATTACHMENT_EXTRACT_FAILED, err.Error())
+	}
+	sum := sha256.Sum256(data)
+	att := &model.ChatAttachment{
+		SessionID: sessionID, Name: fh.Filename, Ext: ext,
+		Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]),
+		Text: res.Markdown, Chars: len([]rune(res.Markdown)),
+		CreatedBy: u.Name, CreatedAt: store.Now(),
+	}
+	if err := s.St.DB().Create(att).Error; err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	dir := filepath.Join(s.storageRoot(), "chat-files")
+	if err := os.MkdirAll(dir, 0o755); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d%s", att.ID, ext)), data, 0o644)
+	}
+	s.St.AuditVia(u.ID, u.Name, "chat.attachment.upload", "chat_attachment", att.ID,
+		fmt.Sprintf("name=%s chars=%d session=%d", att.Name, att.Chars, sessionID), "", errcode.RequestIDOf(c))
+	return c.JSON(fiber.Map{
+		"id": att.ID, "name": att.Name, "chars": att.Chars,
+		"preview": textutil.Truncate(res.Markdown, 200),
+	})
+}
+
+// ---------- who-can: the permission reverse query (approval guidance) ----------
+
+func (s *Server) handleWhoCan(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	action := strings.TrimSpace(c.Query("action"))
+	if action == "" {
+		return bodyErr(c, errors.New("action query parameter required"))
+	}
+	if _, err := s.requireProject(c, "feature:read", id); err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"action": action, "project_id": id, "holders": s.St.WhoCan(action, id, 10)})
 }

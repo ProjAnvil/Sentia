@@ -10,6 +10,9 @@ import (
 	"sentia/internal/textutil"
 	"strings"
 
+	"github.com/projanvil/langchain-golang/core/language"
+	"github.com/projanvil/langchain-golang/langgraph/checkpoint"
+
 	"sentia/internal/graph"
 	"sentia/internal/llm"
 	"sentia/internal/model"
@@ -26,9 +29,21 @@ type Bot struct {
 	St  *store.Store
 	LLM llm.Provider
 	G   *graph.Graph
+	// saver carries the paused HITL threads of agent turns across the two HTTP
+	// requests (ask → confirm-resume). Process-lifetime persistence: a restart
+	// drops pending confirmations (the UI already renders them as expired).
+	saver *checkpoint.MemorySaver
+	// KickRun starts a freshly created workflow run (wired from the server's engine;
+	// nil = no-op, tests leave it nil).
+	KickRun func(ctx context.Context, runID int64) error
+	// NewModel overrides the settings-page ChatModel construction (tests inject a
+	// scripted model; nil = perception.NewChatModel).
+	NewModel func() (language.ChatModel, error)
 }
 
-func New(st *store.Store, p llm.Provider, g *graph.Graph) *Bot { return &Bot{St: st, LLM: p, G: g} }
+func New(st *store.Store, p llm.Provider, g *graph.Graph) *Bot {
+	return &Bot{St: st, LLM: p, G: g, saver: checkpoint.NewMemorySaver()}
+}
 
 // Answer is the non-streaming result of one Q&A (the degraded no-LLM path lands here too).
 type Answer struct {
@@ -37,6 +52,13 @@ type Answer struct {
 	Impacts   []graph.ImpactItem `json:"impacts"`  // impact surface (graph traversal, G1)
 	Degraded  bool               `json:"degraded"` // true = a retrieved chunk list is returned
 	Intent    string             `json:"intent"`
+	// Confirmation is set when the agent turn paused on the HITL interrupt: the
+	// ConfirmCard payload (thread + pending actions). The turn resumes via
+	// ResumeAgentTurn with the user's decision.
+	Confirmation *ConfirmPayload `json:"confirmation,omitempty"`
+	// ToolEvents replays the turn's persisted event log (tool_start / tool_end /
+	// confirmation_request) for the history view.
+	ToolEvents []map[string]any `json:"tool_events,omitempty"`
 }
 
 // GroupPrompts tailors the answering persona per group (D2 two-layer tailoring, part 1: system-prompt role definition).
@@ -327,7 +349,14 @@ func (b *Bot) NewSession(userID int64, title string) (int64, error) {
 }
 
 func (b *Bot) appendMessage(sessionID int64, role, content string) error {
-	msg := model.ChatMessage{SessionID: sessionID, Role: role, Content: content, CreatedAt: store.Now()}
+	return b.appendMessageEvents(sessionID, role, content, "")
+}
+
+// appendMessageEvents is appendMessage with the agent-tool event log attached
+// (ChatMessage.Events, agent-tools spec 2026-11-21): the history view replays
+// tool timelines and confirmation cards from it.
+func (b *Bot) appendMessageEvents(sessionID int64, role, content, events string) error {
+	msg := model.ChatMessage{SessionID: sessionID, Role: role, Content: content, Events: events, CreatedAt: store.Now()}
 	if err := b.St.DB().Create(&msg).Error; err != nil {
 		return err
 	}
@@ -337,6 +366,45 @@ func (b *Bot) appendMessage(sessionID int64, role, content string) error {
 		return err
 	}
 	return b.maybeCompact(context.Background(), sessionID)
+}
+
+// ResolveAgentMessage folds a confirmation-resume turn back into the assistant
+// message that paused: the new text appends to the bubble and the resolved events
+// (decision + subsequent tool activity) join the original event log, so one turn
+// stays one bubble. The pause is located by the thread id recorded in its
+// confirmation_request event; a missing row (compaction/cleanup) falls back to a
+// fresh assistant message.
+func (b *Bot) ResolveAgentMessage(sessionID int64, thread, addText string, addEvents []map[string]any) {
+	var msgs []model.ChatMessage
+	if err := b.St.DB().Where("session_id = ? AND role = ?", sessionID, "assistant").
+		Order("id DESC").Limit(20).Find(&msgs).Error; err != nil {
+		msgs = nil
+	}
+	for _, m := range msgs {
+		if !strings.Contains(m.Events, thread) {
+			continue
+		}
+		var log []map[string]any
+		if json.Unmarshal([]byte(m.Events), &log) != nil {
+			log = nil
+		}
+		log = append(log, addEvents...)
+		content := m.Content
+		if addText != "" {
+			if content != "" {
+				content += "\n\n"
+			}
+			content += addText
+		}
+		bb, _ := json.Marshal(log)
+		_ = b.St.DB().Model(&model.ChatMessage{}).Where("id = ?", m.ID).
+			Updates(map[string]any{"content": content, "events": string(bb)}).Error
+		b.St.IndexChatMessage(m.ID, "assistant: "+addText)
+		return
+	}
+	// Fallback: no paused message found — persist as its own bubble.
+	bb, _ := json.Marshal(addEvents)
+	_ = b.appendMessageEvents(sessionID, "assistant", addText, string(bb))
 }
 
 // memorySummary fetches the session summary; the cache key is last_message_id, so the same history never re-calls the LLM (D5).

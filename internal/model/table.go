@@ -11,6 +11,7 @@ const (
 	TableAppAgentPipelines          = "app_agent_pipelines"
 	TableAppAgentPluginRegistries   = "app_agent_plugin_registries"
 	TableAppAgentPlugins            = "app_agent_plugins"
+	TableAppChatAttachments         = "app_chat_attachments"
 	TableAppChatMessages            = "app_chat_messages"
 	TableAppChatSessions            = "app_chat_sessions"
 	TableAppChatVecChunks           = "app_chat_vec_chunks"

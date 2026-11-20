@@ -840,6 +840,17 @@ export default {
     askPh: 'Ask anything, e.g. what is the spec of the balance query feature? (Enter to send, Shift+Enter for a newline)',
     send: 'Send',
     footnote: 'Answers follow the active group (switch at the top right). Without an LLM configured, retrieved snippets are returned.',
+    // Agent tool layer (2026-11-21): timeline / confirmation / permission / result cards / attachments
+    toolsSummary: '{n} operations executed', toolsPendingConfirm: '1 awaiting confirmation',
+    confirmTitle: 'Actions awaiting confirmation ({n})', confirmApprove: 'Confirm', confirmCancel: 'Cancel',
+    confirmExecuting: 'Executing…', confirmApproved: 'Confirmed and executed', confirmRejected: 'Cancelled', confirmExpired: 'Confirmation expired — start again',
+    permYouHold: 'You already hold {action}', permMissing: 'You do not hold {action}',
+    permMember: 'member', permLead: 'lead', permNoHolder: 'No project member holds it — contact the project owner or a system administrator',
+    permVia: { project: 'project role', owner: 'project owner', sysadmin: 'sysadmin', global: 'global role' },
+    resultKind: { feature: 'Feature', defect: 'Defect', run: 'Workflow run' }, resultOpen: 'Open',
+    planTitle: 'Workflow run preview',
+    planPrd: 'PRD "{name}" ({n} chars) will be registered as the feature\'s PRD document', planNoPrd: 'No PRD provided (the run starts from the feature description alone)',
+    attach: 'Upload attachment', attachRemove: 'Remove attachment', attachDone: 'Attachment parsed ({n} chars)', attachOnly: '(attachment)',
     degradedToast: 'LLM not configured; retrieved snippets returned',
     // Retrieval drawer + stream controls (chat-daisyui-redesign 2026-11-19 §5)
     retrievalTitle: 'Retrieval & Memory',
