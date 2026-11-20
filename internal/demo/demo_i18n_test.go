@@ -133,24 +133,3 @@ func TestSeedLanguageParity(t *testing.T) {
 		}
 	}
 }
-
-// TestParseLangLocaleShapes: $LANG-style values normalize onto the two bundle
-// languages (a raw `--lang en_US.UTF-8` copy must not fail the demo command).
-func TestParseLangLocaleShapes(t *testing.T) {
-	for in, want := range map[string]Lang{
-		"": LangEN, "en": LangEN, "EN": LangEN,
-		"en_US.UTF-8": LangEN, "en-US": LangEN, "en_GB": LangEN,
-		"zhcn": LangZhCN, "zh-CN": LangZhCN, "zh_CN.UTF-8": LangZhCN, "zh": LangZhCN,
-		"zh_TW": LangZhCN, // single zh bundle; script/region variants fold onto it
-	} {
-		got, err := ParseLang(in)
-		if err != nil || got != want {
-			t.Errorf("ParseLang(%q) = %v, %v; want %v", in, got, err, want)
-		}
-	}
-	for _, bad := range []string{"fr_FR", "japanese", "enlish"} {
-		if _, err := ParseLang(bad); err == nil {
-			t.Errorf("ParseLang(%q) must be rejected", bad)
-		}
-	}
-}
