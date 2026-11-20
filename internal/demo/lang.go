@@ -78,12 +78,15 @@ type reqSeed struct {
 }
 
 // shardSeed is one system-requirement shard with its spec/plan dressing;
-// ReqIdx anchors it to reqSeed entries of the same feature.
+// ReqIdx anchors it to reqSeed entries of the same feature. Spec is the v1
+// document; SpecV2, when set, seeds the newer reviewing draft on top.
 type shardSeed struct {
 	ReqIdx      int
 	Repo        string
 	Title, Desc string
-	Spec, Plan  string
+	Spec        string
+	SpecV2      string // newer reviewing draft; "" = single-version doc
+	Plan        string
 	Pipeline    string // "" = none; otherwise a pipeline-domain status
 	PipelineErr string // Error text for failed pipelines
 	Assignee    string // user email; "" = unassigned
@@ -122,6 +125,13 @@ type volDefectSeed struct {
 
 type commentSeed struct {
 	AuthorEmail, Body string
+}
+
+// docCommentSeed is one forum-style comment on a doc detail (2026-11-20): Target anchors to
+// a fixed demo entity — "feature-showcase" (the transfer-limits feature), "spec-main" (the
+// balance-inquiry shard's spec), "plan-showcase0" (the payment shard's plan).
+type docCommentSeed struct {
+	Target, AuthorEmail, Body string
 }
 
 type volPipelineSeed struct {
@@ -165,7 +175,8 @@ type seedContent struct {
 	mainPRD         string
 	mainSRTitle     string
 	mainSRDesc      string
-	mainShardSpec   string
+	mainShardSpecV1 string // finalized baseline (archived at B4)
+	mainShardSpecV2 string // newer reviewing draft
 	mainRelNote     string
 	mainRelRollback string
 
@@ -182,6 +193,9 @@ type seedContent struct {
 	showcaseAcceptance  string
 	showcaseRelNote     string
 	showcaseRelRollback string
+
+	// forum comments on doc details (2026-11-20).
+	docComments []docCommentSeed
 
 	// volume pass.
 	volAPIs      []apiSeed
@@ -200,7 +214,7 @@ type seedContent struct {
 	defectDescPrefix string // defect description prefix
 	exploreTitleFmt  string // exploration report heading
 	exploreLineFmt   string // exploration report line
-	kbSpecFrozenFmt  string // knowledge title: frozen spec
+	kbSpecFinalFmt   string // knowledge title: finalized spec
 	kbReleaseFmt     string // knowledge title: release package
 	kbCaseSummaryFmt string // release_pkg case-execution footer
 	testEnv          string // test-case runtime environment

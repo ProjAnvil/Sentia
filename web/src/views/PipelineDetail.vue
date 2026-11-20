@@ -23,11 +23,17 @@
           <div class="flex items-center gap-3 flex-wrap">
             <h3 class="text-lg font-bold">{{ t('pd.title', { key: pipeline.key }) }}</h3>
             <StatusBadge :name="pipelineStatusName(pipeline.status)" :cls="pipelineStatusBadgeClass(pipeline.status)" />
+            <!-- Feature link: a parent link → NEW BROWSER TAB (ruling #2, 2026-11-20); the nested
+                 key URL warms through the cached bridges, a plain label shows until it lands -->
             <a
-              class="link link-primary text-sm cursor-pointer"
-              :title="t('pd.viewFeature', { key: featureKey })"
-              @click="goFeature"
+              v-if="featureHref"
+              class="link link-primary text-sm"
+              :href="featureHref"
+              target="_blank"
+              rel="noopener"
+              :title="t('pd.viewFeature', { key: featureKey }) + ' · ' + t('common.opensInNewTab')"
             >Feature {{ featureKey || '…' }}</a>
+            <span v-else class="link link-primary text-sm cursor-default" :title="t('pd.viewFeature', { key: featureKey })">Feature {{ featureKey || '…' }}</span>
             <KeyBadge>spec v{{ pipeline.spec_version }}</KeyBadge>
             <span class="badge badge-outline badge-sm">{{ pipeline.executor }}</span>
             <span class="text-xs text-base-content/50 font-mono truncate max-w-56" :title="pipeline.branch_name">{{ pipeline.branch_name }}</span>
@@ -323,6 +329,7 @@ const { t } = useI18n()
 const pid = ref(0)
 // Header feature link: resolved key label + async navigation target
 const featureKey = ref('')
+const featureHref = ref('')
 
 const pipeline = ref<PipelineDetail | null>(null)
 
@@ -468,9 +475,11 @@ const { data, loading, error, notFound, reload } = useAsyncPage(async () => {
   }
   pid.value = ref.id
   const { data } = await getPipeline(ref.id, true)
-  // header feature link label (fire-and-forget warm)
+  // header feature link label + new-tab href (fire-and-forget warm through the cached bridges)
   featureKey.value = ''
+  featureHref.value = ''
   void featureRefOf(ref.feature_id).then((fr) => fr && (featureKey.value = fr.key))
+  void featureUrl(ref.feature_id).then((u) => u && (featureHref.value = u))
   return data
 })
 
@@ -480,14 +489,6 @@ watch(data, (p) => {
   void fetchLogs() // initial full log fetch (after=0)
   syncPolling()
 })
-
-// Header feature link: nested key route via the cached bridges (async click, jumpEntity pattern)
-async function goFeature() {
-  const fid = pipeline.value?.feature_id
-  if (!fid) return
-  const url = await featureUrl(fid)
-  if (url) router.push(url)
-}
 
 async function fetchPipe(): Promise<boolean> {
   try {

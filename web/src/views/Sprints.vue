@@ -40,10 +40,20 @@
         </tr>
         <tr v-if="expanded[row.id]">
           <td colspan="5" class="bg-base-200/40">
+            <!-- Ruling #1 (2026-11-20): the expansion shows ONLY its features; rows navigate
+                 to the feature page (Features.vue row precedent: tabindex + enter + aria-label) -->
             <table v-if="(sprintFeatures[row.id] || []).length" class="table table-sm">
               <thead><tr><th>{{ t('common.colKey') }}</th><th>{{ t('sprint.colTitle') }}</th><th>{{ t('sprint.colState') }}</th></tr></thead>
               <tbody>
-                <tr v-for="f in sprintFeatures[row.id]" :key="f.id">
+                <tr
+                  v-for="f in sprintFeatures[row.id]"
+                  :key="f.id"
+                  class="hover cursor-pointer"
+                  tabindex="0"
+                  :aria-label="t('feat.viewFeature', { key: f.key, title: f.title })"
+                  @click="goFeature(f)"
+                  @keydown.enter="goFeature(f)"
+                >
                   <!-- feature key (mono inline — nested mini-table, copy affordance lives on the Features page) -->
                   <td class="font-mono text-xs">{{ f.key || f.id }}</td>
                   <td>{{ f.title }}</td>
@@ -52,29 +62,6 @@
               </tbody>
             </table>
             <p v-else class="text-xs text-base-content/40">{{ t('sprint.emptyFeatures') }}</p>
-
-            <!-- Microservices section (§4.8/§9.1 inference aggregation, the only official scheme): GET /sprints/:id/services -->
-            <h5
-              class="text-xs font-semibold text-base-content/60 mt-3 mb-1"
-              :title="t('sprint.servicesHint')"
-            >{{ t('sprint.servicesTitle') }}</h5>
-            <table v-if="(sprintServices[row.id] || []).length" class="table table-sm">
-              <thead><tr><th>{{ t('sprint.colService') }}</th><th>{{ t('sprint.colLinked') }}</th><th class="w-20">{{ t('sprint.colItems') }}</th><th class="w-20">{{ t('sprint.colReleases') }}</th></tr></thead>
-              <tbody>
-                <tr v-for="s in sprintServices[row.id]" :key="s.repo_id">
-                  <td>
-                    <button class="link link-hover" :title="t('sprint.viewService', { name: s.repo_name })" @click="jumpEntity(router, 'repo', s.repo_id, s.repo_name)">{{ s.repo_name }}</button>
-                  </td>
-                  <td class="text-xs max-w-64 truncate" :title="(s.feature_titles || []).join('、')">
-                    {{ (s.feature_titles || []).join('、') || '—' }}（{{ s.feature_count }}）
-                  </td>
-                  <td class="text-xs">{{ s.requirement_count }}</td>
-                  <td class="text-xs">{{ s.release_count }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <!-- Empty-state policy (§8.5/§9.8): empty = unattached; copy guides back to B2, no silent heuristic filling -->
-            <p v-else class="text-xs text-base-content/40">{{ t('sprint.emptyServices') }}</p>
           </td>
         </tr>
       </template>
@@ -155,7 +142,7 @@ import DeniedButton from '../ui/DeniedButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { useForm } from '../ui/useForm'
 import { fmtDate } from '../ui/format'
-import { jumpEntity } from '../ui/jump'
+import { projectKeyOf } from '../ui/entityKeys'
 import { featureStateName, featureStateBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
@@ -174,7 +161,6 @@ const dlg = ref(false)
 const saving = ref(false)
 const expanded = ref<Record<number, boolean>>({})
 const sprintFeatures = ref<Record<number, any[]>>({})
-const sprintServices = ref<Record<number, any[]>>({})
 
 // P1-7 jump targeting (sprint entity target page, from the FeatureDetail iteration chip): highlight + auto-expand
 const highlightId = ref<number | null>(null)
@@ -207,18 +193,23 @@ const projects = computed(() => data.value?.projects || [])
 
 const matchSprint = (row: any, kw: string) => `${row.name}`.toLowerCase().includes(kw.toLowerCase())
 
-// Expanded-row lazy loading: feature list + microservice inference aggregation (§4.8) fetched in parallel; results cached per row.
-// services is a new endpoint this round: non-fatal (failure resolves to empty and shows the "no microservices yet" empty state); the feature list is not implicated.
+// Expanded-row lazy loading: the feature list (GET /features?sprint_id=) fetched on
+// first expand; results cached per row. The derived-microservice table and its
+// GET /sprints/:id/services fetch are gone (ruling #1 — endpoint deleted server-side).
 async function lazyLoad(id: number) {
   if (sprintFeatures.value[id]) return
   try {
-    const [f, s] = await Promise.all([
-      api.get('/features', { params: { sprint_id: id }, _silent: true }),
-      api.get(`/sprints/${id}/services`, { _silent: true }).catch(() => ({ data: null as any })),
-    ])
-    sprintFeatures.value[id] = f.data || []
-    sprintServices.value[id] = s.data || []
+    const { data } = await api.get('/features', { params: { sprint_id: id }, _silent: true })
+    sprintFeatures.value[id] = data || []
   } catch (e) { toast(errMsg(e), 'error') }
+}
+
+// Feature row navigation (ruling #1): the sprint list rows carry the feature KEY plus
+// project_id; the project key resolves through the cached projects bridge (Features.vue
+// goFeature precedent) and lands the nested /projects/:pkey/features/:fkey route.
+async function goFeature(row: any) {
+  const pkey = await projectKeyOf(row.project_id)
+  if (pkey && row.key) router.push(`/projects/${pkey}/features/${row.key}`)
 }
 
 async function toggle(row: any) {

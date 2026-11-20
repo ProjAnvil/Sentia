@@ -79,7 +79,7 @@ beforeEach(() => {
     if (url === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: 'P1' }, { id: 2, key: 'P0002', name: 'P2' }] })
     if (url === '/features') return Promise.resolve({ data: [{ id: 1, key: 'F0001', project_id: 1, title: '支付重构', state: 'planned' }] })
     if (url === '/features/1') return Promise.resolve({ data: { id: 1, key: 'F0001', project_id: 1, title: '支付重构', state: 'planned' } })
-    if (url === '/features/1/specs') return Promise.resolve({ data: [{ version: 2, frozen: true, content: 'spec body' }] })
+    if (url === '/features/1/specs') return Promise.resolve({ data: [{ version: 2, status: 'final', content: 'spec body' }] })
     if (url === '/features/1/system-requirements') return Promise.resolve({ data: [] })
     if (url === '/features/1/artifacts') return Promise.resolve({ data: { plan: { ok: true } } })
     if (url === '/agent/executors') return Promise.resolve({ data: [{ name: 'local', available: true, reason: '' }] })
@@ -100,7 +100,7 @@ async function mountPage(): Promise<VueWrapper<any>> {
   return w
 }
 
-// Walk to step 2: pick feature #1 (spec v2 frozen auto-picks) → next
+// Walk to step 2: pick feature #1 (spec v2 final auto-picks) → next
 async function gotoStep2(w: VueWrapper<any>) {
   await w.findAll('select')[0].setValue('1')
   await flushPromises()

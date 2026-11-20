@@ -1,6 +1,6 @@
 // demo_archive_test.go: Seed's knowledge-archive prerequisite for e2e / dev instances. The demo
-// workflow stops at the B1 gate, so the engine archive trigger points (B4 freeze / B8 publish)
-// never fire — Seed must fabricate the "frozen + released" deliverable history with direct store
+// workflow stops at the B1 gate, so the engine archive trigger points (B4 finalize / B8 publish)
+// never fire — Seed must fabricate the "finalized + released" deliverable history with direct store
 // primitives. The store is opened via OpenPlain (no vec0 virtual tables): IndexKnowledgeRecord is
 // a silent no-op there, so these tests assert knowledge_records rows and fields only; the pending
 // row keeps indexed_at NULL, and the two indexed-path rows are not strictly asserted (the
@@ -70,26 +70,27 @@ func demoFeature(t *testing.T, st *store.Store) *model.Feature {
 }
 
 // TestSeedArchivePrerequisite verifies the deliverable archive Seed fabricates behind the B1-gated
-// workflow: one frozen system-requirement shard, at least one release, and knowledge records —
-// frozen_spec x1 (save+index) + release_pkg x1 — with engine-format titles, caller-computed
-// checksums, and the release_pkg left pending (direct insert, indexed_at NULL) for the e2e
-// compensation sweep.
+// workflow: one finalized system-requirement shard (v1 final + v2 reviewing draft), at least one
+// release, and knowledge records — final_spec x1 (save+index) + release_pkg x1 — with engine-format
+// titles, caller-computed checksums, and the release_pkg left pending (direct insert, indexed_at
+// NULL) for the e2e compensation sweep.
 func TestSeedArchivePrerequisite(t *testing.T) {
 	st := seedDemo(t)
 	f := demoFeature(t, st)
 
-	// Frozen specs: exactly one system-requirement shard.
-	shards, err := st.LatestFrozenSpecShards(f.ID)
+	// Finalized specs: exactly one system-requirement shard (the v1 baseline; the v2 reviewing
+	// draft on top must NOT leak into the per-shard final projection).
+	shards, err := st.LatestFinalSpecShards(f.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(shards) != 1 {
-		t.Fatalf("frozen shards: want 1 shard, got %d (%+v)", len(shards), shards)
+		t.Fatalf("final shards: want 1 shard, got %d (%+v)", len(shards), shards)
 	}
 	shardVer := 0
 	for _, sh := range shards {
 		if sh.Content == "" || sh.Version < 1 {
-			t.Fatalf("frozen shard must carry content and a positive version: %+v", sh)
+			t.Fatalf("final shard must carry content and a positive version: %+v", sh)
 		}
 		shardVer = sh.Version
 	}
@@ -102,13 +103,13 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 		t.Fatalf("demo feature should have >=1 release, got %d (%v)", len(rels), err)
 	}
 
-	// Knowledge archive: frozen_spec x1 + release_pkg x1 with engine-format titles and checksums.
+	// Knowledge archive: final_spec x1 + release_pkg x1 with engine-format titles and checksums.
 	recs, err := st.ListKnowledgeRecords(f.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(recs) != 2 {
-		t.Fatalf("knowledge records: want 2 (frozen_spec + release_pkg), got %d (%+v)", len(recs), recs)
+		t.Fatalf("knowledge records: want 2 (final_spec + release_pkg), got %d (%+v)", len(recs), recs)
 	}
 	var shardRec, relRec *model.KnowledgeRecord
 	for i := range recs {
@@ -124,10 +125,10 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 			t.Fatalf("checksum must be hex(sha256(content)): %+v", r)
 		}
 		switch {
-		case r.SourceType == "frozen_spec":
+		case r.SourceType == "final_spec":
 			shardRec = r
 			if r.SourceID != srs[0].ID {
-				t.Fatalf("frozen_spec SourceID: want system requirement %d, got %d", srs[0].ID, r.SourceID)
+				t.Fatalf("final_spec SourceID: want system requirement %d, got %d", srs[0].ID, r.SourceID)
 			}
 		case r.SourceType == "release_pkg":
 			relRec = r
@@ -139,10 +140,10 @@ func TestSeedArchivePrerequisite(t *testing.T) {
 		}
 	}
 	if shardRec == nil || relRec == nil {
-		t.Fatalf("want one shard frozen_spec and one release_pkg: %+v", recs)
+		t.Fatalf("want one shard final_spec and one release_pkg: %+v", recs)
 	}
-	if want := fmt.Sprintf("[%s] spec 冻结 v%d", f.Title, shardVer); shardRec.Title != want {
-		t.Fatalf("frozen_spec title: want %q, got %q", want, shardRec.Title)
+	if want := fmt.Sprintf("[%s] spec 定稿 v%d", f.Title, shardVer); shardRec.Title != want {
+		t.Fatalf("final_spec title: want %q, got %q", want, shardRec.Title)
 	}
 	if want := fmt.Sprintf("[%s] 发布 %s", f.Title, rels[0].Version); relRec.Title != want {
 		t.Fatalf("release_pkg title: want %q, got %q", want, relRec.Title)
@@ -176,7 +177,7 @@ func TestSaveAndIndexKnowledgeTolerance(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	rec := &model.KnowledgeRecord{
-		SourceType: "frozen_spec", SourceID: 1, FeatureID: 4,
+		SourceType: "final_spec", SourceID: 1, FeatureID: 4,
 		Title: "t", Content: "c", Checksum: "dedupe-1", EmbedderVer: store.LocalEmbedderVersion,
 	}
 	if err := saveAndIndexKnowledge(st, rec); err != nil {

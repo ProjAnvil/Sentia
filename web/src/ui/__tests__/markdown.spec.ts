@@ -55,6 +55,23 @@ describe('renderMarkdown — syntax branches', () => {
     expect(renderMarkdown('```\nabc')).toBe('<pre><code>abc</code></pre>')
   })
 
+  it('passes mermaid fences through as pre.mermaid with escaped source', () => {
+    expect(renderMarkdown('```mermaid\ngraph TD; A-->B\n```')).toBe(
+      '<pre class="mermaid">graph TD; A--&gt;B</pre>',
+    )
+    // info string tolerates surrounding whitespace; the keyword itself is case-sensitive
+    expect(renderMarkdown('``` mermaid \ngraph TD\n```')).toBe('<pre class="mermaid">graph TD</pre>')
+    expect(renderMarkdown('```Mermaid\nx\n```')).toBe('<pre><code>x</code></pre>')
+    // diagram markup stays escaped (XSS posture unchanged for the passthrough)
+    expect(renderMarkdown('```mermaid\n<b>hi</b>\n```')).toBe(
+      '<pre class="mermaid">&lt;b&gt;hi&lt;/b&gt;</pre>',
+    )
+    // mixed document: mermaid fence + normal fence + prose
+    expect(renderMarkdown('intro\n```mermaid\nA-->B\n```\n```js\ncode\n```')).toBe(
+      '<p>intro</p>\n<pre class="mermaid">A--&gt;B</pre>\n<pre><code>code</code></pre>',
+    )
+  })
+
   it('renders unordered lists with - and * markers', () => {
     expect(renderMarkdown('- a\n- b')).toBe('<ul><li>a</li><li>b</li></ul>')
     expect(renderMarkdown('* a')).toBe('<ul><li>a</li></ul>')

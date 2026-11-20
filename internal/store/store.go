@@ -179,6 +179,7 @@ func (s *Store) migrateBase() error {
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // material linkage v2 (spec §9.2/§9.3)
 		&model.Defect{}, &model.DefectEvent{}, &model.DefectComment{}, // defect domain (sidebar IA spec §11 + 2026-11-19 comments)
+		&model.DocComment{}, // forum-style comments on feature/spec/plan details (2026-11-20)
 		&model.WorkflowRun{}, &model.WorkflowNode{},
 		&model.ChatSession{}, &model.ChatMessage{}, &model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
@@ -207,6 +208,8 @@ func (s *Store) migrateBase() error {
 		return err
 	}
 	// specs / plans / exploration_reports go through raw SQL; create tables manually.
+	// Doc status (2026-11-20 ruling): reviewing | final. Every save lands as a NEW reviewing
+	// version; only a human action (doc finalize / B4·B5 gate approve) flips status to final.
 	rawTables := []string{
 		`CREATE TABLE IF NOT EXISTS app_flow_specs (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,7 +217,7 @@ func (s *Store) migrateBase() error {
 		  system_requirement_id INTEGER,
 		  content TEXT NOT NULL,
 		  version INTEGER NOT NULL,
-		  frozen INTEGER NOT NULL DEFAULT 0,
+		  status TEXT NOT NULL DEFAULT 'reviewing',
 		  created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS app_flow_plans (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -222,6 +225,7 @@ func (s *Store) migrateBase() error {
 		  system_requirement_id INTEGER,
 		  content TEXT NOT NULL,
 		  version INTEGER NOT NULL,
+		  status TEXT NOT NULL DEFAULT 'reviewing',
 		  created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS app_flow_exploration_reports (
 		  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -599,10 +603,10 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// main.product: app_flow_sprints (release planning) → app_flow_features
 		{Key: "sprints", Label: "Sprints", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "features", Label: "Features", Group: "main.product", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
-		// main.dev: system app_flow_requirements → spec docs → plan docs (the global shard-version list pages, 2026-11-19).
+		// main.dev (2026-11-20 concept unification): a system requirement IS its spec document —
+		// the two doc categories are system-requirements (spec) and tasks (plan).
 		{Key: "system-requirements", Label: "System Requirements", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		{Key: "specs", Label: "Specs", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
-		{Key: "plans", Label: "Plans", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 3, Enabled: true},
+		{Key: "tasks", Label: "Tasks", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		// Implementation page (dev module, 2026-11-19): my assigned spec/plan shards + one-click dispatch.
 		{Key: "implementation", Label: "Implementation", Group: "main.dev", Scope: "project", RequiredAction: "feature:read", Sort: 4, Enabled: true},
 		// pipelines disabled row rides in main.dev (rollback slot): /pipelines list redirects to executions view.

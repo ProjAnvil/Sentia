@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // FeatureHeaderCard.spec.ts (batch3 task E step 10): the inject-based header
-// card — title/state badge/link-chain chips (project/sprint jump through
-// jumpEntity), the sprint re-attach select (options + full-update confirm +
-// rollback on cancel/error), the microservice union area (declared ∪ derived,
-// source labels, empty state), the action bar (start button disabled while a
-// run is active and emits start-run; dispatch gated on spec_frozen; RBAC
+// card — title/state badge/link-chain chips (project/sprint open their pages in
+// a NEW TAB via key-resolved anchors, ruling #2), the sprint re-attach select
+// (options + full-update confirm + rollback on cancel/error), the microservice
+// union area (declared ∪ derived, source labels, empty state, repo jumps via
+// jumpEntity), the action bar (dispatch gated on spec_status final; RBAC
 // btn-disabled + denied titles), and the two-step status advancement
 // (danger-confirmed advanceFeature → toast + ctx.load()). The three child
 // modals are real components; the dialog shim keeps AppModal running
@@ -12,6 +12,7 @@
 import { describe, expect, it, vi, beforeEach, beforeAll } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { computed, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import zh from '../../../i18n/zh-CN'
 import { FeatureDetailKey, type FeatureDetailCtx } from '../useFeatureDetail'
@@ -25,9 +26,14 @@ vi.mock('../../../ui/feedback', () => ({
   confirmDialog: vi.fn(async () => true),
 }))
 vi.mock('../../../ui/jump', () => ({ jumpEntity: vi.fn() }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+// Ruling #2: the project/sprint chips resolve key-shaped hrefs through router.resolve
+const routerMock = vi.hoisted(() => ({
+  push: vi.fn(),
+  resolve: vi.fn((to: any) => ({ href: typeof to === 'string' ? to : String(to?.path || '') })),
+}))
+vi.mock('vue-router', () => ({ useRouter: () => routerMock }))
 // PRD documents card (multiformat §8) rides the header but owns its spec — stub it here so
-// this file keeps exercising the header card alone (no pinia/docs fixtures needed).
+// this file keeps exercising the header card alone (no docs fixtures needed).
 vi.mock('../PrdDocsCard.vue', () => ({
   default: { name: 'PrdDocsCardStub', props: ['featureId'], template: '<div class="prd-docs-stub"></div>' },
 }))
@@ -83,21 +89,32 @@ function mountCard(f: {
     canWrite, deniedText: '无编辑权限', allRepos, featureRepoIds,
     derivedRepos, repoNameOf, load,
   } as unknown as FeatureDetailCtx
-  const w = mount(FeatureHeaderCard, { global: { plugins: [i18n], provide: { [FeatureDetailKey as symbol]: ctx } } })
+  // pinia rides along since ruling #2: the chips warm their keys through the entityKeys
+  // bridges, whose project side reads the useProject option store
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const w = mount(FeatureHeaderCard, { global: { plugins: [i18n, pinia], provide: { [FeatureDetailKey as symbol]: ctx } } })
   return { w, load, feature, sprintPick }
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // key-bridge feeds (ruling #2 hrefs): projects option list + sprint list rows carry keys
+  ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+    if (url === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: '核心系统' }] })
+    if (url === '/sprints') return Promise.resolve({ data: [{ id: 4, key: 'SP0004', name: '迭代 4' }] })
+    return Promise.resolve({ data: [] })
+  })
   ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValue({ data: {} })
   ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue({ data: {} })
 })
 
 describe('FeatureHeaderCard', () => {
-  it('renders the identity row: title, state badge, project/sprint chips, description; chips jump via jumpEntity', async () => {
+  it('renders the identity row: title, state badge, project/sprint chips, description; chips are new-tab anchors (ruling #2)', async () => {
     const { w } = mountCard({
       feature: { id: 7, key: 'F0007', title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 4, sprint_name: '迭代 4', description: 'PRD 描述' },
     })
+    await flushPromises()
     // human-key cutover: identity row leads with the key badge instead of #id
     expect(w.find('h3').text()).toBe('F0007 对公账户余额查询')
     expect(w.findAll('.card-body .badge').map((b) => b.text())).toContain('草稿')
@@ -105,8 +122,17 @@ describe('FeatureHeaderCard', () => {
     expect(w.text()).toContain('迭代 4')
     expect(w.find('pre').text()).toBe('PRD 描述')
 
-    await w.findAll('button').find((b) => b.text() === '核心系统')!.trigger('click')
-    expect(jumpEntity).toHaveBeenCalledWith(expect.anything(), 'project', 1, '核心系统')
+    // project chip: key-resolved ?focus href opening a new tab (jumpEntity is retired here)
+    const proj = w.findAll('a.badge').find((a) => a.text() === '核心系统')!
+    expect(proj.attributes('target')).toBe('_blank')
+    expect(proj.attributes('rel')).toBe('noopener')
+    expect(proj.attributes('href')).toBe('/materials/projects?focus=P0001&keyword=%E6%A0%B8%E5%BF%83%E7%B3%BB%E7%BB%9F')
+    expect(proj.attributes('title')).toContain('在新标签页打开')
+    // sprint chip likewise targets /sprints with the sprint key
+    const sprint = w.findAll('a.badge').find((a) => a.text() === '迭代 4')!
+    expect(sprint.attributes('target')).toBe('_blank')
+    expect(sprint.attributes('href')).toBe('/sprints?focus=SP0004&keyword=%E8%BF%AD%E4%BB%A3%204')
+    expect(jumpEntity).not.toHaveBeenCalled()
   })
 
   it('no-sprint chip shows when unattached; the re-attach select lists ctx sprints', async () => {
@@ -149,14 +175,14 @@ describe('FeatureHeaderCard', () => {
     expect(bare.w.text()).toContain('（未声明；B2 归属需求条目后自动并入）')
   })
 
-  it('action bar: no workflow start entry anymore (runs launch on /workflows); dispatch gated on spec_frozen', async () => {
+  it('action bar: no workflow start entry anymore (runs launch on /workflows); dispatch gated on spec_status final', async () => {
     const busy = mountCard({ runs: [{ id: 1, status: 'running' }] })
     expect(busy.w.findAll('button').some((b) => b.text() === '启动 Workflow')).toBe(false)
 
-    const frozen = mountCard({ artifacts: { spec_frozen: false } })
-    const dispatch = frozen.w.findAll('button').find((b) => b.text() === '下发执行')!
+    const reviewing = mountCard({ artifacts: { spec_status: 'reviewing' } })
+    const dispatch = reviewing.w.findAll('button').find((b) => b.text() === '下发执行')!
     expect(dispatch.attributes('disabled')).toBeDefined()
-    expect(dispatch.attributes('title')).toBe('spec 未冻结')
+    expect(dispatch.attributes('title')).toBe('spec 未定稿')
   })
 
   it('RBAC: canWrite=false → aria-disabled + btn-disabled class + denied title on upload/declare, select disabled', async () => {

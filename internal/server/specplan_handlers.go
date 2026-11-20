@@ -49,7 +49,7 @@ func (s *Server) handleSaveSpec(c *fiber.Ctx) error {
 			return bodyErr(c, fmt.Errorf("system requirement %d does not belong to feature %d", body.SystemRequirementID, id))
 		}
 	}
-	ver, err := s.St.SaveSpec(id, body.SystemRequirementID, body.Content, false)
+	ver, err := s.St.SaveSpec(id, body.SystemRequirementID, body.Content)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -119,44 +119,6 @@ func (s *Server) handleListPlans(c *fiber.Ctx) error {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(list)
-}
-
-// handleSpecsPage serves the global /specs list (sidebar IA 2026-11-19, dev module): every
-// spec version across features with feature key/title + shard repo projections; DR4 narrows
-// non-sysadmins to the union of member projects (handleTestCases pattern).
-func (s *Server) handleSpecsPage(c *fiber.Ctx) error {
-	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
-	repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	// One query for the whole scope (review 2026-11-19): the per-project fan-out swallowed
-	// per-project errors and returned partial lists as 200. nil = no narrowing (sysadmin).
-	ids, all := s.scopeProjectList(c, projectID)
-	scope := ids
-	if all {
-		scope = nil
-	}
-	out, err := s.St.ListSpecVersionsAll(featureID, repoID, scope)
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	return c.JSON(out)
-}
-
-// handlePlansPage serves the global /plans list, mirroring handleSpecsPage (no frozen flag).
-func (s *Server) handlePlansPage(c *fiber.Ctx) error {
-	featureID, _ := strconv.ParseInt(c.Query("feature_id"), 10, 64)
-	repoID, _ := strconv.ParseInt(c.Query("repo_id"), 10, 64)
-	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
-	ids, all := s.scopeProjectList(c, projectID)
-	scope := ids
-	if all {
-		scope = nil
-	}
-	out, err := s.St.ListPlanVersionsAll(featureID, repoID, scope)
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	return c.JSON(out)
 }
 
 // featureRecordRow is the list projection of a knowledge record (knowledge-archive spec §3.3):

@@ -27,6 +27,7 @@ const (
 	TableAppFlowRuns                = "app_flow_runs"
 	TableAppFlowSprints             = "app_flow_sprints"
 	TableAppFlowSystemRequirements  = "app_flow_system_requirements"
+	TableAppFlowComments            = "app_flow_comments"
 	TableAppKbArchives              = "app_kb_archives"
 	TableAppKbDocs                  = "app_kb_docs"
 	TableAppMaterialDatabases       = "app_material_databases"

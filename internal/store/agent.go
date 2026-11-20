@@ -37,8 +37,8 @@ var (
 	ErrPipelineStateInvalid = errors.New("pipeline state mismatch")
 	// ErrSpecVersionNotFound marks a missing spec version lookup.
 	ErrSpecVersionNotFound = errors.New("spec version not found")
-	// ErrSpecNotFrozen marks a shard that has no frozen spec to reference.
-	ErrSpecNotFrozen = errors.New("shard has no frozen spec")
+	// ErrSpecNotFinal marks a shard that has no finalized spec to reference.
+	ErrSpecNotFinal = errors.New("shard has no finalized spec")
 )
 
 // pipelineGuardErr: when a conditional-update guard fails (RowsAffected==0, i.e. missing or wrong state),
@@ -493,16 +493,16 @@ func (s *Store) EnabledPlugins() ([]model.PluginItem, error) {
 
 // ---------- spec/plan snapshot sources (raw tables) ----------
 
-// GetSpecVersion fetches the spec text and frozen flag by version (for freezing snapshots at dispatch).
+// GetSpecVersion fetches the spec text and status by version (for finalizing snapshots at dispatch).
 // systemRequirementID>0 fetches that shard's version (versions increment per shard, so shards of one feature
 // share numbers — the shard dimension is required for locating); 0 takes the legacy NULL group (existing databases unchanged).
 // The latest plan snapshot reuses the existing LatestPlan (entities.go).
-func (s *Store) GetSpecVersion(featureID, systemRequirementID int64, version int) (content string, frozen bool, err error) {
+func (s *Store) GetSpecVersion(featureID, systemRequirementID int64, version int) (content string, status string, err error) {
 	var row struct {
 		Content string
-		Frozen  int
+		Status  string
 	}
-	q := s.db.Table("app_flow_specs").Select("content, frozen").
+	q := s.db.Table("app_flow_specs").Select("content, status").
 		Where("feature_id = ? AND version = ?", featureID, version)
 	if systemRequirementID > 0 {
 		q = q.Where("system_requirement_id = ?", systemRequirementID)
@@ -511,30 +511,30 @@ func (s *Store) GetSpecVersion(featureID, systemRequirementID int64, version int
 	}
 	err = q.Limit(1).Scan(&row).Error
 	if err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	if row.Content == "" {
-		return "", false, ErrSpecVersionNotFound
+		return "", "", ErrSpecVersionNotFound
 	}
-	return row.Content, row.Frozen == 1, nil
+	return row.Content, row.Status, nil
 }
 
-// LatestFrozenSpecShard fetches a system-requirement shard's latest frozen spec (for pipeline shard references;
-// spec §9.4 g: AgentPipeline snapshots reference the frozen shard of a system requirement under that repo).
-// Errors when no frozen shard exists (guide through the B4 gate first).
-func (s *Store) LatestFrozenSpecShard(featureID, systemRequirementID int64) (content string, version int, err error) {
+// LatestFinalSpecShard fetches a system-requirement shard's latest finalized spec (for pipeline shard references;
+// spec §9.4 g: AgentPipeline snapshots reference the finalized shard of a system requirement under that repo).
+// Errors when no finalized shard exists (guide through the B4 gate first).
+func (s *Store) LatestFinalSpecShard(featureID, systemRequirementID int64) (content string, version int, err error) {
 	var row struct {
 		Content string
 		Version int
 	}
 	err = s.db.Table("app_flow_specs").Select("content, version").
-		Where("feature_id = ? AND system_requirement_id = ? AND frozen = 1", featureID, systemRequirementID).
+		Where("feature_id = ? AND system_requirement_id = ? AND status = 'final'", featureID, systemRequirementID).
 		Order("version DESC").Limit(1).Scan(&row).Error
 	if err != nil {
 		return "", 0, err
 	}
 	if row.Version == 0 {
-		return "", 0, ErrSpecNotFrozen
+		return "", 0, ErrSpecNotFinal
 	}
 	return row.Content, row.Version, nil
 }

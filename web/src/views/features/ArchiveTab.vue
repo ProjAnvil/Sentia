@@ -20,7 +20,7 @@ const { t } = useI18n()
 type FilterKey = 'all' | RecordSourceType
 const FILTERS: { key: FilterKey; i18nKey: string }[] = [
   { key: 'all', i18nKey: 'features.archive.filterAll' },
-  { key: 'frozen_spec', i18nKey: 'features.archive.filterSpec' },
+  { key: 'final_spec', i18nKey: 'features.archive.filterSpec' },
   { key: 'release_pkg', i18nKey: 'features.archive.filterRelease' },
 ]
 

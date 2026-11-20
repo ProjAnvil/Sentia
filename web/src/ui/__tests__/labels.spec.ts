@@ -188,17 +188,17 @@ describe('RBAC action names / denied copy', () => {
 
 describe('archive record types / indexed badges', () => {
   it('recordTypeName maps both source types and falls back for unknown keys', () => {
-    expect(recordTypeName('frozen_spec')).toBe('spec 冻结')
+    expect(recordTypeName('final_spec')).toBe('spec 定稿')
     expect(recordTypeName('release_pkg')).toBe('发布包')
     expect(recordTypeName('bogus')).toBe('bogus')
     i18n.global.locale.value = 'en-US'
-    expect(recordTypeName('frozen_spec')).toBe('Spec Freeze')
+    expect(recordTypeName('final_spec')).toBe('Spec Final')
     expect(recordTypeName('release_pkg')).toBe('Release Package')
     expect(recordTypeName('bogus')).toBe('bogus')
   })
 
   it('recordTypeBadgeClass: spec=info, release=success, unknown falls back to badge-soft', () => {
-    expect(recordTypeBadgeClass('frozen_spec')).toBe('badge-soft badge-info')
+    expect(recordTypeBadgeClass('final_spec')).toBe('badge-soft badge-info')
     expect(recordTypeBadgeClass('release_pkg')).toBe('badge-soft badge-success')
     expect(recordTypeBadgeClass('bogus')).toBe('badge-soft')
   })

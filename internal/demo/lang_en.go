@@ -160,17 +160,190 @@ Corporate customers need real-time balance inquiry on web banking and at the cou
 - Balance refreshes within 1s after a payment`,
 	mainSRTitle: "Balance inquiry and cache invalidation",
 	mainSRDesc:  "core-banking serves the balance-inquiry endpoint by account ID; on successful posting it invalidates the core:balance cache.",
-	mainShardSpec: `# core-banking shard: balance inquiry and cache invalidation
+	mainShardSpecV1: `# System Requirement Spec: Balance Inquiry and Cache Invalidation (core-banking)
 
-## Endpoint
-- GET /api/v1/accounts/{id}/balance: returns balance/currency, P99 < 200ms.
+**Feature**: Corporate Account Balance Inquiry
+**Source requirement**: PRD "Corporate Account Balance Inquiry" §Functional 1/2
+**Microservice**: core-banking
+**Document status**: Final (v1)
 
-## Cache
-- Key: core:balance:{account_id}, TTL 300s, string+json.
-- Deleted after successful posting (saga compensation order: post first, then delete the key).
+## 1. Background and Goals
 
-## Data
-- accounts: balance snapshot source; ledger_entries double-entry; holds subtract from available balance.`,
+Corporate customers query real-time balances on web banking and at the counter. The read path
+currently goes straight to the ledger store, cache hit rates are low, and peak P99 drifts
+toward 500ms. This system requirement converges balance inquiry into a standard core-banking
+read endpoint with a short-TTL cache plus payment-posting-linked invalidation, keeping P99
+under 200ms.
+
+## 2. User Scenarios
+
+- US-1 As a corporate customer, I want the balance on web banking to agree with the books within 1 second, so I can plan the day's cash position.
+- US-2 As a teller, I want the inquiry result to carry currency and held amounts, so I never mis-convert by mouth.
+- US-3 As the on-call operator, I want an independent monitor and kill-switch for the balance path so a cache failure degrades to origin reads, not an outage.
+
+### Edge Cases
+
+- EC-1 Between payment posting and cache deletion there is a window of at most 1s; reading a stale balance inside it is accepted semantics (per PRD acceptance).
+- EC-2 Multi-currency accounts return the account's primary currency; no cross-currency conversion.
+- EC-3 Fully held accounts (holds covering the balance) still return both balance and available; presentation is the caller's choice.
+
+## 3. Requirements
+
+- FR-001 MUST provide GET /api/v1/accounts/{id}/balance returning balance, currency, available_balance, held_amount, P99 < 200ms.
+- FR-002 MUST cache reads at core:balance:{account_id}, TTL 300s, string+json.
+- FR-003 MUST delete the cache key after a successful payment saga posting (compensation order: post first, then delete; the delete rides the same batch as the double-entry transaction).
+- FR-004 MUST audit-log every query (account, channel, latency, hit flag), retained 180 days.
+- FR-005 SHOULD degrade to direct ledger reads with an alert when the cache fabric fails; the endpoint never goes wholly dark.
+- FR-006 MUST honor the currency enum (CNY/USD/HKD, extensible); unknown-currency accounts return ENUM_INVALID.
+
+### Key Entities
+
+- accounts: balance snapshot source (balance is the primary-book balance).
+- ledger_entries: double-entry journal; reversals write counter-entries; the snapshot reconciles against the running journal total.
+- holds: in-flight holds; available_balance = balance - Σ placed holds.
+
+## 4. API Contract
+
+### GET /api/v1/accounts/{id}/balance
+
+| Param | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| id | path | string | yes | account number |
+
+Response (200):
+
+~~~json
+{
+  "account_id": "622200001111",
+  "currency": "CNY",
+  "balance": "1000000.00",
+  "available_balance": "940000.00",
+  "held_amount": "60000.00",
+  "as_of": "2026-11-20T10:00:00Z"
+}
+~~~
+
+Errors: ACCOUNT_NOT_FOUND (404), ENUM_INVALID (422).
+
+## 5. Data and Cache Design
+
+| Cache key | TTL | Structure | Invalidation |
+| --- | --- | --- | --- |
+| core:balance:{account_id} | 300s | string(json) | deleted after successful posting |
+
+- Origin path: accounts snapshot + holds aggregation; per-account QPS ceiling designed at 1000 (PRD non-functional).
+- Failed deletes retry 3 times then land on a compensation queue; the saga main flow is never blocked.
+
+## 6. Success Criteria
+
+- SC-101 Cache hits agree with origin reads (including the available_balance semantics).
+- SC-102 Balance refreshes within 1s after a payment (stale window <=1s).
+- SC-103 Under 1000 QPS load P99 < 200ms with no degradation.
+- SC-104 Every query is retrievable from the audit log.
+
+## 7. Assumptions and Dependencies
+
+- Depends on payment saga posting events (post-then-invalidate ordering constraint).
+- Counter and web banking share this endpoint; channel differences ride gateway headers.
+- TBD (inherited from PRD): binlog push vs double delete for invalidation, pending architecture review; currently synchronous delete + compensation.`,
+	mainShardSpecV2: `# System Requirement Spec: Balance Inquiry and Cache Invalidation (core-banking)
+
+**Feature**: Corporate Account Balance Inquiry
+**Source requirement**: PRD "Corporate Account Balance Inquiry" §Functional 1/2
+**Microservice**: core-banking
+**Document status**: In review (v2 revision)
+
+> Revision note (v2, in review): three changes from the finalized v1 after the pilot — batch
+> balance inquiry added (FR-107), TTL jitter against cache stampedes (FR-102 adjusted), audit
+> gains a channel passthrough field (FR-104 adjusted).
+
+## 1. Background and Goals
+
+Corporate customers query real-time balances on web banking and at the counter. The read path
+currently goes straight to the ledger store, cache hit rates are low, and peak P99 drifts
+toward 500ms. This system requirement converges balance inquiry into a standard core-banking
+read endpoint with a short-TTL cache plus payment-posting-linked invalidation, keeping P99
+under 200ms.
+
+## 2. User Scenarios
+
+- US-1 As a corporate customer, I want the balance on web banking to agree with the books within 1 second, so I can plan the day's cash position.
+- US-2 As a teller, I want the inquiry result to carry currency and held amounts, so I never mis-convert by mouth.
+- US-3 As the on-call operator, I want an independent monitor and kill-switch for the balance path so a cache failure degrades to origin reads, not an outage.
+- US-4 As a relationship manager, I want to pull the balances of all accounts under one customer in one call before client reporting (added, v2).
+
+### Edge Cases
+
+- EC-1 Between payment posting and cache deletion there is a window of at most 1s; reading a stale balance inside it is accepted semantics (per PRD acceptance).
+- EC-2 Multi-currency accounts return the account's primary currency; no cross-currency conversion.
+- EC-3 Fully held accounts (holds covering the balance) still return both balance and available; presentation is the caller's choice.
+- EC-4 Batch inquiry caps at 50 accounts per call; above that returns VALIDATION_INVALID_PARAM (added, v2).
+
+## 3. Requirements
+
+- FR-101 MUST provide GET /api/v1/accounts/{id}/balance returning balance, currency, available_balance, held_amount, P99 < 200ms.
+- FR-102 MUST cache reads at core:balance:{account_id}, TTL 300s +/-30s random jitter (v2: defuses synchronized expiry), string+json.
+- FR-103 MUST delete the cache key after a successful payment saga posting (compensation order: post first, then delete; the delete rides the same batch as the double-entry transaction).
+- FR-104 MUST audit-log every query (account, channel, latency, hit flag, channel passthrough id), retained 180 days.
+- FR-105 SHOULD degrade to direct ledger reads with an alert when the cache fabric fails; the endpoint never goes wholly dark.
+- FR-106 MUST honor the currency enum (CNY/USD/HKD, extensible); unknown-currency accounts return ENUM_INVALID.
+- FR-107 MUST provide POST /api/v1/accounts/balances:batch for batch balance inquiry, <=50 accounts per call (added, v2).
+
+### Key Entities
+
+- accounts: balance snapshot source (balance is the primary-book balance).
+- ledger_entries: double-entry journal; reversals write counter-entries; the snapshot reconciles against the running journal total.
+- holds: in-flight holds; available_balance = balance - Σ placed holds.
+
+## 4. API Contract
+
+### GET /api/v1/accounts/{id}/balance
+
+| Param | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| id | path | string | yes | account number |
+
+Response (200):
+
+~~~json
+{
+  "account_id": "622200001111",
+  "currency": "CNY",
+  "balance": "1000000.00",
+  "available_balance": "940000.00",
+  "held_amount": "60000.00",
+  "as_of": "2026-11-20T10:00:00Z"
+}
+~~~
+
+### POST /api/v1/accounts/balances:batch (added, v2)
+
+Request: {"account_ids": ["622200001111", "622200001112"]}; the response is an array of the same shape; a failing account does not fail the batch (error items carry a code).
+
+Errors: ACCOUNT_NOT_FOUND (404), ENUM_INVALID (422), VALIDATION_INVALID_PARAM (422).
+
+## 5. Data and Cache Design
+
+| Cache key | TTL | Structure | Invalidation |
+| --- | --- | --- | --- |
+| core:balance:{account_id} | 300s+/-30s | string(json) | deleted after successful posting |
+
+- Origin path: accounts snapshot + holds aggregation; per-account QPS ceiling designed at 1000 (PRD non-functional).
+- Failed deletes retry 3 times then land on a compensation queue; the saga main flow is never blocked.
+
+## 6. Success Criteria
+
+- SC-101 Cache hits agree with origin reads (including the available_balance semantics).
+- SC-102 Balance refreshes within 1s after a payment (stale window <=1s).
+- SC-103 Under 1000 QPS load P99 < 200ms with no degradation.
+- SC-104 Every query is retrievable from the audit log.
+- SC-105 Batch endpoint returns within one call for <=50 accounts, whole-batch P99 < 500ms (added, v2).
+
+## 7. Assumptions and Dependencies
+
+- Depends on payment saga posting events (post-then-invalidate ordering constraint).
+- Counter and web banking share this endpoint; channel differences ride gateway headers.
+- TBD (inherited from PRD): binlog push vs double delete for invalidation, pending architecture review; currently synchronous delete + compensation.`,
 	mainRelNote:     "Feature: Corporate Account Balance Inquiry released v1.0.0. Balance endpoint live, 300s cache, immediate invalidation on payment.",
 	mainRelRollback: "Restore the previous version; execute the release sheet in reverse.",
 
@@ -190,14 +363,569 @@ Personal intra-bank transfers exceeding single/daily limits need risk review; li
 	},
 	showcaseShards: []shardSeed{
 		{ReqIdx: 0, Repo: "payment", Title: "Transfer limit check", Desc: "payment checks single and daily cumulative limits before transfer initiation; over-limit goes to manual review.",
-			Spec: "# payment shard: transfer limit check\n\n## Endpoints\n- POST /api/v1/transfers pre-checks single_limit / daily_limit.\n\n## Data\n- transfer_limits: customer tier × limit type; daily cumulative aggregated from transfers.",
-			Plan: "# payment shard plan\n\n- Phase 1: limit table migration and seed data\n- Phase 2: check aspect + over-limit manual-review event\n- Phase 3: unit tests and regression"},
+			Spec: `# System Requirement Spec: Transfer Limit Check (payment)
+
+**Feature**: Intra-bank Transfer Limit Management
+**Source requirement**: BR "Transfer limit check"
+**Microservice**: payment
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Personal intra-bank transfers must check single and daily cumulative limits; over-limit goes
+to manual review rather than outright rejection. Checks are today scattered across services
+with inconsistent rules; this system requirement converges them into a pre-origination aspect
+on the payment transfer chain, with transfer_limits as the single source of truth.
+
+## 2. User Scenarios
+
+- US-1 As a retail customer, when my transfer exceeds a limit I want it routed to manual review instead of failing outright, completing once approved.
+- US-2 As a risk reviewer, I want the over-limit event to arrive with tier, amount, and daily totals already assembled so I never stitch context by hand.
+
+### Edge Cases
+
+- EC-1 Daily cumulative resets on calendar-day boundaries (UTC+8; aggregates transfers that are settled or in flight today).
+- EC-2 A missing customer tier falls back to standard-tier defaults with an alert (matching the customer-side contract).
+- EC-3 A transfer parked for review terminates automatically after 24h and notifies the customer.
+
+## 3. Requirements
+
+- FR-001 MUST check single_limit / daily_limit in order before POST /api/v1/transfers proceeds; any breach routes to manual review.
+- FR-002 MUST source limits solely from transfer_limits (customer tier x limit type); the daily total aggregates today's transfers (settled + in flight).
+- FR-003 MUST emit a transfers.over_limit event (tier, single/daily amounts, overage) and park the payment in review status.
+- FR-004 MUST let the review callback (approve/reject) drive the saga onward or terminate it.
+- FR-005 SHOULD keep the aspect P99 < 15ms so it never becomes the transfer bottleneck.
+
+### Key Entities
+
+- transfer_limits: tier x limit type (single/daily) configuration table.
+- transfers: transfer orders; daily aggregate over "settled + in flight today".
+- pay:daily_used:{customer_id}: daily-used counter cache (rolling calendar day).
+
+## 4. API Contract
+
+### POST /api/v1/transfers (limit-relevant fields)
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| from_account / to_account / amount | string | yes | unchanged |
+
+Limit-relevant response: on breach status=review with review_order_id; pre-existing error codes unchanged.
+
+## 5. Data and Cache Design
+
+- transfer_limits migration: tier, limit_type, limit_value, effective_date; seeds cover standard/gold/private x single/daily.
+- Daily counter: Redis pay:daily_used:{customer_id}, TTL 86400s rolling day; reconciled daily against the transfers aggregate.
+
+## 6. Success Criteria
+
+- SC-101 Within-limit transfers originate normally; over-limit creates a review order and parks the payment.
+- SC-102 Daily cumulative rolls on calendar days and resets across days.
+- SC-103 Missing tier falls back to defaults with an alert.
+- SC-104 Review rejection terminates the payment and notifies the customer.
+
+## 7. Assumptions and Dependencies
+
+- Depends on customer for kyc_level (tier source); depends on risk to consume over_limit events.
+- Limit parameter changes take effect next day (per the customer-side snapshot contract).`,
+			SpecV2: `# System Requirement Spec: Transfer Limit Check (payment)
+
+**Feature**: Intra-bank Transfer Limit Management
+**Source requirement**: BR "Transfer limit check"
+**Microservice**: payment
+**Document status**: In review (v2 revision)
+
+> Revision note (v2, in review): pilot feedback on the finalized v1 — a green channel for
+> whitelisted clients (FR-106, single limit +50%), review parking window tightened 24h -> 4h
+> (FR-104 adjusted).
+
+## 1. Background and Goals
+
+Personal intra-bank transfers must check single and daily cumulative limits; over-limit goes
+to manual review rather than outright rejection. Checks are today scattered across services
+with inconsistent rules; this system requirement converges them into a pre-origination aspect
+on the payment transfer chain, with transfer_limits as the single source of truth.
+
+## 2. User Scenarios
+
+- US-1 As a retail customer, when my transfer exceeds a limit I want it routed to manual review instead of failing outright, completing once approved.
+- US-2 As a risk reviewer, I want the over-limit event to arrive with tier, amount, and daily totals already assembled so I never stitch context by hand.
+- US-3 As a private-banking advisor, my whitelisted clients want a green channel for large transfers without per-transfer review (added, v2).
+
+### Edge Cases
+
+- EC-1 Daily cumulative resets on calendar-day boundaries (UTC+8; aggregates transfers that are settled or in flight today).
+- EC-2 A missing customer tier falls back to standard-tier defaults with an alert (matching the customer-side contract).
+- EC-3 A transfer parked for review terminates automatically after 4h and notifies the customer (v2: tightened from 24h).
+- EC-4 The green channel lifts only the single limit; daily totals stay untouched (added, v2).
+
+## 3. Requirements
+
+- FR-101 MUST check single_limit / daily_limit in order before POST /api/v1/transfers proceeds; any breach routes to manual review.
+- FR-102 MUST source limits solely from transfer_limits (customer tier x limit type); the daily total aggregates today's transfers (settled + in flight).
+- FR-103 MUST emit a transfers.over_limit event (tier, single/daily amounts, overage) and park the payment in review status.
+- FR-104 MUST let the review callback (approve/reject) drive the saga onward or terminate it; parking beyond 4h auto-terminates (v2 adjusted).
+- FR-105 SHOULD keep the aspect P99 < 15ms so it never becomes the transfer bottleneck.
+- FR-106 MUST lift the single limit by 50% for whitelisted clients; the risk side owns the whitelist with instant effect (added, v2).
+
+### Key Entities
+
+- transfer_limits: tier x limit type (single/daily) configuration table.
+- transfers: transfer orders; daily aggregate over "settled + in flight today".
+- pay:daily_used:{customer_id}: daily-used counter cache (rolling calendar day).
+
+## 4. API Contract
+
+### POST /api/v1/transfers (limit-relevant fields)
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| from_account / to_account / amount | string | yes | unchanged |
+
+Limit-relevant response: on breach status=review with review_order_id; a green-channel hit responds green_channel=true (v2).
+
+## 5. Data and Cache Design
+
+- transfer_limits migration: tier, limit_type, limit_value, effective_date; seeds cover standard/gold/private x single/daily.
+- Daily counter: Redis pay:daily_used:{customer_id}, TTL 86400s rolling day; reconciled daily against the transfers aggregate.
+
+## 6. Success Criteria
+
+- SC-101 Within-limit transfers originate normally; over-limit creates a review order and parks the payment.
+- SC-102 Daily cumulative rolls on calendar days and resets across days.
+- SC-103 Missing tier falls back to defaults with an alert.
+- SC-104 Review rejection terminates the payment and notifies the customer; parking beyond 4h auto-terminates (v2).
+- SC-105 Whitelisted large transfers pass without review while daily totals stay enforced (added, v2).
+
+## 7. Assumptions and Dependencies
+
+- Depends on customer for kyc_level (tier source); depends on risk to consume over_limit events and own the whitelist.
+- Limit parameter changes take effect next day (per the customer-side snapshot contract).`,
+			Plan: `# Implementation Plan: Transfer Limit Check (payment)
+
+**Spec baseline**: System Requirement Spec "Transfer Limit Check" v1 (final)
+**Microservice**: payment
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Land the transfer_limits configuration and daily counter first, then the check aspect with
+the over-limit event and review callback resumption, closing with tests and regression.
+
+## 2. Technical Context
+
+- Language/framework: Go (gin); demo stub repo payment (cmd/payment + internal/{domain,service}).
+- Key dependencies: transfer_limits table, transfers aggregate, Redis pay:daily_used:{customer_id}.
+- Aspect form: standalone middleware behind the limit_check_enabled kill-switch.
+
+## 3. Tasks
+
+### Phase 1: table migration and seed data (3 pts)
+
+- [T-101] P1 transfer_limits migration (tier/limit_type/limit_value/effective_date) + rollback script.
+- [T-102] P2 Seeds: standard/gold/private x single/daily, six rows; daily-counter init job.
+
+### Phase 2: check aspect + over-limit event (5 pts)
+
+- [T-103] P1 Limit-check middleware (single then daily); on breach park in review and emit transfers.over_limit.
+- [T-104] P1 Daily counter read/write (Redis INCR + daily reconciliation against the transfers aggregate).
+- [T-105] P2 Review callback endpoints: approve resumes the saga / reject terminates and notifies.
+
+### Phase 3: unit tests and regression (2 pts)
+
+- [T-106] P1 Unit tests: limit boundaries (exact / one cent over), cross-day reset, missing-tier fallback.
+- [T-107] P2 Regression: transfer chain P99 delta <5ms with the aspect on; full pass.
+
+## 4. Dependencies
+
+- T-103 depends on T-101 (schema first); T-104 depends on T-102.
+- T-105 needs the risk-side callback contract (external integration; enter testing 2 days early).
+
+## 5. Risks and Rollback
+
+- Aspect failure: limit_check_enabled off falls through to the original chain (rollback plan).
+- Counter drift: the transfers aggregate is authoritative; daily reconciliation alerts on divergence.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 5 |
+| Phase 3 | 2 |
+| Total | 10 |`},
 		{ReqIdx: 0, Repo: "risk", Title: "Over-limit manual review", Desc: "risk receives over-limit events, files review orders, writes decisions back to payment.",
-			Spec: "# risk shard: over-limit manual review\n\n## Flow\n- Consume transfers.over_limit events → file review_orders\n- After approve/reject, call back payment to continue/terminate.\n\n## Data\n- review_orders, authorizations.",
-			Plan: "# risk shard plan\n\n- Phase 1: event consumption and order persistence\n- Phase 2: approval callback\n- Phase 3: reconciliation cases"},
+			Spec: `# System Requirement Spec: Over-limit Manual Review (risk)
+
+**Feature**: Intra-bank Transfer Limit Management
+**Source requirement**: BR "Transfer limit check"
+**Microservice**: risk
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Over-limit transfers land in risk for manual review: consume payment's over_limit events into
+review orders, let reviewers decide, then call payment back to resume or terminate. Goals:
+100% traceability of over-limit items and conclusions within SLA.
+
+## 2. User Scenarios
+
+- US-1 As a risk reviewer, I want tier, single/daily amounts, and overage on one screen so I can decide in one pass.
+- US-2 As a compliance auditor, I want every order's decision, operator, and latency retrievable.
+
+### Edge Cases
+
+- EC-1 Duplicate event delivery: dedupe on (transfer_id, attempt).
+- EC-2 Callback to payment fails: the order parks in callback_pending, retries 5 times, then escalates to a human.
+- EC-3 Decision vs payment-state race: the order state machine is authoritative; late callbacks are dropped but logged.
+
+## 3. Requirements
+
+- FR-001 MUST consume transfers.over_limit into review_orders (with tier, amount, cumulative, overage snapshot).
+- FR-002 MUST call payment back per decision (approve/reject) and record it in authorizations.
+- FR-003 MUST run the order state machine open -> decided -> callback_done with full trail (operator, time, note).
+- FR-004 MUST consume idempotently (transfer_id + attempt dedupe).
+- FR-005 SHOULD sort the review queue by remaining SLA.
+
+### Key Entities
+
+- review_orders: review orders (order no, transfer_id, snapshot, status, SLA).
+- authorizations: decision trail (decision, operator, time).
+
+## 4. API Contract
+
+### Callbacks into payment
+
+approve -> POST payment internal endpoint /internal/transfers/{id}/resume; reject -> /internal/transfers/{id}/terminate.
+
+### Review queue (existing endpoint extension)
+
+List items gain: tier, single_limit, daily_used, over_amount, sla_deadline.
+
+## 5. Data and Cache Design
+
+- review_orders migration: order_no, transfer_id, snapshot(json), status, sla_deadline, decided_by, decided_at.
+- authorizations reused, plus a transfer_id correlation column.
+
+## 6. Success Criteria
+
+- SC-101 100% of over-limit events become orders; duplicates never double-create.
+- SC-102 Decisions correctly drive payment resumption/termination.
+- SC-103 The full order lifecycle is auditable.
+
+## 7. Assumptions and Dependencies
+
+- Depends on payment's event contract and internal callback endpoints.
+- Reviewers work within SLA; timeout escalation follows the existing on-call mechanism.`,
+			SpecV2: `# System Requirement Spec: Over-limit Manual Review (risk)
+
+**Feature**: Intra-bank Transfer Limit Management
+**Source requirement**: BR "Transfer limit check"
+**Microservice**: risk
+**Document status**: In review (v2 revision)
+
+> Revision note (v2, in review): aligned with payment v2 — parking window 24h -> 4h
+> (FR-103 adjusted), whitelisted clients skip orders and leave an event trail only
+> (FR-106 added).
+
+## 1. Background and Goals
+
+Over-limit transfers land in risk for manual review: consume payment's over_limit events into
+review orders, let reviewers decide, then call payment back to resume or terminate. Goals:
+100% traceability of over-limit items and conclusions within SLA.
+
+## 2. User Scenarios
+
+- US-1 As a risk reviewer, I want tier, single/daily amounts, and overage on one screen so I can decide in one pass.
+- US-2 As a compliance auditor, I want every order's decision, operator, and latency retrievable.
+
+### Edge Cases
+
+- EC-1 Duplicate event delivery: dedupe on (transfer_id, attempt).
+- EC-2 Callback to payment fails: the order parks in callback_pending, retries 5 times, then escalates to a human.
+- EC-3 Decision vs payment-state race: the order state machine is authoritative; late callbacks are dropped but logged.
+- EC-4 Green-channel (whitelisted) events create no order, only an event trail (added, v2).
+
+## 3. Requirements
+
+- FR-001 MUST consume transfers.over_limit into review_orders (with tier, amount, cumulative, overage snapshot).
+- FR-002 MUST call payment back per decision (approve/reject) and record it in authorizations.
+- FR-003 MUST run the order state machine open -> decided -> callback_done; undecided orders auto-terminate past 4h with notification (v2 adjusted).
+- FR-004 MUST consume idempotently (transfer_id + attempt dedupe).
+- FR-005 SHOULD sort the review queue by remaining SLA.
+- FR-006 MUST leave whitelisted (green-channel) events as trail only, no order (added, v2).
+
+### Key Entities
+
+- review_orders: review orders (order no, transfer_id, snapshot, status, SLA).
+- authorizations: decision trail (decision, operator, time).
+
+## 4. API Contract
+
+### Callbacks into payment
+
+approve -> POST payment internal endpoint /internal/transfers/{id}/resume; reject -> /internal/transfers/{id}/terminate.
+
+### Review queue (existing endpoint extension)
+
+List items gain: tier, single_limit, daily_used, over_amount, sla_deadline, green_channel.
+
+## 5. Data and Cache Design
+
+- review_orders migration: order_no, transfer_id, snapshot(json), status, sla_deadline, decided_by, decided_at.
+- authorizations reused, plus a transfer_id correlation column.
+
+## 6. Success Criteria
+
+- SC-101 100% of over-limit events become orders; duplicates never double-create.
+- SC-102 Decisions correctly drive payment resumption/termination.
+- SC-103 The full order lifecycle is auditable.
+- SC-104 Whitelisted events produce no order but remain queryable in the trail (added, v2).
+
+## 7. Assumptions and Dependencies
+
+- Depends on payment's event contract and internal callback endpoints (including the green-channel flag).
+- Reviewers work within SLA; timeout escalation follows the existing on-call mechanism.`,
+			Plan: `# Implementation Plan: Over-limit Manual Review (risk)
+
+**Spec baseline**: System Requirement Spec "Over-limit Manual Review" v1 (final)
+**Microservice**: risk
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Three steps on the risk side: event consumption with order persistence, the decision
+callback, then reconciliation and cases.
+
+## 2. Technical Context
+
+- Language/framework: Go (demo stub repo risk: cmd/risk + internal/{domain,service}).
+- Key dependencies: transfers.over_limit events, review_orders/authorizations tables, payment internal callback endpoints.
+
+## 3. Tasks
+
+### Phase 1: event consumption and order persistence (3 pts)
+
+- [T-111] P1 over_limit consumer (idempotent: transfer_id+attempt), order state machine open->decided->callback_done.
+- [T-112] P2 Snapshot fields denormalized into the order (tier/limits/cumulative/overage) so the queue needs no second lookup.
+
+### Phase 2: approval callback (3 pts)
+
+- [T-113] P1 Decision endpoints: approve/reject -> call payment resume/terminate.
+- [T-114] P2 Callback failure compensation (callback_pending + 5 retries + human escalation alert).
+
+### Phase 3: reconciliation cases (2 pts)
+
+- [T-115] P1 Consumption reconciliation job (events vs orders).
+- [T-116] P2 Review regression cases: duplicate events, racing callbacks, SLA ordering.
+
+## 4. Dependencies
+
+- T-113 needs the payment internal endpoint integration (contract first).
+- T-115 runs only after T-111/T-113 are fully live.
+
+## 5. Risks and Rollback
+
+- Consumer backlog: horizontal scaling; failed persists go to a dead-letter queue for manual replay.
+- Callback races: the order state machine stays the single source of truth.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 8 |`},
 		{ReqIdx: 1, Repo: "customer", Title: "Limit parameter configuration", Desc: "customer serves tier and limit parameter configuration, effective next day.",
-			Spec: "# customer shard: limit parameter configuration\n\n## Endpoints\n- GET /api/v1/customers/{id}/limits\n- PUT /api/v1/customers/{id}/limits (effective next day).\n\n## Data\n- customers.kyc_level; customer_limits snapshot table (effective date).",
-			Plan: "# customer shard plan\n\n- Phase 1: parameter table and effective-date semantics\n- Phase 2: configuration endpoints + change audit\n- Phase 3: cache invalidation"},
+			Spec: `# System Requirement Spec: Limit Parameter Configuration (customer)
+
+**Feature**: Intra-bank Transfer Limit Management
+**Source requirement**: BR "Limit parameter configuration"
+**Microservice**: customer
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Limit parameters are configured per customer tier and take effect the next day. customer owns
+the tier (kyc_level) and the parameter surface: query and configuration endpoints, backed by
+a snapshot table that carries the next-day semantics so configuration drift never splits the
+rules.
+
+## 2. User Scenarios
+
+- US-1 As an operations staffer, after adjusting a tier's limits I want today's in-flight transfers checked against the old values and tomorrow's against the new ones.
+- US-2 As a downstream service (payment), I want one call returning a customer's full effective limit set without stitching tier mappings myself.
+
+### Edge Cases
+
+- EC-1 Empty tier field: fall back to standard-tier defaults and return fallback=true.
+- EC-2 Multiple changes on one day: only the last enters the next-day snapshot.
+- EC-3 Tier change and limit change on the same day: snapshots merge by effective date; the tier's end-of-day value wins.
+
+## 3. Requirements
+
+- FR-001 MUST serve GET /api/v1/customers/{id}/limits returning the effective limit set (single/daily) and the tier source.
+- FR-002 MUST accept PUT /api/v1/customers/{id}/limits, saving into the next-day snapshot (effective_date = change date + 1).
+- FR-003 MUST version customer_limits snapshots by effective date; reads take the greatest effective_date <= today.
+- FR-004 MUST audit every change (operator, old value, new value, effective date).
+- FR-005 SHOULD cache reads 60s and invalidate eagerly on change.
+
+### Key Entities
+
+- customers.kyc_level: tier source.
+- customer_limits: limit snapshots (tier, limit_type, limit_value, effective_date).
+
+## 4. API Contract
+
+### GET /api/v1/customers/{id}/limits
+
+Response (200): {"tier": "gold", "fallback": false, "limits": {"single": "500000.00", "daily": "1000000.00"}, "effective_date": "2026-11-19"}
+
+### PUT /api/v1/customers/{id}/limits
+
+Request: {"limits": {"single": "800000.00", "daily": "2000000.00"}}; response 200 {"effective_date": "2026-11-21"}.
+
+## 5. Data and Cache Design
+
+- customer_limits unique on (tier, limit_type, effective_date); reads by (tier, greatest effective_date <= today).
+- Read cache cust:limits:{tier}, TTL 60s, deleted eagerly after PUT.
+
+## 6. Success Criteria
+
+- SC-101 Changes take effect next day; today still uses the old values.
+- SC-102 Missing tier falls back to defaults with the fallback flag.
+- SC-103 Same-day repeated changes: only the last sticks.
+- SC-104 Every change is auditable.
+
+## 7. Assumptions and Dependencies
+
+- payment is the primary consumer (its FR-102 reads this snapshot as truth).
+- Tier master data lives in the core customer system; this service mirrors it read-only.`,
+			SpecV2: `# System Requirement Spec: Limit Parameter Configuration (customer)
+
+**Feature**: Intra-bank Transfer Limit Management
+**Source requirement**: BR "Limit parameter configuration"
+**Microservice**: customer
+**Document status**: In review (v2 revision)
+
+> Revision note (v2, in review): review feedback on the finalized v1 — staged rollout by
+> account-number tail (FR-106), tier-change event push (FR-107); snapshot semantics unchanged.
+
+## 1. Background and Goals
+
+Limit parameters are configured per customer tier and take effect the next day. customer owns
+the tier (kyc_level) and the parameter surface: query and configuration endpoints, backed by
+a snapshot table that carries the next-day semantics so configuration drift never splits the
+rules.
+
+## 2. User Scenarios
+
+- US-1 As an operations staffer, after adjusting a tier's limits I want today's in-flight transfers checked against the old values and tomorrow's against the new ones.
+- US-2 As a downstream service (payment), I want one call returning a customer's full effective limit set without stitching tier mappings myself.
+- US-3 As the operations lead, I want a bank-wide limit change rolled out by tail-number batches with per-batch rollback (added, v2).
+
+### Edge Cases
+
+- EC-1 Empty tier field: fall back to standard-tier defaults and return fallback=true.
+- EC-2 Multiple changes on one day: only the last enters the next-day snapshot.
+- EC-3 Tier change and limit change on the same day: snapshots merge by effective date; the tier's end-of-day value wins.
+- EC-4 Gray batches take precedence over the full-scope configuration while both exist (added, v2).
+
+## 3. Requirements
+
+- FR-101 MUST serve GET /api/v1/customers/{id}/limits returning the effective limit set (single/daily) and the tier source.
+- FR-102 MUST accept PUT /api/v1/customers/{id}/limits, saving into the next-day snapshot (effective_date = change date + 1).
+- FR-103 MUST version customer_limits snapshots by effective date; reads take the greatest effective_date <= today.
+- FR-104 MUST audit every change (operator, old value, new value, effective date).
+- FR-105 SHOULD cache reads 60s and invalidate eagerly on change.
+- FR-106 MUST support staged rollout by account-number tail (1/3, 2/3, full) with per-batch rollback (added, v2).
+- FR-107 MUST push tier.changed events when kyc_level moves so downstream caches self-invalidate (added, v2).
+
+### Key Entities
+
+- customers.kyc_level: tier source.
+- customer_limits: limit snapshots (tier, limit_type, limit_value, effective_date, gray_batch).
+
+## 4. API Contract
+
+### GET /api/v1/customers/{id}/limits
+
+Response (200): {"tier": "gold", "fallback": false, "limits": {"single": "500000.00", "daily": "1000000.00"}, "effective_date": "2026-11-19", "gray_batch": "full"}
+
+### PUT /api/v1/customers/{id}/limits
+
+Request: {"limits": {"single": "800000.00", "daily": "2000000.00"}, "gray": "tail-3"}; response 200 {"effective_date": "2026-11-21", "gray_batch": "tail-3"}.
+
+## 5. Data and Cache Design
+
+- customer_limits unique on (tier, limit_type, effective_date, gray_batch); reads by (tier, greatest effective_date <= today, gray precedence).
+- Read cache cust:limits:{tier}, TTL 60s, deleted eagerly after PUT.
+
+## 6. Success Criteria
+
+- SC-101 Changes take effect next day; today still uses the old values.
+- SC-102 Missing tier falls back to defaults with the fallback flag.
+- SC-103 Same-day repeated changes: only the last sticks.
+- SC-104 Every change is auditable.
+- SC-105 Gray batches roll back independently without touching the full scope (added, v2).
+- SC-106 Tier-change events reach downstream within 5s and invalidate caches (added, v2).
+
+## 7. Assumptions and Dependencies
+
+- payment is the primary consumer (its FR-102 reads this snapshot as truth).
+- Tier master data lives in the core customer system; this service mirrors it read-only.`,
+			Plan: `# Implementation Plan: Limit Parameter Configuration (customer)
+
+**Spec baseline**: System Requirement Spec "Limit Parameter Configuration" v1 (final)
+**Microservice**: customer
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Stand up the snapshot table and effective-date semantics first, then the configuration
+endpoints with change audit, closing with cache invalidation and regression.
+
+## 2. Technical Context
+
+- Language/framework: Go (demo stub repo customer: cmd/customer + internal/{domain,service}).
+- Key dependencies: customers.kyc_level, customer_limits snapshot table, audit pipeline.
+
+## 3. Tasks
+
+### Phase 1: parameter table and effective-date semantics (3 pts)
+
+- [T-121] P1 customer_limits migration (unique tier+limit_type+effective_date) and the "greatest effective_date <= today" DAO.
+- [T-122] P2 Seeds: three tiers x single/daily baselines.
+
+### Phase 2: configuration endpoints + change audit (3 pts)
+
+- [T-123] P1 GET/PUT /api/v1/customers/{id}/limits (fallback semantics + audit).
+- [T-124] P2 Same-day repeated changes collapse (only the last enters the next-day snapshot).
+
+### Phase 3: cache invalidation (2 pts)
+
+- [T-125] P1 cust:limits:{tier} read cache (TTL 60s) + eager delete after PUT.
+- [T-126] P2 Regression: next-day effect, fallback, audit — three case groups.
+
+## 4. Dependencies
+
+- T-123 depends on T-121; T-125 depends on T-123.
+- payment's check aspect (its Phase 2) consumes this endpoint; contract first.
+
+## 5. Risks and Rollback
+
+- Wrong effective date on read: DAO unit tests cover the boundary (no snapshot today falls back to the most recent one).
+- Cache incoherence: a failed eager delete after PUT lands on the compensation queue.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 8 |`},
 	},
 	showcaseCases: []caseSeed{
 		{ReqIdx: 0, ShardIdx: 0, Title: "[P1][US1] Transfer limit check — single amount within limit passes", Pre: "Given customer single limit 500K", Steps: "When transferring 300K", Expected: "Then the transfer initiates normally", Result: "pass"},
@@ -210,6 +938,13 @@ Personal intra-bank transfers exceeding single/daily limits need risk review; li
 	showcaseAcceptance:  "# Acceptance report: system requirement × case matrix\n\n## Service payment\n### Transfer limit check\n2/2 passed\n## Service risk\n### Over-limit manual review\n1/1 passed\n## Service customer\n### Limit parameter configuration\n1/2 (missing-tier fallback pending)\n\nUncovered system requirements: 0",
 	showcaseRelNote:     "Feature: Intra-bank Transfer Limit Management released v1.1.0. Limit checks live, over-limit to manual review, parameters per customer tier effective next day.",
 	showcaseRelRollback: "Roll back the aspect switch limit_check_enabled; review-order data retained.",
+
+	docComments: []docCommentSeed{
+		{Target: "feature-showcase", AuthorEmail: "pm@jiade.demo", Body: "Re-confirming acceptance: the green channel lifts only the single limit; daily totals stay untouched — noted in the PRD remarks."},
+		{Target: "feature-showcase", AuthorEmail: "qa@jiade.demo", Body: "The missing-tier fallback case still needs a do-not-disturb notification assertion; rerunning tomorrow."},
+		{Target: "spec-main", AuthorEmail: "arch@jiade.demo", Body: "v2's TTL jitter is agreed, but the batch endpoint needs a whole-batch-failure edge case added (EC-5)."},
+		{Target: "plan-showcase0", AuthorEmail: "dev@jiade.demo", Body: "Phase 2's review-callback integration needs risk to enter testing two days early — synced with the owner."},
+	},
 
 	volAPIs: []apiSeed{
 		{"wealth", "Wealth product list", "GET", "/api/v1/wealth/products", "Wealth", "Paginated on-sale wealth products with risk level and term.", `{"type":"object","properties":{"risk_level":{"type":"string"}}}`, `{"type":"object","properties":{"items":{"type":"array"}}}`},
@@ -282,11 +1017,190 @@ Payments of 500K and above currently pass straight through; regulators require l
 			},
 			Shards: []shardSeed{
 				{Repo: "payment", Title: "Pre-payment manual-review interception", Desc: "payment intercepts the creation chain with an up-front review gate and park/resume callbacks.", Assignee: "dev2@jiade.demo",
-					Spec: "# payment shard: large-payment review interception\n\n## Endpoints\n- POST /api/v1/payments with amount ≥ 500,000 lands in review status.\n- The review callback releases the saga to continue.\n\n## Data\n- review_orders (order no/SLA/status).",
-					Plan: "# payment shard plan\n\n- Phase 1: interception aspect + order persistence\n- Phase 2: review callback resume\n- Phase 3: SLA timeout escalation event", Pipeline: "success"},
+					Spec: `# System Requirement Spec: Pre-payment Manual Review Interception (payment)
+
+**Feature**: Large-payment Manual Review
+**Microservice**: payment
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Payments of 500K and above must leave a review trail per regulation. A pre-creation aspect
+intercepts: at or above the threshold the payment lands a review order and parks the charge;
+the review conclusion resumes or terminates the saga. The threshold is configurable
+(big_payment_review_threshold), default 500,000.
+
+## 2. User Scenarios
+
+- US-1 As a paying customer, when my large payment enters review I see an explicit "in review" status and ETA instead of a timeout error.
+- US-2 As a reviewer, I want amount, channel, and payee summary on the order without digging through the payment.
+
+### Edge Cases
+
+- EC-1 Exactly at the threshold (500K flat) triggers review (inclusive).
+- EC-2 A payment parked past the 30-minute SLA escalates; it never auto-terminates.
+- EC-3 Duplicate callbacks are idempotent: a second approve/reject only logs, never replays the saga.
+
+## 3. Requirements
+
+- FR-001 MUST set status=review and create a review order when POST /api/v1/payments amount >= threshold.
+- FR-002 MUST resume the saga from the breakpoint on approve; terminate and notify on reject.
+- FR-003 MUST keep order-number idempotence; duplicate conclusions only log.
+- FR-004 SHOULD keep the interception aspect P99 < 10ms.
+
+### Key Entities and Data
+
+- payments: state machine gains review.
+- review_orders (co-owned cross-service): order no, SLA, status; payment writes only the parking and callback fields.
+
+## 4. Success Criteria
+
+- SC-101 500K flat triggers an order and parks; 499K passes straight through.
+- SC-102 Review rejection terminates the payment and notifies.
+- SC-103 Duplicate callbacks never double-charge.
+
+## 5. Assumptions and Dependencies
+
+- Depends on risk owning the order flow (its "Review-order flow" system requirement).
+- Threshold changes are rare; configuration release suffices.`,
+					Plan: `# Implementation Plan: Pre-payment Manual Review Interception (payment)
+
+**Spec baseline**: System Requirement Spec "Pre-payment Manual Review Interception" v1 (final)
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Three steps: interception aspect + order persistence, review callback resumption, SLA
+timeout escalation event.
+
+## 2. Technical Context
+
+- Go (gin) middleware behind the big_payment_review_enabled kill-switch.
+- Depends on the payments state machine and the review_orders table.
+
+## 3. Tasks
+
+### Phase 1: interception aspect + order persistence (3 pts)
+
+- [T-201] P1 amount-threshold middleware (>=500,000 parks in review)
+- [T-202] P2 order snapshot fields (amount/channel/payee summary)
+
+### Phase 2: review callback resumption (3 pts)
+
+- [T-203] P1 approve resumes the saga from the breakpoint
+- [T-204] P1 reject terminates + customer notification
+
+### Phase 3: SLA timeout escalation event (2 pts)
+
+- [T-205] P1 30-minute undecided escalation event (duty manager)
+- [T-206] P2 idempotence and regression cases
+
+## 4. Dependencies
+
+T-203 needs the risk callback contract; T-205 needs the on-call notification channel.
+
+## 5. Risks and Rollback
+
+Aspect failure: switch off falls through to direct charging; order data retained.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 10 |`, Pipeline: "success"},
 				{Repo: "risk", Title: "Review-order flow and callback", Desc: "risk takes the review orders and writes approval decisions back to payment.", Assignee: "dev2@jiade.demo",
-					Spec: "# risk shard: review-order flow\n\n## Flow\n- Consume payment.review_requested → file review_orders\n- Decision (approve/reject) calls back payment.\n\n## Data\n- review_orders, authorizations.",
-					Plan: "# risk shard plan\n\n- Phase 1: order consumption and persistence\n- Phase 2: approval callback + SLA escalation\n- Phase 3: reconciliation cases", Pipeline: "success"},
+					Spec: `# System Requirement Spec: Review-order Flow (risk)
+
+**Feature**: Large-payment Manual Review
+**Microservice**: risk
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+risk owns large-payment review orders: consume payment.review_requested events into orders,
+collect approve/reject conclusions, call payment back; SLA 30 minutes, timeout escalates to
+the duty manager (channel per the existing ticketing mechanism, phone or IM).
+
+## 2. User Scenarios
+
+- US-1 As a reviewer, I work the queue ordered by remaining SLA with amount, channel, and payee summary in one glance.
+- US-2 As the duty manager, timed-out orders escalate to me automatically instead of expiring silently.
+
+### Edge Cases
+
+- EC-1 Duplicate delivery dedupes on (payment_id, attempt).
+- EC-2 Callback to payment fails: the order parks in callback_pending, retries 5 times, then escalates to a human.
+
+## 3. Requirements
+
+- FR-001 MUST consume payment.review_requested into review_orders (snapshots complete).
+- FR-002 MUST call payment back per conclusion and record authorizations.
+- FR-003 MUST escalate orders undecided after 30 minutes (event + queue pin).
+- FR-004 MUST leave a full trail (operator, time, note) over consumption and conclusions.
+
+### Key Entities and Data
+
+- review_orders: state machine open -> decided -> callback_done.
+- authorizations: conclusion trail (decision, operator, time, note).
+
+## 4. Success Criteria
+
+- SC-101 100% of events become orders; duplicates never double-create.
+- SC-102 Conclusions correctly drive payment resumption/termination.
+- SC-103 Timed-out orders escalate at the 30-minute mark, visibly.
+
+## 5. Assumptions and Dependencies
+
+- Depends on payment's event contract and callback endpoints; escalation rides the existing on-call mechanism.`,
+					Plan: `# Implementation Plan: Review-order Flow (risk)
+
+**Spec baseline**: System Requirement Spec "Review-order Flow" v1 (final)
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Event consumption and order persistence, the approval callback + SLA escalation, then
+reconciliation cases.
+
+## 2. Technical Context
+
+- Go; depends on review_orders/authorizations and payment internal callback endpoints.
+
+## 3. Tasks
+
+### Phase 1: order consumption and persistence (2 pts)
+
+- [T-211] P1 consumer (idempotent payment_id+attempt) and the state machine
+
+### Phase 2: approval callback + SLA escalation (3 pts)
+
+- [T-212] P1 approve/reject calls payment back
+- [T-213] P2 30-minute timeout escalation (event + pin)
+
+### Phase 3: reconciliation cases (2 pts)
+
+- [T-214] P1 events/orders reconciliation job
+- [T-215] P2 duplicate-event and callback-failure regression
+
+## 4. Dependencies
+
+T-212 needs the payment callback endpoint integration.
+
+## 5. Risks and Rollback
+
+Consumer backlog: scale out + dead-letter replay; callback failures go through compensation.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 2 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 7 |`, Pipeline: "success"},
 			},
 			Cases: []caseSeed{
 				{Title: "[P1][US1] Large-payment review — exactly 500K triggers an order", Pre: "Given customer has no review exemption", Steps: "When paying 500K", Expected: "Then a review order is created and the payment parks", Result: "pass"},
@@ -322,11 +1236,185 @@ Merchants receive daily statements by email today — slow and easily lost.
 			},
 			Shards: []shardSeed{
 				{Repo: "payment", Title: "Statement file generation job", Desc: "payment-side statement file generation and portal download endpoints.", Assignee: "dev2@jiade.demo",
-					Spec: "# payment shard: statement file generation\n\n## Task\n- Daily batch aggregates merchant transactions → CSV (with a diff-flag column).\n\n## Endpoints\n- GET /api/v1/merchants/{id}/statements?date=.",
-					Plan: "# payment shard plan\n\n- Phase 1: daily aggregation job\n- Phase 2: file to object storage + download signing\n- Phase 3: re-download and reconciliation cases"},
+					Spec: `# System Requirement Spec: Statement File Generation (payment)
+
+**Feature**: Merchant Statement Download
+**Microservice**: payment
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Merchant daily statements move from email to self-service: a T+1 merchant-dimension CSV
+(with a diff marker column) generated before 07:00 daily, downloadable and re-downloadable
+by date; diff rows auto-flag and drive core-banking compensation orders.
+
+## 2. User Scenarios
+
+- US-1 As merchant finance, I download yesterday's CSV after 07:00 with diff rows obvious at a glance.
+- US-2 As operations, generation failures alert automatically and support per-date reruns.
+
+### Edge Cases
+
+- EC-1 A day with no transactions still emits a header-only file (downloadable).
+- EC-2 Re-downloads by date are idempotent: the same date returns the same file signature.
+
+## 3. Requirements
+
+- FR-001 MUST aggregate merchant transactions daily into a CSV, due 07:00.
+- FR-002 MUST serve GET /api/v1/merchants/{id}/statements?date= with a signed download URL.
+- FR-003 MUST carry the diff marker column (amount_missing / amount_mismatch).
+- FR-004 MUST alert on generation failure and support idempotent per-date reruns.
+
+### Key Entities and Data
+
+- Merchant transaction aggregation (payments x merchants).
+- Statement files in object storage; signed URLs valid 15 minutes.
+
+## 4. Success Criteria
+
+- SC-101 Files downloadable before 07:00; 100% of diff rows flagged.
+- SC-102 Same-date re-downloads return identical content.
+- SC-103 Empty trade days still yield a header-only file.
+
+## 5. Assumptions and Dependencies
+
+- Diff determination depends on core-banking's reconciliation conclusions flowing back.`,
+					Plan: `# Implementation Plan: Statement File Generation (payment)
+
+**Spec baseline**: System Requirement Spec "Statement File Generation" v1 (final)
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Daily aggregation job, file upload with signed downloads, then rerun and reconciliation
+cases.
+
+## 2. Technical Context
+
+- Go scheduled job; object storage signed URLs; CSV template with the diff marker column.
+
+## 3. Tasks
+
+### Phase 1: daily aggregation job (3 pts)
+
+- [T-221] P1 merchant aggregation and CSV rendering (header-only included)
+- [T-222] P2 diff marker column (consuming core's reconciliation conclusions)
+
+### Phase 2: object storage + download signing (3 pts)
+
+- [T-223] P1 upload and 15-minute signed URLs
+- [T-224] P1 portal download endpoint GET /statements?date=
+
+### Phase 3: rerun and reconciliation cases (2 pts)
+
+- [T-225] P1 per-date rerun (idempotent overwrite) + failure alert
+- [T-226] P2 regression: empty days, rerun consistency
+
+## 4. Dependencies
+
+T-222 depends on the core-banking diff backflow contract.
+
+## 5. Risks and Rollback
+
+Batch failure: alert + manual rerun; files overwrite idempotently.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 8 |`},
 				{Repo: "core-banking", Title: "Diff flagging and entry reconciliation", Desc: "core-banking reconciles ledger entries against channel orders; diffs become make-up orders.", Assignee: "dev2@jiade.demo",
-					Spec: "# core-banking shard: diff reconciliation\n\n## Flow\n- Channel orders × ledger_entries reconciled row by row\n- Diff rows land in reconcile_diffs and raise make-up orders.\n\n## Data\n- reconcile_diffs (diff_type: amount_missing/amount_mismatch).",
-					Plan: "# core-banking shard plan\n\n- Phase 1: reconciliation job + diff table\n- Phase 2: make-up order generation\n- Phase 3: monthly reconciliation backfill"},
+					Spec: `# System Requirement Spec: Diff Reconciliation (core-banking)
+
+**Feature**: Merchant Statement Download
+**Microservice**: core-banking
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Channel orders reconcile line-by-line against ledger postings: channel_orders x
+ledger_entries, diff rows land in reconcile_diffs (amount_missing / amount_mismatch) with
+compensation-order drafts; conclusions flow back to payment for the statement diff column.
+
+## 2. User Scenarios
+
+- US-1 As ledger operations, diffs arrive pre-classified (missing/mismatch) with compensation drafts; I only confirm.
+- US-2 As merchant support, I can query diff detail and compensation status by date when handling complaints.
+
+### Edge Cases
+
+- EC-1 Cross-day channel orders: reconciled by channel completion day; T+1 night batch covers T+2 morning make-up.
+- EC-2 One-cent mismatches: compared at the smallest bookkeeping unit, no tolerance rounding.
+
+## 3. Requirements
+
+- FR-001 MUST reconcile channel orders x ledger_entries line by line with diff classification.
+- FR-002 MUST land diffs in reconcile_diffs and raise compensation-order drafts (human-confirmed).
+- FR-003 MUST flow conclusions back to payment (the diff column's data source).
+- FR-004 SHOULD finish within same-day 03:00 for a million rows.
+
+### Key Entities and Data
+
+- reconcile_diffs (diff_type, amount, both-side order numbers, compensation status).
+- Compensation orders: draft -> confirmed -> posted; posting writes counter ledger_entries.
+
+## 4. Success Criteria
+
+- SC-101 One-cent mismatches 100% flagged amount_mismatch.
+- SC-102 Missing rows raise confirmable compensation drafts.
+- SC-103 Diff detail queryable by date.
+
+## 5. Assumptions and Dependencies
+
+- Depends on payment providing channel-order completion data; compensation posting rides the existing journal.`,
+					Plan: `# Implementation Plan: Diff Reconciliation (core-banking)
+
+**Spec baseline**: System Requirement Spec "Diff Reconciliation" v1 (final)
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Reconciliation job + diff table, compensation generation, then monthly lookback.
+
+## 2. Technical Context
+
+- Go; ledger_entries double-entry as the reconciliation baseline; T+1 night window.
+
+## 3. Tasks
+
+### Phase 1: reconciliation job + diff table (3 pts)
+
+- [T-231] P1 line-by-line reconciliation and diff classification (missing/mismatch)
+- [T-232] P2 reconcile_diffs migration and by-date query
+
+### Phase 2: compensation generation (3 pts)
+
+- [T-233] P1 compensation drafts and human-confirmed posting
+- [T-234] P2 backflow into payment's diff column
+
+### Phase 3: monthly lookback (2 pts)
+
+- [T-235] P2 monthly summary report and rerun window
+
+## 4. Dependencies
+
+T-234 depends on payment's file-generation batch; reconciliation completes before it.
+
+## 5. Risks and Rollback
+
+Reconciliation overrun: alert and narrowed rerun; nothing posts before confirmation.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 8 |`},
 			},
 			Cases: []caseSeed{
 				{Title: "[P1][US1] Merchant statement — T+1 file generated per day", Pre: "Given transactions yesterday", Steps: "When the daily batch runs", Expected: "Then a downloadable CSV exists before 07:00", Result: "pass"},
@@ -359,11 +1447,184 @@ Overdue notes only get a T+3 collections SMS today — poor experience and heavy
 			},
 			Shards: []shardSeed{
 				{Repo: "loan", Title: "Tiered overdue reminder engine", Desc: "loan-side daily batch scans overdue notes and produces tiered reminder commands.", Assignee: "dev2@jiade.demo",
-					Spec: "# loan shard: tiered overdue reminders\n\n## Task\n- Daily batch scans overdue notes → assembles reminder payloads per M1/M3.\n\n## Data\n- loan:overdue:{due_date} set cache; remind_logs.",
-					Plan: "# loan shard plan\n\n- Phase 1: daily scan and tiering\n- Phase 2: reminder command queue\n- Phase 3: scan cursor and re-runs", Pipeline: "success"},
+					Spec: `# System Requirement Spec: Tiered Overdue Reminders (loan)
+
+**Feature**: Loan Overdue Reminder Notifications
+**Microservice**: loan
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Overdue notes move from a T+3 blanket SMS to M1/M3 tiered reminders: a daily batch scans
+overdue notes, assembles tiered reminder commands (M1 SMS + push; M3 adds the arrears
+breakdown and a repayment entry), with M1 commands out before 10:00.
+
+## 2. User Scenarios
+
+- US-1 As an overdue customer, I get a gentle reminder (SMS + push) in M1, and one with arrears detail and a repayment link in M3.
+- US-2 As collections operations, command output is traceable (who was touched, when, via which channels).
+
+### Edge Cases
+
+- EC-1 One reminder round per note per day; multiple notes merge into one digest.
+- EC-2 A note settled today is excluded by today's scan.
+
+## 3. Requirements
+
+- FR-001 MUST scan overdue notes daily and assemble M1/M3 tiered reminder commands.
+- FR-002 MUST produce M1 commands before 10:00; M3 carries arrears detail and a repayment link.
+- FR-003 MUST persist command output in remind_logs (note, tier, channel mix, command id).
+- FR-004 MUST keep the scan cursor rerunnable (overdue_batches semantics).
+
+### Key Entities and Data
+
+- loans/repayments: overdue-tier source (M1/M3 per the overdue_level enum).
+- loan:overdue:{due_date}: scan set cache; remind_logs for the trail.
+
+## 4. Success Criteria
+
+- SC-101 M1 dual-channel commands out by 10:00; M3 with detail and link.
+- SC-102 Do-not-disturb customers get no SMS commands (reward-side preference filtering).
+- SC-103 Same-day multiple notes merge into one digest.
+
+## 5. Assumptions and Dependencies
+
+- Depends on reward's "Reminder channel dispatch" executing commands and preferences.`,
+					Plan: `# Implementation Plan: Tiered Overdue Reminders (loan)
+
+**Spec baseline**: System Requirement Spec "Tiered Overdue Reminders" v1 (final)
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Daily scan and tiering, the reminder command queue, then cursor and rerun.
+
+## 2. Technical Context
+
+- Go daily batch; tiers M1/M3; commands go through a queue to reward.
+
+## 3. Tasks
+
+### Phase 1: daily scan and tiering (3 pts)
+
+- [T-241] P1 overdue scan (set cache) and M1/M3 tiering
+- [T-242] P2 multi-note digest merging
+
+### Phase 2: reminder command queue (3 pts)
+
+- [T-243] P1 tiered payload assembly (M3 with detail + repayment link)
+- [T-244] P2 remind_logs trail and the 10:00 cutoff control
+
+### Phase 3: cursor and rerun (2 pts)
+
+- [T-245] P1 cursor advancement and per-day rerun
+- [T-246] P2 regression cases
+
+## 4. Dependencies
+
+T-243 depends on reward's command consumption contract.
+
+## 5. Risks and Rollback
+
+Scan failure: the cursor stalls, next-day make-up; duplicate commands deduped by the consumer.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 8 |`, Pipeline: "success"},
 				{Repo: "reward", Title: "Reminder channel dispatch", Desc: "reward-side channel-preference resolution and multi-channel dispatch.", Assignee: "dev2@jiade.demo",
-					Spec: "# reward shard: channel dispatch\n\n## Flow\n- Consume remind commands → resolve channel preference → dispatch via SMS/push/in-app.\n\n## Data\n- channel_prefs (customer_id × channel × enabled).",
-					Plan: "# reward shard plan\n\n- Phase 1: preference resolution\n- Phase 2: multi-channel adapters\n- Phase 3: delivery receipts"},
+					Spec: `# System Requirement Spec: Reminder Channel Dispatch (reward)
+
+**Feature**: Loan Overdue Reminder Notifications
+**Microservice**: reward
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+reward executes reminder dispatch: resolve channel preferences (SMS/push/in-app/do-not-
+disturb), send across the preferred mix, and collect delivery receipts; do-not-disturb
+customers degrade to in-app only.
+
+## 2. User Scenarios
+
+- US-1 As a customer, my channel preference is respected — no SMS when do-not-disturb, but in-app stays visible.
+- US-2 As operations, delivery receipts are statable to spot channel failure rates.
+
+### Edge Cases
+
+- EC-1 Channel send failure: retry twice on the same channel, then degrade to in-app with an alert.
+- EC-2 Empty preference: the default mix (M1 SMS + push) applies.
+
+## 3. Requirements
+
+- FR-001 MUST consume reminder commands and resolve the channel mix via channel_prefs.
+- FR-002 MUST send in-app only for do-not-disturb customers.
+- FR-003 MUST unify delivery receipts across adapters (SMS/push/in-app).
+- FR-004 SHOULD dispatch one command P99 < 3s.
+
+### Key Entities and Data
+
+- channel_prefs (customer_id x channel x enabled).
+- Delivery receipts (command id, channel, status, time).
+
+## 4. Success Criteria
+
+- SC-101 M1 dual-channel delivery; do-not-disturb in-app only.
+- SC-102 Channel failures retry twice then degrade, with alerts.
+- SC-103 Receipts statable into daily failure rates.
+
+## 5. Assumptions and Dependencies
+
+- Depends on loan's "Tiered overdue reminders" producing commands; channel gateways are the existing third-party links.`,
+					Plan: `# Implementation Plan: Reminder Channel Dispatch (reward)
+
+**Spec baseline**: System Requirement Spec "Reminder Channel Dispatch" v1 (final)
+**Document status**: Final (v1)
+
+## 1. Summary
+
+Preference resolution, multi-channel adapters, delivery receipts.
+
+## 2. Technical Context
+
+- Go; channel_prefs table; SMS/push/in-app adapters behind one interface.
+
+## 3. Tasks
+
+### Phase 1: preference resolution (2 pts)
+
+- [T-251] P1 command consumption and channel_prefs resolution (default mix when empty)
+
+### Phase 2: multi-channel adapters (3 pts)
+
+- [T-252] P1 three adapters and do-not-disturb degradation
+- [T-253] P2 retry-twice then degrade to in-app
+
+### Phase 3: delivery receipts (2 pts)
+
+- [T-254] P1 receipt persistence and daily stats
+- [T-255] P2 regression cases
+
+## 4. Dependencies
+
+T-251 depends on loan's command contract.
+
+## 5. Risks and Rollback
+
+Gateway jitter: retry + degradation; missing receipts go through compensation reconciliation.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 2 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 7 |`},
 			},
 			Cases: []caseSeed{
 				{Title: "[P1][US1] Overdue reminder — M1 dual channel SMS + push", Pre: "Given a note 5 days overdue with no preference set", Steps: "When the daily batch runs", Expected: "Then one SMS and one push", Result: "pass"},
@@ -392,10 +1653,94 @@ The holdings page shows only yesterday's return figure, with no per-holding brea
 			},
 			Shards: []shardSeed{
 				{Repo: "wealth", Title: "Returns aggregation endpoint", Desc: "wealth returns-aggregation endpoint with product breakdown.", Assignee: "dev2@jiade.demo",
-					Spec:     "# wealth shard: returns aggregation\n\n## Endpoints\n- GET /api/v1/wealth/holdings/{customerId} returns yesterday/week/month + product breakdown.\n\n## Data\n- holdings × nav_history aggregation.",
+					Spec: `# System Requirement Spec: Returns Aggregation Endpoint (wealth)
+
+**Feature**: Wealth Holdings Returns Display
+**Microservice**: wealth
+**Document status**: In review (v1)
+
+## 1. Background and Goals
+
+The holdings page upgrades from a single yesterday-number to aggregated returns:
+yesterday/week/month plus per-product breakdown, agreeing with the books at daily close.
+NAV rounding unifies at 4 decimals (presentation takes 2), ending the 2/4-decimal mix.
+
+## 2. User Scenarios
+
+- US-1 As an investor, I see three-window returns and the product breakdown, matching the daily statement.
+- US-2 As an advisor, I can walk clients through the breakdown item by item.
+
+### Edge Cases
+
+- EC-1 In-flight shares (subscribed today, unconfirmed) do not count toward today's return (TBD: inclusion pending product).
+- EC-2 Customers without holdings get an empty aggregate, not an error.
+
+## 3. Requirements
+
+- FR-001 MUST serve GET /api/v1/wealth/holdings/{customerId} returning yesterday/week/month returns with product breakdown.
+- FR-002 MUST compute over holdings x nav_history at 4-decimal NAV precision.
+- FR-003 MUST align with the daily-close books (consistent after end-of-day revaluation).
+- FR-004 SHOULD keep the aggregate P99 < 300ms on cache hits.
+
+### Key Entities and Data
+
+- holdings (customer_id, product_id, units).
+- nav_history (product_id, nav_date, nav).
+
+## 4. Success Criteria
+
+- SC-101 Three-window returns agree with the daily close.
+- SC-102 Breakdown sums equal the totals.
+- SC-103 In-flight shares excluded from today's return.
+
+## 5. Assumptions and Dependencies
+
+- Depends on NAV cache invalidation (the sibling system requirement) for freshness.`,
 					Pipeline: "failed", PipelineErr: "2 unit tests failed: NAV rounding precision (4 vs 2 decimals)"},
 				{Repo: "wealth", Title: "NAV cache invalidation", Desc: "NAV read cache 600s + active invalidation after end-of-day revaluation.", Assignee: "dev2@jiade.demo",
-					Spec: "# wealth shard: NAV cache\n\n## Cache\n- wealth:nav:{product_id} TTL 600s.\n- After end-of-day revaluation completes, bulk-delete the day's keys.\n\n## Consistency\n- Origin reads take the latest nav_history snapshot."},
+					Spec: `# System Requirement Spec: NAV Cache Invalidation (wealth)
+
+**Feature**: Wealth Holdings Returns Display
+**Microservice**: wealth
+**Document status**: In review (v1)
+
+## 1. Background and Goals
+
+NAV read cache wealth:nav:{product_id} with TTL 600s; after end-of-day revaluation the
+day's keys are bulk-deleted, keeping "page refreshes within 10 minutes of a NAV update".
+Origin reads take the latest nav_history snapshot.
+
+## 2. User Scenarios
+
+- US-1 As an investor, within 10 minutes after revaluation the holdings page shows the new NAV.
+- US-2 As operations, cache-vs-database NAV reconciliation exists to catch long-term drift.
+
+### Edge Cases
+
+- EC-1 Partial bulk-delete failures: failed keys land on a compensation queue; TTL expiry bounds staleness at 10 minutes.
+- EC-2 Concurrent origin reads during a miss: singleflight merges them.
+
+## 3. Requirements
+
+- FR-001 MUST cache NAV reads TTL 600s, origin-reading the latest nav_history snapshot.
+- FR-002 MUST bulk-delete the day's touched keys after revaluation completes.
+- FR-003 MUST compensate failed deletes (queue retry + TTL backstop).
+- FR-004 SHOULD merge concurrent origin reads via singleflight.
+
+### Key Entities and Data
+
+- wealth:nav:{product_id} (string+json).
+- nav_history as the single source of truth.
+
+## 4. Success Criteria
+
+- SC-101 New NAV readable within 10 minutes of revaluation.
+- SC-102 Daily cache-vs-database reconciliation agrees.
+- SC-103 Concurrent origin reads merged by singleflight.
+
+## 5. Assumptions and Dependencies
+
+- Depends on the revaluation job's completion event as the invalidation trigger.`},
 			},
 		},
 		{
@@ -419,11 +1764,292 @@ Customers with temporary cash strain can only repay in full early; there is no e
 			},
 			Shards: []shardSeed{
 				{Repo: "loan", Title: "Extension rule engine", Desc: "loan extension-rule validation, fee calculation and schedule re-sequencing.", Assignee: "dev2@jiade.demo",
-					Spec: "# loan shard: extension rule engine\n\n## Rules\n- At most 2 extensions × 3 months; fee = remaining principal × 0.3%.\n\n## Data\n- repayments re-sequenced (installment/amount/due date).",
-					Plan: "# loan shard plan\n\n- Phase 1: rule validation and trial calculation\n- Phase 2: schedule re-sequencing transaction\n- Phase 3: extension ledger and reconciliation", Pipeline: "coding"},
+					Spec: `# System Requirement Spec: Extension Rule Engine (loan)
+
+**Feature**: Loan Repayment Schedule Extension
+**Microservice**: loan
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+Notes support repayment-schedule extension: at most 2 times, 3 months each, extension fee =
+remaining principal x 0.3%; after confirmation the schedule re-lays (installment/amount/due
+date) with no installment lost.
+
+## 2. User Scenarios
+
+- US-1 As a borrower, when cash is tight I apply for an extension, seeing the fee and the new schedule on the trial page before confirming.
+- US-2 As credit operations, the engine hard-validates counts and rates so over-extension is impossible.
+
+### Edge Cases
+
+- EC-1 A note already extended twice is rejected outright (RULE_EXCEEDED).
+- EC-2 Extension alongside a current overdue: the overdue must be settled first.
+- EC-3 Confirmation racing a debit: serialized by the note row lock.
+
+## 3. Requirements
+
+- FR-001 MUST validate the extension rules (<=2 times, 3 months each, 0.3% fee).
+- FR-002 MUST keep the trial fee equal to the charged fee (2 decimals).
+- FR-003 MUST re-lay repayments (installment/amount/due date) transactionally on confirmation.
+- FR-004 MUST keep an extension ledger (count, rate, channel).
+
+### Key Entities and Data
+
+- loans: extension-count field.
+- repayments: the re-laid target (installment, amount, due date).
+
+## 4. Success Criteria
+
+- SC-101 A third extension rejected; trial fee equals the charge.
+- SC-102 Re-laid schedules lose no installment; due dates shift correctly.
+- SC-103 Overdue notes must settle before extending.
+
+## 5. Assumptions and Dependencies
+
+- The extension-granted event drives payment's debit-date adjustment (its sibling requirement).`,
+					SpecV2: `# System Requirement Spec: Extension Rule Engine (loan)
+
+**Feature**: Loan Repayment Schedule Extension
+**Microservice**: loan
+**Document status**: In review (v2 revision)
+
+> Revision note (v2, in review): review feedback on the finalized v1 — a self-service online
+> entry added (FR-105, counter + App), re-laying gains a 3-day grace window (FR-103
+> adjusted); rate and count rules unchanged.
+
+## 1. Background and Goals
+
+Notes support repayment-schedule extension: at most 2 times, 3 months each, extension fee =
+remaining principal x 0.3%; after confirmation the schedule re-lays (installment/amount/due
+date) with no installment lost.
+
+## 2. User Scenarios
+
+- US-1 As a borrower, when cash is tight I apply for an extension, seeing the fee and the new schedule on the trial page before confirming.
+- US-2 As credit operations, the engine hard-validates counts and rates so over-extension is impossible.
+- US-3 As an App user, I can apply for and confirm an extension online without visiting a counter (added, v2).
+
+### Edge Cases
+
+- EC-1 A note already extended twice is rejected outright (RULE_EXCEEDED).
+- EC-2 Extension alongside a current overdue: the overdue must be settled first.
+- EC-3 Confirmation racing a debit: serialized by the note row lock.
+- EC-4 The online entry opens only for notes overdue within M1 (added, v2).
+
+## 3. Requirements
+
+- FR-101 MUST validate the extension rules (<=2 times, 3 months each, 0.3% fee).
+- FR-102 MUST keep the trial fee equal to the charged fee (2 decimals).
+- FR-103 MUST re-lay repayments (installment/amount/due date + 3-day grace) transactionally on confirmation (v2 adjusted).
+- FR-104 MUST keep an extension ledger (count, rate, channel).
+- FR-105 MUST offer the App online apply/trial/confirm entry under the same rules as the counter (added, v2).
+
+### Key Entities and Data
+
+- loans: extension-count field.
+- repayments: the re-laid target (installment, amount, due date, grace flag).
+
+## 4. Success Criteria
+
+- SC-101 A third extension rejected; trial fee equals the charge.
+- SC-102 Re-laid schedules lose no installment; due dates shift correctly; the 3-day grace applies (v2).
+- SC-103 Overdue notes must settle before extending.
+- SC-104 Online and counter extensions share rules and ledger (added, v2).
+
+## 5. Assumptions and Dependencies
+
+- The extension-granted event drives payment's debit-date adjustment (its sibling requirement).`,
+					Plan: `# Implementation Plan: Extension Rule Engine (loan)
+
+**Spec baseline**: System Requirement Spec "Extension Rule Engine" v1 (final)
+**Document status**: In review (v1)
+
+## 1. Summary
+
+Rules and trial first, the transactional schedule re-lay, then the ledger and
+reconciliation.
+
+## 2. Technical Context
+
+- Go; loans/repayments tables; re-laying transactional with the note row lock.
+- The extension-granted event drives payment's debit-date adjustment over the bus.
+
+## 3. Tasks
+
+### Phase 1: rule validation and trial (3 pts)
+
+- [T-261] P1 count/term/rate validation (RULE_EXCEEDED rejection path)
+- [T-262] P2 fee trial (2-decimal, trial=charge consistency cases)
+
+### Phase 2: transactional re-lay (4 pts)
+
+- [T-263] P1 repayments re-lay (installment/amount/due date) transaction + row lock
+- [T-264] P2 coexisting-overdue validation (settle first)
+
+### Phase 3: ledger and reconciliation (2 pts)
+
+- [T-265] P1 ledger trail (count/rate/channel)
+- [T-266] P2 re-lay reconciliation (no-installment-lost scan)
+
+## 4. Dependencies
+
+T-263 depends on T-261; payment's debit-date adjustment consumes this side's event (contract first).
+
+## 5. Risks and Rollback
+
+Mid-re-lay failure: transaction rollback; the ledger records failed attempts.
+Over-extension: engine hard validation + ledger reconciliation double-cover.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 3 |
+| Phase 2 | 4 |
+| Phase 3 | 2 |
+| Total | 9 |`, Pipeline: "coding"},
 				{Repo: "payment", Title: "Extension debit-date adjustment", Desc: "payment syncs the direct-debit agreement's debit date.", Assignee: "dev2@jiade.demo",
-					Spec: "# payment shard: debit-date adjustment\n\n## Flow\n- Extension-success event → update the direct-debit agreement's debit date → notify the channel.\n\n## Data\n- deduction_agreements.next_due_date.",
-					Plan: "# payment shard plan\n\n- Phase 1: event consumption\n- Phase 2: agreement update + channel sync\n- Phase 3: failure compensation", Pipeline: "waiting_review"},
+					Spec: `# System Requirement Spec: Debit-date Adjustment (payment)
+
+**Feature**: Loan Repayment Schedule Extension
+**Microservice**: payment
+**Document status**: Final (v1)
+
+## 1. Background and Goals
+
+After a successful extension the direct-debit agreement's date syncs: consume
+loan.extension_granted, update deduction_agreements.next_due_date, notify the channel side,
+so subsequent debits run on the new schedule date.
+
+## 2. User Scenarios
+
+- US-1 As a borrower, my debit date shifts automatically after extension; no re-signing at the channel.
+- US-2 As channel-integration operations, failed syncs compensate and alert rather than drifting silently.
+
+### Edge Cases
+
+- EC-1 Channel sync failure: the agreement parks in pending_sync, retries 3 times, then goes manual.
+- EC-2 Duplicate delivery: idempotent on (loan_id, extension_seq).
+
+## 3. Requirements
+
+- FR-001 MUST consume loan.extension_granted updating deduction_agreements.next_due_date.
+- FR-002 MUST notify the channel of the new date; failures retry 3 times.
+- FR-003 MUST consume idempotently (loan_id + extension_seq).
+- FR-004 MUST trail every adjustment (old/new value, event id).
+
+### Key Entities and Data
+
+- deduction_agreements (next_due_date, sync status).
+- Event stream: extension_seq reconciliation.
+
+## 4. Success Criteria
+
+- SC-101 The first debit after extension runs on the new date.
+- SC-102 Channel sync failing 3 times goes manual with an alert.
+- SC-103 Duplicate events never adjust twice.
+
+## 5. Assumptions and Dependencies
+
+- Depends on loan's "Extension rule engine" emitting extension_granted.`,
+					SpecV2: `# System Requirement Spec: Debit-date Adjustment (payment)
+
+**Feature**: Loan Repayment Schedule Extension
+**Microservice**: payment
+**Document status**: In review (v2 revision)
+
+> Revision note (v2, in review): aligned with loan v2 — the 3-day grace semantics carry into
+> debits (FR-103 adjusted); a channel-sync result query endpoint added (FR-105).
+
+## 1. Background and Goals
+
+After a successful extension the direct-debit agreement's date syncs: consume
+loan.extension_granted, update deduction_agreements.next_due_date, notify the channel side,
+so subsequent debits run on the new schedule date.
+
+## 2. User Scenarios
+
+- US-1 As a borrower, my debit date shifts automatically after extension; no re-signing at the channel.
+- US-2 As channel-integration operations, failed syncs compensate and alert rather than drifting silently.
+
+### Edge Cases
+
+- EC-1 Channel sync failure: the agreement parks in pending_sync, retries 3 times, then goes manual.
+- EC-2 Duplicate delivery: idempotent on (loan_id, extension_seq).
+- EC-3 Debits landing inside the grace window are not treated as failed-default, only deferred (added, v2).
+
+## 3. Requirements
+
+- FR-101 MUST consume loan.extension_granted updating deduction_agreements.next_due_date.
+- FR-102 MUST notify the channel of the new date; failures retry 3 times.
+- FR-103 MUST treat in-grace (3-day) debit failures as deferrals, not defaults (v2 adjusted).
+- FR-104 MUST consume idempotently and trail fully (old/new value, event id).
+- FR-105 MUST expose the channel-sync result query by loan_id (status + retries, added v2).
+
+### Key Entities and Data
+
+- deduction_agreements (next_due_date, sync status, grace_flag).
+- Event stream: extension_seq reconciliation.
+
+## 4. Success Criteria
+
+- SC-101 The first debit after extension runs on the new date.
+- SC-102 Channel sync failing 3 times goes manual with an alert.
+- SC-103 Duplicate events never adjust twice.
+- SC-104 In-grace failures defer without default and are queryable (added, v2).
+
+## 5. Assumptions and Dependencies
+
+- Depends on loan's "Extension rule engine" emitting extension_granted (grace flag included).`,
+					Plan: `# Implementation Plan: Debit-date Adjustment (payment)
+
+**Spec baseline**: System Requirement Spec "Debit-date Adjustment" v1 (final)
+**Document status**: In review (v1)
+
+## 1. Summary
+
+Event consumption and the agreement update first; channel sync and failure compensation
+close it out.
+
+## 2. Technical Context
+
+- Go; deduction_agreements table; channel sync over the existing gateway.
+- Idempotence key loan_id + extension_seq.
+
+## 3. Tasks
+
+### Phase 1: event consumption (2 pts)
+
+- [T-271] P1 extension_granted consumer (idempotent) and the agreement-update transaction
+
+### Phase 2: agreement update + channel sync (3 pts)
+
+- [T-272] P1 next_due_date update and channel notification
+- [T-273] P2 pending_sync compensation (3 retries) + manual handoff
+
+### Phase 3: failure compensation (2 pts)
+
+- [T-274] P1 compensation queue and alerting
+- [T-275] P2 regression: duplicate events, channel failure, trail completeness
+
+## 4. Dependencies
+
+T-271 depends on loan's event contract; channel notification needs gateway integration.
+
+## 5. Risks and Rollback
+
+Long channel outages: the manual channel backstops; local data is authoritative.
+Lost events: a reconciliation job rescans by extension_seq.
+
+## 6. Points Summary
+
+| Phase | Points |
+| --- | --- |
+| Phase 1 | 2 |
+| Phase 2 | 3 |
+| Phase 3 | 2 |
+| Total | 7 |`, Pipeline: "waiting_review"},
 			},
 		},
 		{
@@ -656,7 +2282,7 @@ Points can only offset bills; redemption categories are thin.
 	defectDescPrefix: "Demo-seeded defect: ",
 	exploreTitleFmt:  "# Exploration report: %s\n\n",
 	exploreLineFmt:   "- %s: %s — relevant modules located, change surface contained.\n",
-	kbSpecFrozenFmt:  "[%s] spec frozen v%d",
+	kbSpecFinalFmt:   "[%s] spec final v%d",
 	kbReleaseFmt:     "[%s] release %s",
 	kbCaseSummaryFmt: "\n\n## Case execution\n- passed %d\n- failed 0\n",
 	testEnv:          "staging",

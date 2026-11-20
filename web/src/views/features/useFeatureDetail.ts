@@ -26,7 +26,7 @@ export const TABS = [
   { key: 'plan', name: 'Plan' }, { key: 'exploration', name: 'Exploration', i18nKey: 'fd.tabExploration' },
   { key: 'acceptance', name: 'Acceptance', i18nKey: 'fd.tabAcceptance' }, { key: 'cases', name: 'Cases', i18nKey: 'fd.tabCases' },
   { key: 'releases', name: 'Releases', i18nKey: 'fd.tabReleases' },
-  // knowledge-archive spec §5: delivery archive tab — read-only frozen specs + release packages (T7 component, T8 modal)
+  // knowledge-archive spec §5: delivery archive tab — read-only finalized specs + release packages (T7 component, T8 modal)
   { key: 'records', name: 'Records', i18nKey: 'fd.tabRecords' },
   // sidebar IA §4: executions tab — this feature's agent pipelines (global list lives at /system-requirements)
   { key: 'exec', name: 'Exec', i18nKey: 'sysreq.execTab' },

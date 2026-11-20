@@ -6,7 +6,7 @@
 export interface SpecVerRow {
   version: number
   content: string
-  frozen: boolean
+  status: string // 'reviewing' | 'final' (docs-unification 2026-11-20: two doc statuses, humans flip reviewing→final)
   created_at?: string
   system_requirement_id: number
   repo_id?: number | null

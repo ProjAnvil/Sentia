@@ -21,6 +21,16 @@ vi.mock('../../../../ui/feedback', () => ({
   toast: vi.fn(),
   confirmDialog: vi.fn(async () => true),
 }))
+// MarkdownEditor stub (ruling #4): a v-model textarea — the draft tests keep driving
+// planDraft through setValue exactly as with the former textarea
+vi.mock('../../../../ui/MarkdownEditor.vue', () => ({
+  default: {
+    name: 'MarkdownEditor',
+    props: { modelValue: { type: String, default: '' }, placeholder: String, minHeight: String, toolbar: Array },
+    emits: ['update:modelValue'],
+    template: '<textarea class="textarea textarea-bordered w-full font-mono text-xs" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)"></textarea>',
+  },
+}))
 
 import PlanTab from '../PlanTab.vue'
 import { api } from '../../../../api/http'

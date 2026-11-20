@@ -14,6 +14,16 @@ vi.mock('../../../../api/http', () => ({
   errMsg: vi.fn((e: any) => e?.response?.data?.error || e?.message || 'api error'),
 }))
 vi.mock('../../../../ui/feedback', () => ({ toast: vi.fn() }))
+// MarkdownEditor stub (ruling #4): a v-model textarea — the note tests keep driving the
+// drafts through setValue; the editors only mount while the dialog is open (lifecycle)
+vi.mock('../../../../ui/MarkdownEditor.vue', () => ({
+  default: {
+    name: 'MarkdownEditor',
+    props: { modelValue: { type: String, default: '' }, placeholder: String, minHeight: String, toolbar: Array },
+    emits: ['update:modelValue'],
+    template: '<textarea class="textarea textarea-bordered w-full font-mono text-xs" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)"></textarea>',
+  },
+}))
 
 import ReleaseModal from '../ReleaseModal.vue'
 import { api } from '../../../../api/http'
@@ -44,10 +54,11 @@ describe('ReleaseModal', () => {
   it('open drafts a copy of the row: title carries the version, both notes prefilled', async () => {
     const w = mountModal()
     expect(w.find('h3').text()).toContain('编辑发布单')
+    // ruling #4 lifecycle: the editors exist only while the dialog is open
+    expect(w.findAll('textarea')).toHaveLength(0)
+    await w.setProps({ open: true })
     const notes = w.findAll('textarea')
     expect(notes).toHaveLength(2)
-    expect((notes[0].element as HTMLTextAreaElement).value).toBe('')
-    await w.setProps({ open: true })
     expect((notes[0].element as HTMLTextAreaElement).value).toBe('首发说明')
     expect((notes[1].element as HTMLTextAreaElement).value).toBe('回滚步骤 A')
     expect(w.find('h3').text()).toBe('编辑发布单 v1.2.0')

@@ -115,12 +115,13 @@ defineExpose({ openCreate: openSysreq, generateDefaults, generating })
             <tr v-for="sr in g.items" :key="sr.id">
               <td class="text-xs">
                 {{ sr.title }}
-                <!-- §9.4: chip of this shard's latest spec version; click jumps to the Spec tab's matching group -->
+                <!-- §9.4: chip of this system requirement's latest spec version; click jumps to the Spec tab's matching group.
+                     Chip tone = the doc's status: final → outline, reviewing → warning -->
                 <button
                   v-if="shardSpecMap.get(sr.id)"
                   class="badge badge-xs font-mono ml-1 hover:badge-primary"
-                  :class="shardSpecMap.get(sr.id)!.frozen ? 'badge-outline' : 'badge-warning'"
-                  :title="t('fd.shardSpecTitle', { version: shardSpecMap.get(sr.id)!.version, state: shardSpecMap.get(sr.id)!.frozen ? t('fd.specFrozenParen') : t('fd.specNotFrozenParen') })"
+                  :class="shardSpecMap.get(sr.id)!.status === 'final' ? 'badge-outline' : 'badge-warning'"
+                  :title="t('fd.shardSpecTitle', { version: shardSpecMap.get(sr.id)!.version, state: shardSpecMap.get(sr.id)!.status === 'final' ? t('fd.specFinalParen') : t('fd.specReviewingParen') })"
                   @click="jumpEntity(router, 'spec', Number(fid), sr.title, { sr: String(sr.key) })"
                 >spec v{{ shardSpecMap.get(sr.id)!.version }}</button>
               </td>

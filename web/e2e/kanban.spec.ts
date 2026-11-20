@@ -1,6 +1,6 @@
 // 组内多角色看板（/kanban，2026-11-19-kanban-group-board spec）：三视角列渲染、
 // 卡片跳转、只看我的、组可见 tabs。demo 种子前提：feature「对公账户余额查询」的
-// run 停在 B1 gate（B1 解析产出需求条目），SR 分片带冻结 spec、无 plan/无 pipeline，
+// run 停在 B1 gate（B1 解析产出需求条目），SR 带定稿 spec、无 plan/无 pipeline，
 // 无缺陷种子——QA 用例先经 API 造一条 open 缺陷再断言落列。
 import { test, expect } from '@playwright/test'
 import { login, PM, DEV, QA, authHeaders, unwrap } from './helpers'
@@ -32,7 +32,7 @@ test.describe('组内多角色看板（/kanban）', () => {
     // 开发组长默认落 dev 板，且可见 dev+qa 两个 tab（development 同持 qa）。
     await expect(page.getByTestId('kanban-tab-qa')).toBeVisible()
 
-    // demo 两种分片：余额查询分片（冻结 spec、无 plan、无人认领）→ spec 列；
+    // demo 两种分片：余额查询分片（定稿 spec、无 plan、无人认领）→ spec 列；
     // 三块 showcase 分片（spec+plan、指派给开发组长）→ plan 列。
     const specCol = page.getByTestId('kanban-col-spec')
     await expect(specCol).toBeVisible()

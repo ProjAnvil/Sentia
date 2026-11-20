@@ -449,10 +449,11 @@ func TestParseRejectTarget(t *testing.T) {
 	}
 }
 
-// TestGateFlowFreezesShards spec §9.4 b/c: full-chain smoke — the run advances gate by gate via Resume
-// to B4 (shard generation); ConfirmGate(B4) freezes shard by shard; after rejecting with a shard target (B4:SRn),
-// Resume regenerates only that shard. Covers Interrupt suspension and jump-back compatibility at the new granularity.
-func TestGateFlowFreezesShards(t *testing.T) {
+// TestGateFlowFinalizesShards spec §9.4 b/c (doc-status model): full-chain smoke — the run advances gate by gate via Resume
+// to B4 (shard generation); ConfirmGate(B4) finalizes shard by shard; after rejecting with a shard target (B4:SRn),
+// Resume regenerates only that shard (the new version lands reviewing; re-approval finalizes it again).
+// Covers Interrupt suspension and jump-back compatibility at the new granularity.
+func TestGateFlowFinalizesShards(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
 	f, _, _ := wfFixture(t, st, "下单优化", true)
@@ -479,19 +480,19 @@ func TestGateFlowFreezesShards(t *testing.T) {
 		t.Fatalf("B4 应产 2 个分片, got %d", len(list))
 	}
 	for _, row := range list {
-		if row.Frozen {
-			t.Fatalf("gate 通过前分片不应冻结: %+v", row)
+		if row.Status != "reviewing" {
+			t.Fatalf("gate 通过前分片应保持 reviewing: %+v", row)
 		}
 	}
 
-	// B4 gate passed → freezes the latest version shard by shard.
+	// B4 gate passed → finalizes the latest version shard by shard (the human transition).
 	if err := e.ConfirmGate(ctx, run.ID, "B4", "通过", "架构师", 1); err != nil {
 		t.Fatal(err)
 	}
 	list, _ = st.ListSpecs(f.ID, 0)
 	for _, row := range list {
-		if !row.Frozen {
-			t.Fatalf("gate 通过后分片最新版应冻结: %+v", row)
+		if row.Status != "final" {
+			t.Fatalf("gate 通过后分片最新版应为 final: %+v", row)
 		}
 	}
 	// Resume continues inside ConfirmGate → B5 shard plans produced, suspended at the B5 gate.
@@ -540,5 +541,12 @@ func TestGateFlowFreezesShards(t *testing.T) {
 	}
 	if node, _ := st.GetNode(run.ID, "B5"); node.Status != "waiting_gate" {
 		t.Fatalf("复审通过后 B5 应重跑并挂起: %+v", node)
+	}
+	// The regenerated reviewing v2 flips to final on the second approval.
+	list, _ = st.ListSpecs(f.ID, 0)
+	for _, row := range list {
+		if row.Status != "final" {
+			t.Fatalf("复审通过后分片最新版应再次 final: %+v", row)
+		}
 	}
 }

@@ -73,7 +73,7 @@ describe('ExecTab', () => {
     // jsdom's selector engine rejects the `/` in text-base-content/40 — locate by copy instead
     const empty = w.findAll('p').find((x) => x.text().includes('该功能还没有执行流水线'))
     expect(empty).toBeDefined()
-    expect(empty!.text()).toContain('把定稿 spec 派发给 Agent')
+    expect(empty!.text()).toContain('将定稿的 spec 派发给 Agent')
     const btn = empty!.find('button')
     expect(btn.text()).toBe('新建流水线')
     await btn.trigger('click')

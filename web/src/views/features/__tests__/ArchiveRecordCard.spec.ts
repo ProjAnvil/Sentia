@@ -9,8 +9,8 @@ import type { FeatureRecord } from '../types'
 
 const record = (over: Partial<FeatureRecord> = {}): FeatureRecord => ({
   id: 11,
-  source_type: 'frozen_spec',
-  title: '对公账户余额查询 spec 冻结 v3',
+  source_type: 'final_spec',
+  title: '对公账户余额查询 spec 定稿 v3',
   created_at: '2026-11-12 14:30',
   indexed_at: null,
   ...over,
@@ -21,21 +21,21 @@ function mountCard(r: FeatureRecord) {
 }
 
 describe('ArchiveRecordCard', () => {
-  it('renders the frozen_spec type badge, truncated title and mono created_at with the record testid', () => {
+  it('renders the final_spec type badge, truncated title and mono created_at with the record testid', () => {
     const w = mountCard(record())
     const card = w.find('[data-testid="archive-record-11"]')
     expect(card.exists()).toBe(true)
     // whole card is the click target (cursor-pointer, spec §5.2)
     expect(card.classes()).toContain('cursor-pointer')
 
-    // type badge: copy + class both from labels.ts (frozen spec → badge-soft badge-info)
+    // type badge: copy + class both from labels.ts (finalized spec → badge-soft badge-info)
     const badges = w.findAll('.badge')
     expect(badges[0].classes()).toContain('badge-soft')
     expect(badges[0].classes()).toContain('badge-info')
-    expect(badges[0].text()).toBe('spec 冻结')
+    expect(badges[0].text()).toBe('spec 定稿')
 
     // title row: font-medium + truncate per §5.2 layout contract
-    expect(card.find('.font-medium.truncate').text()).toBe('对公账户余额查询 spec 冻结 v3')
+    expect(card.find('.font-medium.truncate').text()).toBe('对公账户余额查询 spec 定稿 v3')
 
     // second line: created_at muted mono timestamp
     expect(card.find('.font-mono').text()).toBe('2026-11-12 14:30')

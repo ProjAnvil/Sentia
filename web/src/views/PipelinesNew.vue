@@ -39,21 +39,21 @@
           <p v-else-if="featureId && !wizardSpecGroups.length" class="text-sm text-base-content/50 py-2">
             {{ featureSharded ? t('pn.noSpecSharded') : t('pn.noSpecLegacy') }}
           </p>
-          <!-- §9.4: specs grouped by system-requirement shard; a shard reference may leave spec_version empty (at dispatch
-               the backend takes the shard's latest frozen version); when the feature has shards, the legacy full group is not a dispatch baseline -->
+          <!-- §9.4: specs grouped by system requirement; a system-requirement reference may leave spec_version empty (at dispatch
+               the backend takes its latest final version); when the feature has shards, the legacy full group is not a dispatch baseline -->
           <div v-else-if="wizardSpecGroups.length" class="space-y-2">
             <div v-for="g in wizardSpecGroups" :key="g.srId" class="rounded border border-base-200">
               <div class="text-xs font-semibold px-3 py-1.5 bg-base-200/50 rounded-t" :title="g.srId > 0 ? sysreqKeyOf(g.srId) : undefined">{{ specGroupLabel(g) }}</div>
               <div class="flex flex-col divide-y divide-base-200">
                 <label v-if="g.srId > 0" class="label cursor-pointer justify-start gap-2 px-3 py-1.5" :title="t('pn.shardRefTitle')">
                   <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:`" />
-                  <span class="label-text text-sm">{{ t('pn.autoLatestFrozen') }}</span>
+                  <span class="label-text text-sm">{{ t('pn.autoLatestFinal') }}</span>
                   <span class="text-xs text-base-content/40">{{ t('pn.shardRefHint') }}</span>
                 </label>
                 <label v-for="v in g.versions" :key="v.version" class="label cursor-pointer justify-start gap-2 px-3 py-1.5">
                   <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:${v.version}`" />
                   <span class="label-text text-sm font-mono">v{{ v.version }}</span>
-                  <span class="badge badge-xs" :class="v.frozen ? 'badge-success' : 'badge-warning'">{{ v.frozen ? t('pn.frozen') : t('pn.notFrozen') }}</span>
+                  <span class="badge badge-xs" :class="v.status === 'final' ? 'badge-success' : 'badge-warning'">{{ v.status === 'final' ? t('pn.final') : t('pn.reviewing') }}</span>
                   <span class="text-xs text-base-content/40 truncate">{{ snippet(v.content) }}</span>
                 </label>
               </div>
@@ -142,7 +142,7 @@
           <tbody>
             <tr><td class="w-32 text-base-content/60">Feature</td><td class="text-sm"><span class="font-mono">{{ feature?.key }}</span> {{ feature?.title }}</td></tr>
             <tr v-if="selectedShard"><td class="text-base-content/60">{{ t('pn.shardRow') }}</td><td class="text-sm">{{ selectedShard.repo_name }} · {{ selectedShard.title }}<KeyBadge size="xs" class="ml-2">{{ selectedShard.key }}</KeyBadge></td></tr>
-            <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFrozen') }}<span v-if="selSpecVer && selectedSpec && !selectedSpec.frozen" class="badge badge-xs badge-warning ml-2">{{ t('pn.notFrozen') }}</span></td></tr>
+            <tr><td class="text-base-content/60">{{ t('pn.specVer') }}</td><td class="text-sm font-mono">{{ selSpecVer ? `v${selSpecVer}` : t('pn.autoLatestFinal') }}<span v-if="selSpecVer && selectedSpec && selectedSpec.status !== 'final'" class="badge badge-xs badge-warning ml-2">{{ t('pn.reviewing') }}</span></td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.repoBranchRow') }}</td><td class="text-sm">{{ selectedRepo?.name }} · {{ baseBranch }}</td></tr>
             <tr><td class="text-base-content/60">{{ t('pn.executorRow') }}</td><td class="text-sm">{{ executor }}</td></tr>
           </tbody>
@@ -245,8 +245,8 @@ const step = ref(1)
 
 // Selection state
 const featureId = ref<number | null>(null)
-// §9.4 g: the spec selection is encoded `${srId}:${version|''}` — srId>0 = shard reference; version
-// empty = latest frozen automatically (spec_version may be omitted); srId=0 = legacy full (version required).
+// §9.4 g: the spec selection is encoded `${srId}:${version|''}` — srId>0 = system-requirement reference; version
+// empty = latest final automatically (spec_version may be omitted); srId=0 = legacy full (version required).
 const specPick = ref('')
 const repoId = ref<number | null>(null)
 const executor = ref('')
@@ -311,16 +311,16 @@ const selectedRepo = computed(() => repos.value.find((r) => r.id === repoId.valu
 const hasPlan = computed(() => !!artifacts.value?.plan)
 // System-requirement shards under the selected repo (§9.4 g: repo consistency check and unique-shard auto-resolution)
 const repoShards = computed(() => (repoId.value ? sysreqs.value.filter((s) => s.repo_id === repoId.value) : []))
-// Final submission gate: feature status / spec frozen / plan exists (all three strictly validated by the backend);
+// Final submission gate: feature status / spec final / plan exists (all three strictly validated by the backend);
 // any miss disables step 4 and the confirm modal's "confirm dispatch" + a title explaining why.
-// Shard auto version (spec_version omitted) → backend takes the latest frozen: that shard must have at least one frozen version.
+// System-requirement auto version (spec_version omitted) → backend takes the latest final: that system requirement must have at least one final version.
 const dispatchBlock = computed(() => {
   if (!canDispatch.value) return t('pn.stateBlocked', { state: feature.value?.state })
   if (!selSpecSR.value && !selSpecVer.value) return t('pn.errSpec')
   if (selSpecSR.value > 0 && selSpecVer.value == null) {
-    if (!selectedGroup.value?.versions.some((v) => v.frozen)) return t('pn.errShardNoFrozen')
-  } else if (!selectedSpec.value?.frozen) {
-    return t('pn.errSpecNotFrozen')
+    if (!selectedGroup.value?.versions.some((v) => v.status === 'final')) return t('pn.errShardNoFinal')
+  } else if (selectedSpec.value?.status !== 'final') {
+    return t('pn.errSpecNotFinal')
   }
   if (!hasPlan.value) return t('pn.errNoPlan')
   return undefined
@@ -350,14 +350,14 @@ const nextHint = computed(() => {
   return undefined
 })
 
-// Selecting a repo auto-resolves a unique shard: the spec selection switches to it (empty version = latest frozen automatically;
+// Selecting a repo auto-resolves a unique shard: the spec selection switches to it (empty version = latest final automatically;
 // not overridden if the user explicitly picked a concrete version of that shard). Multiple shards require a manual pick back in step 1.
 watch(repoShards, (list) => {
   if (!featureSharded.value || !repoId.value || list.length !== 1) return
   const only = list[0]
   if (selSpecSR.value === only.id) return
-  const frozen = specGroups.value.find((g) => g.srId === only.id)?.versions.find((v) => v.frozen)
-  specPick.value = `${only.id}:${frozen ? frozen.version : ''}`
+  const final = specGroups.value.find((g) => g.srId === only.id)?.versions.find((v) => v.status === 'final')
+  specPick.value = `${only.id}:${final ? final.version : ''}`
 })
 
 const snippet = (s: string) => (s || '').slice(0, 100).replace(/\s+/g, ' ')
@@ -368,11 +368,11 @@ const sysreqKeyOf = (srId: number) => sysreqs.value.find((s) => s.id === srId)?.
 
 async function next() {
   if (!canNext.value) return
-  // Unfrozen versions can be selected, but leaving step 1 needs a second confirmation (final submission stays gated; only for previewing later steps).
+  // Reviewing versions can be selected, but leaving step 1 needs a second confirmation (final submission stays gated; only for previewing later steps).
   if (step.value === 1) {
     const cur = selectedSpec.value
-    if (cur && !cur.frozen) {
-      const go = await confirmDialog(t('pn.unfrozenText', { version: cur.version }), t('pn.unfrozenTitle'))
+    if (cur && cur.status !== 'final') {
+      const go = await confirmDialog(t('pn.notFinalText', { version: cur.version }), t('pn.notFinalTitle'))
       if (!go) return
     }
   }
@@ -424,7 +424,7 @@ async function submit() {
   creating.value = true
   try {
     // §9.4 g: a shard reference carries system_requirement_id; spec_version may be omitted (the backend takes the
-    // shard's latest frozen version); the legacy full path requires spec_version.
+    // system requirement's latest final version); the legacy full path requires spec_version.
     const body: { feature_id: number; repo_id: number; base_branch: string; executor: string; spec_version?: number; system_requirement_id?: number } = {
       feature_id: featureId.value!,
       repo_id: repoId.value!,
@@ -485,8 +485,8 @@ watch(featureId, async (id) => {
     sysreqs.value = srq.data || []
     if (needRepos) repos.value = rs.data || []
     artifacts.value = art.data || {}
-    // Default selection: sharded feature → first shard group (frozen version if any, otherwise empty=auto);
-    // legacy feature → newest frozen version, falling to the newest version if none frozen (badge warning + second confirmation).
+    // Default selection: sharded feature → first shard group (final version if any, otherwise empty=auto);
+    // legacy feature → newest final version, falling to the newest version if none final (badge warning + second confirmation).
     specPick.value = defaultSpecPick()
   } catch { /* the interceptor already toasted */ }
   finally {
@@ -500,9 +500,9 @@ function defaultSpecPick(): string {
   const groups = wizardSpecGroups.value
   if (!groups.length) return ''
   const target = groups.find((g) => g.srId > 0) || groups[0]
-  const frozen = target.versions.find((v) => v.frozen)
-  if (target.srId > 0) return `${target.srId}:${frozen ? frozen.version : ''}`
-  return `${target.srId}:${frozen?.version ?? target.versions[0]?.version ?? ''}`
+  const final = target.versions.find((v) => v.status === 'final')
+  if (target.srId > 0) return `${target.srId}:${final ? final.version : ''}`
+  return `${target.srId}:${final?.version ?? target.versions[0]?.version ?? ''}`
 }
 
 onMounted(async () => {

@@ -5,7 +5,7 @@
   <DetailPanel :open="open" :title="detail?.release.version ? `${detail.release.version}` : t('rel.detailTitle')" @close="emit('close')">
     <div v-if="loading" class="text-xs text-base-content/40 py-8 text-center">{{ t('common.loading') }}</div>
     <div v-else-if="error" class="text-xs text-error py-4">{{ error }}</div>
-    <div v-else-if="detail" class="space-y-4" data-testid="release-detail-body">
+    <div v-else-if="detail" ref="mdRef" class="space-y-4" data-testid="release-detail-body">
       <!-- Identity: key + version + status -->
       <div class="flex items-center gap-2 flex-wrap">
         <KeyBadge v-if="detail.release.key">{{ detail.release.key }}</KeyBadge>
@@ -13,13 +13,16 @@
         <span class="text-xs text-base-content/50">{{ fmtDate(detail.release.created_at) }}</span>
       </div>
 
-      <!-- Feature cross-link (nested key URL when the chain resolves) -->
+      <!-- Feature cross-link (nested key URL when the chain resolves): parent link → NEW TAB (ruling #2) -->
       <div class="text-sm">
         <p class="text-xs text-base-content/50 mb-1">{{ t('rel.colFeature') }}</p>
         <router-link
           v-if="detail.project_key && detail.feature_key"
-          class="link link-hover"
+          class="link link-hover underline"
           :to="`/projects/${detail.project_key}/features/${detail.feature_key}`"
+          target="_blank"
+          rel="noopener"
+          :title="t('common.opensInNewTab')"
         >{{ detail.release.feature_title }}</router-link>
         <span v-else>{{ detail.release.feature_title }}</span>
       </div>
@@ -57,6 +60,7 @@ import DetailPanel from '../../ui/DetailPanel.vue'
 import StatusBadge from '../../ui/StatusBadge.vue'
 import KeyBadge from '../../ui/KeyBadge.vue'
 import { renderMarkdown } from '../../ui/markdown'
+import { useMermaid } from '../../ui/useMermaid'
 import { releaseStatusBadgeClass, releaseStatusName } from '../../ui/labels'
 import { fmtDate } from '../../ui/format'
 
@@ -90,6 +94,9 @@ watch(
 
 const noteHtml = computed(() => renderMarkdown(detail.value?.release?.release_note || ''))
 const rollbackHtml = computed(() => renderMarkdown(detail.value?.release?.rollback_note || ''))
+// Mermaid fences in the notes (2026-11-20): one coarse re-run over the detail body
+// whenever either rendered note changes (or the panel body remounts for a new release).
+const { mdRef } = useMermaid(() => noteHtml.value, () => rollbackHtml.value)
 const payloadPretty = computed(() => {
   const raw = detail.value?.release?.payload_json
   if (!raw) return ''

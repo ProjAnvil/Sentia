@@ -649,7 +649,7 @@ func TestPluginStoreCRUD(t *testing.T) {
 	}
 }
 
-// TestGetSpecVersion spec snapshot source: fetch the original text and frozen bit per version (legacy NULL group); shard-dimension
+// TestGetSpecVersion spec snapshot source: fetch the original text and doc status per version (legacy NULL group); shard-dimension
 // positioning (version numbers overlapping across shards of the same feature) is covered in spec_shards_test.go; the latest plan reuses the existing LatestPlan.
 func TestGetSpecVersion(t *testing.T) {
 	s := openAgentStore(t)
@@ -661,7 +661,7 @@ func TestGetSpecVersion(t *testing.T) {
 	  system_requirement_id INTEGER,
 	  content TEXT NOT NULL,
 	  version INTEGER NOT NULL,
-	  frozen INTEGER NOT NULL DEFAULT 0,
+	  status TEXT NOT NULL DEFAULT 'reviewing',
 	  created_at TEXT NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -671,48 +671,49 @@ func TestGetSpecVersion(t *testing.T) {
 	  system_requirement_id INTEGER,
 	  content TEXT NOT NULL,
 	  version INTEGER NOT NULL,
+	  status TEXT NOT NULL DEFAULT 'reviewing',
 	  created_at TEXT NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	specRows := []struct {
 		fid     int64
 		version int
-		frozen  bool
+		status  string
 	}{
-		{1, 1, true}, {1, 2, false}, {2, 1, false},
+		{1, 1, "final"}, {1, 2, "reviewing"}, {2, 1, "reviewing"},
 	}
 	for _, r := range specRows {
-		if err := db.Exec(`INSERT INTO app_flow_specs(feature_id, content, version, frozen, created_at) VALUES(?,?,?,?,?)`,
+		if err := db.Exec(`INSERT INTO app_flow_specs(feature_id, content, version, status, created_at) VALUES(?,?,?,?,?)`,
 			r.fid, "spec-f"+strconv.FormatInt(r.fid, 10)+"-v"+strconv.Itoa(r.version),
-			r.version, r.frozen, Now()).Error; err != nil {
+			r.version, r.status, Now()).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Exec(`INSERT INTO app_flow_plans(feature_id, content, version, created_at) VALUES(1,?,?,?)`,
-		"plan-v1", 1, Now()).Error; err != nil {
+	if err := db.Exec(`INSERT INTO app_flow_plans(feature_id, content, version, status, created_at) VALUES(1,?,?,?,?)`,
+		"plan-v1", 1, "final", Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO app_flow_plans(feature_id, content, version, created_at) VALUES(1,?,?,?)`,
-		"plan-v2", 2, Now()).Error; err != nil {
+	if err := db.Exec(`INSERT INTO app_flow_plans(feature_id, content, version, status, created_at) VALUES(1,?,?,?,?)`,
+		"plan-v2", 2, "reviewing", Now()).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	content, frozen, err := s.GetSpecVersion(1, 0, 2)
+	content, status, err := s.GetSpecVersion(1, 0, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if content != "spec-f1-v2" || frozen {
-		t.Fatalf("GetSpecVersion(1,0,2) = (%q,%v), want (spec-f1-v2,false)", content, frozen)
+	if content != "spec-f1-v2" || status != "reviewing" {
+		t.Fatalf("GetSpecVersion(1,0,2) = (%q,%q), want (spec-f1-v2,reviewing)", content, status)
 	}
-	content, frozen, err = s.GetSpecVersion(1, 0, 1)
+	content, status, err = s.GetSpecVersion(1, 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if content != "spec-f1-v1" || !frozen {
-		t.Fatalf("GetSpecVersion(1,0,1) = (%q,%v), want (spec-f1-v1,true)", content, frozen)
+	if content != "spec-f1-v1" || status != "final" {
+		t.Fatalf("GetSpecVersion(1,0,1) = (%q,%q), want (spec-f1-v1,final)", content, status)
 	}
 	if _, _, err := s.GetSpecVersion(1, 0, 9); err == nil {
-		t.Fatal("不存在的版本应报错")
+		t.Fatal("a missing version must error")
 	}
 
 	// Plan snapshot source: LatestPlan already exists (entities.go); the assertions here confirm the semantics satisfy snapshot needs.

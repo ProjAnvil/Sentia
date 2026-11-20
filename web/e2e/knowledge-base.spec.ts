@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, ADMIN, DEV, DEV2, authHeaders, expectToast, unwrap } from './helpers'
+import { login, ADMIN, DEV, DEV2, authHeaders, expectToast, unwrap, fillMd } from './helpers'
 
 // 知识库页（sidebar IA 2026-11-19：元数据·物料管理子块内）：repo 分组四件套浏览 + md 渲染 + 跨库搜索。
 // demo seed 走生产感知管道预置全库四件套——空态断言用孤立项目深链（?project=）；
@@ -151,15 +151,15 @@ test.describe('知识库页', () => {
     // 选中 core-banking（README 默认激活）→ 进入编辑：textarea 就地替换 .md-body
     await list.locator('button', { hasText: 'core-banking' }).click()
     await page.getByRole('button', { name: '编辑', exact: true }).click()
-    const editor = page.getByRole('textbox', { name: '编辑文档' })
+    const editor = page.getByTestId('md-editor-kb').locator('pre[contenteditable="true"]:visible')
     await expect(editor).toBeVisible()
     await expect(page.locator('.md-body')).toHaveCount(0)
 
     // dirty 才可保存：真 :disabled（状态语义——dirty/saving 是瞬态，非权限拒绝；禁用三语义归位）
     const saveBtn = page.getByRole('button', { name: '保存', exact: true })
     await expect(saveBtn).toBeDisabled()
-    const original = await editor.inputValue()
-    await editor.fill(`${original}\n\n# e2e-edit-marker`)
+    const original = (await editor.textContent()) || ''
+    await fillMd(page, `${original}\n\n# e2e-edit-marker`, 'md-editor-kb')
     await expect(saveBtn).toBeEnabled()
 
     // dirty 下切 tab → confirmDialog；取消留在编辑态（内容不丢）
@@ -167,7 +167,7 @@ test.describe('知识库页', () => {
     const dirtyDlg = page.locator('dialog.modal[open]')
     await expect(dirtyDlg).toContainText('未保存')
     await dirtyDlg.getByRole('button', { name: '取消' }).click()
-    await expect(page.getByRole('textbox', { name: '编辑文档' })).toHaveValue(`${original}\n\n# e2e-edit-marker`)
+    await expect(editor).toContainText('e2e-edit-marker')
 
     // 保存 → PUT → 成功 toast + 回渲染态 + 内容更新
     await saveBtn.click()
@@ -197,9 +197,9 @@ test.describe('知识库页', () => {
 
     // 补建：空 textarea 起草 → 保存（PUT upsert）→ tab 补齐且激活 + 渲染
     await chip.click()
-    const editor = page.getByRole('textbox', { name: '编辑文档' })
-    await expect(editor).toHaveValue('')
-    await editor.fill('# e2e-created-summary')
+    const editor = page.getByTestId('md-editor-kb').locator('pre[contenteditable="true"]:visible')
+    await expect(editor).toBeVisible()
+    await fillMd(page, '# e2e-created-summary', 'md-editor-kb')
     await page.getByRole('button', { name: '保存', exact: true }).click()
     await expectToast(page, '已保存 SUMMARY 文档')
     await expect(tabs).toHaveText(['README', 'SUMMARY', 'ARCHITECTURE', 'FILE_INDEX'])
@@ -317,9 +317,7 @@ test.describe('知识库页', () => {
     await page.goto('/knowledge-base')
     await page.getByRole('navigation', { name: '代码库列表' }).locator('button', { hasText: 'core-banking' }).click()
     await page.getByRole('button', { name: '编辑', exact: true }).click()
-    const editor = page.getByRole('textbox', { name: '编辑文档' })
-    await expect(editor).toBeVisible()
-    await editor.fill('# e2e-dirty-route-leave-marker')
+    await fillMd(page, '# e2e-dirty-route-leave-marker', 'md-editor-kb')
   }
 
   test('dirty 编辑经侧栏离开：确认弹窗 → 取消留在 /knowledge-base 且草稿保留', async ({ page }) => {
@@ -333,7 +331,7 @@ test.describe('知识库页', () => {
     // 取消：URL 留在 /knowledge-base，编辑态与草稿值原样保留
     await dlg.getByRole('button', { name: '取消' }).click()
     await expect(page).toHaveURL(/\/knowledge-base$/)
-    await expect(page.getByRole('textbox', { name: '编辑文档' })).toHaveValue('# e2e-dirty-route-leave-marker')
+    await expect(page.getByTestId('md-editor-kb').locator('pre[contenteditable="true"]:visible')).toContainText('e2e-dirty-route-leave-marker')
   })
 
   test('dirty 编辑经侧栏离开：确认 → 放弃草稿并离开 /knowledge-base', async ({ page }) => {

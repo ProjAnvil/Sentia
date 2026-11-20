@@ -287,13 +287,16 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := st.CreateSystemRequirement(sr); err != nil {
 		return err
 	}
-	// SaveSpec(freeze=true) freezes prior versions in the shard and lands the new row as the next
-	// draft, so the shard is seeded as a frozen v1 followed by a newer draft v2 (the regenerate-at-gate
-	// flow): the frozen history coexists with a newer draft row.
-	if _, err := st.SaveSpec(feature.ID, sr.ID, b.mainShardSpec, false); err != nil {
+	// Doc status seeding (2026-11-20): v1 is the human-finalized baseline (FinalizeSpec = the
+	// only path to final), v2 the newer reviewing draft of the in-flight revision cycle — the
+	// finalized history coexists with a newer reviewing row.
+	if _, err := st.SaveSpec(feature.ID, sr.ID, b.mainShardSpecV1); err != nil {
 		return err
 	}
-	if _, err := st.SaveSpec(feature.ID, sr.ID, b.mainShardSpec, true); err != nil {
+	if err := st.FinalizeSpec(feature.ID, sr.ID); err != nil {
+		return err
+	}
+	if _, err := st.SaveSpec(feature.ID, sr.ID, b.mainShardSpecV2); err != nil {
 		return err
 	}
 	rel := &model.Release{
@@ -305,17 +308,17 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := st.CreateRelease(rel); err != nil {
 		return err
 	}
-	// Archive exactly like the engine's B4 trigger: one frozen_spec record per shard off
-	// LatestFrozenSpecShards, save+index (the chatbot retrieval e2e asserts the archive chunk).
-	frozen, err := st.LatestFrozenSpecShards(feature.ID)
+	// Archive exactly like the engine's B4 trigger: one final_spec record per shard off
+	// LatestFinalSpecShards, save+index (the chatbot retrieval e2e asserts the archive chunk).
+	finals, err := st.LatestFinalSpecShards(feature.ID)
 	if err != nil {
 		return err
 	}
-	for i := range frozen {
-		sh := frozen[i]
+	for i := range finals {
+		sh := finals[i]
 		rec := &model.KnowledgeRecord{
-			SourceType: "frozen_spec", SourceID: sh.SystemRequirementID, FeatureID: feature.ID,
-			Title:       fmt.Sprintf(b.kbSpecFrozenFmt, feature.Title, sh.Version),
+			SourceType: "final_spec", SourceID: sh.SystemRequirementID, FeatureID: feature.ID,
+			Title:       fmt.Sprintf(b.kbSpecFinalFmt, feature.Title, sh.Version),
 			Content:     sh.Content,
 			Checksum:    contentChecksum(sh.Content),
 			EmbedderVer: store.LocalEmbedderVersion,
@@ -349,6 +352,12 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err != nil {
 		return err
 	}
+	// 8.5 Forum comments on doc details (2026-11-20): a thread under the showcase feature,
+	// one under the main feature's spec document and one under the payment shard's plan —
+	// anchors are query-based (feature title / repo x sort_order), never seeded IDs.
+	if err := seedDocComments(st, feature.ID, showcase.ID, repoIDs["payment"], b); err != nil {
+		return err
+	}
 	// 9.1 The in-flight main feature moves to sprint B (volume narrative: 迭代 2 picked up
 	// the parked balance-query work); the two finished features stay in sprint A.
 	if err := st.DB().Model(&model.Feature{}).Where("id = ?", feature.ID).Update("iteration_id", sprintB.ID).Error; err != nil {
@@ -363,6 +372,47 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		project.ID, len(b.services), len(b.apis)+len(b.volAPIs), len(b.users), feature.ID, run.ID, len(b.services),
 		len(b.enums)+3, len(b.dbDesigns)+2, len(b.volFeatures), len(b.volDefects), len(b.volAPIs)))
 	return nil
+}
+
+// seedDocComments lands the demo comment threads: the showcase feature, the main feature's
+// spec document and the payment shard's plan (2026-11-20). Authors resolve by email so both
+// language worlds carry identical anchors.
+func seedDocComments(st *store.Store, mainFeatureID, showcaseFeatureID, paymentRepoID int64, b *seedContent) error {
+	var planSR model.SystemRequirement
+	if err := st.DB().Where("feature_id = ? AND repo_id = ? AND sort_order = 1", showcaseFeatureID, paymentRepoID).
+		First(&planSR).Error; err != nil {
+		return err
+	}
+	targets := map[string][2]any{
+		"feature-showcase": {"feature", showcaseFeatureID},
+		"spec-main":        {"spec", mainShardSRID(st, mainFeatureID)},
+		"plan-showcase0":   {"plan", planSR.ID},
+	}
+	for _, dc := range b.docComments {
+		t, ok := targets[dc.Target]
+		if !ok || t[1] == int64(0) {
+			continue
+		}
+		u, err := st.GetUserByEmail(dc.AuthorEmail)
+		if err != nil {
+			continue
+		}
+		cm := &model.DocComment{EntityType: t[0].(string), EntityID: t[1].(int64),
+			AuthorID: u.ID, Author: u.Name, Body: dc.Body, Attachments: "[]"}
+		if err := st.CreateDocComment(cm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mainShardSRID resolves the main feature's (only) system requirement — 0 when absent.
+func mainShardSRID(st *store.Store, featureID int64) int64 {
+	var sr model.SystemRequirement
+	if err := st.DB().Where("feature_id = ?", featureID).Order("sort_order, id").First(&sr).Error; err != nil {
+		return 0
+	}
+	return sr.ID
 }
 
 // seedCompletedShowcase fabricates the fully-completed workflow showcase feature
@@ -425,15 +475,23 @@ func seedCompletedShowcase(st *store.Store, projectID, sprintID int64, repoIDs m
 		return nil, err
 	}
 
-	// B4/B5: frozen v1 + draft v2 per shard (regenerate-at-gate history).
+	// B4/B5 doc states (2026-11-20): spec v1 finalized at the B4 gate, v2 the newer reviewing
+	// draft of the post-release revision cycle; plans finalized at the B5 gate (the feature ran
+	// the full chain, so its plans are final).
 	for i, d := range b.showcaseShards {
-		if _, err := st.SaveSpec(feature.ID, srIDs[i], d.Spec, false); err != nil {
+		if _, err := st.SaveSpec(feature.ID, srIDs[i], d.Spec); err != nil {
 			return nil, err
 		}
-		if _, err := st.SaveSpec(feature.ID, srIDs[i], d.Spec, true); err != nil {
+		if err := st.FinalizeSpec(feature.ID, srIDs[i]); err != nil {
+			return nil, err
+		}
+		if _, err := st.SaveSpec(feature.ID, srIDs[i], d.SpecV2); err != nil {
 			return nil, err
 		}
 		if _, err := st.SavePlan(feature.ID, srIDs[i], d.Plan); err != nil {
+			return nil, err
+		}
+		if err := st.FinalizePlan(feature.ID, srIDs[i]); err != nil {
 			return nil, err
 		}
 	}

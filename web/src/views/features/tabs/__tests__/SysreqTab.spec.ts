@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // SysreqTab.spec.ts (batch3 task E step 7): the repo-grouped system-requirement
 // tab as an inject-based component — grouped rows (backend order, count badges,
-// spec-version chips with frozen styling, requirement-trace column with the ⚠
+// spec-version chips with final/reviewing styling, requirement-trace column with the ⚠
 // ambiguity marker / technical-requirement dash), the §8.5/§9.8 empty-state
 // policy (no attach → generate entry disabled + B2 guidance), the danger-confirmed
 // delete, and the generate-defaults confirm semantics (cancel sends nothing;
@@ -83,8 +83,8 @@ const SYSREQS = [
   { id: 13, repo_id: 102, repo_name: 'portal', requirement_id: 2, requirement_title: '流水导出', title: '流水-分片', description: '' },
 ]
 const SPECS = [
-  { version: 3, content: 'c3', frozen: true, system_requirement_id: 11 },
-  { version: 2, content: 'c2', frozen: false, system_requirement_id: 13 },
+  { version: 3, content: 'c3', status: 'final', system_requirement_id: 11 },
+  { version: 2, content: 'c2', status: 'reviewing', system_requirement_id: 13 },
 ]
 
 beforeEach(() => {
@@ -94,7 +94,7 @@ beforeEach(() => {
 })
 
 describe('SysreqTab', () => {
-  it('grouped rows: backend order preserved, count badges, spec chips frozen/unfrozen, trace column with ambiguity ⚠ and technical dash', () => {
+  it('grouped rows: backend order preserved, count badges, spec chips final/reviewing, trace column with ambiguity ⚠ and technical dash', () => {
     const { w } = mountTab({
       sysreqs: SYSREQS,
       requirements: [{ id: 1, title: '余额查询', ambiguity: '金额口径待澄清' }, { id: 2, title: '流水导出' }],
@@ -110,7 +110,7 @@ describe('SysreqTab', () => {
     expect(groups[0].find('.badge.badge-xs.badge-ghost').text()).toBe('2 条')
 
     const core = groups[0].findAll('tbody tr')
-    // frozen shard chip renders badge-outline with the version; trace shows the entry title + ⚠
+    // final shard chip renders badge-outline with the version; trace shows the entry title + ⚠
     expect(core[0].text()).toContain('余额查询-分片')
     expect(core[0].text()).toContain('spec v3')
     expect(core[0].find('.badge.font-mono').classes()).toContain('badge-outline')
@@ -119,7 +119,7 @@ describe('SysreqTab', () => {
     // technical requirement without an entry → dash marker, no chip
     expect(core[1].text()).toContain('—（技术性需求）')
     expect(core[1].find('.badge.font-mono').exists()).toBe(false)
-    // unfrozen chip renders badge-warning
+    // reviewing chip renders badge-warning
     const portal = groups[1].findAll('tbody tr')
     expect(portal[0].find('.badge.font-mono').classes()).toContain('badge-warning')
     expect(portal[0].text()).toContain('—') // empty description falls back to the dash

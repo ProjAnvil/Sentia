@@ -6,7 +6,7 @@ import { groupSpecVersions, specGroupLabel, type SpecVerRow } from '../specGroup
 const row = (v: Omit<Partial<SpecVerRow>, 'system_requirement_id'> & Pick<SpecVerRow, 'system_requirement_id'>): SpecVerRow => ({
   version: 1,
   content: '',
-  frozen: false,
+  status: 'reviewing',
   ...v,
 })
 

@@ -8,13 +8,14 @@
 // repoNameOf, permissions, load()). Workflow launch lives on /workflows
 // (2026-11-18 ruling) — no run control here. PrdModal / ImpactModal /
 // DeclareModal children live here with their open states.
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { errMsg } from '../../api/http'
 import { updateFeature, advanceFeature } from '../../api/features'
 import { toast, confirmDialog } from '../../ui/feedback'
 import { jumpEntity } from '../../ui/jump'
+import { keyOf, projectKeyOf } from '../../ui/entityKeys'
 import {
   featureStateName, featureStateBadgeClass, repoSourceName,
 } from '../../ui/labels'
@@ -110,6 +111,27 @@ function openDeclare() {
   declareDlg.value = true
 }
 
+// ---------- Link-chain chips as new-tab anchors (ruling #2, 2026-11-20) ----------
+// The chips previously rode jumpEntity (async push). Real anchors need the KEY up
+// front, so it warms through the cached bridges; until it lands the href keeps the
+// keyword-only degrade jumpEntity itself used (the href upgrades reactively).
+const sprintKey = ref('')
+const projectKey = ref('')
+watch(feature, (f) => {
+  sprintKey.value = ''
+  projectKey.value = ''
+  if (f?.iteration_id) void keyOf('sprint', f.iteration_id).then((k) => k && (sprintKey.value = k))
+  if (f?.project_id) void projectKeyOf(f.project_id).then((k) => k && (projectKey.value = k))
+}, { immediate: true })
+const sprintHref = computed(() => {
+  const kw = encodeURIComponent(feature.value?.sprint_name || '')
+  return router.resolve(sprintKey.value ? `/sprints?focus=${sprintKey.value}&keyword=${kw}` : `/sprints?keyword=${kw}`).href
+})
+const projectHref = computed(() => {
+  const kw = encodeURIComponent(feature.value?.project_name || '')
+  return router.resolve(projectKey.value ? `/materials/projects?focus=${projectKey.value}&keyword=${kw}` : `/materials/projects?keyword=${kw}`).href
+})
+
 // ---------- PRD upload + impact surface (modals own their fetch/form state) ----------
 const prdDlg = ref(false)
 // fresh upload lands in the docs card without a full page reload (load() still refreshes the header)
@@ -132,18 +154,22 @@ function showImpact(type: string, id: number) {
       <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold"><KeyBadge class="align-middle">{{ feature.key }}</KeyBadge> {{ feature.title }}</h3>
         <StatusBadge :name="featureStateName(feature.state)" :cls="featureStateBadgeClass(feature.state)" />
-        <!-- Link-chain chips (§4.5/§9.6-4): project / sprint can jump via jump.ts -->
-        <button
+        <!-- Link-chain chips (§4.5/§9.6-4): project / sprint open their pages in a NEW TAB (ruling #2) -->
+        <a
           class="badge badge-ghost badge-sm hover:badge-primary"
-          :title="t('fd.viewProject')"
-          @click="jumpEntity(router, 'project', feature.project_id, feature.project_name)"
-        >{{ feature.project_name }}</button>
-        <button
+          :href="projectHref"
+          target="_blank"
+          rel="noopener"
+          :title="t('fd.viewProject') + ' · ' + t('common.opensInNewTab')"
+        >{{ feature.project_name }}</a>
+        <a
           v-if="feature.sprint_name"
           class="badge badge-ghost badge-sm hover:badge-primary"
-          :title="t('fd.viewSprint')"
-          @click="jumpEntity(router, 'sprint', feature.iteration_id, feature.sprint_name)"
-        >{{ feature.sprint_name }}</button>
+          :href="sprintHref"
+          target="_blank"
+          rel="noopener"
+          :title="t('fd.viewSprint') + ' · ' + t('common.opensInNewTab')"
+        >{{ feature.sprint_name }}</a>
         <span v-else class="badge badge-ghost badge-sm text-base-content/40">{{ t('fd.noSprint') }}</span>
         <!-- Sprint re-attach (§4.5 gap closed): PUT /features/:id updates iteration_id -->
         <select
@@ -184,7 +210,9 @@ function showImpact(type: string, id: number) {
         </div>
       </div>
       <div class="flex items-center gap-2 mt-3 flex-wrap">
-        <button class="btn btn-primary btn-sm" :disabled="!artifacts.spec_frozen" :title="!artifacts.spec_frozen ? t('fd.specNotFrozen') : undefined" @click="router.push('/pipelines/new?feature=' + feature.key)">{{ t('fd.dispatch') }}</button>
+        <!-- Dispatch gate (docs-unification 2026-11-20): enabled only when the feature's latest
+             spec is final (artifacts.spec_status); the title explains why while reviewing -->
+        <button class="btn btn-primary btn-sm" :disabled="artifacts.spec_status !== 'final'" :title="artifacts.spec_status !== 'final' ? t('fd.specNotFinal') : undefined" @click="router.push('/pipelines/new?feature=' + feature.key)">{{ t('fd.dispatch') }}</button>
         <DeniedButton class="btn btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="prdDlg = true">{{ t('fd.uploadPrd') }}</DeniedButton>
         <!-- Status advancement (two-step): pick the target in the select first, button copy follows, then click and confirm via danger -->
         <select v-model="advanceTo" class="select select-bordered select-sm w-44">

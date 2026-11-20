@@ -2,10 +2,11 @@
 // Kept in one small module so the split components (ArchiveTab/ArchiveRecordCard/
 // ArchiveRecordModal) share a single definition instead of duplicating per file
 // (same convention as views/apis/types.ts).
-export type RecordSourceType = 'frozen_spec' | 'release_pkg'
+export type RecordSourceType = 'final_spec' | 'release_pkg'
 
-// Value domain mirrored from model.KnowledgeRecord.SourceType (filter chips / label lookups)
-export const SOURCE_TYPES = ['frozen_spec', 'release_pkg'] as const
+// Value domain mirrored from model.KnowledgeRecord.SourceType (filter chips / label lookups);
+// docs-unification 2026-11-20: frozen_spec → final_spec (the archived snapshot is a FINALIZED spec)
+export const SOURCE_TYPES = ['final_spec', 'release_pkg'] as const
 
 // List projection (GET /features/:id/records): no content; indexed_at null = not yet indexed
 // (backend compensation-sweep predicate), rendered as the pending-index warning badge.

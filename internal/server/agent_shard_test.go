@@ -104,9 +104,9 @@ func TestResolvePipelineSystemRequirement(t *testing.T) {
 	}
 }
 
-// TestLatestFrozenSpecShardForPipeline spec §9.4 g: the shard reference takes "the frozen shard of the system
-// requirement under that repo" — the shard frozen-bit determination goes through store.LatestFrozenSpecShard.
-func TestLatestFrozenSpecShardForPipeline(t *testing.T) {
+// TestLatestFinalSpecShardForPipeline spec §9.4 g: the shard reference takes "the finalized shard of the
+// system requirement under that repo" — the shard final-state determination goes through store.LatestFinalSpecShard.
+func TestLatestFinalSpecShardForPipeline(t *testing.T) {
 	_, st := shardServer(t)
 	f, r1, _ := pipelineFixture(t, st)
 	sr1 := &model.SystemRequirement{FeatureID: f.ID, RepoID: r1.ID, Title: "创建订单"}
@@ -114,31 +114,31 @@ func TestLatestFrozenSpecShardForPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No spec: error (nudging the user to pass the B4 gate first).
-	if _, _, err := st.LatestFrozenSpecShard(f.ID, sr1.ID); err == nil {
+	// No spec: error (nudging the user to finalize or pass the B4 gate first).
+	if _, _, err := st.LatestFinalSpecShard(f.ID, sr1.ID); err == nil {
 		t.Fatal("无分片 spec 应报错")
 	}
-	// Spec present but not frozen: still an error.
-	if _, err := st.SaveSpec(f.ID, sr1.ID, "draft", false); err != nil {
+	// Spec present but still reviewing: still an error (dispatch requires final).
+	if _, err := st.SaveSpec(f.ID, sr1.ID, "draft"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.LatestFrozenSpecShard(f.ID, sr1.ID); err == nil {
-		t.Fatal("未冻结分片应报错")
+	if _, _, err := st.LatestFinalSpecShard(f.ID, sr1.ID); err == nil {
+		t.Fatal("reviewing 分片应报错")
 	}
-	// After freezing: hit (v1).
-	if err := st.FreezeSpec(f.ID, sr1.ID); err != nil {
+	// After the human finalize: hit (v1).
+	if err := st.FinalizeSpec(f.ID, sr1.ID); err != nil {
 		t.Fatal(err)
 	}
-	content, ver, err := st.LatestFrozenSpecShard(f.ID, sr1.ID)
+	content, ver, err := st.LatestFinalSpecShard(f.ID, sr1.ID)
 	if err != nil || content != "draft" || ver != 1 {
-		t.Fatalf("冻结分片应命中 v1: (%q,%d,%v)", content, ver, err)
+		t.Fatalf("final 分片应命中 v1: (%q,%d,%v)", content, ver, err)
 	}
-	// v2 published but unfrozen: still takes the latest frozen version v1 (no drift).
-	if _, err := st.SaveSpec(f.ID, sr1.ID, "draft-v2", false); err != nil {
+	// v2 published but reviewing: still takes the latest final version v1 (no drift).
+	if _, err := st.SaveSpec(f.ID, sr1.ID, "draft-v2"); err != nil {
 		t.Fatal(err)
 	}
-	content, _, err = st.LatestFrozenSpecShard(f.ID, sr1.ID)
+	content, _, err = st.LatestFinalSpecShard(f.ID, sr1.ID)
 	if err != nil || content != "draft" {
-		t.Fatalf("最新冻结版应仍为 v1: (%q,%v)", content, err)
+		t.Fatalf("最新 final 版应仍为 v1: (%q,%v)", content, err)
 	}
 }

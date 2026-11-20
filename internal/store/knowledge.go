@@ -55,28 +55,28 @@ func (s *Store) ListKnowledgeRecordsBySource(sourceType string, sourceID int64) 
 		Order("created_at DESC, id DESC").Find(&out).Error
 }
 
-// FrozenSpecRow is one shard's latest frozen spec row (knowledge-archive spec §4.2).
-type FrozenSpecRow struct {
+// FinalSpecRow is one shard's latest finalized spec row (knowledge-archive spec §4.2).
+type FinalSpecRow struct {
 	ID                  int64
 	SystemRequirementID int64
 	Content             string
 	Version             int
 }
 
-// LatestFrozenSpecShards returns, for one feature, every system-requirement shard's highest-version
-// frozen spec row. Dedicated query on purpose (spec §4.1): only this per-shard max has the archive
+// LatestFinalSpecShards returns, for one feature, every system-requirement shard's highest-version
+// finalized spec row. Dedicated query on purpose (spec §4.1): only this per-shard max has the archive
 // semantics.
-func (s *Store) LatestFrozenSpecShards(featureID int64) ([]FrozenSpecRow, error) {
-	out := []FrozenSpecRow{}
+func (s *Store) LatestFinalSpecShards(featureID int64) ([]FinalSpecRow, error) {
+	out := []FinalSpecRow{}
 	err := s.db.Raw(`SELECT s.id, s.system_requirement_id, s.content, s.version
 	  FROM app_flow_specs s
 	  WHERE s.feature_id = ?
 	    AND s.system_requirement_id IS NOT NULL
-	    AND s.frozen = 1
+	    AND s.status = 'final'
 	    AND s.version = (SELECT MAX(s2.version) FROM app_flow_specs s2
 	      WHERE s2.feature_id = s.feature_id
 	        AND s2.system_requirement_id = s.system_requirement_id
-	        AND s2.frozen = 1)
+	        AND s2.status = 'final')
 	  ORDER BY s.system_requirement_id, s.id`, featureID).Scan(&out).Error
 	return out, err
 }

@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 // Jiade 演示数据预置用户（internal/demo/demo.go，密码统一 demo123）
 // pm=产品组（feature:read/write ✓ gate:confirm ✓ entity:write ✗）
@@ -102,4 +102,35 @@ export async function pipelineUrlOf(page: Page, h: Record<string, string>, pipel
   const p = await page.request.get(`/api/pipelines/${pipelineId}`, { headers: h }).then(unwrap)
   const f = await page.request.get(`/api/features/${p.feature_id}`, { headers: h }).then(unwrap)
   return `/projects/${await pkeyOf(page, h, f.project_id)}/pipelines/${p.key}`
+}
+
+// fillMd types markdown into a unified MarkdownEditor (Vditor IR surface): the host div
+// carries data-testid (md-editor by default, per-surface suffixes for multi-editor pages)
+// and the editing area is its contenteditable child.
+export function mdSurface(page: Page, testid = 'md-editor') {
+  // Vditor keeps a hidden empty pre beside the live one — pin the visible editing surface.
+  return page.getByTestId(testid).locator('pre[contenteditable="true"]:visible')
+}
+
+export async function fillMd(page: Page, text: string, testid = 'md-editor') {
+  // Vditor IR only runs genuine keystrokes through its input pipeline (a wholesale
+  // DOM insert via locator.fill() never reaches the v-model) — click, select all, type.
+  await typeIntoMd(page.getByTestId(testid), text, page)
+}
+
+// fillMdIn is the scoped variant of fillMd (modal/panel-bounded editors).
+export async function fillMdIn(scope: Locator, text: string, testid: string, page: Page) {
+  await typeIntoMd(scope.getByTestId(testid), text, page)
+}
+
+// typeIntoMd waits for Vditor's async init (toolbar DOM + settle), then wholesale-inserts
+// the text (locator.fill). Vditor's input processing is asynchronous — the v-model lands a
+// few hundred ms AFTER the DOM — so the helper also settles post-fill; callers asserting on
+// derived state (dirty/save-enabled) should keep polling expects.
+async function typeIntoMd(host: Locator, text: string, page: Page) {
+  await host.locator('.vditor-toolbar').waitFor({ state: 'visible' })
+  await page.waitForTimeout(300)
+  const surface = host.locator('pre[contenteditable="true"]:visible')
+  await surface.fill(text)
+  await page.waitForTimeout(250)
 }

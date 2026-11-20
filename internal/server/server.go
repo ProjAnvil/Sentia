@@ -141,7 +141,7 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	// errors bound to their domain codes so guards surface coded exits.
 	errcode.RegisterSentinel(store.ErrPipelineStateInvalid, errcode.PIPELINE_STATE_INVALID)
 	errcode.RegisterSentinel(store.ErrSpecVersionNotFound, errcode.SPEC_VERSION_NOT_FOUND)
-	errcode.RegisterSentinel(store.ErrSpecNotFrozen, errcode.SPEC_NOT_FROZEN)
+	errcode.RegisterSentinel(store.ErrSpecNotFinal, errcode.SPEC_NOT_FINAL)
 	errcode.RegisterSentinel(store.ErrRunStateInvalid, errcode.RUN_STATE_INVALID)
 	errcode.RegisterSentinel(store.ErrGateNotWaiting, errcode.GATE_NOT_WAITING)
 	errcode.RegisterSentinel(store.ErrGateReasonRequired, errcode.GATE_REASON_REQUIRED)
@@ -471,9 +471,8 @@ func (s *Server) Handler() *fiber.App {
 
 	// A5 Test cases
 	api.Get("/test-cases", s.handleTestCases)
-	// Global spec/plan version lists (sidebar IA 2026-11-19, dev module): read-side feature:read.
-	api.Get("/specs", s.handleSpecsPage)
-	api.Get("/plans", s.handlePlansPage)
+	// Tasks page (2026-11-20 concept unification): plan-document rows of every system requirement.
+	api.Get("/tasks", s.handleTasksGlobal)
 	api.Post("/test-cases", s.handleCreateTestCase)
 	api.Put("/test-cases/:id", s.handleUpdateTestCase)
 	api.Delete("/test-cases/:id", s.handleDeleteTestCase)
@@ -493,7 +492,6 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/sprints", s.handleCreateSprint)
 	api.Delete("/sprints/:id", s.handleDeleteSprint)
 	// sprint x microservice derivation aggregate (spec §9.1: derived via the feature cascade, not persisted)
-	api.Get("/sprints/:id/services", s.handleSprintServices)
 
 	// A9 feature
 	api.Get("/features", s.handleFeatures)
@@ -534,6 +532,12 @@ func (s *Server) Handler() *fiber.App {
 	// Shard revision (2026-11-19): manual md-editor save + agent-chat revision with tools.
 	api.Put("/system-requirements/:id/content", s.handleSaveShardContent)
 	api.Post("/system-requirements/:id/revise", s.handleReviseShard)
+	// Doc finalize (2026-11-20): the human-only reviewing→final transition on one shard's document.
+	api.Put("/system-requirements/:id/finalize", s.handleFinalizeDoc)
+	// Doc assets (2026-11-20): folder-scoped images for the online markdown documents —
+	// uploads (multipart) and pasted online images (JSON urls, downloaded + binary-verified).
+	api.Post("/docs/:type/:id/assets", s.handleDocAssetUpload)
+	api.Get("/docs/:type/:id/assets/:name", s.handleDocAsset)
 
 	// Group kanban boards (flagship, 2026-11-19): read-only role-perspective projections.
 	api.Get("/kanban", s.handleKanban)
@@ -552,6 +556,12 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/defects/:id/reject", s.handleRejectDefect)
 	api.Get("/defects/:id/comments", s.handleDefectComments)
 	api.Post("/defects/:id/comments", s.handleCreateDefectComment)
+	// Forum-style comment threads on feature/spec/plan details (2026-11-20): any member who
+	// can read the entity may reply; images/documents ride the multipart files field.
+	api.Get("/comments/:type/:id", s.handleDocComments)
+	api.Post("/comments/:type/:id", s.handleCreateDocComment)
+	api.Put("/comments/:id", s.handleEditDocComment)
+	api.Get("/comment-files/:name", s.handleCommentFile)
 	api.Put("/defect-comments/:id", s.handleEditDefectComment)
 	api.Get("/defect-files/:name", s.handleDefectFile)
 

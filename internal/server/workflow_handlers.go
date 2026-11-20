@@ -161,11 +161,11 @@ func (s *Server) handleSetFeatureRepos(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleSystemRequirementsGlobal lists system requirements across features for the new
-// /system-requirements page (sidebar IA spec §3/§5): ?project_id= narrows like /features
-// (scopeProjectList: sysadmins keep 0=all; regular users narrow to their member projects),
-// ?view=executions keeps only shards with running pipelines. Read side: the uniform
-// feature:read GET gate of the /api group covers authorization.
+// handleSystemRequirementsGlobal lists system requirements across features for the
+// /system-requirements page (2026-11-20 concept unification: one row per system requirement,
+// carrying its spec document's latest version + reviewing|final status): ?project_id= narrows
+// like /features (scopeProjectList: sysadmins keep 0=all; regular users narrow to their member
+// projects). Read side: the uniform feature:read GET gate of the /api group covers authorization.
 func (s *Server) handleSystemRequirementsGlobal(c *fiber.Ctx) error {
 	raw := c.Query("project_id")
 	var q int64
@@ -176,12 +176,29 @@ func (s *Server) handleSystemRequirementsGlobal(c *fiber.Ctx) error {
 		}
 		q = v
 	}
-	view := c.Query("view")
-	if view != "" && view != "all" && view != "executions" {
-		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "view")
+	ids, all := s.scopeProjectList(c, q)
+	list, err := s.St.ListSystemRequirementsGlobal(ids, all, "spec")
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(list)
+}
+
+// handleTasksGlobal serves the /tasks page (2026-11-20 concept unification: tasks = plan
+// documents): one row per system requirement that has plan versions, carrying the latest plan
+// version + reviewing|final status. Same project scoping as handleSystemRequirementsGlobal.
+func (s *Server) handleTasksGlobal(c *fiber.Ctx) error {
+	raw := c.Query("project_id")
+	var q int64
+	if raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 0 {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id")
+		}
+		q = v
 	}
 	ids, all := s.scopeProjectList(c, q)
-	list, err := s.St.ListSystemRequirementsGlobal(ids, all, view == "executions")
+	list, err := s.St.ListSystemRequirementsGlobal(ids, all, "plan")
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -198,7 +215,7 @@ func (s *Server) handleImplementationList(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.AUTH_UNAUTHENTICATED, "authentication required")
 	}
 	ids, all := s.scopeProjectList(c, 0)
-	list, err := s.St.ListSystemRequirementsGlobal(ids, all, false)
+	list, err := s.St.ListSystemRequirementsGlobal(ids, all, "spec")
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -395,25 +412,6 @@ func (s *Server) handleGenerateDefaultSysReqs(c *fiber.Ctx) error {
 	s.St.Audit(u.ID, u.Name, "sysreq.defaults", "feature", id, fmt.Sprintf("created=%d", created))
 	s.touchGraph()
 	return c.JSON(fiber.Map{"created": created})
-}
-
-// handleSprintServices derives and aggregates the microservice roster of a sprint (spec §9.1: feature ->
-// (feature_repos UNION requirement_repos) -> repo dedup, nothing persisted).
-func (s *Server) handleSprintServices(c *fiber.Ctx) error {
-	id, err := idParam(c, "id")
-	if err != nil {
-		return bodyErr(c, err)
-	}
-	var cnt int64
-	s.St.DB().Model(&model.Sprint{}).Where("id = ?", id).Count(&cnt)
-	if cnt == 0 {
-		return errcode.Fail(c, errcode.SPRINT_NOT_FOUND)
-	}
-	list, err := s.St.SprintServices(id)
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	return c.JSON(list)
 }
 
 // gateRoleAllowed checks that the confirmer belongs to the gate's role group (or is admin).
@@ -784,14 +782,14 @@ func (s *Server) handleRerunNode(c *fiber.Ctx) error {
 // spec/plan take the latest shard row.
 func (s *Server) handleArtifacts(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
-	spec, specVer, specFrozen, _ := s.St.LatestSpec(fid, 0)
+	spec, specVer, specStatus, _ := s.St.LatestSpec(fid, 0)
 	plan, _ := s.St.LatestPlan(fid, 0)
 	report, _ := s.St.LatestExplorationReport(fid)
 	acceptance, _ := s.St.LatestAcceptanceReport(fid)
 	cases, _ := s.St.ListTestCases(fid, 0)
 	releases, _ := s.St.ListReleases(fid, 0)
 	return c.JSON(fiber.Map{
-		"spec": spec, "spec_version": specVer, "spec_frozen": specFrozen,
+		"spec": spec, "spec_version": specVer, "spec_status": specStatus,
 		"plan": plan, "exploration": report, "acceptance": acceptance, "test_cases": cases, "releases": releases,
 	})
 }

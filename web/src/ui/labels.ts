@@ -174,14 +174,15 @@ export function releaseStatusBadgeClass(s: string): string {
 }
 
 // ---------- archive record types / index state (knowledge-archive spec §5.2) ----------
-// frozen_spec = the frozen spec shard snapshot from B4, release_pkg = the B8 release summary package;
-// indexed_at empty = pending index (warning = not finished, not a fault), non-empty = indexed.
+// final_spec = the finalized spec snapshot from B4 (docs-unification 2026-11-20), release_pkg =
+// the B8 release summary package; indexed_at empty = pending index (warning = not finished, not
+// a fault), non-empty = indexed.
 export function recordTypeName(s: string): string {
   return labelT(`recordType.${s}`, s)
 }
 
 export const recordTypeClass: Record<string, string> = {
-  frozen_spec: 'badge-soft badge-info',
+  final_spec: 'badge-soft badge-info',
   release_pkg: 'badge-soft badge-success',
 }
 

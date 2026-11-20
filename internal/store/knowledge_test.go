@@ -38,8 +38,8 @@ func TestSaveKnowledgeRecordIdempotent(t *testing.T) {
 
 	// First save of a new (source_type, source_id, checksum) triple creates a row.
 	created, err := s.SaveKnowledgeRecord(&model.KnowledgeRecord{
-		SourceType: "frozen_spec", SourceID: 0, FeatureID: 7,
-		Title: "feature spec freeze v1", Content: "body-1",
+		SourceType: "final_spec", SourceID: 0, FeatureID: 7,
+		Title: "feature spec final v1", Content: "body-1",
 		Checksum: "c1", EmbedderVer: LocalEmbedderVersion,
 	})
 	if err != nil {
@@ -54,8 +54,8 @@ func TestSaveKnowledgeRecordIdempotent(t *testing.T) {
 
 	// Re-archiving the identical triple (same content, same checksum) is skipped.
 	created, err = s.SaveKnowledgeRecord(&model.KnowledgeRecord{
-		SourceType: "frozen_spec", SourceID: 0, FeatureID: 7,
-		Title: "feature spec freeze v1", Content: "body-1",
+		SourceType: "final_spec", SourceID: 0, FeatureID: 7,
+		Title: "feature spec final v1", Content: "body-1",
 		Checksum: "c1", EmbedderVer: LocalEmbedderVersion,
 	})
 	if err != nil {
@@ -70,8 +70,8 @@ func TestSaveKnowledgeRecordIdempotent(t *testing.T) {
 
 	// Same source identity but changed content (new checksum): a new archive row.
 	created, err = s.SaveKnowledgeRecord(&model.KnowledgeRecord{
-		SourceType: "frozen_spec", SourceID: 0, FeatureID: 7,
-		Title: "feature spec freeze v2", Content: "body-2",
+		SourceType: "final_spec", SourceID: 0, FeatureID: 7,
+		Title: "feature spec final v2", Content: "body-2",
 		Checksum: "c2", EmbedderVer: LocalEmbedderVersion,
 	})
 	if err != nil {
@@ -92,10 +92,10 @@ func TestListKnowledgeRecordsOrdering(t *testing.T) {
 	// Seed so id order does not correlate with time order, and the two newest rows share
 	// created_at to exercise the id DESC tiebreak behind created_at DESC.
 	rows := []model.KnowledgeRecord{
-		{SourceType: "frozen_spec", SourceID: 1, FeatureID: 5, Title: "mid", Content: "m", Checksum: "m", CreatedAt: base.Add(1 * time.Hour)},
-		{SourceType: "frozen_spec", SourceID: 2, FeatureID: 5, Title: "new-a", Content: "na", Checksum: "na", CreatedAt: base.Add(2 * time.Hour)},
+		{SourceType: "final_spec", SourceID: 1, FeatureID: 5, Title: "mid", Content: "m", Checksum: "m", CreatedAt: base.Add(1 * time.Hour)},
+		{SourceType: "final_spec", SourceID: 2, FeatureID: 5, Title: "new-a", Content: "na", Checksum: "na", CreatedAt: base.Add(2 * time.Hour)},
 		{SourceType: "release_pkg", SourceID: 9, FeatureID: 5, Title: "new-b", Content: "nb", Checksum: "nb", CreatedAt: base.Add(2 * time.Hour)},
-		{SourceType: "frozen_spec", SourceID: 3, FeatureID: 5, Title: "old", Content: "o", Checksum: "o", CreatedAt: base},
+		{SourceType: "final_spec", SourceID: 3, FeatureID: 5, Title: "old", Content: "o", Checksum: "o", CreatedAt: base},
 	}
 	for i := range rows {
 		created, err := s.SaveKnowledgeRecord(&rows[i])
@@ -105,7 +105,7 @@ func TestListKnowledgeRecordsOrdering(t *testing.T) {
 	}
 	// A different feature's newest row must not leak into feature 5's timeline.
 	if created, err := s.SaveKnowledgeRecord(&model.KnowledgeRecord{
-		SourceType: "frozen_spec", SourceID: 1, FeatureID: 6,
+		SourceType: "final_spec", SourceID: 1, FeatureID: 6,
 		Title: "other-feature", Content: "x", Checksum: "x", CreatedAt: base.Add(3 * time.Hour),
 	}); err != nil || !created {
 		t.Fatalf("other-feature row: created=%v err=%v", created, err)
@@ -131,9 +131,9 @@ func TestListBySource(t *testing.T) {
 	base := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
 
 	rows := []model.KnowledgeRecord{
-		{SourceType: "frozen_spec", SourceID: 1, FeatureID: 3, Title: "sr1-v1", Content: "a", Checksum: "a", CreatedAt: base},
-		{SourceType: "frozen_spec", SourceID: 1, FeatureID: 3, Title: "sr1-v2", Content: "b", Checksum: "b", CreatedAt: base.Add(1 * time.Hour)},
-		{SourceType: "frozen_spec", SourceID: 2, FeatureID: 3, Title: "sr2-v1", Content: "c", Checksum: "c", CreatedAt: base},
+		{SourceType: "final_spec", SourceID: 1, FeatureID: 3, Title: "sr1-v1", Content: "a", Checksum: "a", CreatedAt: base},
+		{SourceType: "final_spec", SourceID: 1, FeatureID: 3, Title: "sr1-v2", Content: "b", Checksum: "b", CreatedAt: base.Add(1 * time.Hour)},
+		{SourceType: "final_spec", SourceID: 2, FeatureID: 3, Title: "sr2-v1", Content: "c", Checksum: "c", CreatedAt: base},
 		{SourceType: "release_pkg", SourceID: 9, FeatureID: 3, Title: "rel9", Content: "d", Checksum: "d", CreatedAt: base},
 	}
 	for i := range rows {
@@ -149,10 +149,10 @@ func TestListBySource(t *testing.T) {
 		sourceID   int64
 		wantTitles []string
 	}{
-		{"two rows for sr=1", "frozen_spec", 1, []string{"sr1-v2", "sr1-v1"}},
-		{"one row for sr=2", "frozen_spec", 2, []string{"sr2-v1"}},
+		{"two rows for sr=1", "final_spec", 1, []string{"sr1-v2", "sr1-v1"}},
+		{"one row for sr=2", "final_spec", 2, []string{"sr2-v1"}},
 		{"one row for release r=9", "release_pkg", 9, []string{"rel9"}},
-		{"unknown source is empty", "frozen_spec", 7, nil},
+		{"unknown source is empty", "final_spec", 7, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -180,32 +180,28 @@ func (errEmbedder) Dim() int                        { return 8 }
 func (errEmbedder) Embed(string) ([]float32, error) { return nil, errors.New("embedder unavailable") }
 
 // seedSpecRow inserts one raw specs row; srID nil seeds the legacy NULL shard.
-func seedSpecRow(t *testing.T, s *Store, featureID int64, srID *int64, content string, version int, frozen bool) {
+func seedSpecRow(t *testing.T, s *Store, featureID int64, srID *int64, content string, version int, status string) {
 	t.Helper()
-	f := 0
-	if frozen {
-		f = 1
-	}
-	if err := s.db.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, frozen, created_at)
-		VALUES(?,?,?,?,?,?)`, featureID, srID, content, version, f, Now()).Error; err != nil {
+	if err := s.db.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, status, created_at)
+		VALUES(?,?,?,?,?,?)`, featureID, srID, content, version, status, Now()).Error; err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestLatestFrozenSpecShards(t *testing.T) {
+func TestLatestFinalSpecShards(t *testing.T) {
 	s := openKnowledgeStore(t)
 	sr1 := int64(1)
-	// Feature 9: sr=1 has v1 and v2 both frozen (highest frozen version wins); NULL-group rows
-	// are not shards and must be excluded. sr=2 has an unfrozen v1 only -> no row.
+	// Feature 9: sr=1 has v1 and v2 both final (highest final version wins); NULL-group rows
+	// are not shards and must be excluded. sr=2 has a reviewing v1 only -> no row.
 	sr2 := int64(2)
-	seedSpecRow(t, s, 9, &sr1, "sr1-v1", 1, true)
-	seedSpecRow(t, s, 9, &sr1, "sr1-v2", 2, true)
-	seedSpecRow(t, s, 9, &sr2, "sr2-v1", 1, false)
-	seedSpecRow(t, s, 9, nil, "null-v3", 3, true)
-	// Another feature's frozen shard must not leak into feature 9's result.
-	seedSpecRow(t, s, 10, &sr1, "other-feature", 5, true)
+	seedSpecRow(t, s, 9, &sr1, "sr1-v1", 1, "final")
+	seedSpecRow(t, s, 9, &sr1, "sr1-v2", 2, "final")
+	seedSpecRow(t, s, 9, &sr2, "sr2-v1", 1, "reviewing")
+	seedSpecRow(t, s, 9, nil, "null-v3", 3, "final")
+	// Another feature's final shard must not leak into feature 9's result.
+	seedSpecRow(t, s, 10, &sr1, "other-feature", 5, "final")
 
-	got, err := s.LatestFrozenSpecShards(9)
+	got, err := s.LatestFinalSpecShards(9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,8 +217,8 @@ func TestLatestFrozenSpecShards(t *testing.T) {
 func TestIndexKnowledgeRecordNoBackfillOnFailure(t *testing.T) {
 	s := openKnowledgeStore(t)
 	rec := &model.KnowledgeRecord{
-		SourceType: "frozen_spec", SourceID: 1, FeatureID: 4,
-		Title: "spec freeze v1", Content: "body", Checksum: "c1", EmbedderVer: LocalEmbedderVersion,
+		SourceType: "final_spec", SourceID: 1, FeatureID: 4,
+		Title: "spec final v1", Content: "body", Checksum: "c1", EmbedderVer: LocalEmbedderVersion,
 	}
 	if created, err := s.SaveKnowledgeRecord(rec); err != nil || !created {
 		t.Fatalf("save: created=%v err=%v", created, err)
@@ -316,7 +312,7 @@ func TestSweepPendingIndexRecordsCountsIndexed(t *testing.T) {
 	fakeVecTable(t, s)
 	s.SetEmbedder(okEmbedder{})
 	done := &model.KnowledgeRecord{
-		SourceType: "frozen_spec", SourceID: 1, FeatureID: 4,
+		SourceType: "final_spec", SourceID: 1, FeatureID: 4,
 		Title: "t1", Content: "c1", Checksum: "s1", EmbedderVer: LocalEmbedderVersion,
 	}
 	if _, err := s.SaveKnowledgeRecord(done); err != nil {
@@ -327,7 +323,7 @@ func TestSweepPendingIndexRecordsCountsIndexed(t *testing.T) {
 	}
 	for i, cs := range []string{"s2", "s3"} {
 		if _, err := s.SaveKnowledgeRecord(&model.KnowledgeRecord{
-			SourceType: "frozen_spec", SourceID: int64(i + 2), FeatureID: 4,
+			SourceType: "final_spec", SourceID: int64(i + 2), FeatureID: 4,
 			Title: "t", Content: "c", Checksum: cs, EmbedderVer: LocalEmbedderVersion,
 		}); err != nil {
 			t.Fatal(err)
@@ -355,8 +351,8 @@ func TestSweepPendingIndexRecords(t *testing.T) {
 	// OpenPlain — the app_chat_vec_chunks_vec insert fails and rolls back — and is left to e2e/manual checks.
 	for i, cs := range []string{"c1", "c2"} {
 		created, err := s.SaveKnowledgeRecord(&model.KnowledgeRecord{
-			SourceType: "frozen_spec", SourceID: int64(i + 1), FeatureID: 4,
-			Title: "spec freeze", Content: "body", Checksum: cs, EmbedderVer: LocalEmbedderVersion,
+			SourceType: "final_spec", SourceID: int64(i + 1), FeatureID: 4,
+			Title: "spec final", Content: "body", Checksum: cs, EmbedderVer: LocalEmbedderVersion,
 		})
 		if err != nil || !created {
 			t.Fatalf("seed %q: created=%v err=%v", cs, created, err)

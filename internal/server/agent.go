@@ -227,38 +227,38 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		return bodyErr(c, err)
 	}
 
-	// (1) Spec frozen: only a frozen version can serve as the dispatch baseline (prevents spec drift mid-run).
-	// With a shard reference spec_version may be omitted (latest frozen version of that shard); the legacy path requires it.
+	// (1) Spec finalized: only a final version can serve as the dispatch baseline (prevents spec drift mid-run).
+	// With a shard reference spec_version may be omitted (latest final version of that shard); the legacy path requires it.
 	var specContent string
 	specVersion := body.SpecVersion
 	if sr != nil {
 		if specVersion > 0 {
-			var frozen bool
-			specContent, frozen, err = s.St.GetSpecVersion(body.FeatureID, sr.ID, specVersion)
+			var status string
+			specContent, status, err = s.St.GetSpecVersion(body.FeatureID, sr.ID, specVersion)
 			if err != nil {
 				return bodyErr(c, err)
 			}
-			if !frozen {
-				return bodyErr(c, fmt.Errorf("spec shard not frozen (feature %d system requirement %d version %d), freeze it before dispatch",
-					body.FeatureID, sr.ID, specVersion))
+			if status != "final" {
+				return bodyErr(c, fmt.Errorf("spec not finalized (feature %d system requirement %d version %d is %q), finalize it before dispatch",
+					body.FeatureID, sr.ID, specVersion, status))
 			}
 		} else {
-			specContent, specVersion, err = s.St.LatestFrozenSpecShard(body.FeatureID, sr.ID)
+			specContent, specVersion, err = s.St.LatestFinalSpecShard(body.FeatureID, sr.ID)
 			if err != nil {
-				return bodyErr(c, fmt.Errorf("system requirement %d has no frozen spec shard (pass the B4 gate first): %v", sr.ID, err))
+				return bodyErr(c, fmt.Errorf("system requirement %d has no finalized spec (finalize it or pass the B4 gate first): %v", sr.ID, err))
 			}
 		}
 	} else {
 		if specVersion <= 0 {
 			return bodyErr(c, errors.New("feature_id, spec_version and repo_id are required and must be positive integers"))
 		}
-		var frozen bool
-		specContent, frozen, err = s.St.GetSpecVersion(body.FeatureID, 0, specVersion)
+		var status string
+		specContent, status, err = s.St.GetSpecVersion(body.FeatureID, 0, specVersion)
 		if err != nil {
 			return bodyErr(c, err)
 		}
-		if !frozen {
-			return bodyErr(c, fmt.Errorf("spec not frozen (feature %d version %d), freeze it before dispatch", body.FeatureID, specVersion))
+		if status != "final" {
+			return bodyErr(c, fmt.Errorf("spec not finalized (feature %d version %d is %q), finalize it before dispatch", body.FeatureID, specVersion, status))
 		}
 	}
 

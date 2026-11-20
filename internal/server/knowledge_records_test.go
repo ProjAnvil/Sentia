@@ -20,7 +20,7 @@ import (
 )
 
 // recordsFixture builds one project with two features. f1 gets three archive records: an indexed
-// frozen_spec (oldest) plus a same-timestamp pair (newest, ascending insert order) pinning the
+// final_spec (oldest) plus a same-timestamp pair (newest, ascending insert order) pinning the
 // created_at DESC, id DESC tiebreak; the pair's first row stays index-pending (indexed_at NULL).
 // f2 stays record-free for the empty-list case.
 func recordsFixture(t *testing.T, st *store.Store) (f1, f2 *model.Feature, old, tieA, tieB *model.KnowledgeRecord) {
@@ -51,9 +51,9 @@ func recordsFixture(t *testing.T, st *store.Store) (f1, f2 *model.Feature, old, 
 		}
 		return rec
 	}
-	old = mk("frozen_spec", 1, "归档功能 spec 冻结 v1", "# spec v1\n\nfirst freeze\n", base, &indexedAt)
+	old = mk("final_spec", 1, "归档功能 spec 定稿 v1", "# spec v1\n\nfirst final\n", base, &indexedAt)
 	tieA = mk("release_pkg", 7, "归档功能 发布包 v1", "release note v1\nrollback note v1\n", base.Add(time.Hour), nil)
-	tieB = mk("frozen_spec", 2, "归档功能 spec 冻结 v2", "# spec v2\n\nsecond freeze\n", base.Add(time.Hour), nil)
+	tieB = mk("final_spec", 2, "归档功能 spec 定稿 v2", "# spec v2\n\nsecond final\n", base.Add(time.Hour), nil)
 	return f1, f2, old, tieA, tieB
 }
 
@@ -144,8 +144,8 @@ func TestFeatureRecordsList(t *testing.T) {
 			t.Errorf("列表行缺字段 %s: %v", k, first)
 		}
 	}
-	if first["source_type"] != "frozen_spec" || first["indexed_at"] != nil {
-		t.Errorf("tieB 行 source_type/indexed_at = %v/%v（期望 frozen_spec / nil 待索引）", first["source_type"], first["indexed_at"])
+	if first["source_type"] != "final_spec" || first["indexed_at"] != nil {
+		t.Errorf("tieB 行 source_type/indexed_at = %v/%v（期望 final_spec / nil 待索引）", first["source_type"], first["indexed_at"])
 	}
 	if last["indexed_at"] == nil {
 		t.Errorf("old 行 indexed_at 应非空（已入索引）: %v", last)
@@ -176,8 +176,8 @@ func TestFeatureRecordDetail(t *testing.T) {
 			t.Errorf("详情缺字段 %s: %v", k, row)
 		}
 	}
-	if row["title"] != old.Title || row["source_type"] != "frozen_spec" {
-		t.Errorf("title/source_type = %v/%v（期望 %v/frozen_spec）", row["title"], row["source_type"], old.Title)
+	if row["title"] != old.Title || row["source_type"] != "final_spec" {
+		t.Errorf("title/source_type = %v/%v（期望 %v/final_spec）", row["title"], row["source_type"], old.Title)
 	}
 
 	// Cross-feature recordId: the row exists but belongs to f1, asked under f2 → NOT_FOUND.

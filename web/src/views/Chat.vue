@@ -257,6 +257,7 @@ import { toast } from '../ui/feedback'
 import { jumpEntity } from '../ui/jump'
 import { cachedEntityKeyOf } from '../ui/entityKeys'
 import { renderMarkdown } from '../ui/markdown'
+import { useMermaidIn } from '../ui/useMermaid'
 import { useChatStream, type StreamCitation } from '../ui/useChatStream'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { rbacDeniedText } from '../ui/labels'
@@ -272,6 +273,11 @@ const messages = ref<any[]>([])
 const currentSession = ref<number>(0)
 const question = ref('')
 const msgBox = ref<HTMLElement>()
+// Mermaid fences in assistant bubbles (2026-11-20): the scroll box doubles as the
+// render root. The source keys on message content lengths so streaming deltas
+// (in-place `content +=`) re-run too — intermediate fence states simply fail parse
+// and keep their text until the final delta lands (renderMermaidIn retries fresh nodes).
+useMermaidIn(msgBox, () => messages.value.map((m) => m.content?.length ?? 0).join(','))
 
 // B7: openSession loading/error states + placeholder session
 const opening = ref(false)

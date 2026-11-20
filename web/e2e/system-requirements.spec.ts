@@ -1,16 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
 import { login, PM, authHeaders, tableRows, unwrap } from './helpers'
 
-// 系统需求页（sidebar IA spec §3/§5，S6）：全局 feature×repo 需求单元列表 + 执行中筛选视图。
-// 交付档案 seed（knowledge-archive T5）为归档前置直写了一条分片（余额查询与缓存失效）——
-// 首用例先清掉它再断言空态引导文案；第二用例经 API 造一条真实分片，覆盖行渲染/行点击跳转/
-// 筛选行为/Feature 执行 tab（用例间串行，造数用例必须排在空态用例之后）。
-// 单文件重跑安全（S6 review minor）：reuseExistingServer 复用存活后端时旧分片会残留——
-// 造数标题带 Date.now 后缀避免 strict-mode 多行命中，且每个用例开头按前缀清掉历史残留。
-// 2026-11-19 加厚批次：demo 种子现带 16 条分片（showcase 三分片 + volume 批次），空态用例
-// 改为全删——本文件字母序（s-y）在 showcase/shards/kanban/implementation 之后，先到的断言
-// 已消费完种子分片，这里清场不影响它们。
-const SR_PREFIX = 'e2e 余额查询分片'
+// 系统需求页（2026-11-20 概念统一）：系统需求即 spec 文档，行点击打开右侧 DetailPanel
+// （版本历史 + 定稿动作，详见 docs.spec.ts）。本文件覆盖：空态引导、行渲染投影、
+// FeatureDetail 执行 tab。造数用例清场与重跑安全沿用旧约定（字母序：本文件在
+// docs/showcase/kanban/implementation 之后运行，清掉种子分片不影响它们）。
 async function cleanupE2eShards(page: Page) {
   const h = await authHeaders(page)
   const list = (await page.request.get('/api/system-requirements', { headers: h }).then(unwrap)) as any[]
@@ -25,27 +19,27 @@ test.describe('系统需求页', () => {
     await cleanupE2eShards(page)
     const nav = page.getByRole('navigation', { name: '主导航' })
 
-    // 研发流程组新成员：业务需求之后、测试用例之前（spec §2 顺序）
+    // 研发流程组（2026-11-20）：业务需求之后是 系统需求 → 任务 → 测试用例
     await nav.getByRole('link', { name: '系统需求', exact: true }).click()
     await expect(page).toHaveURL(/\/system-requirements$/)
     await expect(page.locator('header span.font-semibold')).toHaveText('系统需求')
     const flowTexts = await nav.locator('li:not([class*="menu-title"]) a').allInnerTexts()
-    const flow = flowTexts.filter((t) => ['版本规划', '业务需求', '系统需求', '测试用例', '发布记录'].includes(t))
-    expect(flow).toEqual(['版本规划', '业务需求', '系统需求', '测试用例', '发布记录'])
+    const flow = flowTexts.filter((t) =>
+      ['版本规划', '业务需求', '系统需求', '任务', '测试用例', '发布记录'].includes(t))
+    expect(flow).toEqual(['版本规划', '业务需求', '系统需求', '任务', '测试用例', '发布记录'])
 
-    // demo 无系统需求 → spec §5 空态引导「在业务需求详情中拆分系统需求」+ 去业务需求入口
+    // demo 无系统需求 → 空态引导「在业务需求详情中拆分系统需求」+ 去业务需求入口
     await expect(tableRows(page)).toHaveCount(0)
-    const empty = page.locator('table tbody td[colspan="6"]')
+    const empty = page.locator('table tbody td[colspan="5"]')
     await expect(empty).toContainText('还没有系统需求——在业务需求详情中拆分系统需求')
     await empty.getByRole('button', { name: '去业务需求' }).click()
     await expect(page).toHaveURL(/\/features$/)
   })
 
-  test('API 造数：列表行渲染、执行中筛选、行点击 → FeatureDetail 系统需求 tab', async ({ page }) => {
+  test('API 造数：列表行渲染（投影 + 未生成状态）+ 行点击 → DetailPanel', async ({ page }) => {
     await login(page, PM)
     const h = await authHeaders(page)
-    // 单文件重跑安全：Date.now 后缀保证标题唯一，避免同名多行触发 strict-mode
-    const title = `${SR_PREFIX} ${Date.now()}`
+    const title = `e2e 系统需求行 ${Date.now()}`
 
     // demo：feature「对公账户余额查询」（PM 为项目 owner，prd:write 过项目门）+ repo core-banking
     const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
@@ -61,27 +55,23 @@ test.describe('系统需求页', () => {
       .then(unwrap)
     expect(created.id).toBeTruthy()
 
-    // 全部视图：行带 Feature/Repo/SR 标题投影与计数字段
+    // 行渲染：标题 / 业务需求（feature 投影）/ 所属微服务 / 状态（未生成 → —）
     await page.goto('/system-requirements')
     const row = page.locator('table tbody tr', { hasText: title })
     await expect(row).toBeVisible()
     await expect(row).toContainText('对公账户余额查询')
     await expect(row).toContainText('core-banking')
-    await expect(row).toContainText('0') // spec 版本数 / 在跑数均为 0
+    await expect(row).toContainText('—')
 
-    // 执行中筛选（view=executions）：无在跑 pipeline → 分片被过滤，走「当前过滤条件下」空态
-    await page.getByTestId('sysreq-view').selectOption('executions')
-    await expect(page).toHaveURL(/\/system-requirements\?view=executions$/)
-    await expect(row).toHaveCount(0)
-    await expect(page.locator('table tbody td[colspan="6"]')).toContainText('当前过滤条件下没有系统需求')
-    // 切回全部：行恢复
-    await page.getByTestId('sysreq-view').selectOption('all')
-    await expect(row).toBeVisible()
-
-    // 行点击 → /projects/:pkey/features/:fkey?tab=sysreq，FeatureDetail 预选「系统需求」tab（查询参数消费后移除）
+    // 行点击 → 右侧 DetailPanel（spec 文档浏览器，不再跳转功能页）
     await row.click()
-    await expect(page).toHaveURL(new RegExp(`/projects/P\\d+/features/F\\d+(\\?tab=sysreq)?$`))
-    await expect(page.getByRole('tab', { name: '系统需求' })).toHaveAttribute('aria-selected', 'true')
+    const panel = page.locator('[data-testid="detail-panel"]')
+    await expect(panel).toBeVisible()
+    await expect(panel).toContainText(title)
+    await expect(panel).toContainText('core-banking')
+    await panel.getByRole('button', { name: '收起详情' }).click()
+
+    await page.request.delete(`/api/system-requirements/${created.id}`, { headers: h })
   })
 
   test('FeatureDetail 执行 tab：空态文案 + 新建入口预选 feature', async ({ page }) => {

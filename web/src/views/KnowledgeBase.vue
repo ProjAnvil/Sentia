@@ -161,18 +161,22 @@
                 @click="startCreate(k)"
               >+ {{ t('kb.createMissing', { kind: k }) }}</DeniedButton>
             </div>
-            <!-- Edit mode (design B-2): the in-place markdown source editor replaces the rendered view;
+            <!-- Edit mode (design B-2): the unified Vditor markdown editor replaces the rendered view
+                 (ruling #4 — its input events drive the draft, so the dirty guard keeps working);
                  tab/repo/project switches while dirty go through confirmDialog (discard guard) -->
-            <textarea
+            <MarkdownEditor
               v-if="editingActive"
               v-model="draft"
-              class="textarea textarea-bordered font-mono text-xs w-full min-h-[40vh]"
+              min-height="40vh"
+              testid="md-editor-kb"
               :aria-label="t('kb.editDocTitle')"
-            ></textarea>
+            />
             <!-- md rendering (sidebar IA §14.10): S8 markdown.ts — escape-first XSS-safe renderer,
-                 fenced blocks become pre/code with whitespace preserved; .md-body global styles (style.css) -->
+                 fenced blocks become pre/code with whitespace preserved; .md-body global styles (style.css).
+                 Mermaid fences render in-place (2026-11-20) via the useMermaid watcher -->
             <div
               v-else
+              ref="mdRef"
               class="md-body max-h-[55vh] overflow-auto rounded border border-base-200 bg-base-100 p-3"
               v-html="renderedDoc"
             ></div>
@@ -190,6 +194,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { renderMarkdown } from '../ui/markdown'
+import { useMermaid } from '../ui/useMermaid'
 import { useDebouncedSearch } from '../ui/useDebouncedSearch'
 import { useDirtyConfirm } from '../ui/useDirtyConfirm'
 import { confirmDialog, toast } from '../ui/feedback'
@@ -200,6 +205,7 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import Icon from '../ui/Icon.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import MarkdownEditor from '../ui/MarkdownEditor.vue'
 
 interface KBDocItem {
   kind: string
@@ -558,6 +564,9 @@ async function switchRepo(id: number) {
   activeRepoId.value = id
 }
 
-// md rendering (§14.10): renderMarkdown is escape-first XSS-safe (see ui/markdown.ts), v-html is fine here
+// md rendering (§14.10): renderMarkdown is escape-first XSS-safe (see ui/markdown.ts), v-html is fine here.
+// Mermaid fences in the rendered doc (2026-11-20): the container ref re-runs the
+// renderer after every content/remount change (idempotent, already-drawn diagrams skip).
 const renderedDoc = computed(() => renderMarkdown(activeDoc.value?.content || ''))
+const { mdRef } = useMermaid(() => renderedDoc.value)
 </script>

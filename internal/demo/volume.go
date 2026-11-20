@@ -151,18 +151,32 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 		}
 		srIDs[i] = sr.ID
 		if sh.Spec != "" {
-			if _, err := st.SaveSpec(f.ID, sr.ID, sh.Spec, false); err != nil {
+			if _, err := st.SaveSpec(f.ID, sr.ID, sh.Spec); err != nil {
 				return nil, err
 			}
 			if fx.RunMode == "done" || fx.RunMode == "running" {
-				// completed/in-flight past B4: the gate-frozen history (frozen v1 + draft v2)
-				if _, err := st.SaveSpec(f.ID, sr.ID, sh.Spec, true); err != nil {
+				// completed/in-flight past B4: the gate finalized v1 (FinalizeSpec is the only
+				// path to final — the gate approve IS the human action in the fabricated history).
+				if err := st.FinalizeSpec(f.ID, sr.ID); err != nil {
 					return nil, err
+				}
+				if fx.RunMode == "running" {
+					// in-flight revision cycle: a newer reviewing draft v2 rides on top
+					if _, err := st.SaveSpec(f.ID, sr.ID, sh.SpecV2); err != nil {
+						return nil, err
+					}
 				}
 			}
 			if sh.Plan != "" {
 				if _, err := st.SavePlan(f.ID, sr.ID, sh.Plan); err != nil {
 					return nil, err
+				}
+				// Plans share the reviewing|final states (2026-11-20): finalized when the B5
+				// gate has passed in the fabricated history — done runs, or runs with B5 done.
+				if fx.RunMode == "done" || (fx.RunMode == "running" && stepOf(fx.RunNode) >= stepOf("B5")) {
+					if err := st.FinalizePlan(f.ID, sr.ID); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}
@@ -207,14 +221,14 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 			return nil, err
 		}
 		if fx.ArchiveKnowledge {
-			frozen, err := st.LatestFrozenSpecShards(f.ID)
+			finals, err := st.LatestFinalSpecShards(f.ID)
 			if err != nil {
 				return nil, err
 			}
-			for i := range frozen {
-				sh := frozen[i]
-				rec := &model.KnowledgeRecord{SourceType: "frozen_spec", SourceID: sh.SystemRequirementID, FeatureID: f.ID,
-					Title:   fmt.Sprintf(b.kbSpecFrozenFmt, fx.Title, sh.Version),
+			for i := range finals {
+				sh := finals[i]
+				rec := &model.KnowledgeRecord{SourceType: "final_spec", SourceID: sh.SystemRequirementID, FeatureID: f.ID,
+					Title:   fmt.Sprintf(b.kbSpecFinalFmt, fx.Title, sh.Version),
 					Content: sh.Content, Checksum: contentChecksum(sh.Content), EmbedderVer: store.LocalEmbedderVersion}
 				if err := saveAndIndexKnowledge(st, rec); err != nil {
 					return nil, err

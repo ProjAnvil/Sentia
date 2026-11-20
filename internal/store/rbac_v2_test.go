@@ -141,11 +141,11 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 		}
 	}
 	// sidebar IA spec D2: dashboard disabled in the registry → invisible to everyone.
-	// S6 (spec §4): pipelines joins it — the list page redirects to /system-requirements?view=executions.
+	// S6 (spec §4): pipelines joins it — the list page redirects to the tasks page (2026-11-20).
 	if has(devMenus, "dashboard") || has(devMenus, "pipelines") {
 		t.Fatalf("dashboard/pipelines 已下线（enabled=false, spec D2/§4）: %+v", devMenus)
 	}
-	for _, k := range []string{"sprints", "features", "system-requirements", "specs", "plans", "test-cases", "releases", "chat", "workflows", "implementation", "apis", "probes", "knowledge-base"} {
+	for _, k := range []string{"sprints", "features", "system-requirements", "tasks", "test-cases", "releases", "chat", "workflows", "implementation", "apis", "probes", "knowledge-base"} {
 		if !has(devMenus, k) {
 			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
 		}
@@ -155,8 +155,8 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 	if has(devMenus, "templates") {
 		t.Fatalf("dev 不应见 templates（template:write 收口, 2026-11-20）: %+v", devMenus)
 	}
-	// main.dev in-group ordering (2026-11-19 IA: system-requirements → specs → plans)
-	devOrder := []string{"system-requirements", "specs", "plans", "implementation"}
+	// main.dev in-group ordering (2026-11-20 IA: system-requirements → tasks → implementation)
+	devOrder := []string{"system-requirements", "tasks", "implementation"}
 	last := -1
 	for _, k := range devOrder {
 		for _, m := range devMenus {

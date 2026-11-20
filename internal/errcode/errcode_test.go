@@ -66,7 +66,7 @@ var specTable = []struct {
 	{"SPRINT_NOT_FOUND", 404, "sprint not found"},
 	{"SYSREQ_NOT_FOUND", 404, "system requirement not found"},
 	{"SPEC_VERSION_NOT_FOUND", 404, "spec version not found"},
-	{"SPEC_NOT_FROZEN", 409, "shard has no frozen spec"},
+	{"SPEC_NOT_FINAL", 409, "spec is not finalized (reviewing)"},
 	{"ARTIFACT_REPORT_MISSING", 409, "stage report missing: {kind}"},
 	{"ARTIFACT_SPEC_MISSING", 409, "spec artifact missing"},
 	{"ARTIFACT_PLAN_MISSING", 409, "plan artifact missing"},

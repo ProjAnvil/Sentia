@@ -166,6 +166,13 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .md-body a { color: var(--color-primary, #3b82f6); text-decoration: underline; text-underline-offset: 2px; }
+/* Mermaid diagram fences (2026-11-20): a rendered SVG centers in its frame; a fence
+ * mermaid could not parse keeps its escaped source and shows a muted dashed frame. */
+.md-body pre.mermaid { text-align: center; }
+.md-body pre.mermaid[data-mermaid-failed] {
+  border: 1px dashed var(--color-base-300, #d4d4d4);
+  text-align: start;
+}
 
 /* ---------- Shiki dual themes (Task 4A CodeViewer) ----------
  * codeToHtml with defaultColor:false emits --shiki-light / --shiki-dark CSS variables;

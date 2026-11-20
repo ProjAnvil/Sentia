@@ -174,11 +174,11 @@ const (
 // devColumn maps a shard row to its Dev column id (spec §2.2): pipeline presence wins over
 // the plan stage once a pipeline exists (the pipeline is the execution of that plan).
 func devColumn(it SysReqListItem) string {
-	if it.SpecVersionCount == 0 {
+	if !it.HasSpec {
 		return KanbanDevColumnNoSpec
 	}
 	if it.LatestPipelineID == 0 {
-		if it.PlanVersionCount == 0 {
+		if !it.HasPlan {
 			return KanbanDevColumnSpec
 		}
 		return KanbanDevColumnPlan
@@ -198,7 +198,7 @@ func devColumn(it SysReqListItem) string {
 // global shard list query plus the plan-version projection; route lands on the feature's
 // spec tab with the shard focused. mineID filters to the shard's assignee (spec §4).
 func (s *Store) KanbanDevBoard(projectIDs []int64, all bool, mineID int64) ([]KanbanCard, error) {
-	list, err := s.ListSystemRequirementsGlobal(projectIDs, all, false)
+	list, err := s.ListSystemRequirementsGlobal(projectIDs, all, "spec")
 	if err != nil {
 		return nil, err
 	}

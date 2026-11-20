@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { login, PM, authHeaders, unwrap, featureUrlOf } from './helpers'
+import { login, PM, authHeaders, unwrap, featureUrlOf, fillMd } from './helpers'
 
 // Spec tab e2e seeding (batch3 task E step 9): a fresh shard + two spec versions are
 // planted through the API (POST system-requirements + PUT /spec with system_requirement_id).
@@ -64,9 +64,7 @@ test.describe('功能详情', () => {
     // 进入编辑并改动草稿（tablist 工具条上的编辑按钮，区别于需求行的编辑）
     const toolbar = page.getByRole('tablist').locator('../..') // tablist → overflow 盒 → 工具条
     await toolbar.getByRole('button', { name: '编辑', exact: true }).click()
-    const draft = page.locator('textarea.font-mono')
-    await expect(draft).toBeVisible()
-    await draft.fill('# e2e-fd-dirty-route-leave-marker')
+    await fillMd(page, '# e2e-fd-dirty-route-leave-marker', 'md-editor-spec')
 
     // 侧栏离开 → confirmDialog；取消后留在功能详情且草稿原样
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '业务需求', exact: true }).click()
@@ -74,12 +72,12 @@ test.describe('功能详情', () => {
     await expect(dlg).toContainText('未保存')
     await dlg.getByRole('button', { name: '取消' }).click()
     await expect(page).toHaveURL(/\/projects\/P\d+\/features\/F\d+$/)
-    await expect(page.locator('textarea.font-mono')).toHaveValue('# e2e-fd-dirty-route-leave-marker')
+    await expect(page.getByTestId('md-editor-spec').locator('pre[contenteditable="true"]:visible')).toContainText('e2e-fd-dirty-route-leave-marker')
   })
 
   // Step-9 split coverage (§9.4 shard groups + A2 compare): the group/version selects
   // and the compare entry live in the shell toolbar; SpecTab owns the compare UI.
-  test('spec 分组切换 + 版本对比：shard 组选择 → 版本下拉/对比可见，compare 渲染 diff；分片组直接可编辑', async ({ page }) => {
+  test('spec 分组切换 + 版本对比：SR 组选择 → 版本下拉/对比可见，compare 渲染 diff；系统需求组直接可编辑', async ({ page }) => {
     await login(page, PM)
     await cleanupE2eSpecShards(page)
     const h = await authHeaders(page)
@@ -108,7 +106,7 @@ test.describe('功能详情', () => {
     try {
       // spec tab is the default; land on the seeded shard group (§9.4 label: repo · SR title)
       await page.goto(await featureUrlOf(page, h, feature.id))
-      const groupSel = page.getByRole('combobox', { name: 'spec 分组（系统需求分片）' })
+      const groupSel = page.getByRole('combobox', { name: 'spec 分组（系统需求）' })
       await expect(groupSel).toBeVisible()
       await groupSel.selectOption({ label: `core-banking · ${title}` })
 

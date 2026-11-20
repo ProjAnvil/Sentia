@@ -17,7 +17,7 @@ test.describe('侧栏导航', () => {
     const texts = await nav.evaluate((el) => Array.from(el.querySelectorAll('a')).map((a) => (a.textContent || '').trim()))
     expect(texts[0]).toBe('问答')
     expect(texts[1]).toBe('工作流')
-    for (const want of ['版本规划', '业务需求', '系统需求', 'Spec 文档', 'Plan 文档', '测试用例', '缺陷管理', '发布记录', 'API 接口', '服务与代码库', '知识库']) {
+    for (const want of ['版本规划', '业务需求', '系统需求', '任务', '测试用例', '缺陷管理', '发布记录', 'API 接口', '服务与代码库', '知识库']) {
       expect(texts).toContain(want)
     }
     // 分组标签 li.menu-title（非链接）：五模块 + 元数据（rail 无 sr-only 的可见态）

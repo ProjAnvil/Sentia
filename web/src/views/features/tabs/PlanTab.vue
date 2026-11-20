@@ -14,6 +14,7 @@ import { errMsg } from '../../../api/http'
 import { savePlan as savePlanApi } from '../../../api/features'
 import { toast } from '../../../ui/feedback'
 import { useDirtyConfirm } from '../../../ui/useDirtyConfirm'
+import MarkdownEditor from '../../../ui/MarkdownEditor.vue'
 import { FeatureDetailKey } from '../useFeatureDetail'
 
 const { t } = useI18n()
@@ -99,6 +100,10 @@ defineExpose({ planShardSR, editingPlan, editPlan, savePlan, confirmDiscard: pla
       :title="planShardLabel(p)"
     >{{ planShardLabel(p) }}</span>
   </div>
-  <textarea v-if="editingPlan" v-model="planDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
+  <!-- Plan draft editor (ruling #4): the unified Vditor markdown editor — its input events
+       drive planDraft, so the dirty guard keeps working unchanged. docType/docId wire the
+       save-target SR's asset folder (image upload/paste → relative refs, docs-assets ruling);
+       planShardSR=0 (no shard) keeps the plain editor without the upload affordance -->
+  <MarkdownEditor v-if="editingPlan" v-model="planDraft" doc-type="plan" :doc-id="planShardSR" min-height="320px" testid="md-editor-plan" />
   <pre v-else class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ artifacts.plan || t('fd.none') }}</pre>
 </template>

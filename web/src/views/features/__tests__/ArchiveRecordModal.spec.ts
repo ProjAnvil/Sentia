@@ -35,8 +35,8 @@ const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 
 const REC: FeatureRecord = {
   id: 2,
-  source_type: 'frozen_spec',
-  title: '对公账户余额查询 spec 冻结 v2',
+  source_type: 'final_spec',
+  title: '对公账户余额查询 spec 定稿 v2',
   created_at: '2026-11-11 10:00',
   indexed_at: null, // list projection says pending; the detail response refreshes it
 }
@@ -89,7 +89,7 @@ describe('ArchiveRecordModal', () => {
     // meta row: type badge + created_at + indexed badge (detail refreshes indexed_at → indexed badge flips)
     const meta = w.find('[data-testid="archive-record-meta"]')
     expect(meta.exists()).toBe(true)
-    expect(meta.text()).toContain('spec 冻结')
+    expect(meta.text()).toContain('spec 定稿')
     expect(meta.text()).toContain('2026-11-11 10:00')
     expect(meta.text()).toContain('已入索引')
   })

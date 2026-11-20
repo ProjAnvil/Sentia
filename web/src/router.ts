@@ -17,12 +17,13 @@ const routes: RouteRecordRaw[] = [
       { path: 'projects/:pkey/features/:fkey', component: () => import('./views/FeatureDetail.vue') },
       { path: 'projects/:pkey/defects/:dkey', component: () => import('./views/DefectDetail.vue') },
       { path: 'projects/:pkey/pipelines/:plkey', component: () => import('./views/PipelineDetail.vue') },
-      // System requirements page (sidebar IA §5): global list of feature×repo requirement units; ?view=executions = running view
+      // System requirements page (docs-unification 2026-11-20): a system requirement IS its spec
+      // document — the unified docs browser (spec kind); ?sr=<SR key> opens a row's detail panel
       { path: 'system-requirements', component: () => import('./views/SystemRequirements.vue') },
-      // Global shard-version list pages (sidebar IA 2026-11-19, dev module): read-only spec/plan browsing
-      { path: 'specs', component: () => import('./views/shards/SpecsView.vue') },
-      { path: 'plans', component: () => import('./views/shards/PlansView.vue') },
-      // Implementation page (dev module, 2026-11-19): my assigned spec/plan shards + one-click dispatch
+      // Tasks page (docs-unification 2026-11-20): the plan documents of system requirements —
+      // the same unified docs browser (plan kind)
+      { path: 'tasks', component: () => import('./views/Tasks.vue') },
+      // Implementation page (dev module, 2026-11-19): my assigned system requirements + one-click dispatch
       { path: 'implementation', component: () => import('./views/Implementation.vue') },
       // Workflows page (2026-11-15): the global B1-B8 run list — waiting gates first,
       // expandable chain per run, gate assignment (approval itself stays on FeatureDetail)
@@ -30,10 +31,11 @@ const routes: RouteRecordRaw[] = [
       // Group kanban boards (2026-11-19-kanban-group-board): role-perspective read-only
       // staging of BR/SR/DF lifecycles; ?view=pm|dev|qa & ?mine=1 carry the board state.
       { path: 'kanban', component: () => import('./views/Kanban.vue') },
-      // sidebar IA §4: the global /pipelines list migrates into system-requirements' executions
-      // view; the route redirects (old addresses/bookmarks keep working). /pipelines/new stays a
-      // real route; pipeline detail lives at /projects/:pkey/pipelines/:plkey (human-key cutover).
-      { path: 'pipelines', redirect: { path: '/system-requirements', query: { view: 'executions' } } },
+      // sidebar IA §4 → docs-unification 2026-11-20: the global /pipelines list address lands on
+      // the system-requirements docs page (the executions view param is dead — users don't care
+      // about running-pipeline counts). /pipelines/new stays a real route; pipeline detail lives
+      // at /projects/:pkey/pipelines/:plkey (human-key cutover).
+      { path: 'pipelines', redirect: '/system-requirements' },
       // /pipelines/new stays a flat route (the wizard is project-agnostic until a feature is
       // picked); the detail route moved to /projects/:pkey/pipelines/:plkey above.
       { path: 'pipelines/new', component: () => import('./views/PipelinesNew.vue') },

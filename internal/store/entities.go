@@ -1127,25 +1127,19 @@ func (s *Store) LatestAcceptanceReport(featureID int64) (string, error) {
 
 // SaveSpec stores a new spec version (material-linkage spec §9.4 a): writes the given system-requirement
 // shard, version incrementing within the shard. systemRequirementID<=0 is rejected — specs hang on
-// system-requirement shards only, there is no feature-level whole-document scope. freeze=true first
-// freezes unfrozen versions in that scope.
-func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, freeze bool) (int, error) {
+// system-requirement shards only, there is no feature-level whole-document scope. Every save lands
+// as a NEW reviewing version (2026-11-20 ruling: only humans finalize, via FinalizeSpec).
+func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string) (int, error) {
 	if systemRequirementID <= 0 {
 		return 0, fmt.Errorf("SaveSpec: systemRequirementID must be > 0 (specs hang on system-requirement shards)")
 	}
 	var version int
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if freeze {
-			if err := tx.Exec(`UPDATE app_flow_specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ? AND frozen = 0`,
-				featureID, systemRequirementID).Error; err != nil {
-				return err
-			}
-		}
 		var maxVer int
 		tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM app_flow_specs WHERE feature_id = ? AND system_requirement_id = ?`,
 			featureID, systemRequirementID).Scan(&maxVer)
 		version = maxVer + 1
-		return tx.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, frozen, created_at) VALUES(?,?,?,?,0,?)`,
+		return tx.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, status, created_at) VALUES(?,?,?,?,'reviewing',?)`,
 			featureID, systemRequirementID, content, version, Now()).Error
 	})
 	if err != nil {
@@ -1154,20 +1148,21 @@ func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string, f
 	return version, nil
 }
 
-// FreezeSpec freezes the given shard's latest version (called per shard when the B4 gate passes).
-func (s *Store) FreezeSpec(featureID, systemRequirementID int64) error {
+// FinalizeSpec flips the given shard's latest spec version to final (the human-only
+// reviewing→final transition; called by the doc finalize endpoint and per shard at the B4 gate).
+func (s *Store) FinalizeSpec(featureID, systemRequirementID int64) error {
 	if systemRequirementID <= 0 {
-		return fmt.Errorf("FreezeSpec: systemRequirementID must be > 0")
+		return fmt.Errorf("FinalizeSpec: systemRequirementID must be > 0")
 	}
-	return s.db.Exec(`UPDATE app_flow_specs SET frozen = 1 WHERE feature_id = ? AND system_requirement_id = ?
+	return s.db.Exec(`UPDATE app_flow_specs SET status = 'final' WHERE feature_id = ? AND system_requirement_id = ?
 	  AND version = (SELECT MAX(version) FROM app_flow_specs WHERE feature_id = ? AND system_requirement_id = ?)`,
 		featureID, systemRequirementID, featureID, systemRequirementID).Error
 }
 
-// FreezeAllSpecShards freezes shard by shard (spec §9.4 b): freezes the latest version of every
-// system-requirement shard under the feature; called by the engine when the B4 gate passes.
-func (s *Store) FreezeAllSpecShards(featureID int64) error {
-	return s.db.Exec(`UPDATE app_flow_specs SET frozen = 1 WHERE feature_id = ?
+// FinalizeAllSpecShards finalizes shard by shard (spec §9.4 b): flips the latest version of every
+// system-requirement shard under the feature to final; called by the engine when the B4 gate passes.
+func (s *Store) FinalizeAllSpecShards(featureID int64) error {
+	return s.db.Exec(`UPDATE app_flow_specs SET status = 'final' WHERE feature_id = ?
 	  AND system_requirement_id IS NOT NULL
 	  AND version = (SELECT MAX(s2.version) FROM app_flow_specs s2
 	    WHERE s2.feature_id = app_flow_specs.feature_id
@@ -1177,25 +1172,26 @@ func (s *Store) FreezeAllSpecShards(featureID int64) error {
 
 // LatestSpec returns the latest spec: systemRequirementID>0 takes that shard's latest version;
 // 0 takes the latest row under the feature regardless of shard (aggregate views).
-func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string, version int, frozen bool, err error) {
+func (s *Store) LatestSpec(featureID, systemRequirementID int64) (content string, version int, status string, err error) {
 	var row struct {
 		Content string
 		Version int
-		Frozen  int
+		Status  string
 	}
-	q := s.db.Table("app_flow_specs").Select("content, version, frozen").Where("feature_id = ?", featureID)
+	q := s.db.Table("app_flow_specs").Select("content, version, status").Where("feature_id = ?", featureID)
 	if systemRequirementID > 0 {
 		q = q.Where("system_requirement_id = ?", systemRequirementID)
 	}
 	err = q.Order("version DESC, id DESC").Limit(1).Scan(&row).Error
 	if err != nil || row.Version == 0 {
-		return "", 0, false, errors.New("no spec")
+		return "", 0, "", errors.New("no spec")
 	}
-	return row.Content, row.Version, row.Frozen == 1, nil
+	return row.Content, row.Version, row.Status, nil
 }
 
 // SavePlan stores a new plan version (spec §9.4 g): writes the given shard's plan, version
 // incrementing within the shard. systemRequirementID<=0 is rejected — plans hang on shards only.
+// Every save lands as a NEW reviewing version (2026-11-20 ruling: only humans finalize).
 func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (int, error) {
 	if systemRequirementID <= 0 {
 		return 0, fmt.Errorf("SavePlan: systemRequirementID must be > 0 (plans hang on system-requirement shards)")
@@ -1203,11 +1199,33 @@ func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (
 	var maxVer int
 	s.db.Table("app_flow_plans").Select("COALESCE(MAX(version), 0)").
 		Where("feature_id = ? AND system_requirement_id = ?", featureID, systemRequirementID).Scan(&maxVer)
-	if err := s.db.Exec(`INSERT INTO app_flow_plans(feature_id, system_requirement_id, content, version, created_at) VALUES(?,?,?,?,?)`,
+	if err := s.db.Exec(`INSERT INTO app_flow_plans(feature_id, system_requirement_id, content, version, status, created_at) VALUES(?,?,?,?,'reviewing',?)`,
 		featureID, systemRequirementID, content, maxVer+1, Now()).Error; err != nil {
 		return 0, err
 	}
 	return maxVer + 1, nil
+}
+
+// FinalizePlan flips the given shard's latest plan version to final (the human-only
+// reviewing→final transition; called by the doc finalize endpoint and at the B5 gate).
+func (s *Store) FinalizePlan(featureID, systemRequirementID int64) error {
+	if systemRequirementID <= 0 {
+		return fmt.Errorf("FinalizePlan: systemRequirementID must be > 0")
+	}
+	return s.db.Exec(`UPDATE app_flow_plans SET status = 'final' WHERE feature_id = ? AND system_requirement_id = ?
+	  AND version = (SELECT MAX(version) FROM app_flow_plans WHERE feature_id = ? AND system_requirement_id = ?)`,
+		featureID, systemRequirementID, featureID, systemRequirementID).Error
+}
+
+// FinalizeAllPlanShards finalizes the latest plan version of every system-requirement shard
+// under the feature; called by the engine when the B5 gate passes (mirrors FinalizeAllSpecShards).
+func (s *Store) FinalizeAllPlanShards(featureID int64) error {
+	return s.db.Exec(`UPDATE app_flow_plans SET status = 'final' WHERE feature_id = ?
+	  AND system_requirement_id IS NOT NULL
+	  AND version = (SELECT MAX(s2.version) FROM app_flow_plans s2
+	    WHERE s2.feature_id = app_flow_plans.feature_id
+	      AND s2.system_requirement_id = app_flow_plans.system_requirement_id)`,
+		featureID).Error
 }
 
 // LatestPlan returns the latest plan: systemRequirementID>0 takes that shard's latest version;
@@ -1352,7 +1370,7 @@ func (s *Store) UpdateRepoLocalPath(id int64, localPath string) error {
 type SpecVersion struct {
 	Version             int       `json:"version"`
 	Content             string    `json:"content"`
-	Frozen              bool      `json:"frozen"`
+	Status              string    `json:"status"` // reviewing | final
 	CreatedAt           time.Time `json:"created_at"`
 	SystemRequirementID int64     `json:"system_requirement_id"`
 	RepoID              int64     `json:"repo_id"`
@@ -1366,7 +1384,7 @@ type SpecVersion struct {
 func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, error) {
 	out := []SpecVersion{}
 	q := s.db.Table("app_flow_specs AS sp").
-		Select(`sp.version, sp.content, sp.frozen, sp.created_at, sp.system_requirement_id,
+		Select(`sp.version, sp.content, sp.status, sp.created_at, sp.system_requirement_id,
 		  sr.repo_id, sr.title, r.name AS repo_name`).
 		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = sp.system_requirement_id").
 		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id").
@@ -1382,6 +1400,7 @@ func (s *Store) ListSpecs(featureID, systemRequirementID int64) ([]SpecVersion, 
 type PlanVersion struct {
 	Version             int64  `json:"version"`
 	Content             string `json:"content"`
+	Status              string `json:"status"` // reviewing | final
 	CreatedAt           string `json:"created_at"`
 	SystemRequirementID int64  `json:"system_requirement_id"`
 	RepoID              int64  `json:"repo_id"`
@@ -1393,7 +1412,7 @@ type PlanVersion struct {
 func (s *Store) ListPlans(featureID int64) ([]PlanVersion, error) {
 	out := []PlanVersion{}
 	err := s.db.Table("app_flow_plans AS p").
-		Select(`p.version, p.content, p.created_at, p.system_requirement_id,
+		Select(`p.version, p.content, p.status, p.created_at, p.system_requirement_id,
 		  sr.repo_id, sr.title, r.name AS repo_name`).
 		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = p.system_requirement_id").
 		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id").
@@ -1402,12 +1421,13 @@ func (s *Store) ListPlans(featureID int64) ([]PlanVersion, error) {
 	return out, err
 }
 
-// LatestShardDoc returns the newest spec/plan version of one shard (the revision editor and the
-// agent-revise tools read this; specs=true selects the specs table, false the plans table).
+// LatestShardDoc returns the newest spec/plan version of one shard (the revision editor, the
+// agent-revise tools and the doc finalize endpoint read this; specs=true selects the specs
+// table, false the plans table).
 func (s *Store) LatestShardDoc(srID int64, specs bool) (content string, version int, err error) {
-	table := "plans"
+	table := "app_flow_plans"
 	if specs {
-		table = "specs"
+		table = "app_flow_specs"
 	}
 	row := struct {
 		Content string
@@ -1418,86 +1438,6 @@ func (s *Store) LatestShardDoc(srID int64, specs bool) (content string, version 
 		return "", 0, err
 	}
 	return row.Content, row.Version, nil
-}
-
-// SpecVersionRow is the cross-feature list row of the global /specs page (sidebar IA 2026-11-19):
-// content stays out of the list (the detail view fetches the full text through the per-feature
-// endpoint); feature key/title ride along so rows are browsable without knowing the feature.
-type SpecVersionRow struct {
-	Version             int       `json:"version"`
-	Frozen              bool      `json:"frozen"`
-	CreatedAt           time.Time `json:"created_at"`
-	FeatureID           int64     `json:"feature_id"`
-	FeatureKey          string    `json:"feature_key"`
-	FeatureTitle        string    `json:"feature_title"`
-	SystemRequirementID int64     `json:"system_requirement_id"`
-	RepoID              int64     `json:"repo_id"`
-	RepoName            string    `json:"repo_name"`
-	Title               string    `json:"title"`
-}
-
-// ListSpecVersionsAll lists spec versions across features (the /specs page): projectIDs narrows
-// via one IN query (the DR4 member-project union; nil/empty = no narrowing caller-side filters
-// first), featureID/repoID narrow further; newest first (created_at is raw-SQL TEXT, so id DESC
-// breaks same-timestamp ties).
-func (s *Store) ListSpecVersionsAll(featureID, repoID int64, projectIDs []int64) ([]SpecVersionRow, error) {
-	out := []SpecVersionRow{}
-	q := s.db.Table("app_flow_specs AS sp").
-		Select(`sp.version, sp.frozen, sp.created_at, sp.feature_id, sp.system_requirement_id,
-		  f.key AS feature_key, f.title AS feature_title,
-		  sr.repo_id, sr.title, r.name AS repo_name`).
-		Joins("JOIN app_flow_features f ON f.id = sp.feature_id").
-		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = sp.system_requirement_id").
-		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id")
-	if featureID > 0 {
-		q = q.Where("sp.feature_id = ?", featureID)
-	}
-	if repoID > 0 {
-		q = q.Where("sr.repo_id = ?", repoID)
-	}
-	if projectIDs != nil {
-		q = q.Where("f.project_id IN ?", projectIDs)
-	}
-	err := q.Order("sp.created_at DESC, sp.id DESC").Scan(&out).Error
-	return out, err
-}
-
-// PlanVersionRow is the cross-feature list row of the global /plans page (mirrors SpecVersionRow,
-// minus the frozen flag — plans have no freeze state).
-type PlanVersionRow struct {
-	Version             int       `json:"version"`
-	CreatedAt           time.Time `json:"created_at"`
-	FeatureID           int64     `json:"feature_id"`
-	FeatureKey          string    `json:"feature_key"`
-	FeatureTitle        string    `json:"feature_title"`
-	SystemRequirementID int64     `json:"system_requirement_id"`
-	RepoID              int64     `json:"repo_id"`
-	RepoName            string    `json:"repo_name"`
-	Title               string    `json:"title"`
-}
-
-// ListPlanVersionsAll lists plan versions across features (the /plans page), mirroring
-// ListSpecVersionsAll.
-func (s *Store) ListPlanVersionsAll(featureID, repoID int64, projectIDs []int64) ([]PlanVersionRow, error) {
-	out := []PlanVersionRow{}
-	q := s.db.Table("app_flow_plans AS p").
-		Select(`p.version, p.created_at, p.feature_id, p.system_requirement_id,
-		  f.key AS feature_key, f.title AS feature_title,
-		  sr.repo_id, sr.title, r.name AS repo_name`).
-		Joins("JOIN app_flow_features f ON f.id = p.feature_id").
-		Joins("LEFT JOIN app_flow_system_requirements sr ON sr.id = p.system_requirement_id").
-		Joins("LEFT JOIN app_material_repos r ON r.id = sr.repo_id")
-	if featureID > 0 {
-		q = q.Where("p.feature_id = ?", featureID)
-	}
-	if repoID > 0 {
-		q = q.Where("sr.repo_id = ?", repoID)
-	}
-	if projectIDs != nil {
-		q = q.Where("f.project_id IN ?", projectIDs)
-	}
-	err := q.Order("p.created_at DESC, p.id DESC").Scan(&out).Error
-	return out, err
 }
 
 // UpdateRelease allows editing a release record before confirmation (B8 acceptance).

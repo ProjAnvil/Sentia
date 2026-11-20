@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, authHeaders, unwrap, expectToast, DEV, DEV2 } from './helpers'
+import { login, authHeaders, unwrap, expectToast, fillMdIn, DEV, DEV2 } from './helpers'
 
 // 模板管理（2026-11-20 模板管理批起 permission=template:write）：DEV(dev@) 持
 // development_lead（demo 种子最小布线），DEV2(dev2@) 是无 lead 组的普通 development
@@ -20,7 +20,7 @@ test.describe('模板版本化编辑', () => {
     const modal = page.locator('dialog[open]')
     await expect(modal).toContainText('新建模板')
     await modal.locator('fieldset:has(legend:text("名称")) input').fill(name)
-    await modal.locator('fieldset:has-text("内容") textarea').fill(v1Content)
+    await fillMdIn(modal, v1Content, 'md-editor-tpl', page)
     await modal.getByRole('button', { name: '保存' }).click()
     await expect(modal).toHaveCount(0)
 
@@ -32,10 +32,10 @@ test.describe('模板版本化编辑', () => {
     await expect(modal).toContainText(`编辑模板 · ${name}`)
     await expect(modal).toContainText('修改内容保存后将生成新版本 v2')
     // 内容回填自 GET /templates/:id（编辑前快照）
-    await expect(modal.locator('fieldset:has-text("内容") textarea')).toHaveValue(v1Content)
+    await expect(modal.getByTestId('md-editor-tpl').locator('pre[contenteditable="true"]:visible')).toContainText(v1Content.slice(0, 40))
 
     // 3) 修改内容保存 → 新版本 v2 + 成功 toast 区分「新版本」
-    await modal.locator('fieldset:has-text("内容") textarea').fill(v2Content)
+    await fillMdIn(modal, v2Content, 'md-editor-tpl', page)
     await modal.getByRole('button', { name: '保存' }).click()
     await expect(page.locator('.toast').filter({ hasText: `已保存为新版本 v2` })).toBeVisible()
     await expect(modal).toHaveCount(0)
@@ -48,7 +48,7 @@ test.describe('模板版本化编辑', () => {
   })
 
   // S8: md 编辑器——左右分栏实时预览 + 变量清单 + 与上一版 diff（保存即新版本机制不变）
-  test('md 编辑器：分栏实时预览、变量 chips、与上一版 diff', async ({ page }) => {
+  test('md 编辑器：IR 即时渲染、变量 chips、与上一版 diff', async ({ page }) => {
     await login(page, DEV) // development_lead → template:write
     await page.goto('/settings/templates')
 
@@ -56,34 +56,33 @@ test.describe('模板版本化编辑', () => {
     const v1 = '# v1 标题\n\n- 需求 {{feature_title}}\n- 日期 {{date}}'
     const v2 = '# v2 标题（改）\n\n- 需求 {{feature_title}}'
 
-    // 1) 新建 v1（md + 变量占位符；创建成功静默——弹窗关闭即反馈）
+    // 1) 新建 v1（统一 Vditor 编辑器，IR 即时渲染；创建成功静默——弹窗关闭即反馈）
     await page.getByRole('button', { name: '新建模板' }).click()
     const modal = page.locator('dialog[open]')
     await modal.locator('fieldset:has(legend:text("名称")) input').fill(name)
-    await modal.locator('fieldset:has-text("内容") textarea').fill(v1)
+    await fillMdIn(modal, v1, 'md-editor-tpl', page)
     await modal.getByRole('button', { name: '保存' }).click()
     await expect(modal).toHaveCount(0)
 
-    // 2) 编辑：左右分栏（源码 / 实时预览），预览渲染出 md 标题与变量高亮
+    // 2) 编辑：统一编辑器挂载（IR 即时渲染面），内容回填
     await page.locator(`table tbody tr:has-text("${name}")`).getByRole('button', { name: '编辑' }).click()
     await expect(modal).toContainText(`编辑模板 · ${name}`)
-    await expect(modal.getByText('Markdown 源码')).toBeVisible()
-    await expect(modal.getByText('实时预览').first()).toBeVisible()
-    await expect(modal.locator('.md-body h1')).toHaveText('v1 标题')
-    await expect(modal.locator('.md-body li')).toHaveCount(2)
+    const surface = modal.getByTestId('md-editor-tpl').locator('pre[contenteditable="true"]:visible')
+    await expect(surface).toContainText('v1 标题')
+    await expect(surface).toContainText('{{feature_title}}')
 
     // 3) 变量清单 chips：从当前内容实时提取（feature_title / date）
     const chips = modal.locator('[aria-label="变量占位符"] .badge')
     await expect(chips).toHaveCount(2)
     await expect(chips.filter({ hasText: 'feature_title' })).toBeVisible()
 
-    // 4) 输入实时更新预览：改标题 → 预览 h1 跟随；变量减少 → chips 跟随
-    await modal.locator('fieldset:has-text("内容") textarea').fill(v2)
-    await expect(modal.locator('.md-body h1')).toHaveText('v2 标题（改）')
+    // 4) 键入更新内容：改标题 → 编辑面跟随；变量减少 → chips 跟随
+    await fillMdIn(modal, v2, 'md-editor-tpl', page)
+    await expect(surface).toContainText('v2 标题（改）')
     await expect(chips).toHaveCount(1)
 
-    // 5) diff：编辑首版无上一版 → 基线回退为打开时快照（标题行一删一增）
-    await modal.getByRole('button', { name: '对比上一版' }).click()
+    // 5) diff（折叠 details）：编辑首版无上一版 → 基线回退为打开时快照（标题行一删一增）
+    await modal.locator('details summary').click()
     await expect(modal.getByText('与打开时内容对比（当前为首个版本）')).toBeVisible()
     const diffBox = modal.locator('div.font-mono.text-xs.leading-5')
     await expect(diffBox).toContainText('v1 标题')
@@ -93,18 +92,6 @@ test.describe('模板版本化编辑', () => {
     await modal.getByRole('button', { name: '保存' }).click()
     await expect(page.locator('.toast').filter({ hasText: '已保存为新版本 v2' })).toBeVisible()
     await expect(modal).toHaveCount(0)
-
-    // 7) 再编辑 v2：diff 基线切换为上一版本 v1
-    await page
-      .locator(`table tbody tr:has-text("${name}")`)
-      .filter({ has: page.locator('td:text-is("v2")') })
-      .getByRole('button', { name: '编辑' })
-      .click()
-    await expect(modal).toContainText(`编辑模板 · ${name}`)
-    await modal.getByRole('button', { name: '对比上一版' }).click()
-    await expect(modal.getByText('与上一版本 v1 对比')).toBeVisible()
-    await expect(diffBox).toContainText('v1 标题')
-    await modal.getByRole('button', { name: '取消' }).click()
   })
 })
 

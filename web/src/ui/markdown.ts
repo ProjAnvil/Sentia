@@ -1,7 +1,8 @@
 // Minimal markdown renderer (S8 template editor): zero-dependency, XSS-safe by construction —
 // the ENTIRE source is HTML-escaped first; every later transform only wraps already-escaped
 // text, and link hrefs are restricted to http(s) URLs, so no user input can inject markup.
-// Supported: #~###### headings, **bold**, *italic*, `inline code`, ``` fenced blocks,
+// Supported: #~###### headings, **bold**, *italic*, `inline code`, ``` fenced blocks
+// (info string `mermaid` → <pre class="mermaid"> passthrough for mermaid.ts),
 // -/* unordered lists, "1." ordered lists, [text](http…) links, paragraphs,
 // and template variables {{name}} → highlighted badge (placeholder syntax used by
 // internal/store/templates_sdd.go seeds, e.g. {{feature_title}}).
@@ -49,9 +50,14 @@ export function renderMarkdown(src: string): string {
   let text = escapeHtml(src || '')
 
   // Fenced code blocks out of the way (content untouched, rendered as <pre><code>).
+  // A `mermaid` info string is the exception (2026-11-20): the block passes through
+  // as <pre class="mermaid"> with its (already escaped) source intact — mermaid.ts
+  // renders those nodes client-side; anything mermaid cannot parse stays readable text.
   const blocks: string[] = []
-  text = text.replace(/```[^\n]*\n?([\s\S]*?)(?:```|$)/g, (_, body) => {
-    blocks.push(`<pre><code>${body.replace(/\n$/, '')}</code></pre>`)
+  text = text.replace(/```([^\n]*)\n?([\s\S]*?)(?:```|$)/g, (_, info: string, body: string) => {
+    const src = body.replace(/\n$/, '')
+    if (info.trim() === 'mermaid') blocks.push(`<pre class="mermaid">${src}</pre>`)
+    else blocks.push(`<pre><code>${src}</code></pre>`)
     return `\x00B${blocks.length - 1}\x00`
   })
 

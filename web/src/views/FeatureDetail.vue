@@ -92,7 +92,7 @@
                       <option v-for="g in specGroups" :key="g.srId" :value="g.srId" :title="g.srId > 0 ? srKeyOf(g.srId) : undefined">{{ specGroupLabel(g) }}</option>
                     </select>
                     <select v-if="groupVersions.length > 1" v-model.number="specViewVer" class="select select-bordered select-xs w-28" @change="viewSpecVersion">
-                      <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
+                      <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.status === 'final' ? t('fd.finalOpt') : '' }}</option>
                     </select>
                     <!-- A2: version-compare toggle (shown only with ≥2 versions in a group) -->
                     <button v-if="groupVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? t('fd.exitCompare') : t('fd.compare') }}</button>
@@ -149,7 +149,7 @@
               </div>
 
               <!-- Spec tab (batch3 task E step 9): compare mode / edit draft / version view
-                   + the spec-frozen badge live in tabs/SpecTab.vue (inject-based; it consumes
+                   + the spec-final badge live in tabs/SpecTab.vue (inject-based; it consumes
                    the ctx's specGroupSR/specViewVer/specView — deep-link consumption stays in
                    useFeatureDetail); the toolbar entries above forward through the tab ref. -->
               <!-- Plan tab (batch3 task E step 8): view/edit + the B5 shard badge list
@@ -202,6 +202,16 @@
             </div>
           </div>
         </div>
+
+        <!-- Forum discussion (ruling #3, 2026-11-20): feature-level comment thread —
+             any project member (feature:read) may reply; markdown bodies, attachments,
+             author-or-admin inline edit all live in the shared ui/CommentThread -->
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body p-5">
+            <h4 class="font-semibold mb-2">{{ t('comments.sectionTitle') }}</h4>
+            <CommentThread type="feature" :entity-id="feature.id" />
+          </div>
+        </div>
       </div>
     </template>
 
@@ -229,6 +239,7 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import KeyBadge from '../ui/KeyBadge.vue'
+import CommentThread from '../ui/CommentThread.vue'
 import ArchiveTab from './features/ArchiveTab.vue'
 import ArchiveRecordModal from './features/ArchiveRecordModal.vue'
 import FeatureHeaderCard from './features/FeatureHeaderCard.vue'

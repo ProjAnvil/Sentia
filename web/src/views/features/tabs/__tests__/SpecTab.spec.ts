@@ -25,6 +25,16 @@ vi.mock('../../../../ui/feedback', () => ({
   toast: vi.fn(),
   confirmDialog: vi.fn(async () => true),
 }))
+// MarkdownEditor stub (ruling #4): a v-model textarea — the draft tests keep driving
+// specDraft through setValue exactly as with the former textarea
+vi.mock('../../../../ui/MarkdownEditor.vue', () => ({
+  default: {
+    name: 'MarkdownEditor',
+    props: { modelValue: { type: String, default: '' }, placeholder: String, minHeight: String, toolbar: Array },
+    emits: ['update:modelValue'],
+    template: '<textarea class="textarea textarea-bordered w-full font-mono text-xs" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)"></textarea>',
+  },
+}))
 
 import SpecTab from '../SpecTab.vue'
 import { api } from '../../../../api/http'
@@ -41,10 +51,10 @@ function mountTab(f: {
   canWrite?: boolean
 } = {}) {
   const fid = computed(() => '7')
-  const artifacts = ref<any>(f.artifacts ?? { spec: 'artifact-legacy-fallback', spec_frozen: false })
+  const artifacts = ref<any>(f.artifacts ?? { spec: 'artifact-legacy-fallback', spec_status: '' })
   const specVersions = ref<any[]>(f.specVersions ?? [
-    { version: 2, content: 'shard-v2\nline CHANGED', frozen: false, system_requirement_id: 3 },
-    { version: 1, content: 'shard-v1\nline SAME', frozen: false, system_requirement_id: 3 },
+    { version: 2, content: 'shard-v2\nline CHANGED', status: 'reviewing', system_requirement_id: 3 },
+    { version: 1, content: 'shard-v1\nline SAME', status: 'reviewing', system_requirement_id: 3 },
   ])
   const specGroups = computed(() => groupSpecVersions(specVersions.value))
   const specGroupSR = ref(f.specGroupSR ?? 3)
@@ -78,12 +88,12 @@ beforeEach(() => {
 })
 
 describe('SpecTab', () => {
-  it('view mode: pre shows the ctx-landed specView (newest of the group); frozen badge rides artifacts', () => {
+  it('view mode: pre shows the ctx-landed specView (newest of the group); final badge rides artifacts', () => {
     const { w } = mountTab()
     expect(w.find('pre').text()).toBe('shard-v2\nline CHANGED')
     expect(w.find('.badge.badge-info').exists()).toBe(false)
-    const frozen = mountTab({ artifacts: { spec: 'x', spec_frozen: true } })
-    expect(frozen.w.find('.badge.badge-info').text()).toBe('spec 已冻结')
+    const final = mountTab({ artifacts: { spec: 'x', spec_status: 'final' } })
+    expect(final.w.find('.badge.badge-info').text()).toBe('spec 已定稿')
   })
 
   it('group switch: dirty draft is intercepted — declining keeps editing, accepting cancels and re-lands via syncSpecView', async () => {
@@ -160,7 +170,7 @@ describe('SpecTab', () => {
     await w.vm.editSpec() // clean toggle off
     const empty = mountTab({
       specVersions: [{ version: 1, content: '', system_requirement_id: 3 }],
-      artifacts: { spec: 'artifact-legacy-fallback', spec_frozen: false },
+      artifacts: { spec: 'artifact-legacy-fallback', spec_status: '' },
     })
     await empty.w.vm.editSpec()
     expect((empty.w.find('textarea').element as HTMLTextAreaElement).value).toBe('artifact-legacy-fallback')
@@ -185,7 +195,7 @@ describe('SpecTab', () => {
     await shardless.w.vm.saveSpec()
     await flushPromises()
     expect(api.put).not.toHaveBeenCalled()
-    expect(toast).toHaveBeenCalledWith('请选择系统需求分片（spec 只挂分片）', 'error')
+    expect(toast).toHaveBeenCalledWith('请选择系统需求（spec 只挂系统需求）', 'error')
     expect(shardless.w.vm.editingSpec).toBe(true)
   })
 

@@ -31,10 +31,10 @@ var iaMenuWant = map[string]wantMenuRow{
 	// main.product 产品: 版本规划 → 业务需求
 	"sprints":  {"main.product", "project", "feature:read", 1, true},
 	"features": {"main.product", "project", "feature:read", 2, true},
-	// main.dev 研发: 系统需求 → specs → plans → implementation (pipelines disabled rollback slot)
+	// main.dev 研发 (2026-11-20 concept unification): 系统需求(spec 文档) → tasks(plan 文档) → implementation
+	// (pipelines disabled rollback slot)
 	"system-requirements": {"main.dev", "project", "feature:read", 1, true},
-	"specs":               {"main.dev", "project", "feature:read", 2, true},
-	"plans":               {"main.dev", "project", "feature:read", 3, true},
+	"tasks":               {"main.dev", "project", "feature:read", 2, true},
 	"implementation":      {"main.dev", "project", "feature:read", 4, true},
 	"pipelines":           {"main.dev", "project", "feature:read", 5, false},
 	// main.test 测试: 测试用例 → 缺陷管理

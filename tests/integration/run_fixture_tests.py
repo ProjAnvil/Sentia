@@ -130,6 +130,27 @@ class Api:
         body.write(f"\r\n--{boundary}--\r\n".encode())
         return self._post_raw(path, body.getvalue(), boundary)
 
+    def post_multipart(self, path: str, fields, files):
+        """fields: [(name, value)]; files: [(name, filename, content_type, bytes)]."""
+        boundary = uuid.uuid4().hex
+        buf = io.BytesIO()
+        for name, value in fields:
+            buf.write(f"--{boundary}\r\n".encode())
+            buf.write(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode())
+            buf.write(value.encode() if isinstance(value, str) else value)
+            buf.write(b"\r\n")
+        for name, filename, ctype, content in files:
+            buf.write(f"--{boundary}\r\n".encode())
+            buf.write(f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'.encode())
+            buf.write(f"Content-Type: {ctype}\r\n\r\n".encode())
+            buf.write(content)
+            buf.write(b"\r\n")
+        buf.write(f"--{boundary}--\r\n".encode())
+        return self._post_raw(path, buf.getvalue(), boundary)
+
+    def get_raw(self, path: str):
+        return self._req("GET", path, raw=True)
+
     def _post_raw(self, path: str, payload: bytes, boundary: str):
         url = self.base + path
         hdrs = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
@@ -677,6 +698,52 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
     st, body = pm.get(f"/api/features/{fid}/specs")
     check(c, st == 200 and len(body["data"] if isinstance(body["data"], list) else body["data"].get("items", [])) >= 2,
           "specs history >= 2")
+
+    # ---- forum comments (2026-11-20): list seed thread -> post with attachment -> edit ----
+    c = case("comments: thread + attachment upload + author edit")
+    st, body = pm.get(f"/api/comments/feature/{fid}")
+    thread0 = body["data"] if isinstance(body["data"], list) else []
+    check(c, st == 200 and isinstance(thread0, list), f"thread list status {st}")
+    png = data_home / "comment-att.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\nattachment-probe")
+    st, body = pm.post_multipart(f"/api/comments/spec/{art_srid}", [("body", "IT 评论：补充批量失败回滚场景")], [("files[0]", "comment-att.png", "image/png", png.read_bytes())])
+    eq(c, st, 200, "comment post")
+    cid = body["data"]["id"]
+    st, body = pm.get(f"/api/comments/spec/{art_srid}")
+    check(c, any(x["id"] == cid for x in body["data"]), "posted comment in thread")
+    att = json.loads([x for x in body["data"] if x["id"] == cid][0]["attachments"])
+    check(c, len(att) == 1 and att[0]["name"] == "comment-att.png", "attachment recorded")
+    st, content = pm.get_raw(f"/api/comment-files/{att[0]['file']}")
+    eq(c, st, 200, "attachment served")
+    check(c, content == png.read_bytes(), "attachment bytes round-trip")
+    st, body = clients["testing"].put(f"/api/comments/{cid}", {"body": "hijack"})
+    eq(c, st, 403, "non-author edit denied")
+    st, body = pm.put(f"/api/comments/{cid}", {"body": "IT 评论（已修订）"})
+    eq(c, st, 200, "author edit")
+    st, body = pm.get(f"/api/comments/spec/{art_srid}")
+    edited_row = [x for x in body["data"] if x["id"] == cid][0]
+    check(c, edited_row["edited"] is True and edited_row["body"] == "IT 评论（已修订）", "edited flag + body")
+
+    # ---- doc assets (2026-11-20): folder-scoped images for online markdown docs ----
+    c = case("doc assets: upload -> relative ref -> serve round-trip -> fetch guard")
+    # a genuinely decodable 1x1 PNG (magic bytes alone would fail image.DecodeConfig)
+    png_b = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    st, body = pm.post_multipart(f"/api/docs/spec/{art_srid}/assets", [], [("files[0]", "diagram.png", "image/png", png_b)])
+    eq(c, st, 200, "asset upload")
+    asset = (body.get("data") or [{}])[0]
+    check(c, asset["ref"].startswith("assets/"), f"relative ref ({asset['ref']})")
+    check(c, asset["url"] == f"/api/docs/spec/{art_srid}/assets/" + asset["name"], "api url shape")
+    st, served = pm.get_raw(asset["url"])
+    eq(c, st, 200, "asset serve")
+    check(c, served == png_b, "asset bytes round-trip")
+    # binary guard: png magic over garbage is rejected
+    st, body = pm.post_multipart(f"/api/docs/spec/{art_srid}/assets", [], [("files[0]", "evil.png", "image/png", b"\x89PNG\r\n\x1a\njust text")])
+    eq(c, st, 400, "magic-prefix garbage rejected")
+    # online fetch: loopback target refused (SSRF guard)
+    st, body = pm.post(f"/api/docs/plan/{art_srid}/assets", {"urls": ["http://127.0.0.1:1/x.png"]})
+    eq(c, st, 400, "loopback online-image refused")
 
     # ---- test cases ----
     c = case("testcases: create -> update -> delete")

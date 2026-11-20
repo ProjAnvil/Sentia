@@ -327,8 +327,9 @@ watch(
 const MENU_PATHS: Record<string, string> = {
   features: '/features', 'system-requirements': '/system-requirements', workflows: '/workflows',
   kanban: '/kanban', pipelines: '/pipelines', apis: '/apis',
-  // Global shard-version list pages (sidebar IA 2026-11-19, dev module)
-  specs: '/specs', plans: '/plans', implementation: '/implementation',
+  // Docs-unification 2026-11-20: specs/plans collapse into the single tasks (plan docs) page —
+  // the spec docs live on /system-requirements
+  tasks: '/tasks', implementation: '/implementation',
   // Menu KEYS stay the RBAC matrix's historical ids; only the mapped page paths moved to
   // /design/* (platform hardening §3 rename).
   'redis-keys': '/design/cache', 'enum-designs': '/design/enum', 'database-designs': '/design/db',
@@ -340,7 +341,7 @@ const MENU_PATHS: Record<string, string> = {
 const MENU_ICONS: Record<string, string> = {
   sprints: 'milestone', features: 'clipboard-list', 'system-requirements': 'layers', 'test-cases': 'flask-conical',
   defects: 'bug', releases: 'rocket', pipelines: 'workflow', chat: 'message-square', 'knowledge-base': 'book-open',
-  workflows: 'workflow', kanban: 'kanban', specs: 'file-text', plans: 'list-checks', implementation: 'hammer',
+  workflows: 'workflow', kanban: 'kanban', tasks: 'list-checks', implementation: 'hammer',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
 }
@@ -356,9 +357,8 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'sprints', label: 'Sprints', group: 'main.product', sort: 1 },
   { key: 'features', label: 'Features', group: 'main.product', sort: 2 },
   { key: 'system-requirements', label: 'System Requirements', group: 'main.dev', sort: 1 },
-  { key: 'specs', label: 'Specs', group: 'main.dev', sort: 2 },
-  { key: 'plans', label: 'Plans', group: 'main.dev', sort: 3 },
-  { key: 'implementation', label: 'Implementation', group: 'main.dev', sort: 4 },
+  { key: 'tasks', label: 'Tasks', group: 'main.dev', sort: 2 },
+  { key: 'implementation', label: 'Implementation', group: 'main.dev', sort: 3 },
   { key: 'test-cases', label: 'Test Cases', group: 'main.test', sort: 1 },
   { key: 'defects', label: 'Defects', group: 'main.test', sort: 2 },
   { key: 'releases', label: 'Releases', group: 'main.ops', sort: 1 },

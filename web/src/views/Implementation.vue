@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// Implementation page (/implementation, dev module, 2026-11-19): the shards assigned to me —
-// spec/plan units ready for agent dispatch. Row = shard (feature · repo · title · latest spec
-// vN frozen state · assignee · latest pipeline status); one-click 开始实现 opens the dispatch
-// confirm modal (branch + executor) and posts the existing /pipelines endpoint. Visibility is
-// server-enforced (ordinary roles only see their own shards; architect/admin see all).
+// Implementation page (/implementation, dev module, 2026-11-19): the system requirements
+// assigned to me — spec/plan units ready for agent dispatch. Row = system requirement
+// (feature · repo · title · latest spec vN status · assignee · latest pipeline status);
+// one-click 开始实现 opens the dispatch confirm modal (branch + executor) and posts the
+// existing /pipelines endpoint. Visibility is server-enforced (ordinary roles only see
+// their own assignments; architect/admin see all).
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -106,10 +107,15 @@ const rowBusy = (r: any) => ['queued', 'dispatching', 'coding', 'testing', 'repo
             <KeyBadge size="xs">{{ r.feature_key }}</KeyBadge>
             <span class="text-xs text-base-content/50 truncate max-w-48">{{ r.feature_title }}</span>
             <span class="badge badge-xs badge-outline">{{ r.repo_name }}</span>
-            <KeyBadge size="xs">v{{ r.latest_spec_version }}</KeyBadge>
-            <span class="badge badge-xs" :class="r.latest_spec_frozen ? 'badge-success' : 'badge-ghost'">
-              {{ r.latest_spec_frozen ? t('shards.frozen') : t('shards.draft') }}
-            </span>
+            <!-- Latest spec version + doc status (docs-unification 2026-11-20 row shape):
+                 latest_version (0 = none) / latest_status ('' | reviewing | final) -->
+            <KeyBadge v-if="r.latest_version > 0" size="xs">v{{ r.latest_version }}</KeyBadge>
+            <span
+              v-if="r.latest_status"
+              class="badge badge-xs"
+              :class="r.latest_status === 'final' ? 'badge-success' : 'badge-warning'"
+            >{{ r.latest_status === 'final' ? t('docs.statusFinal') : t('docs.statusReviewing') }}</span>
+            <span v-else class="badge badge-xs badge-ghost" :title="t('docs.statusNone')">{{ t('docs.statusNone') }}</span>
             <span v-if="r.assignee" class="inline-flex items-center gap-1">
               <UserAvatar :name="r.assignee" size="xs" anonymous />
               <span class="text-xs">{{ r.assignee }}</span>

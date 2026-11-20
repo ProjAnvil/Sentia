@@ -14,7 +14,7 @@ export interface Pipeline {
 // getPipeline(id, silent) precedent of extending without breaking existing callers.
 export const listPipelines = (opts?: AxiosRequestConfig) => api.get('/pipelines', opts)
 // §9.4 g: system_requirement_id is optional (shard reference); when referencing a shard, spec_version may be omitted
-// (the backend takes the shard's latest frozen version); required on the legacy full-document path.
+// (the backend takes the shard's latest final version — docs-unification 2026-11-20); required on the legacy full-document path.
 export const createPipeline = (b: {
   feature_id: number
   repo_id: number

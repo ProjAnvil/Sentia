@@ -16,10 +16,25 @@ vi.mock('../../api/http', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   errMsg: vi.fn((e: any) => e?.response?.data?.error || e?.message || 'api error'),
 }))
+// MarkdownEditor stub (ruling #4): a v-model textarea carrying the font-mono class —
+// the KeepAlive draft-survival tests below keep their textarea.font-mono selector
+vi.mock('../../ui/MarkdownEditor.vue', () => ({
+  default: {
+    name: 'MarkdownEditor',
+    props: { modelValue: { type: String, default: '' }, placeholder: String, minHeight: String, toolbar: Array },
+    emits: ['update:modelValue'],
+    template: '<textarea class="textarea textarea-bordered w-full font-mono text-xs" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)"></textarea>',
+  },
+}))
 // Mutable route state: the deep-link tests below plant ?run= / ?tab&sr= queries before
 // mount; the component must consume them once the page data lands (§9.4 / P1-7).
+// resolve feeds the header card's new-tab chip anchors (ruling #2).
 const routeMock = vi.hoisted(() => ({ params: { pkey: 'P0001', fkey: 'F0007' }, query: {} as Record<string, string> }))
-const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
+const routerMock = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  resolve: vi.fn((to: any) => ({ href: typeof to === 'string' ? to : String(to?.path || '') })),
+}))
 vi.mock('vue-router', () => ({
   useRoute: () => routeMock,
   useRouter: () => routerMock,
@@ -44,8 +59,8 @@ const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 
 const LIST_RECORD = {
   id: 2,
-  source_type: 'frozen_spec',
-  title: '对公账户余额查询 spec 冻结 v2',
+  source_type: 'final_spec',
+  title: '对公账户余额查询 spec 定稿 v2',
   created_at: '2026-11-11 10:00',
   indexed_at: '2026-11-11 10:05',
 }
@@ -144,8 +159,8 @@ describe('FeatureDetail deep links', () => {
       if (path === '/features/7/specs')
         return Promise.resolve({
           data: [
-            { version: 2, content: 'shard-body-v2', frozen: true, system_requirement_id: 3, repo_id: 1, repo_name: 'core-banking', title: '余额查询分片' },
-            { version: 1, content: 'shard-body-v1', frozen: false, system_requirement_id: 3, repo_id: 1, repo_name: 'core-banking', title: '余额查询分片' },
+            { version: 2, content: 'shard-body-v2', status: 'final', system_requirement_id: 3, repo_id: 1, repo_name: 'core-banking', title: '余额查询分片' },
+            { version: 1, content: 'shard-body-v1', status: 'reviewing', system_requirement_id: 3, repo_id: 1, repo_name: 'core-banking', title: '余额查询分片' },
           ],
         })
       return Promise.resolve({ data: [] })

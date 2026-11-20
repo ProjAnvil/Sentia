@@ -33,8 +33,8 @@ const rec = (
 // must render as-is; a client-side sort of any kind reorders this and fails below.
 const MIXED: FeatureRecord[] = [
   rec(3, 'release_pkg', '发布包 v1.2', '2026-11-12 18:00', '2026-11-12 18:05'),
-  rec(2, 'frozen_spec', '对公账户余额查询 spec 冻结 v2', '2026-11-11 10:00'),
-  rec(1, 'frozen_spec', '对公账户余额查询 spec 冻结 v1', '2026-11-10 09:00', '2026-11-10 09:10'),
+  rec(2, 'final_spec', '对公账户余额查询 spec 定稿 v2', '2026-11-11 10:00'),
+  rec(1, 'final_spec', '对公账户余额查询 spec 定稿 v1', '2026-11-10 09:00', '2026-11-10 09:10'),
 ]
 
 const ids = (w: ReturnType<typeof mountTab>) =>
@@ -64,7 +64,7 @@ describe('ArchiveTab', () => {
     await flushPromises()
     expect(ids(w)).toEqual(['archive-record-3', 'archive-record-2', 'archive-record-1'])
     // subtitle copy rides the tab header (features.archive.subtitle)
-    expect(w.text()).toContain('按 feature 聚合的 spec 冻结与发布包只读记录')
+    expect(w.text()).toContain('按 feature 聚合的 spec 定稿与发布包只读记录')
   })
 
   it('empty: dashed empty state with copy and hint', async () => {
@@ -75,7 +75,7 @@ describe('ArchiveTab', () => {
     expect(empty.exists()).toBe(true)
     expect(empty.classes()).toContain('border-dashed')
     expect(empty.text()).toContain('暂无归档记录')
-    expect(empty.text()).toContain('spec 冻结（B4）与发布（B8）后将自动归档')
+    expect(empty.text()).toContain('spec 定稿（B4）与发布（B8）后将自动归档')
   })
 
   it('error: inline alert-error with msg, retry refetches and recovers', async () => {
@@ -94,15 +94,15 @@ describe('ArchiveTab', () => {
     expect(ids(w)).toHaveLength(3)
   })
 
-  it('chips: 全部/spec 冻结/发布包 filter the timeline client-side with btn-active state', async () => {
+  it('chips: 全部/spec 定稿/发布包 filter the timeline client-side with btn-active state', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { records: MIXED } })
     const w = mountTab()
     await flushPromises()
     const all = w.find('[data-testid="archive-filter-all"]')
-    const spec = w.find('[data-testid="archive-filter-frozen_spec"]')
+    const spec = w.find('[data-testid="archive-filter-final_spec"]')
     const rel = w.find('[data-testid="archive-filter-release_pkg"]')
     expect(all.text()).toBe('全部')
-    expect(spec.text()).toBe('spec 冻结')
+    expect(spec.text()).toBe('spec 定稿')
     expect(rel.text()).toBe('发布包')
     expect(all.classes()).toContain('btn-active')
     expect(ids(w)).toHaveLength(3)
@@ -124,7 +124,7 @@ describe('ArchiveTab', () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { records: [MIXED[0]] } })
     const w = mountTab()
     await flushPromises()
-    await w.find('[data-testid="archive-filter-frozen_spec"]').trigger('click')
+    await w.find('[data-testid="archive-filter-final_spec"]').trigger('click')
     const empty = w.find('[data-testid="archive-filtered-empty"]')
     expect(empty.exists()).toBe(true)
     expect(empty.classes()).toContain('border-dashed')
@@ -136,7 +136,7 @@ describe('ArchiveTab', () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { records: MIXED } })
     const w = mountTab(7)
     await flushPromises()
-    await w.find('[data-testid="archive-filter-frozen_spec"]').trigger('click')
+    await w.find('[data-testid="archive-filter-final_spec"]').trigger('click')
 
     await w.setProps({ featureId: 8 })
     await flushPromises()

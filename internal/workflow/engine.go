@@ -303,17 +303,25 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 	if err != nil {
 		return err
 	}
-	// B4 architecture review passed: freeze the current spec version shard by shard (PRD acceptance "freeze the spec
-	// version after approval"; spec §9.4 b — freeze every system-requirement shard's latest version).
+	// B4 architecture review passed: finalize the current spec version shard by shard (PRD acceptance
+	// "the spec version is final after approval"; spec §9.4 b — finalize every system-requirement shard's
+	// latest version). Gate approval is a human action; nothing else finalizes.
 	if nodeID == "B4" {
-		if err := e.St.FreezeAllSpecShards(run.FeatureID); err != nil {
+		if err := e.St.FinalizeAllSpecShards(run.FeatureID); err != nil {
 			return err
 		}
-		// Archive the just-frozen shards as immutable knowledge records (knowledge-archive spec §4.2).
+		// Archive the just-finalized shards as immutable knowledge records (knowledge-archive spec §4.2).
 		// Error-level but non-blocking: the gate decision stands — a failed archive write must not block the flow, and
 		// saved rows with a failed index write stay indexed_at NULL for the compensation sweep.
-		if err := e.archiveFrozenSpecs(run.FeatureID); err != nil {
-			logx.L().Error(fmt.Sprintf("[workflow] archive frozen specs (feature %d): %v", run.FeatureID, err))
+		if err := e.archiveFinalSpecs(run.FeatureID); err != nil {
+			logx.L().Error(fmt.Sprintf("[workflow] archive final specs (feature %d): %v", run.FeatureID, err))
+		}
+	}
+	// B5 plan review passed: finalize every shard's latest plan version (2026-11-20 ruling — plans
+	// share the reviewing|final doc states; the gate approve is the human transition).
+	if nodeID == "B5" {
+		if err := e.St.FinalizeAllPlanShards(run.FeatureID); err != nil {
+			return err
 		}
 	}
 	if to, ok := model.NodeAdvancesState[nodeID]; ok {
@@ -830,7 +838,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 			} else {
 				engineUsed = store.GenEngineSuperpowers
 				for _, sr := range targets {
-					ver, err := e.St.SaveSpec(featureID, sr.ID, docs[sr.ID], false)
+					ver, err := e.St.SaveSpec(featureID, sr.ID, docs[sr.ID])
 					if err != nil {
 						return nil, err
 					}
@@ -852,7 +860,7 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 			"system_requirement_title": sr.Title,
 			"repo_name":                sr.RepoName,
 		}, []model.Requirement{srReq}, report, tplContent)
-		ver, err := e.St.SaveSpec(featureID, sr.ID, spec, false)
+		ver, err := e.St.SaveSpec(featureID, sr.ID, spec)
 		if err != nil {
 			return nil, err
 		}
@@ -1468,29 +1476,29 @@ func contentChecksum(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// archiveFrozenSpecs writes one immutable frozen_spec knowledge record per shard: the latest frozen
+// archiveFinalSpecs writes one immutable final_spec knowledge record per shard: the latest finalized
 // version of every system-requirement shard. SourceID is the shard identity (system_requirement_id)
-// and the title carries the feature title and frozen version for the archive timeline. Re-freezing
+// and the title carries the feature title and finalized version for the archive timeline. Re-finalizing
 // unchanged content dedupes on (source_type, source_id, checksum) inside SaveKnowledgeRecord.
 // Per-row failures are collected so one bad shard cannot drop the others; the caller logs the joined
 // error without blocking the gate.
-func (e *Engine) archiveFrozenSpecs(featureID int64) error {
+func (e *Engine) archiveFinalSpecs(featureID int64) error {
 	feat, err := e.St.GetFeature(featureID)
 	if err != nil {
 		return fmt.Errorf("get feature %d: %w", featureID, err)
 	}
-	shards, err := e.St.LatestFrozenSpecShards(featureID)
+	shards, err := e.St.LatestFinalSpecShards(featureID)
 	if err != nil {
-		return fmt.Errorf("latest frozen shards: %w", err)
+		return fmt.Errorf("latest final shards: %w", err)
 	}
 	var errs []error
 	for _, sh := range shards {
 		srcID := sh.SystemRequirementID
 		rec := &model.KnowledgeRecord{
-			SourceType:  "frozen_spec",
+			SourceType:  "final_spec",
 			SourceID:    srcID,
 			FeatureID:   featureID,
-			Title:       fmt.Sprintf("[%s] spec 冻结 v%d", feat.Title, sh.Version),
+			Title:       fmt.Sprintf("[%s] spec 定稿 v%d", feat.Title, sh.Version),
 			Content:     sh.Content,
 			Checksum:    contentChecksum(sh.Content),
 			EmbedderVer: e.St.EmbedderVersion(),

@@ -78,7 +78,7 @@ const (
 	SPRINT_NOT_FOUND              Code = "SPRINT_NOT_FOUND"
 	SYSREQ_NOT_FOUND              Code = "SYSREQ_NOT_FOUND"
 	SPEC_VERSION_NOT_FOUND        Code = "SPEC_VERSION_NOT_FOUND"
-	SPEC_NOT_FROZEN               Code = "SPEC_NOT_FROZEN"
+	SPEC_NOT_FINAL                Code = "SPEC_NOT_FINAL"
 	ARTIFACT_REPORT_MISSING       Code = "ARTIFACT_REPORT_MISSING"
 	ARTIFACT_SPEC_MISSING         Code = "ARTIFACT_SPEC_MISSING"
 	ARTIFACT_PLAN_MISSING         Code = "ARTIFACT_PLAN_MISSING"
@@ -169,13 +169,13 @@ const (
 	// registered. org_handlers.go maps the /api/org tree CRUD and membership
 	// guards onto these (node lifecycle, cycle/depth/RDN-name checks, lead-flag
 	// attachment requirement, multi-identity guard).
-	ORG_NODE_NOT_FOUND        Code = "ORG_NODE_NOT_FOUND"
-	ORG_NODE_CYCLE            Code = "ORG_NODE_CYCLE"
-	ORG_NODE_DEPTH_EXCEEDED   Code = "ORG_NODE_DEPTH_EXCEEDED"
-	ORG_NODE_DUPLICATE_NAME   Code = "ORG_NODE_DUPLICATE_NAME"
-	ORG_NODE_HAS_CHILDREN     Code = "ORG_NODE_HAS_CHILDREN"
-	ORG_ATTACHMENT_REQUIRED   Code = "ORG_ATTACHMENT_REQUIRED"
-	ORG_MEMBERSHIP_LIMIT      Code = "ORG_MEMBERSHIP_LIMIT"
+	ORG_NODE_NOT_FOUND      Code = "ORG_NODE_NOT_FOUND"
+	ORG_NODE_CYCLE          Code = "ORG_NODE_CYCLE"
+	ORG_NODE_DEPTH_EXCEEDED Code = "ORG_NODE_DEPTH_EXCEEDED"
+	ORG_NODE_DUPLICATE_NAME Code = "ORG_NODE_DUPLICATE_NAME"
+	ORG_NODE_HAS_CHILDREN   Code = "ORG_NODE_HAS_CHILDREN"
+	ORG_ATTACHMENT_REQUIRED Code = "ORG_ATTACHMENT_REQUIRED"
+	ORG_MEMBERSHIP_LIMIT    Code = "ORG_MEMBERSHIP_LIMIT"
 )
 
 func init() {
@@ -308,7 +308,7 @@ func init() {
 	Register(SPEC_VERSION_NOT_FOUND, 404, "spec version not found")
 
 	// store/agent.go:514.
-	Register(SPEC_NOT_FROZEN, 409, "shard has no frozen spec")
+	Register(SPEC_NOT_FINAL, 409, "spec is not finalized (reviewing)")
 
 	// store/entities.go:783(exploration),804(acceptance).
 	Register(ARTIFACT_REPORT_MISSING, 409, "stage report missing: {kind}")

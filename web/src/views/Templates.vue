@@ -179,50 +179,23 @@
         </div>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('tpl.contentLegend', { syntax: varSyntax }) }}<span class="text-error" aria-hidden="true">*</span></legend>
-          <div class="grid grid-cols-2 gap-3">
-            <div class="flex flex-col min-w-0">
-              <p class="text-xs text-base-content/40 mb-1">{{ t('tpl.mdSource') }}</p>
-              <textarea
-                v-model="form.content"
-                class="textarea textarea-bordered w-full font-mono text-xs leading-5 min-h-[24rem]"
-                :class="{ 'textarea-error': errors.content }"
-                :aria-invalid="!!errors.content"
-                :aria-describedby="errors.content ? 'err-content' : undefined"
-              ></textarea>
-              <p v-if="errors.content" id="err-content" class="text-xs text-error mt-1" role="alert">{{ t('tpl.errContent') }}</p>
-            </div>
-            <div class="flex flex-col min-w-0">
-              <div class="flex items-center justify-between gap-2 mb-1">
-                <!-- Text-noise pass (2026-11-20): the toggle beside it already says livePreview;
-                     only the DIFF BASELINE (vs which version) is unique information worth a label. -->
-                <p v-if="!form.id || rightMode === 'diff'" class="text-xs text-base-content/40">{{ rightMode === 'diff' ? diffLabel : t('tpl.livePreview') }}</p>
-                <!-- Diff toggle only in edit mode (create has no previous version) -->
-                <div v-if="form.id" class="join">
-                  <button
-                    class="btn btn-xs join-item"
-                    :class="rightMode === 'preview' ? 'btn-primary' : 'btn-ghost'"
-                    :aria-pressed="rightMode === 'preview'"
-                    @click="rightMode = 'preview'"
-                  >{{ t('tpl.livePreview') }}</button>
-                  <button
-                    class="btn btn-xs join-item"
-                    :class="rightMode === 'diff' ? 'btn-primary' : 'btn-ghost'"
-                    :aria-pressed="rightMode === 'diff'"
-                    @click="rightMode = 'diff'"
-                  >{{ t('tpl.diffPrev') }}</button>
-                </div>
-              </div>
-              <!-- XSS-safe by construction: markdown.ts escapes everything before wrapping -->
-              <div
-                v-if="rightMode === 'preview'"
-                class="md-body flex-1 overflow-auto rounded border border-base-200 bg-base-100 p-3 max-h-[27rem]"
-                v-html="rendered"
-              ></div>
-              <div v-else class="flex-1 min-h-0">
-                <DiffView :lines="diffLines" :empty-text="prevVersion ? t('tpl.diffSamePrev') : t('tpl.diffSameOpen')" />
-              </div>
-            </div>
+          <!-- Ruling #4: the unified Vditor editor previews inline (IR mode) — the former
+               side-by-side live preview is gone; the diff against the previous version stays
+               (edit mode only, collapsed by default under its baseline label) -->
+          <div
+            :class="{ 'outline outline-error': errors.content }"
+            :aria-invalid="!!errors.content"
+            :aria-describedby="errors.content ? 'err-content' : undefined"
+          >
+            <MarkdownEditor v-model="form.content" min-height="24rem" testid="md-editor-tpl" />
           </div>
+          <p v-if="errors.content" id="err-content" class="text-xs text-error mt-1" role="alert">{{ t('tpl.errContent') }}</p>
+          <details v-if="form.id" class="mt-2">
+            <summary class="cursor-pointer text-xs text-base-content/60 select-none">{{ diffLabel }}</summary>
+            <div class="mt-2">
+              <DiffView :lines="diffLines" :empty-text="prevVersion ? t('tpl.diffSamePrev') : t('tpl.diffSameOpen')" />
+            </div>
+          </details>
         </fieldset>
       </div>
       <div class="modal-action">
@@ -233,9 +206,10 @@
       </div>
     </AppModal>
 
-    <!-- S8: preview modal renders markdown (also the read-only path: !template:write users get preview only, no textarea) -->
+    <!-- S8: preview modal renders markdown (also the read-only path: !template:write users get preview only, no textarea).
+         Mermaid fences render in-place (2026-11-20) via the useMermaid watcher -->
     <AppModal :open="pvDlg" :title="t('tpl.pvTitle')" max-w="max-w-3xl" @close="pvDlg = false">
-      <div class="md-body max-h-[65vh] overflow-auto" v-html="pvRendered"></div>
+      <div ref="mdRef" class="md-body max-h-[65vh] overflow-auto" v-html="pvRendered"></div>
       <div class="modal-action"><button class="btn" @click="pvDlg = false">{{ t('tpl.close') }}</button></div>
     </AppModal>
   </div>
@@ -252,8 +226,10 @@ import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import DiffView from '../ui/DiffView.vue'
 import KeyBadge from '../ui/KeyBadge.vue'
+import MarkdownEditor from '../ui/MarkdownEditor.vue'
 import { lineDiff } from '../ui/diff'
 import { extractVariables, renderMarkdown } from '../ui/markdown'
+import { useMermaid } from '../ui/useMermaid'
 import { useForm } from '../ui/useForm'
 import { tplKindName, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -279,8 +255,6 @@ const original = ref<any>(null)
 // Previous-version row found in the list (same name+kind, version-1); list rows carry content,
 // so no extra request is needed. Null → editing v1 (no previous version exists).
 const prevVersion = ref<any>(null)
-// Right pane mode: live preview | diff vs previous version
-const rightMode = ref<'preview' | 'diff'>('preview')
 
 // Live generation engines (GET /templates/engines; superpowers | template).
 const engines = ref<{ spec: string; plan: string }>({ spec: 'superpowers', plan: 'superpowers' })
@@ -341,8 +315,8 @@ async function setDefault(row: any) {
   } catch (e) { toast(errMsg(e), 'error') }
 }
 
-// S8 live preview + variable chips (extracted from the CURRENT content — always accurate)
-const rendered = computed(() => renderMarkdown(form.content))
+// S8 variable chips (extracted from the CURRENT content — always accurate; the editor
+// itself previews inline since ruling #4, so no side-by-side rendered pane remains)
 const variables = computed(() => extractVariables(form.content))
 // Literal placeholder syntax for the content legend, passed as a param so the braces are never
 // compiled by the Vue mustache (the tpl.varSyntax dictionary value escapes the literal braces)
@@ -361,7 +335,6 @@ const diffLabel = computed(() =>
 function openCreate() {
   original.value = null
   prevVersion.value = null
-  rightMode.value = 'preview'
   reset({ id: null, version: 0, name: '', kind: 'requirement', content: '', is_default: false, rollout: 100 })
   dlg.value = true
 }
@@ -373,7 +346,6 @@ async function openEdit(row: any) {
     original.value = data
     prevVersion.value =
       (list.value as any[]).find((r) => r.name === data.name && r.kind === data.kind && r.version === data.version - 1) || null
-    rightMode.value = 'preview'
     reset({
       id: data.id, version: data.version, name: data.name, kind: data.kind,
       content: data.content, is_default: !!data.is_default, rollout: data.rollout ?? 100,
@@ -411,4 +383,7 @@ async function save() {
 }
 function preview(row: any) { pv.value = row.content; pvDlg.value = true }
 const pvRendered = computed(() => renderMarkdown(pv.value))
+// Mermaid fences in the preview (2026-11-20): container ref + rendered source drive
+// the re-runs (modal open remounts the div; a new preview swaps the content).
+const { mdRef } = useMermaid(() => pvRendered.value)
 </script>

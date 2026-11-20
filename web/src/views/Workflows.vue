@@ -251,7 +251,8 @@
                 </template>
                 <!-- B3 (code survey): exploration report -->
                 <pre v-else-if="selectedNode(r)!.node_id === 'B3'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3">{{ stageData?.exploration || t('workflows.stageEmpty') }}</pre>
-                <!-- B4: spec shards (latest per shard), two columns on wide screens -->
+                <!-- B4: spec shards (latest per shard), two columns on wide screens; each card carries
+                     its doc-status chip (docs-unification 2026-11-20: final / reviewing) -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B4'">
                   <div class="grid gap-3 lg:grid-cols-2">
                     <div v-for="g in stageData?.specGroups || []" :key="g.srId" class="card bg-base-200/40 border border-base-200 shadow-none">
@@ -259,6 +260,9 @@
                         <div class="flex items-center gap-1.5">
                           <span class="font-medium text-xs">{{ g.repoName }} · {{ g.title }}</span>
                           <KeyBadge size="xs">v{{ g.versions[0]?.version }}</KeyBadge>
+                          <span v-if="g.versions[0]" class="badge badge-xs" :class="g.versions[0].status === 'final' ? 'badge-success' : 'badge-warning'">
+                            {{ g.versions[0].status === 'final' ? t('docs.statusFinal') : t('docs.statusReviewing') }}
+                          </span>
                         </div>
                         <pre class="text-xs whitespace-pre-wrap">{{ g.versions[0]?.content }}</pre>
                       </div>
@@ -266,7 +270,7 @@
                   </div>
                   <p v-if="!(stageData?.specGroups || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
                 </template>
-                <!-- B5: plan shards -->
+                <!-- B5: plan shards; each card carries its doc-status chip (final / reviewing) -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B5'">
                   <div class="grid gap-3 lg:grid-cols-2">
                     <div v-for="p in stageData?.plans || []" :key="p.system_requirement_id" class="card bg-base-200/40 border border-base-200 shadow-none">
@@ -274,6 +278,9 @@
                         <div class="flex items-center gap-1.5">
                           <span class="font-medium text-xs">{{ p.repo_name }} · {{ p.title }}</span>
                           <KeyBadge size="xs">v{{ p.version }}</KeyBadge>
+                          <span class="badge badge-xs" :class="p.status === 'final' ? 'badge-success' : 'badge-warning'">
+                            {{ p.status === 'final' ? t('docs.statusFinal') : t('docs.statusReviewing') }}
+                          </span>
                         </div>
                         <pre class="text-xs whitespace-pre-wrap">{{ p.content }}</pre>
                       </div>

@@ -1,7 +1,8 @@
 // engine_archive_test.go: engine-layer tests for the B4/B8 knowledge-archive mount points
-// (knowledge-archive spec §4.2) — confirming the B4 gate archives one frozen_spec record per frozen
-// shard, driving the chain to B8 archives the release as a release_pkg record, and re-running B4
-// with unchanged content appends no duplicate rows (checksum idempotence at the engine trigger level).
+// (knowledge-archive spec §4.2) — confirming the B4 gate archives one final_spec record per finalized
+// shard, driving the chain to B8 archives the release as a release_pkg record (and finalizes every
+// shard's plan at the B5 gate), and re-running B4 with unchanged content appends no duplicate rows
+// (checksum idempotence at the engine trigger level).
 // The store uses OpenPlain (no vec0 module): IndexKnowledgeRecord is a silent no-op there, so these
 // tests assert knowledge_records rows only — indexed_at state is out of scope here.
 package workflow
@@ -28,10 +29,10 @@ func confirmGates(ctx context.Context, t *testing.T, e *Engine, runID int64, nod
 	}
 }
 
-// TestB4GateArchivesFrozenSpecs G1: confirming the B4 gate freezes every shard and archives each one
-// as an immutable frozen_spec knowledge record — SourceID = the shard's system_requirement_id,
-// title carries the feature title and the frozen version, EmbedderVer = the store constant.
-func TestB4GateArchivesFrozenSpecs(t *testing.T) {
+// TestB4GateArchivesFinalSpecs G1: confirming the B4 gate finalizes every shard and archives each one
+// as an immutable final_spec knowledge record — SourceID = the shard's system_requirement_id,
+// title carries the feature title and the finalized version, EmbedderVer = the store constant.
+func TestB4GateArchivesFinalSpecs(t *testing.T) {
 	e, st := newEngine(t)
 	ctx := context.Background()
 	f, _, _ := wfFixture(t, st, "下单优化", true)
@@ -55,17 +56,17 @@ func TestB4GateArchivesFrozenSpecs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(recs) != len(srs) {
-		t.Fatalf("B4 通过后应每分片一条 frozen_spec 归档: want %d, got %d", len(srs), len(recs))
+		t.Fatalf("B4 通过后应每分片一条 final_spec 归档: want %d, got %d", len(srs), len(recs))
 	}
 	for _, r := range recs {
-		if r.SourceType != "frozen_spec" {
-			t.Fatalf("SourceType 应为 frozen_spec: %+v", r)
+		if r.SourceType != "final_spec" {
+			t.Fatalf("SourceType 应为 final_spec: %+v", r)
 		}
 		if !srIDs[r.SourceID] {
 			t.Fatalf("SourceID 应为分片 system_requirement_id %v, got %d", srIDs, r.SourceID)
 		}
-		if !strings.Contains(r.Title, f.Title) || !strings.Contains(r.Title, "v1") {
-			t.Fatalf("title 应含 feature 标题与冻结版本: %q", r.Title)
+		if !strings.Contains(r.Title, f.Title) || !strings.Contains(r.Title, "spec 定稿 v1") {
+			t.Fatalf("title 应含 feature 标题与定稿版本: %q", r.Title)
 		}
 		if r.EmbedderVer != store.LocalEmbedderVersion {
 			t.Fatalf("EmbedderVer 应为 %s, got %q", store.LocalEmbedderVersion, r.EmbedderVer)
@@ -90,6 +91,21 @@ func TestB8ReleaseArchivesPackage(t *testing.T) {
 	}
 	// B8 executes inside the Resume triggered by the B7 confirmation; afterwards the run waits at the B8 gate.
 	confirmGates(ctx, t, e, run.ID, "B1", "B2", "B3", "B4", "B5", "B6", "B7")
+
+	// B5 gate approval finalizes every shard's plan (2026-11-20 ruling): all latest plan
+	// versions carry status final by the time the chain reaches B8.
+	plans, err := st.ListPlans(f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plans) == 0 {
+		t.Fatal("B5 应产分片 plan")
+	}
+	for _, p := range plans {
+		if p.Status != "final" {
+			t.Fatalf("B5 通过后分片 plan 最新版应为 final: %+v", p)
+		}
+	}
 
 	rels, err := st.ListReleases(f.ID, 0)
 	if err != nil || len(rels) != 1 {
@@ -140,7 +156,7 @@ func TestB8ReleaseArchivesPackage(t *testing.T) {
 	}
 }
 
-// TestB4RerunArchiveIdempotent G3: rejecting B5 back to B4 and re-confirming re-freezes the shards
+// TestB4RerunArchiveIdempotent G3: rejecting B5 back to B4 and re-confirming re-finalizes the shards
 // (same-day regenerated content is byte-identical, so the checksums are unchanged) — the archive
 // must not append duplicate rows. The shard-version bump to v2 proves the re-run really happened,
 // keeping the row-count assertion non-vacuous.

@@ -13,6 +13,7 @@ test('切 English：菜单/顶栏即时变英文，刷新保持', async ({ page 
   // （主导航 aria-label 已入词典 layout.mainNav——随 locale 变化，定位改用稳定的 aside nav）
   await expect(page.locator('aside nav a', { hasText: 'Features' })).toBeVisible()
   await expect(page.locator('aside nav a', { hasText: 'System Requirements' })).toBeVisible()
+  await expect(page.locator('aside nav a').filter({ hasText: /^Tasks$/ })).toBeVisible()
   await expect(page.locator('aside nav a', { hasText: '执行流水线' })).toHaveCount(0)
   // 设置分区子导航同步变英文（menu.general=General，2026-11-13 §C）
   await expect(

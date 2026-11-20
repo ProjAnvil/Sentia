@@ -60,7 +60,7 @@ func (UserGroup) TableName() string { return TableSysRbacUserGroups }
 // groups are groupOfNames-like people groupings — both are tree nodes.
 const (
 	OrgNodeTypeDepartment = "department"
-	OrgNodeTypeGroup       = "group"
+	OrgNodeTypeGroup      = "group"
 )
 
 // OrgMaxDepth caps the org-tree height (application-level check; SQLite has no
@@ -79,7 +79,7 @@ type OrgNode struct {
 	Name       string    `json:"name" gorm:"size:128;uniqueIndex:idx_org_nodes_parent_name,priority:2"`
 	Type       string    `json:"type" gorm:"size:16;default:department"` // OrgNodeType* constants
 	Source     string    `json:"source" gorm:"size:255"`                 // e.g. "ldap://host" when synced
-	ExternalID string    `json:"external_id" gorm:"size:512"`           // source-side DN when synced
+	ExternalID string    `json:"external_id" gorm:"size:512"`            // source-side DN when synced
 	Sort       int       `json:"sort"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -440,6 +440,27 @@ type DefectComment struct {
 }
 
 func (DefectComment) TableName() string { return TableAppQualityDefectComments }
+
+// DocComment is one forum-style comment on a flow entity's detail (2026-11-20 ruling):
+// features (业务需求), spec documents and plan documents (系统需求/任务 — entity_type
+// spec|plan over the system-requirement id). Markdown body + image/document attachments;
+// Attachments is a JSON array [{name,file}] served by GET /comment-files/:name. Author
+// edits keep the row (Edited=true); nothing is physically deleted (traceability, the
+// DefectComment precedent).
+type DocComment struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	EntityType  string    `json:"entity_type" gorm:"size:16;index:idx_doc_comments_entity,priority:1"` // feature | spec | plan
+	EntityID    int64     `json:"entity_id" gorm:"index:idx_doc_comments_entity,priority:2"`
+	AuthorID    int64     `json:"author_id"` // edit authorization key (names are not unique)
+	Author      string    `json:"author" gorm:"size:255"`
+	Body        string    `json:"body" gorm:"type:text"`
+	Attachments string    `json:"attachments" gorm:"type:text"` // JSON [{name,file}]
+	Edited      bool      `json:"edited"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (DocComment) TableName() string { return TableAppFlowComments }
 
 func (Defect) TableName() string { return TableAppQualityDefects }
 

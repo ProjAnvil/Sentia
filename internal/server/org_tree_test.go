@@ -30,15 +30,15 @@ func orgErrCode(t *testing.T, raw string) string {
 
 // orgNode is the API node shape (id + name for wiring, members/counts for asserts).
 type orgNode struct {
-	ID               int64       `json:"id"`
-	Name             string      `json:"name"`
-	ParentID         int64       `json:"parent_id"`
-	Type             string      `json:"type"`
-	MemberCount      int         `json:"member_count"`
-	LeadCount        int         `json:"lead_count"`
+	ID               int64             `json:"id"`
+	Name             string            `json:"name"`
+	ParentID         int64             `json:"parent_id"`
+	Type             string            `json:"type"`
+	MemberCount      int               `json:"member_count"`
+	LeadCount        int               `json:"lead_count"`
 	Members          []store.OrgMember `json:"members"`
-	MembersTruncated bool        `json:"members_truncated"`
-	Children         []orgNode   `json:"children"`
+	MembersTruncated bool              `json:"members_truncated"`
+	Children         []orgNode         `json:"children"`
 }
 
 func orgCreate(t *testing.T, app *fiber.App, token, name string, parent int64, typ string) orgNode {

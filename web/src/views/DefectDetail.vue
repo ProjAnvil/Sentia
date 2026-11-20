@@ -64,14 +64,22 @@
           </div>
 
           <!-- Linkage chips (spec §11): feature / repo always (when set); pipeline run + test case only when non-zero.
-               Labels prefer the carried title/name; keys resolve through jumpEntity's cached bridges on click. -->
+               Labels prefer the carried title/name; keys resolve through jumpEntity's cached bridges on click.
+               The FEATURE chip is a parent link → NEW BROWSER TAB (ruling #2, 2026-11-20). -->
           <div class="flex items-center gap-1.5 mt-2 flex-wrap">
-            <button
-              v-if="defect.feature_id"
+            <a
+              v-if="defect.feature_id && featureHref"
               class="badge badge-ghost badge-sm hover:badge-primary"
+              :href="featureHref"
+              target="_blank"
+              rel="noopener"
+              :title="t('common.opensInNewTab')"
+            >{{ defect.feature_title || `#${defect.feature_id}` }}</a>
+            <span
+              v-else-if="defect.feature_id"
+              class="badge badge-ghost badge-sm text-base-content/60"
               :title="t('defect.viewFeature')"
-              @click="jumpEntity(router, 'feature', defect.feature_id, defect.feature_title)"
-            >{{ defect.feature_title || `#${defect.feature_id}` }}</button>
+            >{{ defect.feature_title || `#${defect.feature_id}` }}</span>
             <button
               v-if="defect.repo_id"
               class="badge badge-ghost badge-sm hover:badge-primary"
@@ -361,7 +369,7 @@ import KeyBadge from '../ui/KeyBadge.vue'
 import { jumpEntity } from '../ui/jump'
 import UserAvatar from '../ui/UserAvatar.vue'
 import Icon from '../ui/Icon.vue'
-import { entityKeyOf, pipelineUrl, resolveDefectByKeys } from '../ui/entityKeys'
+import { entityKeyOf, featureUrl, pipelineUrl, resolveDefectByKeys } from '../ui/entityKeys'
 import {
   DEFECT_SEVERITIES,
   defectSeverityName, defectSeverityBadgeClass, defectStatusName, defectStatusBadgeClass, rbacDeniedText,
@@ -414,6 +422,14 @@ async function goPipeline() {
   const url = await pipelineUrl(defect.value.pipeline_run_id)
   if (url) router.push(url)
 }
+
+// Feature chip (ruling #2): a parent link opening the feature page in a NEW TAB —
+// the nested key URL warms through the cached bridges; a plain badge shows until it lands.
+const featureHref = ref('')
+watch(() => defect.value?.feature_id, (fid) => {
+  featureHref.value = ''
+  if (fid) void featureUrl(fid).then((u) => u && (featureHref.value = u))
+}, { immediate: true })
 
 // Local datetime (YYYY-MM-DD HH:mm) for the meta line and history rows
 function fmtTime(v: string): string {

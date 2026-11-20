@@ -113,7 +113,7 @@ describe('AcceptanceTab', () => {
 
   it('empty: no system requirements shows the empty state, no gate entries anywhere', () => {
     const { w } = mountTab()
-    expect(w.text()).toContain('尚无系统需求分片')
+    expect(w.text()).toContain('尚无系统需求')
     expect(w.findAll('table')).toHaveLength(0)
     expect(w.findAll('button').map((b) => b.text())).not.toContain('通过验收（B7 审批）→')
   })

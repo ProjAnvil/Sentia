@@ -18,6 +18,7 @@ import { saveSpec as saveSpecApi } from '../../../api/features'
 import { toast } from '../../../ui/feedback'
 import { useDirtyConfirm } from '../../../ui/useDirtyConfirm'
 import DiffView from '../../../ui/DiffView.vue'
+import MarkdownEditor from '../../../ui/MarkdownEditor.vue'
 import { lineDiff, diffCollapsed } from '../../../ui/diff'
 import { FeatureDetailKey } from '../useFeatureDetail'
 
@@ -128,11 +129,11 @@ defineExpose({
   <template v-if="compareMode">
     <div class="flex items-center gap-2 flex-wrap text-xs">
       <select v-model.number="diffBase" class="select select-bordered select-xs w-28" :aria-label="t('fd.diffBaseAria')">
-        <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
+        <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.status === 'final' ? t('fd.finalOpt') : '' }}</option>
       </select>
       <span>→</span>
       <select v-model.number="diffTarget" class="select select-bordered select-xs w-28" :aria-label="t('fd.diffTargetAria')">
-        <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.frozen ? t('fd.frozenOpt') : '' }}</option>
+        <option v-for="v in groupVersions" :key="v.version" :value="v.version">v{{ v.version }}{{ v.status === 'final' ? t('fd.finalOpt') : '' }}</option>
       </select>
       <button class="btn btn-xs btn-ghost" :title="t('fd.swapTitle')" @click="swapDiff">{{ t('fd.swap') }}</button>
     </div>
@@ -141,7 +142,13 @@ defineExpose({
       <DiffView :lines="diffLines" :empty-text="t('common.diffEmpty')" />
     </div>
   </template>
-  <textarea v-else-if="editingSpec" v-model="specDraft" class="textarea textarea-bordered w-full font-mono text-xs" rows="14"></textarea>
+  <!-- Spec draft editor (ruling #4): the unified Vditor markdown editor — its input events
+       drive specDraft, so the dirty guard above keeps working unchanged. docType/docId wire
+       the group SR's asset folder (image upload/paste → relative refs, docs-assets ruling);
+       specGroupSR=0 (no shard) keeps the plain editor without the upload affordance -->
+  <MarkdownEditor v-else-if="editingSpec" v-model="specDraft" doc-type="spec" :doc-id="specGroupSR" min-height="320px" testid="md-editor-spec" />
   <pre v-else class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-72 overflow-auto">{{ specView }}</pre>
-  <span v-if="artifacts.spec_frozen" class="badge badge-sm badge-info ml-2">{{ t('fd.specFrozenBadge') }}</span>
+  <!-- Two doc statuses (docs-unification 2026-11-20): the feature-level badge reflects the
+       artifacts' latest spec status — final gets the badge, reviewing stays unbadged -->
+  <span v-if="artifacts.spec_status === 'final'" class="badge badge-sm badge-info ml-2">{{ t('fd.specFinalBadge') }}</span>
 </template>

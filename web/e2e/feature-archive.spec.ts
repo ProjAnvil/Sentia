@@ -2,9 +2,9 @@ import { test, expect } from '@playwright/test'
 import { login, PM, authHeaders, unwrap, featureUrlOf } from './helpers'
 
 // 交付档案 tab（knowledge-archive spec §9/§10.3 期1 E1-E6 + 归档索引可达性）。
-// 前置数据来自 demo seed（T5）：主 feature「对公账户余额查询」带两条 frozen_spec（NULL 组 +
-// 一个分片）与一条 release_pkg，其中分片 frozen_spec 与 release_pkg 已入索引，NULL 组那条
-// indexed_at=nil 即「待索引」行。版本号/标题一律从 API/DOM 实读（demo 钉 v1.0.0 与冻结 v1，
+// 前置数据来自 demo seed（T5）：主 feature「对公账户余额查询」带两条 final_spec（NULL 组 +
+// 一个分片）与一条 release_pkg，其中分片 final_spec 与 release_pkg 已入索引，NULL 组那条
+// indexed_at=nil 即「待索引」行。版本号/标题一律从 API/DOM 实读（demo 钉 v1.0.0 与定稿 v1，
 // 但断言不硬编码版本前缀）。选择器红线：只用 role / data-testid / §9 明示的 dialog.modal[open]。
 
 // API 侧读某 feature 的归档列表（authHeaders：page.request 不共享 localStorage 的 Bearer）
@@ -14,7 +14,7 @@ async function apiRecords(page: import('@playwright/test').Page, featureId: numb
     .then(unwrap)
   return resp.records as {
     id: number
-    source_type: 'frozen_spec' | 'release_pkg'
+    source_type: 'final_spec' | 'release_pkg'
     title: string
     created_at: string
     indexed_at: string | null
@@ -33,7 +33,7 @@ async function ensureEmptyFeature(page: import('@playwright/test').Page, title: 
   const created = await page.request
     .post('/api/features', {
       headers: h,
-      data: { title, description: 'e2e 交付档案空态专用（无冻结/无发布）', project_id: jiade?.id ?? 0 },
+      data: { title, description: 'e2e 交付档案空态专用（无定稿/无发布）', project_id: jiade?.id ?? 0 },
     })
     .then(unwrap)
   return created.id as number
@@ -79,9 +79,9 @@ test.describe('交付档案 tab', () => {
     await login(page, PM)
     const fid = await openDemoFeature(page)
     const records = await apiRecords(page, fid)
-    // demo 造数契约：一条 frozen_spec（直插，待索引）+ 一条 release_pkg（已入索引）
+    // demo 造数契约：一条 final_spec（直插，待索引）+ 一条 release_pkg（已入索引）
     expect(records).toHaveLength(2)
-    expect(records.filter((r) => r.source_type === 'frozen_spec')).toHaveLength(1)
+    expect(records.filter((r) => r.source_type === 'final_spec')).toHaveLength(1)
     expect(records.filter((r) => r.source_type === 'release_pkg')).toHaveLength(1)
     expect(records.filter((r) => r.indexed_at === null)).toHaveLength(1)
 
@@ -98,15 +98,15 @@ test.describe('交付档案 tab', () => {
     for (const r of records) {
       const card = page.getByTestId(`archive-record-${r.id}`)
       await expect(card).toBeVisible()
-      const badge = r.source_type === 'release_pkg' ? '发布包' : 'spec 冻结'
+      const badge = r.source_type === 'release_pkg' ? '发布包' : 'spec 定稿'
       await expect(card.getByText(badge, { exact: true })).toBeVisible()
       await expect(card).toContainText(r.title)
     }
 
-    // chips 过滤（§5.1：全部/spec 冻结/发布包，纯客户端）
+    // chips 过滤（§5.1：全部/spec 定稿/发布包，纯客户端）
     await page.getByTestId('archive-filter-release_pkg').click()
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(1)
-    await page.getByTestId('archive-filter-frozen_spec').click()
+    await page.getByTestId('archive-filter-final_spec').click()
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(1)
     await page.getByTestId('archive-filter-all').click()
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(2)
@@ -154,7 +154,7 @@ test.describe('交付档案 tab', () => {
     const empty = page.getByTestId('archive-empty')
     await expect(empty).toBeVisible()
     await expect(empty).toContainText('暂无归档记录')
-    await expect(empty).toContainText('spec 冻结（B4）与发布（B8）后将自动归档')
+    await expect(empty).toContainText('spec 定稿（B4）与发布（B8）后将自动归档')
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(0)
     await expect(page.getByTestId('archive-skeleton')).toHaveCount(0)
   })
@@ -195,7 +195,7 @@ test.describe('交付档案 tab', () => {
     const empty = page.getByTestId('archive-empty')
     await expect(empty).toBeVisible()
     await expect(empty).toContainText('No archive records yet')
-    await expect(empty).toContainText('Freeze a spec (B4) or publish (B8) and records will appear here')
+    await expect(empty).toContainText('Finalize a spec (B4) or publish (B8) and records will appear here')
   })
 
   test('归档索引可达性：chatbot 检索路径命中 archive 分片（degraded 片段含引用）', async ({ page }) => {
@@ -204,7 +204,7 @@ test.describe('交付档案 tab', () => {
     // 无 chat e2e 先例：走 POST /api/chat（chatbot 同一条检索路径 Store.Search → citations）。
     // demo 未配 llm.base → StreamAsk 走 degraded 分支：直接返回检索片段 + citations（chatbot.go
     // degradedFragmentAnswer），恰好把「归档行已入 vec0 索引、可被检索」变成确定性断言面。
-    // 查询词取 demo 分片 frozen_spec 独有词（ledger_entries/复式记账，全库唯一），避免与
+    // 查询词取 demo 分片 final_spec 独有词（ledger_entries/复式记账，全库唯一），避免与
     // feature PRD 等已索引实体抢 top-k。
     const res = await page.request.post('/api/chat', {
       headers: await authHeaders(page),
@@ -226,9 +226,9 @@ test.describe('交付档案 tab', () => {
     }
     expect(ans.degraded).toBe(true)
     const archived = ans.citations.filter((c) => c.entity_type === 'archive')
-    // 归档行可被 chatbot 检索路径搜到：title 即 knowledge_records.title（含 feature 名 + spec 冻结）
+    // 归档行可被 chatbot 检索路径搜到：title 即 knowledge_records.title（含 feature 名 + spec 定稿）
     expect(archived.length).toBeGreaterThan(0)
-    expect(archived.some((c) => c.title.includes('spec 冻结') && c.title.includes('对公账户余额查询'))).toBe(true)
+    expect(archived.some((c) => c.title.includes('spec 定稿') && c.title.includes('对公账户余额查询'))).toBe(true)
     expect(ans.text).toContain('【archive】')
   })
 })

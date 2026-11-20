@@ -1,7 +1,8 @@
-// shards_revise.go: spec/plan shard revision (2026-11-19) — the manual md editor save and the
-// agent-chat revision loop. The agent carries two tools over the shard's document: read the
-// current content and save a new draft version; every save lands as a NEW version row (the
-// frozen history stays immutable), exactly like a regenerate-at-gate draft.
+// shards_revise.go: spec/plan shard revision (2026-11-19) — the manual md editor save, the
+// agent-chat revision loop and the doc finalize action. The agent carries two tools over the
+// shard's document: read the current content and save a new draft version; every save lands as
+// a NEW reviewing version row (finalized history stays immutable), exactly like a
+// regenerate-at-gate draft. Finalize is human-only: this endpoint or the B4/B5 gate approvals.
 package server
 
 import (
@@ -53,7 +54,7 @@ func (s *Server) shardDocTools(sr *model.SystemRequirement, kind string) []llm.T
 					return "", fmt.Errorf("content must not be empty")
 				}
 				if specs {
-					if _, err := s.St.SaveSpec(sr.FeatureID, sr.ID, args.Content, false); err != nil {
+					if _, err := s.St.SaveSpec(sr.FeatureID, sr.ID, args.Content); err != nil {
 						return "", err
 					}
 				} else {
@@ -151,7 +152,7 @@ func (s *Server) handleSaveShardContent(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.PRD_NOT_FOUND, "shard not found")
 	}
 	if body.Kind == "spec" {
-		if _, err := s.St.SaveSpec(sr.FeatureID, sr.ID, body.Content, false); err != nil {
+		if _, err := s.St.SaveSpec(sr.FeatureID, sr.ID, body.Content); err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
 	} else {
@@ -165,6 +166,50 @@ func (s *Server) handleSaveShardContent(c *fiber.Ctx) error {
 	}
 	s.St.Audit(u.ID, u.Name, "shard.edit", "system_requirement", sr.ID, body.Kind+" v"+fmt.Sprint(version))
 	return c.JSON(fiber.Map{"version": version})
+}
+
+// handleFinalizeDoc is the human-only reviewing→final transition (2026-11-20 ruling): flips the
+// shard's latest spec/plan version to final. Idempotent — finalizing an already-final document
+// keeps the status and returns the current version. The only other finalize path is the B4/B5
+// gate approvals (also human); nothing automatic ever finalizes.
+func (s *Server) handleFinalizeDoc(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	u, err := s.requireProject(c, "prd:write", s.projectOfSystemRequirement(id))
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Kind string `json:"kind"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.Kind != "spec" && body.Kind != "plan" {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kind must be spec|plan")
+	}
+	sr, err := s.St.GetSystemRequirement(id)
+	if err != nil {
+		return errcode.Fail(c, errcode.PRD_NOT_FOUND, "shard not found")
+	}
+	_, version, verr := s.St.LatestShardDoc(sr.ID, body.Kind == "spec")
+	if verr != nil || version == 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			fmt.Sprintf("no %s document to finalize (generate one first)", body.Kind))
+	}
+	if body.Kind == "spec" {
+		err = s.St.FinalizeSpec(sr.FeatureID, sr.ID)
+	} else {
+		err = s.St.FinalizePlan(sr.FeatureID, sr.ID)
+	}
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.Audit(u.ID, u.Name, "doc.finalize", "system_requirement", sr.ID,
+		fmt.Sprintf("%s v%d reviewing->final", body.Kind, version))
+	return c.JSON(fiber.Map{"version": version, "status": "final"})
 }
 
 var _ = store.ErrNotFound // keep the store import stable for future shard-revise extensions
