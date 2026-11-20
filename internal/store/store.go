@@ -168,6 +168,7 @@ func (s *Store) migrate() error {
 func (s *Store) migrateBase() error {
 	err := s.db.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.UserGroup{}, &model.Session{},
+		&model.OrgNode{}, &model.UserOrgNode{}, // org tree (org-chart spec 2026-11-20)
 		&model.Project{}, &model.ProjectMember{}, &model.RoleMatrixEntry{},
 		&model.ProjectRoleMatrix{}, &model.MenuRegistry{}, &model.MenuVisibility{},
 		&model.Repo{}, &model.RepoFile{}, &model.RepoGroup{}, &model.Database{},
@@ -480,6 +481,19 @@ func (s *Store) Seed() error {
 	if s.GetSetting("i18n.backfill") == "" {
 		s.migrateI18nBackfill()
 		_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('i18n.backfill','1',0,?)`, Now()).Error
+	}
+	// One-time org-tree seed (org-chart spec 2026-11-20): six top-level nodes named
+	// after the builtin role groups + a COPY of user_groups as initial memberships
+	// (is_lead=false). The RBAC tables themselves stay untouched — roles and org
+	// structure are orthogonal; the copy only fills the tree on day one. Later org
+	// edits are never overwritten (idempotency key). Failure warns and retries next
+	// start (knot-migration precedent); SeedGroupsOnly above already ran.
+	if s.GetSetting("org.seed.backfill") == "" {
+		if err := s.seedOrgFromGroups(); err != nil {
+			fmt.Printf("[seed] org backfill failed (will retry next start): %v\n", err)
+		} else {
+			_ = s.db.Exec(`INSERT INTO settings(key, value, is_secret, updated_at) VALUES('org.seed.backfill','1',0,?)`, Now()).Error
+		}
 	}
 	// Menu registry seed (DR1: presentation metadata only; visibility is decided by Store.VisibleMenus).
 	if err := s.SeedMenuRegistryOnly(); err != nil {

@@ -73,10 +73,11 @@ test.describe('member onboarding cold start', () => {
       await expect(page.getByTestId('preset-result-row-1')).toBeVisible()
       await expect(page.getByTestId('preset-result-password-0')).toHaveText(MNEMONIC)
 
-      // Members page: credential column shows "awaiting setup" with a view affordance
+      // Members pane (2026-11-20 org redo): the init-state member row carries the
+      // warning credential chip with a one-time view affordance
       await page.getByTestId('preset-result-go-org').click()
-      await expect(page.getByTestId('org-users-table')).toBeVisible()
-      const devRow = page.locator('[data-testid="org-users-table"] tbody tr', { hasText: 'dev-member@cold.test' })
+      await expect(page.getByTestId('org-members-pane')).toBeVisible()
+      const devRow = page.locator('[data-testid^="org-user-row-"]', { hasText: 'dev-member@cold.test' })
       await expect(devRow.getByTestId(/^org-credential-status-\d+$/)).toHaveText('待首次设置')
 
       // The member signs in on a separate browser context (own localStorage) and
@@ -95,11 +96,14 @@ test.describe('member onboarding cold start', () => {
       await expect(memberPage).toHaveURL(/\/$/)
       await memberCtx.close()
 
-      // Admin view: the badge flips to ready and the plaintext endpoint is closed
+      // Admin view: the chip disappears once the state leaves init, and the
+      // plaintext endpoint is closed (the pane renders the chip for init only)
       await page.reload()
-      await expect(devRow.getByTestId(/^org-credential-status-\d+$/)).toHaveText('已就绪')
-      const devId = await devRow.getByTestId(/^org-credential-status-\d+$/).getAttribute('data-testid')
-      const id = devId!.split('-').pop()
+      await expect(page.getByTestId('org-members-pane')).toBeVisible()
+      const devRowAfter = page.locator('[data-testid^="org-user-row-"]', { hasText: 'dev-member@cold.test' })
+      await expect(devRowAfter.getByTestId(/^org-credential-status-\d+$/)).toHaveCount(0)
+      const rowId = await devRowAfter.getAttribute('data-testid')
+      const id = rowId!.split('-').pop()
       const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
       const resp = await page.request.get(`${COLD}/api/users/${id}/initial-password`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -118,7 +122,7 @@ test.describe('member onboarding cold start', () => {
 
     try {
       await page.goto('/settings/org')
-      await expect(page.getByTestId('org-users-table')).toBeVisible()
+      await expect(page.getByTestId('org-members-pane')).toBeVisible()
       await page.getByRole('button', { name: '邀请人员' }).click()
       await expect(page.getByTestId('org-invite-modal')).toBeVisible()
       // Autogen is the default; no manual password input is rendered

@@ -24,7 +24,8 @@ package errcode
 // The design-auto-perception batch endpoints (2026-11-15, spec §4.2) append the
 // perception-batch pair (+2) and D2 the confirm-batch guard (+1): 70 + 1 = 71
 // registered. The API-surface freeze (ADR 0006, 2026-11-17) appends the two
-// router-level generic codes (+2): 71 + 2 = 73 registered.
+// router-level generic codes (+2): 71 + 2 = 73 registered. The org-chart batch
+// (2026-11-20) appends the ORG_ family (+7): 73 + 7 = 80 registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -164,6 +165,17 @@ const (
 	// confirm — no items, only empty id lists, or every id excluded by the
 	// per-item project-overlay precheck (i18n key err.DESIGN_CONFIRM_BATCH_EMPTY).
 	DESIGN_CONFIRM_BATCH_EMPTY Code = "DESIGN_CONFIRM_BATCH_EMPTY"
+	// Org-chart batch (2026-11-20) appends the ORG_ family (+7): 73 + 7 = 80
+	// registered. org_handlers.go maps the /api/org tree CRUD and membership
+	// guards onto these (node lifecycle, cycle/depth/RDN-name checks, lead-flag
+	// attachment requirement, multi-identity guard).
+	ORG_NODE_NOT_FOUND        Code = "ORG_NODE_NOT_FOUND"
+	ORG_NODE_CYCLE            Code = "ORG_NODE_CYCLE"
+	ORG_NODE_DEPTH_EXCEEDED   Code = "ORG_NODE_DEPTH_EXCEEDED"
+	ORG_NODE_DUPLICATE_NAME   Code = "ORG_NODE_DUPLICATE_NAME"
+	ORG_NODE_HAS_CHILDREN     Code = "ORG_NODE_HAS_CHILDREN"
+	ORG_ATTACHMENT_REQUIRED   Code = "ORG_ATTACHMENT_REQUIRED"
+	ORG_MEMBERSHIP_LIMIT      Code = "ORG_MEMBERSHIP_LIMIT"
 )
 
 func init() {
@@ -451,4 +463,25 @@ func init() {
 	// per-item entity:write + project-overlay precheck (the T12 perceive-batch
 	// family treats an all-denied batch as empty, not 403).
 	Register(DESIGN_CONFIRM_BATCH_EMPTY, 400, "design confirm batch is empty: no ids supplied or allowed")
+
+	// --- Org tree (org-chart spec 2026-11-20) ---
+
+	// server/org_handlers.go: unknown org node id on any /api/org/nodes/:id path.
+	Register(ORG_NODE_NOT_FOUND, 404, "org node not found")
+	// server/org_handlers.go handleOrgNodeUpdate: moving a node under its own
+	// descendant would create a cycle (application-level parent-chain walk).
+	Register(ORG_NODE_CYCLE, 409, "move would create a cycle in the org tree")
+	// server/org_handlers.go: create/move exceeding model.OrgMaxDepth levels.
+	Register(ORG_NODE_DEPTH_EXCEEDED, 400, "org tree depth exceeds {max} levels")
+	// server/org_handlers.go: (parent_id, name) RDN-semantic uniqueness violation.
+	Register(ORG_NODE_DUPLICATE_NAME, 409, "a sibling with the same name already exists")
+	// server/org_handlers.go handleOrgNodeDelete: node still has child nodes
+	// (clear or move the subtree first; memberships cascade, children do not).
+	Register(ORG_NODE_HAS_CHILDREN, 409, "node has child nodes")
+	// server/org_handlers.go handleOrgSetLead: toggling the lead flag requires an
+	// existing membership row (attach first).
+	Register(ORG_ATTACHMENT_REQUIRED, 409, "user is not attached to the node")
+	// server/org_handlers.go handleOrgAttach: the identity guard (anti-fat-finger
+	// for drag-drop batches, not a business limit) — orgMaxIdentities in store.
+	Register(ORG_MEMBERSHIP_LIMIT, 409, "user already holds {max} org identities")
 }

@@ -366,6 +366,18 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/users/:id/groups", s.handleSetUserGroup)
 	api.Get("/groups", s.handleGroups)
 	api.Get("/groups/:name/members", s.handleGroupMembers)
+	// Org tree (org-chart spec 2026-11-20): LDAP-shaped org structure — departments
+	// and groups as tree nodes, membership edges with lead flags — stored locally,
+	// strictly orthogonal to the RBAC groups_ role universe above. Reads ride the
+	// feature:read GET gate; every write takes org:write.
+	api.Get("/org/tree", s.handleOrgTree)
+	api.Post("/org/nodes", s.handleOrgNodeCreate)
+	api.Put("/org/nodes/:id", s.handleOrgNodeUpdate)
+	api.Delete("/org/nodes/:id", s.handleOrgNodeDelete)
+	api.Get("/org/nodes/:id/members", s.handleOrgNodeMembers)
+	api.Put("/org/nodes/:id/members/:uid", s.handleOrgAttach)
+	api.Delete("/org/nodes/:id/members/:uid", s.handleOrgDetach)
+	api.Put("/org/nodes/:id/members/:uid/lead", s.handleOrgSetLead)
 	api.Get("/matrix", s.handleMatrix)
 	api.Put("/matrix", s.handleSetMatrix)
 	// Menu-visibility deny-only overlay (sidebar IA spec §12): Org.vue third tab. Reads mirror GET /matrix

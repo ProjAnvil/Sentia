@@ -121,6 +121,14 @@ var specTable = []struct {
 	{"PRD_FILE_UNSUPPORTED", 415, "unsupported file type: {ext} (supported: .pdf / .docx / .xlsx / .txt / .md)"},
 	{"PRD_FILE_TOO_LARGE", 413, "file exceeds 20MB limit"},
 	{"PRD_EXTRACT_FAILED", 422, "text extraction failed: {err}"},
+	// Org-chart batch (2026-11-20): ORG_ family, org-node lifecycle + membership guards
+	{"ORG_NODE_NOT_FOUND", 404, "org node not found"},
+	{"ORG_NODE_CYCLE", 409, "move would create a cycle in the org tree"},
+	{"ORG_NODE_DEPTH_EXCEEDED", 400, "org tree depth exceeds {max} levels"},
+	{"ORG_NODE_DUPLICATE_NAME", 409, "a sibling with the same name already exists"},
+	{"ORG_NODE_HAS_CHILDREN", 409, "node has child nodes"},
+	{"ORG_ATTACHMENT_REQUIRED", 409, "user is not attached to the node"},
+	{"ORG_MEMBERSHIP_LIMIT", 409, "user already holds {max} org identities"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
@@ -130,12 +138,12 @@ var specTable = []struct {
 // storage-migration rows + 1 design-auto-perception embed-model download row +
 // 2 design-auto-perception perceive-batch rows + 1 design-auto-perception
 // confirm-batch row + 2 API-surface-freeze generic rows + 4 PRD multiformat
-// document-file rows),
+// document-file rows + 7 ORG_ org-chart rows),
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 78 {
-		t.Fatalf("hardcoded spec table must hold 78 codes, got %d", len(specTable))
+	if len(specTable) != 85 {
+		t.Fatalf("hardcoded spec table must hold 85 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

@@ -17,11 +17,195 @@ import (
 // ---------- Layer C ----------
 
 func (s *Server) handleUsers(c *fiber.Ctx) error {
-	users, err := s.St.ListUsers()
+	// Org-page left pane filters (org-chart spec 2026-11-20): no params = the
+	// legacy full list, byte-for-byte.
+	search, nodeID, leadOnly := c.Query("search"), int64(c.QueryInt("node_id")), c.Query("lead") == "1"
+	if search == "" && nodeID == 0 && !leadOnly {
+		users, err := s.St.ListUsers()
+		if err != nil {
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+		}
+		return c.JSON(users)
+	}
+	users, err := s.St.ListUsersFiltered(search, nodeID, leadOnly)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	return c.JSON(users)
+}
+
+// ---------- Org tree (org-chart spec 2026-11-20) ----------
+
+// orgStoreErr maps the store sentinels (and the GORM not-found) onto the ORG_ code
+// family; anything else is an internal passthrough.
+func orgStoreErr(c *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return errcode.Fail(c, errcode.ORG_NODE_NOT_FOUND)
+	case errors.Is(err, store.ErrOrgCycle):
+		return errcode.Fail(c, errcode.ORG_NODE_CYCLE)
+	case errors.Is(err, store.ErrOrgDepth):
+		return errcode.Fail(c, errcode.ORG_NODE_DEPTH_EXCEEDED, model.OrgMaxDepth)
+	case errors.Is(err, store.ErrOrgDupName):
+		return errcode.Fail(c, errcode.ORG_NODE_DUPLICATE_NAME)
+	case errors.Is(err, store.ErrOrgHasChildren):
+		return errcode.Fail(c, errcode.ORG_NODE_HAS_CHILDREN)
+	case errors.Is(err, store.ErrOrgAttachment):
+		return errcode.Fail(c, errcode.ORG_ATTACHMENT_REQUIRED)
+	case errors.Is(err, store.ErrOrgMembershipLimit):
+		return errcode.Fail(c, errcode.ORG_MEMBERSHIP_LIMIT, store.OrgMaxIdentities)
+	}
+	return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+}
+
+// orgRequire is the write-path guard: every mutating /api/org route takes org:write
+// (seed matrix admin-only; the project overlay may widen it per project — this page
+// is global, so in practice admins only).
+func (s *Server) orgRequire(c *fiber.Ctx) (*model.User, error) {
+	return s.require(c, "org:write")
+}
+
+func (s *Server) handleOrgTree(c *fiber.Ctx) error {
+	tree, err := s.St.OrgTree(c.Query("with_members") == "1")
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(tree)
+}
+
+func (s *Server) handleOrgNodeCreate(c *fiber.Ctx) error {
+	u, err := s.orgRequire(c)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Name     string `json:"name"`
+		ParentID int64  `json:"parent_id"`
+		Type     string `json:"type"`
+		Sort     int    `json:"sort"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if strings.TrimSpace(body.Name) == "" {
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "name")
+	}
+	if body.Type == "" {
+		body.Type = model.OrgNodeTypeDepartment
+	}
+	n, err := s.St.OrgNodeCreate(strings.TrimSpace(body.Name), body.ParentID, body.Type, body.Sort)
+	if err != nil {
+		return orgStoreErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "org.node.create", "org_node", n.ID, fmt.Sprintf("%s type=%s parent=%d", n.Name, n.Type, n.ParentID))
+	return c.JSON(n)
+}
+
+func (s *Server) handleOrgNodeUpdate(c *fiber.Ctx) error {
+	u, err := s.orgRequire(c)
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	var body struct {
+		Name     *string `json:"name"`
+		ParentID *int64  `json:"parent_id"`
+		Sort     *int    `json:"sort"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.Name != nil && strings.TrimSpace(*body.Name) == "" {
+		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "name")
+	}
+	if body.Name != nil {
+		trimmed := strings.TrimSpace(*body.Name)
+		body.Name = &trimmed
+	}
+	n, err := s.St.OrgNodeUpdate(id, body.Name, body.ParentID, body.Sort)
+	if err != nil {
+		return orgStoreErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "org.node.update", "org_node", n.ID, fmt.Sprintf("%s parent=%d", n.Name, n.ParentID))
+	return c.JSON(n)
+}
+
+func (s *Server) handleOrgNodeDelete(c *fiber.Ctx) error {
+	u, err := s.orgRequire(c)
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	if err := s.St.OrgNodeDelete(id); err != nil {
+		return orgStoreErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "org.node.delete", "org_node", id, "")
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleOrgNodeMembers(c *fiber.Ctx) error {
+	id, _ := idParam(c, "id")
+	items, total, err := s.St.OrgNodeMembers(id, c.QueryInt("limit"), c.QueryInt("offset"))
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(fiber.Map{"items": items, "total": total})
+}
+
+// handleOrgAttach upserts the (user, node) edge — the drag-drop landing call.
+func (s *Server) handleOrgAttach(c *fiber.Ctx) error {
+	u, err := s.orgRequire(c)
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	uid, _ := idParam(c, "uid")
+	var body struct {
+		IsLead bool `json:"is_lead"`
+	}
+	_ = c.BodyParser(&body) // empty body is fine on drag-drop drops
+	if _, err := s.St.GetUser(uid); err != nil {
+		return errcode.Fail(c, errcode.NOT_FOUND, "user")
+	}
+	if err := s.St.OrgAttach(uid, id, body.IsLead); err != nil {
+		return orgStoreErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "org.member.attach", "org_node", id, fmt.Sprintf("user=%d lead=%v", uid, body.IsLead))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleOrgDetach(c *fiber.Ctx) error {
+	u, err := s.orgRequire(c)
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	uid, _ := idParam(c, "uid")
+	if err := s.St.OrgDetach(uid, id); err != nil {
+		return orgStoreErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "org.member.detach", "org_node", id, fmt.Sprintf("user=%d", uid))
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *Server) handleOrgSetLead(c *fiber.Ctx) error {
+	u, err := s.orgRequire(c)
+	if err != nil {
+		return err
+	}
+	id, _ := idParam(c, "id")
+	uid, _ := idParam(c, "uid")
+	var body struct {
+		IsLead bool `json:"is_lead"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.OrgSetLead(uid, id, body.IsLead); err != nil {
+		return orgStoreErr(c, err)
+	}
+	s.St.Audit(u.ID, u.Name, "org.member.lead", "org_node", id, fmt.Sprintf("user=%d lead=%v", uid, body.IsLead))
+	return c.JSON(fiber.Map{"ok": true})
 }
 
 func (s *Server) handleCreateUser(c *fiber.Ctx) error {

@@ -142,6 +142,29 @@ func (s *Store) ListUsers() ([]UserWithGroups, error) {
 	return out, err
 }
 
+// ListUsersFiltered backs the org page's left pane (org-chart spec 2026-11-20):
+// search matches name/email (LIKE, case-insensitive for ASCII), nodeID restricts to
+// members of one org node, leadOnly to that node's leads. Zero filters = ListUsers.
+func (s *Store) ListUsersFiltered(search string, nodeID int64, leadOnly bool) ([]UserWithGroups, error) {
+	out := []UserWithGroups{}
+	q := s.db.Table("users AS u").
+		Select(`u.*, (SELECT group_concat(g.name, '|') FROM user_groups ug JOIN groups_ g ON g.id = ug.group_id WHERE ug.user_id = u.id) AS groups`)
+	if search != "" {
+		like := "%" + search + "%"
+		q = q.Where("u.name LIKE ? OR u.email LIKE ?", like, like)
+	}
+	if nodeID != 0 {
+		q = q.Joins("JOIN user_org_nodes uon ON uon.user_id = u.id AND uon.node_id = ?", nodeID)
+		if leadOnly {
+			q = q.Where("uon.is_lead = 1")
+		}
+	} else if leadOnly {
+		q = q.Joins("JOIN user_org_nodes uon ON uon.user_id = u.id AND uon.is_lead = 1")
+	}
+	err := q.Order("u.id").Scan(&out).Error
+	return out, err
+}
+
 func (s *Store) UpdateUser(id int64, name string, isAdmin bool, activeGroup string) error {
 	return s.db.Model(&model.User{}).Where("id = ?", id).
 		Updates(map[string]any{"name": name, "is_admin": isAdmin, "active_group": activeGroup}).Error
@@ -157,6 +180,11 @@ func (s *Store) DeleteUser(id int64) error {
 			return err
 		}
 		if err := tx.Where("user_id = ?", id).Delete(&model.Session{}).Error; err != nil {
+			return err
+		}
+		// Org-tree edges ride along (org-chart spec 2026-11-20): deleting a person never
+		// blocks on the org tree; a restored membership must be re-attached by hand.
+		if err := tx.Where("user_id = ?", id).Delete(&model.UserOrgNode{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&model.User{}, id).Error

@@ -186,10 +186,11 @@ test.describe('菜单可见性（deny-only overlay）', () => {
   })
 })
 
-// 四态契约 + ARIA tabs（review #2/#15 2026-11-15）：users 列表 GET 失败此前渲染成空表格；
-// tabs 是裸 button 无 tablist 语义（Plugins.vue 同页已是 role=tab 范式）。
+// 四态契约 + ARIA tabs（review #2/#15 2026-11-15；组织 tab 2026-11-20 重做为双栏树后
+// 成员列表变为左栏内联错误态）：users GET 失败此前渲染成空表格；tabs 是裸 button 无
+// tablist 语义（Plugins.vue 同页已是 role=tab 范式）。
 test.describe('Org 四态与 ARIA tabs', () => {
-  test('users 列表加载失败显示错误态而非空表格', async ({ page }) => {
+  test('members 左栏 GET 失败显示错误态而非空列表', async ({ page }) => {
     await login(page, ADMIN)
     await page.route('**/api/users', async (route) => {
       if (route.request().method() === 'GET') {
@@ -201,9 +202,10 @@ test.describe('Org 四态与 ARIA tabs', () => {
     })
     await page.goto('/settings/org')
 
-    await expect(page.getByText('加载失败')).toBeVisible()
-    await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
-    await expect(page.getByTestId('org-users-table')).toHaveCount(0)
+    const pane = page.getByTestId('org-members-pane')
+    await expect(pane.getByText('加载失败')).toBeVisible()
+    await expect(pane.getByRole('button', { name: '重试' })).toBeVisible()
+    await expect(page.locator('[data-testid^="org-user-row-"]')).toHaveCount(0)
   })
 
   test('tabs 暴露 tablist/tab/aria-selected 语义', async ({ page }) => {
@@ -213,19 +215,19 @@ test.describe('Org 四态与 ARIA tabs', () => {
     const tablist = page.getByRole('tablist')
     await expect(tablist).toBeVisible()
     await expect(tablist.getByRole('tab')).toHaveCount(3)
-    await expect(tablist.getByRole('tab', { name: '人员' })).toHaveAttribute('aria-selected', 'true')
+    await expect(tablist.getByRole('tab', { name: '组织管理' })).toHaveAttribute('aria-selected', 'true')
     await expect(tablist.getByRole('tab', { name: '角色 × 动作矩阵' })).toHaveAttribute('aria-selected', 'false')
   })
 })
 
 // Roving tabindex focus (final review I-1): ArrowRight must MOVE FOCUS to the newly
-// active tab (APG tabs pattern) — not just flip aria-selected with focus stranded on
-// a tabindex=-1 button.
+// active tab (APG tabs pattern) — not just flip aria-selected with focus stranded on a
+// tabindex=-1 button.
 test('方向键切换 tab 后焦点跟随移动', async ({ page }) => {
   await login(page, ADMIN)
   await page.goto('/settings/org')
 
-  const usersTab = page.getByRole('tab', { name: '人员' })
+  const usersTab = page.getByRole('tab', { name: '组织管理' })
   await usersTab.focus()
   await page.keyboard.press('ArrowRight')
   const matrixTab = page.getByRole('tab', { name: '角色 × 动作矩阵' })

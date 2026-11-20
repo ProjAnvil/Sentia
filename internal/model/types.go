@@ -56,6 +56,51 @@ type UserGroup struct {
 
 func (UserGroup) TableName() string { return "user_groups" }
 
+// OrgNode types (org-chart spec 2026-11-20): departments are ou-like containers,
+// groups are groupOfNames-like people groupings — both are tree nodes.
+const (
+	OrgNodeTypeDepartment = "department"
+	OrgNodeTypeGroup       = "group"
+)
+
+// OrgMaxDepth caps the org-tree height (application-level check; SQLite has no
+// recursive constraint, and the single-writer model makes check-inside-transaction atomic).
+const OrgMaxDepth = 10
+
+// OrgNode: one node of the org-structure tree (settings → org management). LDAP-shaped by
+// design (2026-11-20 ruling) but stored locally: Name follows RDN semantics (unique among
+// siblings via the (parent_id, name) index), Source/ExternalID carry sync provenance for a
+// future external LDAP connector ("" Source = locally created; synced nodes upsert on
+// (source, external_id)). Strictly orthogonal to the RBAC groups_ table above — org
+// structure never feeds GroupsOf/role_matrix.
+type OrgNode struct {
+	ID         int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	ParentID   int64     `json:"parent_id" gorm:"uniqueIndex:idx_org_nodes_parent_name,priority:1;index"` // 0 = root sentinel (never NULL so the sibling-name index stays effective for roots)
+	Name       string    `json:"name" gorm:"size:128;uniqueIndex:idx_org_nodes_parent_name,priority:2"`
+	Type       string    `json:"type" gorm:"size:16;default:department"` // OrgNodeType* constants
+	Source     string    `json:"source" gorm:"size:255"`                 // e.g. "ldap://host" when synced
+	ExternalID string    `json:"external_id" gorm:"size:512"`           // source-side DN when synced
+	Sort       int       `json:"sort"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+func (OrgNode) TableName() string { return "org_nodes" }
+
+// UserOrgNode: the membership edge — one user may hold many identities across nodes
+// (multi-identity by design, capped in the store layer). IsLead marks the administrative
+// lead of that node; multiple leads per node are allowed. Analogue of a LDAP groupOfNames
+// member entry plus a custom operational attribute for the lead flag. Never read by the
+// RBAC paths (ProjectMember.LeadGroup stays the only source of project-level leads).
+type UserOrgNode struct {
+	UserID    int64     `json:"user_id" gorm:"primaryKey;autoIncrement:false"`
+	NodeID    int64     `json:"node_id" gorm:"primaryKey;autoIncrement:false;index"`
+	IsLead    bool      `json:"is_lead"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (UserOrgNode) TableName() string { return "user_org_nodes" }
+
 type Session struct {
 	Token     string    `json:"-" gorm:"primaryKey;size:64"`
 	UserID    int64     `json:"user_id"`

@@ -1,7 +1,10 @@
 <template>
   <div class="drawer lg:drawer-open">
     <input id="nav-drawer" type="checkbox" class="drawer-toggle" v-model="drawerOpen" />
-    <div class="drawer-content flex flex-col min-h-screen">
+    <!-- h-dvh app shell: the content column owns its scroll (main) so the sticky drawer-side and the
+         page header can never drift apart; min-h-screen let the document scroll instead, misaligning
+         the h-14 header against the sidebar top area (and 100vh vs 100dvh mismatched on dynamic viewports) -->
+    <div class="drawer-content flex flex-col h-dvh">
       <!-- Skip to main content (P2-1 skip link) -->
       <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">{{ t('layout.skipToMain') }}</a>
 
@@ -27,7 +30,7 @@
         </div>
       </header>
 
-      <main id="main" class="flex-1 overflow-y-auto p-6 bg-base-200">
+      <main id="main" ref="mainEl" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-6 bg-base-200">
         <!-- :key = current project: switching projects remounts the page component so list data reloads for the new scope (§4.1) -->
         <router-view :key="project.projectId" />
       </main>
@@ -41,7 +44,7 @@
       <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
       <aside
       :class="isRail ? 'w-16' : 'w-56'"
-      class="h-full shrink-0 bg-base-100 border-r border-base-300 flex flex-col transition-[width] duration-200 motion-reduce:transition-none"
+      class="h-full self-stretch shrink-0 bg-base-100 border-r border-base-300 flex flex-col transition-[width] duration-200 motion-reduce:transition-none"
       >
         <!-- Top area (h-14): logo → home, global project switcher, collapse toggle (≥lg only) -->
         <div class="h-14 shrink-0 flex items-center gap-1 px-2 border-b border-base-300">
@@ -308,10 +311,13 @@ const router = useRouter()
 
 // ---------- <lg drawer (daisyUI): unchanged behavior — checkbox-driven, closes on route change ----------
 const drawerOpen = ref(false)
+// App-shell scroll owner: with the document no longer scrolling, reset the main pane on navigation
+const mainEl = ref<HTMLElement | null>(null)
 watch(
   () => route.fullPath,
   () => {
     drawerOpen.value = false
+    mainEl.value?.scrollTo({ top: 0 })
   },
 )
 

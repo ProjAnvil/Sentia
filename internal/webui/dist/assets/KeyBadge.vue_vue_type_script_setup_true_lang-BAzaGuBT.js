@@ -1,1 +1,0 @@
-import{d as t,p as n,v as r,a3 as c,c as d,m as l}from"./vue-vendor-m8jRL3Zy.js";const i=t({__name:"KeyBadge",props:{size:{default:"sm"}},setup(s){const e=s,a=d(()=>e.size==="md"?void 0:`badge-${e.size}`);return(o,m)=>(l(),n("span",{class:r(["badge badge-ghost font-mono",a.value])},[c(o.$slots,"default")],2))}});export{i as _};
