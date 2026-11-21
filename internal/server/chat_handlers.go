@@ -301,3 +301,71 @@ func (s *Server) handleWhoCan(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"action": action, "project_id": id, "holders": s.St.WhoCan(action, id, 10)})
 }
+
+// ---------- Approval-assistance notifications (leftover #3: notify the holder) ----------
+
+// notifyBody addresses one holder with the context the PermissionCard showed.
+type notifyBody struct {
+	ToUserID   int64  `json:"to_user_id"`
+	Action     string `json:"action"`
+	ProjectKey string `json:"project_key"`
+	EntityKey  string `json:"entity_key"`
+	Message    string `json:"message"`
+}
+
+// handleChatNotify sends one assistance request (the PermissionCard's "notify"
+// button): the click itself is the user's consent — no further confirmation.
+func (s *Server) handleChatNotify(c *fiber.Ctx) error {
+	if _, err := s.require(c, "chat:use"); err != nil {
+		return err
+	}
+	u := userOf(c)
+	var body notifyBody
+	if err := c.BodyParser(&body); err != nil || body.ToUserID == 0 || body.Action == "" {
+		return bodyErr(c, errors.New("to_user_id and action required"))
+	}
+	payload, _ := json.Marshal(map[string]string{
+		"action": body.Action, "project_key": body.ProjectKey,
+		"entity_key": body.EntityKey, "message": body.Message,
+	})
+	note := &model.AgentNotification{
+		RecipientID: body.ToUserID, FromUser: u.Name,
+		Kind: "approval_request", PayloadJSON: string(payload), CreatedAt: store.Now(),
+	}
+	if err := s.St.DB().Create(note).Error; err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.AuditVia(u.ID, u.Name, "chat.notify", "agent_notification", note.ID,
+		fmt.Sprintf("to=%d action=%s", body.ToUserID, body.Action), "", errcode.RequestIDOf(c))
+	return c.JSON(fiber.Map{"id": note.ID})
+}
+
+// handleChatNotifications lists the caller's requests (unread first).
+func (s *Server) handleChatNotifications(c *fiber.Ctx) error {
+	if _, err := s.require(c, "chat:use"); err != nil {
+		return err
+	}
+	u := userOf(c)
+	var out []model.AgentNotification
+	if err := s.St.DB().Where("recipient_id = ?", u.ID).
+		Order("read_at IS NOT NULL, id DESC").Limit(50).Find(&out).Error; err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(out)
+}
+
+// handleChatNotificationRead marks one request read.
+func (s *Server) handleChatNotificationRead(c *fiber.Ctx) error {
+	if _, err := s.require(c, "chat:use"); err != nil {
+		return err
+	}
+	u := userOf(c)
+	id, _ := idParam(c, "id")
+	res := s.St.DB().Model(&model.AgentNotification{}).
+		Where("id = ? AND recipient_id = ?", id, u.ID).
+		Update("read_at", store.Now())
+	if res.RowsAffected == 0 {
+		return errcode.Fail(c, errcode.NOT_FOUND, "notification not found")
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}

@@ -18,7 +18,7 @@ type User struct {
 	IsAdmin         bool      `json:"is_admin"`
 	CredentialState string    `json:"credential_state" gorm:"size:16;default:normal"` // credential lifecycle: init / normal (disabled reserved, see constants)
 	InitialPassword string    `json:"-" gorm:"size:255"`                              // plaintext stash for hand-off display only; never serialized, never used for auth (onboarding spec §5.3)
-	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:产品"`         // the chatbot persona switches on the currently active group
+	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:product"`      // the chatbot persona switches on the currently active group
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -442,7 +442,7 @@ type DefectComment struct {
 func (DefectComment) TableName() string { return TableAppQualityDefectComments }
 
 // DocComment is one forum-style comment on a flow entity's detail (2026-11-20 ruling):
-// features (业务需求), spec documents and plan documents (系统需求/任务 — entity_type
+// features, spec documents and plan documents (spec/task — entity_type
 // spec|plan over the system-requirement id). Markdown body + image/document attachments;
 // Attachments is a JSON array [{name,file}] served by GET /comment-files/:name. Author
 // edits keep the row (Edited=true); nothing is physically deleted (traceability, the

@@ -28,15 +28,18 @@ ActionManifest（internal/agenttools：name/description/schema/RBAC action/scope
 ```
 
 - 执行身份 = 会话用户；逐次 `Allowed`/`AllowedWithProject` fail-closed（与 handler 同一套）。
-- HITL：fork `middleware.NewInterruptHumanInTheLoopMiddleware`，RiskWrite 条目在执行前
-  中断（工具体绝不先跑，fork 保证 exactly-once）；resume = `Agent.Resume(Options{ThreadID, Resume})`。
-- **RBAC 前置**：中断的 `When` 钩子先鉴权——无权限的用户根本不会看到确认卡
-  （确认卡不是诱饵），工具直接返回 PERMISSION_DENIED 指引。
-- 驱动方式：`InvokeWithStateOptions`/`Resume`（同步）+ middleware 钩子实时发 SSE。
-  不用 `Agent.StreamEvents`：它不接受 `graph.Options`，无法与 checkpointer/中断配合。
-  代价：文本粒度 = 每模型调用一块（非逐字），换取正确的暂停/恢复语义。
-- Checkpointer：`checkpoint.MemorySaver`（Bot 持有一个，跨请求共享暂停线程）。
-  进程重启丢弃 pending 确认（前端已有「已过期」终态）。SQLite saver 留待需要时补。
+- **HITL（v2，2026-11-21 当晚重设计）**：写操作从不进入模型图——图面只有只读工具 +
+  `sentia_request_write`（只读）。模型「请求」写 → turn 以确认卡收尾 → 用户决定回到
+  同一 `POST /api/chat` → approve 时服务端经 `RunGuarded` 直接执行（工具事件实时流出）
+  → 续跑 turn（种子=原问题+决定结果）让模型收尾。reject 不执行、种子为拒绝说明。
+  **零暂停状态**：pending 确认只存 `ChatMessage.Events`，天然跨进程重启。
+  （v1 曾用 fork `NewInterruptHumanInTheLoopMiddleware`+MemorySaver resume；实测自研
+  持久 saver 与 fork resume 语义存在不可见的交互分歧——resume 时 hitl 节点拿到空
+  state、拒绝决定被当作放行——savertest 契约全绿亦不能排除，遂整体砍掉，换 v2。）
+- **RBAC 前置**：`sentia_request_write` 内先鉴权——无权限的用户根本不会看到确认卡
+  （确认卡不是诱饵），返回 REQUEST_REJECTED + 持有者指引卡 + rbac.denied 审计。
+- 驱动方式：`InvokeWithStateOptions`（同步）+ middleware 钩子实时发 SSE。
+  不用 `Agent.StreamEvents`：它不接受 `graph.Options`。文本粒度 = 每模型调用一块。
 
 ## 3. 工具清单（首期）
 
@@ -128,11 +131,19 @@ RiskWrite 不投影 v1——外部客户端没有确认面（design_upsert_draft
 - 无权限 = 报错 + 指引（找谁），不重试、不绕过。
 - 5 分钟撤销、hourly 写上限：本批未做（后续小批），turn 级预算已落地。
 
-## 11. 遗留与后续
+## 11. 遗留清偿记录（2026-11-21 第二批）
 
-- SQLite/Postgres checkpointer（进程重启保 pending 确认）
-- agent 写操作实体时间线「AI 起草 · user 确认」标记
-- 通知审批人（「通知 TA」按钮 + 站内通知，本身需确认）
-- evals 闭环（真实任务集 + verifier + per-tool telemetry）
-- MCP 写投影（若未来出现草稿级写工具）
-- 双 graph 运行时统一（smallnest/langgraphgo vs fork）——独立战役，未动
+- ~~SQLite checkpointer~~：**v2 设计根治**——确认流无暂停状态，pending 只在
+  ChatMessage.Events，重启天然可答（checkpointer 整个不再需要，savertest 版实现已删）。
+- ~~实体时间线「AI 起草」标记~~：审计页用户名旁 Via 徽标（AI / MCP，
+  `audit-via-agent` testid），via=agent 行即「AI 代 user 执行」留痕。
+- ~~通知审批人~~：`app_chat_notifications` + `POST /chat/notify`（点击即同意，无二次确认）
+  + `GET /chat/notifications` + `POST /:id/read`；PermissionCard 每行「通知 TA」，
+  收件人 Dashboard 新增「请求协助」卡（30s 轮询、已读即隐）。
+- ~~telemetry + evals~~：eventsRecorder 每工具调用打 `agent.tool`（tool/ms/denied）
+  结构化日志；`TestAgentEvalLiveSmoke` 三金任务（读/写请求/无权指引）真 LLM 冒烟，
+  `SENTIA_AGENT_EVAL=1` 门控、未配置自动 skip。
+- ~~lint-error-codes 门禁~~：4/4 全绿（清偿 11-18/11-20 中文注释与 prddoc 中文错误串
+  债；顺带修 `User.ActiveGroup` gorm default 的残留中文值 `产品`→`product`）。
+- 仍开放：5min 撤销与 hourly 写上限（PM 分档细化，待下批）；MCP 写投影（条件不成立
+  ——无草稿级写工具）；双 graph 运行时统一（独立战役）。

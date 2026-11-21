@@ -17,7 +17,7 @@ export default {
     workflows: '工作流',
     // Group kanban boards (flagship, 2026-11-19): role-perspective staging of BR/SR/DF
     kanban: '看板',
-    // Docs-unification (2026-11-20): /tasks carries the plan documents (系统需求 spec page = /system-requirements)
+    // Docs-unification (2026-11-20): /tasks carries the plan documents (the spec page is /system-requirements)
     tasks: '任务', implementation: '实现',
   },
   group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构', project_admin: '项目管理' , admin: '系统管理员' },
@@ -386,8 +386,8 @@ export default {
     goWorkflows: '去工作流',
   },
   // Unified docs browser (docs-unification 2026-11-20): one table+detail for BOTH doc categories —
-  // 系统需求 (spec, /system-requirements) and 任务 (plan, /tasks). A system requirement IS its spec
-  // document; two statuses only (评审中/定稿), humans flip reviewing→final, every save lands a new
+  // System requirements (spec, /system-requirements) and tasks (plan, /tasks). A system requirement IS its spec
+  // document; two statuses only (reviewing/final), humans flip reviewing→final, every save lands a new
   // reviewing version. The agent-revision drawer keys moved here from the retired shards.* namespace.
   docs: {
     filterRepo: '微服务筛选', filterRepoAll: '全部微服务',
@@ -736,6 +736,7 @@ export default {
     welcomeTitle: '欢迎使用 Sentia — 按这几步让团队跑起来',
     welcomeHint: '完成后此卡片自动消失',
     optional: '可选', goSetup: '去设置',
+    assistTitle: '请求协助（{n}）', assistFrom: '{name} 请求你协助：', assistRead: '知道了',
     pendingTitle: '待我确认的审批（{n}）', pendingRefresh: '每 30 秒自动刷新',
     pendingDegraded: '待办刷新暂不可用，显示上次结果',
     waited: '已等待 {dur}', waitOverdue: '（超时）', goHandle: '去处理',
@@ -796,7 +797,7 @@ export default {
     emptyGuide: '还没有发布单——feature 走完 B8 后自动生成',
     emptyFiltered: '没有匹配的发布单，可能已被删除', clearSearch: '清除搜索',
     rollbackNote: '回滚说明',
-    // URL 可分享详情面板（2026-11-20）：右侧 DetailPanel，?release=<key> 同步
+    // Shareable-URL detail panel (2026-11-20): right-side DetailPanel, ?release=<key> synced
     detailTitle: '发布单详情', noteTitle: '发布说明', rollbackTitle: '回滚说明',
     payloadTitle: 'CI Payload', openDetail: '查看发布单 {version} 详情', close: '关闭',
     archiveConfirmText: '归档后发布单将锁定为只读，不能再编辑或重发 Webhook。此操作不可撤销。',
@@ -846,6 +847,7 @@ export default {
     permYouHold: '你已持有 {action} 权限', permMissing: '当前用户没有 {action} 权限',
     permMember: '成员', permLead: '负责人', permNoHolder: '项目内暂无成员持有该权限，请联系项目负责人或系统管理员',
     permVia: { project: '项目角色', owner: '项目负责人', sysadmin: '系统管理员', global: '全局角色' },
+    permNotify: '通知 TA', permNotified: '已通知 {name}', permNotifyMessage: '我在 chat 里需要你协助执行一项需要权限的操作，详情见对话。',
     resultKind: { feature: '业务功能', defect: '缺陷', run: '工作流 run' }, resultOpen: '打开',
     planTitle: '工作流 run 预览',
     planPrd: 'PRD「{name}」（{n} 字）将登记为该功能的 PRD 文档', planNoPrd: '未提供 PRD（run 将仅基于功能描述启动）',
@@ -1515,7 +1517,7 @@ export default {
     prdMissingToast: '请选择文件或填写链接',
     prdParsedToast: 'PRD 已解析（{n} 字 / {tables} 表 / {images} 图）',
     prdTaskLabel: '解析 PRD',
-    // PRD 文档列表 + 多格式预览（PRD multiformat spec §8）
+    // PRD document list + multiformat preview (PRD multiformat spec §8)
     prdDuplicatedToast: '相同内容的 PRD 已存在，未重复入库',
     prdDocsTitle: 'PRD 文档',
     prdColStatus: '状态',

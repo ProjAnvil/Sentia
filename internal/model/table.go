@@ -13,6 +13,7 @@ const (
 	TableAppAgentPlugins            = "app_agent_plugins"
 	TableAppChatAttachments         = "app_chat_attachments"
 	TableAppChatMessages            = "app_chat_messages"
+	TableAppChatNotifications      = "app_chat_notifications"
 	TableAppChatSessions            = "app_chat_sessions"
 	TableAppChatVecChunks           = "app_chat_vec_chunks"
 	TableAppDesignEnums             = "app_design_enums"

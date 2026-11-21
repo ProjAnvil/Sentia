@@ -8,6 +8,7 @@ import { useRouter } from 'vue-router'
 import { jumpEntity } from '../jump'
 
 const props = defineProps<{ card: Record<string, any> }>()
+const emit = defineEmits<{ (e: 'notify', userId: number, name: string): void }>()
 const { t } = useI18n()
 const router = useRouter()
 
@@ -31,6 +32,11 @@ const jump = () => {
           <span class="badge badge-ghost badge-xs">{{ h.role || t('chat.permMember') }}</span>
           <span v-if="h.lead" class="badge badge-outline badge-xs">{{ t('chat.permLead') }}</span>
           <span class="badge badge-xs badge-ghost">{{ t('chat.permVia.' + h.via) }}</span>
+          <button
+            class="btn btn-xs btn-outline ml-auto"
+            data-testid="perm-notify"
+            @click="emit('notify', h.user_id, h.name)"
+          >{{ t('chat.permNotify') }}</button>
         </li>
       </ul>
       <p v-else class="text-base-content/70 mt-1">{{ t('chat.permNoHolder') }}</p>

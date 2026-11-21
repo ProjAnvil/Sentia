@@ -13,11 +13,17 @@ import (
 	coretools "github.com/projanvil/langchain-golang/core/tools"
 )
 
-// BuildTools projects the manifest entries into agent tools for one turn.
+// BuildTools projects the manifest entries into agent tools for one turn — the
+// chat surface exposes ONLY readonly entries (RiskWrite included): writes are
+// requested through sentia_request_write and executed server-side via RunGuarded
+// after the user approves (v2 confirmation flow; no graph pause involved).
 // events may be nil (tests); deps must carry the acting user.
 func BuildTools(entries []Entry, d *Deps, events Events) []coretools.Tool {
 	out := make([]coretools.Tool, 0, len(entries))
 	for _, e := range entries {
+		if e.Risk == RiskWrite {
+			continue
+		}
 		out = append(out, buildOne(e, d, events))
 	}
 	return out
@@ -29,6 +35,9 @@ func buildOne(e Entry, d *Deps, events Events) coretools.Tool {
 			events.ToolStart(e.Name, args)
 		}
 		res, denied := RunGuarded(ctx, e, d, args)
+		if res.Denied {
+			denied = true
+		}
 		if events != nil {
 			events.ToolEnd(e.Name, res, denied)
 		}
@@ -100,29 +109,6 @@ func userName(d *Deps) string {
 		return d.User.Name
 	}
 	return ""
-}
-
-// HITLConfig builds the interrupt-middleware configuration from the manifest:
-// every RiskWrite entry pauses for approve/reject before executing. RiskReadonly
-// entries are absent from the map and therefore run without interruption.
-func HITLConfig(entries []Entry) map[string]HitlInterruptConfig {
-	cfg := map[string]HitlInterruptConfig{}
-	for _, e := range entries {
-		if e.Risk == RiskWrite {
-			cfg[e.Name] = HitlInterruptConfig{
-				AllowedDecisions: []string{"approve", "reject"},
-				Description:      e.Description,
-			}
-		}
-	}
-	return cfg
-}
-
-// HitlInterruptConfig is the middleware-facing shape of one entry's confirmation
-// policy (kept free of the langchain import so both projections can use it).
-type HitlInterruptConfig struct {
-	AllowedDecisions []string
-	Description      string
 }
 
 // WriteBudget is the PM red line: at most 10 write-tool executions per turn.

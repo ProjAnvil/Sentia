@@ -71,6 +71,9 @@ type Entry struct {
 type Result struct {
 	Content string `json:"content"`
 	Card    any    `json:"card,omitempty"`
+	// Denied marks an RBAC refusal (drives the red tool row and mirrors the
+	// guard's own denial path; set by denyResult and the request-write precheck).
+	Denied bool `json:"-"`
 }
 
 // EntityCard links to a created/read entity (card-as-entry point, shareable ?focus= URLs).
@@ -116,13 +119,14 @@ type Events interface {
 // Registry returns the full manifest. Pure data + stateless handlers; per-turn state
 // arrives via Deps. Order is the system-prompt tool inventory order.
 func Registry() []Entry {
-	return append(readEntries(), append(writeEntries(), append(workflowEntries(), approvalEntries()...)...)...)
+	all := append(readEntries(), append(writeEntries(), append(workflowEntries(), approvalEntries()...)...)...)
+	return append(all, confirmEntries()...)
 }
 
 // denyResult renders a permission denial as an actionable tool result: what is missing,
 // plus who holds it (the same WhoCan lane data the PermissionCard shows).
 func denyResult(d *Deps, action string, projectID int64) Result {
-	res := Result{Content: fmt.Sprintf("PERMISSION_DENIED: this operation requires %q and the current user does not hold it. Do not retry; tell the user which permission is missing.", action)}
+	res := Result{Denied: true, Content: fmt.Sprintf("PERMISSION_DENIED: this operation requires %q and the current user does not hold it. Do not retry; tell the user which permission is missing.", action)}
 	card := PermissionCard{Kind: "permission", Action: action, Granted: false}
 	if projectID > 0 {
 		card.Holders = d.St.WhoCan(action, projectID, 5)

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // DocsView (docs-unification 2026-11-20): the ONE table+detail browser both doc pages share —
-// 系统需求 (spec, /system-requirements) and 任务 (plan, /tasks). Concept ruling: a system
+// System requirements (spec, /system-requirements) and tasks (plan, /tasks). Concept ruling: a system
 // requirement IS its spec document; the app has exactly two doc categories, each with exactly
-// two statuses (评审中 reviewing / 定稿 final); only humans flip reviewing→final, and every
+// two statuses (reviewing / final); only humans flip reviewing→final, and every
 // save (manual edit or agent revision) lands a NEW reviewing version. The list rides the
 // unified row shape of GET /system-requirements | /tasks (latest_version/latest_status);
 // version history + content fetch lazily per row through GET /features/:id/specs|plans.
 // Version/testid identifiers keep the historical `shard-` prefix (internal names only —
-// user-visible copy never says 分片).
+// user-visible copy never says shard).
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -262,7 +262,7 @@ const panelTitle = computed(() => {
 
 <template>
   <div>
-    <!-- Unified docs table: 标题 / 业务需求 / (系统需求, plan page only) / 所属微服务 / 状态 / 更新时间 -->
+    <!-- Unified docs table: title / feature / (system requirement, plan page only) / service / status / updated-at -->
     <DataTable
       v-model:page="page"
       :rows="list"

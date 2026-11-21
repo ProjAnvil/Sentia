@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // PrdDocsCard.spec.ts (PRD multiformat spec §8): the feature's PRD document list — row
-// rendering (format badge / status incl. the 转录中 done/total cursor / parse stats), the
+// rendering (format badge / status incl. the transcribing done/total cursor / parse stats), the
 // 5s transcription polling lifecycle (runs ONLY while a doc lags, stops once all catch up),
 // download (?download=1 + saveBlob), the prd:write-gated delete (confirm → DELETE → toast →
 // silent reload) and the initial-load error state. PrdFilePreview is stubbed — its shell has

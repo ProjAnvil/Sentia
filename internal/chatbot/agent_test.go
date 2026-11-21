@@ -1,9 +1,9 @@
-// agent_test.go: the agent-turn integration tests — a scripted ChatModel drives the
-// real CreateAgent graph with the manifest tools, asserting the HITL contract end to
-// end: a RiskWrite call pauses (the tool body never runs), approve resumes and executes
-// exactly once with a Via=agent audit row, reject never executes, readonly tools run
-// without interruption, and an RBAC denial surfaces as an actionable result plus a
-// rbac.denied audit row.
+// agent_test.go: the agent-turn integration tests (v2 confirmation flow) — a
+// scripted ChatModel drives the real CreateAgent graph with the readonly tool
+// surface: a write REQUEST surfaces a confirmation payload without executing
+// anything, approve executes exactly once with a Via=agent audit row and the
+// follow-up turn wraps up, reject never executes, and an unauthorized request
+// returns actionable guidance without a card.
 package chatbot
 
 import (
@@ -94,9 +94,17 @@ func toolCallMsg(name string, args map[string]any) messages.Message {
 	}
 }
 
-func TestAgentWriteToolPausesThenApproveExecutesOnce(t *testing.T) {
+// requestWriteMsg is the model asking for a confirmed write through the readonly
+// request tool (the only write path — RiskWrite entries are not graph tools).
+func requestWriteMsg(operation string, args map[string]any) messages.Message {
+	return toolCallMsg("sentia_request_write", map[string]any{"operation": operation, "args": args})
+}
+
+func TestAgentWriteRequestApproveExecutesOnce(t *testing.T) {
 	m := &scriptedModel{queue: []messages.Message{
-		toolCallMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Chat-created feature"}),
+		requestWriteMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Chat-created feature"}),
+		messages.AI("I will create it once you confirm."),
+		// follow-up turn (after approve): the model wraps up
 		messages.AI("created"),
 	}}
 	b, st, u := agentFixture(t, m)
@@ -108,7 +116,7 @@ func TestAgentWriteToolPausesThenApproveExecutesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if confirmSeen == nil || ans.Confirmation == nil {
-		t.Fatalf("write tool must pause on confirmation, got %+v", ans.Confirmation)
+		t.Fatalf("write request must surface a confirmation, got %+v", ans.Confirmation)
 	}
 	if len(ans.Confirmation.Actions) != 1 || ans.Confirmation.Actions[0].Name != "sentia_create_feature" {
 		t.Fatalf("confirmation payload mismatch: %+v", ans.Confirmation.Actions)
@@ -118,6 +126,9 @@ func TestAgentWriteToolPausesThenApproveExecutesOnce(t *testing.T) {
 	st.DB().Model(&model.Feature{}).Where("title = ?", "Chat-created feature").Count(&n)
 	if n != 0 {
 		t.Fatalf("feature must not exist before approval, found %d", n)
+	}
+	if len(log) == 0 {
+		t.Fatal("the request turn must persist its event log")
 	}
 
 	ans2, log2, err := b.ResumeAgentTurn(context.Background(), u, 1, confirmSeen.ThreadID, "approve", "req-1", nil)
@@ -129,8 +140,8 @@ func TestAgentWriteToolPausesThenApproveExecutesOnce(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("approved feature must exist exactly once, found %d", n)
 	}
-	if int(m.calls.Load()) != 2 {
-		t.Fatalf("model must be called exactly twice (tool call + wrap-up), got %d", m.calls.Load())
+	if len(log2) < 3 { // decided + tool_start + tool_end
+		t.Fatalf("resume log must carry decision + tool events, got %d", len(log2))
 	}
 	// the write carries the on-behalf-of audit shape
 	var audits []model.AuditLog
@@ -138,21 +149,23 @@ func TestAgentWriteToolPausesThenApproveExecutesOnce(t *testing.T) {
 	if len(audits) != 1 {
 		t.Fatalf("expected exactly one via=agent audit row, got %d", len(audits))
 	}
-	if len(log) == 0 || len(log2) == 0 {
-		t.Fatal("both turns must persist event logs")
+	// the follow-up turn ran (third model call wraps up)
+	if int(m.calls.Load()) != 3 {
+		t.Fatalf("model must be called exactly 3 times (request, ack, wrap-up), got %d", m.calls.Load())
 	}
 }
 
-func TestAgentWriteToolRejectNeverExecutes(t *testing.T) {
+func TestAgentWriteRequestRejectNeverExecutes(t *testing.T) {
 	m := &scriptedModel{queue: []messages.Message{
-		toolCallMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Rejected feature"}),
+		requestWriteMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Rejected feature"}),
+		messages.AI("awaiting"),
 		messages.AI("cancelled"),
 	}}
 	b, st, u := agentFixture(t, m)
 
 	ans, _, err := b.RunAgentTurn(context.Background(), u, 1, "create a feature", "req-2", nil)
 	if err != nil || ans.Confirmation == nil {
-		t.Fatalf("expected pause, ans=%+v err=%v", ans, err)
+		t.Fatalf("expected confirmation, ans=%+v err=%v", ans, err)
 	}
 	if _, _, err := b.ResumeAgentTurn(context.Background(), u, 1, ans.Confirmation.ThreadID, "reject", "req-2", nil); err != nil {
 		t.Fatal(err)
@@ -182,7 +195,7 @@ func TestAgentReadonlyToolRunsDirectly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ans.Confirmation != nil {
-		t.Fatal("readonly tools must never pause")
+		t.Fatal("readonly turns must never surface a confirmation")
 	}
 	if toolEvents != 1 {
 		t.Fatalf("expected one tool_end event, got %d", toolEvents)
@@ -194,7 +207,7 @@ func TestAgentReadonlyToolRunsDirectly(t *testing.T) {
 
 func TestAgentRbacDenialIsActionableResult(t *testing.T) {
 	m := &scriptedModel{queue: []messages.Message{
-		toolCallMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Should not create"}),
+		requestWriteMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Should not create"}),
 		messages.AI("denied"),
 	}}
 	b, st, _ := agentFixture(t, m)
@@ -214,7 +227,7 @@ func TestAgentRbacDenialIsActionableResult(t *testing.T) {
 		t.Fatal("expected a denied tool_end")
 	}
 	if ans.Confirmation != nil {
-		t.Fatal("denied call must not pause for confirmation — it never reaches the gate")
+		t.Fatal("an unauthorized request must never surface a confirmation card")
 	}
 	var n int64
 	st.DB().Model(&model.Feature{}).Where("title = ?", "Should not create").Count(&n)
@@ -225,12 +238,5 @@ func TestAgentRbacDenialIsActionableResult(t *testing.T) {
 	st.DB().Where("action = ? AND via = ?", "rbac.denied", "agent").Find(&audits)
 	if len(audits) != 1 {
 		t.Fatalf("expected one rbac.denied via=agent audit row, got %d", len(audits))
-	}
-}
-
-func TestAgentSaverSharedAcrossTurns(t *testing.T) {
-	b, _ := botFixture(t)
-	if b.saver == nil {
-		t.Fatal("bot must carry one shared MemorySaver for cross-request resume")
 	}
 }

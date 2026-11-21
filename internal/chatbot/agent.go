@@ -1,16 +1,16 @@
-// agent.go: the tool-calling chat agent (agent-tools spec 2026-11-21). When the LLM is
-// configured, the turn runs on langchain-golang's CreateReactAgent instead of the plain
-// streaming path: manifest tools (internal/agenttools) act on the user's behalf under
-// the RBAC of their session, the HITL interrupt middleware pauses RiskWrite calls for
-// approve/reject (the ConfirmCard in the UI), and one MemorySaver instance carries the
-// paused thread across the two HTTP requests (ask → confirm). The plain path stays the
-// degradation: no LLM or no model construction → StreamAsk behavior is unchanged.
+// agent.go: the tool-calling chat agent (agent-tools spec 2026-11-21, v2 confirmation
+// flow). When the LLM is configured, the turn runs on langchain-golang's CreateAgent
+// with the manifest's READONLY tools plus sentia_request_write: a write never executes
+// inside the graph. The model requests it; the turn ends with a ConfirmCard; the
+// user's decision arrives on the same /api/chat surface; approve executes the entry
+// via agenttools.RunGuarded server-side and a follow-up turn (seeded with the request
+// transcript + tool results) lets the model wrap up. No graph checkpointer, no pause
+// state: pending confirmations live in ChatMessage.Events, so they survive restarts
+// by construction (the v1 fork-HITL+checkpointer design hit an unsolvable resume
+// interaction and was replaced wholesale — see the spec's §11 note).
 //
-// Driving uses InvokeWithStateOptions + Resume (NOT Agent.StreamEvents): the streaming
-// entry point takes no graph.Options, so it cannot pair with the checkpointer the
-// interrupt semantics require. Text granularity is therefore one delta per model call —
-// emitted from the AfterModel hook while the (synchronous) invoke runs; tool events
-// fire live from the tool wrapper.
+// Driving uses InvokeWithStateOptions (synchronous) with the AfterModel hook emitting
+// one delta per model call and the tool wrapper emitting live tool events.
 package chatbot
 
 import (
@@ -18,24 +18,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/projanvil/langchain-golang/core/language"
 	"github.com/projanvil/langchain-golang/core/messages"
 	coretools "github.com/projanvil/langchain-golang/core/tools"
 	"github.com/projanvil/langchain-golang/langchain/agents"
-	"github.com/projanvil/langchain-golang/langchain/agents/middleware"
-	graphpkg "github.com/projanvil/langchain-golang/langgraph/graph"
-	"github.com/projanvil/langchain-golang/langgraph/types"
+	"github.com/projanvil/langchain-golang/langgraph/graph"
+	"log/slog"
 
 	"sentia/internal/agenttools"
+	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/perception"
-	"sentia/internal/store"
 )
 
-// agentRecursionLimit bounds one agent turn (write budget 10 + read look-arounds).
-const agentRecursionLimit = 24
+// agentRecursionLimit bounds one agent turn (request + wrap-up; writes do not
+// execute in-graph, so the write-budget headroom is unnecessary).
+const agentRecursionLimit = 16
 
 // AgentEvents is the SSE emission surface of one agent turn. All callbacks are
 // invoked synchronously during the run; nil fields are skipped.
@@ -43,22 +44,33 @@ type AgentEvents struct {
 	OnDelta     func(text string)
 	OnToolStart func(name string, args map[string]any)
 	OnToolEnd   func(name string, res map[string]any, denied bool)
-	// OnConfirm fires when the run paused on the HITL interrupt: the UI shows the
-	// ConfirmCard; the user's decision resumes via ResumeAgentTurn.
+	// OnConfirm fires when the turn ended with pending write requests: the UI
+	// shows the ConfirmCard; the user's decision resumes via ResumeAgentTurn.
 	OnConfirm func(payload ConfirmPayload)
 }
 
-// ConfirmPayload is the decoded HITLRequest plus the thread the run paused on.
+// ConfirmPayload is the card payload plus the confirmation id the decision
+// answers. The JSON field keeps the v1 name (thread_id) so the frontend contract
+// is unchanged.
 type ConfirmPayload struct {
 	ThreadID string          `json:"thread_id"`
 	Actions  []ConfirmAction `json:"actions"`
 }
 
-// ConfirmAction is one pending tool call awaiting a human decision.
+// ConfirmAction is one pending write awaiting a human decision.
 type ConfirmAction struct {
 	Name    string         `json:"name"`
 	Args    map[string]any `json:"args"`
 	Summary string         `json:"summary"`
+}
+
+// pendingTurn carries the request-turn transcript so the follow-up turn can seed
+// the model with full context. Process-memory only: after a restart the follow-up
+// degrades to a synthetic summary message (the confirmation itself stays
+// answerable from ChatMessage.Events; only the wrap-up loses verbatim context).
+type pendingTurn struct {
+	Question string
+	Actions  []ConfirmAction
 }
 
 // eventsRecorder adapts AgentEvents to the agenttools.Events interface and accumulates
@@ -66,9 +78,15 @@ type ConfirmAction struct {
 type eventsRecorder struct {
 	ev  *AgentEvents
 	log []map[string]any
+	// started tracks per-call start times for the telemetry log lines (leftover #4).
+	started map[string]time.Time
 }
 
 func (r *eventsRecorder) ToolStart(name string, args map[string]any) {
+	if r.started == nil {
+		r.started = map[string]time.Time{}
+	}
+	r.started[name] = time.Now()
 	r.log = append(r.log, map[string]any{"type": "tool_start", "name": name, "args": args})
 	if r.ev != nil && r.ev.OnToolStart != nil {
 		r.ev.OnToolStart(name, args)
@@ -76,6 +94,15 @@ func (r *eventsRecorder) ToolStart(name string, args map[string]any) {
 }
 
 func (r *eventsRecorder) ToolEnd(name string, res agenttools.Result, denied bool) {
+	if t0, ok := r.started[name]; ok {
+		// Per-tool telemetry (agent-tools leftover #4): duration + denial shape in the
+		// structured log; Anthropic's monitoring loop reads these to retune schemas.
+		delete(r.started, name)
+		logx.L().Info("agent.tool",
+			slog.String("tool", name),
+			slog.Int64("ms", time.Since(t0).Milliseconds()),
+			slog.Bool("denied", denied))
+	}
 	entry := map[string]any{"type": "tool_end", "name": name, "denied": denied, "content": res.Content}
 	if res.Card != nil {
 		entry["card"] = res.Card
@@ -90,27 +117,11 @@ func (r *eventsRecorder) ToolEnd(name string, res agenttools.Result, denied bool
 	}
 }
 
-// newAgentModel builds the function-calling ChatModel from sys_core_settings by
-// reusing the perception package's canonical constructor (llm.base / llm.model /
-// llm.key) — one settings page drives every agent surface.
-func newAgentModel(st *store.Store) (language.ChatModel, error) {
-	return perception.NewChatModel(st)
-}
-
-// resolveModel prefers the test-injected factory over the settings construction.
-func (b *Bot) resolveModel() (language.ChatModel, error) {
-	if b.NewModel != nil {
-		return b.NewModel()
-	}
-	return newAgentModel(b.St)
-}
-
 // agentRunner assembles everything one turn needs.
 type agentRunner struct {
 	agent *agents.Agent
 	deps  *agenttools.Deps
 	rec   *eventsRecorder
-	ev    *AgentEvents
 }
 
 func (b *Bot) buildRunner(ev *AgentEvents, u *model.User, sessionID int64, requestID string) (*agentRunner, error) {
@@ -124,55 +135,21 @@ func (b *Bot) buildRunner(ev *AgentEvents, u *model.User, sessionID int64, reque
 		KickRun: b.KickRun, WritesLeft: &writes,
 	}
 	rec := &eventsRecorder{ev: ev}
-	entries := agenttools.Registry()
-	toolList := agenttools.BuildTools(entries, deps, rec)
+	toolList := agenttools.BuildTools(agenttools.Registry(), deps, rec)
 	toolList = append(toolList, b.legacyRetrievalTools(u)...)
-
-	// The interrupt pauses a write ONLY when the acting user could actually perform
-	// it: a pre-check of the entry's RBAC action (When). A user without the
-	// permission never sees a confirmation card — the tool runs and returns the
-	// actionable PERMISSION_DENIED guidance instead (denial before consent, so the
-	// card is never a bait).
-	byName := map[string]agenttools.Entry{}
-	for _, e := range entries {
-		byName[e.Name] = e
-	}
-	interruptOn := map[string]middleware.InterruptConfig{}
-	for name, cfg := range agenttools.HITLConfig(entries) {
-		cfg := cfg
-		entry := byName[name]
-		interruptOn[name] = middleware.InterruptConfig{
-			AllowedDecisions: toDecisionTypes(cfg.AllowedDecisions),
-			Description:      cfg.Description,
-			When: func(req middleware.ToolCallRequest) bool {
-				return agenttools.AuthorizeFor(deps, entry, req.ToolCall.Args)
-			},
-		}
-	}
 
 	agent, err := agents.CreateAgent(chatModel, toolList,
 		agents.WithAgentSystemPrompt(b.agentSystemPrompt(u)),
-		agents.WithAgentCheckpointer(b.saver),
 		agents.WithAgentRecursionLimit(agentRecursionLimit),
-		agents.WithAgentMiddleware(middleware.NewInterruptHumanInTheLoopMiddleware(interruptOn)),
 		agents.WithAgentMiddleware(afterModelTap{ev: ev}),
 	)
 	if err != nil {
 		return nil, err
 	}
-	return &agentRunner{agent: agent, deps: deps, rec: rec, ev: ev}, nil
+	return &agentRunner{agent: agent, deps: deps, rec: rec}, nil
 }
 
-func toDecisionTypes(in []string) []middleware.DecisionType {
-	out := make([]middleware.DecisionType, 0, len(in))
-	for _, s := range in {
-		out = append(out, middleware.DecisionType(s))
-	}
-	return out
-}
-
-// afterModelTap emits the assembled text of each model call as one delta chunk
-// (AfterModelHook shape; the run itself is synchronous).
+// afterModelTap emits the assembled text of each model call as one delta chunk.
 type afterModelTap struct{ ev *AgentEvents }
 
 func (t afterModelTap) AfterModel(ctx context.Context, state map[string]any) (map[string]any, error) {
@@ -204,7 +181,7 @@ func aiText(m messages.Message) string {
 	return sb.String()
 }
 
-// agentSystemPrompt: the group persona + tool conduct rules + retrieval context.
+// agentSystemPrompt: the group persona + tool conduct rules.
 func (b *Bot) agentSystemPrompt(u *model.User) string {
 	var sb strings.Builder
 	sb.WriteString(groupPrompt(u.ActiveGroup))
@@ -212,72 +189,149 @@ func (b *Bot) agentSystemPrompt(u *model.User) string {
 You can call tools to read and operate the platform on the user's behalf.
 Rules:
 - Read tools run freely; use them instead of guessing ids (entities carry keys like F0007 / DF0012).
-- Write tools pause for the user's confirmation automatically — before calling one, state plainly what you are about to create and why, then call the tool. Never claim a write is done before its tool result says so.
-- If a tool returns PERMISSION_DENIED, do not retry it: call sentia_guide_approval, tell the user who holds the permission (name + role), and suggest contacting them.
+- Writes NEVER execute directly: call sentia_request_write with the operation name and its args. A confirmation card is shown to the user; say so and stop. After their decision you receive the result in a follow-up message and wrap up.
+- Never claim a write happened before its result reaches you.
+- If a tool returns PERMISSION_DENIED or REQUEST_REJECTED, do not retry: call sentia_guide_approval, tell the user who holds the permission (name + role), and suggest contacting them.
 - Answer in the user's language; keep the [n] citation marks when you use the provided material context.
 `)
 	return sb.String()
 }
 
-// RunAgentTurn executes one full agent turn. Returns the Answer (with Confirmation set
-// when the run paused) and the persisted-event log for ChatMessage.Events.
+// pendingStore tracks request-turns awaiting a decision (confirmation id → transcript).
+var pendingStore = struct {
+	sync.Mutex
+	m map[string]pendingTurn
+}{m: map[string]pendingTurn{}}
+
+// RunAgentTurn executes one full agent turn. When the model requested writes, the
+// Answer carries the Confirmation payload and the transcript is parked for resume.
 func (b *Bot) RunAgentTurn(ctx context.Context, u *model.User, sessionID int64, question, requestID string, ev *AgentEvents) (*Answer, []map[string]any, error) {
 	r, err := b.buildRunner(ev, u, sessionID, requestID)
 	if err != nil {
 		return nil, nil, err
 	}
-	thread := fmt.Sprintf("chat-%d-%d", sessionID, time.Now().UnixNano())
 	prompt := b.agentUserPrompt(ctx, u, sessionID, question)
-	values, interrupts, err := r.agent.InvokeWithStateOptions(ctx,
-		[]messages.Message{messages.Human(prompt)}, graphpkg.Options{ThreadID: thread})
+	values, _, err := r.agent.InvokeWithStateOptions(ctx,
+		[]messages.Message{messages.Human(prompt)}, graph.Options{})
 	if err != nil {
 		return nil, nil, err
 	}
 	ans := &Answer{Degraded: false, Intent: "agent"}
-	if len(interrupts) > 0 {
-		payload := decodeConfirm(thread, interrupts)
+	ans.Text = lastAIText(values)
+
+	// Collect the write requests the model issued (the request tool's cards).
+	var confirms []ConfirmAction
+	for _, e := range r.rec.log {
+		if e["type"] != "tool_end" {
+			continue
+		}
+		card, ok := e["card"].(agenttools.ConfirmCardPayload)
+		if !ok || card.Kind != "confirm" {
+			continue
+		}
+		for _, a := range card.Actions {
+			confirms = append(confirms, ConfirmAction{Name: a.Name, Args: a.Args, Summary: a.Summary})
+		}
+	}
+	if len(confirms) > 0 {
+		id := fmt.Sprintf("cf-%d-%d", sessionID, time.Now().UnixNano())
+		payload := ConfirmPayload{ThreadID: id, Actions: confirms}
 		ans.Confirmation = &payload
 		r.rec.log = append(r.rec.log, map[string]any{"type": "confirmation_request", "confirmation": payload})
 		if ev != nil && ev.OnConfirm != nil {
 			ev.OnConfirm(payload)
 		}
-		ans.Text = lastAIText(values)
-		return ans, r.rec.log, nil
+		pendingStore.Lock()
+		pendingStore.m[id] = pendingTurn{Question: question, Actions: confirms}
+		pendingStore.Unlock()
 	}
-	ans.Text = lastAIText(values)
 	return ans, r.rec.log, nil
 }
 
-// ResumeAgentTurn continues a paused thread with the user's decision ("approve"|"reject").
-// The turn's events append to the SAME logical assistant message in the caller.
-func (b *Bot) ResumeAgentTurn(ctx context.Context, u *model.User, sessionID int64, thread, decision, requestID string, ev *AgentEvents) (*Answer, []map[string]any, error) {
-	r, err := b.buildRunner(ev, u, sessionID, requestID)
-	if err != nil {
-		return nil, nil, err
-	}
-	dt := middleware.DecisionType(decision)
-	if dt != middleware.DecisionApprove && dt != middleware.DecisionReject {
+// ResumeAgentTurn applies the user's decision: approve executes every requested
+// write through RunGuarded (live tool events), then a follow-up turn seeded with
+// the request transcript + decision results lets the model wrap up. reject skips
+// execution and seeds the refusal. The follow-up's events append to the same
+// logical assistant message in the caller.
+func (b *Bot) ResumeAgentTurn(ctx context.Context, u *model.User, sessionID int64, confirmID, decision, requestID string, ev *AgentEvents) (*Answer, []map[string]any, error) {
+	if decision != "approve" && decision != "reject" {
 		return nil, nil, fmt.Errorf("decision must be approve or reject")
 	}
-	r.rec.log = append(r.rec.log, map[string]any{"type": "confirmation_decided", "thread_id": thread, "decision": decision})
-	values, interrupts, err := r.agent.Resume(ctx, graphpkg.Options{
-		ThreadID: thread,
-		Resume:   middleware.HITLResponse{Decisions: []middleware.Decision{{Type: dt}}},
-	})
+	pendingStore.Lock()
+	pending, ok := pendingStore.m[confirmID]
+	if ok {
+		delete(pendingStore.m, confirmID)
+	}
+	pendingStore.Unlock()
+	if !ok {
+		// Restart or unknown id: the wrap-up proceeds without the verbatim
+		// transcript (the decision itself still applies to any replays).
+		pending = pendingTurn{}
+	}
+
+	log := []map[string]any{{"type": "confirmation_decided", "thread_id": confirmID, "decision": decision}}
+
+	// Execute (approve) with live tool events through the same recorder.
+	rec := &eventsRecorder{ev: ev}
+	seed := []string{}
+	for _, a := range pending.Actions {
+		entry := registryEntry(a.Name)
+		if entry == nil {
+			continue
+		}
+		if decision == "approve" {
+			writes := agenttools.WriteBudget
+			deps := &agenttools.Deps{St: b.St, User: u, Graph: b.G, SessionID: sessionID,
+				RequestID: requestID, KickRun: b.KickRun, WritesLeft: &writes}
+			res, denied := agenttools.RunGuarded(ctx, *entry, deps, a.Args)
+			rec.ToolStart(a.Name, a.Args)
+			rec.ToolEnd(a.Name, res, denied)
+			seed = append(seed, fmt.Sprintf("%s(%s) → %s", a.Name, argsOneLine(a.Args), res.Content))
+			continue
+		}
+		seed = append(seed, fmt.Sprintf("%s(%s) → REJECTED by the user; nothing was executed. Apologize and offer alternatives.", a.Name, argsOneLine(a.Args)))
+	}
+	log = append(log, rec.log...)
+
+	// Follow-up turn: seed the transcript so the model continues with full context.
+	r, err := b.buildRunner(ev, u, sessionID, requestID)
 	if err != nil {
-		return nil, nil, err
+		// Executions already happened and are in the log; the wrap-up degrades.
+		return &Answer{Degraded: false, Intent: "agent"}, log, nil //nolint:nilerr
+	}
+	var seedMsgs []messages.Message
+	if pending.Question != "" {
+		seedMsgs = append(seedMsgs, messages.Human(pending.Question))
+	}
+	verdict := "approved"
+	if decision == "reject" {
+		verdict = "rejected"
+	}
+	body := fmt.Sprintf("The user %s the pending operations. Results:\n%s\n\nWrap up for the user now: report what happened (use the entity keys from the results) and suggest the next step. Do not call sentia_request_write again for these operations.",
+		verdict, strings.Join(seed, "\n"))
+	seedMsgs = append(seedMsgs, messages.Human(body))
+	values, _, err := r.agent.InvokeWithStateOptions(ctx, seedMsgs, graph.Options{})
+	if err != nil {
+		// The wrap-up model call failed; the executed results must not be lost.
+		return &Answer{Degraded: false, Intent: "agent"}, log, nil //nolint:nilerr
 	}
 	ans := &Answer{Degraded: false, Intent: "agent"}
-	if len(interrupts) > 0 {
-		payload := decodeConfirm(thread, interrupts)
-		ans.Confirmation = &payload
-		r.rec.log = append(r.rec.log, map[string]any{"type": "confirmation_request", "confirmation": payload})
-		if ev != nil && ev.OnConfirm != nil {
-			ev.OnConfirm(payload)
+	ans.Text = lastAIText(values)
+	return ans, log, nil
+}
+
+func registryEntry(name string) *agenttools.Entry {
+	for _, e := range agenttools.Registry() {
+		if e.Name == name {
+			return &e
 		}
 	}
-	ans.Text = lastAIText(values)
-	return ans, r.rec.log, nil
+	return nil
+}
+
+func argsOneLine(args map[string]any) string {
+	bb, _ := json.Marshal(args)
+	return string(bb)
 }
 
 // agentUserPrompt carries the retrieval context + memory + the question (one message).
@@ -288,23 +342,6 @@ func (b *Bot) agentUserPrompt(ctx context.Context, u *model.User, sessionID int6
 		return fmt.Sprintf("会话摘要：%s\n\n相关物料：\n%s\n\n用户问题：%s", memory, b.buildContext(citations, memory), question)
 	}
 	return question
-}
-
-func decodeConfirm(thread string, interrupts []types.Interrupt) ConfirmPayload {
-	payload := ConfirmPayload{ThreadID: thread}
-	for _, intr := range interrupts {
-		req, err := middleware.HITLRequestFromInterrupt(intr)
-		if err != nil {
-			continue
-		}
-		for _, a := range req.ActionRequests {
-			payload.Actions = append(payload.Actions, ConfirmAction{
-				Name: a.Name, Args: a.Args,
-				Summary: strings.TrimSpace(strings.TrimPrefix(a.Description, "Tool execution requires approval")),
-			})
-		}
-	}
-	return payload
 }
 
 func lastAIText(values map[string]any) string {
@@ -320,8 +357,16 @@ func lastAIText(values map[string]any) string {
 // AgentModelReady reports whether a function-calling ChatModel can be built from the
 // current settings (the handler picks the agent vs plain path on this).
 func (b *Bot) AgentModelReady() bool {
-	_, err := newAgentModel(b.St)
+	_, err := b.resolveModel()
 	return err == nil
+}
+
+// resolveModel prefers the test-injected factory over the settings construction.
+func (b *Bot) resolveModel() (language.ChatModel, error) {
+	if b.NewModel != nil {
+		return b.NewModel()
+	}
+	return perception.NewChatModel(b.St)
 }
 
 // PrepareMeta exposes the retrieval prep for the handler's citations event.

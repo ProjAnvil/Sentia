@@ -615,8 +615,12 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/chat/sessions", s.handleNewChatSession)
 	api.Get("/chat/sessions/:id/messages", s.handleChatMessages)
 	api.Post("/chat", s.handleChat)
-	// Agent-tools batch (2026-11-21): chat attachments (PRD upload inside chat).
+	// Agent-tools batch (2026-11-21): chat attachments (PRD upload inside chat)
+	// + approval-assistance notifications (the PermissionCard's notify button).
 	api.Post("/chat/attachments", s.handleChatAttachment)
+	api.Post("/chat/notify", s.handleChatNotify)
+	api.Get("/chat/notifications", s.handleChatNotifications)
+	api.Post("/chat/notifications/:id/read", s.handleChatNotificationRead)
 
 	// Platform settings (web-configurable)
 	api.Get("/settings", s.handleListSettings)

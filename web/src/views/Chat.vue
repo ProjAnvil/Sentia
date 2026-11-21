@@ -92,8 +92,15 @@
                 :state="m.confirmState"
                 @decision="(d) => onConfirmDecision(m, d)"
               />
-              <!-- result / permission / plan cards from tool results (UIUX §3/§4) -->
-              <Cards v-for="(card, j) in cardsOf(m)" :key="j" :card="card" class="chat-start-item" />
+              <!-- result / permission / plan cards from tool results (UIUX §3/§4);
+                   permission cards carry the notify-holder action (leftover #3) -->
+              <Cards
+                v-for="(card, j) in cardsOf(m)"
+                :key="j"
+                :card="card"
+                class="chat-start-item"
+                @notify="(uid, name) => onNotifyHolder(m, card, uid, name)"
+              />
               <!-- citation badge: the retrieval drawer entry point (kept off failed/empty bubbles) -->
               <button
                 v-if="m.citations?.length"
@@ -518,6 +525,25 @@ async function onConfirmDecision(m: any, decision: 'approve' | 'reject') {
   m.confirmState = 'executing'
   await stream.resume(currentSession.value, m.confirm.thread_id, decision, turnHandlers(m))
   if (m.confirmState === 'executing') m.confirmState = decision === 'approve' ? 'approved' : 'rejected'
+}
+
+// Notify one holder from a permission card (leftover #3): the click is the consent.
+const notifiedHolders = ref<Record<string, boolean>>({})
+async function onNotifyHolder(_msg: any, card: any, userId: number, name: string) {
+  const key = `${card.action}:${userId}`
+  if (notifiedHolders.value[key]) return
+  try {
+    await api.post('/chat/notify', {
+      to_user_id: userId,
+      action: card.action,
+      project_key: card.project || '',
+      message: t('chat.permNotifyMessage'),
+    }, { _silent: true })
+    notifiedHolders.value[key] = true
+    toast(t('chat.permNotified', { name }), 'success')
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  }
 }
 
 // ---------- attachments (S2 flagship: PRD upload inside chat) ----------

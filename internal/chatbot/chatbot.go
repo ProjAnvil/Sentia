@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/projanvil/langchain-golang/core/language"
-	"github.com/projanvil/langchain-golang/langgraph/checkpoint"
 
 	"sentia/internal/graph"
 	"sentia/internal/llm"
@@ -29,10 +28,6 @@ type Bot struct {
 	St  *store.Store
 	LLM llm.Provider
 	G   *graph.Graph
-	// saver carries the paused HITL threads of agent turns across the two HTTP
-	// requests (ask → confirm-resume). Process-lifetime persistence: a restart
-	// drops pending confirmations (the UI already renders them as expired).
-	saver *checkpoint.MemorySaver
 	// KickRun starts a freshly created workflow run (wired from the server's engine;
 	// nil = no-op, tests leave it nil).
 	KickRun func(ctx context.Context, runID int64) error
@@ -42,7 +37,7 @@ type Bot struct {
 }
 
 func New(st *store.Store, p llm.Provider, g *graph.Graph) *Bot {
-	return &Bot{St: st, LLM: p, G: g, saver: checkpoint.NewMemorySaver()}
+	return &Bot{St: st, LLM: p, G: g}
 }
 
 // Answer is the non-streaming result of one Q&A (the degraded no-LLM path lands here too).

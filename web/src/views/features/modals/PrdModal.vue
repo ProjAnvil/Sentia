@@ -6,7 +6,7 @@
 // uploadPrd's success closes + reloads through the saved emit (the parent owns
 // load()). The sync endpoint can't be aborted, so the copy promises no cancel.
 // Multiformat: accept spans .pdf/.docx/.xlsx/.txt/.md (backend whitelist, spec §3); the
-// success toast reports the product shape N 字 / M 表 / K 图; duplicated=true (same-feature
+// success toast reports the product shape N chars / M tables / K images; duplicated=true (same-feature
 // sha256) gets its own gentler toast instead of the parse summary.
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'

@@ -2,7 +2,7 @@
 // contractual — e2e selects the tab by name ('交付档案'/'Delivery Archive', E1) and the
 // pending-index badge by text ('待索引', E5). parity.spec.ts guards key sets only;
 // this spec pins the 15 phase-1 values verbatim (fd.tabRecords + features.archive.* ×14).
-// Docs-unification 2026-11-20: the spec record type is the FINALIZED spec (冻结→定稿).
+// Docs-unification 2026-11-20: the spec record type is the FINALIZED spec (frozen→final).
 import { describe, expect, it } from 'vitest'
 import zh from '../zh-CN'
 import en from '../en-US'

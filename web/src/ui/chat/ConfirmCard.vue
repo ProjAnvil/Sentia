@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // ConfirmCard: the HITL confirmation card (UIUX spec §2, agent-tools 2026-11-21) —
 // an inline card, never a modal (the no-popup ruling). Lists the pending tool calls
-// with their arguments, offers 确认执行 / 取消, and while a resume stream runs shows
+// with their arguments, offers confirm / cancel, and while a resume stream runs shows
 // the executing state. Terminal states stay as one-line records.
 import { useI18n } from 'vue-i18n'
 

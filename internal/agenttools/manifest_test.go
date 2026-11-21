@@ -6,6 +6,7 @@ package agenttools
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"sentia/internal/model"
@@ -187,12 +188,43 @@ func TestPlanAndStartWorkflowRun(t *testing.T) {
 	}
 }
 
-func TestHITLConfigCoversWritesOnly(t *testing.T) {
-	cfg := HITLConfig(Registry())
-	for _, e := range Registry() {
-		_, has := cfg[e.Name]
-		if has != (e.Risk == RiskWrite) {
-			t.Fatalf("entry %s risk=%s hitl=%v", e.Name, e.Risk, has)
-		}
+func TestRequestWriteFlow(t *testing.T) {
+	st, u := fixture(t)
+	d := &Deps{St: st, User: u}
+
+	// happy request: card with the resolved write entry
+	res, err := entry(t, "sentia_request_write").Run(context.Background(), d, map[string]any{
+		"operation": "sentia_create_feature",
+		"args":      map[string]any{"project_key": "P0001", "title": "Via request"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, ok := res.Card.(ConfirmCardPayload)
+	if !ok || card.Kind != "confirm" || len(card.Actions) != 1 || card.Actions[0].Name != "sentia_create_feature" {
+		t.Fatalf("confirm card mismatch: %+v", res.Card)
+	}
+	if card.Actions[0].Args["title"] != "Via request" {
+		t.Fatalf("inner args must pass through: %+v", card.Actions[0].Args)
+	}
+
+	// unknown operation
+	res2, _ := entry(t, "sentia_request_write").Run(context.Background(), d, map[string]any{"operation": "nope"})
+	if res2.Card != nil || res2.Content == "" {
+		t.Fatalf("unknown operation must return actionable text, got %+v", res2)
+	}
+
+	// unauthorized user: denial BEFORE any card
+	ops, _ := st.CreateUser("o2@example.com", "Ops2", "pw", false, []string{"operations"}, "")
+	res3, _ := entry(t, "sentia_request_write").Run(context.Background(), &Deps{St: st, User: ops}, map[string]any{
+		"operation": "sentia_create_feature", "args": map[string]any{"project_key": "P0001", "title": "X"},
+	})
+	// Denial keeps the permission-guidance card (holders to contact) but NEVER
+	// a confirm card — the user is not asked to approve what they cannot do.
+	if _, isConfirm := res3.Card.(ConfirmCardPayload); isConfirm {
+		t.Fatalf("unauthorized request must not yield a confirm card: %+v", res3)
+	}
+	if !strings.HasPrefix(res3.Content, "REQUEST_REJECTED") {
+		t.Fatalf("unauthorized request must deny, got %q", res3.Content)
 	}
 }

@@ -33,6 +33,24 @@
         </div>
       </div>
 
+      <!-- Agent-tools leftover #3: assistance requests routed to me from chat permission cards -->
+      <div v-if="assistNotes.length" class="card bg-base-100 shadow-sm mb-4">
+        <div class="card-body p-5">
+          <h3 class="font-bold">{{ t('dash.assistTitle', { n: assistNotes.length }) }}</h3>
+          <div
+            v-for="n in assistNotes"
+            :key="n.id"
+            class="flex items-center gap-2 py-2 border-b border-base-200 last:border-0 flex-wrap text-sm"
+          >
+            <span class="badge badge-sm badge-primary badge-outline">AI</span>
+            <span>{{ t('dash.assistFrom', { name: n.from_user }) }}</span>
+            <code class="text-xs">{{ JSON.parse(n.payload_json || '{}').action }}</code>
+            <span v-if="JSON.parse(n.payload_json || '{}').message" class="text-base-content/60">{{ JSON.parse(n.payload_json).message }}</span>
+            <button class="btn btn-xs btn-ghost ml-auto" data-testid="assist-read" @click="readAssist(n)">{{ t('dash.assistRead') }}</button>
+          </div>
+        </div>
+      </div>
+
       <!-- C3: gate approvals awaiting me (zero pending renders nothing; 30s visibility-aware polling) -->
       <div v-if="pending.length" class="card bg-base-100 shadow-sm mb-4">
         <div class="card-body p-5">
@@ -136,6 +154,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
+import { toast } from '../ui/feedback'
 import { usePolling } from '../ui/usePolling'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
@@ -165,6 +184,25 @@ pendingPolling.start()
 reloadPending()
 
 const pending = computed<any[]>(() => pendingData.value || [])
+
+// Assistance requests routed to me (agent-tools leftover #3): unread only, same
+// 30s silent polling shape as the gate card; mark-read hides the row.
+const { data: assistData, reload: reloadAssist } = useAsyncPage(async () => {
+  const { data } = await api.get('/chat/notifications', { _silent: true })
+  return (data || []).filter((n: any) => !n.read_at || String(n.read_at).startsWith('0001'))
+}, { immediate: false })
+const assistPolling = usePolling(() => reloadAssist(), { interval: 30000 })
+assistPolling.start()
+reloadAssist()
+const assistNotes = computed<any[]>(() => assistData.value || [])
+async function readAssist(n: any) {
+  try {
+    await api.post(`/chat/notifications/${n.id}/read`, {}, { _silent: true })
+    reloadAssist()
+  } catch {
+    toast(t('common.requestFailed'), 'error')
+  }
+}
 // Pending rows route to /workflows (2026-11-18 ruling): gate decisions live on the
 // workflows page; its waiting queue sits at the top.
 const router = useRouter()

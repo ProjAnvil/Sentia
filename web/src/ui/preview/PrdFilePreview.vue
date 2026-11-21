@@ -59,7 +59,7 @@ const { t } = useI18n()
 
 const kind = computed(() => (props.file ? previewKindFor(props.file.mime) : 'unsupported'))
 
-// Lazy children (spec §8: 懒加载分包 — main-bundle impact stays under the 3KB budget)
+// Lazy children (spec §8: lazy code-splitting — main-bundle impact stays under the 3KB budget)
 const CHILDREN = {
   pdf: defineAsyncComponent(() => import('./PdfPreview.vue')),
   docx: defineAsyncComponent(() => import('./DocxPreview.vue')),
@@ -93,7 +93,7 @@ watch(
   { immediate: true },
 )
 
-// ---------- download (常驻: available in every state incl. child failure states) ----------
+// ---------- download (always present: available in every state incl. child failure states) ----------
 const downloading = ref(false)
 async function download() {
   if (!props.file) return
