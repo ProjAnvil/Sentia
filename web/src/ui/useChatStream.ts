@@ -1,9 +1,12 @@
-// useChatStream: the /chat SSE client (chat-daisyui-redesign spec §3). Transport stays
-// fetch + ReadableStream — EventSource cannot POST the Bearer header (the api/sse.ts
-// subscribe helper is GET-only and reserved for /runs/:id/events). Frames split on the
-// blank line; a malformed data payload drops the frame, never the stream. One
-// AbortController per send gives the UI a real stop (partial text is kept; the backend
-// persists what it already streamed).
+// useChatStream: the /chat SSE client (chat-daisyui-redesign spec §3 + agent-tools
+// spec 2026-11-21). Transport stays fetch + ReadableStream — EventSource cannot POST
+// the Bearer header. Frames split on the blank line; a malformed data payload drops
+// the frame, never the stream. One AbortController per send gives the UI a real stop
+// (partial text is kept; the backend persists what it already streamed).
+//
+// Agent turns add three event names (tool_start / tool_end / confirmation_request)
+// and a second entry point — resume() — that answers a paused confirmation through
+// the same SSE surface (body carries resume{thread_id,decision} instead of a message).
 import { ref } from 'vue'
 
 export interface StreamCitation {
@@ -19,15 +22,33 @@ export interface StreamAnswer {
   impacts?: { type: string; id: number; name: string; depth: number; via?: string }[]
   degraded?: boolean
   intent?: string
+  confirmation?: { thread_id: string; actions: { name: string; args: Record<string, unknown>; summary: string }[] }
+  tool_events?: Record<string, unknown>[]
+}
+
+export interface ToolEvent {
+  type: 'tool_start' | 'tool_end' | 'confirmation_request' | 'confirmation_decided'
+  name?: string
+  args?: Record<string, unknown>
+  denied?: boolean
+  content?: string
+  card?: Record<string, any> | null
+  confirmation?: StreamAnswer['confirmation']
+  decision?: string
+  thread_id?: string
 }
 
 export interface ChatStreamEvents {
   /** The server-side session id (lazily created sessions land here first). */
   onSession?(id: number): void
-  /** Incremental answer text. */
+  /** Incremental answer text (per model call on the agent path). */
   onDelta?(text: string): void
   /** Retrieval meta (citations event): fires after prep, before the first delta. */
   onMeta?(citations: StreamCitation[], memorySummary: string): void
+  /** Agent tool lifecycle (agent-tools spec): start / end of one tool call. */
+  onToolEvent?(ev: ToolEvent): void
+  /** The agent paused on a write confirmation: render the ConfirmCard. */
+  onConfirm?(payload: NonNullable<StreamAnswer['confirmation']>): void
   /** Terminal success with the full answer payload. */
   onDone?(ans: StreamAnswer): void
   /** Stream-level failure (network / error event). User aborts do NOT land here. */
@@ -40,7 +61,7 @@ export function useChatStream() {
   const streaming = ref(false)
   let ctrl: AbortController | null = null
 
-  async function send(sessionId: number, message: string, ev: ChatStreamEvents): Promise<void> {
+  async function run(body: Record<string, unknown>, ev: ChatStreamEvents): Promise<void> {
     if (streaming.value) return
     streaming.value = true
     ctrl = new AbortController()
@@ -51,7 +72,7 @@ export function useChatStream() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${localStorage.getItem('sentia_token')}`,
         },
-        body: JSON.stringify({ session_id: sessionId, message }),
+        body: JSON.stringify(body),
         signal: ctrl.signal,
       })
       if (!resp.ok || !resp.body) throw new Error('request failed')
@@ -85,6 +106,16 @@ export function useChatStream() {
             case 'citations':
               ev.onMeta?.(payload.citations || [], String(payload.memory ?? ''))
               break
+            case 'tool_start':
+              ev.onToolEvent?.({ type: 'tool_start', name: payload.name, args: payload.args })
+              break
+            case 'tool_end':
+              ev.onToolEvent?.({ type: 'tool_end', name: payload.name, denied: !!payload.denied, content: payload.content, card: payload.card })
+              break
+            case 'confirmation_request':
+              ev.onToolEvent?.({ type: 'confirmation_request', confirmation: payload, thread_id: payload.thread_id })
+              ev.onConfirm?.(payload)
+              break
             case 'done':
               ev.onDone?.(payload as StreamAnswer)
               break
@@ -104,9 +135,18 @@ export function useChatStream() {
     }
   }
 
+  async function send(sessionId: number, message: string, ev: ChatStreamEvents): Promise<void> {
+    return run({ session_id: sessionId, message }, ev)
+  }
+
+  /** Answer a paused confirmation: approve | reject, same SSE surface. */
+  async function resume(sessionId: number, threadId: string, decision: 'approve' | 'reject', ev: ChatStreamEvents): Promise<void> {
+    return run({ session_id: sessionId, resume: { thread_id: threadId, decision } }, ev)
+  }
+
   function stop() {
     ctrl?.abort()
   }
 
-  return { streaming, send, stop }
+  return { streaming, send, resume, stop }
 }

@@ -302,7 +302,7 @@ onMounted(async () => {
   ] as const)
   if (!host.value) return // unmounted while the chunk loaded
   vditor = new Vditor(host.value, {
-    // WYSIWYG by default (2026-11-21 ruling): 所见即所得 for item-form writers; the
+    // WYSIWYG by default (2026-11-21 ruling): what item-form writers see is what they get; the
     // toolbar 'edit-mode' switcher still offers IR/SV for power users.
     mode: 'wysiwyg',
     lang: locale.value === 'zh-CN' ? 'zh_CN' : 'en_US',

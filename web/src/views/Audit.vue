@@ -73,7 +73,15 @@
         <tr>
           <td>{{ row.id }}</td>
           <td class="text-xs whitespace-nowrap">{{ row.ts }}</td>
-          <td>{{ row.user_name }}</td>
+          <td>
+            <span class="inline-flex items-center gap-1">
+              {{ row.user_name }}
+              <!-- agent-tools (2026-11-21): the execution-surface badge — agent marks an
+                   on-behalf-of chat-agent write, mcp an external MCP client call. -->
+              <span v-if="row.via === 'agent'" class="badge badge-xs badge-primary badge-outline" data-testid="audit-via-agent">AI</span>
+              <span v-else-if="row.via === 'mcp'" class="badge badge-xs badge-ghost">MCP</span>
+            </span>
+          </td>
           <td><code class="text-xs">{{ row.action }}</code></td>
           <td>{{ row.entity_type }}</td>
           <td>{{ row.entity_id }}</td>

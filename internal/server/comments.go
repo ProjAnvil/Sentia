@@ -2,9 +2,9 @@
 // Same shape as the defect-comment endpoints (multipart body + files, author-or-admin edit,
 // whitelist-served attachments) generalized to the three doc entities:
 //
-//	:type feature → entity_id = feature id     (业务需求详情)
-//	:type spec    → entity_id = system req id  (系统需求详情)
-//	:type plan    → entity_id = system req id  (任务详情 — its own thread, distinct from spec)
+//	:type feature → entity_id = feature id     (feature detail)
+//	:type spec    → entity_id = system req id  (spec detail)
+//	:type plan    → entity_id = system req id  (task detail — its own thread, distinct from spec)
 package server
 
 import (

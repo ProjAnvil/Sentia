@@ -8,9 +8,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -18,6 +21,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"sentia/internal/agenttools"
 	"sentia/internal/errcode"
 	"sentia/internal/model"
 	"sentia/internal/sense"
@@ -76,7 +80,7 @@ func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
 	), s.mcpContextOverview)
 
-	// Task 9 write-side tools (also usable by external AI via the /mcp surface): draft upsert and listing.
+	// Task 9 write-side tool (also usable by external AI via the /mcp surface): draft upsert.
 	srv.AddTool(mcp.NewTool("sentia_design_upsert_draft",
 		mcp.WithDescription("写入/替换一类设计草稿（同键已确认的行不动，返回 skipped_confirmed）。按 kind 填对应字段：enum 需 code；database 需 name；redis_key 需 key_pattern"),
 		mcp.WithString("kind", mcp.Required(), mcp.Enum("enum", "database", "redis_key"), mcp.Description("设计类型")),
@@ -99,8 +103,71 @@ func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 		mcp.WithNumber("repo_id", mcp.Description("repo ID，缺省全量")),
 	), s.mcpDesignListDrafts)
 
+	// Agent-tools batch (2026-11-21), projection 2: the manifest's readonly entries
+	// surface here too (one registry, two projections — chat in-process + MCP).
+	// RiskWrite entries stay chat-only: external clients have no surface to answer
+	// a confirm interrupt (the draft-upsert above remains the one external write
+	// shape — draft-level, human-confirmed in the web UI).
+	s.projectManifestTools(srv)
+
 	s.mcpSrv = srv
 	return srv
+}
+
+// projectManifestTools registers the agenttools manifest's readonly entries onto the
+// MCP surface: schemas convert from the manifest's JSON-schema shape, annotations come
+// from the risk tier (readonly ⇒ readOnly+idempotent+closed-world hints — hints, not
+// guarantees; the real authorization runs per call on the principal).
+func (s *Server) projectManifestTools(srv *mcpserver.MCPServer) {
+	for _, e := range agenttools.Registry() {
+		if e.Risk != agenttools.RiskReadonly {
+			continue
+		}
+		entry := e
+		opts := []mcp.ToolOption{
+			mcp.WithDescription(entry.Description),
+			mcp.WithReadOnlyHintAnnotation(true),
+			mcp.WithIdempotentHintAnnotation(true),
+			mcp.WithOpenWorldHintAnnotation(false),
+		}
+		props, _ := entry.Schema["properties"].(map[string]any)
+		required := map[string]bool{}
+		if req, ok := entry.Schema["required"].([]string); ok {
+			for _, r := range req {
+				required[r] = true
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(props)) {
+			p, _ := props[name].(map[string]any)
+			desc, _ := p["description"].(string)
+			argOpts := []mcp.PropertyOption{mcp.Description(desc)}
+			if required[name] {
+				argOpts = append(argOpts, mcp.Required())
+			}
+			if enums, ok := p["enum"].([]string); ok && len(enums) > 0 {
+				argOpts = append(argOpts, mcp.Enum(enums...))
+			}
+			switch p["type"] {
+			case "integer", "number":
+				opts = append(opts, mcp.WithNumber(name, argOpts...))
+			default:
+				opts = append(opts, mcp.WithString(name, argOpts...))
+			}
+		}
+		srv.AddTool(mcp.NewTool(entry.Name, opts...), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			u := store.MCPPrincipal(ctx)
+			if u == nil {
+				return mcp.NewToolResultError("[PERM_DENIED] authentication required"), nil
+			}
+			args := req.GetArguments()
+			deps := &agenttools.Deps{St: s.St, User: u, SessionID: 0}
+			res, denied := agenttools.RunGuarded(ctx, entry, deps, args)
+			detail, _ := json.Marshal(map[string]any{"tool": entry.Name, "args": args, "denied": denied})
+			s.St.AuditVia(u.ID, u.Name, "mcp.tool", "agent_tool", 0, string(detail), "mcp", "")
+			payload, _ := json.Marshal(map[string]any{"content": res.Content, "card": res.Card})
+			return mcp.NewToolResultText(string(payload)), nil
+		})
+	}
 }
 
 // MCPServer exposes the embedded MCP server instance (the Task 9 perception agent connects

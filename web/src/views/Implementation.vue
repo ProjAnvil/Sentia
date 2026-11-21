@@ -2,7 +2,7 @@
 // Implementation page (/implementation, dev module, 2026-11-19): the system requirements
 // assigned to me — spec/plan units ready for agent dispatch. Row = system requirement
 // (feature · repo · title · latest spec vN status · assignee · latest pipeline status);
-// one-click 开始实现 opens the dispatch confirm modal (branch + executor) and posts the
+// one-click start-implementation opens the dispatch confirm modal (branch + executor) and posts the
 // existing /pipelines endpoint. Visibility is server-enforced (ordinary roles only see
 // their own assignments; architect/admin see all).
 import { computed, ref, watch } from 'vue'

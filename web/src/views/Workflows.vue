@@ -55,7 +55,7 @@
             <span v-if="isAssignedToMe(r)" class="badge badge-xs badge-info" data-testid="wf-assigned-me">{{ t('workflows.badgeAssignedToMe') }}</span>
             <span class="text-xs text-base-content/50">{{ t('workflows.colInitiator') }}：{{ r.created_by || '—' }} · {{ fmtDate(r.updated_at) }}</span>
             <!-- Hidden while expanded: the stage-actions row below is the single current-stage surface
-                   (text-noise pass 2026-11-20: 当前节点/assignee was rendered twice when expanded) -->
+                   (text-noise pass 2026-11-20: current-node/assignee was rendered twice when expanded) -->
             <span v-if="r.current && !expanded[r.id]" class="text-xs text-base-content/70 ms-auto flex items-center gap-1 flex-wrap">
               {{ t('workflows.currentNode') }}：<span class="font-medium">{{ stageTitle(r.current) }}</span>
               <span v-if="r.current.assignee" class="inline-flex items-center gap-1" :title="t('workflows.assigneeBadge', { name: r.current.assignee })">

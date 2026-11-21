@@ -444,6 +444,72 @@ func (s *Store) SetProjectMemberLead(projectID, userID int64, leadGroup string) 
 	return nil
 }
 
+// WhoCanEntry is one holder of an action within a project (the who-can reverse query,
+// agent-tools spec 2026-11-21): the user, the membership shape that grants the action,
+// and the lane that satisfied it (project overlay / owner / sysadmin / global matrix).
+type WhoCanEntry struct {
+	UserID int64  `json:"user_id"`
+	Name   string `json:"name"`
+	Role   string `json:"role"` // project member role ("" for pure-global holders)
+	Lead   string `json:"lead"` // lead group designation, "" when none
+	Via    string `json:"via"`  // project | owner | sysadmin | global
+}
+
+// WhoCan lists the users holding `action` in `projectID`, capped at `limit` (<=0 = 10).
+// Resolution per member: project overlay (effective roles incl. the implicit lead), then
+// owner role, then sysadmin, then the global matrix. Only project members are listed —
+// users who hold the action globally but are strangers to the project never leak.
+func (s *Store) WhoCan(action string, projectID int64, limit int) []WhoCanEntry {
+	if limit <= 0 {
+		limit = 10
+	}
+	members, err := s.ListProjectMembers(projectID)
+	if err != nil {
+		return nil
+	}
+	out := make([]WhoCanEntry, 0, len(members))
+	for _, m := range members {
+		roles := []string{m.Role}
+		if m.LeadGroup != "" {
+			roles = append(roles, "lead")
+		}
+		via := ""
+		var n int64
+		s.db.Model(&model.ProjectRoleMatrix{}).
+			Where("project_role IN ? AND action = ? AND allowed = 1", roles, action).
+			Count(&n)
+		if n > 0 {
+			via = "project"
+		} else if m.Role == "owner" {
+			via = "owner"
+		} else {
+			var u model.User
+			if err := s.db.Select("id", "is_admin").First(&u, m.UserID).Error; err != nil {
+				continue
+			}
+			if s.IsSysAdmin(&u) {
+				via = "sysadmin"
+			} else if s.Allowed(&u, action) {
+				via = "global"
+			} else {
+				continue
+			}
+		}
+		name := m.User.Name
+		if name == "" {
+			var u model.User
+			if err := s.db.Select("name").First(&u, m.UserID).Error; err == nil {
+				name = u.Name
+			}
+		}
+		out = append(out, WhoCanEntry{UserID: m.UserID, Name: name, Role: m.Role, Lead: m.LeadGroup, Via: via})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 // EffectiveActions: the actions the user may perform ANYWHERE — the global matrix union
 // the any-project overlay through effective roles (member role + implicit "lead"). /auth/me
 // ships it as granted_actions; the frontend can() consults it (project-derived rights like

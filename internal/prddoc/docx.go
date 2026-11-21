@@ -63,7 +63,7 @@ func extractDOCX(data []byte) (ExtractResult, error) {
 	}
 	docXML, err := readZipEntry(zr, "word/document.xml", MaxZipBytes)
 	if err != nil {
-		return ExtractResult{}, fmt.Errorf("word/document.xml missing (不是标准 docx?): %w", err)
+		return ExtractResult{}, fmt.Errorf("word/document.xml missing (not a standard docx?): %w", err)
 	}
 	rels := map[string]string{}
 	if relXML, err := readZipEntry(zr, "word/_rels/document.xml.rels", 1<<20); err == nil {

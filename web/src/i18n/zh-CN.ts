@@ -4,7 +4,7 @@ export default {
     dashboard: '仪表盘', features: '业务需求', pipelines: '执行流水线', apis: 'API 接口',
     'redis-keys': '缓存设计', 'enum-designs': '枚举设计', 'database-designs': '数据库设计',
     'test-cases': '测试用例', sprints: '版本规划', releases: '发布记录',
-    chat: '问答', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
+    chat: '聊天', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织架构', permissions: '角色与权限',
     projects: '项目管理', audit: '审计日志',
     // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
@@ -17,14 +17,14 @@ export default {
     workflows: '工作流',
     // Group kanban boards (flagship, 2026-11-19): role-perspective staging of BR/SR/DF
     kanban: '看板',
-    // Docs-unification (2026-11-20): /tasks carries the plan documents (系统需求 spec page = /system-requirements)
+    // Docs-unification (2026-11-20): /tasks carries the plan documents (the spec page is /system-requirements)
     tasks: '任务', implementation: '实现',
   },
   group: { product: '产品', development: '开发', testing: '测试', operations: '运维', architect: '架构', project_admin: '项目管理' , admin: '系统管理员' },
   action: {
     'feature:read': '查看功能', 'feature:write': '编辑功能与流程', 'prd:write': '编辑 PRD 与规格',
     'entity:write': '管理物料配置', 'gate:confirm': '审批 gate', 'testcase:write': '管理用例',
-    'org:write': '管理人员', 'matrix:write': '调整权限矩阵', 'chat:use': '使用问答',
+    'org:write': '管理人员', 'matrix:write': '调整权限矩阵', 'chat:use': '使用聊天',
     'llm:write': '配置大模型', 'plugin:write': '管理插件中心', 'audit:read': '查看审计日志',
     // sidebar IA §11: defect write action (S9 seed grants it to testing/development/admin; consumed by the rbacDeniedText button tooltip)
     'defect:write': '管理缺陷',
@@ -386,8 +386,8 @@ export default {
     goWorkflows: '去工作流',
   },
   // Unified docs browser (docs-unification 2026-11-20): one table+detail for BOTH doc categories —
-  // 系统需求 (spec, /system-requirements) and 任务 (plan, /tasks). A system requirement IS its spec
-  // document; two statuses only (评审中/定稿), humans flip reviewing→final, every save lands a new
+  // System requirements (spec, /system-requirements) and tasks (plan, /tasks). A system requirement IS its spec
+  // document; two statuses only (reviewing/final), humans flip reviewing→final, every save lands a new
   // reviewing version. The agent-revision drawer keys moved here from the retired shards.* namespace.
   docs: {
     filterRepo: '微服务筛选', filterRepoAll: '全部微服务',
@@ -739,6 +739,7 @@ export default {
     welcomeTitle: '欢迎使用 Sentia — 按这几步让团队跑起来',
     welcomeHint: '完成后此卡片自动消失',
     optional: '可选', goSetup: '去设置',
+    assistTitle: '请求协助（{n}）', assistFrom: '{name} 请求你协助：', assistRead: '知道了',
     pendingTitle: '待我确认的审批（{n}）', pendingRefresh: '每 30 秒自动刷新',
     pendingDegraded: '待办刷新暂不可用，显示上次结果',
     waited: '已等待 {dur}', waitOverdue: '（超时）', goHandle: '去处理',
@@ -799,7 +800,7 @@ export default {
     emptyGuide: '还没有发布单——feature 走完 B8 后自动生成',
     emptyFiltered: '没有匹配的发布单，可能已被删除', clearSearch: '清除搜索',
     rollbackNote: '回滚说明',
-    // URL 可分享详情面板（2026-11-20）：右侧 DetailPanel，?release=<key> 同步
+    // Shareable-URL detail panel (2026-11-20): right-side DetailPanel, ?release=<key> synced
     detailTitle: '发布单详情', noteTitle: '发布说明', rollbackTitle: '回滚说明',
     payloadTitle: 'CI Payload', openDetail: '查看发布单 {version} 详情', close: '关闭',
     archiveConfirmText: '归档后发布单将锁定为只读，不能再编辑或重发 Webhook。此操作不可撤销。',
@@ -842,6 +843,21 @@ export default {
     askPh: '问点什么，例如：余额查询功能的 spec 是什么？（Enter 发送，Shift+Enter 换行）',
     send: '发送',
     footnote: '回答视角跟随当前激活组（右上角切换）。LLM 未配置时返回检索片段列表。',
+    // Agent tool layer (2026-11-21): timeline / confirmation / permission / result cards / attachments
+    toolsSummary: '执行了 {n} 个操作', toolsPendingConfirm: '1 个待确认',
+    confirmTitle: '待确认的操作（{n} 项）', confirmApprove: '确认执行', confirmCancel: '取消',
+    confirmExecuting: '执行中…', confirmApproved: '已确认执行', confirmRejected: '已取消', confirmExpired: '确认已过期，请重新发起',
+    permYouHold: '你已持有 {action} 权限', permMissing: '当前用户没有 {action} 权限',
+    permMember: '成员', permLead: '负责人', permNoHolder: '项目内暂无成员持有该权限，请联系项目负责人或系统管理员',
+    permVia: { project: '项目角色', owner: '项目负责人', sysadmin: '系统管理员', global: '全局角色' },
+    permNotify: '通知 TA', permNotified: '已通知 {name}', permNotifyMessage: '我在 chat 里需要你协助执行一项需要权限的操作，详情见对话。',
+    resultKind: { feature: '业务功能', defect: '缺陷', run: '工作流 run' }, resultOpen: '打开',
+    planTitle: '工作流 run 预览',
+    planPrd: 'PRD「{name}」（{n} 字）将登记为该功能的 PRD 文档', planNoPrd: '未提供 PRD（run 将仅基于功能描述启动）',
+    attach: '上传附件', attachRemove: '移除附件', attachDone: '附件已解析（{n} 字）', attachOnly: '（附件）',
+    policyTitle: 'Agent 权限', policyHint: '决定聊天里的 AI 助手如何使用每个工具：需确认=执行前弹确认卡；自动允许=直接执行（仍记录审计）；禁用=助手不可见。改动下一轮对话生效。',
+    policyWrites: '写操作（默认需确认）', policyReads: '只读操作（默认允许）', policyCustom: '已自定义',
+    policy_ask: '需确认', policy_allow: '自动允许', policy_deny: '禁用', policySaved: '已更新 {tool} 的权限', policyLabel: '工具权限',
     degradedToast: 'LLM 未配置，已返回检索片段',
     // Retrieval drawer + stream controls (chat-daisyui-redesign 2026-11-19 §5)
     retrievalTitle: '检索与记忆',
@@ -1507,7 +1523,7 @@ export default {
     prdMissingToast: '请选择文件或填写链接',
     prdParsedToast: 'PRD 已解析（{n} 字 / {tables} 表 / {images} 图）',
     prdTaskLabel: '解析 PRD',
-    // PRD 文档列表 + 多格式预览（PRD multiformat spec §8）
+    // PRD document list + multiformat preview (PRD multiformat spec §8)
     prdDuplicatedToast: '相同内容的 PRD 已存在，未重复入库',
     prdDocsTitle: 'PRD 文档',
     prdColStatus: '状态',

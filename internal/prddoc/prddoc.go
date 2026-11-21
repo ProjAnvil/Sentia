@@ -31,7 +31,7 @@ type ExtractedImage struct {
 	MimeType string // image/png | image/jpeg
 }
 
-// ExtractResult is the product of one source file: markdown body with inline [图N]
+// ExtractResult is the product of one source file: markdown body with inline [image N]
 // placeholders, extracted (whitelisted, budgeted) images, and human-readable skip notes
 // the caller merges into app_flow_prds.degraded.
 type ExtractResult struct {
@@ -67,7 +67,7 @@ func ExtractFile(filename string, data []byte) (ExtractResult, error) {
 		}
 		return ExtractResult{Markdown: string(data)}, nil
 	default:
-		return ExtractResult{}, fmt.Errorf("unsupported format %s (supported: .pdf / .docx / .xlsx / .txt / .md;老格式 .doc 请另存为 .docx 后上传)", ext)
+		return ExtractResult{}, fmt.Errorf("unsupported format %s (supported: .pdf / .docx / .xlsx / .txt / .md; legacy .doc: re-save as .docx and upload again)", ext)
 	}
 }
 

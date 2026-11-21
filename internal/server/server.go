@@ -126,6 +126,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	// Superpowers document generation (template-mgmt spec 2026-11-20 §D6): the server owns
 	// the agent-plugin wiring, so it injects the generator into the workflow engine here.
 	e.DocGen = &superpowersDocGen{st: st, dataDir: dataDir}
+	// Agent-tools batch (2026-11-21): the chat agent's workflow-start tool kicks the
+	// engine through the server (chatbot stays workflow-agnostic; nil Bot in tests).
+	if b != nil {
+		b.KickRun = func(ctx context.Context, runID int64) error { return e.Resume(ctx, runID) }
+	}
 	// Default SDD plugin (2026-11-19 ruling): best-effort superpowers install at boot (offline = warn + retry next start).
 	go s.ensureDefaultSDDPlugin()
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
@@ -395,6 +400,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/projects/:id", s.handleUpdateProject)
 	api.Delete("/projects/:id", s.handleDeleteProject)
 	api.Get("/projects/:id/members", s.handleProjectMembers)
+	// who-can: permission reverse query (agent-tools spec 2026-11-21 — approval guidance).
+	api.Get("/projects/:id/who-can", s.handleWhoCan)
 	api.Post("/projects/:id/members", s.handleAddProjectMember)
 	api.Delete("/projects/:id/members/:uid", s.handleRemoveProjectMember)
 	// Per-project function-lead designation (2026-11-20 ruling): owner/sysadmin only.
@@ -615,6 +622,14 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/chat/sessions", s.handleNewChatSession)
 	api.Get("/chat/sessions/:id/messages", s.handleChatMessages)
 	api.Post("/chat", s.handleChat)
+	// Agent-tools batch (2026-11-21): chat attachments (PRD upload inside chat)
+	// + approval-assistance notifications (the PermissionCard's notify button).
+	api.Post("/chat/attachments", s.handleChatAttachment)
+	api.Post("/chat/notify", s.handleChatNotify)
+	api.Get("/chat/tool-policies", s.handleToolPolicies)
+	api.Put("/chat/tool-policies", s.handlePutToolPolicy)
+	api.Get("/chat/notifications", s.handleChatNotifications)
+	api.Post("/chat/notifications/:id/read", s.handleChatNotificationRead)
 
 	// Platform settings (web-configurable)
 	api.Get("/settings", s.handleListSettings)

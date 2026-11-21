@@ -18,7 +18,7 @@
 
 <script setup lang="ts">
 // PdfPreview (PRD multiformat spec §8): blob → object URL → vue-pdf-embed (pdf.js 6.x).
-// - cmaps (中文红线): pdf.js ships CJK CMaps outside the bundle; postinstall copies
+// - cmaps (CJK hard requirement): pdf.js ships CJK CMaps outside the bundle; postinstall copies
 //   node_modules/pdfjs-dist/cmaps to public/cmaps and the source object points cMapUrl there —
 //   without it CJK PDFs render blank/tofu.
 // - worker: the essential build imports pdfjs-dist as an external, so setting

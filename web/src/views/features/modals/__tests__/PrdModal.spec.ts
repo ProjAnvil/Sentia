@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // PrdModal.spec.ts (batch3 task E step 10 + multiformat spec §8): the PRD-upload modal with
 // useLongTask migrated inside — empty submit (no file, no url) warns and fires nothing; the
-// url path posts FormData carrying the url, toasts the N 字 / M 表 / K 图 summary and
+// url path posts FormData carrying the url, toasts the N chars / M tables / K images summary and
 // emits close+saved (the parent reloads); the file input rides the same channel (accept spans
 // the five-format whitelist); duplicated=true gets its own toast instead of the summary.
 // jsdom ships no dialog.showModal — the prototype shim keeps the REAL AppModal

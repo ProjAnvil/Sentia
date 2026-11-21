@@ -18,7 +18,7 @@ type User struct {
 	IsAdmin         bool      `json:"is_admin"`
 	CredentialState string    `json:"credential_state" gorm:"size:16;default:normal"` // credential lifecycle: init / normal (disabled reserved, see constants)
 	InitialPassword string    `json:"-" gorm:"size:255"`                              // plaintext stash for hand-off display only; never serialized, never used for auth (onboarding spec §5.3)
-	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:产品"`         // the chatbot persona switches on the currently active group
+	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:product"`      // the chatbot persona switches on the currently active group
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -442,7 +442,7 @@ type DefectComment struct {
 func (DefectComment) TableName() string { return TableAppQualityDefectComments }
 
 // DocComment is one forum-style comment on a flow entity's detail (2026-11-20 ruling):
-// features (业务需求), spec documents and plan documents (系统需求/任务 — entity_type
+// features, spec documents and plan documents (spec/task — entity_type
 // spec|plan over the system-requirement id). Markdown body + image/document attachments;
 // Attachments is a JSON array [{name,file}] served by GET /comment-files/:name. Author
 // edits keep the row (Edited=true); nothing is physically deleted (traceability, the
@@ -699,14 +699,37 @@ type ChatSession struct {
 func (ChatSession) TableName() string { return TableAppChatSessions }
 
 type ChatMessage struct {
-	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	SessionID int64     `json:"session_id"`
-	Role      string    `json:"role" gorm:"size:16"` // user | assistant
-	Content   string    `json:"content" gorm:"type:text"`
+	ID        int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	SessionID int64  `json:"session_id"`
+	Role      string `json:"role" gorm:"size:16"` // user | assistant
+	Content   string `json:"content" gorm:"type:text"`
+	// Events stores the agent-tool SSE timeline of this assistant turn as a JSON array
+	// (tool_start / tool_end / confirmation_request payloads, agent-tools spec 2026-11-21):
+	// the history view replays cards and timelines from it after a refresh.
+	Events    string    `json:"events" gorm:"type:text"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 func (ChatMessage) TableName() string { return TableAppChatMessages }
+
+// ChatAttachment is one file the user attached in a chat turn (agent-tools spec
+// 2026-11-21 S2): the original is stored under <storageRoot>/chat-files/<id>_<name>,
+// text is extracted at upload so the agent can plan a workflow run from it without
+// re-parsing. SHA256 dedupes identical uploads within a session.
+type ChatAttachment struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	SessionID int64     `json:"session_id"`
+	Name      string    `json:"name" gorm:"size:255"`
+	Ext       string    `json:"ext" gorm:"size:16"`
+	Size      int64     `json:"size"`
+	SHA256    string    `json:"sha256" gorm:"size:64"`
+	Text      string    `json:"text" gorm:"type:text"` // extracted markdown-ish text
+	Chars     int       `json:"chars"`
+	CreatedBy string    `json:"created_by" gorm:"size:255"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (ChatAttachment) TableName() string { return TableAppChatAttachments }
 
 // VecChunk is a RAG index chunk (D1). Vectors live in the vec0 virtual table app_chat_vec_chunks_vec.
 type VecChunk struct {
@@ -744,6 +767,11 @@ type AuditLog struct {
 	EntityType string    `json:"entity_type" gorm:"size:64;index:idx_audit_ent,priority:1"`
 	EntityID   int64     `json:"entity_id" gorm:"index:idx_audit_ent,priority:2"`
 	Detail     string    `json:"detail" gorm:"type:text"`
+	// Via records the execution surface: "" (web handler), "agent" (chat agent tool,
+	// on-behalf-of the user), "mcp" (external MCP client) — agent-tools spec 2026-11-21,
+	// on-behalf-of audit semantics (the actor stays UserID/UserName; Via is the channel).
+	Via       string `json:"via" gorm:"size:16;index"`
+	RequestID string `json:"request_id" gorm:"size:64"`
 }
 
 func (AuditLog) TableName() string { return TableSysCoreAuditLogs }
