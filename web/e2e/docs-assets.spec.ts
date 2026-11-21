@@ -46,9 +46,10 @@ test.describe('文档资产与 mermaid', () => {
     )
     await fc.setFiles({ name: 'shot.png', mimeType: 'image/png', buffer: png })
 
-    // The relative ref lands in the markdown source (IR surface shows it)
-    const surface = editor.locator('pre[contenteditable="true"]:visible')
-    await expect(surface).toContainText('![](assets/')
+    // The relative ref lands in the doc (WYSIWYG default since 2026-11-21): the surface
+    // renders ![](assets/x) as an img whose src the hydrator swaps for an authed blob,
+    // keeping the relative ref on data-asset-src (mode-agnostic contract).
+    await expect(editor.locator('img[data-asset-src^="assets/"]')).toBeVisible({ timeout: 15000 })
 
     // Save → the ref persists into the stored version content
     await page.getByTestId('shard-edit-save').click()

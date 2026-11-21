@@ -15,6 +15,8 @@ const EXPECTED_NAMES = [
   'list-checks', 'list-tree', 'log-out', 'message-square', 'milestone', 'panel-left-close',
   'panel-left-open', 'plus', 'refresh-cw', 'rocket', 'server', 'settings', 'upload', 'workflow',
   'braces',
+  // Org chart standalone page (2026-11-21): menu entry, node types, drag grip, overflow menu
+  'share-2', 'users', 'folder', 'grip-vertical', 'ellipsis',
 ]
 
 describe('icons registry', () => {

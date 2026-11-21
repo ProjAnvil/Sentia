@@ -338,7 +338,9 @@ func (s *Server) Handler() *fiber.App {
 		// /api/matrix joins too (2026-11-19 read-only visibility ruling): it is read-only permission
 		// metadata feeding the frontend can() affordances — without it padmin's can(material:write) is
 		// false and its OWN materials pages render as read-only (write buttons disabled).
-		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" || p == "/api/groups" || p == "/api/matrix" {
+		// /api/org/tree joins (2026-11-21 org-menu ruling): the org chart is a standalone
+		// material:write-visible page, so padmin must read the tree — writes stay org:write.
+		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" || p == "/api/groups" || p == "/api/matrix" || p == "/api/org/tree" {
 			if s.St.Allowed(u, "feature:read") || s.St.Allowed(u, "material:write") {
 				return c.Next()
 			}
@@ -564,6 +566,11 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/comment-files/:name", s.handleCommentFile)
 	api.Put("/defect-comments/:id", s.handleEditDefectComment)
 	api.Get("/defect-files/:name", s.handleDefectFile)
+	// Context-scoped markdown assets (2026-11-21): image uploads for item-form editors
+	// that have no document identity yet (defect/feature/testcase create forms). The
+	// upload gate maps ctx → the entity's own write action; reads ride feature:read.
+	api.Post("/md-assets", s.handleMDAssetUpload)
+	api.Get("/md-files/:name", s.handleMDAsset)
 
 	// G1 Material graph
 	api.Get("/graph/impact", s.handleGraphImpact)

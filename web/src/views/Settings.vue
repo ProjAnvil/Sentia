@@ -65,7 +65,7 @@ const SECTION_PATHS: Record<string, string> = {
   probes: '/settings/probes',
   templates: '/settings/templates',
   plugins: '/settings/plugins',
-  org: '/settings/org',
+  permissions: '/settings/permissions',
   audit: '/settings/audit',
 }
 const FALLBACK = [
@@ -75,12 +75,18 @@ const FALLBACK = [
   { key: 'probes', denied: ['entity:write'] },
   { key: 'templates', denied: ['entity:write'] },
   { key: 'plugins', denied: ['plugin:write'] },
-  { key: 'org', denied: ['org:write', 'matrix:write'] },
+  // Roles & Permissions (2026-11-21): matrix + menu-visibility tabs stayed in Settings
+  // when the org tree left for /org — writes (and menu visibility) are matrix:write.
+  { key: 'permissions', denied: ['matrix:write'] },
   { key: 'audit', denied: [] as string[] },
 ]
 
 const menu = computed(() => {
-  if (auth.settingMenus.length) {
+  // Trust the registry whenever the menus request landed at all (any rows) — a user
+  // with ZERO visible settings sections (e.g. project_admin: no feature:read for
+  // general, no matrix:write/audit:read for the rest) must see none, not the static
+  // fallback. The fallback is only for "menus unavailable" (request failed/empty).
+  if (auth.settingMenus.length || auth.menus.length) {
     // The menu registry is the source of truth for section *visibility*; the display order of the
     // sections is owned by this page. /menus returns rows sorted by group alphabetically, which puts
     // settings.general last — pin "general" (no permission gate) first explicitly. Stable sort keeps

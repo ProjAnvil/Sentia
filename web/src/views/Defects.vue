@@ -151,9 +151,14 @@
           </select>
         </fieldset>
 
+        <!-- Description rides the unified markdown editor (2026-11-21): WYSIWYG by
+             default, image upload through POST /md-assets (ctx=defect, defect:write).
+             The reproduction trio stays plain textarea — short structured fields.
+             v-if: AppModal renders its slot while closed — mounting Vditor eagerly on
+             every page visit would load the whole editor chunk for a shut dialog. -->
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('defect.description') }}</legend>
-          <textarea v-model="form.description" class="textarea textarea-bordered w-full" rows="3"></textarea>
+          <MarkdownEditor v-if="dlg" v-model="form.description" asset-ctx="defect" min-height="160px" testid="defect-description-editor" />
         </fieldset>
         <!-- Reproduction trio aligned with the TestCase model (spec §11 MVP field set) -->
         <fieldset class="fieldset">
@@ -192,6 +197,7 @@ import { useServerPage } from '../ui/useServerPage'
 import { defectUrl } from '../ui/entityKeys'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import MarkdownEditor from '../ui/MarkdownEditor.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import KeyBadge from '../ui/KeyBadge.vue'

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // MarkdownEditor.spec.ts (ruling #4, 2026-11-20): the Vditor wrapper — lazy module load
-// on mount, option wiring (mode ir / self-hosted cdn / locale lang / cache off / lean
+// on mount, option wiring (mode wysiwyg / self-hosted cdn / locale lang / cache off / lean
 // toolbar without emoji), the two-way modelValue contract (input emits upward; external
 // prop changes push setValue; the echo guard keeps a programmatic setValue from
 // re-emitting), the exposed focus/getValue, and destroy-on-unmount. The vditor module
@@ -67,12 +67,12 @@ function mountEditor(modelValue = '# hi', locale: 'zh' | 'en' = 'zh', extraProps
 }
 
 describe('MarkdownEditor — lazy instantiation', () => {
-  it('constructs Vditor on mount with the ruling options: ir mode, self-hosted cdn, cache off, locale lang, lean toolbar', async () => {
+  it('constructs Vditor on mount with the ruling options: wysiwyg mode, self-hosted cdn, cache off, locale lang, lean toolbar', async () => {
     const w = mountEditor('# 草稿')
     await flushPromises()
     expect(instances).toHaveLength(1)
     const { options } = instances[0]
-    expect(options.mode).toBe('ir')
+    expect(options.mode).toBe('wysiwyg')
     expect(options.cdn).toBe('/vditor')
     expect(options.cache).toEqual({ enable: false })
     expect(options.lang).toBe('zh_CN')
@@ -182,6 +182,26 @@ describe('MarkdownEditor — document asset wiring', () => {
     expect(form.get('files[0]')).toBe(file)
     expect(cfg.headers['Content-Type']).toBe('multipart/form-data')
     expect(instances[0].insertValue).toHaveBeenCalledWith('![](assets/a.png)\n')
+  })
+
+  it('with assetCtx (item forms, no doc identity): the toolbar gains upload and the handler posts /md-assets carrying the ctx field', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: [{ name: 'm.png', ref: 'assets/m.png', url: '/api/md-files/m.png' }],
+    })
+    mountEditor('', 'zh', { assetCtx: 'defect' })
+    await flushPromises()
+    const { options } = instances[0]
+    // toolbar always renders; the upload (image) button is part of it whenever upload wiring exists
+    expect(options.toolbar).toContain('upload')
+    expect(options.upload).toMatchObject({ accept: 'image/*', multiple: true })
+    const ret = await options.upload.handler([new File(['x'], 'm.png', { type: 'image/png' })])
+    expect(ret).toBeNull()
+    const [url, form] = (api.post as any).mock.calls[0]
+    expect(url).toBe('/md-assets')
+    expect(form).toBeInstanceOf(FormData)
+    expect(form.get('ctx')).toBe('defect')
+    expect(form.get('files[0]')).toBeInstanceOf(File)
+    expect(instances[0].insertValue).toHaveBeenCalledWith('![](assets/m.png)\n')
   })
 
   it('upload failure: one toast with md.uploadFailed + the backend message as Vditor error tip', async () => {

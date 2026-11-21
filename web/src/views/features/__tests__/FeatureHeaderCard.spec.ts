@@ -120,7 +120,9 @@ describe('FeatureHeaderCard', () => {
     expect(w.findAll('.card-body .badge').map((b) => b.text())).toContain('草稿')
     expect(w.text()).toContain('核心系统')
     expect(w.text()).toContain('迭代 4')
-    expect(w.find('pre').text()).toBe('PRD 描述')
+    // description renders through the markdown pipeline since 2026-11-21 (create rides
+    // MarkdownEditor) — plain text passes through verbatim inside the view container
+    expect(w.find('.markdown-view').text()).toBe('PRD 描述')
 
     // project chip: key-resolved ?focus href opening a new tab (jumpEntity is retired here)
     const proj = w.findAll('a.badge').find((a) => a.text() === '核心系统')!

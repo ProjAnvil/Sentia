@@ -22,6 +22,7 @@ import {
 import DeniedButton from '../../ui/DeniedButton.vue'
 import StatusBadge from '../../ui/StatusBadge.vue'
 import KeyBadge from '../../ui/KeyBadge.vue'
+import MarkdownView from '../../ui/MarkdownView.vue'
 import { FeatureDetailKey } from './useFeatureDetail'
 import PrdModal from './modals/PrdModal.vue'
 import ImpactModal from './modals/ImpactModal.vue'
@@ -30,6 +31,10 @@ import PrdDocsCard from './PrdDocsCard.vue'
 
 const router = useRouter()
 const { t } = useI18n()
+// Relative image refs in the markdown description (`assets/<file>`) resolve through the
+// context-scoped md-files API (the create form's editor uploads them; MarkdownView
+// hydrates with the auth header).
+const mdAssetUrl = (ref: string) => `/md-files/${ref.replace(/^assets\//, '')}`
 const {
   fid, feature, artifacts, sprints, sprintPick,
   canWrite, deniedText, allRepos, featureRepoIds, derivedRepos, repoNameOf, load,
@@ -185,7 +190,14 @@ function showImpact(type: string, id: number) {
         </select>
         <button class="btn btn-xs btn-ghost ml-auto" @click="showImpact('feature', feature.id)">{{ t('fd.impact') }}</button>
       </div>
-      <pre class="whitespace-pre-wrap text-sm bg-base-200 rounded p-3 mt-2 max-h-64 overflow-auto">{{ feature.description }}</pre>
+      <!-- markdown since 2026-11-21 (create rides MarkdownEditor): rendered pipeline +
+           mermaid + authed hydration of relative image refs; empty keeps a quiet block -->
+      <MarkdownView
+        :source="feature.description || ''"
+        :asset-url="mdAssetUrl"
+        class="text-sm bg-base-200 rounded p-3 mt-2 max-h-64 overflow-auto"
+        testid="feature-description-view"
+      />
 
       <!-- Microservice declaration area (§9.2): PRD-level feature_repos declarations ∪ entry-level requirement_repos inference -->
       <div class="flex items-start gap-2 mt-3 flex-wrap">

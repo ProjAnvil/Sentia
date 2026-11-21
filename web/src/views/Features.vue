@@ -163,7 +163,10 @@
           />
           <p v-if="errors.title" id="err-title" class="text-xs text-error mt-1" role="alert">{{ t('feat.errTitle') }}</p>
         </fieldset>
-        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('feat.description') }}</legend><textarea v-model="form.description" class="textarea textarea-bordered w-full" rows="6"></textarea></fieldset>
+        <!-- Description rides the unified markdown editor (2026-11-21): WYSIWYG default,
+             image upload through POST /md-assets (ctx=feature, feature:write). v-if:
+             AppModal renders its slot while closed — never mount Vditor eagerly. -->
+        <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('feat.description') }}</legend><MarkdownEditor v-if="dlg" v-model="form.description" asset-ctx="feature" min-height="200px" testid="feature-description-editor" /></fieldset>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('feat.colSprint') }}</legend>
           <select v-model="form.iteration_id" class="select select-bordered w-full">
@@ -193,6 +196,7 @@ import { projectKeyOf } from '../ui/entityKeys'
 import { useServerPage } from '../ui/useServerPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
+import MarkdownEditor from '../ui/MarkdownEditor.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { useForm } from '../ui/useForm'

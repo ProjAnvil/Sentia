@@ -356,3 +356,52 @@ func TestOrgSeedBackfill(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// TestOrgTreeProjectAdminReadOnly pins the 2026-11-21 org-menu ruling: the standalone
+// /org page is visible to admin + project_admin (menu RequiredAction material:write),
+// so a padmin with material:write but NO feature:read must still read the tree through
+// the read-gate OR whitelist — while every write stays org:write and the users catalog
+// (the admin-only members pane data source) stays behind feature:read.
+func TestOrgTreeProjectAdminReadOnly(t *testing.T) {
+	_, st, app, token := designTestApp(t)
+	if err := st.SeedMenuRegistryOnly(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMatrix("project_admin", "material:write", true); err != nil {
+		t.Fatal(err)
+	}
+	padmin, err := st.CreateUser("padmin@test.local", "padmin", "pass123", false, []string{"project_admin"}, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pToken, err := st.CreateSession(padmin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgCreate(t, app, token, "HQ", 0, "")
+
+	if code, raw := designReq(t, app, pToken, "GET", "/api/org/tree", nil); code != 200 {
+		t.Fatalf("padmin GET tree: status %d body %s", code, raw)
+	}
+	if code, raw := designReq(t, app, pToken, "POST", "/api/org/nodes", map[string]any{"name": "X", "parent_id": 0}); code != 403 || orgErrCode(t, raw) != "PERM_DENIED" {
+		t.Fatalf("padmin create node: status %d body %s", code, raw)
+	}
+	if code, raw := designReq(t, app, pToken, "GET", "/api/users", nil); code != 403 {
+		t.Fatalf("padmin GET users should stay feature:read-gated: status %d body %s", code, raw)
+	}
+	// Menu visibility mirrors the ruling: padmin sees the org row, not feature rows.
+	menus, err := st.VisibleMenus(padmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := map[string]bool{}
+	for _, m := range menus {
+		has[m.Key] = true
+	}
+	if !has["org"] {
+		t.Fatalf("padmin menus missing org: %v", menus)
+	}
+	if has["features"] {
+		t.Fatalf("padmin menus must not include features: %v", menus)
+	}
+}

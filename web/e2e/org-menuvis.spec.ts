@@ -92,7 +92,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
 
   test('Org 第三 tab 勾选矩阵：逐 cell 即时保存、admin 列锁定、派生不可见 disabled', async ({ page }) => {
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/settings/permissions')
     await page.getByRole('tab', { name: '菜单可见性' }).click()
     // 分组头行 + 菜单行渲染（spec §12 分组头 colspan 分隔行；2026-11-19 IA 组名）
     await expect(page.getByText('研发')).toBeVisible()
@@ -189,7 +189,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
 // 四态契约 + ARIA tabs（review #2/#15 2026-11-15；组织 tab 2026-11-20 重做为双栏树后
 // 成员列表变为左栏内联错误态）：users GET 失败此前渲染成空表格；tabs 是裸 button 无
 // tablist 语义（Plugins.vue 同页已是 role=tab 范式）。
-test.describe('Org 四态与 ARIA tabs', () => {
+test.describe('组织架构页四态与 Permissions ARIA tabs', () => {
   test('members 左栏 GET 失败显示错误态而非空列表', async ({ page }) => {
     await login(page, ADMIN)
     await page.route('**/api/users', async (route) => {
@@ -200,7 +200,7 @@ test.describe('Org 四态与 ARIA tabs', () => {
         await route.fulfill({ response: await route.fetch() })
       }
     })
-    await page.goto('/settings/org')
+    await page.goto('/org')
 
     const pane = page.getByTestId('org-members-pane')
     await expect(pane.getByText('加载失败')).toBeVisible()
@@ -210,13 +210,13 @@ test.describe('Org 四态与 ARIA tabs', () => {
 
   test('tabs 暴露 tablist/tab/aria-selected 语义', async ({ page }) => {
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/settings/permissions')
 
     const tablist = page.getByRole('tablist')
     await expect(tablist).toBeVisible()
-    await expect(tablist.getByRole('tab')).toHaveCount(3)
-    await expect(tablist.getByRole('tab', { name: '组织管理' })).toHaveAttribute('aria-selected', 'true')
-    await expect(tablist.getByRole('tab', { name: '角色 × 动作矩阵' })).toHaveAttribute('aria-selected', 'false')
+    await expect(tablist.getByRole('tab')).toHaveCount(2)
+    await expect(tablist.getByRole('tab', { name: '角色 × 动作矩阵' })).toHaveAttribute('aria-selected', 'true')
+    await expect(tablist.getByRole('tab', { name: '菜单可见性' })).toHaveAttribute('aria-selected', 'false')
   })
 })
 
@@ -225,12 +225,12 @@ test.describe('Org 四态与 ARIA tabs', () => {
 // tabindex=-1 button.
 test('方向键切换 tab 后焦点跟随移动', async ({ page }) => {
   await login(page, ADMIN)
-  await page.goto('/settings/org')
+  await page.goto('/settings/permissions')
 
-  const usersTab = page.getByRole('tab', { name: '组织管理' })
-  await usersTab.focus()
-  await page.keyboard.press('ArrowRight')
   const matrixTab = page.getByRole('tab', { name: '角色 × 动作矩阵' })
-  await expect(matrixTab).toHaveAttribute('aria-selected', 'true')
-  await expect(matrixTab).toBeFocused()
+  await matrixTab.focus()
+  await page.keyboard.press('ArrowRight')
+  const menuVisTab = page.getByRole('tab', { name: '菜单可见性' })
+  await expect(menuVisTab).toHaveAttribute('aria-selected', 'true')
+  await expect(menuVisTab).toBeFocused()
 })

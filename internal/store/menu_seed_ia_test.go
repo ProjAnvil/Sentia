@@ -42,8 +42,9 @@ var iaMenuWant = map[string]wantMenuRow{
 	"defects":    {"main.test", "project", "feature:read", 2, true},
 	// main.ops 运维: 发布记录
 	"releases": {"main.ops", "project", "feature:read", 1, true},
-	// main.meta 元数据 — design block (设计管理) sorts 1-4, materials block (物料管理) sorts 5-8
-	// (feature:read read-only visibility; writes stay page-gated on material:write).
+	// main.meta 元数据 — design block (设计管理) sorts 1-4, materials block (物料管理) sorts 5-8,
+	// org block (组织架构) sort 9: standalone /org page visible to exactly admin+project_admin
+	// (material:write); writes stay page-gated on org:write (2026-11-21 org-menu ruling).
 	"apis":             {"main.meta", "project", "feature:read", 1, true},
 	"redis-keys":       {"main.meta", "project", "feature:read", 2, true},
 	"database-designs": {"main.meta", "project", "feature:read", 3, true},
@@ -52,16 +53,18 @@ var iaMenuWant = map[string]wantMenuRow{
 	"repos":            {"main.meta", "global", "feature:read", 6, true},
 	"databases":        {"main.meta", "global", "feature:read", 7, true},
 	"knowledge-base":   {"main.meta", "project", "feature:read", 8, true},
+	"org":              {"main.meta", "global", "material:write", 9, true},
 	// settings.general (settings general tab spec 2026-11-13 §3): language preference, feature:read for everyone
 	"general": {"settings.general", "global", "feature:read", 1, true},
 	// settings.ai: llm → plugins → templates
 	"llm":       {"settings.ai", "global", "llm:write", 1, true},
 	"plugins":   {"settings.ai", "global", "plugin:write", 2, true},
 	"templates": {"settings.ai", "project", "template:write", 3, true},
-	// settings.env 组织与环境: probes → org → audit
-	"probes": {"settings.env", "project", "entity:write", 1, true},
-	"org":    {"settings.env", "global", "org:write", 2, true},
-	"audit":  {"settings.env", "global", "audit:read", 3, true},
+	// settings.env 环境与审计: probes → permissions → audit. The role matrix + menu
+	// visibility pair stayed in Settings under the `permissions` key (matrix:write, admin-only).
+	"probes":       {"settings.env", "project", "entity:write", 1, true},
+	"permissions":  {"settings.env", "global", "matrix:write", 2, true},
+	"audit":        {"settings.env", "global", "audit:read", 3, true},
 	// dashboard disabled (spec D2): home page stays, nav entry goes
 	"dashboard": {"main", "project", "feature:read", 1, false},
 }

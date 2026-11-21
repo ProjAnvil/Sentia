@@ -59,7 +59,7 @@ test.describe('组织管理：双栏拖拽树', () => {
   test('建 A→B→C：刷新后持久化；折叠/展开自管（aria-expanded）', async ({ page }) => {
     const tag = Math.random().toString(36).slice(2, 6)
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/org')
 
     const a = await createRoot(page, `A${tag}`)
     const b = await createChild(page, a, `B${tag}`)
@@ -84,12 +84,14 @@ test.describe('组织管理：双栏拖拽树', () => {
   test('删含子节点的 B：confirm 后被拒，ORG_NODE_HAS_CHILDREN toast', async ({ page }) => {
     const tag = Math.random().toString(36).slice(2, 6)
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/org')
 
     const a = await createRoot(page, `A${tag}`)
     const b = await createChild(page, a, `B${tag}`)
     await createChild(page, b, `C${tag}`)
 
+    // rename/move/delete collapsed into the ⋮ dropdown (2026-11-21 tree polish)
+    await b.getByTestId(/^org-node-menu-\d+$/).click()
     await b.getByRole('button', { name: '删除' }).click()
     await page.getByRole('dialog').getByRole('button', { name: '确定' }).click()
     // err dictionary zh copy for ORG_NODE_HAS_CHILDREN rides the interceptor toast
@@ -100,7 +102,7 @@ test.describe('组织管理：双栏拖拽树', () => {
   test('「添加到」挂同一用户到 A 和 C；解挂 A 后保留 C 身份', async ({ page }) => {
     const tag = Math.random().toString(36).slice(2, 6)
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/org')
 
     const a = await createRoot(page, `A${tag}`)
     const b = await createChild(page, a, `B${tag}`)
@@ -129,26 +131,29 @@ test.describe('组织管理：双栏拖拽树', () => {
     await expectToast(page, /挂靠/)
     await expect(badge).toHaveText(String(start + 2))
 
-    // member rows appear under both nodes (default-expanded tree)
-    const aMembers = page.locator(`[data-testid="org-node-members-list-${aId}"]`)
-    const cMembers = page.locator(`[data-testid="org-node-members-list-${cId}"]`)
-    await expect(aMembers.locator('div', { hasText: '周明远' })).toBeVisible()
-    await expect(cMembers.locator('div', { hasText: '周明远' })).toBeVisible()
+    // member rows appear under both nodes (default-expanded tree) — exact testids: the
+    // unified indent container nests C's subtree inside A's, prefix+text is ambiguous
+    const aMembers = page.locator(`[data-testid="org-subtree-${aId}"]`)
+    const cMembers = page.locator(`[data-testid="org-subtree-${cId}"]`)
+    await expect(page.getByTestId(`org-member-${aId}-${uid}`)).toBeVisible()
+    await expect(page.getByTestId(`org-member-${cId}-${uid}`)).toBeVisible()
 
-    // detach from A: the [×] unbind keeps the C membership (另一个身份)
-    const rowInA = aMembers.locator('div[data-testid^="org-member-"]', { hasText: '周明远' })
+    // detach from A: the [×] unbind keeps the C membership (另一个身份). Exact testid —
+    // the unified indent container nests C's subtree inside A's, so prefix+text locators
+    // would match both of 周明远's member rows.
+    const rowInA = page.getByTestId(`org-member-${aId}-${uid}`)
     await rowInA.hover()
     await rowInA.getByRole('button').click()
     await expectToast(page, /解挂/)
-    await expect(aMembers).not.toContainText('周明远')
-    await expect(cMembers.locator('div', { hasText: '周明远' })).toBeVisible()
+    await expect(rowInA).toHaveCount(0)
+    await expect(page.getByTestId(`org-member-${cId}-${uid}`)).toBeVisible()
     await expect(badge).toHaveText(String(start + 1))
   })
 
   test('拖拽挂靠：toast 带撤销；两个负责人勾选 + 图例', async ({ page }) => {
     const tag = Math.random().toString(36).slice(2, 6)
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/org')
 
     const a = await createRoot(page, `A${tag}`)
     const aId = await nodeIdOf(a)
@@ -176,19 +181,20 @@ test.describe('组织管理：双栏拖拽树', () => {
 
     // node row counters: members 2, leads 0 → tick both lead checkboxes
     await expect(page.getByTestId(`org-node-members-${aId}`)).toContainText('2')
-    const aMembers = page.locator(`[data-testid="org-node-members-list-${aId}"]`)
+    const aMembers = page.locator(`[data-testid="org-subtree-${aId}"]`)
     await aMembers.locator('div[data-testid^="org-member-"]', { hasText: '吴倩文' }).locator('input[type="checkbox"]').check()
     await aMembers.locator('div[data-testid^="org-member-"]', { hasText: '周明远' }).locator('input[type="checkbox"]').check()
 
     // both members show the lead badge; the node's lead counter reaches 2
     await expect(aMembers.locator('div[data-testid^="org-member-"]', { hasText: '吴倩文' }).getByText('负责人')).toBeVisible()
     await expect(aMembers.locator('div[data-testid^="org-member-"]', { hasText: '周明远' }).getByText('负责人')).toBeVisible()
-    await expect(page.getByTestId(`org-node-leads-${aId}`)).toHaveText(/2/)
+    // merged count badge reaches "2 · 2★" (members · leads, 2026-11-21)
+    await expect(page.getByTestId(`org-node-members-${aId}`)).toHaveText(/2\s*·\s*2★/)
   })
 
   test('搜索过滤：输入即调 /api/users?search=，清空恢复全量', async ({ page }) => {
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/org')
 
     const rows = page.locator('div[data-testid^="org-user-row-"]')
     await expect(rows.nth(0)).toBeVisible()
@@ -212,14 +218,17 @@ test.describe('组织管理：双栏拖拽树', () => {
     expect(await rows.count()).toBe(full)
   })
 
-  test('无权限用户：设置分区无「组织与权限」、深链重定向；树可读、写 403', async ({ page }) => {
-    await login(page, DEV) // development group holds no org:write
+  test('无权限用户：侧栏无「组织架构」、设置无「角色与权限」、深链重定向；树可读、写 403', async ({ page }) => {
+    await login(page, DEV) // development holds neither org:write nor material:write
     await page.goto('/settings/general')
 
-    await expect(page.getByRole('navigation', { name: '设置分区' })).not.toContainText('组织与权限')
+    // org menu row RequiredAction=material:write (2026-11-21 ruling) — dev lacks it, no sidebar entry
+    await expect(page.getByRole('navigation', { name: '主导航' })).not.toContainText('组织架构')
+    // 角色与权限（matrix:write, admin-only）stayed in Settings — dev cannot see it either
+    await expect(page.getByRole('navigation', { name: '设置分区' })).not.toContainText('角色与权限')
 
     // deep link to an invisible section redirects to the first visible one
-    await page.goto('/settings/org')
+    await page.goto('/settings/permissions')
     await expect(page).toHaveURL(/\/settings\/general$/)
 
     // Read policy (org-chart spec ADR-4): the tree is readable to any feature:read

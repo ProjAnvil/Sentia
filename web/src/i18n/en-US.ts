@@ -5,7 +5,7 @@ export default {
     'redis-keys': 'Cache Design', 'enum-designs': 'Enum Designs', 'database-designs': 'Database Designs',
     'test-cases': 'Test Cases', sprints: 'Sprints', releases: 'Releases',
     chat: 'Chat', general: 'General', llm: 'Model Settings', repos: 'Services & Repos', databases: 'Databases',
-    probes: 'Probes', templates: 'Templates', plugins: 'Plugins', org: 'Organization & Roles',
+    probes: 'Probes', templates: 'Templates', plugins: 'Plugins', org: 'Organization', permissions: 'Roles & Permissions',
     projects: 'Projects', audit: 'Audit Log',
     // sidebar IA (2026-11-12) new visible copy: logo aria-label, group labels, accordion parents
     home: 'Sentia Home',
@@ -511,10 +511,10 @@ export default {
     toggle: 'Show discussion ({n})',
     postedToast: 'Reply sent', editSavedToast: 'Reply updated',
   },
-  // Org page (sidebar IA §12 + §14.7 Task 3; org tab redo 2026-11-20): first tab is the
-  // dual-pane drag tree (org.* keys below), matrix + menuvis tabs keep their keys.
+  // Org chart page (2026-11-20 redo; standalone /org page 2026-11-21) + the Roles &
+  // Permissions settings page that kept the matrix/menuvis tabs (Permissions.vue).
   org: {
-    treeTab: 'Organization', tabsLabel: 'Organization',
+    permissionsTabs: 'Roles & Permissions',
     matrixTab: 'Roles × Actions Matrix',
     menuVisTab: 'Menu Visibility',
     matrixEmpty: 'No matrix data yet',
@@ -522,7 +522,7 @@ export default {
     resetAll: 'Restore All Defaults',
     menuGroup: {
       flow: 'Flow', design: 'Design', kb: 'Knowledge Base', materials: 'Materials',
-      ai: 'AI Settings', env: 'Org & Environment', home: 'Home', settings: 'Settings',
+      ai: 'AI Settings', env: 'Environment & Audit', general: 'General', home: 'Home', settings: 'Settings',
       flagship: 'Flagship', product: 'Product', dev: 'Development', test: 'Testing', ops: 'Operations', meta: 'Metadata',
     },
     mvAdminTitle: 'admin always sees every menu (exempt from hiding)',
@@ -559,7 +559,7 @@ export default {
     resetDone: 'Initial password reissued',
     del: 'Delete',
     deleteConfirm: 'Delete user {name}?',
-    rowActions: 'Member actions',
+    rowActions: 'Member actions ({name})',
     // ----- org management tree page (2026-11-20 redo) -----
     membersTitle: 'Members',
     searchPh: 'Search name / email',
@@ -572,6 +572,9 @@ export default {
     mobileStructure: 'Structure',
     pickNodeTitle: 'Choose a node',
     treeTitle: 'Org Structure',
+    readonlyBadge: 'Read-only',
+    noUsersYet: 'No members yet — invite or provision by role',
+    nodeMenuAria: 'Node actions ({name})',
     legendLead: 'Lead',
     legendText: "The checkbox / highlighted badge marks this node's leads (multiple allowed)",
     newRoot: 'New Root Node',

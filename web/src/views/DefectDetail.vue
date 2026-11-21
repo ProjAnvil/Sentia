@@ -122,8 +122,11 @@
                   <span class="text-xs font-medium">{{ c.author }}</span>
                   <span class="text-xs text-base-content/40">{{ fmtTime(c.created_at) }}</span>
                   <span v-if="c.edited" class="badge badge-ghost badge-xs">{{ t('defect.commentEdited') }}</span>
+                  <!-- Author-or-admin edit, keyed by author id (names are not unique — two users
+                       sharing a name must not edit each other's comments; legacy author_id=0 rows
+                       are admin-only), mirroring the server check in internal/server/defects.go -->
                   <button
-                    v-if="c.author === auth.user?.name || auth.user?.is_admin"
+                    v-if="(c.author_id !== 0 && c.author_id === auth.user?.id) || auth.user?.is_admin"
                     class="btn btn-xs btn-ghost opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 ml-auto"
                     @click="editingComment = c; editBody = c.body"
                   >{{ t('defect.commentEdit') }}</button>
@@ -206,7 +209,16 @@
             <dl class="text-sm space-y-3">
               <div>
                 <dt class="text-xs text-base-content/50 mb-1">{{ t('defect.description') }}</dt>
-                <dd class="whitespace-pre-wrap bg-base-200 rounded p-3">{{ defect.description || '—' }}</dd>
+                <dd v-if="!defect.description" class="bg-base-200 rounded p-3">—</dd>
+                <!-- markdown since 2026-11-21 (create/edit ride MarkdownEditor): rendered
+                     pipeline + mermaid + authed hydration of relative image refs -->
+                <MarkdownView
+                  v-else
+                  :source="defect.description"
+                  :asset-url="mdAssetUrl"
+                  class="bg-base-200 rounded p-3"
+                  testid="defect-description-view"
+                />
               </div>
               <div>
                 <dt class="text-xs text-base-content/50 mb-1">{{ t('defect.preconditions') }}</dt>
@@ -321,9 +333,10 @@
               <option v-for="r in repos" :key="r.id" :value="r.id">{{ r.name }}</option>
             </select>
           </fieldset>
+          <!-- v-if: AppModal renders its slot while closed — never mount Vditor eagerly -->
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('defect.description') }}</legend>
-            <textarea v-model="form.description" class="textarea textarea-bordered w-full" rows="3"></textarea>
+            <MarkdownEditor v-if="editDlg" v-model="form.description" asset-ctx="defect" min-height="160px" testid="defect-edit-description-editor" />
           </fieldset>
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('defect.preconditions') }}</legend>
@@ -363,6 +376,8 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import AppModal from '../ui/AppModal.vue'
+import MarkdownEditor from '../ui/MarkdownEditor.vue'
+import MarkdownView from '../ui/MarkdownView.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import KeyBadge from '../ui/KeyBadge.vue'
@@ -375,6 +390,11 @@ import {
   defectSeverityName, defectSeverityBadgeClass, defectStatusName, defectStatusBadgeClass, rbacDeniedText,
 } from '../ui/labels'
 import { useAuth } from '../stores/auth'
+
+// Relative image refs inside the markdown description (`assets/<file>`) resolve through
+// the context-scoped md-files API (POST /md-assets created them; the reader needs the
+// auth header, hence MarkdownView's blob hydration).
+const mdAssetUrl = (ref: string) => `/md-files/${ref.replace(/^assets\//, '')}`
 
 const { t } = useI18n()
 const route = useRoute()

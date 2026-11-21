@@ -74,6 +74,7 @@ export const listDefectEvents = (id: number | string, silent = true) =>
 export interface DefectComment {
   id: number
   defect_id: number
+  author_id: number // edit authorization key (names are not unique) — mirrors DocComment
   author: string
   body: string
   attachments: string // JSON [{name,file}]

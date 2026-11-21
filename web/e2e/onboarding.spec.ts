@@ -121,7 +121,7 @@ test.describe('member onboarding cold start', () => {
     await page.getByTestId('onboard-skip').click()
 
     try {
-      await page.goto('/settings/org')
+      await page.goto('/org')
       await expect(page.getByTestId('org-members-pane')).toBeVisible()
       await page.getByRole('button', { name: '邀请人员' }).click()
       await expect(page.getByTestId('org-invite-modal')).toBeVisible()
@@ -173,6 +173,6 @@ test.describe('member onboarding cold start', () => {
     await loginRaw(page, ADMIN.email, ADMIN.password)
     await expect(page.getByTestId('onboard-page')).toBeVisible()
     await page.getByTestId('onboard-option-manual-cta').click()
-    await expect(page).toHaveURL(/\/settings\/org$/)
+    await expect(page).toHaveURL(/\/org$/)
   })
 })

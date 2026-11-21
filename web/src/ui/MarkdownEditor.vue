@@ -8,11 +8,12 @@
 <script setup lang="ts">
 // MarkdownEditor (ruling #4, 2026-11-20): the ONE Vditor-based markdown editor every
 // editing surface rides (docs manual editor, spec/plan drafts, templates, KB docs,
-// release notes). Lazy-loads the vditor module + its stylesheet on mount so routes
-// without an editor never pay for it. Runtime assets (lute, i18n, icons, highlight)
-// self-host under public/vditor (scripts/copy-vditor.mjs) via cdn:'/vditor' — no
-// third-party CDN. Mode 'ir' (instant rendering) previews inline; cache off (drafts
-// are owned by each surface's own save/dirty logic, never by browser localStorage).
+// release notes, and — since 2026-11-21 — the defect/feature item forms). Lazy-loads
+// the vditor module + its stylesheet on mount so routes without an editor never pay
+// for it. Runtime assets (lute, i18n, icons, highlight) self-host under
+// public/vditor (scripts/copy-vditor.mjs) via cdn:'/vditor' — no third-party CDN.
+// Mode 'wysiwyg' by default (2026-11-21 ruling); cache off (drafts are owned by each
+// surface's own save/dirty logic, never by browser localStorage).
 //
 // Document assets (docs-assets ruling, 2026-11-20): when the edited doc IS a
 // system-requirement doc (docType+docId set), images upload into that doc's asset
@@ -44,8 +45,11 @@ const props = withDefaults(
     docType?: 'spec' | 'plan'
     /** system-requirement id owning the asset folder; unset/0 → no upload affordance */
     docId?: number
+    /** context-scoped upload for item forms with no document identity yet (2026-11-21):
+     *  routes uploads to POST /md-assets?ctx=…, gated by the entity's own write action */
+    assetCtx?: 'defect' | 'feature' | 'testcase'
   }>(),
-  { placeholder: '', minHeight: '260px', docType: undefined, docId: undefined },
+  { placeholder: '', minHeight: '260px', docType: undefined, docId: undefined, assetCtx: undefined },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -74,8 +78,10 @@ interface DocAssetRow {
   url: string
 }
 
-// Asset wiring is live only for a fully-identified doc (docId 0 = "no shard picked").
+// Asset wiring is live for a fully-identified doc (docId 0 = "no shard picked") or a
+// context-scoped item form (assetCtx — POST /md-assets, no document folder yet).
 const hasDoc = () => !!props.docType && !!props.docId && props.docId > 0
+const hasUpload = () => hasDoc() || !!props.assetCtx
 
 // Lean toolbar (emoji deliberately off): headings 1-3 as prefix items (Vditor's
 // built-in "headings" is an h1-h6 dropdown — heavier than the lean set), the common
@@ -96,7 +102,7 @@ const DEFAULT_TOOLBAR: Array<string | EditorMenuItem> = [
 ]
 function toolbarFor(): Array<string | EditorMenuItem> {
   if (props.toolbar) return props.toolbar
-  if (!hasDoc()) return DEFAULT_TOOLBAR
+  if (!hasUpload()) return DEFAULT_TOOLBAR
   const out = [...DEFAULT_TOOLBAR]
   out.splice(out.indexOf('link') + 1, 0, 'upload')
   return out
@@ -121,14 +127,19 @@ function insertAssetRows(rows: DocAssetRow[]) {
 }
 
 // Vditor's custom upload handler (toolbar button + local image file paste both land
-// here): multipart files[0..n] → rows. Null return = success; a string return is
-// shown through Vditor's default error tip.
+// here): multipart files[0..n] → rows. Doc identity routes into the document's asset
+// folder; assetCtx routes to the context-scoped bucket (same row shape). Null return =
+// success; a string return is shown through Vditor's default error tip.
 async function uploadDocAssets(files: File[]): Promise<string | null> {
-  if (!files.length || !hasDoc()) return null
+  if (!files.length || !hasUpload()) return null
   const form = new FormData()
   files.forEach((f, i) => form.append(`files[${i}]`, f))
+  const url = hasDoc()
+    ? `/docs/${props.docType}/${props.docId}/assets`
+    : '/md-assets'
+  if (!hasDoc()) form.append('ctx', props.assetCtx!)
   try {
-    const { data } = await api.post(`/docs/${props.docType}/${props.docId}/assets`, form, {
+    const { data } = await api.post(url, form, {
       _silent: true, // the catch below owns the toast (one, with our wording)
       headers: { 'Content-Type': 'multipart/form-data' },
     })
@@ -206,9 +217,11 @@ function releaseFetchSlot(): void {
   assetFetchQueue.shift()?.()
 }
 
-// api path for one relative ref (`assets/x.png` → /docs/<type>/<id>/assets/x.png;
-// baseURL '/api' rides the shared axios instance, auth header included).
+// api path for one relative ref (`assets/x.png` → /docs/<type>/<id>/assets/x.png, or
+// /md-files/<name> in the context-scoped mode; baseURL '/api' rides the shared axios
+// instance, auth header included).
 function assetApiPath(src: string): string {
+  if (!hasDoc()) return `/md-files/${src.replace(/^assets\//, '')}`
   return `/docs/${props.docType}/${props.docId}/assets/${src.replace(/^assets\//, '')}`
 }
 
@@ -217,7 +230,7 @@ function assetApiPath(src: string): string {
 // longer match `img[src^="assets/"]`. data-asset-src keeps the original relative ref
 // so a doc-identity swap can restore the node for re-hydration.
 function hydrateAssetImgs(): void {
-  if (!host.value || !hasDoc()) return
+  if (!host.value || !hasUpload()) return
   for (const img of Array.from(host.value.querySelectorAll<HTMLImageElement>('img[src^="assets/"]'))) {
     const ref = img.getAttribute('src') || ''
     const path = assetApiPath(ref)
@@ -264,7 +277,7 @@ async function loadAsset(path: string, img: HTMLImageElement): Promise<void> {
 }
 
 function startAssetHydration(): void {
-  if (!host.value || !hasDoc() || assetObserver) return
+  if (!host.value || !hasUpload() || assetObserver) return
   assetObserver = new MutationObserver(hydrateAssetImgs)
   assetObserver.observe(host.value, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
   hydrateAssetImgs()
@@ -289,7 +302,9 @@ onMounted(async () => {
   ] as const)
   if (!host.value) return // unmounted while the chunk loaded
   vditor = new Vditor(host.value, {
-    mode: 'ir',
+    // WYSIWYG by default (2026-11-21 ruling): 所见即所得 for item-form writers; the
+    // toolbar 'edit-mode' switcher still offers IR/SV for power users.
+    mode: 'wysiwyg',
     lang: locale.value === 'zh-CN' ? 'zh_CN' : 'en_US',
     cdn: '/vditor',
     cache: { enable: false },
@@ -298,10 +313,10 @@ onMounted(async () => {
     value: props.modelValue,
     toolbar: toolbarFor(),
     preview: { hljs: { enable: true, style: 'github', lineNumber: false } },
-    // The upload key must be ABSENT without a doc identity: Vditor's option merge
+    // The upload key must be ABSENT without any upload wiring: Vditor's option merge
     // copies own properties verbatim, and upload:undefined would break its paste
     // path (options.upload.url access on undefined).
-    ...(hasDoc()
+    ...(hasUpload()
       ? { upload: { accept: 'image/*' as const, multiple: true, handler: uploadDocAssets } }
       : {}),
     input: (value: string) => {

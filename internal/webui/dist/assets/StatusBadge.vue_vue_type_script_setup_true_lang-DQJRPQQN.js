@@ -1,1 +1,0 @@
-import{d as t,l as n,x as o,t as c,c as l,J as d}from"./vue-vendor-leIqG-Jn.js";const p=t({__name:"StatusBadge",props:{name:{},cls:{default:"badge-soft"},size:{default:"md"}},setup(e){const s=e,a=l(()=>s.size==="md"?void 0:`badge-${s.size}`);return(m,i)=>(d(),n("span",{class:o(["badge",[a.value,e.cls]])},c(e.name),3))}});export{p as _};

@@ -59,6 +59,11 @@ const routes: RouteRecordRaw[] = [
       { path: 'materials/projects', component: () => import('./views/Projects.vue') },
       { path: 'materials/repos', component: () => import('./views/Repos.vue') },
       { path: 'materials/databases', component: () => import('./views/Databases.vue') },
+      // Org chart (2026-11-21 ruling): leaves Settings for its own sidebar entry under
+      // the metadata group — admin + project_admin see it (menu RequiredAction
+      // material:write); the page renders read-only without org:write. Direct cutover,
+      // no redirect from the old /settings/org (user ruling: cut clean).
+      { path: 'org', component: () => import('./views/org/OrgManage.vue') },
       {
         path: 'settings',
         component: () => import('./views/Settings.vue'),
@@ -73,7 +78,9 @@ const routes: RouteRecordRaw[] = [
           { path: 'probes', component: () => import('./views/Probes.vue') },
           { path: 'templates', component: () => import('./views/Templates.vue') },
           { path: 'plugins', component: () => import('./views/settings/Plugins.vue') },
-          { path: 'org', component: () => import('./views/Org.vue') },
+          // Roles & Permissions (2026-11-21): what stayed in Settings when the org tree
+          // left — the role×action matrix + menu-visibility tabs (matrix:write, admin-only).
+          { path: 'permissions', component: () => import('./views/Permissions.vue') },
           { path: 'projects', redirect: '/materials/projects' },
           { path: 'audit', component: () => import('./views/Audit.vue') },
         ],
@@ -83,7 +90,6 @@ const routes: RouteRecordRaw[] = [
       { path: 'databases', redirect: '/materials/databases' },
       { path: 'templates', redirect: '/settings/templates' },
       { path: 'probes', redirect: '/settings/probes' },
-      { path: 'org', redirect: '/settings/org' },
       { path: 'audit', redirect: '/settings/audit' },
       { path: 'projects', redirect: '/materials/projects' },
       // Route-level 404 (review P1): inside Layout so logged-in users keep navigation;

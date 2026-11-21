@@ -5,7 +5,7 @@ export default {
     'redis-keys': '缓存设计', 'enum-designs': '枚举设计', 'database-designs': '数据库设计',
     'test-cases': '测试用例', sprints: '版本规划', releases: '发布记录',
     chat: '问答', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
-    probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织与权限',
+    probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织架构', permissions: '角色与权限',
     projects: '项目管理', audit: '审计日志',
     // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
     home: 'Sentia 首页',
@@ -510,10 +510,10 @@ export default {
     toggle: '展开讨论（{n}）',
     postedToast: '回复已发送', editSavedToast: '回复已更新',
   },
-  // Org page (sidebar IA §12 + §14.7 Task 3; org tab redo 2026-11-20): first tab is the
-  // dual-pane drag tree (org.* keys below), matrix + menuvis tabs keep their keys.
+  // Org chart page (2026-11-20 redo; standalone /org page 2026-11-21) + the Roles &
+  // Permissions settings page that kept the matrix/menuvis tabs (Permissions.vue).
   org: {
-    treeTab: '组织管理', tabsLabel: '组织管理',
+    permissionsTabs: '角色与权限',
     matrixTab: '角色 × 动作矩阵',
     menuVisTab: '菜单可见性',
     matrixEmpty: '暂无权限矩阵数据',
@@ -521,7 +521,7 @@ export default {
     resetAll: '恢复全部默认',
     menuGroup: {
       flow: '研发流程', design: '设计管理', kb: '知识库', materials: '物料管理',
-      ai: 'AI 设置', env: '组织与环境', home: '主页', settings: '设置',
+      ai: 'AI 设置', env: '环境与审计', general: '通用', home: '主页', settings: '设置',
       flagship: '拳头功能', product: '产品', dev: '研发', test: '测试', ops: '运维', meta: '元数据',
     },
     mvAdminTitle: 'admin 始终可见全部菜单（豁免隐藏）',
@@ -558,7 +558,7 @@ export default {
     resetDone: '已重新发放初始密码',
     del: '删除',
     deleteConfirm: '删除用户 {name}？',
-    rowActions: '成员操作',
+    rowActions: '成员操作（{name}）',
     // ----- org management tree page (2026-11-20 redo) -----
     membersTitle: '成员',
     searchPh: '搜索姓名 / 邮箱',
@@ -571,6 +571,9 @@ export default {
     mobileStructure: '架构',
     pickNodeTitle: '选择挂靠节点',
     treeTitle: '组织架构',
+    readonlyBadge: '只读',
+    noUsersYet: '暂无成员——先邀请或按职能开通',
+    nodeMenuAria: '节点操作（{name}）',
     legendLead: '负责人',
     legendText: '勾选框 / 高亮徽标表示该节点负责人（可多个）',
     newRoot: '新建根节点',

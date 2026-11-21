@@ -627,6 +627,11 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "repos", Label: "Services & Repos", Group: "main.meta", Scope: "global", RequiredAction: "feature:read", Sort: 6, Enabled: true},
 		{Key: "databases", Label: "Databases", Group: "main.meta", Scope: "global", RequiredAction: "feature:read", Sort: 7, Enabled: true},
 		{Key: "knowledge-base", Label: "Knowledge Base", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 8, Enabled: true},
+		// main.meta — the org block (2026-11-21 standalone-page ruling): the org chart left
+		// Settings for its own /org sidebar entry. RequiredAction material:write is exactly
+		// admin + project_admin (seed matrix) — the product ruling for menu visibility;
+		// the page itself stays read-only without org:write and tree writes stay org:write.
+		{Key: "org", Label: "Organization", Group: "main.meta", Scope: "global", RequiredAction: "material:write", Sort: 9, Enabled: true},
 		// sys_core_settings.general — general sys_core_settings (sys_core_settings general tab spec 2026-11-13 §3): language preference
 		// page, feature:read so every signed-in member sees it; bucket order precedes sys_core_settings.ai/sys_core_settings.env.
 		{Key: "general", Label: "General", Group: "settings.general", Scope: "global", RequiredAction: "feature:read", Sort: 1, Enabled: true},
@@ -636,9 +641,12 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// Templates menu (template-mgmt spec 2026-11-20 §D2): management gated to the lead
 		// groups' template:write (deny-only visibility; entity:write previously held it).
 		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "template:write", Sort: 3, Enabled: true},
-		// sys_core_settings.env — organization & environment: app_material_probes → org → audit.
+		// sys_core_settings.env — environment & audit: app_material_probes → permissions → audit. The org
+		// tree moved to main.meta (2026-11-21); what stays here is the platform governance
+		// pair (role×action matrix + menu visibility) under the new `permissions` key —
+		// a separate key, not `org`, so a menu-visibility deny row addresses exactly one entry.
 		{Key: "probes", Label: "Probes", Group: "settings.env", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
-		{Key: "org", Label: "Organization & Roles", Group: "settings.env", Scope: "global", RequiredAction: "org:write", Sort: 2, Enabled: true},
+		{Key: "permissions", Label: "Roles & Permissions", Group: "settings.env", Scope: "global", RequiredAction: "matrix:write", Sort: 2, Enabled: true},
 		{Key: "audit", Label: "Audit Log", Group: "settings.env", Scope: "global", RequiredAction: "audit:read", Sort: 3, Enabled: true},
 		// dashboard disabled (spec D2): / stays as the home page, just no nav entry. Row kept (legacy main group)
 		// so an upgrade rollback is a flip back to enabled.

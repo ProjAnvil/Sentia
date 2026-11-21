@@ -92,7 +92,7 @@
         <div class="flex flex-wrap items-center gap-2 justify-between">
           <button class="btn btn-outline" data-testid="preset-result-copy-all" @click="copyAll">{{ t('preset.copyAll') }}</button>
           <div class="flex gap-2">
-            <router-link class="btn btn-outline" to="/settings/org" data-testid="preset-result-go-org">{{ t('preset.goOrg') }}</router-link>
+            <router-link class="btn btn-outline" to="/org" data-testid="preset-result-go-org">{{ t('preset.goOrg') }}</router-link>
             <router-link class="btn btn-primary" to="/" data-testid="preset-result-go-dash">{{ t('preset.goDash') }}</router-link>
           </div>
         </div>
@@ -138,7 +138,7 @@ function skip() {
 
 function goManual() {
   dismissOnboard()
-  router.push('/settings/org')
+  router.push('/org')
 }
 
 async function onProvisioned(rows: ProvisionedUser[]) {

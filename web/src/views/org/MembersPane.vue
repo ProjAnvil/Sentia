@@ -43,18 +43,20 @@
         <div v-for="i in 5" :key="i" class="skeleton h-11 w-full"></div>
       </div>
       <ErrorState v-else-if="error" :error="error" class="my-2" @retry="$emit('retry')" />
-      <div v-else-if="!users.length" class="text-sm text-base-content/40 text-center py-8">{{ t('org.noMatchUsers') }}</div>
+      <div v-else-if="!users.length" class="text-sm text-base-content/40 text-center py-8">{{ keyword.trim() ? t('org.noMatchUsers') : t('org.noUsersYet') }}</div>
       <template v-else>
         <div
           v-for="u in users"
           :key="u.id"
-          class="group flex items-center gap-2 rounded px-1.5 py-1.5 hover:bg-base-200/50 cursor-grab"
-          draggable="true"
+          class="group flex items-center gap-2 rounded px-1.5 py-1.5 hover:bg-base-200/50"
+          :class="canWrite ? 'cursor-grab' : ''"
+          :draggable="canWrite"
           :data-testid="`org-user-row-${u.id}`"
-          :aria-label="u.name"
           @dragstart="$emit('dragStart', u, $event)"
           @dragend="$emit('dragEnd')"
         >
+          <!-- drag affordance: grip marks the source (write only — read-only rows are inert) -->
+          <Icon v-if="canWrite" name="grip-vertical" :size="14" class="shrink-0 text-base-content/30 group-hover:text-base-content/60" />
           <UserAvatar :name="u.name" size="sm" />
           <div class="flex-1 min-w-0">
             <div class="text-sm truncate leading-tight">{{ u.name }}</div>
@@ -134,6 +136,7 @@ import UserAvatar from '../../ui/UserAvatar.vue'
 import ErrorState from '../../ui/ErrorState.vue'
 import CredentialCell from '../../ui/CredentialCell.vue'
 import DeniedButton from '../../ui/DeniedButton.vue'
+import Icon from '../../ui/Icon.vue'
 import type { OrgNode } from '../../api/org'
 import { flattenOrgTree } from '../../api/org'
 

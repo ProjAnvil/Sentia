@@ -221,3 +221,44 @@ describe('OrgManage — dual-pane org tree page', () => {
     expect(apiDelete).toHaveBeenCalledWith('/users/9')
   })
 })
+
+describe('OrgManage — read-only viewer (project admin: material:write, no org:write)', () => {
+  const mountReadOnly = () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuth()
+    auth.user = { id: 7, name: 'padmin', is_admin: false }
+    auth.grantedActions = ['material:write']
+    return mount(OrgManage, { global: { plugins: [i18n, pinia] } })
+  }
+
+  it('renders the tree alone: no members pane, no /users or /groups fetch, readonly badge', async () => {
+    mockBackend([node(1, '研发部', [member(5, '周明远')])])
+    const w = mountReadOnly()
+    await flushPromises()
+
+    expect(w.find('[data-testid="org-members-pane"]').exists()).toBe(false)
+    expect(userCalls().length).toBe(0)
+    expect(apiGet).not.toHaveBeenCalledWith('/groups', expect.anything())
+    expect(w.find('[data-testid="org-readonly-badge"]').exists()).toBe(true)
+
+    // the tree itself is fully readable with ARIA semantics
+    expect(w.find('[data-testid="org-node-1"]').text()).toContain('研发部')
+    expect(w.find('[data-testid="org-subtree-1"]').text()).toContain('周明远')
+    expect(w.find('ul[role="tree"]').exists()).toBe(true)
+  })
+
+  it('write affordances: new-root denied, no node ops, lead checkbox disabled with explanation', async () => {
+    mockBackend([node(1, '研发部', [member(5, '周明远')])])
+    const w = mountReadOnly()
+    await flushPromises()
+
+    expect(w.find('[data-testid="org-new-root"]').attributes('aria-disabled')).toBe('true')
+    expect(w.find('[data-testid="org-node-add-1"]').exists()).toBe(false)
+    expect(w.find('[data-testid="org-node-menu-1"]').exists()).toBe(false)
+    expect(w.find('[data-testid="org-detach-1-5"]').exists()).toBe(false)
+    const lead = w.find('[data-testid="org-lead-1-5"]')
+    expect(lead.attributes('disabled')).toBeDefined()
+    expect(lead.attributes('title')).toContain('管理人员')
+  })
+})

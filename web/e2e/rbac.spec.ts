@@ -92,7 +92,7 @@ test.describe('RBAC v2', () => {
 
     // 动作标签（i18n action['kb:write']）在 Org 角色矩阵页展示：kb-management §5.4 第 4 步
     await login(page, ADMIN)
-    await page.goto('/settings/org')
+    await page.goto('/settings/permissions')
     await page.getByRole('tab', { name: '角色 × 动作矩阵' }).click()
     const kbRow = page.locator('tr', { hasText: 'kb:write' })
     await expect(kbRow).toBeVisible()

@@ -98,8 +98,9 @@
         </div>
 
         <!-- Sidebar IA (2026-11-19 ruling): flagship zone (chat/workflows, no category) above the five
-             modules product/dev/test/ops/meta; meta carries the two sub-blocks design/materials.
-             Rail mode: module titles go sr-only, the meta group becomes one dropdown flyout. -->
+             modules product/dev/test/ops/meta; meta carries the three sub-blocks design/materials/org
+             (org = the standalone /org page, 2026-11-21). Rail mode: module titles go sr-only, the
+             meta group becomes one dropdown flyout. -->
         <nav
           class="menu w-full flex-nowrap px-2 py-2 gap-1 flex-1 min-h-0"
           :class="isRail ? 'overflow-visible' : 'overflow-y-auto'"
@@ -141,9 +142,10 @@
             </li>
           </template>
 
-          <!-- Meta module — two sub-blocks. Full sidebar: sub-block headers + indented link lists
-               (left hairline); rail: one dropdown flyout carrying both blocks (the established
-               §14.1 CSS-hover shape — no JS open state, dropdown-end+dropdown-right). -->
+          <!-- Meta module — design/materials sub-blocks with headers, org as a third indented
+               list. Full sidebar: sub-block headers + indented link lists (left hairline); rail:
+               one dropdown flyout carrying all three (the established §14.1 CSS-hover shape —
+               no JS open state, dropdown-end+dropdown-right). -->
           <li v-if="nav.metaItems.length" class="menu-title text-xs font-medium text-base-content/50 pt-2" :class="{ 'sr-only': isRail }">
             {{ t('menu.group.meta') }}
           </li>
@@ -186,6 +188,14 @@
                     <span>{{ item.name }}</span>
                   </router-link>
                 </li>
+                <!-- Org chart (2026-11-21): third meta entry — outside the design/materials
+                     blocks; the single item's label names the block, no extra sub-title -->
+                <li v-for="item in nav.metaOrg" :key="item.path">
+                  <router-link :to="item.path" :class="flyoutLinkClass(item)" :aria-disabled="item.denied ? 'true' : undefined" :title="item.denied || undefined" @click="onFlyoutChildClick">
+                    <Icon :name="item.icon" :size="18" class="shrink-0" />
+                    <span>{{ item.name }}</span>
+                  </router-link>
+                </li>
               </ul>
             </template>
             <template v-else>
@@ -209,6 +219,23 @@
               <div data-testid="nav-sub-materials" class="text-[11px] font-normal text-base-content/40 px-3 pt-1">{{ t('menu.materials') }}</div>
               <ul class="pl-3 border-l border-base-200 ms-3 my-0.5">
                 <li v-for="item in nav.metaMaterials" :key="item.path">
+                  <router-link
+                    :to="item.path"
+                    :class="linkClass(item)"
+                    :aria-disabled="item.denied ? 'true' : undefined"
+                    :title="item.denied || undefined"
+                    @click="drawerOpen = false"
+                  >
+                    <Icon :name="item.icon" :size="18" class="shrink-0" />
+                    <span>{{ item.name }}</span>
+                  </router-link>
+                </li>
+              </ul>
+              <!-- Sub-block 3: org chart (2026-11-21 standalone /org ruling) — its own
+                   indented list beside the design/materials blocks; the single item's
+                   label names the block, so no extra sub-title row -->
+              <ul v-if="nav.metaOrg.length" data-testid="nav-sub-org" class="pl-3 border-l border-base-200 ms-3 my-0.5">
+                <li v-for="item in nav.metaOrg" :key="item.path">
                   <router-link
                     :to="item.path"
                     :class="linkClass(item)"
@@ -336,6 +363,7 @@ const MENU_PATHS: Record<string, string> = {
   'test-cases': '/test-cases', defects: '/defects', sprints: '/sprints',
   releases: '/releases', chat: '/chat', 'knowledge-base': '/knowledge-base',
   projects: '/materials/projects', repos: '/materials/repos', databases: '/materials/databases',
+  org: '/org',
 }
 // Icon per menu key (spec §2 lucide map; Icon.vue falls back to a placeholder circle for unknown names)
 const MENU_ICONS: Record<string, string> = {
@@ -344,6 +372,7 @@ const MENU_ICONS: Record<string, string> = {
   workflows: 'workflow', kanban: 'kanban', tasks: 'list-checks', implementation: 'hammer',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
+  org: 'share-2',
 }
 // Static fallback (when /menus is unavailable): the 2026-11-19 IA shape (flagship + five modules);
 // chat keeps its grayed-without-chat:use policy (B2).
@@ -367,6 +396,7 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'database-designs', label: 'Database Designs', group: 'main.meta', sort: 3 },
   { key: 'enum-designs', label: 'Enum Designs', group: 'main.meta', sort: 4 },
   { key: 'knowledge-base', label: 'Knowledge Base', group: 'main.meta', sort: 8 },
+  { key: 'org', label: 'Organization', group: 'main.meta', sort: 9 },
 ]
 
 interface NavItem {
@@ -394,20 +424,24 @@ function toItems(rows: { key: string; label?: string; path: string }[]): NavItem
   }))
 }
 
-// Grouped nav (2026-11-19 IA): the flagship pair, the four flat modules, and the meta group's two
-// sub-blocks (design sorts 1-4, materials 5-8 — the split rides the key sets, not the sorts).
+// Grouped nav (2026-11-19 IA): the flagship pair, the four flat modules, and the meta group's
+// three sub-blocks (design sorts 1-4, materials 5-8, org 9 — 2026-11-21 standalone-page ruling;
+// the split rides the key sets, not the sorts).
 const nav = computed(() => {
   const bySort = (a: { sort: number }, b: { sort: number }) => a.sort - b.sort
   const grp = (g: string) => toItems(menuRows.value.filter((r) => r.group === g).sort(bySort))
   const DESIGN_KEYS = ['apis', 'redis-keys', 'database-designs', 'enum-designs']
+  const ORG_KEYS = ['org']
+  const inKeys = (keys: string[]) => (r: { key: string }) => keys.includes(r.key)
   const meta = grp('main.meta')
   return {
     flagship: grp('main.flagship'),
     modules: (['product', 'dev', 'test', 'ops'] as const)
       .map((key) => ({ key, items: grp(`main.${key}`) }))
       .filter((g) => g.items.length),
-    metaDesign: meta.filter((r) => DESIGN_KEYS.includes(r.key)),
-    metaMaterials: meta.filter((r) => !DESIGN_KEYS.includes(r.key)),
+    metaDesign: meta.filter(inKeys(DESIGN_KEYS)),
+    metaMaterials: meta.filter((r) => !inKeys([...DESIGN_KEYS, ...ORG_KEYS])(r)),
+    metaOrg: meta.filter(inKeys(ORG_KEYS)),
     metaItems: meta,
   }
 })

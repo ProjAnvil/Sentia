@@ -1,9 +1,11 @@
 <template>
-  <!-- Org management tab redo (2026-11-20): dual-pane drag tree replacing the old
-       user-group checkbox table. lg+: independent-scroll grid columns (min-w-0 +
-       overflow guards the flex/grid blowout); <lg: a members/structure tab pair plus a
-       drawer-end node picker as the attach landing zone. Native HTML5 DnD only — daisyUI 5
-       ships no tree/drag components and no new npm deps were allowed. -->
+  <!-- Org chart standalone page (tab redo 2026-11-20; promoted from Settings 2026-11-21):
+       dual-pane drag tree replacing the old user-group checkbox table. lg+: independent-
+       scroll grid columns (min-w-0 + overflow guards the flex/grid blowout); <lg: a
+       members/structure tab pair plus a drawer-end node picker as the attach landing zone.
+       Native HTML5 DnD only — daisyUI 5 ships no tree/drag components, no new npm deps.
+       Read-only viewers (project admin, no org:write) get the tree alone: no members
+       pane, no drag, a read-only badge in the tree header. -->
   <div class="drawer drawer-end min-w-0" :class="{ 'drawer-open': !!pickUser }">
     <input
       type="checkbox"
@@ -13,9 +15,11 @@
       @change="pickUser = null"
     />
     <div class="drawer-content min-w-0">
-      <!-- mobile pane switcher (<lg only): ARIA tabs like the page-level tab pattern -->
+      <!-- mobile pane switcher (<lg only): ARIA tabs like the page-level tab pattern.
+           Read-only viewers (no org:write) get no members pane at all — the tree is
+           their whole page, so the switcher is admin-write-only too. -->
       <div
-        v-if="!isDesktop"
+        v-if="!isDesktop && canOrg"
         class="tabs tabs-bordered mb-3"
         role="tablist"
         :aria-label="t('org.mobileTabsLabel')"
@@ -25,8 +29,8 @@
         <button role="tab" class="tab" :class="{ 'tab-active': mobilePane === 'structure' }" :aria-selected="mobilePane === 'structure'" :tabindex="mobilePane === 'structure' ? 0 : -1" @click="mobilePane = 'structure'">{{ t('org.mobileStructure') }}</button>
       </div>
 
-      <div class="min-w-0" :class="isDesktop ? 'grid lg:grid-cols-[minmax(320px,5fr)_7fr] gap-4' : ''">
-        <section v-show="isDesktop || mobilePane === 'members'" class="min-w-0 min-h-0 lg:max-h-[calc(100vh-230px)] flex flex-col">
+      <div class="min-w-0" :class="isDesktop && canOrg ? 'grid lg:grid-cols-[minmax(320px,5fr)_7fr] gap-4' : ''">
+        <section v-if="canOrg" v-show="isDesktop || mobilePane === 'members'" class="min-w-0 min-h-0 lg:max-h-[calc(100dvh-10.5rem)] flex flex-col">
           <MembersPane
             :users="users"
             :loading="usersLoading"
@@ -51,11 +55,19 @@
           />
         </section>
 
-        <section v-show="isDesktop || mobilePane === 'structure'" class="min-w-0 min-h-0 lg:max-h-[calc(100vh-230px)] flex flex-col">
-          <div class="card bg-base-100 shadow-sm flex flex-col min-h-0 flex-1" data-testid="org-tree-pane">
-            <!-- fixed header: title + lead legend + new-root action -->
+        <section v-show="isDesktop || mobilePane === 'structure' || !canOrg" class="min-w-0 min-h-0 lg:max-h-[calc(100dvh-10.5rem)] flex flex-col">
+          <div
+            class="card bg-base-100 shadow-sm flex flex-col min-h-0 flex-1 transition-shadow"
+            :class="dragUserId != null ? 'ring-1 ring-primary/30' : ''"
+            data-testid="org-tree-pane"
+          >
+            <!-- fixed header: title (+ read-only badge) + lead legend + new-root action -->
             <div class="p-3 border-b border-base-300 flex items-center gap-2 flex-wrap">
               <h3 class="font-semibold text-sm shrink-0">{{ t('org.treeTitle') }}</h3>
+              <!-- read-only state announcement (2026-11-21): project admins see the tree
+                   but hold no org:write — the badge says "look, don't edit" instead of a
+                   page of grayed buttons with no explanation -->
+              <span v-if="!canOrg" class="badge badge-ghost badge-xs shrink-0" data-testid="org-readonly-badge">{{ t('org.readonlyBadge') }}</span>
               <div class="flex items-center gap-1.5 min-w-0" data-testid="org-lead-legend">
                 <span class="badge badge-primary badge-soft badge-xs shrink-0">{{ t('org.legendLead') }}</span>
                 <span class="text-xs text-base-content/60 truncate">{{ t('org.legendText') }}</span>
@@ -84,7 +96,7 @@
                   @click="openCreate(null)"
                 >{{ t('org.newRoot') }}</DeniedButton>
               </div>
-              <OrgNodeTree v-else :nodes="tree" :can-write="canOrg" :collapsed="collapsedSet" :drop="drop" :loading-members-ids="loadingMembersIds" />
+              <OrgNodeTree v-else :nodes="tree" :can-write="canOrg" :denied-title="orgDeniedText" :collapsed="collapsedSet" :drop="drop" :loading-members-ids="loadingMembersIds" />
             </div>
           </div>
         </section>
@@ -102,6 +114,7 @@
         </div>
         <div class="text-xs text-base-content/50">{{ t('org.pickNodeTitle') }}</div>
         <ul class="menu menu-sm flex-nowrap p-0 gap-0.5 overflow-y-auto">
+          <li v-if="!flatNodes.length"><span class="text-xs text-base-content/40">{{ t('org.emptyTree') }}</span></li>
           <li v-for="n in flatNodes" :key="n.id">
             <button
               class="text-sm"
@@ -228,6 +241,7 @@
         <legend class="fieldset-legend text-xs">{{ t('org.inviteManualAdvanced') }}</legend>
         <input
           v-model="inviteForm.password"
+          type="password"
           class="input input-bordered w-full"
           :class="{ 'input-error': inviteErrors.password }"
           :aria-invalid="!!inviteErrors.password"
@@ -362,7 +376,18 @@ function onSearch(kw: string) {
   // clearing the box refetches immediately (server mode reset); typing debounces 300ms
   searchTimer = setTimeout(() => loadUsers(kw.trim()), kw ? 300 : 0)
 }
-onMounted(() => loadUsers(''))
+// Read-only viewers (project admin: material:write, no org:write, no feature:read)
+// must not fire the members-pane requests at all — GET /users would 403 and spam the
+// audit log. The pane is not rendered for them; the tree (whitelisted read) is the page.
+// Watch (not onMounted): a fresh /org deep link races fetchMe — canOrg is still false
+// at mount and flips once /auth/me lands, so the initial load must ride the flip.
+let usersLoaded = false
+watch(canOrg, (ok) => {
+  if (ok && !usersLoaded) {
+    usersLoaded = true
+    loadUsers('')
+  }
+}, { immediate: true })
 onUnmounted(() => { if (searchTimer) clearTimeout(searchTimer) })
 
 const flatNodes = computed(() => flattenOrgTree(tree.value))
@@ -405,6 +430,7 @@ const attachedTo = (node: OrgNode, uid: number | null) =>
   uid != null && (node.members || []).some((m) => m.user_id === uid)
 
 function nodeDragOver(node: OrgNode, e: DragEvent) {
+  if (!canOrg.value) return // error prevention over error toasts: no drop affordance for read-only viewers
   if (dragUserId.value == null && !Array.from(e.dataTransfer?.types || []).includes(DRAG_MIME)) return
   const uid = dragUserId.value
   drop.id = node.id
@@ -420,6 +446,7 @@ function nodeDragLeave(node: OrgNode) {
   if (drop.id === node.id) drop.id = null
 }
 async function nodeDrop(node: OrgNode, e: DragEvent) {
+  if (!canOrg.value) return
   e.preventDefault()
   const raw = e.dataTransfer?.getData(DRAG_MIME) || (dragUserId.value != null ? String(dragUserId.value) : '')
   const uid = Number(raw)
@@ -435,6 +462,7 @@ async function nodeDrop(node: OrgNode, e: DragEvent) {
 interface UserLike { id: number; name: string }
 
 async function doAttach(user: UserLike, node: OrgNode, opts: { undoable?: boolean } = {}) {
+  if (!canOrg.value) return
   try {
     await attachMember(node.id, user.id)
     if (opts.undoable) {
@@ -574,12 +602,6 @@ async function removeNode(node: OrgNode) {
 // Role-group list for the invite modal + the edit-groups diff loop; org structure
 // nodes are NOT here — permission groups (groups_) and the org tree stay separate.
 const groupNames = ref<string[]>([])
-onMounted(async () => {
-  try {
-    const { data } = await api.get('/groups', { _silent: true })
-    groupNames.value = (data || []).map((g: { name: string }) => g.name)
-  } catch { /* the invite modal simply offers no group checkboxes */ }
-})
 
 const inviteDlg = ref(false)
 const presetDlg = ref(false)
@@ -596,7 +618,15 @@ const { form: inviteForm, errors: inviteErrors, run: runInvite, reset: resetInvi
   { email: '', name: '', password: '', groups: [] as string[] },
 )
 
-function openInvite() {
+async function openInvite() {
+  // Role-group list loads lazily on first open (read-only viewers never get here —
+  // the invite button is denied — so no page-mount fetch for padmin to trip over).
+  if (!groupNames.value.length) {
+    try {
+      const { data } = await api.get('/groups', { _silent: true })
+      groupNames.value = (data || []).map((g: { name: string }) => g.name)
+    } catch { /* the invite modal simply offers no group checkboxes */ }
+  }
   resetInvite({ groups: groupNames.value.length ? [groupNames.value[0]] : [] })
   autoGen.value = true
   createdCred.value = null
