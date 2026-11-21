@@ -14,6 +14,7 @@ const (
 	TableAppChatAttachments         = "app_chat_attachments"
 	TableAppChatMessages            = "app_chat_messages"
 	TableAppChatNotifications      = "app_chat_notifications"
+	TableAppChatToolPolicies       = "app_chat_tool_policies"
 	TableAppChatSessions            = "app_chat_sessions"
 	TableAppChatVecChunks           = "app_chat_vec_chunks"
 	TableAppDesignEnums             = "app_design_enums"

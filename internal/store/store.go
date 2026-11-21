@@ -181,7 +181,9 @@ func (s *Store) migrateBase() error {
 		&model.Defect{}, &model.DefectEvent{}, &model.DefectComment{}, // defect domain (sidebar IA spec §11 + 2026-11-19 comments)
 		&model.DocComment{}, // forum-style comments on feature/spec/plan details (2026-11-20)
 		&model.WorkflowRun{}, &model.WorkflowNode{},
-		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatAttachment{}, &model.AgentNotification{}, &model.VecChunk{}, &model.AuditLog{},
+		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatAttachment{}, &model.AgentNotification{},
+		&model.AgentToolPolicy{}, // per-user chat-agent tool policies (agent-tools spec §12)
+		&model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
 		&model.PluginRegistry{}, &model.PluginItem{},
 		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from app_agent_pipelines)

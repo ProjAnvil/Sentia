@@ -13,10 +13,11 @@ import (
 
 	"github.com/projanvil/langchain-golang/core/language"
 	"github.com/projanvil/langchain-golang/core/messages"
-	coretools "github.com/projanvil/langchain-golang/core/tools"
-	"github.com/projanvil/langchain-golang/core/schema"
 	"github.com/projanvil/langchain-golang/core/runnables"
+	"github.com/projanvil/langchain-golang/core/schema"
+	coretools "github.com/projanvil/langchain-golang/core/tools"
 
+	"sentia/internal/agenttools"
 	"sentia/internal/embed"
 	"sentia/internal/model"
 	"sentia/internal/store"
@@ -238,5 +239,67 @@ func TestAgentRbacDenialIsActionableResult(t *testing.T) {
 	st.DB().Where("action = ? AND via = ?", "rbac.denied", "agent").Find(&audits)
 	if len(audits) != 1 {
 		t.Fatalf("expected one rbac.denied via=agent audit row, got %d", len(audits))
+	}
+}
+
+func TestAgentPolicyAllowExecutesInline(t *testing.T) {
+	// Policy allow: the request turn executes the write inline — the model sees the
+	// result as the tool result, no confirmation payload surfaces (spec §12).
+	m := &scriptedModel{queue: []messages.Message{
+		requestWriteMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Auto-allowed"}),
+		messages.AI("created"),
+	}}
+	b, st, u := agentFixture(t, m)
+	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", agenttools.PolicyAllow); err != nil {
+		t.Fatal(err)
+	}
+	var toolEnds int
+	ev := &AgentEvents{OnToolEnd: func(name string, res map[string]any, denied bool) { toolEnds++ }}
+
+	ans, log, err := b.RunAgentTurn(context.Background(), u, 1, "create a feature", "req-5", ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans.Confirmation != nil {
+		t.Fatal("policy allow must not surface a confirmation")
+	}
+	var n int64
+	st.DB().Model(&model.Feature{}).Where("title = ?", "Auto-allowed").Count(&n)
+	if n != 1 {
+		t.Fatalf("allow policy must execute inline, found %d features", n)
+	}
+	if toolEnds < 2 { // request_write + the executed write both emit tool_end
+		t.Fatalf("expected request+execution tool events, got %d", toolEnds)
+	}
+	var audits int64
+	st.DB().Model(&model.AuditLog{}).Where("action = ? AND via = ?", "agent.feature.create", "agent").Count(&audits)
+	if audits != 1 {
+		t.Fatalf("inline execution must audit exactly once, got %d", audits)
+	}
+	if len(log) < 4 { // request start/end + execution start/end
+		t.Fatalf("event log must carry both tool rounds, got %d", len(log))
+	}
+}
+
+func TestAgentPolicyDenyHidesWrite(t *testing.T) {
+	m := &scriptedModel{queue: []messages.Message{
+		requestWriteMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Denied"}),
+		messages.AI("not allowed"),
+	}}
+	b, st, u := agentFixture(t, m)
+	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", agenttools.PolicyDeny); err != nil {
+		t.Fatal(err)
+	}
+	ans, _, err := b.RunAgentTurn(context.Background(), u, 1, "create a feature", "req-6", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans.Confirmation != nil {
+		t.Fatal("denied write must not surface a confirmation")
+	}
+	var n int64
+	st.DB().Model(&model.Feature{}).Where("title = ?", "Denied").Count(&n)
+	if n != 0 {
+		t.Fatal("denied write must not execute")
 	}
 }

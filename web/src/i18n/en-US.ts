@@ -853,6 +853,9 @@ export default {
     planTitle: 'Workflow run preview',
     planPrd: 'PRD "{name}" ({n} chars) will be registered as the feature\'s PRD document', planNoPrd: 'No PRD provided (the run starts from the feature description alone)',
     attach: 'Upload attachment', attachRemove: 'Remove attachment', attachDone: 'Attachment parsed ({n} chars)', attachOnly: '(attachment)',
+    policyTitle: 'Agent permissions', policyHint: 'Control how the chat assistant may use each tool: Ask = confirmation card before execution; Auto-allow = execute directly (still audited); Deny = invisible to the assistant. Changes apply from the next turn.',
+    policyWrites: 'Write operations (ask by default)', policyReads: 'Read operations (allowed by default)', policyCustom: 'Customized',
+    policy_ask: 'Ask', policy_allow: 'Auto-allow', policy_deny: 'Deny', policySaved: 'Updated {tool}', policyLabel: 'Tool permission',
     degradedToast: 'LLM not configured; retrieved snippets returned',
     // Retrieval drawer + stream controls (chat-daisyui-redesign 2026-11-19 §5)
     retrievalTitle: 'Retrieval & Memory',

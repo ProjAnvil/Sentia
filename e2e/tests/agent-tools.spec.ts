@@ -119,3 +119,46 @@ test('approval-assistance notify round trip', async ({ page, request }) => {
   expect([200, 404]).toContain(other.status())
   await expectNoErrors(errors)
 })
+
+test('agent tool policies: defaults, override round trip, isolation', async ({ page, request }) => {
+  const errors = watchConsole(page)
+  await login(page)
+  const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
+  const auth = { Authorization: `Bearer ${token}` }
+
+  // Defaults: writes ask, readonly allowed, the request tool is not configurable.
+  const list0 = (await (await request.get('/api/chat/tool-policies', { headers: auth })).json()).data.policies as any[]
+  expect(list0.length).toBeGreaterThan(3)
+  const create = list0.find((p) => p.name === 'sentia_create_feature')
+  expect(create.default).toBe('ask')
+  expect(create.effective).toBe('ask')
+  expect(list0.find((p) => p.name === 'sentia_search_entities').default).toBe('allow')
+  expect(list0.find((p) => p.name === 'sentia_request_write')).toBeUndefined()
+
+  // Override: allow the feature creation for this user, then reset.
+  const put = await request.put('/api/chat/tool-policies', { headers: auth, data: { tool: 'sentia_create_feature', policy: 'allow' } })
+  expect(put.status()).toBe(200)
+  const list1 = (await (await request.get('/api/chat/tool-policies', { headers: auth })).json()).data.policies as any[]
+  expect(list1.find((p) => p.name === 'sentia_create_feature').effective).toBe('allow')
+
+  const bad = await request.put('/api/chat/tool-policies', { headers: auth, data: { tool: 'sentia_create_feature', policy: 'yolo' } })
+  expect(bad.status()).toBe(400)
+
+  const reset = await request.put('/api/chat/tool-policies', { headers: auth, data: { tool: 'sentia_create_feature', policy: '' } })
+  expect(reset.status()).toBe(200)
+  const list2 = (await (await request.get('/api/chat/tool-policies', { headers: auth })).json()).data.policies as any[]
+  expect(list2.find((p) => p.name === 'sentia_create_feature').effective).toBe('ask')
+  await expectNoErrors(errors)
+})
+
+test('chat page: policy panel opens from the sidebar shield button', async ({ page }) => {
+  const errors = watchConsole(page)
+  await login(page)
+  await page.goto('/chat')
+  await page.locator('[data-testid="chat-policy-btn"]').click()
+  await expect(page.locator('[data-testid="detail-panel"]')).toBeVisible()
+  await expect(page.locator('[data-testid="policy-row"]').first()).toBeVisible()
+  await page.locator('[data-testid="detail-panel-close"]').click()
+  await expect(page.locator('[data-testid="detail-panel"]')).toHaveCount(0)
+  await expectNoErrors(errors)
+})

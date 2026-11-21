@@ -619,6 +619,8 @@ func (s *Server) Handler() *fiber.App {
 	// + approval-assistance notifications (the PermissionCard's notify button).
 	api.Post("/chat/attachments", s.handleChatAttachment)
 	api.Post("/chat/notify", s.handleChatNotify)
+	api.Get("/chat/tool-policies", s.handleToolPolicies)
+	api.Put("/chat/tool-policies", s.handlePutToolPolicy)
 	api.Get("/chat/notifications", s.handleChatNotifications)
 	api.Post("/chat/notifications/:id/read", s.handleChatNotificationRead)
 

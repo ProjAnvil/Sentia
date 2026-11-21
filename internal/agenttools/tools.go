@@ -17,11 +17,18 @@ import (
 // chat surface exposes ONLY readonly entries (RiskWrite included): writes are
 // requested through sentia_request_write and executed server-side via RunGuarded
 // after the user approves (v2 confirmation flow; no graph pause involved).
-// events may be nil (tests); deps must carry the acting user.
+// Entries the user's policy denies are excluded entirely (the model never sees
+// them; agent-tools spec §12). events may be nil (tests); deps must carry the user.
 func BuildTools(entries []Entry, d *Deps, events Events) []coretools.Tool {
+	if d != nil {
+		d.Events = events
+	}
 	out := make([]coretools.Tool, 0, len(entries))
 	for _, e := range entries {
 		if e.Risk == RiskWrite {
+			continue
+		}
+		if PolicyFor(d, e) == PolicyDeny {
 			continue
 		}
 		out = append(out, buildOne(e, d, events))

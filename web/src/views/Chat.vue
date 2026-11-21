@@ -13,8 +13,15 @@
     <div class="drawer-content grid grid-cols-12 gap-4 h-full min-h-0">
       <!-- Session list (UIUX-J mobile: <lg the sidebar collapses — the select below switches) -->
       <div class="col-span-3 card bg-base-100 shadow-sm hidden lg:flex flex-col min-h-0">
-        <div class="p-3 border-b border-base-300">
-          <button class="btn btn-primary btn-sm w-full" @click="newSession">{{ t('chat.newSession') }}</button>
+        <div class="p-3 border-b border-base-300 flex gap-1">
+          <button class="btn btn-primary btn-sm flex-1" @click="newSession">{{ t('chat.newSession') }}</button>
+          <button
+            class="btn btn-ghost btn-sm btn-square"
+            :aria-label="t('chat.policyTitle')"
+            :title="t('chat.policyTitle')"
+            data-testid="chat-policy-btn"
+            @click="policyOpen = true"
+          >🛡</button>
         </div>
         <ul class="flex-1 overflow-y-auto menu w-full p-2 gap-1" :aria-label="t('chat.sessionSelect')">
           <!-- B7: local optimistic placeholder (not sent means not stored; discarded on refresh) -->
@@ -184,6 +191,9 @@
       </div>
     </div>
 
+    <!-- Agent permission config (spec §12): right-side sub-page, no modal -->
+    <AgentPolicyPanel :open="policyOpen" @close="policyOpen = false" />
+
     <!-- drawer-side: retrieval & memory (z-30 stays under the global nav drawer's z-40) -->
     <div class="drawer-side z-30" data-testid="chat-retrieval-drawer">
       <div class="drawer-overlay" @click="drawerOpen = false"></div>
@@ -302,6 +312,7 @@ import { useChatStream, type StreamCitation, type ToolEvent } from '../ui/useCha
 import ToolTimeline from '../ui/chat/ToolTimeline.vue'
 import ConfirmCard from '../ui/chat/ConfirmCard.vue'
 import Cards from '../ui/chat/Cards.vue'
+import AgentPolicyPanel from '../ui/chat/AgentPolicyPanel.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import { rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
@@ -312,6 +323,7 @@ const canChat = computed(() => auth.can('chat:use'))
 const deniedText = rbacDeniedText(['chat:use'])
 
 const sessions = ref<any[]>([])
+const policyOpen = ref(false)
 const messages = ref<any[]>([])
 const currentSession = ref<number>(0)
 const question = ref('')

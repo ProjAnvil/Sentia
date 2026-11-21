@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"sentia/internal/agenttools"
 	"sentia/internal/chatbot"
 	"sentia/internal/errcode"
 	"sentia/internal/model"
@@ -367,5 +368,74 @@ func (s *Server) handleChatNotificationRead(c *fiber.Ctx) error {
 	if res.RowsAffected == 0 {
 		return errcode.Fail(c, errcode.NOT_FOUND, "notification not found")
 	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// ---------- Agent tool policies (spec §12: the chat page's permission config) ----------
+
+// handleToolPolicies lists every configurable manifest entry with default /
+// override / effective policy for the caller. sentia_request_write itself is
+// infrastructure, not configurable — it is excluded.
+func (s *Server) handleToolPolicies(c *fiber.Ctx) error {
+	if _, err := s.require(c, "chat:use"); err != nil {
+		return err
+	}
+	u := userOf(c)
+	overrides := map[string]string{}
+	if o, err := s.St.ToolPolicyOverrides(u.ID); err == nil {
+		overrides = o
+	}
+	out := []agenttools.PolicyEntry{}
+	for _, e := range agenttools.Registry() {
+		if e.Name == "sentia_request_write" {
+			continue
+		}
+		def := agenttools.DefaultPolicy(e)
+		eff := def
+		ov := overrides[e.Name]
+		if ov == agenttools.PolicyAsk || ov == agenttools.PolicyAllow || ov == agenttools.PolicyDeny {
+			eff = ov
+		}
+		out = append(out, agenttools.PolicyEntry{
+			Name: e.Name, Description: e.Description, Risk: e.Risk,
+			Default: def, Override: ov, Effective: eff,
+		})
+	}
+	return c.JSON(fiber.Map{"policies": out})
+}
+
+// handlePutToolPolicy upserts (or clears, policy "") one override.
+func (s *Server) handlePutToolPolicy(c *fiber.Ctx) error {
+	if _, err := s.require(c, "chat:use"); err != nil {
+		return err
+	}
+	u := userOf(c)
+	var body struct {
+		Tool   string `json:"tool"`
+		Policy string `json:"policy"` // ask | allow | deny | "" (reset to default)
+	}
+	if err := c.BodyParser(&body); err != nil || body.Tool == "" {
+		return bodyErr(c, errors.New("tool required"))
+	}
+	switch body.Policy {
+	case "", agenttools.PolicyAsk, agenttools.PolicyAllow, agenttools.PolicyDeny:
+	default:
+		return bodyErr(c, errors.New("policy must be ask | allow | deny | empty"))
+	}
+	known := false
+	for _, e := range agenttools.Registry() {
+		if e.Name == body.Tool && e.Name != "sentia_request_write" {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return bodyErr(c, errors.New("unknown tool"))
+	}
+	if err := s.St.SetToolPolicy(u.ID, body.Tool, body.Policy); err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	s.St.AuditVia(u.ID, u.Name, "chat.policy.update", "agent_tool", 0,
+		fmt.Sprintf("tool=%s policy=%q", body.Tool, body.Policy), "", errcode.RequestIDOf(c))
 	return c.JSON(fiber.Map{"ok": true})
 }

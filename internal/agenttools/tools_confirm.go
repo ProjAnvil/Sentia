@@ -59,7 +59,7 @@ func writeEntryNames() string {
 	return names
 }
 
-func runRequestWrite(_ context.Context, d *Deps, args map[string]any) (Result, error) {
+func runRequestWrite(ctx context.Context, d *Deps, args map[string]any) (Result, error) {
 	// args arrive schema-shaped: the nested object stays a map.
 	operation, _ := args["operation"].(string)
 	var entry *Entry
@@ -75,6 +75,23 @@ func runRequestWrite(_ context.Context, d *Deps, args map[string]any) (Result, e
 	inner, _ := args["args"].(map[string]any)
 	if inner == nil {
 		inner = map[string]any{}
+	}
+	// Policy gate (agent-tools spec §12): deny refuses outright; allow executes
+	// inline right here (audited, budgeted, live tool events through d.Events);
+	// ask (the write default) continues to the confirmation card below.
+	switch PolicyFor(d, *entry) {
+	case PolicyDeny:
+		return Result{Content: fmt.Sprintf("DISABLED_BY_POLICY: %s is disabled in the user's chat permission settings — do not retry; tell the user they can re-enable it on the chat page", entry.Name)}, nil
+	case PolicyAllow:
+		if d.Events != nil {
+			d.Events.ToolStart(entry.Name, inner)
+		}
+		res, denied := RunGuarded(ctx, *entry, d, inner)
+		if d.Events != nil {
+			d.Events.ToolEnd(entry.Name, res, denied)
+		}
+		res.Content = "EXECUTED (auto-allowed by policy): " + res.Content
+		return res, nil
 	}
 	// RBAC pre-check: an unauthorized user must never be asked to confirm
 	// (denial before consent — the card is never a bait).

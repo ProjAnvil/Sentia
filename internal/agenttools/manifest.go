@@ -108,6 +108,9 @@ type Deps struct {
 	// WritesLeft is the remaining write budget of the turn (PM red line: <=10 write
 	// executions per turn). The builder decrements it after each confirmed write.
 	WritesLeft *int
+	// Events is the live SSE surface (nullable): policy-allow inline executions
+	// emit their own tool_start/tool_end through it, same as graph-run tools.
+	Events Events
 }
 
 // Events is the SSE emission surface the tool builder reports through.

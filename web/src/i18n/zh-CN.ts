@@ -4,7 +4,7 @@ export default {
     dashboard: '仪表盘', features: '业务需求', pipelines: '执行流水线', apis: 'API 接口',
     'redis-keys': '缓存设计', 'enum-designs': '枚举设计', 'database-designs': '数据库设计',
     'test-cases': '测试用例', sprints: '版本规划', releases: '发布记录',
-    chat: '问答', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
+    chat: '聊天', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', org: '组织与权限',
     projects: '项目管理', audit: '审计日志',
     // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
@@ -24,7 +24,7 @@ export default {
   action: {
     'feature:read': '查看功能', 'feature:write': '编辑功能与流程', 'prd:write': '编辑 PRD 与规格',
     'entity:write': '管理物料配置', 'gate:confirm': '审批 gate', 'testcase:write': '管理用例',
-    'org:write': '管理人员', 'matrix:write': '调整权限矩阵', 'chat:use': '使用问答',
+    'org:write': '管理人员', 'matrix:write': '调整权限矩阵', 'chat:use': '使用聊天',
     'llm:write': '配置大模型', 'plugin:write': '管理插件中心', 'audit:read': '查看审计日志',
     // sidebar IA §11: defect write action (S9 seed grants it to testing/development/admin; consumed by the rbacDeniedText button tooltip)
     'defect:write': '管理缺陷',
@@ -852,6 +852,9 @@ export default {
     planTitle: '工作流 run 预览',
     planPrd: 'PRD「{name}」（{n} 字）将登记为该功能的 PRD 文档', planNoPrd: '未提供 PRD（run 将仅基于功能描述启动）',
     attach: '上传附件', attachRemove: '移除附件', attachDone: '附件已解析（{n} 字）', attachOnly: '（附件）',
+    policyTitle: 'Agent 权限', policyHint: '决定聊天里的 AI 助手如何使用每个工具：需确认=执行前弹确认卡；自动允许=直接执行（仍记录审计）；禁用=助手不可见。改动下一轮对话生效。',
+    policyWrites: '写操作（默认需确认）', policyReads: '只读操作（默认允许）', policyCustom: '已自定义',
+    policy_ask: '需确认', policy_allow: '自动允许', policy_deny: '禁用', policySaved: '已更新 {tool} 的权限', policyLabel: '工具权限',
     degradedToast: 'LLM 未配置，已返回检索片段',
     // Retrieval drawer + stream controls (chat-daisyui-redesign 2026-11-19 §5)
     retrievalTitle: '检索与记忆',

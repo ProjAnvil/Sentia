@@ -147,3 +147,23 @@ RiskWrite 不投影 v1——外部客户端没有确认面（design_upsert_draft
   债；顺带修 `User.ActiveGroup` gorm default 的残留中文值 `产品`→`product`）。
 - 仍开放：5min 撤销与 hourly 写上限（PM 分档细化，待下批）；MCP 写投影（条件不成立
   ——无草稿级写工具）；双 graph 运行时统一（独立战役）。
+
+## 12. 聊天页 Agent 权限配置（同日第三批，commit 见 git log）
+
+用户在聊天页直接配置 agent 的工具权限——行业 approval-policy 层（VS Code ask/allow、
+Claude Code allow/ask/deny）挂在 manifest 单源上，react/deep agent 与 /mcp 投影同源继承。
+
+- 策略：`app_chat_tool_policies`（用户×工具 override）；生效 = override ‖ 风险档默认
+  （只读=allow、写=ask）。`agenttools.PolicyFor` 是唯一判定点。
+- 语义：**ask** = ConfirmCard（写默认，v2 流不变）；**allow** = request_write 在同一
+  turn 内 inline 执行（RunGuarded：审计+写预算+实时 tool 事件，经 Deps.Events）；
+  **deny** = BuildTools 直接把该工具从模型面移除（模型不可见），直呼请求返回
+  DISABLED_BY_POLICY 可行动文本。
+- API：`GET /chat/tool-policies`（default/override/effective 逐工具）、
+  `PUT /chat/tool-policies`（ask|allow|deny|""=恢复默认；未知工具/值 400）；
+  变更审计 `chat.policy.update`。
+- 前端：侧栏「问答」→「聊天」改名（含 chat:use 动作文案）；聊天侧栏 🛡 按钮开
+  AgentPolicyPanel（DetailPanel 右侧子页，守非弹窗裁决）：按风险档分组、三态
+  segmented、已自定义徽标、选回默认值即清除 override；zh/en 双语。
+- 依据：5min 撤销与 hourly 上限的行业调研（见对话记录）——两机制主流产品均未实现，
+  本批以「可配置 approval policy」替代，即行业主导形态。
