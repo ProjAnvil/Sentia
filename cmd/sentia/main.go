@@ -57,8 +57,7 @@ var version = "dev"
 func usage() {
 	// "%s" verb (not Println): the literal carries %USERPROFILE%, which trips go vet's
 	// printf-directive check on the whole Print family when passed as a bare argument.
-	fmt.Printf("%s\n", "Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data <dir>]   启动(前端已内嵌,单二进制)\n  sentia demo  [--data <dir>] [--lang en|zhcn]   预置 Jiade 银行演示数据（默认全英文，--lang zhcn 全中文）\n  sentia agent [--data <dir>] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）
-  sentia worktrees [--data <dir>] [--days N] [--prune]   巡检/清理 agent 工作区（默认只报告）\n  sentia version   打印版本\n（数据目录默认 ~/.sentia(Linux/macOS 为 $HOME/.sentia,Windows 为 %USERPROFILE%\\.sentia);\n自定义安装位置用 --data <绝对路径> 或环境变量 SENTIA_DATA——与默认位置完全等价)")
+	fmt.Printf("%s\n", "Sentia — 研发物料感知与交付平台\n\n用法:\n  sentia serve [--addr :8321] [--data <dir>]   启动(前端已内嵌,单二进制)\n  sentia demo  [--data <dir>] [--lang en|zhcn]   预置 Jiade 银行演示数据（默认全英文，--lang zhcn 全中文）\n  sentia agent [--data <dir>] [--interval 5s] [--once]   执行层 runner（认领流水线驱动编码执行）\n  sentia worktrees [--data <dir>] [--days N] [--prune]   巡检/清理 agent 工作区（默认只报告）\n  sentia version   打印版本\n（数据目录默认 ~/.sentia(Linux/macOS 为 $HOME/.sentia,Windows 为 %USERPROFILE%\\.sentia);\n自定义安装位置用 --data <绝对路径> 或环境变量 SENTIA_DATA——与默认位置完全等价)")
 }
 
 func demoCmd() {
