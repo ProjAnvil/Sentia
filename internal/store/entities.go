@@ -1527,6 +1527,9 @@ var KnownSettings = map[string]struct {
 	"agent.cli_path":       {false, "Claude CLI Path"},
 	"agent.model":          {false, "Agent Model"},
 	"agent.max_budget_usd": {false, "Budget per Run (USD)"},
+	// Worktree retention (2026-11-22 governance): days a TERMINAL pipeline's worktree
+	// stays on disk for inspection; 0 = keep forever.
+	"agent.worktree_retention_days": {false, "Worktree Retention (Days)"},
 	// Embedding settings keys (rembed spec §7, 2026-11-14): llm.embed_provider is
 	// an enum {local, rembed} — the enum values live in internal/embed (ProviderLocal/
 	// ProviderRembed) and PUT /settings validates them in server.handlePutSetting;

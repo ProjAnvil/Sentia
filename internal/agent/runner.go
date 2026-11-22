@@ -47,6 +47,7 @@ type RunStore interface {
 	SavePipelineResult(id int64, testReport, diffStat string, pushed bool) error
 	UpsertAutoDefect(runID, caseID int64, title, description, preconditions, steps, expected string) error
 	AppendEvent(pipelineID int64, channel, payload string) (int64, error)
+	TerminalPipelineIDsBefore(cutoff time.Time, limit int) ([]int64, error)
 	GetRepo(id int64) (*model.Repo, error)
 	RepoTokenEnc(id int64) (string, error)
 	UpdateRepoLocalPath(id int64, localPath string) error
@@ -84,9 +85,17 @@ func (r *Runner) Loop(ctx context.Context) {
 	if interval <= 0 {
 		interval = defaultPollInterval
 	}
+	// Worktree governance (2026-11-22): one sweep at loop start, then hourly on the
+	// idle path — terminal worktrees past their retention window get removed.
+	r.sweepWorktrees()
+	lastSweep := time.Now()
 	for {
 		if ctx.Err() != nil {
 			return
+		}
+		if time.Since(lastSweep) > time.Hour {
+			r.sweepWorktrees()
+			lastSweep = time.Now()
 		}
 		p, err := r.St.ClaimPipeline(runnerID)
 		if err != nil {
@@ -185,17 +194,23 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 
 	// heartbeat goroutine: periodically refreshes heartbeat_at; stops when runOne returns.
+	// Each tick also snapshots the worktree's live change set (2026-11-22): when the file
+	// COUNT changed since the last snapshot, a system "files" event lands in the stream —
+	// the progress view and audit trail see what the agent touched without waiting for
+	// the reporting stage's committed diff_stat.
 	hbStop, hbDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(hbDone)
 		tick := time.NewTicker(heartbeatInterval)
 		defer tick.Stop()
+		lastCount := -1
 		for {
 			select {
 			case <-hbStop:
 				return
 			case <-tick.C:
 				_ = r.St.TouchPipelineHeartbeat(p.ID)
+				r.snapshotFiles(p, &lastCount)
 			}
 		}
 	}()
@@ -254,7 +269,11 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	// and branch are kept per ADR 0005 semantics; AddWorktree errors on an existing directory, so re-dispatch
 	// would always explode without reuse); also skip the baseline checkout — resuming means continuing from the
 	// paused/failed scene, not pulling back to the baseline. Spec/plan snapshot rewrites + CommitAll are idempotent (no-op on unchanged content).
-	wtDir := filepath.Join(r.DataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
+	// WorktreePath(storageRoot(), id) keeps the runner's layout identical to what the
+	// server-side workbench reads (agent.WorktreePath) — a storage.dataDir migration
+	// relocates both at once. (Previously this joined the startup DataDir directly,
+	// which diverged from the server's storageRoot()-based reads after a migration.)
+	wtDir := WorktreePath(r.storageRoot(), p.ID)
 	var wt *Worktree
 	reused := false
 	if fi, serr := os.Stat(wtDir); serr == nil && fi.IsDir() {
@@ -435,6 +454,68 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		"pushed": pushed, "files": len(stats),
 	})
 	return nil
+}
+
+// snapshotFiles reports the worktree's live change-set size (LiveNumstat, working tree
+// + untracked); a changed count emits a system "files" event. Returns -1 when the
+// snapshot is unavailable (no worktree yet / git error) so the caller keeps the last
+// known count.
+func (r *Runner) snapshotFiles(p *model.AgentPipeline, lastCount *int) int {
+	wtDir := WorktreePath(r.storageRoot(), p.ID)
+	if fi, err := os.Stat(wtDir); err != nil || !fi.IsDir() {
+		return -1
+	}
+	stats, err := LiveNumstat(wtDir, p.BaseBranch)
+	if err != nil {
+		return -1
+	}
+	n := len(stats)
+	defer func() { *lastCount = n }()
+	if n == *lastCount {
+		return n
+	}
+	paths := make([]string, 0, n)
+	for i, fs := range stats {
+		if i >= 50 { // payload stays bounded; the full list rides GET /pipelines/:id/files
+			break
+		}
+		paths = append(paths, fs.Path)
+	}
+	r.emit(p.ID, "system", "files", map[string]any{"count": n, "paths": paths})
+	return n
+}
+
+// sweepWorktrees removes the worktrees of TERMINAL pipelines whose retention window
+// (setting agent.worktree_retention_days, default 14; 0 = keep forever) has elapsed.
+// Branches survive in the main repo / remote — the worktree directory is a disposable
+// checkout. Best-effort: errors log and move on.
+func (r *Runner) sweepWorktrees() {
+	days := 14
+	if v := r.St.GetSetting("agent.worktree_retention_days"); v != "" {
+		if d, err := strconv.Atoi(v); err == nil && d >= 0 {
+			days = d
+		}
+	}
+	if days == 0 {
+		return // retention disabled: worktrees stay for manual inspection
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -days)
+	ids, err := r.St.TerminalPipelineIDsBefore(cutoff, 200)
+	if err != nil {
+		logx.L().Error(fmt.Sprintf("[runner] worktree sweep query failed: %v", err))
+		return
+	}
+	for _, id := range ids {
+		wtDir := WorktreePath(r.storageRoot(), id)
+		if fi, err := os.Stat(wtDir); err != nil || !fi.IsDir() {
+			continue
+		}
+		if err := RemoveWorktree(&Worktree{Dir: wtDir}, true); err != nil {
+			logx.L().Error(fmt.Sprintf("[runner] worktree sweep: remove %s: %v", wtDir, err))
+			continue
+		}
+		logx.L().Info(fmt.Sprintf("[runner] worktree sweep: removed terminal pipeline %d worktree (retention %dd)", id, days))
+	}
 }
 
 // storageRoot resolves the runner's effective storage root (final review I1): the

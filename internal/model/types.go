@@ -938,6 +938,12 @@ type AgentPipeline struct {
 	// RepoName is a computed column for list/detail display (live JOIN on repos.name, updates immediately
 	// after a rename); not persisted.
 	RepoName string `json:"repo_name" gorm:"-"`
+	// FeatureTitle/FeatureKey/SRTitle/SRKey are computed list-display columns for the
+	// implementation runs page (2026-11-22): live lookups, not persisted.
+	FeatureTitle string `json:"feature_title" gorm:"-"`
+	FeatureKey   string `json:"feature_key" gorm:"-"`
+	SRTitle      string `json:"sr_title" gorm:"-"`
+	SRKey        string `json:"sr_key" gorm:"-"`
 }
 
 func (AgentPipeline) TableName() string { return TableAppAgentPipelines }

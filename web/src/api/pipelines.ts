@@ -6,6 +6,9 @@ export interface Pipeline {
   id: number; key?: string; feature_id: number; repo_id: number; branch_name: string;
   status: string; stage: string; spec_version: number; executor: string; created_by: string;
   error: string; pushed: boolean; test_summary?: { passed: number; failed: number }; created_at: string
+  // computed list columns (implementation runs page, 2026-11-22)
+  repo_name?: string; feature_title?: string; feature_key?: string; sr_title?: string; sr_key?: string
+  base_branch?: string; system_requirement_id?: number; diff_stat?: string; finished_at?: string
 }
 
 // opts passthrough (batch3 task E): the feature-detail executions tab polls with
@@ -31,5 +34,17 @@ export const pipelineLogs = (id: number | string, after: number, silent = false)
 export const pipelineAction = (id: number | string, action: string) => api.post(`/pipelines/${id}/actions`, { action })
 export const reviewPipeline = (id: number | string, approve: boolean, comment: string) => api.post(`/pipelines/${id}/review`, { approve, comment })
 export const pipelineDiff = (id: number | string) => api.get(`/pipelines/${id}/diff`)
+// Implementation workbench (2026-11-22): live file list (worktree numstat while it
+// exists, persisted diff_stat after archival) + per-file old/new content for the
+// line-level diff viewer.
+export interface PipelineFile { path: string; add: number; del: number }
+export const pipelineFiles = (id: number | string, silent = false) =>
+  api.get(`/pipelines/${id}/files`, silent ? { _silent: true } : undefined)
+export interface PipelineFileBody {
+  path: string; status: 'A' | 'M' | 'D' | ''; old: string; new: string
+  add: number; del: number; binary: boolean; truncated: boolean; unavailable: boolean
+}
+export const pipelineFile = (id: number | string, path: string, silent = false) =>
+  api.get(`/pipelines/${id}/file`, { params: { path }, ...(silent ? { _silent: true } : {}) })
 export const backfillPipeline = (id: number | string) => api.post(`/pipelines/${id}/backfill`)
 export const executors = () => api.get('/agent/executors')

@@ -67,9 +67,8 @@ test.describe('交互：API 接口（管理员）', () => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
     // 直接 GET /apis 会命中已知服务端缺陷（401 JSON），改走客户端导航。
-    // sidebar IA 批次：API 接口收进「设计管理」折叠组，先展开再点击
+    // 元数据组（设计管理子项）自 docs-unification 批次起平铺，直接点击
     await page.goto('/')
-    await page.locator('aside nav.menu summary', { hasText: '设计管理' }).click()
     await page.locator('aside nav.menu a', { hasText: 'API 接口' }).click()
     await expect(page).toHaveURL(/\/apis$/)
 
@@ -110,11 +109,12 @@ test.describe('交互：API 接口（管理员）', () => {
     await page.locator('dialog[open] .modal-box').getByRole('button', { name: '取消' }).click()
 
     // 勾选接口后导出 OpenAPI，blob 下载文件名来自 Content-Disposition
+    // （导出弹窗自 11-18 批起有范围+格式两个 select，按「格式」分组定位）
     await row.locator('input[type=checkbox]').check()
     await expect(page.getByRole('button', { name: '导出', exact: true })).toBeEnabled()
     await page.getByRole('button', { name: '导出', exact: true }).click()
     const expDlg = page.locator('dialog[open] .modal-box')
-    await expDlg.locator('select').selectOption('openapi')
+    await expDlg.getByRole('group', { name: '格式' }).getByRole('combobox').selectOption('openapi')
     const dlPromise = page.waitForEvent('download')
     await expDlg.getByRole('button', { name: '下载' }).click()
     expect((await dlPromise).suggestedFilename()).toMatch(/^openapi-\d+\.json$/)

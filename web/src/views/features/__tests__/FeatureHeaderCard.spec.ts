@@ -102,7 +102,7 @@ beforeEach(() => {
   // key-bridge feeds (ruling #2 hrefs): projects option list + sprint list rows carry keys
   ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
     if (url === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: '核心系统' }] })
-    if (url === '/sprints') return Promise.resolve({ data: [{ id: 4, key: 'SP0004', name: '迭代 4' }] })
+    if (url === '/sprints') return Promise.resolve({ data: [{ id: 4, key: 'SP0004', name: '版本规划 4' }] })
     return Promise.resolve({ data: [] })
   })
   ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValue({ data: {} })
@@ -112,14 +112,14 @@ beforeEach(() => {
 describe('FeatureHeaderCard', () => {
   it('renders the identity row: title, state badge, project/sprint chips, description; chips are new-tab anchors (ruling #2)', async () => {
     const { w } = mountCard({
-      feature: { id: 7, key: 'F0007', title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 4, sprint_name: '迭代 4', description: 'PRD 描述' },
+      feature: { id: 7, key: 'F0007', title: '对公账户余额查询', state: 'draft', project_id: 1, project_name: '核心系统', iteration_id: 4, sprint_name: '版本规划 4', description: 'PRD 描述' },
     })
     await flushPromises()
     // human-key cutover: identity row leads with the key badge instead of #id
     expect(w.find('h3').text()).toBe('F0007 对公账户余额查询')
     expect(w.findAll('.card-body .badge').map((b) => b.text())).toContain('草稿')
     expect(w.text()).toContain('核心系统')
-    expect(w.text()).toContain('迭代 4')
+    expect(w.text()).toContain('版本规划 4')
     // description renders through the markdown pipeline since 2026-11-21 (create rides
     // MarkdownEditor) — plain text passes through verbatim inside the view container
     expect(w.find('.markdown-view').text()).toBe('PRD 描述')
@@ -131,28 +131,28 @@ describe('FeatureHeaderCard', () => {
     expect(proj.attributes('href')).toBe('/materials/projects?focus=P0001&keyword=%E6%A0%B8%E5%BF%83%E7%B3%BB%E7%BB%9F')
     expect(proj.attributes('title')).toContain('在新标签页打开')
     // sprint chip likewise targets /sprints with the sprint key
-    const sprint = w.findAll('a.badge').find((a) => a.text() === '迭代 4')!
+    const sprint = w.findAll('a.badge').find((a) => a.text() === '版本规划 4')!
     expect(sprint.attributes('target')).toBe('_blank')
-    expect(sprint.attributes('href')).toBe('/sprints?focus=SP0004&keyword=%E8%BF%AD%E4%BB%A3%204')
+    expect(sprint.attributes('href')).toBe('/sprints?focus=SP0004&keyword=%E7%89%88%E6%9C%AC%E8%A7%84%E5%88%92%204')
     expect(jumpEntity).not.toHaveBeenCalled()
   })
 
   it('no-sprint chip shows when unattached; the re-attach select lists ctx sprints', async () => {
-    const { w } = mountCard({ sprints: [{ id: 4, name: '迭代 4' }, { id: 5, name: '迭代 5' }] })
-    expect(w.text()).toContain('未挂迭代')
+    const { w } = mountCard({ sprints: [{ id: 4, name: '版本规划 4' }, { id: 5, name: '版本规划 5' }] })
+    expect(w.text()).toContain('未关联版本规划')
     const sel = w.find('select.select-xs')
     const opts = sel.findAll('option')
-    expect(opts.map((o) => o.text())).toEqual(['（不挂迭代）', '迭代 4', '迭代 5'])
+    expect(opts.map((o) => o.text())).toEqual(['（不关联版本规划）', '版本规划 4', '版本规划 5'])
   })
 
   it('sprint re-attach: confirm → full-feature PUT with the new iteration_id, toast + reload; cancel rolls the select back', async () => {
-    const { w, load, sprintPick } = mountCard({ sprints: [{ id: 4, name: '迭代 4' }] })
+    const { w, load, sprintPick } = mountCard({ sprints: [{ id: 4, name: '版本规划 4' }] })
     const sel = w.find('select.select-xs')
     await sel.setValue('4')
     await flushPromises()
-    expect(confirmDialog).toHaveBeenCalledWith('将「对公账户余额查询」的迭代改挂为「迭代 4」？', '改挂迭代')
+    expect(confirmDialog).toHaveBeenCalledWith('将「对公账户余额查询」的版本规划调整为「版本规划 4」？', '调整版本规划')
     expect(api.put).toHaveBeenCalledWith('/features/7', expect.objectContaining({ iteration_id: 4, title: '对公账户余额查询' }))
-    expect(toast).toHaveBeenCalledWith('迭代已更新', 'success')
+    expect(toast).toHaveBeenCalledWith('版本规划已更新', 'success')
     expect(load).toHaveBeenCalledTimes(1)
 
     ;(confirmDialog as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false)
@@ -212,7 +212,7 @@ describe('FeatureHeaderCard', () => {
     await flushPromises()
     expect(confirmDialog).toHaveBeenCalledWith(
       '当前状态「草稿」将推进为「已出 spec」。状态只能向前推进，完成后无法回退。',
-      '推进功能状态？',
+      '推进业务需求状态？',
       { tone: 'danger', confirmText: '确认推进' },
     )
     expect(api.post).toHaveBeenCalledWith('/features/7/advance', { to: 'specified' })

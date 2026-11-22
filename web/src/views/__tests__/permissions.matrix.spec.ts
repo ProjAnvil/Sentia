@@ -203,34 +203,30 @@ describe('Defects page — defect:write affordance per group', () => {
 })
 
 describe('Features page — feature:write affordance per group', () => {
-  it('OPS (operations, explicit feature:write=false): create + kickoff denied, zero POST', async () => {
+  it('OPS (operations, explicit feature:write=false): create entry denied, zero POST, no navigation', async () => {
     const w = mountAs({ role: 'operations', id: 44, name: 'OPS' }, Features)
     await flushPromises()
-    const create = buttonByText(w, '新建功能')
-    const kickoff = buttonByText(w, '上传 PRD 开工')
-    // both write entries carry the denial expression
-    for (const btn of [create, kickoff]) {
-      expect(btn.attributes('aria-disabled')).toBe('true')
-      expect(btn.classes()).toContain('btn-disabled')
-    }
+    // 2026-11-21 ruling: the merged single entry (manual + upload live on /features/new)
+    const create = buttonByText(w, '新建业务需求')
+    expect(create.attributes('aria-disabled')).toBe('true')
+    expect(create.classes()).toContain('btn-disabled')
     expect(create.attributes('title')).toBe(rbacDeniedText(['feature:write']))
 
     await create.trigger('click')
-    await kickoff.trigger('click')
     expect(toastLines()).toContain(`warning:${rbacDeniedText(['feature:write'])}`)
     expect(apiPost).not.toHaveBeenCalled() // ZERO mutating calls
-    expect(w.find('dialog[open]').exists()).toBe(false)
+    expect(routerMock.push).not.toHaveBeenCalled() // the create page never opens
     w.unmount()
   })
 
-  it('PM (product): create allowed — the dialog opens with no denial toast', async () => {
+  it('PM (product): create allowed — the entry routes to /features/new with no denial toast', async () => {
     const w = mountAs({ role: 'product', id: 11, name: 'PM' }, Features)
     await flushPromises()
-    const create = buttonByText(w, '新建功能')
+    const create = buttonByText(w, '新建业务需求')
     expect(create.attributes('aria-disabled')).toBeUndefined()
     await create.trigger('click')
     await flushPromises()
-    expect(w.find('dialog[open]').exists()).toBe(true)
+    expect(routerMock.push).toHaveBeenCalledWith('/features/new')
     expect(toastLines()).toEqual([])
     w.unmount()
   })
@@ -300,7 +296,7 @@ describe('can() fallback branch — grantedActions=null walks groups×matrix', (
     apiPost.mockResolvedValue({ data: {} })
     const w = mount(Features, { global: { plugins: [i18n, pinia] } })
     await flushPromises()
-    const create = buttonByText(w, '新建功能')
+    const create = buttonByText(w, '新建业务需求')
     expect(create.attributes('aria-disabled')).toBe('true')
     await create.trigger('click')
     expect(toastLines()).toContain(`warning:${rbacDeniedText(['feature:write'])}`)

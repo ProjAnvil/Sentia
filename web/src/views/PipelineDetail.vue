@@ -98,6 +98,7 @@
               class="tabs tabs-bordered"
               @keydown="onTablistKeydown"
             >
+              <button role="tab" :aria-selected="tab === 'files'" class="tab" :class="{ 'tab-active': tab === 'files' }" @click="tab = 'files'">{{ t('pd.tabFiles') }}</button>
               <button role="tab" :aria-selected="tab === 'logs'" class="tab" :class="{ 'tab-active': tab === 'logs' }" @click="tab = 'logs'">{{ t('pd.tabLogs') }}</button>
               <button
                 role="tab"
@@ -108,15 +109,6 @@
                 :title="!testReport ? t('pd.noTestReport') : undefined"
                 @click="tab = 'tests'"
               >{{ t('pd.tabTests') }}</button>
-              <button
-                role="tab"
-                :aria-selected="tab === 'diff'"
-                class="tab"
-                :class="{ 'tab-active': tab === 'diff' }"
-                :disabled="!diffReady"
-                :title="!diffReady ? t('pd.diffLockedTitle') : undefined"
-                @click="openDiff"
-              >{{ t('pd.tabDiff') }}</button>
             </div>
 
             <!-- (1) Log stream -->
@@ -194,8 +186,8 @@
               <p v-else class="text-sm text-base-content/40 py-8 text-center">{{ t('pd.noTestReport') }}</p>
             </div>
 
-            <!-- (3) Changes & write-back -->
-            <div v-else-if="tab === 'diff'">
+            <!-- (3) File workbench (2026-11-22): live list + per-file line diff; ?file= shareable -->
+            <div v-else-if="tab === 'files'">
               <!-- waiting_review: manual review card -->
               <div v-if="pipeline.status === 'waiting_review'" role="alert" class="alert alert-warning mb-4 flex-wrap">
                 <div class="flex-1 min-w-56">
@@ -212,10 +204,9 @@
               </div>
 
               <div class="flex items-center gap-2 flex-wrap mb-3">
-                <span class="badge badge-sm" :class="(diff?.pushed ?? pipeline.pushed) ? 'badge-success' : 'badge-warning'">
-                  {{ (diff?.pushed ?? pipeline.pushed) ? t('pd.pushed') : t('pd.notPushed') }}
+                <span class="badge badge-sm" :class="pipeline.pushed ? 'badge-success' : 'badge-warning'">
+                  {{ pipeline.pushed ? t('pd.filesPushed') : t('pd.filesNotPushed') }}
                 </span>
-                <span class="text-xs text-base-content/50">{{ t('pd.fileCount', { n: (diff?.files || []).length }) }}</span>
                 <button
                   v-if="pipeline.status === 'success'"
                   class="btn btn-primary btn-xs ml-auto"
@@ -223,18 +214,7 @@
                   @click="backfill"
                 >{{ t('pd.backfillBtn') }}</button>
               </div>
-              <table class="table table-zebra table-sm">
-                <thead><tr><th>{{ t('pd.colFile') }}</th><th class="w-36">{{ t('pd.colChange') }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="f in diff?.files || []" :key="f.path">
-                    <td class="font-mono text-xs break-all">{{ f.path }}</td>
-                    <td class="text-xs whitespace-nowrap"><span class="text-success">+{{ f.add }}</span> <span class="text-error">-{{ f.del }}</span></td>
-                  </tr>
-                  <tr v-if="!(diff?.files || []).length">
-                    <td colspan="2" class="text-center text-sm text-base-content/40 py-6">{{ t('pd.noDiffFiles') }}</td>
-                  </tr>
-                </tbody>
-              </table>
+              <FileWorkbench :pid="pid" :status="pipeline.status" :writing-path="writingPath" />
             </div>
           </div>
         </div>
@@ -251,11 +231,11 @@ import {
   backfillPipeline,
   getPipeline,
   pipelineAction,
-  pipelineDiff,
   pipelineLogs,
   reviewPipeline,
   type Pipeline,
 } from '../api/pipelines'
+import FileWorkbench from './pipeline/FileWorkbench.vue'
 import { confirmDialog, promptDialog, toast } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { usePolling } from '../ui/usePolling'
@@ -282,8 +262,6 @@ interface PipelineDetail extends Pipeline {
 
 interface RawEvent { seq: number; channel: string; payload: string; created_at: string }
 interface LogRow { seq: number; ts: string; channel: string; text: string }
-interface DiffFile { path: string; add: number; del: number }
-interface DiffInfo { files: DiffFile[]; branch: string; pushed: boolean }
 interface TestCaseRow { name: string; result: string; duration: string }
 interface TestReport {
   cmd: string; exit_code: number; passed: number; failed: number; skipped: number
@@ -333,14 +311,12 @@ const featureHref = ref('')
 
 const pipeline = ref<PipelineDetail | null>(null)
 
-const tab = ref<'logs' | 'tests' | 'diff'>('logs')
+const tab = ref<'files' | 'logs' | 'tests'>('files')
 const logs = ref<LogRow[]>([])
 const cursor = ref(0) // the last fetched seq (incremental cursor)
 const following = ref(true) // auto-follow logs (within <40px of the bottom)
 const logBox = ref<HTMLDivElement>()
 const tablistEl = ref<HTMLDivElement>()
-
-const diff = ref<DiffInfo | null>(null)
 
 const acting = ref(false) // pause/resume/cancel/retry submitting
 const reviewing = ref(false)
@@ -380,14 +356,6 @@ const testReport = computed<TestReport | null>(() => {
   }
 })
 
-// Changes tab availability: entering write-back (reporting) or later; failed can only have a diff when the reporting stage failed
-const diffReady = computed(() => {
-  const s = pipeline.value?.status
-  if (!s) return false
-  if (['reporting', 'waiting_review', 'success', 'rejected'].includes(s)) return true
-  return s === 'failed' && pipeline.value?.stage === 'reporting'
-})
-
 // Stage bar coloring (the FeatureDetail stepClass pattern):
 // current=step-primary (paused=step-warning), completed=step-success, failed stage=step-error.
 // failed/rejected keeps the stage at failure → that stage gets error; success all green; cancelled stays put, unlit.
@@ -417,6 +385,23 @@ function fmtTime(iso: string): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
+// The agent's latest Write/Edit target (the workbench's "writing now" row). Derived
+// from the same event stream the log tab renders: emit("agent", toolName, {id, input})
+// lands as {"text": toolName, "id": ..., "input": {file_path}}.
+const writingPath = ref('')
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit', 'write_file', 'edit_file'])
+function trackWriting(payload: string) {
+  try {
+    const v = JSON.parse(payload)
+    if (v && typeof v === 'object' && WRITE_TOOLS.has(String(v.text))) {
+      const fp = (v.input || {}).file_path || (v.input || {}).path
+      if (typeof fp === 'string' && fp) writingPath.value = fp
+    }
+  } catch {
+    /* non-JSON payloads are log text only */
+  }
+}
+
 // payload is a JSON string shaped {"text": "...", ...data} (T7 emit); falls back to the raw text on error
 function parseText(payload: string): string {
   try {
@@ -433,7 +418,10 @@ const MAX_EVENTS = 2000
 function appendEvents(raw: RawEvent[]) {
   const rows = raw
     .filter((e) => Number(e.seq) > cursor.value)
-    .map((e) => ({ seq: Number(e.seq), ts: fmtTime(e.created_at), channel: e.channel, text: parseText(e.payload) }))
+    .map((e) => {
+      if (e.channel === 'agent') trackWriting(e.payload)
+      return { seq: Number(e.seq), ts: fmtTime(e.created_at), channel: e.channel, text: parseText(e.payload) }
+    })
   if (!rows.length) return
   logs.value.push(...rows)
   if (logs.value.length > MAX_EVENTS) logs.value.splice(0, logs.value.length - MAX_EVENTS)
@@ -531,11 +519,8 @@ function syncPolling() {
 function applyPipeline(p: PipelineDetail, initial = false) {
   const prev = pipeline.value?.status
   pipeline.value = p
-  // Entering review/terminal: warm the diff (the changes tab is instantly usable); polling that detects review state → jump to the review tab
-  if (isTerminal(p.status) && prev !== p.status) {
-    if (p.status !== 'cancelled') void loadDiff()
-    if (p.status === 'waiting_review' && !initial) tab.value = 'diff'
-  }
+  // Entering review: jump to the file workbench (the review main stage)
+  if (p.status === 'waiting_review' && prev !== p.status && !initial) tab.value = 'files'
   syncPolling()
 }
 
@@ -546,21 +531,7 @@ async function refreshNow() {
   await polling.tick()
 }
 
-// ---------- diff / review and write-back ----------
-
-async function loadDiff() {
-  try {
-    const { data } = await pipelineDiff(pid.value)
-    diff.value = { files: data?.files || [], branch: data?.branch || '', pushed: !!data?.pushed }
-  } catch {
-    // the interceptor already toasted
-  }
-}
-
-function openDiff() {
-  tab.value = 'diff'
-  void loadDiff() // refresh each time the tab opens (diff is only written at the end of reporting)
-}
+// ---------- review and write-back ----------
 
 async function act(action: string) {
   if (acting.value) return

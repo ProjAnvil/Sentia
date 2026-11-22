@@ -8,6 +8,9 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: '', component: () => import('./views/Dashboard.vue') },
       { path: 'features', component: () => import('./views/Features.vue') },
+      // Create page (2026-11-21 ruling): ONE entry hosting both manual entry and PRD
+      // upload — a full page, not the two small modals the list used to open.
+      { path: 'features/new', component: () => import('./views/FeaturesNew.vue') },
       // Human-key cutover (direct, no redirects): detail routes nest under the project and
       // address entities by key — /projects/P0001/features/F0007. Detail components resolve
       // keys → numeric ids through the existing list APIs (ui/entityKeys.ts); API calls keep
@@ -32,13 +35,13 @@ const routes: RouteRecordRaw[] = [
       // staging of BR/SR/DF lifecycles; ?view=pm|dev|qa & ?mine=1 carry the board state.
       { path: 'kanban', component: () => import('./views/Kanban.vue') },
       // sidebar IA §4 → docs-unification 2026-11-20: the global /pipelines list address lands on
-      // the system-requirements docs page (the executions view param is dead — users don't care
-      // about running-pipeline counts). /pipelines/new stays a real route; pipeline detail lives
-      // at /projects/:pkey/pipelines/:plkey (human-key cutover).
+      // the system-requirements docs page; the runs view itself now lives on /implementation
+      // (2026-11-22). Pipeline detail lives at /projects/:pkey/pipelines/:plkey (human-key cutover).
       { path: 'pipelines', redirect: '/system-requirements' },
-      // /pipelines/new stays a flat route (the wizard is project-agnostic until a feature is
-      // picked); the detail route moved to /projects/:pkey/pipelines/:plkey above.
-      { path: 'pipelines/new', component: () => import('./views/PipelinesNew.vue') },
+      // Implementation wizard (2026-11-22): the dispatch entry moved from /pipelines/new
+      // (cut clean per the no-transition-layers ruling) — FeatureDetail and the runs
+      // list both point here; stays project-agnostic until a feature is picked.
+      { path: 'implementation/new', component: () => import('./views/ImplementationNew.vue') },
       { path: 'apis', component: () => import('./views/APIs.vue') },
       // Design pages renamed to /design/* (platform hardening §3: URLs must not leak the
       // redis-keys implementation noun; the essence is cache design). Legacy paths removed

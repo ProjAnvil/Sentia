@@ -9,8 +9,8 @@ var zhCN = &seedContent{
 	adminName:   "系统管理员",
 	projectName: "Jiade 银行微缩系统",
 	projectDesc: "预置 7 微服务银行系统，演示 Sentia 感知一家公司",
-	sprintAName: "迭代 1 · 支付账务基线",
-	sprintBName: "迭代 2 · 财富信贷与体验",
+	sprintAName: "版本规划 1 · 支付账务基线",
+	sprintBName: "版本规划 2 · 财富信贷与体验",
 
 	users: []userSeed{
 		{Email: "pm@jiade.demo", Name: "林晓岚", Pass: "demo123", Group: "product"},
@@ -2211,7 +2211,7 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 
 	gatePassComment:  "demo 预置：通过",
 	rejectReason:     "合规评估未通过：定投类目需先完成合规评审再立项",
-	reqRepoReasonFmt: "演示种子：需求条目挂靠 %s",
+	reqRepoReasonFmt: "演示种子：需求条目关联 %s",
 	defectDescPrefix: "演示种子缺陷：",
 	exploreTitleFmt:  "# 探索报告：%s\n\n",
 	exploreLineFmt:   "- %s：%s 相关模块已定位，改动面收敛。\n",
@@ -2219,5 +2219,5 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 	kbReleaseFmt:     "[%s] 发布 %s",
 	kbCaseSummaryFmt: "\n\n## 用例执行\n- 通过 %d\n- 失败 0\n",
 	testEnv:          "预发",
-	dbDescExtSuffix:  "（迭代 2 扩展：见新增表）",
+	dbDescExtSuffix:  "（版本规划 2 扩展：见新增表）",
 }

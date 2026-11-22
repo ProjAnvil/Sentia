@@ -130,6 +130,14 @@ func buildClaudeOptions(in ExecInput) *claude.ClaudeAgentOptions {
 	opts.VerbatimPrompts = true
 	opts.SettingSources = []claude.SettingSource{claude.SettingSourceProject}
 	opts.Skills = "all"
+	// Permission mode (2026-11-22 ruling): acceptEdits makes the file-edit auto-accept
+	// explicit and deterministic — a headless pipeline must never stall on an edit the
+	// "auto" classifier might intercept ("auto" suits interactive sessions). Edits skip
+	// the CanUseTool callback under acceptEdits anyway; Bash still prompts, so the policy
+	// assembled in Run keeps its git-push / cloud-metadata guard. bypassPermissions is
+	// banned: it shadows the callback entirely (SDK warnings.go), disarming the only
+	// Bash defense on the server.
+	opts.PermissionMode = claude.PermissionModeAcceptEdits
 	opts.MaxBudgetUSD = in.BudgetUSD
 	opts.MaxTurns = in.MaxTurns
 	if opts.MaxTurns <= 0 {
@@ -175,6 +183,13 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 		return ExecResult{}, fmt.Errorf("failed to resolve worktree current branch: %w", err)
 	}
 	opts.CanUseTool = canUseToolPolicy(taskBranch)
+	// Permission mode (2026-11-22 ruling): acceptEdits makes the file-edit auto-accept
+	// explicit and deterministic — a headless pipeline must never stall on an edit the
+	// "auto" classifier might intercept ("auto" suits interactive sessions). Edits skip
+	// the callback under acceptEdits anyway; Bash still prompts, so the CanUseTool policy
+	// above keeps its git-push / cloud-metadata guard. bypassPermissions is banned: it
+	// shadows the callback entirely (SDK warnings.go), disarming the only Bash defense.
+	opts.PermissionMode = claude.PermissionModeAcceptEdits
 
 	var (
 		res      ExecResult

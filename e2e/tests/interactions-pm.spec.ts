@@ -60,20 +60,21 @@ test.describe('交互：项目（产品角色）', () => {
   })
 })
 
-test.describe('交互：功能与功能详情（产品角色）', () => {
-  test('新建功能 → 跳转详情页；列表行点击进入详情', async ({ page }) => {
+test.describe('交互：业务需求与业务需求详情（产品角色）', () => {
+  test('新建业务需求 → 跳转详情页；列表行点击进入详情', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/features')
 
-    const title = `E2E-功能-${Date.now()}`
-    await page.getByRole('button', { name: '新建功能' }).click()
-    const dlg = page.locator('dialog[open] .modal-box')
-    await expect(dlg.getByText('新建功能', { exact: true })).toBeVisible()
-    await fillLegend(page, '标题', title)
-    await fillLegend(page, 'PRD 描述', '作为测试，我希望验证创建流程')
+    const title = `E2E-业务需求-${Date.now()}`
+    // 2026-11-21 裁决：列表单一入口「新建业务需求」→ /features/new 整页（手动填写 / 上传 PRD 两个页签）
+    await page.getByRole('button', { name: '新建业务需求' }).click()
+    await expect(page).toHaveURL(/\/features\/new$/)
+    await expect(page.getByRole('heading', { name: '新建业务需求' })).toBeVisible()
+    await fillLegend(page, '标题', title, 'body')
+    await fillLegend(page, 'PRD 描述', '作为测试，我希望验证创建流程', 'body')
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/features') && r.request().method() === 'POST')
-    await dlg.getByRole('button', { name: '创建' }).click()
+    await page.getByRole('button', { name: '创建', exact: true }).click()
     const resp = await respPromise
     expect(resp.status()).toBe(200)
     const created = (await resp.json()).data
@@ -89,23 +90,25 @@ test.describe('交互：功能与功能详情（产品角色）', () => {
     await expectNoErrors(errors)
   })
 
-  test('功能详情：Spec 编辑保存新版本、Plan 页签、影响面弹窗、手动推进状态', async ({ page }) => {
+  test('业务需求详情：Spec 编辑保存新版本、Plan 页签、影响面弹窗、手动推进状态', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/features')
     await page.locator('tbody tr', { hasText: '对公账户余额查询' }).first().click()
     await expect(page).toHaveURL(/\/features\/F\d+$/)
 
-    // Spec 页签:demo feature 的 spec 是 legacy 全量文档,分片批次后设计为只读(§9.4 a)——
-    // 编辑入口在系统需求分片侧,此处只断言只读提示存在,不再走已删除的 legacy 编辑流
+    // Spec 页签:demo feature 的 spec 是分片系统需求规格（v2 评审中 + v1 定稿双版本）
     const artCard = page.locator('.card', { has: page.locator('.tabs') })
-    await expect(artCard.getByText('legacy 只读')).toBeVisible()
+    await expect(artCard.getByText('余额查询与缓存失效')).toBeVisible()
+    const specSel = artCard.locator('select').first()
+    await expect(specSel.locator('option', { hasText: 'v1（定稿）' })).toBeAttached()
 
-    // Plan 页签切换 + 编辑保存(Plan 仍可 feature 级编辑)
+    // Plan 页签切换 + 编辑保存(Vditor 编辑器：点击正文区后键盘输入触发 input → v-model)
     await artCard.locator('button.tab', { hasText: 'Plan' }).click()
     await artCard.getByRole('button', { name: '编辑', exact: true }).click()
     const planText = `E2E plan 版本 ${Date.now()}`
-    await artCard.locator('textarea').fill(planText)
+    await artCard.locator('.vditor-wysiwyg [contenteditable="true"]').click()
+    await page.keyboard.type(planText)
     const planResp = page.waitForResponse((r) => r.url().includes('/plan') && r.request().method() === 'PUT')
     await artCard.getByRole('button', { name: '保存新版本' }).click()
     expect((await planResp).status()).toBe(200)
@@ -145,25 +148,29 @@ test.describe('交互：功能与功能详情（产品角色）', () => {
     await expectNoErrors(errors)
   })
 
-  test('启动 Workflow：创建的运行出现在运行列表', async ({ page }) => {
+  test('发起工作流：新建业务需求 → /workflows 选择后启动 → 运行出现在列表', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/features')
-    // 用刚创建的功能（列表第一条即最新创建的 E2E 功能或演示功能，取标题含 E2E 的，否则用演示功能）
     const title = `E2E-运行-${Date.now()}`
-    await page.getByRole('button', { name: '新建功能' }).click()
-    const dlg = page.locator('dialog[open] .modal-box')
-    await fillLegend(page, '标题', title)
-    await dlg.getByRole('button', { name: '创建' }).click()
+    await page.getByRole('button', { name: '新建业务需求' }).click()
+    await expect(page).toHaveURL(/\/features\/new$/)
+    await fillLegend(page, '标题', title, 'body')
+    await page.getByRole('button', { name: '创建', exact: true }).click()
     await expect(page).toHaveURL(/\/features\/F\d+$/)
 
+    // 启动入口自 2026-11-18 起统一在 /workflows（发起工作流弹窗内选择业务需求）
+    await page.goto('/workflows')
+    await page.getByRole('button', { name: '发起工作流' }).click()
+    const dlg = page.locator('dialog[open] .modal-box')
+    const optVal = await dlg.locator('option', { hasText: title }).first().getAttribute('value')
+    await dlg.locator('select').selectOption(optVal!)
     const runResp = page.waitForResponse((r) => r.url().includes('/runs') && r.request().method() === 'POST')
-    await page.getByRole('button', { name: '启动 Workflow' }).click()
+    await dlg.getByRole('button', { name: '发起', exact: true }).click()
     expect((await runResp).status()).toBe(200)
-    await expectToast(page, /workflow 已启动/)
-    // 运行列表出现 Run #n，且启动按钮因运行中禁用
-    await expect(page.locator('ul.menu a', { hasText: /^WR\d+/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: '启动 Workflow' })).toBeDisabled()
+    await expectToast(page, /工作流已发起/)
+    // 运行列表出现新 WR 行（行首业务需求标题 + Run WR#### 标识）
+    await expect(page.locator('div,td,li', { hasText: new RegExp(`E2E-运行-.*Run WR\\d+`) }).first()).toBeVisible()
     await expectNoErrors(errors)
   })
 
@@ -171,13 +178,16 @@ test.describe('交互：功能与功能详情（产品角色）', () => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/features')
-    await page.getByRole('button', { name: '上传 PRD 开工' }).click()
-    const dlg = page.locator('dialog[open] .modal-box')
-    await expect(dlg.getByText('上传 PRD 开工', { exact: true })).toBeVisible()
-    await dlg.getByRole('button', { name: '开工' }).click()
+    await page.getByRole('button', { name: '新建业务需求' }).click()
+    await expect(page).toHaveURL(/\/features\/new$/)
+    // 上传 PRD 开工页签（与手动填写同页，2026-11-21 合并裁决）
+    await page.getByRole('tab', { name: '上传 PRD 开工' }).click()
+    await expect(page.getByText('解析 PRD → 创建业务需求')).toBeVisible()
+    await page.getByRole('button', { name: '开工' }).click()
     await expectToast(page, /请选择文件或填写链接/)
     // 未发出创建请求
-    await dlg.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '取消' }).click()
+    await expect(page).toHaveURL(/\/features(\?.*)?$/)
     await expectNoErrors(errors)
   })
 
@@ -185,12 +195,12 @@ test.describe('交互：功能与功能详情（产品角色）', () => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/features')
-    // 独立功能承载本次上传（PRD multiformat spec §7 e2e）
+    // 独立业务需求承载本次上传（PRD multiformat spec §7 e2e）
     const title = `E2E-PRD-${Date.now()}`
-    await page.getByRole('button', { name: '新建功能' }).click()
-    const createDlg = page.locator('dialog[open] .modal-box')
-    await fillLegend(page, '标题', title)
-    await createDlg.getByRole('button', { name: '创建' }).click()
+    await page.getByRole('button', { name: '新建业务需求' }).click()
+    await expect(page).toHaveURL(/\/features\/new$/)
+    await fillLegend(page, '标题', title, 'body')
+    await page.getByRole('button', { name: '创建', exact: true }).click()
     await expect(page).toHaveURL(/\/features\/F\d+$/)
 
     await page.getByRole('button', { name: '上传 PRD', exact: true }).click()
@@ -222,12 +232,12 @@ test.describe('交互：功能与功能详情（产品角色）', () => {
 })
 
 test.describe('交互：周期（产品角色）', () => {
-  test('新建迭代 → 列表新增 → 删除', async ({ page }) => {
+  test('新建版本规划 → 列表新增 → 删除', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/sprints')
-    const name = `E2E-迭代-${Date.now()}`
-    await page.getByRole('button', { name: '新建迭代' }).click()
+    const name = `E2E-版本规划-${Date.now()}`
+    await page.getByRole('button', { name: '新建版本规划' }).click()
     const dlg = page.locator('dialog[open] .modal-box')
     await fillLegend(page, '名称', name)
     await fillLegend(page, '开始', '2026-11-01')

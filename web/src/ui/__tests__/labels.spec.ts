@@ -168,7 +168,7 @@ describe('template kinds / release statuses / tiers', () => {
 
 describe('RBAC action names / denied copy', () => {
   it('actionName resolves through i18n action.* and falls back to the key', () => {
-    expect(actionName('feature:read')).toBe('查看功能')
+    expect(actionName('feature:read')).toBe('查看业务需求')
     expect(actionName('defect:write')).toBe('管理缺陷')
     i18n.global.locale.value = 'en-US'
     expect(actionName('feature:read')).toBe('View features')
@@ -177,7 +177,7 @@ describe('RBAC action names / denied copy', () => {
 
   it('rbacDeniedText joins action names and switches with locale', () => {
     expect(rbacDeniedText(['feature:read', 'defect:write'])).toBe(
-      '需要「查看功能 / 管理缺陷」权限，可联系管理员',
+      '需要「查看业务需求 / 管理缺陷」权限，可联系管理员',
     )
     i18n.global.locale.value = 'en-US'
     expect(rbacDeniedText(['feature:read', 'defect:write'])).toBe(

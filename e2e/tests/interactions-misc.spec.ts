@@ -9,12 +9,12 @@ test.describe('交互：发布记录（管理员）', () => {
     await expect(page.locator('thead')).toContainText('版本')
     const rows = page.locator('tbody tr')
     if ((await rows.count()) > 0) {
-      // 查看弹窗
+      // 查看详情：右侧子页面（DetailPanel，?release=<key> 同步 URL，2026-11-20 可分享链接批次）
       await rows.first().getByRole('button', { name: '查看' }).click()
-      const dlg = page.locator('dialog[open] .modal-box')
-      await expect(dlg.getByText('Release Note')).toBeVisible()
-      await expect(dlg.getByText('回滚说明')).toBeVisible()
-      await dlg.getByRole('button', { name: '关闭' }).click()
+      await expect(page.getByText('发布单详情')).toBeVisible()
+      await expect(page.getByText('回滚说明')).toBeVisible()
+      await expect(page).toHaveURL(/release=/)
+      await page.locator('[data-testid="detail-panel-close"]').click()
       // 重发 Webhook：先过 DOM 确认框（「确认重发」），再发请求；
       // 未配置 CI 地址时预期错误提示，已配置时为成功提示——两者都是有效反馈
       const respPromise = page.waitForResponse((r) => r.url().includes('/resend-webhook'))
@@ -60,30 +60,35 @@ test.describe('交互：组织与权限（管理员）', () => {
     await fillLegend(page, '邮箱', email)
     await fillLegend(page, '姓名', 'E2E测试员')
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/users') && r.request().method() === 'POST')
-    await dlg.getByRole('button', { name: '创建', exact: true }).click()
+    await dlg.locator('[data-testid="org-invite-create"]').click()
     expect((await respPromise).status()).toBe(200)
-    // 凭据一次性展示（邮箱 + 初始密码词组），确定关闭后列表出现行
+    // 凭据一次性展示（邮箱 + 初始密码词组），确定关闭后成员列表出现行
     await expect(dlg.getByText('初始密码')).toBeVisible()
     await dlg.getByRole('button', { name: '确定', exact: true }).click()
-    const row = page.locator('tbody tr', { hasText: email })
+    // 2026-11-21 组织页重做：成员列表为卡片行（无表格）
+    const row = page.locator('[data-testid="org-members-pane"] div.group', { hasText: email }).first()
     await expect(row).toBeVisible()
 
-    // 重置初始密码（确认框「确定」→ POST /users/:id/password 自动生成新初始密码）
-    await row.getByRole('button', { name: '重置初始密码' }).click()
+    // 重置初始密码：行内 ⋮ 菜单（成员操作）→ 确认框「确定」→ POST /users/:id/password
+    await row.getByRole('button', { name: /成员操作/ }).click()
+    await row.locator('[data-testid^="org-user-resetpw-"]').click()
     await expect(page.locator('dialog[open]').last()).toContainText('重新发放初始密码')
     const pwdResp = page.waitForResponse((r) => r.url().includes('/password'))
     await confirmDialog(page, true)
     expect((await pwdResp).status()).toBe(200)
     await expectToast(page, /已重新发放初始密码/)
 
-    // 删除用户
+    // 删除用户（同一行内菜单）
+    await row.getByRole('button', { name: /成员操作/ }).click()
     const delResp = page.waitForResponse((r) => r.url().includes(`/api/users/`) && r.request().method() === 'DELETE')
-    await row.getByRole('button', { name: '删除' }).click()
+    await row.locator('[data-testid^="org-user-del-"]').click()
     await confirmDialog(page, true)
     expect((await delResp).status()).toBe(200)
     await expect(row).toHaveCount(0)
 
-    // 矩阵页签：切换后开关出现，切换一次再还原（页签为 role=tab）
+    // 权限矩阵随组织页拆分迁至 /settings/permissions（2026-11-21）：
+    // 页签切换后开关出现，切换一次再还原（页签为 role=tab）
+    await page.goto('/settings/permissions')
     await page.getByRole('tab', { name: '角色 × 动作矩阵' }).click()
     const toggle = page.locator('input.toggle').first()
     await expect(toggle).toBeVisible()
@@ -152,7 +157,7 @@ test.describe('交互：Chatbot（产品角色，LLM 降级容忍）', () => {
     await page.goto('/chat')
     await page.getByRole('button', { name: '新会话' }).click()
 
-    const question = '余额查询功能的 spec 是什么？'
+    const question = '余额查询的 spec 是什么？'
     await page.getByPlaceholder(/问点什么/).fill(question)
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/chat') && r.request().method() === 'POST')
     await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -175,11 +180,11 @@ test.describe('交互：仪表盘（产品角色）', () => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/')
-    await expect(page.getByText('功能总数')).toBeVisible()
+    await expect(page.getByText('业务需求总数')).toBeVisible()
     await expect(page.getByText('gate 一次通过率')).toBeVisible()
     await expect(page.getByText('chatbot 周活跃会话')).toBeVisible()
-    // 功能总数统计卡有数值（演示数据 ≥1；stat 卡片批次：.stat > .stat-value）
-    await expect(page.locator('.stat', { hasText: '功能总数' }).locator('.stat-value')).not.toHaveText('0')
+    // 业务需求总数统计卡有数值（演示数据 ≥1；stat 卡片批次：.stat > .stat-value）
+    await expect(page.locator('.stat', { hasText: '业务需求总数' }).locator('.stat-value')).not.toHaveText('0')
     await expectNoErrors(errors)
   })
 })

@@ -125,7 +125,7 @@ describe('Features — filter bar (toolbar left join, actions right)', () => {
     await flushPromises()
     const input = w.find('input[type="search"]')
     expect(input.exists()).toBe(true)
-    expect(input.attributes('aria-label')).toBe('搜索功能')
+    expect(input.attributes('aria-label')).toBe('搜索业务需求')
     const st = w.find('select[aria-label="状态筛选"]')
     expect(st.exists()).toBe(true)
     // the option list mirrors model.FeatureStates verbatim (incl. the agent-layer
@@ -133,11 +133,12 @@ describe('Features — filter bar (toolbar left join, actions right)', () => {
     expect(st.findAll('option').map((o) => o.text())).toEqual([
       '全部状态', '草稿', '已出 spec', '已排期', '实现中', '测试中', '已验收', '已发布', '已归档',
     ])
-    // actions stay right of the filters on the same toolbar row
+    // actions stay right of the filters on the same toolbar row; 2026-11-21 ruling:
+    // the merged single entry (manual + upload both live on /features/new)
     const toolbar = w.find('.flex.flex-wrap.items-center.gap-2.mb-3')
     expect(toolbar.exists()).toBe(true)
-    expect(toolbar.find('.ml-auto').text()).toContain('上传 PRD 开工')
-    expect(toolbar.find('.ml-auto').text()).toContain('新建功能')
+    expect(toolbar.find('.ml-auto').text()).toContain('新建业务需求')
+    expect(toolbar.find('.ml-auto').text()).not.toContain('上传 PRD 开工')
     // e2e red line: no data-testid on the new controls
     expect(w.find('[data-testid]').exists()).toBe(false)
   })
@@ -187,7 +188,7 @@ describe('Features — filtered empty state', () => {
     pagesQ = [{ items: [], total: 0 }]
     const w = await mountPage()
     await flushPromises()
-    expect(w.text()).toContain('没有匹配的功能')
+    expect(w.text()).toContain('没有匹配的业务需求')
     pagesQ.push({ items: [featureRow(1)], total: 1 })
     await w.findAll('button').find((b) => b.text() === '清除搜索')!.trigger('click')
     await flushPromises()
@@ -208,7 +209,7 @@ describe('Features — last-page clamp after data shrink (server mode, T4 parity
     await flushPromises()
     expect(lastFeaturesParams().page).toBe(2) // clamped to the last valid page
     expect(w.findAll('tbody tr')).toHaveLength(10)
-    expect(w.text()).not.toContain('没有匹配的功能') // never the filtered-empty dead end
+    expect(w.text()).not.toContain('没有匹配的业务需求') // never the filtered-empty dead end
     expect(routerMock.replace).toHaveBeenCalledWith({ query: { page: '2' } }) // URL follows the clamp
     w.unmount()
   })
