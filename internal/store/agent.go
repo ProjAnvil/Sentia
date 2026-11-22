@@ -120,6 +120,64 @@ func (s *Store) fillPipelineRepoNames(list []*model.AgentPipeline) {
 	}
 }
 
+// fillPipelineEntityTitles backfills the FeatureTitle/FeatureKey/SRTitle/SRKey computed
+// columns in bulk (implementation runs list, 2026-11-22): two live lookups, one per
+// referenced entity; sr columns stay empty on the legacy feature-level path (id 0).
+func (s *Store) fillPipelineEntityTitles(list []*model.AgentPipeline) {
+	fIDs, srIDs := map[int64]bool{}, map[int64]bool{}
+	for _, p := range list {
+		if p.FeatureID > 0 {
+			fIDs[p.FeatureID] = true
+		}
+		if p.SystemRequirementID > 0 {
+			srIDs[p.SystemRequirementID] = true
+		}
+	}
+	type row struct {
+		ID    int64
+		Key   string
+		Title string
+	}
+	if len(fIDs) > 0 {
+		rows := []row{}
+		ids := keysOf(fIDs)
+		if err := s.db.Table(model.TableAppFlowFeatures).Select("id, key, title").Where("id IN ?", ids).Scan(&rows).Error; err == nil {
+			byID := map[int64]row{}
+			for _, r := range rows {
+				byID[r.ID] = r
+			}
+			for _, p := range list {
+				if r, ok := byID[p.FeatureID]; ok {
+					p.FeatureTitle, p.FeatureKey = r.Title, r.Key
+				}
+			}
+		}
+	}
+	if len(srIDs) > 0 {
+		rows := []row{}
+		ids := keysOf(srIDs)
+		if err := s.db.Table(model.TableAppFlowSystemRequirements).Select("id, key, title").Where("id IN ?", ids).Scan(&rows).Error; err == nil {
+			byID := map[int64]row{}
+			for _, r := range rows {
+				byID[r.ID] = r
+			}
+			for _, p := range list {
+				if r, ok := byID[p.SystemRequirementID]; ok {
+					p.SRTitle, p.SRKey = r.Title, r.Key
+				}
+			}
+		}
+	}
+}
+
+func keysOf(m map[int64]bool) []int64 {
+	out := make([]int64, 0, len(m))
+	for id := range m {
+		out = append(out, id)
+	}
+	return out
+}
+
 // ListPipelines lists pipelines id-descending; limit<=0 defaults to 100, >500 clamps to 500;
 // projectID>0 filters by project via a feature join (spec §4.1: 0/absent = all).
 func (s *Store) ListPipelines(limit int, projectID int64) ([]model.AgentPipeline, error) {
@@ -142,7 +200,21 @@ func (s *Store) ListPipelines(limit int, projectID int64) ([]model.AgentPipeline
 		ptrs[i] = &out[i]
 	}
 	s.fillPipelineRepoNames(ptrs)
+	s.fillPipelineEntityTitles(ptrs)
 	return out, nil
+}
+
+// TerminalPipelineIDsBefore lists ids of TERMINAL pipelines finished before cutoff
+// (worktree-retention sweep, 2026-11-22); ascending id, capped at limit.
+func (s *Store) TerminalPipelineIDsBefore(cutoff time.Time, limit int) ([]int64, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	ids := []int64{}
+	err := s.db.Model(&model.AgentPipeline{}).
+		Where("status IN ? AND finished_at < ?", pipelineTerminalStatuses, cutoff).
+		Order("id").Limit(limit).Pluck("id", &ids).Error
+	return ids, err
 }
 
 // PipelineSummaries: kanban aggregates — running (dispatching/coding/testing/reporting),

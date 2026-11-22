@@ -71,7 +71,7 @@ describe('ExecTab', () => {
     const w = mountTab()
     await flushPromises()
     // jsdom's selector engine rejects the `/` in text-base-content/40 — locate by copy instead
-    const empty = w.findAll('p').find((x) => x.text().includes('该功能还没有执行流水线'))
+    const empty = w.findAll('p').find((x) => x.text().includes('该业务需求还没有执行流水线'))
     expect(empty).toBeDefined()
     expect(empty!.text()).toContain('将定稿的 spec 派发给 Agent')
     const btn = empty!.find('button')

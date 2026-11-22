@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { watchConsole, login, expectNoErrors, expectToast, PM } from './helpers'
+import { watchConsole, login, expectNoErrors, expectToast, PM, QA } from './helpers'
 
 test.describe('权限与访问控制', () => {
   test('未登录访问内页重定向到登录页', async ({ page }) => {
@@ -26,13 +26,15 @@ test.describe('权限与访问控制', () => {
     expect(body.message).toBeTruthy()
   })
 
-  test('RBAC：产品角色无 entity:write 权限，接入代码库被拒并提示', async ({ page }) => {
+  test('RBAC：测试角色无 entity:write 权限，接入代码库被拒并提示', async ({ page }) => {
     const errors = watchConsole(page)
-    await login(page, PM)
+    // 2026-11-20 起 PM 是演示项目的 owner（项目级物料配置放开），改用 QA（member，全局矩阵 entity:write=false）
+    await login(page, QA)
     await page.goto('/repos')
     // RBAC 拒绝表达批次：无权限按钮改为 aria-disabled 但可点击（DeniedButton），点击弹「需要权限」警告 toast，不再打开表单
     await page.getByRole('button', { name: '接入代码库' }).click({ force: true })
-    await expectToast(page, /需要「管理物料配置」权限/)
+    // 物料页写入权限自 sidebar IA §3/D4 起为 material:write（zh 词典暂无该动作显示名，回退原始动作码）
+    await expectToast(page, /需要「material:write」权限/)
     // 不弹出新建表单（被拦截在前端）
     await expect(page.locator('dialog[open] .modal-box')).toHaveCount(0)
     // 后端同样必须拒绝（双保险：直接 API 调用返回 403）

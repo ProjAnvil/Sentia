@@ -36,6 +36,13 @@ func resolveStorageRoot(st *store.Store, dataDir string) string {
 	return dataDir
 }
 
+// StorageRootFor returns the effective storage root for CLI consumers (the sentia
+// worktrees inspector, 2026-11-22): the same resolution rule as Server.storageRoot —
+// storage.dataDir (non-empty absolute) wins over the startup dataDir.
+func StorageRootFor(st *store.Store, dataDir string) string {
+	return resolveStorageRoot(st, dataDir)
+}
+
 // storageRoot returns the effective storage root for the path-joining consumers (repos dir,
 // scv home, materials.vg): the storage.dataDir setting (non-empty absolute) wins over the
 // startup DataDir, re-read from the DB on every call — a settings change takes effect on the

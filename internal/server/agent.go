@@ -6,9 +6,11 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -55,6 +57,8 @@ func (s *Server) mountAgentRoutes(api fiber.Router) {
 	api.Get("/pipelines/:id", s.handleGetPipeline)
 	api.Get("/pipelines/:id/logs", s.handlePipelineLogs)
 	api.Get("/pipelines/:id/diff", s.handlePipelineDiff)
+	api.Get("/pipelines/:id/files", s.handlePipelineFiles)
+	api.Get("/pipelines/:id/file", s.handlePipelineFile)
 	api.Post("/pipelines/:id/actions", s.handlePipelineAction)
 	api.Post("/pipelines/:id/review", s.handlePipelineReview)
 	api.Post("/pipelines/:id/backfill", s.handlePipelineBackfill)
@@ -182,6 +186,166 @@ func (s *Server) handlePipelineDiff(c *fiber.Ctx) error {
 		}
 	}
 	return c.JSON(fiber.Map{"files": files, "branch": p.BranchName, "pushed": p.Pushed})
+}
+
+// pipelineFileMaxBytes caps each side (old/new) of the per-file payload; beyond it the
+// content ships truncated with a flag, matching the KB file-reader convention.
+const pipelineFileMaxBytes = 1 << 20
+
+// handlePipelineFiles: the implementation workbench's file list — LIVE numstat from the
+// retained worktree while it exists (authoritative, grows during coding), falling back
+// to the persisted DiffStat once the worktree is archived (2026-11-22 workbench batch).
+func (s *Server) handlePipelineFiles(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return pipelineErr(c, err)
+	}
+	files := make([]diffFile, 0)
+	live := false
+	if wt := agent.WorktreePath(s.storageRoot(), id); dirExists(wt) {
+		if stats, statErr := agent.LiveNumstat(wt, p.BaseBranch); statErr == nil && stats != nil {
+			live = true
+			for _, fs := range stats {
+				files = append(files, diffFile{Path: fs.Path, Add: fs.Add, Del: fs.Del})
+			}
+		}
+	}
+	if !live && p.DiffStat != "" {
+		if err := json.Unmarshal([]byte(p.DiffStat), &files); err != nil {
+			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+		}
+	}
+	return c.JSON(fiber.Map{"files": files, "live": live})
+}
+
+// pipelineFileBody is the per-file read response of the workbench viewer. status is
+// A(dded)/M(odified)/D(eleted); unavailable marks an archived worktree (200, not an
+// error — a graceful viewer state, not a failure); binary files omit content.
+type pipelineFileBody struct {
+	Path        string `json:"path"`
+	Status      string `json:"status"`
+	Old         string `json:"old"`
+	New         string `json:"new"`
+	Add         int    `json:"add"`
+	Del         int    `json:"del"`
+	Binary      bool   `json:"binary"`
+	Truncated   bool   `json:"truncated"`
+	Unavailable bool   `json:"unavailable"`
+}
+
+// handlePipelineFile: one file's old (base branch blob) + new (worktree) content for the
+// line-level diff viewer. Path guards mirror the KB file reader: no traversal, stays
+// inside the worktree root, binary detection, 1MB per side.
+func (s *Server) handlePipelineFile(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return pipelineErr(c, err)
+	}
+	clean := cleanPipelineFilePath(c.Query("path"))
+	if clean == "" {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, fmt.Errorf("invalid file path"))
+	}
+	wt := agent.WorktreePath(s.storageRoot(), id)
+	if !dirExists(wt) {
+		return c.JSON(pipelineFileBody{Path: clean, Unavailable: true})
+	}
+
+	body := pipelineFileBody{Path: clean}
+
+	// new side: worktree working copy (absent → deletion candidate)
+	newBytes, newErr := os.ReadFile(filepath.Join(wt, filepath.FromSlash(clean)))
+	if newErr != nil && !os.IsNotExist(newErr) {
+		return errcode.FailWrap(c, newErr, errcode.INTERNAL_ERROR, newErr)
+	}
+
+	// old side: the base branch blob via the worktree's shared object store
+	oldStr, oldErr := agent.GitShow(wt, p.BaseBranch, clean)
+	if oldErr != nil {
+		oldStr = "" // absent at base → addition candidate
+	}
+
+	// live numstat row for +n/-m (best-effort; 0/0 when the file is not in the change set)
+	if stats, statErr := agent.LiveNumstat(wt, p.BaseBranch); statErr == nil {
+		for _, fs := range stats {
+			if fs.Path == clean {
+				body.Add, body.Del = fs.Add, fs.Del
+			}
+		}
+	}
+
+	switch {
+	case oldErr != nil && newErr == nil:
+		body.Status = "A"
+	case oldErr == nil && newErr != nil:
+		body.Status = "D"
+	default:
+		body.Status = "M"
+	}
+
+	// binary sniff on whichever side exists (same 512-byte prefix heuristic as net/http)
+	if len(newBytes) > 0 && isBinary(newBytes) {
+		return c.JSON(pipelineFileBody{Path: clean, Status: body.Status, Binary: true, Add: body.Add, Del: body.Del})
+	}
+	if oldStr != "" && isBinary([]byte(oldStr)) {
+		return c.JSON(pipelineFileBody{Path: clean, Status: body.Status, Binary: true, Add: body.Add, Del: body.Del})
+	}
+
+	if len(newBytes) > pipelineFileMaxBytes {
+		newBytes, body.Truncated = newBytes[:pipelineFileMaxBytes], true
+	}
+	if len(oldStr) > pipelineFileMaxBytes {
+		oldStr, body.Truncated = oldStr[:pipelineFileMaxBytes], true
+	}
+	body.New = string(newBytes)
+	body.Old = oldStr
+	return c.JSON(body)
+}
+
+// cleanPipelineFilePath normalizes a repo-relative file path for the workbench reads:
+// slash-separated, no leading "/", no traversal, no "" (returns "" = reject). Windows
+// separators are normalized away so FromSlash joins stay inside the worktree root.
+func cleanPipelineFilePath(raw string) string {
+	if raw == "" || strings.ContainsRune(raw, '\\') || strings.ContainsRune(raw, 0) {
+		return ""
+	}
+	clean := strings.TrimPrefix(filepath.Clean("/"+raw), "/")
+	if clean == "" || clean != raw || strings.Contains(clean, "..") {
+		return ""
+	}
+	// .git internals stay off-limits (in a linked worktree it is a gitdir pointer file,
+	// still repo plumbing nobody should read through the workbench)
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == ".git" {
+			return ""
+		}
+	}
+	return clean
+}
+
+// dirExists reports a plain directory presence (worktree liveness probe).
+func dirExists(dir string) bool {
+	fi, err := os.Stat(dir)
+	return err == nil && fi.IsDir()
+}
+
+// isBinary applies the content-sniff heuristic (null byte or non-text DetectContentType).
+func isBinary(b []byte) bool {
+	prefix := b
+	if len(prefix) > 512 {
+		prefix = prefix[:512]
+	}
+	if bytes.IndexByte(prefix, 0) >= 0 {
+		return true
+	}
+	return !strings.HasPrefix(http.DetectContentType(prefix), "text/")
 }
 
 // handleCreatePipeline creates and queues a pipeline. Validation chain: spec frozen -> feature status

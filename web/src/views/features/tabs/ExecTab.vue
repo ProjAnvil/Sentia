@@ -6,7 +6,7 @@
 // every 5s while mounted (usePolling's onUnmounted stop rides the shell's tab v-if
 // unmount; the shell's :key="fid" remount covers the feature-switch reset). The
 // create-pipeline entry emits openCreate upward — the shell keeps routing to
-// /pipelines/new?feature=<feature key> (PipelinesNew consumes the query on mount).
+// /implementation/new?feature=<feature key> (ImplementationNew consumes the query on mount).
 // Human-key cutover: rows display/navigate by the pipeline key under the page's :pkey.
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

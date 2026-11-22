@@ -24,7 +24,14 @@
         <th>{{ t('tc.colTitle') }}</th><th>{{ t('tc.colRequirement') }}</th><th>{{ t('tc.colResult') }}</th><th>{{ t('tc.colEnv') }}</th><th></th>
       </template>
       <template #row="{ row, highlighted }">
-        <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
+        <tr
+          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', 'hover cursor-pointer']"
+          :data-highlight="highlighted || undefined"
+          tabindex="0"
+          :aria-label="t('tc.viewCase', { key: row.key, title: row.title })"
+          @click="onRowClick($event, row)"
+          @keydown.enter="onRowClick($event, row)"
+        >
           <td>{{ row.title }}</td>
           <td class="max-w-44 truncate">{{ row.requirement_title }}</td>
           <td><StatusBadge size="sm" :name="testResultName(row.result)" :cls="testResultBadgeClass(row.result)" /></td>
@@ -56,6 +63,10 @@
 
     <!-- C2: create/edit share TestCaseDialog (required feature dropdown, kills the feature_id:1 hardcode) -->
     <TestCaseDialog :open="dlg" :case-id="editId" @close="dlg = false" @saved="onSaved" />
+
+    <!-- Case detail panel (2026-11-22): clicking a row shows the content here instead of
+         forcing the edit dialog; ?case=<key> syncs the address bar (shareable deep link) -->
+    <TestCaseDetailPanel :open="detailOpen" :row="detailRow" @close="closeDetail" @edit="openEdit" />
   </div>
 </template>
 
@@ -68,6 +79,7 @@ import { toast, confirmDialog } from '../ui/feedback'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import TestCaseDialog from '../ui/TestCaseDialog.vue'
+import TestCaseDetailPanel from './TestCaseDetailPanel.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { testResultName, testResultBadgeClass, rbacDeniedText } from '../ui/labels'
@@ -94,7 +106,13 @@ onMounted(() => {
   const kw = route.query.keyword
   if (kw) keyword.value = String(kw)
   focusKey.value = String(Array.isArray(f) ? f[0] : f || '')
-  if (focusKey.value || kw) router.replace({ query: {} })
+  // Clear consumed jump params but PRESERVE ?case= (shared deep links).
+  if (focusKey.value || kw) {
+    const rest = { ...route.query }
+    delete rest.focus
+    delete rest.keyword
+    router.replace({ query: rest })
+  }
 })
 
 const { data, loading, error, reload } = useAsyncPage(async () => {
@@ -103,11 +121,20 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
 })
 const list = computed(() => data.value || [])
 watch(list, (rows) => {
-  if (!focusKey.value || !rows?.length) return
-  const row = rows.find((r) => String(r.key || '') === focusKey.value)
-  if (!row) return
-  focusKey.value = ''
-  highlightId.value = row.id
+  if (!rows?.length) return
+  if (focusKey.value) {
+    const row = rows.find((r) => String(r.key || '') === focusKey.value)
+    if (row) {
+      focusKey.value = ''
+      highlightId.value = row.id
+    }
+  }
+  // Shared link (?case=TC0001 / numeric id): open the detail panel on arrival.
+  if (pendingCase.value) {
+    const row = rows.find((r) => (r.key || String(r.id)) === pendingCase.value)
+    if (row) openDetail(row)
+    pendingCase.value = ''
+  }
 }, { immediate: true })
 
 const matchCase = (row: any, kw: string) =>
@@ -126,6 +153,36 @@ function openEdit(row: any) {
 function onSaved() {
   dlg.value = false
   reload()
+}
+
+// ---------- Case detail panel + URL sync (?case=<key|id>, Releases pattern) ----------
+// The panel state lives in the address bar — a colleague can open the same case
+// straight from a shared link. openDetail prefers the human key, falling back to the
+// numeric id; deep-link mount resolution runs once the list has landed (above).
+const detailOpen = ref(false)
+const detailRow = ref<any>(null)
+const pendingCase = ref(String(Array.isArray(route.query.case) ? route.query.case[0] : route.query.case || ''))
+function syncCaseQuery(v: string) {
+  const rest = { ...route.query }
+  if (v) rest.case = v
+  else delete rest.case
+  router.replace({ query: rest })
+}
+function openDetail(row: any) {
+  detailRow.value = row
+  detailOpen.value = true
+  syncCaseQuery(row.key || String(row.id))
+}
+function closeDetail() {
+  detailOpen.value = false
+  syncCaseQuery('')
+}
+// Row click opens the panel; interactive cells (buttons/dropdowns) never trigger it —
+// DeniedButton re-emits the native click, so a .stop modifier on the handler would not
+// stop the real bubbling (declared-emits fallthrough), hence the closest() guard here.
+function onRowClick(e: MouseEvent | KeyboardEvent, row: any) {
+  if ((e.target as HTMLElement).closest('button, a, input, select, textarea, label, .dropdown')) return
+  openDetail(row)
 }
 async function setResult(row: any, result: string) {
   try {

@@ -79,6 +79,64 @@ func resolveMainRepo(worktreeDir, commonDir string) string {
 	return commonDir
 }
 
+// LiveNumstat returns the change set of the WORKING TREE versus base (two-dot diff:
+// committed + uncommitted edits, PLUS untracked files — plain git diff never lists
+// them) — the implementation workbench's live file list while the agent is still
+// coding. Untracked rows count as Add=<line count> (capped scan), Del=0. DiffNumstat
+// (three-dot, base...HEAD) stays the end-of-run committed view the runner persists.
+func LiveNumstat(worktreeDir, base string) ([]FileStat, error) {
+	if base == "" {
+		return nil, fmt.Errorf("LiveNumstat: base commit is required")
+	}
+	out, err := runGit(worktreeDir, "diff", "--numstat", base)
+	if err != nil {
+		return nil, fmt.Errorf("live numstat vs %s in %s: %w", base, worktreeDir, err)
+	}
+	stats := []FileStat{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if fs, ok := parseNumstatLine(line); ok {
+			stats = append(stats, fs)
+			seen[fs.Path] = true
+		}
+	}
+	others, err := runGit(worktreeDir, "ls-files", "--others", "--exclude-standard")
+	if err != nil {
+		return stats, nil // untracked listing is best-effort
+	}
+	for _, p := range strings.Split(strings.TrimSpace(others), "\n") {
+		if p == "" || seen[p] {
+			continue
+		}
+		stats = append(stats, FileStat{Path: p, Add: countLines(filepath.Join(worktreeDir, p))})
+	}
+	return stats, nil
+}
+
+// countLines counts newline occurrences, capped at 1MB (untracked-file Add stat).
+func countLines(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	buf := make([]byte, 32*1024)
+	lines, scanned := 0, 0
+	for {
+		n, readErr := f.Read(buf)
+		for i := 0; i < n; i++ {
+			if buf[i] == '\n' {
+				lines++
+			}
+		}
+		scanned += n
+		if readErr != nil || scanned >= 1<<20 {
+			break
+		}
+	}
+	return lines
+}
+
 // DiffNumstat returns file-level diff stats of HEAD versus base in worktreeDir
 // (git diff --numstat <base>...HEAD, three-dot). Binary/renamed rows ("-\t-\tpath")
 // are parsed tolerantly, counting Add/Del as 0.
@@ -122,6 +180,24 @@ func atoiOrZero(s string) int {
 		return 0
 	}
 	return n
+}
+
+// WorktreePath returns the on-disk worktree dir of a pipeline under the runner layout
+// <storageRoot>/agent/worktrees/<pipelineID> (server-side reads — the implementation
+// workbench file endpoints — resolve the same path; keep in sync with Runner.runOne).
+func WorktreePath(storageRoot string, pipelineID int64) string {
+	return filepath.Join(storageRoot, "agent", "worktrees", strconv.FormatInt(pipelineID, 10))
+}
+
+// GitShow returns the blob content of path at an arbitrary rev (branch/tag/commit),
+// resolved from inside worktreeDir (linked worktrees share the object store, so any
+// rev of the main repo is addressable). An absent path at that rev returns an error.
+func GitShow(worktreeDir, rev, path string) (string, error) {
+	out, err := runGit(worktreeDir, "show", rev+":"+path)
+	if err != nil {
+		return "", fmt.Errorf("git show %s:%s in %s: %w", rev, path, worktreeDir, err)
+	}
+	return out, nil
 }
 
 // CommitAll stages all changes in worktreeDir and commits as sentia-agent

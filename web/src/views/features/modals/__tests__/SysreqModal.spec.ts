@@ -73,7 +73,7 @@ describe('SysreqModal', () => {
     const selects = w.findAll('select')
     expect((selects[0].element as HTMLSelectElement).value).toBe('101')
     expect((selects[1].element as HTMLSelectElement).value).toBe('1')
-    expect(w.find('p.text-xs.text-base-content\\/40').text()).toContain('归属功能：对公账户余额查询')
+    expect(w.find('p.text-xs.text-base-content\\/40').text()).toContain('归属业务需求：对公账户余额查询')
     // requirement options mark ambiguous entries
     expect(selects[1].text()).toContain('（歧义⚠）')
   })

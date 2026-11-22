@@ -42,8 +42,8 @@ test.describe('登录流程', () => {
     await expect(page.locator('aside nav.menu a', { hasText: '业务需求' })).toBeVisible()
     await expect(page.locator('header span.font-semibold')).toHaveText('仪表盘')
     await expect(page.locator('aside').getByText('退出')).toBeVisible()
-    // 用户区显示当前用户名（PM demo 用户为「产品经理」）
-    await expect(page.locator('aside').getByText('产品经理')).toBeVisible()
+    // 用户区显示当前用户名（PM demo 用户为林晓岚，zhcn 实名花名册批次）
+    await expect(page.locator('aside').getByText('林晓岚')).toBeVisible()
     // LLM 徽标仅对可配置角色（llm:write，如 admin）显示，PM 无此徽标——admin 侧断言移至「退出登录」用例
     await expect(page.locator('header button', { hasText: 'LLM' })).toHaveCount(0)
     await expectNoErrors(errors)

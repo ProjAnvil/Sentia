@@ -128,6 +128,12 @@ func TestOptionAssembly(t *testing.T) {
 	if !opts.VerbatimPrompts {
 		t.Error("VerbatimPrompts 应为 true")
 	}
+	// 2026-11-22 ruling: headless pipelines run acceptEdits (deterministic edit
+	// auto-accept); never "auto" (classifier may stall a run) nor bypassPermissions
+	// (shadows the CanUseTool Bash policy entirely).
+	if opts.PermissionMode != claude.PermissionModeAcceptEdits {
+		t.Errorf("PermissionMode = %q, want acceptEdits", opts.PermissionMode)
+	}
 	if len(opts.SettingSources) != 1 || opts.SettingSources[0] != claude.SettingSourceProject {
 		t.Errorf("SettingSources = %v, want [project]", opts.SettingSources)
 	}

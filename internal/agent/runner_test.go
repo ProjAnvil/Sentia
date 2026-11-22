@@ -259,6 +259,14 @@ func (f *fakeRunStore) GetSetting(key string) string {
 	return f.settings[key]
 }
 
+func (f *fakeRunStore) TerminalPipelineIDsBefore(cutoff time.Time, limit int) ([]int64, error) {
+	ids := []int64{}
+	err := f.db.Model(&model.AgentPipeline{}).
+		Where("status IN ? AND finished_at < ?", []string{"success", "failed", "cancelled", "rejected"}, cutoff).
+		Order("id").Limit(limit).Pluck("id", &ids).Error
+	return ids, err
+}
+
 // ---------- Test environment assembly ----------
 
 // runnerEnv aggregates the runner test environment: fake store + git fixture + FakeExecutor + Runner.
@@ -1057,4 +1065,90 @@ func TestLinkAutoDefectsFailureNoSummaryEvent(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("零成功联动不应发汇总事件, got %d", n)
 	}
+}
+
+
+// TestSnapshotFilesEmitsOnChange: the heartbeat's workbench snapshot — a changed live
+// change-set count emits exactly one system "files" event; an unchanged count emits
+// nothing; a missing worktree reports -1 (keeps the last known count).
+func TestSnapshotFilesEmitsOnChange(t *testing.T) {
+	env := newRunnerEnv(t)
+	p := &model.AgentPipeline{ID: 5, BaseBranch: env.base}
+
+	// No worktree yet → -1, no events.
+	last := -1
+	if got := env.r.snapshotFiles(p, &last); got != -1 {
+		t.Fatalf("snapshotFiles without worktree = %d, want -1", got)
+	}
+	if evs := eventTexts(env.events(t, p.ID), "system"); len(evs) != 0 {
+		t.Fatalf("no worktree should emit nothing, got %v", evs)
+	}
+
+	// Real worktree with one uncommitted file → count 1, one event.
+	dest := WorktreePath(env.dataDir, p.ID)
+	if _, err := AddWorktree(env.fx.work, "sentia/wt-snap", dest); err != nil {
+		t.Fatalf("AddWorktree: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "new.go"), []byte("a\nb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.r.snapshotFiles(p, &last); got != 1 {
+		t.Fatalf("snapshotFiles = %d, want 1", got)
+	}
+	if evs := eventTexts(env.events(t, p.ID), "system"); len(evs) != 1 || evs[0] != "files" {
+		t.Fatalf("want one system files event, got %v", evs)
+	}
+
+	// Unchanged count → no second event.
+	if got := env.r.snapshotFiles(p, &last); got != 1 {
+		t.Fatalf("second snapshotFiles = %d, want 1", got)
+	}
+	if evs := eventTexts(env.events(t, p.ID), "system"); len(evs) != 1 {
+		t.Fatalf("unchanged count must not re-emit, got %d events", len(evs))
+	}
+}
+
+// TestSweepWorktrees: terminal pipelines past the retention window lose their worktrees;
+// recent-terminal and live ones keep theirs; retention 0 disables the sweep entirely.
+func TestSweepWorktrees(t *testing.T) {
+	env := newRunnerEnv(t)
+	old := time.Now().UTC().AddDate(0, 0, -20) // past the default 14-day retention
+	recent := time.Now().UTC().AddDate(0, 0, -1)
+	mk := func(id int64, status string, finished *time.Time) {
+		p := &model.AgentPipeline{ID: id, FeatureID: 1, RepoID: 1, BaseBranch: env.base,
+			BranchName: fmt.Sprintf("sentia/wt-%d", id), Executor: "fake", Status: status}
+		if finished != nil {
+			p.FinishedAt = *finished
+		}
+		if err := env.st.db.Create(p).Error; err != nil {
+			t.Fatal(err)
+		}
+		dest := WorktreePath(env.dataDir, id)
+		if _, err := AddWorktree(env.fx.work, p.BranchName, dest); err != nil {
+			t.Fatalf("AddWorktree %d: %v", id, err)
+		}
+	}
+	mk(1, "success", &old)    // past retention → swept
+	mk(2, "failed", &recent)  // inside retention → kept
+	mk(3, "coding", nil)      // live → never touched
+	env.r.sweepWorktrees()
+
+	assertDir := func(id int64, want bool) {
+		_, err := os.Stat(WorktreePath(env.dataDir, id))
+		if want && err != nil {
+			t.Fatalf("worktree %d should exist: %v", id, err)
+		}
+		if !want && err == nil {
+			t.Fatalf("worktree %d should be swept", id)
+		}
+	}
+	assertDir(1, false)
+	assertDir(2, true)
+	assertDir(3, true)
+
+	// retention 0 → nothing is ever removed (manual-inspection mode)
+	env.st.settings["agent.worktree_retention_days"] = "0"
+	mk(4, "cancelled", &old)
+	env.r.sweepWorktrees()
+	assertDir(4, true)
 }

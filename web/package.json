@@ -19,6 +19,7 @@
     "axios": "^1.7.0",
     "docx-preview": "^0.4.1",
     "mermaid": "12.3.0",
+    "monaco-editor": "^0.52.2",
     "pinia": "^2.2.0",
     "shiki": "^4.6.0",
     "vditor": "^4.0.1",

@@ -140,9 +140,9 @@ describe('Defects — filter bar (toolbar left join, actions right)', () => {
     const input = w.find('input[type="search"]')
     expect(input.exists()).toBe(true)
     expect(input.attributes('aria-label')).toBe('搜索缺陷')
-    const feat = w.find('select[aria-label="功能筛选"]')
+    const feat = w.find('select[aria-label="业务需求筛选"]')
     expect(feat.exists()).toBe(true)
-    expect(feat.findAll('option').map((o) => o.text())).toEqual(['全部功能', '#1 F1', '#2 F2'])
+    expect(feat.findAll('option').map((o) => o.text())).toEqual(['全部业务需求', '#1 F1', '#2 F2'])
     expect(w.find('select[aria-label="严重度筛选"]').exists()).toBe(true)
     expect(w.find('select[aria-label="状态筛选"]').exists()).toBe(true)
     // actions stay right of the filters on the same toolbar row
@@ -188,7 +188,7 @@ describe('Defects — filter bar (toolbar left join, actions right)', () => {
     await w.findAll('nav button').find((b) => b.text() === '3')!.trigger('click')
     await flushPromises()
     pagesQ.push({ items: [defectRow(31)], total: 1 })
-    await w.find('select[aria-label="功能筛选"]').setValue('2')
+    await w.find('select[aria-label="业务需求筛选"]').setValue('2')
     await flushPromises()
     expect(lastDefectsParams()).toEqual({ page: 1, size: 20, feature_id: 2 })
     // spec D5 URL param list is ?page&q&status&severity — feature_id is transient

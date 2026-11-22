@@ -167,7 +167,7 @@ describe('OrgManage — dual-pane org tree page', () => {
     await w.find('[data-testid="org-detach-1-5"]').trigger('click')
     await flushPromises()
     expect(apiDelete).toHaveBeenCalledWith('/org/nodes/1/members/5')
-    expect(toast).toHaveBeenCalledWith(expect.stringContaining('解挂'), 'success')
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('移出'), 'success')
   })
 
   it('search debounces into GET /users?search=; clearing drops the param again', async () => {

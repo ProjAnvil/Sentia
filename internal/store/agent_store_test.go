@@ -2,6 +2,7 @@
 package store
 
 import (
+	"reflect"
 	"errors"
 	"strconv"
 	"testing"
@@ -723,5 +724,40 @@ func TestGetSpecVersion(t *testing.T) {
 	}
 	if plan != "plan-v2" {
 		t.Fatalf("LatestPlan = %q, want plan-v2", plan)
+	}
+}
+
+// TestTerminalPipelineIDsBefore: the worktree-retention sweep query — only TERMINAL
+// pipelines with finished_at before the cutoff are listed, ascending, capped.
+func TestTerminalPipelineIDsBefore(t *testing.T) {
+	s := openAgentStore(t)
+	old := time.Now().UTC().AddDate(0, 0, -10)
+	mk := func(status string, finished *time.Time) *model.AgentPipeline {
+		p := mustPipeline(t, s, "queued")
+		if err := s.db.Model(&model.AgentPipeline{}).Where("id = ?", p.ID).
+			Updates(map[string]any{"status": status, "finished_at": finished}).Error; err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	swept := mk("success", &old)
+	mk("failed", &old)
+	mk("success", nil)                      // no finished_at → excluded
+	mk("waiting_review", &old)              // non-terminal → excluded
+	mk("coding", nil)                       // live → excluded
+	mk("cancelled", &old)
+
+	ids, err := s.TerminalPipelineIDsBefore(time.Now().UTC().AddDate(0, 0, -7), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int64{swept.ID, swept.ID + 1, swept.ID + 5}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("TerminalPipelineIDsBefore = %v, want %v", ids, want)
+	}
+	// limit cap applies
+	one, err := s.TerminalPipelineIDsBefore(time.Now().UTC(), 1)
+	if err != nil || len(one) != 1 {
+		t.Fatalf("limit cap: ids=%v err=%v", one, err)
 	}
 }

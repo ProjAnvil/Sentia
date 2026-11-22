@@ -368,3 +368,62 @@ func TestBranchName(t *testing.T) {
 		t.Errorf("BranchName = %q, want match %v", name, re)
 	}
 }
+
+// TestWorktreePath pins the runner-layout contract the server-side workbench reads share
+// (implementation page batch, 2026-11-22): <root>/agent/worktrees/<pipelineID>.
+func TestWorktreePath(t *testing.T) {
+	if got := WorktreePath("/data", 42); got != filepath.Join("/data", "agent", "worktrees", "42") {
+		t.Fatalf("WorktreePath = %q, want /data/agent/worktrees/42", got)
+	}
+}
+
+// TestGitShowAndLiveNumstat: GitShow reads a base-branch blob from inside a linked
+// worktree (shared object store); DiffNumstat reports the live change set before any
+// commit — the pair the workbench file/diff endpoints ride.
+func TestGitShowAndLiveNumstat(t *testing.T) {
+	fx := newGitFixture(t)
+	dest := filepath.Join(fx.tmp, "wt")
+	branch := "sentia/feature-1-1"
+	if _, err := AddWorktree(fx.work, branch, dest); err != nil {
+		t.Fatalf("AddWorktree: %v", err)
+	}
+	// Uncommitted worktree edits: modify README + add new.txt (live, pre-CommitAll).
+	if err := os.WriteFile(filepath.Join(dest, "README.md"), []byte("hello\nmore1\n"), 0o644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "new.txt"), []byte("a\nb\n"), 0o644); err != nil {
+		t.Fatalf("write new.txt: %v", err)
+	}
+
+	stats, err := LiveNumstat(dest, "main")
+	if err != nil {
+		t.Fatalf("LiveNumstat: %v", err)
+	}
+	byPath := map[string]FileStat{}
+	for _, fs := range stats {
+		byPath[fs.Path] = fs
+	}
+	if _, ok := byPath["new.txt"]; !ok {
+		t.Fatalf("live numstat misses the added file: %+v", stats)
+	}
+	if _, ok := byPath["README.md"]; !ok {
+		t.Fatalf("live numstat misses the modified file: %+v", stats)
+	}
+
+	// Contrast: the three-dot DiffNumstat only sees COMMITTED changes — the pre-CommitAll
+	// worktree shows empty there, which is exactly why the workbench rides LiveNumstat.
+	if committed, _ := DiffNumstat(dest, "main"); len(committed) != 0 {
+		t.Fatalf("DiffNumstat before CommitAll = %+v, want empty (uncommitted edits invisible)", committed)
+	}
+
+	old, err := GitShow(dest, "main", "README.md")
+	if err != nil {
+		t.Fatalf("GitShow: %v", err)
+	}
+	if old != "hello\n" {
+		t.Fatalf("GitShow(main:README.md) = %q, want the base blob %q", old, "hello\n")
+	}
+	if _, err := GitShow(dest, "main", "new.txt"); err == nil {
+		t.Fatal("GitShow of a path absent at base should error (the addition-candidate signal)")
+	}
+}

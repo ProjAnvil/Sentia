@@ -1,171 +1,211 @@
-<script setup lang="ts">
-// Implementation page (/implementation, dev module, 2026-11-19): the system requirements
-// assigned to me — spec/plan units ready for agent dispatch. Row = system requirement
-// (feature · repo · title · latest spec vN status · assignee · latest pipeline status);
-// one-click start-implementation opens the dispatch confirm modal (branch + executor) and posts the
-// existing /pipelines endpoint. Visibility is server-enforced (ordinary roles only see
-// their own assignments; architect/admin see all).
-import { computed, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { api, errMsg } from '../api/http'
-import { useAsyncPage } from '../ui/useAsyncPage'
-import { usePolling } from '../ui/usePolling'
-import { toast } from '../ui/feedback'
-import { fmtDate } from '../ui/format'
-import { runStatusBadgeClass } from '../ui/labels'
-import PageSkeleton from '../ui/PageSkeleton.vue'
-import ErrorState from '../ui/ErrorState.vue'
-import AppModal from '../ui/AppModal.vue'
-import UserAvatar from '../ui/UserAvatar.vue'
-import KeyBadge from '../ui/KeyBadge.vue'
-import { executors as fetchExecutors } from '../api/pipelines'
-import { pipelineUrl } from '../ui/entityKeys'
-
-const { t } = useI18n()
-const router = useRouter()
-async function goPipeline(id: number) {
-  const url = await pipelineUrl(id)
-  if (url) router.push(url)
-}
-const { data, loading, error, reload } = useAsyncPage(async () => {
-  const { data } = await api.get('/implementation', { _silent: true })
-  return (data || []) as any[]
-})
-const rows = computed(() => data.value || [])
-
-// 10s silent poll ONLY while something is in flight (idle pages stop polling entirely)
-const hasActive = computed(() => rows.value.some((r) => ['queued', 'dispatching', 'coding', 'testing', 'reporting'].includes(r.latest_pipeline_status)))
-const polling = usePolling(() => reload(), { interval: 10000 })
-watch(hasActive, (v) => (v ? polling.start() : polling.stop()), { immediate: true })
-
-// ---------- dispatch modal ----------
-const target = ref<any>(null)
-const branch = ref('')
-const executor = ref('')
-const executors = ref<any[]>([])
-const busy = ref(false)
-
-async function openStart(row: any) {
-  target.value = row
-  branch.value = `feat/${row.feature_key}-sr${row.id}`
-  busy.value = false
-  if (!executors.value.length) {
-    try {
-      const { data } = await fetchExecutors()
-      executors.value = (data || []).filter((e: any) => e.available)
-      if (executors.value.length && !executor.value) executor.value = executors.value[0].name
-    } catch { /* modal shows the no-executor copy */ }
-  }
-}
-
-async function confirmStart() {
-  const row = target.value
-  if (!row || !executor.value) return
-  busy.value = true
-  try {
-    await api.post('/pipelines', {
-      feature_id: row.feature_id,
-      repo_id: row.repo_id,
-      system_requirement_id: row.id,
-      base_branch: branch.value,
-      executor: executor.value,
-    })
-    toast(t('impl.dispatchedToast', { shard: row.title }), 'success')
-    target.value = null
-    await reload()
-  } catch (e) { toast(errMsg(e), 'error') }
-  finally { busy.value = false }
-}
-
-const pipelineBadge = (st: string) => {
-  if (!st) return { cls: 'badge-ghost', text: t('impl.noPipeline') }
-  if (['queued', 'dispatching', 'coding', 'testing', 'reporting'].includes(st)) return { cls: 'badge-warning', text: t('impl.pipelineRunning') }
-  if (st === 'waiting_review') return { cls: 'badge-info', text: t('impl.pipelineReview') }
-  if (st === 'success') return { cls: 'badge-success', text: t('impl.pipelineSuccess') }
-  if (st === 'paused') return { cls: 'badge-info', text: t('impl.pipelinePaused') }
-  return { cls: 'badge-error', text: t('impl.pipelineFailed') }
-}
-const rowBusy = (r: any) => ['queued', 'dispatching', 'coding', 'testing', 'reporting'].includes(r.latest_pipeline_status)
-</script>
-
 <template>
   <div>
-    <!-- Role hint: ordinary roles see only their own shards (architect/admin see all) -->
-    <div v-if="rows.length" class="alert alert-info alert-soft text-sm py-2 px-3 mb-3" data-testid="vis-filtered-hint">
-      {{ t('impl.scopeHint') }}
+    <!-- Toolbar: filter chips + search left, the single dispatch entry right (2026-11-22
+         redesign: this page lists implementation RUNS — no draft state, one row per
+         pipeline run; the old per-shard "start" modal is retired in favor of the wizard). -->
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <div class="join">
+        <input
+          v-model.trim="keyword"
+          class="input input-bordered input-sm join-item w-56"
+          :placeholder="t('impl.searchPh')"
+          :aria-label="t('impl.searchAria')"
+          type="search"
+        />
+        <button
+          v-for="f in FILTERS"
+          :key="f"
+          class="btn btn-sm join-item"
+          :class="filter === f ? 'btn-primary' : 'btn-ghost'"
+          :aria-pressed="filter === f"
+          @click="setFilter(f)"
+        >{{ t(`impl.filter${FILTER_LABEL[f]}`) }}</button>
+      </div>
+      <div class="ml-auto flex items-center gap-2">
+        <span class="text-xs text-base-content/40 hidden md:inline">{{ t('impl.subtitle') }}</span>
+        <DeniedButton
+          class="btn btn-primary btn-sm"
+          :denied="!canCreate"
+          :denied-reason="deniedText"
+          @click="router.push('/implementation/new')"
+        >{{ t('impl.newRun') }}</DeniedButton>
+      </div>
     </div>
 
+    <!-- Four states: skeleton / error / empty guide / card list -->
     <PageSkeleton v-if="loading" variant="table" />
     <ErrorState v-else-if="error" :error="error" @retry="reload" />
-
-    <template v-else-if="rows.length">
-      <div v-for="r in rows" :key="r.id" class="card bg-base-100 shadow-sm mb-3" :data-testid="`impl-row-${r.id}`">
-        <div class="card-body p-4">
-          <div class="flex items-center gap-2 flex-wrap text-sm">
-            <span class="font-medium">{{ r.title }}</span>
-            <KeyBadge size="xs">{{ r.feature_key }}</KeyBadge>
-            <span class="text-xs text-base-content/50 truncate max-w-48">{{ r.feature_title }}</span>
-            <span class="badge badge-xs badge-outline">{{ r.repo_name }}</span>
-            <!-- Latest spec version + doc status (docs-unification 2026-11-20 row shape):
-                 latest_version (0 = none) / latest_status ('' | reviewing | final) -->
-            <KeyBadge v-if="r.latest_version > 0" size="xs">v{{ r.latest_version }}</KeyBadge>
-            <span
-              v-if="r.latest_status"
-              class="badge badge-xs"
-              :class="r.latest_status === 'final' ? 'badge-success' : 'badge-warning'"
-            >{{ r.latest_status === 'final' ? t('docs.statusFinal') : t('docs.statusReviewing') }}</span>
-            <span v-else class="badge badge-xs badge-ghost" :title="t('docs.statusNone')">{{ t('docs.statusNone') }}</span>
-            <span v-if="r.assignee" class="inline-flex items-center gap-1">
-              <UserAvatar :name="r.assignee" size="xs" anonymous />
-              <span class="text-xs">{{ r.assignee }}</span>
-            </span>
-            <span class="badge badge-xs" :class="pipelineBadge(r.latest_pipeline_status).cls">
-              <span v-if="rowBusy(r)" class="loading loading-spinner loading-xs mr-1"></span>{{ pipelineBadge(r.latest_pipeline_status).text }}
-            </span>
-            <span class="text-xs text-base-content/50 ms-auto">{{ fmtDate(r.updated_at || r.key) }}</span>
-            <button
-              v-if="rowBusy(r) && r.latest_pipeline_id"
-              class="btn btn-primary btn-sm"
-              :data-testid="`impl-start-${r.id}`"
-              @click="void goPipeline(r.latest_pipeline_id)"
-            >{{ t('impl.viewPipeline') }}</button>
-            <button v-else class="btn btn-primary btn-sm" :data-testid="`impl-start-${r.id}`" @click="openStart(r)">
-              {{ t('impl.start') }}
-            </button>
+    <div v-else-if="!rows.length" class="card bg-base-100 shadow-sm">
+      <div class="card-body p-8 text-center text-sm text-base-content/50">
+        {{ t('impl.emptyGuide') }}
+        <DeniedButton
+          class="btn btn-xs btn-ghost text-primary mt-2"
+          :denied="!canCreate"
+          :denied-reason="deniedText"
+          @click="router.push('/implementation/new')"
+        >{{ t('impl.newRun') }}</DeniedButton>
+      </div>
+    </div>
+    <div v-else class="flex flex-col gap-2">
+      <div
+        v-for="r in filtered"
+        :key="r.id"
+        class="card bg-base-100 shadow-sm hover:bg-base-200/40 transition-colors cursor-pointer"
+        tabindex="0"
+        :aria-label="t('impl.viewRun', { key: r.key || `#${r.id}` })"
+        @click="openRun(r)"
+        @keydown.enter="openRun(r)"
+      >
+        <div class="card-body p-4 gap-1.5">
+          <div class="flex items-center gap-2 flex-wrap">
+            <KeyBadge>{{ r.key || `#${r.id}` }}</KeyBadge>
+            <span class="font-medium text-sm truncate max-w-72" :title="runTitle(r)">{{ runTitle(r) }}</span>
+            <span v-if="r.sr_key" class="badge badge-ghost badge-xs font-mono" :title="r.sr_title">{{ r.sr_key }}</span>
+            <span class="badge badge-outline badge-xs">spec v{{ r.spec_version }}</span>
+            <span class="text-xs text-base-content/50">{{ r.repo_name }}</span>
+            <StatusBadge size="sm" :name="pipelineStatusName(r.status)" :cls="pipelineStatusBadgeClass(r.status)" />
+            <span class="ml-auto text-xs text-base-content/40 font-mono truncate max-w-48 hidden lg:inline" :title="r.branch_name">{{ r.branch_name }}</span>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap text-xs text-base-content/50">
+            <span class="font-mono">{{ r.executor }}</span>
+            <span>·</span>
+            <span>{{ r.created_by }}</span>
+            <span>·</span>
+            <span :title="r.created_at">{{ fmtDate(r.created_at) }}</span>
+            <template v-if="isLive(r.status)">
+              <span>·</span>
+              <span class="flex items-center gap-1">
+                <span class="loading loading-spinner loading-xs"></span>{{ t('pd.inProgress') }}
+              </span>
+            </template>
+            <template v-else-if="diffCount(r) > 0">
+              <span>·</span>
+              <span class="text-success">+{{ diffAdds(r) }}</span>
+              <span class="text-error">−{{ diffDels(r) }}</span>
+              <span>{{ t('impl.filesN', { n: diffCount(r) }) }}</span>
+            </template>
           </div>
         </div>
       </div>
-    </template>
-
-    <div v-else class="card bg-base-100 shadow-sm">
-      <div class="card-body p-6 text-sm text-base-content/50 text-center">
-        {{ t('impl.emptyGuide') }}
-        <router-link class="btn btn-xs btn-ghost text-primary" to="/workflows">{{ t('impl.goWorkflows') }}</router-link>
-      </div>
     </div>
-
-    <!-- Dispatch confirm: branch + executor (the existing /pipelines contract) -->
-    <AppModal :open="!!target" :title="t('impl.startTitle', { shard: target?.title || '' })" @close="target = null">
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">{{ t('impl.branchLegend') }}</legend>
-        <input v-model="branch" class="input input-bordered w-full font-mono text-xs" data-testid="impl-branch">
-      </fieldset>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">{{ t('impl.executorLegend') }}</legend>
-        <div v-if="executors.length">
-          <select v-model="executor" class="select select-bordered w-full" data-testid="impl-executor">
-            <option v-for="e in executors" :key="e.name" :value="e.name">{{ e.name }}</option>
-          </select>
-        </div>
-        <p v-else class="text-xs text-warning">{{ t('impl.noExecutor') }}</p>
-      </fieldset>
-      <div class="modal-action">
-        <button class="btn" @click="target = null">{{ t('common.cancel') }}</button>
-        <button class="btn btn-primary" :disabled="!executor || busy" data-testid="impl-confirm" @click="confirmStart">
-          <span v-if="busy" class="loading loading-spinner loading-sm"></span>{{ t('impl.start') }}
-        </button>
-      </div>
-    </AppModal>
   </div>
 </template>
+
+<script setup lang="ts">
+// Implementation runs list (2026-11-22 redesign): one card per pipeline RUN — no draft
+// state, live/finished only; the 11 backend statuses collapse into the filter
+// vocabulary (running / review / done) while each card keeps its exact status badge
+// (labels.ts pipelineStatus*, single source). Row card = entry (2026-11-20 ruling) →
+// the nested-key workbench /projects/:pkey/pipelines/:plkey; ?status= is shareable.
+// Dispatch lives in the /implementation/new wizard; the old per-shard start modal retired.
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { listPipelines, type Pipeline } from '../api/pipelines'
+import { useAsyncPage } from '../ui/useAsyncPage'
+import { usePolling } from '../ui/usePolling'
+import { pipelineUrl } from '../ui/entityKeys'
+import { pipelineStatusName, pipelineStatusBadgeClass, rbacDeniedText } from '../ui/labels'
+import { fmtDate } from '../ui/format'
+import PageSkeleton from '../ui/PageSkeleton.vue'
+import ErrorState from '../ui/ErrorState.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
+import KeyBadge from '../ui/KeyBadge.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
+import { useAuth } from '../stores/auth'
+
+const { t } = useI18n()
+const auth = useAuth()
+const route = useRoute()
+const router = useRouter()
+// The backend requires entity:write to dispatch a pipeline (same gate as the wizard)
+const canCreate = computed(() => auth.can('entity:write'))
+const deniedText = rbacDeniedText(['entity:write'])
+
+// ---------- Status grouping: the page's two-state vocabulary ----------
+// live (queued→reporting, paused included — resumable, not terminal) / review / done.
+const LIVE = ['queued', 'dispatching', 'coding', 'testing', 'reporting', 'paused']
+const isLive = (s: string) => LIVE.includes(s)
+
+const FILTERS = ['all', 'running', 'review', 'done'] as const
+type Filter = (typeof FILTERS)[number]
+const FILTER_LABEL: Record<Filter, string> = { all: 'All', running: 'Running', review: 'Review', done: 'Done' }
+
+function groupOf(s: string): Filter {
+  if (s === 'waiting_review') return 'review'
+  if (isLive(s)) return 'running'
+  return 'done'
+}
+
+const filter = ref<Filter>('all')
+const keyword = ref('')
+
+function setFilter(f: Filter) {
+  filter.value = f
+  Promise.resolve(router.replace({ query: f === 'all' ? {} : { status: f } })).catch(() => {})
+}
+
+const { data, loading, error, reload } = useAsyncPage(async () => {
+  const { data } = await listPipelines({ _silent: true })
+  return (data?.pipelines || []) as Pipeline[]
+})
+const rows = computed(() => data.value || [])
+
+const filtered = computed(() => {
+  const kw = keyword.value.toLowerCase()
+  return rows.value.filter((r) => {
+    if (filter.value !== 'all' && groupOf(r.status) !== filter.value) return false
+    if (!kw) return true
+    return `${runTitle(r)} ${r.branch_name} ${r.repo_name || ''} ${r.key || ''}`.toLowerCase().includes(kw)
+  })
+})
+
+// Card copy: the shard title when present, else the feature title (legacy full-spec runs)
+function runTitle(r: Pipeline): string {
+  return r.sr_title || r.feature_title || `#${r.feature_id}`
+}
+
+// +n/−m summary from the persisted diff_stat (terminal rows; live rows show the spinner)
+function parsedDiff(r: Pipeline): { path: string; add: number; del: number }[] {
+  if (!r.diff_stat) return []
+  try {
+    const v = JSON.parse(r.diff_stat)
+    return Array.isArray(v) ? v : []
+  } catch {
+    return []
+  }
+}
+const diffCount = (r: Pipeline) => parsedDiff(r).length
+const diffAdds = (r: Pipeline) => parsedDiff(r).reduce((n, f) => n + (f.add || 0), 0)
+const diffDels = (r: Pipeline) => parsedDiff(r).reduce((n, f) => n + (f.del || 0), 0)
+
+// Card = entry (2026-11-20 ruling): navigate to the nested-key workbench route
+async function openRun(r: Pipeline) {
+  const url = await pipelineUrl(r.id)
+  if (url) router.push(url)
+}
+
+// 10s silent polling only while any run is live; an all-terminal list never polls
+// (Implementation precedent). data ref assignment keeps the four-state plumbing intact.
+const polling = usePolling(async () => {
+  try {
+    const { data: d } = await listPipelines({ _silent: true })
+    data.value = (d?.pipelines || []) as Pipeline[]
+    if (!data.value.some((r) => isLive(r.status))) polling.stop()
+  } catch {
+    throw new Error('poll failed') // base handles backoff/degradation
+  }
+}, { interval: 10_000 })
+
+onMounted(() => {
+  const q = String(route.query.status || '')
+  if ((FILTERS as readonly string[]).includes(q) && q !== 'all') filter.value = q as Filter
+})
+
+// The list lands async (useAsyncPage), so the live-check rides a rows watch rather than
+// onMounted: start polling the moment a live row first appears; the poll fn stops itself
+// when the list turns all-terminal.
+watch(rows, (rs) => {
+  if (rs.some((r) => isLive(r.status)) && !polling.active.value) polling.start()
+}, { immediate: true })
+</script>

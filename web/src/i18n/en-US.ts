@@ -296,7 +296,7 @@ export default {
   // the 2026-11-20 docs unification — this namespace keeps only the executions-tab keys)
   sysreq: {
     execTab: 'Executions',
-    execNew: 'New Pipeline',
+    execNew: 'Start Implementation',
     execColPipeline: 'Pipeline', execColStage: 'Stage', execColStatus: 'Status', execColTime: 'Time',
     execEmpty: 'No pipelines for this feature yet — dispatch the finalized spec to an agent for coding, tests and report.',
     execLoadFailed: 'Failed to load pipelines', retry: 'Retry',
@@ -376,13 +376,15 @@ export default {
 
   // Implementation page (/implementation, dev module 2026-11-19): my assigned system requirements + dispatch
   impl: {
-    scopeHint: 'Showing only system requirements visible to you (ordinary roles see their own assignments).',
-    start: 'Start', viewPipeline: 'View progress', startTitle: 'Implement "{shard}"',
-    branchLegend: 'Target branch', executorLegend: 'Executor', noExecutor: 'No executor available (check the CLI configuration in settings)',
-    dispatchedToast: '"{shard}" dispatched',
-    noPipeline: 'Not dispatched', pipelineRunning: 'Running', pipelineReview: 'Awaiting review', pipelineSuccess: 'Done', pipelineFailed: 'Failed', pipelinePaused: 'Paused',
-    emptyGuide: 'No implementation tasks assigned to you yet — assigned system requirements land here.',
-    goWorkflows: 'Go to workflows',
+    subtitle: 'All implementation runs; live ones refresh automatically',
+    newRun: 'Start implementation',
+    filterAll: 'All', filterRunning: 'Running', filterReview: 'Awaiting review', filterDone: 'Finished',
+    searchPh: 'Search title / branch / repo', searchAria: 'Search implementation runs',
+    viewRun: 'View run {key}',
+    filesN: '{n} files',
+    runningSummary: '{dur} elapsed · {file}',
+    finishedSummary: '+{add} −{del} · {n} files · {time}',
+    emptyGuide: 'No implementation runs yet — click "Start implementation" and pick a finalized system requirement.',
   },
   // Unified docs browser (docs-unification 2026-11-20): one table+detail for BOTH doc categories —
   // system requirements (spec, /system-requirements) and tasks (plan, /tasks). A system requirement
@@ -752,10 +754,13 @@ export default {
     monthlyWorkflows: 'Workflows done per month (this month)', chatbotWeekly: 'Chatbot weekly active sessions',
     monthWorkflow: '{month}: {count} workflows done',
   },
-  // Features list + PRD kickoff three-step dialog (i18n P1 Task 2)
+  // Features list + create page (2026-11-21 copy/UX pass: the two create entries merged
+  // into the /features/new page; zh entity/sprint wording changed, en values unchanged)
   feat: {
     viewFeature: 'View feature {key} {title}',
     kickoff: 'Start with PRD', create: 'New Feature',
+    newPageTitle: 'New Feature', newPageSubtitle: 'Fill in manually or start from a PRD — both create the same feature',
+    tabManual: 'Manual entry', back: 'Back to list',
     // Scale-readiness D5: server q matches the title only (the former client predicate
     // also matched project_name) — placeholder + aria follow suit
     searchPh: 'Search title', searchAria: 'Search features',
@@ -815,6 +820,7 @@ export default {
   tc: {
     create: 'New Test Case', searchPh: 'Search title / feature',
     colTitle: 'Title', colRequirement: 'Requirement', colResult: 'Result', colEnv: 'Env',
+    detailTitle: 'Case Detail', viewCase: 'View case {key} {title}',
     edit: 'Edit', pass: 'Pass', fail: 'Fail',
     moreAria: 'More actions', more: 'More ▾', actions: 'Actions', del: 'Delete',
     emptyGuide: 'No test cases yet — workflow B6 generates them automatically, or',
@@ -1267,8 +1273,8 @@ export default {
   },
   // Pipeline new wizard (i18n P1 Task 4): 4-step dispatch flow
   pn: {
-    title: 'New Pipeline',
-    subtitle: 'Dispatch the finalized spec to an Agent that codes, tests, and reports',
+    title: 'Start Implementation',
+    subtitle: 'Pick a finalized system requirement and dispatch it to an Agent that codes, tests, and reports',
     stateGate: 'Feature #{id} "{title}" is currently {state}; only planned / implementing can be dispatched. Advance the state first.',
     featuresLoadFailed: 'Failed to load features: {msg}',
     retry: 'Retry',
@@ -1345,9 +1351,23 @@ export default {
     retry: 'Retry',
     tabLogs: 'Logs',
     tabTests: 'Tests',
-    tabDiff: 'Changes & Write-back',
+    tabFiles: 'Files',
     noTestReport: 'No test report produced yet',
-    diffLockedTitle: 'Available once the write-back stage begins',
+    filesLive: 'Live list (updates as the agent writes; the change stat is final)',
+    filesFinal: 'Change stat ({n} files)',
+    filesPushed: 'Pushed', filesNotPushed: 'Not pushed',
+    filePickHint: 'Pick a file on the left to view its changes',
+    fileEmptyList: 'No file changes yet — files appear here once the agent writes them',
+    fileStatusA: 'Added', fileStatusM: 'Modified', fileStatusD: 'Deleted',
+    fileWriting: 'Writing',
+    fileImmersive: 'Immersive',
+    fileImmersiveTitle: 'Toggle the VSCode-style viewer (~2-3MB on first load)',
+    fileViewDiff: 'Diff', fileViewNew: 'New file', fileViewOld: 'Old file',
+    fileBinary: 'Binary file, no inline view',
+    fileTruncated: 'Over 1MB, truncated',
+    fileGone: 'Workspace archived; changes are no longer viewable',
+    fileLiveBanner: 'Implementation in progress; contents may still change',
+    fileLoadFailed: 'Failed to load file contents',
     staleHeartbeat: 'Lost connection to the agent; retrying…',
     degraded: 'Connection lost; retrying on the next poll…',
     collapsed: '{n} rows collapsed (showing the latest {cap})',

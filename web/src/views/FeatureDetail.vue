@@ -143,7 +143,7 @@
                     v-if="tab === 'exec'"
                     class="btn btn-xs btn-primary"
                     :title="t('fd.execNewTitle', { key: feature.key })"
-                    @click="router.push(`/pipelines/new?feature=${feature.key}`)"
+                    @click="router.push(`/implementation/new?feature=${feature.key}`)"
                   >{{ t('sysreq.execNew') }}</button>
                 </div>
               </div>
@@ -197,8 +197,8 @@
               <!-- Executions tab (sidebar IA §4): self-contained step-3 component (own fetch +
                    5s polling; the polling lifecycle rides this v-if mount/unmount, :key=fid
                    remount covers the feature-switch reset). The create entry emits upward —
-                   the shell keeps routing to /pipelines/new?feature=<feature key>. -->
-              <ExecTab v-if="tab === 'exec'" :key="String(fid)" :feature-id="fid" @open-create="router.push(`/pipelines/new?feature=${feature.key}`)" />
+                   the shell keeps routing to /implementation/new?feature=<feature key>. -->
+              <ExecTab v-if="tab === 'exec'" :key="String(fid)" :feature-id="fid" @open-create="router.push(`/implementation/new?feature=${feature.key}`)" />
             </div>
           </div>
         </div>
