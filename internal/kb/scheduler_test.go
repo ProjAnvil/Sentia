@@ -1,0 +1,269 @@
+package kb
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ProjAnvil/kbcli/engine"
+
+	"sentia/internal/model"
+	"sentia/internal/store"
+)
+
+// fakeEngine records writes so the scheduler's "no change, no write" contract
+// is observable. Index can be held open to prove a rebuild never blocks a
+// concurrent search.
+type fakeEngine struct {
+	mu           sync.Mutex
+	states       []engine.KBStatus
+	updates      int
+	indexes      int
+	searches     int
+	blockIndex   chan struct{}
+	indexStarted chan struct{}
+}
+
+func (f *fakeEngine) Status(context.Context, []engine.KB, engine.StatusRequest) ([]engine.KBStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]engine.KBStatus(nil), f.states...), nil
+}
+
+func (f *fakeEngine) Update(context.Context, engine.KB, string, string, func(engine.Progress)) (engine.IndexInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updates++
+	return engine.IndexInfo{Chunks: 7, Changed: 1, BuiltAt: time.Now().UTC()}, nil
+}
+
+func (f *fakeEngine) Index(context.Context, engine.KB, engine.IndexOptions, func(engine.Progress)) (engine.IndexInfo, error) {
+	f.mu.Lock()
+	f.indexes++
+	if f.indexStarted != nil {
+		close(f.indexStarted)
+		f.indexStarted = nil
+	}
+	block := f.blockIndex
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	return engine.IndexInfo{Chunks: 9}, nil
+}
+
+func (f *fakeEngine) Search(context.Context, engine.SearchRequest) (engine.SearchOutcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searches++
+	return engine.SearchOutcome{}, nil
+}
+
+func (f *fakeEngine) counts() (updates, indexes, searches int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.updates, f.indexes, f.searches
+}
+
+func (f *fakeEngine) holdIndex(block chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blockIndex = block
+	f.indexStarted = make(chan struct{})
+}
+
+func (f *fakeEngine) releaseIndex() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.blockIndex != nil {
+		close(f.blockIndex)
+		f.blockIndex = nil
+	}
+}
+
+func (f *fakeEngine) started() chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.indexStarted
+}
+
+func (f *fakeEngine) setStates(states ...engine.KBStatus) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.states = states
+}
+
+// schedulerFixture wires a store, a base/index pair and programmable engine.
+func schedulerFixture(t *testing.T) (*Scheduler, *fakeEngine, *store.Store, int64, string, engine.KB) {
+	t.Helper()
+	st, err := store.OpenPlain(t.TempDir()+"/scheduler.db", nil)
+	if err != nil {
+		t.Fatalf("OpenPlain: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve root: %v", err)
+	}
+	index := model.KBIndex{RootPath: root, Kind: "user", RootProjectID: 7}
+	if err := st.DB().Create(&index).Error; err != nil {
+		t.Fatalf("create index: %v", err)
+	}
+	base := model.KBBase{ProjectID: 7, IndexID: index.ID, Name: "scv", Origin: "manual"}
+	if err := st.DB().Create(&base).Error; err != nil {
+		t.Fatalf("create base: %v", err)
+	}
+
+	eng := &fakeEngine{}
+	kb := engine.KB{ID: "base-" + itoa64ForTest(base.ID), Root: root}
+	settings := func(*store.Store, int64) (engine.IndexOptions, engine.QueryOptions, []engine.Issue, error) {
+		return engine.IndexOptions{Profile: engine.ProfileLite}, engine.QueryOptions{
+			IntentMode: engine.IntentDeepRAG,
+		}, nil, nil
+	}
+	rootOf := func(int64) (string, error) { return root, nil }
+	kbs := func(*store.Store, int64) ([]engine.KB, error) { return []engine.KB{kb}, nil }
+	sched := NewScheduler(st, eng, rootOf, settings, kbs)
+	return sched, eng, st, base.ID, root, kb
+}
+
+func itoa64ForTest(v int64) string {
+	return strconv.FormatInt(v, 10)
+}
+
+func schedulerStatusState(kbID string, state engine.KBState, changed []string) engine.KBStatus {
+	return engine.KBStatus{KB: kbID, State: state, Changed: changed, Index: engine.IndexInfo{Chunks: 5}}
+}
+
+func TestSchedulerNoUpdateWithoutChange(t *testing.T) {
+	sched, eng, st, _, _, kb := schedulerFixture(t)
+	eng.setStates(schedulerStatusState(kb.ID, engine.KBReady, nil))
+
+	result, err := sched.SyncNow(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("SyncNow: %v", err)
+	}
+	if result.Updates != 0 {
+		t.Fatalf("updates = %d, want 0 for an unchanged KB", result.Updates)
+	}
+	updates, _, _ := eng.counts()
+	if updates != 0 {
+		t.Fatalf("engine.Update calls = %d, want 0", updates)
+	}
+	var row model.KBIndex
+	if err := st.DB().First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.SyncedAt != nil {
+		t.Fatalf("unchanged KB must not be stamped as synced")
+	}
+}
+
+func TestSchedulerUpdatesOneChangedFile(t *testing.T) {
+	sched, eng, st, _, _, kb := schedulerFixture(t)
+	eng.setStates(schedulerStatusState(kb.ID, engine.KBReady, []string{"feature.md"}))
+
+	result, err := sched.SyncNow(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("SyncNow: %v", err)
+	}
+	if result.Updates != 1 {
+		t.Fatalf("updates = %d, want 1", result.Updates)
+	}
+	updates, indexes, _ := eng.counts()
+	if updates != 1 || indexes != 0 {
+		t.Fatalf("engine calls update/index = %d/%d, want 1/0", updates, indexes)
+	}
+	var row model.KBIndex
+	if err := st.DB().First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.SyncedAt == nil || row.Status != "ready" {
+		t.Fatalf("index row after update = %+v, want synced ready row", row)
+	}
+}
+
+func TestSchedulerConfigChangeMarksNeedsRebuild(t *testing.T) {
+	sched, eng, st, _, _, kb := schedulerFixture(t)
+	eng.setStates(schedulerStatusState(kb.ID, engine.KBStale, nil))
+
+	result, err := sched.SyncNow(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("SyncNow: %v", err)
+	}
+	if result.NeedsRebuild != 1 {
+		t.Fatalf("needs rebuild = %d, want 1", result.NeedsRebuild)
+	}
+	updates, indexes, _ := eng.counts()
+	if updates != 0 || indexes != 0 {
+		t.Fatalf("engine calls update/index = %d/%d, want 0/0 on config change", updates, indexes)
+	}
+	var row model.KBIndex
+	if err := st.DB().First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "needs_rebuild" {
+		t.Fatalf("index status = %q, want needs_rebuild", row.Status)
+	}
+}
+
+func TestSchedulerRebuildDoesNotBlockSearch(t *testing.T) {
+	sched, eng, st, baseID, _, _ := schedulerFixture(t)
+	eng.holdIndex(make(chan struct{}))
+	defer eng.releaseIndex()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go sched.Start(ctx)
+
+	start := time.Now()
+	if err := sched.Rebuild(ctx, 7, baseID, 99); err != nil {
+		t.Fatalf("Rebuild: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("Rebuild waited %v for the writer, want a queue-only return", elapsed)
+	}
+	select {
+	case <-eng.started():
+	case <-time.After(2 * time.Second):
+		t.Fatal("manual rebuild never reached engine.Index")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := eng.Search(ctx, engine.SearchRequest{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Search during rebuild: %v", err)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("search waited for the rebuild writer")
+	}
+
+	var logs []model.AuditLog
+	if err := st.DB().Where("action = ?", "kb.rebuild").Find(&logs).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The audit is written when the queued rebuild finishes; unblock and wait
+	// for it before checking.
+	eng.releaseIndex()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := st.DB().Where("action = ?", "kb.rebuild").Find(&logs).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(logs) > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal(errors.New("kb.rebuild audit was not written"))
+}
