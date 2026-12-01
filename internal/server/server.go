@@ -26,6 +26,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/projanvil/langchain-golang/core/language"
 
+	"sentia/internal/agenttools"
 	"sentia/internal/chatbot"
 	"sentia/internal/codeprofile"
 	"sentia/internal/errcode"
@@ -47,7 +48,8 @@ import (
 
 type Server struct {
 	St            *store.Store
-	KB            kb.StatusService // KB status/sync/rebuild service; nil in tests that do not use KB endpoints
+	KB            kb.StatusService      // KB status/sync/rebuild service; nil in tests that do not use KB endpoints
+	KBSearch      agenttools.KBSearcher // retrieval seam shared by MCP and chat turns; nil when no engine is wired
 	Vault         *secrets.Vault
 	Engine        *workflow.Engine
 	Bot           *chatbot.Bot

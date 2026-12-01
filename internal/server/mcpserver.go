@@ -160,7 +160,17 @@ func (s *Server) projectManifestTools(srv *mcpserver.MCPServer) {
 				return mcp.NewToolResultError("[PERM_DENIED] authentication required"), nil
 			}
 			args := req.GetArguments()
-			deps := &agenttools.Deps{St: s.St, User: u, SessionID: 0}
+			// MCP callers may opt into one project (the chat surface sends it in
+			// the request body). No project means no KB search, never a guess.
+			projectID, _ := args["project_id"].(float64)
+			language, _ := args["language"].(string)
+			if language == "" {
+				language = "zh"
+			}
+			deps := &agenttools.Deps{
+				St: s.St, User: u, SessionID: 0, KB: s.KBSearch,
+				ProjectID: int64(projectID), StorageRoot: s.storageRoot(), Language: language,
+			}
 			res, denied := agenttools.RunGuarded(ctx, entry, deps, args)
 			detail, _ := json.Marshal(map[string]any{"tool": entry.Name, "args": args, "denied": denied})
 			s.St.AuditVia(u.ID, u.Name, "mcp.tool", "agent_tool", 0, string(detail), "mcp", "")

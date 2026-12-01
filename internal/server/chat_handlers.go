@@ -65,7 +65,12 @@ func (s *Server) handleChatMessages(c *fiber.Ctx) error {
 type chatRequestBody struct {
 	SessionID int64  `json:"session_id"`
 	Message   string `json:"message"`
-	Resume    *struct {
+	// ProjectID selects the knowledge bases of this turn; zero means no project
+	// was selected and kbcli_search returns actionable guidance.
+	ProjectID int64 `json:"project_id"`
+	// Language is the app locale ("zh-CN" / "en-US"), mapped to engine.Lang.
+	Language string `json:"language"`
+	Resume   *struct {
 		ThreadID string `json:"thread_id"`
 		Decision string `json:"decision"` // approve | reject
 	} `json:"resume"`
@@ -76,6 +81,15 @@ type chatRequestBody struct {
 // Any miss falls back to the plain streaming path (degradation D6 unchanged).
 func (s *Server) agentCapable() bool {
 	return s.Bot.LLM.Available() && s.Bot.AgentModelReady()
+}
+
+// chatLang maps the app locale sent by the web client to an engine.Lang value.
+// Anything other than an English locale keeps Sentia's zh-first default.
+func chatLang(locale string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "en") {
+		return "en"
+	}
+	return "zh"
 }
 
 // handleChat: SSE streaming Q&A. Prep is non-streaming; the answer streams —
@@ -126,14 +140,16 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 
 		switch {
 		case useAgent && isResume:
-			s.streamAgentResume(ctx, send, u, sessID, body.Resume.ThreadID, body.Resume.Decision, requestID)
+			s.streamAgentResume(ctx, send, u, sessID, body.Resume.ThreadID, body.Resume.Decision, requestID,
+				chatbot.TurnContext{ProjectID: body.ProjectID, Language: chatLang(body.Language), StorageRoot: s.storageRoot()})
 		case isResume:
 			// A pending confirmation whose agent surface vanished (settings changed
 			// mid-pause): the thread cannot resume — tell the client instead of
 			// silently running the plain path with an empty message.
 			send("error", map[string]any{"error": "agent unavailable, confirmation expired — start again", "code": "INTERNAL_ERROR"})
 		case useAgent:
-			s.streamAgentAsk(ctx, send, u, sessID, msg, requestID)
+			s.streamAgentAsk(ctx, send, u, sessID, msg, requestID,
+				chatbot.TurnContext{ProjectID: body.ProjectID, Language: chatLang(body.Language), StorageRoot: s.storageRoot()})
 		default:
 			s.streamPlain(ctx, send, u, sessID, msg)
 		}
@@ -162,7 +178,7 @@ func (s *Server) streamPlain(ctx context.Context, send func(string, any), u *mod
 // streamAgentAsk runs one full agent turn: retrieval meta first (the prep behind the
 // user prompt), then the live tool/text events, then done — carrying confirmation
 // when the run paused.
-func (s *Server) streamAgentAsk(ctx context.Context, send func(string, any), u *model.User, sessID int64, msg, requestID string) {
+func (s *Server) streamAgentAsk(ctx context.Context, send func(string, any), u *model.User, sessID int64, msg, requestID string, tc chatbot.TurnContext) {
 	citations, _, err := s.Bot.PrepareMeta(u, msg, sessID)
 	if err == nil {
 		mem, _ := s.Bot.MemorySummaryText(sessID)
@@ -171,7 +187,7 @@ func (s *Server) streamAgentAsk(ctx context.Context, send func(string, any), u *
 	_ = s.Bot.AppendMessage(sessID, "user", msg)
 
 	events := agentSSE(send)
-	ans, log, err := s.Bot.RunAgentTurn(ctx, u, sessID, msg, requestID, events)
+	ans, log, err := s.Bot.ForTurn(tc).RunAgentTurn(ctx, u, sessID, msg, requestID, events)
 	if err != nil {
 		s.sendStreamError(send, err)
 		return
@@ -185,9 +201,9 @@ func (s *Server) streamAgentAsk(ctx context.Context, send func(string, any), u *
 
 // streamAgentResume continues a paused confirmation: the turn's follow-up events
 // stream through the same surface and fold back into the paused assistant message.
-func (s *Server) streamAgentResume(ctx context.Context, send func(string, any), u *model.User, sessID int64, thread, decision, requestID string) {
+func (s *Server) streamAgentResume(ctx context.Context, send func(string, any), u *model.User, sessID int64, thread, decision, requestID string, tc chatbot.TurnContext) {
 	events := agentSSE(send)
-	ans, log, err := s.Bot.ResumeAgentTurn(ctx, u, sessID, thread, decision, requestID, events)
+	ans, log, err := s.Bot.ForTurn(tc).ResumeAgentTurn(ctx, u, sessID, thread, decision, requestID, events)
 	if err != nil {
 		s.sendStreamError(send, err)
 		return

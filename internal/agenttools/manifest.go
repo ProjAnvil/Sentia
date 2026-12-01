@@ -111,6 +111,15 @@ type Deps struct {
 	// Events is the live SSE surface (nullable): policy-allow inline executions
 	// emit their own tool_start/tool_end through it, same as graph-run tools.
 	Events Events
+	// KB is the injected retrieval seam (nil = actionable tool failure).
+	KB KBSearcher
+	// ProjectID selects the knowledge bases searched in this turn. Zero means
+	// no project was selected; the handler fails rather than guessing.
+	ProjectID int64
+	// StorageRoot is the effective storage root of this turn (storage.dataDir wins).
+	StorageRoot string
+	// Language is an engine.Lang value ("zh" or "en") from the chat request's locale.
+	Language string
 }
 
 // Events is the SSE emission surface the tool builder reports through.

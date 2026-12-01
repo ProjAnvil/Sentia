@@ -12,6 +12,7 @@ import (
 
 	"github.com/projanvil/langchain-golang/core/language"
 
+	"sentia/internal/agenttools"
 	"sentia/internal/graph"
 	"sentia/internal/llm"
 	"sentia/internal/model"
@@ -34,6 +35,28 @@ type Bot struct {
 	// NewModel overrides the settings-page ChatModel construction (tests inject a
 	// scripted model; nil = perception.NewChatModel).
 	NewModel func() (language.ChatModel, error)
+	// KB is the process-wide retrieval seam wired at startup (nil in tests that
+	// do not exercise kbcli_search). buildRunner projects it into tool Deps.
+	KB agenttools.KBSearcher
+	// turn carries the per-request context copied by ForTurn; it is never stored
+	// on the shared Bot, so concurrent chat turns cannot overwrite each other.
+	turn TurnContext
+}
+
+// TurnContext is the per-request retrieval context of one agent turn.
+type TurnContext struct {
+	ProjectID   int64
+	StorageRoot string
+	Language    string
+}
+
+// ForTurn returns a shallow copy of the bot bound to one chat request. The
+// shared instance is untouched, so request-scoped project/locale values stay
+// private to this turn.
+func (b *Bot) ForTurn(tc TurnContext) *Bot {
+	copyBot := *b
+	copyBot.turn = tc
+	return &copyBot
 }
 
 func New(st *store.Store, p llm.Provider, g *graph.Graph) *Bot {
