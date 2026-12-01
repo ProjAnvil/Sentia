@@ -1,0 +1,113 @@
+// KB client for the kbcli-backed endpoints (S2). All calls ride the shared api
+// instance so the response envelope is unwrapped once and error codes map to
+// i18n the same way as every other Sentia endpoint.
+import { api } from './http'
+
+export interface KBDiscoverCandidate {
+  path: string
+  source: 'home' | 'storage'
+}
+
+export interface KBDiscoverResponse {
+  candidates: KBDiscoverCandidate[]
+}
+
+export interface SCVRepo {
+  name: string
+  path: string
+  head: string
+  added: boolean
+}
+
+export interface SCVSource {
+  home: string
+  analysis: string
+  repos_dir: string
+  repos: SCVRepo[]
+}
+
+export interface SCVResponse extends SCVSource {
+  sources: SCVSource[]
+}
+
+export interface KBBase {
+  id: number
+  project_id: number
+  index_id: number
+  name: string
+  origin: string
+  added_by: number
+  added_at: string
+}
+
+export interface KBStatusView {
+  kb: string
+  status: string
+  chunks: number
+  built_at: string
+  changed_files: number
+  last_error?: string
+  material_hash?: string
+  indexed_hash?: string
+  hash_mismatch: boolean
+}
+
+export interface KBStatusResponse {
+  statuses: KBStatusView[]
+  interval_minutes: number
+}
+
+export interface KBVerifyResponse {
+  statuses: KBStatusView[]
+}
+
+export interface KBRebuildResult {
+  accepted: boolean
+  kb_id: number
+}
+
+export interface KBSyncResult {
+  Changes: number
+  Updates: number
+  NeedsRebuild: number
+  Files: number
+  Duration: number
+}
+
+export interface KBMaterializeResult {
+  features: number
+  files: number
+}
+
+export interface AddKBBaseInput {
+  project_id: number
+  name: string
+  root: string
+  origin?: string
+}
+
+export const discoverKBs = () => api.get<KBDiscoverResponse>('/kb/discover')
+
+export const listSCVRepos = () => api.get<SCVResponse>('/repos/scv')
+
+export const addKBBase = (input: AddKBBaseInput) => api.post<KBBase>('/kb/bases', input)
+
+export const removeKBBase = (id: number) => api.delete<{ ok: boolean }>(`/kb/bases/${id}`)
+
+export const rebuildKB = (projectId: number, kbId: number) =>
+  api.post<KBRebuildResult>('/kb/rebuild', { project_id: projectId, kb_id: kbId })
+
+export const getKBStatus = (projectId: number) =>
+  api.get<KBStatusResponse>('/kb/status', { params: { project_id: projectId } })
+
+export const syncKB = (projectId: number) =>
+  api.post<KBSyncResult>('/kb/sync', { project_id: projectId })
+
+export const setKBSchedule = (projectId: number, minutes: number) =>
+  api.put('/kb/schedule', { project_id: projectId, minutes })
+
+export const verifyKB = (projectId: number) =>
+  api.post<KBVerifyResponse>('/kb/verify', { project_id: projectId })
+
+export const materializeKB = (projectId: number) =>
+  api.post<KBMaterializeResult>('/kb/materialize', { project_id: projectId })
