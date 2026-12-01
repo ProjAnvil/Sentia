@@ -189,6 +189,10 @@ func (s *Store) migrateBase() error {
 		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from app_agent_pipelines)
 		&model.KnowledgeRecord{}, // immutable knowledge archive (knowledge-archive spec §4.1)
 		&model.PRDDocument{},     // PRD source files + extraction products (PRD multiformat spec §2)
+		// kbcli engine integration (2026-12-01): project KB bases, directory indexes,
+		// the change outbox, the materialized-file manifest and project settings/schedule.
+		&model.KBBase{}, &model.KBIndex{}, &model.KBChange{},
+		&model.KBMaterialized{}, &model.KBSettings{}, &model.KBSchedule{},
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
