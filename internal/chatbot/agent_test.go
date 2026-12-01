@@ -8,9 +8,11 @@ package chatbot
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/language"
 	"github.com/projanvil/langchain-golang/core/messages"
 	"github.com/projanvil/langchain-golang/core/runnables"
@@ -99,6 +101,34 @@ func toolCallMsg(name string, args map[string]any) messages.Message {
 // request tool (the only write path — RiskWrite entries are not graph tools).
 func requestWriteMsg(operation string, args map[string]any) messages.Message {
 	return toolCallMsg("sentia_request_write", map[string]any{"operation": operation, "args": args})
+}
+
+func TestAgentSystemPromptIncludesGroundingAndFileTools(t *testing.T) {
+	b, _, u := agentFixture(t, &scriptedModel{})
+	prompt := b.ForTurn(TurnContext{Language: "en"}).agentSystemPrompt(u)
+
+	if !strings.Contains(prompt, engine.GroundingPrompt(engine.LangEn)) {
+		t.Fatal("English system prompt must contain kbcli's grounding rules")
+	}
+	for _, want := range []string{
+		"kbcli_search", "sentia_read_file", "sentia_grep",
+		"[n]", "scv/repos/", "sentia_request_write", "PERMISSION_DENIED",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("system prompt missing %q: %s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, engine.GroundingPrompt(engine.LangZh)) {
+		t.Fatal("an English turn must not append the Chinese grounding rules")
+	}
+
+	zhPrompt := b.ForTurn(TurnContext{Language: "zh"}).agentSystemPrompt(u)
+	if !strings.Contains(zhPrompt, engine.GroundingPrompt(engine.LangZh)) {
+		t.Fatal("Chinese system prompt must contain kbcli's grounding rules")
+	}
+	if !strings.Contains(zhPrompt, "sentia_request_write") {
+		t.Fatal("the existing workflow instructions must remain in the Chinese prompt")
+	}
 }
 
 func TestEventsRecorderPersistsKBStagesAndEvidence(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/language"
 	"github.com/projanvil/langchain-golang/core/messages"
 	coretools "github.com/projanvil/langchain-golang/core/tools"
@@ -219,6 +220,22 @@ Rules:
 - Never claim a write happened before its result reaches you.
 - If a tool returns PERMISSION_DENIED or REQUEST_REJECTED, do not retry: call sentia_guide_approval, tell the user who holds the permission (name + role), and suggest contacting them.
 - Answer in the user's language; keep the [n] citation marks when you use the provided material context.
+`)
+	// kbcli owns the grounding rules; Sentia only adds how its own tools are
+	// used to verify the evidence. The workflow above stays byte-identical.
+	lang := engine.LangZh
+	if b.turn.Language == string(engine.LangEn) {
+		lang = engine.LangEn
+	}
+	sb.WriteString("\n\n")
+	sb.WriteString(engine.GroundingPrompt(lang))
+	sb.WriteString(`
+Sentia evidence workflow:
+- Call kbcli_search first for questions about project material; it returns one ranked evidence list with [n] numbers.
+- Use sentia_read_file to open the exact evidence lines before quoting them.
+- Use sentia_grep for identifiers and symbols in the allowed knowledge bases.
+- [n] in your answer maps to the evidence number from kbcli_search.
+- When SCV analysis evidence needs real source, inspect <storageRoot>/scv/repos/<repo>/ with sentia_grep and sentia_read_file.
 `)
 	return sb.String()
 }
