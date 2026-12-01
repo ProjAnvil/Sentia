@@ -37,6 +37,16 @@ type SettingsAdapter func(st *store.Store, projectID int64) (engine.IndexOptions
 // MaterializeFunc regenerates the documents of one feature on disk.
 type MaterializeFunc func(*store.Store, string, int64) ([]KBMaterializedFile, error)
 
+// StatusService is the slice of the scheduler the HTTP layer needs. Keeping
+// it an interface lets handler tests drive statuses without loading models.
+type StatusService interface {
+	Statuses(context.Context, int64, bool) ([]engine.KBStatus, error)
+	SyncNow(context.Context, int64) (SyncResult, error)
+	Rebuild(context.Context, int64, int64, int64) error
+}
+
+var _ StatusService = (*Scheduler)(nil)
+
 // SyncResult reports one poll's work for logging and audit.
 type SyncResult struct {
 	Changes      int
@@ -117,6 +127,29 @@ func (s *Scheduler) Start(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// Statuses asks the engine for one status per KB of a project. Deep asks the
+// engine to hash every supported file; the periodic poll stays cheap.
+func (s *Scheduler) Statuses(ctx context.Context, projectID int64, deep bool) ([]engine.KBStatus, error) {
+	indexOpts, _, issues, err := s.settings(s.st, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if len(issues) > 0 {
+		return nil, errors.New("invalid KB settings: " + issues[0].Field)
+	}
+	kbs, err := s.kbs(s.st, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.engine.Status(ctx, kbs, engine.StatusRequest{
+		Profile:    indexOpts.Profile,
+		Embedder:   indexOpts.Embedder,
+		EmbedModel: indexOpts.EmbedModel,
+		Ingest:     indexOpts.Ingest,
+		Deep:       deep,
+	})
 }
 
 // projectIDs returns every project that owns a KB base; a project with no

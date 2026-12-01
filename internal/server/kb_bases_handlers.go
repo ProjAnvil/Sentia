@@ -82,6 +82,12 @@ func (s *Server) handleRebuildKB(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if s.KB == nil {
+		return errcode.Fail(c, errcode.KB_ENGINE_UNAVAILABLE)
+	}
+	if err := s.KB.Rebuild(c.Context(), body.ProjectID, body.KBID, u.ID); err != nil {
+		return errcode.FailWrap(c, err, errcode.KB_INDEX_FAILED, err)
+	}
 	s.St.Audit(u.ID, u.Name, "kb.rebuild", "kb", body.KBID,
 		"manual project="+itoa64(body.ProjectID))
 	return c.JSON(fiber.Map{"accepted": true, "kb_id": body.KBID})

@@ -30,6 +30,7 @@ import (
 	"sentia/internal/codeprofile"
 	"sentia/internal/errcode"
 	"sentia/internal/graph"
+	"sentia/internal/kb"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
 	"sentia/internal/logx"
@@ -46,6 +47,7 @@ import (
 
 type Server struct {
 	St            *store.Store
+	KB            kb.StatusService // KB status/sync/rebuild service; nil in tests that do not use KB endpoints
 	Vault         *secrets.Vault
 	Engine        *workflow.Engine
 	Bot           *chatbot.Bot
@@ -458,6 +460,11 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/kb/bases", s.handleAddKBBase)
 	api.Delete("/kb/bases/:id", s.handleDeleteKBBase)
 	api.Post("/kb/rebuild", s.handleRebuildKB)
+	api.Get("/kb/status", s.handleKBStatus)
+	api.Post("/kb/sync", s.handleKBSync)
+	api.Put("/kb/schedule", s.handleKBSchedule)
+	api.Post("/kb/verify", s.handleKBVerify)
+	api.Post("/kb/materialize", s.handleKBMaterialize)
 	// repo <-> Knot group associations (ADR 0003, maintained by Sentia). NOTE: deliberately still entity:write
 	// (+ project overlay) — the sidebar IA task S1 switched only the projects/repos/databases CRUD guards to
 	// material:write (spec §3/D4); this association surface keeps its historical overlay-writable behavior.

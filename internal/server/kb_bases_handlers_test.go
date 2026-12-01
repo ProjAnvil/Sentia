@@ -1,16 +1,33 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/gofiber/fiber/v2"
 
+	"sentia/internal/kb"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
+
+// kbBaseServiceStub keeps the rebuild route enqueueable in base-endpoint
+// tests without loading the engine.
+type kbBaseServiceStub struct{}
+
+func (*kbBaseServiceStub) Statuses(context.Context, int64, bool) ([]engine.KBStatus, error) {
+	return nil, nil
+}
+
+func (*kbBaseServiceStub) SyncNow(context.Context, int64) (kb.SyncResult, error) {
+	return kb.SyncResult{}, nil
+}
+
+func (*kbBaseServiceStub) Rebuild(context.Context, int64, int64, int64) error { return nil }
 
 // kbBaseTestUser creates a group user and, when role is non-empty, adds them
 // to the project with that project role.
@@ -52,7 +69,8 @@ func kbBaseAuditActions(t *testing.T, st *store.Store) map[string]bool {
 }
 
 func TestKBBaseEndpointsPermissions(t *testing.T) {
-	_, st, app, admin := designTestApp(t)
+	s, st, app, admin := designTestApp(t)
+	s.KB = &kbBaseServiceStub{}
 	if err := st.Seed(); err != nil {
 		t.Fatal(err)
 	}
