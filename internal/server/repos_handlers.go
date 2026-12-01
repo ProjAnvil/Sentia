@@ -186,12 +186,10 @@ func (s *Server) scvStructureHome() (home string, up bool) {
 var senseSem = make(chan struct{}, 3)
 
 func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
-	// Materials domain (sidebar IA spec §3/D4): repo CRUD was entity:write (+project overlay) — now
-	// material:write, global decision (admin + project_admin); the development narrowing is intentional (spec D4).
-	u, err := s.require(c, "material:write")
-	if err != nil {
-		return err
-	}
+	// Registration is allowed by the global material:write decision or, under the kbcli
+	// integration, by kb:add in the project the repo is attached to. Update and delete keep
+	// their material:write-only guards; the other materials CRUD surfaces are unchanged.
+	u := userOf(c)
 	var body struct {
 		model.Repo
 		Token string `json:"token"`
@@ -199,9 +197,11 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// (Overlay fallback removed with the material:write switch, same as handleCreateDatabase — spec §3/D4:
-	// the materials domain is one global decision; owner/maintainer overlays carry no material:write rows,
-	// so a project_admin registering a repo attached to a project must not be re-checked against entity:write.)
+	if !s.St.Allowed(u, "material:write") && !s.St.AllowedWithProject(u, "kb:add", body.ProjectID) {
+		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
+			fmt.Sprintf("material:write or kb:add %s %s", c.Method(), c.Path()))
+		return errcode.New(errcode.PERM_DENIED, "material:write or kb:add")
+	}
 	tokenEnc, err := s.Vault.Encrypt(body.Token)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)

@@ -164,3 +164,41 @@ func TestSeedPerceptionTemplate(t *testing.T) {
 		t.Fatal("perception 模板应指导调用 design_upsert_draft 工具")
 	}
 }
+
+// matrixAllowed reports whether a role/action row is allowed in the given matrix table.
+func matrixAllowed(t *testing.T, s *Store, model any, roleColumn, role, action string) bool {
+	t.Helper()
+	var n int64
+	if err := s.DB().Model(model).
+		Where(roleColumn+" = ? AND action = ? AND allowed = 1", role, action).Count(&n).Error; err != nil {
+		t.Fatalf("query %s for %s/%s: %v", roleColumn, role, action, err)
+	}
+	return n > 0
+}
+
+func TestSeedKBAddMatrix(t *testing.T) {
+	s := openSeedStore(t)
+	if err := s.Seed(); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+
+	globalRoles := []string{"admin", "project_admin", "product", "development", "testing", "operations", "architect"}
+	for _, role := range globalRoles {
+		want := role == "admin"
+		if got := matrixAllowed(t, s, &model.RoleMatrixEntry{}, "role", role, "kb:add"); got != want {
+			t.Errorf("global kb:add for %s = %v, want %v", role, got, want)
+		}
+	}
+
+	for _, role := range []string{"owner", "maintainer", "lead"} {
+		if got := matrixAllowed(t, s, &model.ProjectRoleMatrix{}, "project_role", role, "kb:add"); !got {
+			t.Errorf("project overlay kb:add for %s = false, want true", role)
+		}
+	}
+	if got := matrixAllowed(t, s, &model.ProjectRoleMatrix{}, "project_role", "lead", "kb:write"); !got {
+		t.Error("project overlay kb:write for lead = false, want true")
+	}
+	if got := matrixAllowed(t, s, &model.ProjectRoleMatrix{}, "project_role", "member", "kb:add"); got {
+		t.Error("project overlay kb:add for member = true, want false")
+	}
+}

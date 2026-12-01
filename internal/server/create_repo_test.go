@@ -21,6 +21,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/gofiber/fiber/v2"
 
+	"sentia/internal/model"
 	"sentia/internal/store"
 )
 
@@ -256,5 +257,77 @@ func TestRepoCloneTimeoutSeconds(t *testing.T) {
 		if got := repoCloneTimeoutSeconds(tt.in); got != tt.want {
 			t.Errorf("repoCloneTimeoutSeconds(%q) = %v, want %v", tt.in, got, tt.want)
 		}
+	}
+}
+
+// TestCreateRepoKbAddPermission: a project owner reaches repo registration through the
+// kb:add project overlay even without global material:write; update and delete stay
+// material:write, and a user outside the project cannot borrow the overlay.
+func TestCreateRepoKbAddPermission(t *testing.T) {
+	_, st, app, _ := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	project := &model.Project{Name: "kb-add-project"}
+	if err := st.CreateProject(project); err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	fixture := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fixture, "README.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	owner, err := st.CreateUser("kbadd-owner@test.local", "kbadd-owner", "pass123", false,
+		[]string{"product"}, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatalf("CreateUser owner: %v", err)
+	}
+	if err := st.SetProjectMember(project.ID, owner.ID, "owner"); err != nil {
+		t.Fatalf("SetProjectMember: %v", err)
+	}
+	token, err := st.CreateSession(owner.ID)
+	if err != nil {
+		t.Fatalf("CreateSession owner: %v", err)
+	}
+
+	code, raw := designReq(t, app, token, "POST", "/api/repos", map[string]any{
+		"name": "kb-add-svc", "url": fixture, "project_id": project.ID,
+	})
+	if code != fiber.StatusOK {
+		t.Fatalf("owner POST /api/repos = %d %s, want 200 via kb:add", code, raw)
+	}
+	created := map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil {
+		t.Fatalf("repo response %q is not JSON: %v", raw, err)
+	}
+	id, _ := created["id"].(float64)
+	if id <= 0 {
+		t.Fatalf("repo response has no id: %s", raw)
+	}
+
+	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/repos/%d", int64(id)),
+		map[string]any{"name": "renamed"})
+	if code != fiber.StatusForbidden {
+		t.Errorf("owner PUT /api/repos/%d = %d %s, want 403 (update stays material:write)", int64(id), code, raw)
+	}
+	code, raw = designReq(t, app, token, "DELETE", fmt.Sprintf("/api/repos/%d", int64(id)), nil)
+	if code != fiber.StatusForbidden {
+		t.Errorf("owner DELETE /api/repos/%d = %d %s, want 403 (delete stays material:write)", int64(id), code, raw)
+	}
+
+	outsider, err := st.CreateUser("kbadd-outsider@test.local", "kbadd-outsider", "pass123", false,
+		[]string{"product"}, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatalf("CreateUser outsider: %v", err)
+	}
+	outsiderToken, err := st.CreateSession(outsider.ID)
+	if err != nil {
+		t.Fatalf("CreateSession outsider: %v", err)
+	}
+	code, raw = designReq(t, app, outsiderToken, "POST", "/api/repos", map[string]any{
+		"name": "outsider-svc", "url": fixture, "project_id": project.ID,
+	})
+	if code != fiber.StatusForbidden {
+		t.Errorf("outsider POST /api/repos = %d %s, want 403 without kb:add or material:write", code, raw)
 	}
 }

@@ -452,6 +452,11 @@ func (s *Store) Seed() error {
 		{"admin", "kb:write", true}, {"project_admin", "kb:write", false},
 		{"product", "kb:write", false}, {"development", "kb:write", false},
 		{"testing", "kb:write", false}, {"operations", "kb:write", false}, {"architect", "kb:write", false},
+		// kbcli engine integration (2026-12-01): adding a knowledge base is a global admin
+		// capability; project members reach it through the project overlay below.
+		{"admin", "kb:add", true}, {"project_admin", "kb:add", false},
+		{"product", "kb:add", false}, {"development", "kb:add", false},
+		{"testing", "kb:add", false}, {"operations", "kb:add", false}, {"architect", "kb:add", false},
 		// Document-template management (template-mgmt spec 2026-11-20 §D2, reworked 2026-11-20
 		// evening per the project-owner ruling): global matrix keeps admin-only; project
 		// owners/function leads reach it through the project overlay below. The four *_lead
@@ -484,6 +489,10 @@ func (s *Store) Seed() error {
 		// KB management (kb-management spec §5.2): owner/maintainer already manage the project's materials —
 		// denying them its KB docs would split the domain. Widens kb:write to own app_org_projects only.
 		{"owner", "kb:write", true}, {"maintainer", "kb:write", true},
+		// kbcli engine integration (2026-12-01): owners and maintainers add knowledge
+		// bases to their own project, and function leads get both add and write there.
+		{"owner", "kb:add", true}, {"maintainer", "kb:add", true}, {"lead", "kb:add", true},
+		{"lead", "kb:write", true},
 		// Template management (2026-11-20 project-owner ruling): "lead" is the IMPLICIT project
 		// role granted to any member with a LeadGroup designation; owners hold it ex officio.
 		{"owner", "template:write", true}, {"lead", "template:write", true},
