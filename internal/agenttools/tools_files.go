@@ -39,6 +39,18 @@ func fileEntries() []Entry {
 			}, "path"),
 			Run: runReadFileTool,
 		},
+		{
+			Name:        "sentia_grep",
+			Description: "Search the current project's knowledge bases and <storageRoot>/scv/repos with a Go regular expression. Returns file paths relative to the searched root, 1-based line numbers and matching lines. Use it for identifiers and symbols; use sentia_read_file for the surrounding lines.",
+			Action:      "feature:read",
+			Risk:        RiskReadonly,
+			Schema: schema.Object(map[string]schema.Schema{
+				"pattern": schema.String("Go regular expression"),
+				"root":    schema.String("optional allowed root to search (default: all roots)"),
+				"limit":   schema.Integer("max hits, default 50, cap 200"),
+			}, "pattern"),
+			Run: runGrepTool,
+		},
 	}
 }
 
@@ -167,6 +179,60 @@ func realPath(p string) string {
 		return filepath.Join(resolved, base)
 	}
 	return abs
+}
+
+func runGrepTool(_ context.Context, d *Deps, args map[string]any) (Result, error) {
+	pattern := strings.TrimSpace(argString(args, "pattern"))
+	if pattern == "" {
+		return Result{Content: "pattern must not be empty"}, nil
+	}
+	limit := argInt(args, "limit", 50)
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	roots := fileRoots(d)
+	if len(roots) == 0 {
+		return Result{Content: "SELECT_PROJECT: no project is selected, so no knowledge base roots are available. Ask the user to select a project."}, nil
+	}
+	searchRoots := roots
+	if requested := strings.TrimSpace(argString(args, "root")); requested != "" {
+		real := realPath(requested)
+		searchRoots = nil
+		for _, root := range roots {
+			if realPath(root) == real {
+				searchRoots = []string{root}
+				break
+			}
+		}
+		if len(searchRoots) == 0 {
+			return Result{Content: "OUTSIDE_ALLOWED_ROOT: " + requested + " is not an allowed knowledge base or scv/repos root."}, nil
+		}
+	}
+
+	var hits []sense.GrepHit
+	for _, root := range searchRoots {
+		found, err := sense.Grep(root, pattern, sense.GrepOptions{
+			MaxHits: limit - len(hits), MaxLines: 2000, MaxFileBytes: 2 << 20,
+		})
+		if err != nil {
+			return Result{Content: "INVALID_PATTERN: " + err.Error() + " Use a valid Go regular expression."}, nil
+		}
+		hits = append(hits, found...)
+		if len(hits) >= limit {
+			break
+		}
+	}
+	if len(hits) == 0 {
+		return Result{Content: fmt.Sprintf("no matches for %q in the allowed roots", pattern)}, nil
+	}
+	var sb strings.Builder
+	for _, h := range hits {
+		fmt.Fprintf(&sb, "%s:%d: %s\n", h.Path, h.Line, h.Text)
+	}
+	return Result{Content: sb.String(), Card: hits}, nil
 }
 
 func relativeToRoot(root, path string) (string, bool) {

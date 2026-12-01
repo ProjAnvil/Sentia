@@ -126,6 +126,51 @@ func TestReadFileRejectsTraversalAndOutsideRoots(t *testing.T) {
 	}
 }
 
+func runGrepForTest(t *testing.T, d *Deps, args map[string]any) (Result, error) {
+	t.Helper()
+	return entry(t, "sentia_grep").Run(context.Background(), d, args)
+}
+
+func TestGrepToolScopedRootsAndLimit(t *testing.T) {
+	d, docs, _, _, _ := readFileFixture(t)
+	writeLines(t, filepath.Join(docs, "a.md"), 3)
+	writeGrepFile := filepath.Join(docs, "b.md")
+	if err := os.WriteFile(writeGrepFile, []byte("line0\nline1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := runGrepForTest(t, d, map[string]any{
+		"pattern": "line",
+		"root":    docs,
+		"limit":   float64(2),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "a.md:1") || !strings.Contains(res.Content, "line0") {
+		t.Fatalf("grep content = %q, want an a.md hit with its line", res.Content)
+	}
+	hits, ok := res.Card.([]sense.GrepHit)
+	if !ok || len(hits) != 2 {
+		t.Fatalf("grep card = %T %+v, want two capped hits", res.Card, res.Card)
+	}
+}
+
+func TestGrepToolRejectsInvalidPatternAndRoot(t *testing.T) {
+	d, docs, _, _, _ := readFileFixture(t)
+	res, err := runGrepForTest(t, d, map[string]any{"pattern": "[", "root": docs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "INVALID_PATTERN") {
+		t.Fatalf("invalid regex content = %q, want an actionable refusal", res.Content)
+	}
+	res2, _ := runGrepForTest(t, d, map[string]any{"pattern": "line", "root": t.TempDir()})
+	if !strings.Contains(res2.Content, "OUTSIDE_ALLOWED_ROOT") {
+		t.Fatalf("outside root content = %q, want an actionable refusal", res2.Content)
+	}
+}
+
 func TestReadFileMissingFile(t *testing.T) {
 	d, docs, _, _, _ := readFileFixture(t)
 	res, err := runReadFile(t, d, filepath.Join(docs, "missing.md"), nil)
