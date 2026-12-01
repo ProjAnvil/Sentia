@@ -1,9 +1,10 @@
 module sentia
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176
+	github.com/ProjAnvil/kbcli/engine v0.5.0
 	github.com/ProjAnvil/knot/backend v0.1.1
 	github.com/ProjAnvil/knot/models v1.1.1
 	github.com/asg017/sqlite-vec-go-bindings v0.1.6
@@ -16,7 +17,7 @@ require (
 	github.com/ncruces/go-sqlite3 v0.23.1
 	github.com/ncruces/go-sqlite3/gormlite v0.23.1
 	github.com/pdfcpu/pdfcpu v0.16.4
-	github.com/projanvil/langchain-golang v0.14.0
+	github.com/projanvil/langchain-golang v0.14.4
 	github.com/projanvil/scv/engine v0.14.4
 	github.com/projanvil/vectra v0.14.4
 	github.com/rostamlabs/rembed v0.3.1-0.20260826212454-19d673b357bd
@@ -69,6 +70,7 @@ require (
 	github.com/tiendc/go-deepcopy v1.7.2 // indirect
 	github.com/tiktoken-go/tokenizer v0.8.1 // indirect
 	github.com/tmc/langchaingo v0.1.14 // indirect
+	github.com/townsendmerino/aikit v1.78.0 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasthttp v1.68.0 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect

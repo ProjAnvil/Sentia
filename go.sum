@@ -7,6 +7,8 @@ github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERo
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176 h1:9d8BnfVOiuljmsIwWPNlVOjDt48nnBMd1S11QKZTeyU=
 github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176/go.mod h1:D5oNGUcNsDKdTX+9Js0bCANmdqmlPsEOOK+V8sDVOTs=
+github.com/ProjAnvil/kbcli/engine v0.5.0 h1:cD76R/cjHaX4er0lwzxWUCO28m2wrPcEMROSsrQohsc=
+github.com/ProjAnvil/kbcli/engine v0.5.0/go.mod h1:CMlnZMlDqenIXuSDfNIFr3IicsfM50emnbeiKsLr0PE=
 github.com/ProjAnvil/knot/backend v0.1.1 h1:VrJQTVK9ex1h3JK3nuQ30Mq7/XiGd9puvlfA2LaqFLo=
 github.com/ProjAnvil/knot/backend v0.1.1/go.mod h1:xRROwRJj1b/VELiIKsEH45t/oux/w1Z6elqxVPZUd4w=
 github.com/ProjAnvil/knot/models v1.1.1 h1:thEdaQvgvvFaz8USI4S5ezIcvwzNiia+JHIbNZP2IVA=
@@ -133,8 +135,8 @@ github.com/pkoukk/tiktoken-go v0.1.6/go.mod h1:9NiV+i9mJKGj1rYOT+njbv+ZwA/zJxYde
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 h1:Jamvg5psRIccs7FGNTlIRMkT8wgtp5eCXdBlqhYGL6U=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/projanvil/langchain-golang v0.14.0 h1:d95pDQq+tRqAX3n2nqnekVfJHWxHWhXa/euKZIE845E=
-github.com/projanvil/langchain-golang v0.14.0/go.mod h1:JGzZlwer2R1kcM5Ll6TFNbc5Z0txLBg1m/EEKmF0C/I=
+github.com/projanvil/langchain-golang v0.14.4 h1:BoJq4fPBBTcnFDxLesx4rdRYbKrb+SsRKDI52JiXYMs=
+github.com/projanvil/langchain-golang v0.14.4/go.mod h1:JGzZlwer2R1kcM5Ll6TFNbc5Z0txLBg1m/EEKmF0C/I=
 github.com/projanvil/scv/engine v0.14.4 h1:Rl3Sd9cu94jyghS8Y5K7xmILKaia6NE9QuRQT8XGtEU=
 github.com/projanvil/scv/engine v0.14.4/go.mod h1:tuzag0D8ZGArMcr0kEK+tuRRI4YcbgVF7cjraNfh9w4=
 github.com/projanvil/vectra v0.14.4 h1:M7HL4xwkUFE75yu6J/rAQVnpPkCdz6znXLOnQW5CguE=
@@ -179,6 +181,8 @@ github.com/tiktoken-go/tokenizer v0.8.1 h1:4obDoB6/dhdBt9xMweX4nww5cjdOq/nYF4ecw
 github.com/tiktoken-go/tokenizer v0.8.1/go.mod h1:eLA0t6nGvn9mDc7gt90qt7pMat+gE9ViqwQ6l9B+tA4=
 github.com/tmc/langchaingo v0.1.14 h1:o1qWBPigAIuFvrG6cjTFo0cZPFEZ47ZqpOYMjM15yZc=
 github.com/tmc/langchaingo v0.1.14/go.mod h1:aKKYXYoqhIDEv7WKdpnnCLRaqXic69cX9MnDUk72378=
+github.com/townsendmerino/aikit v1.78.0 h1:AlQlBSdZcqXXdMjpn9FCFKj396nS0yH0ZoaPv8Iq3kk=
+github.com/townsendmerino/aikit v1.78.0/go.mod h1:Pv+U5no9SEkFz0DC+whRtFkgVSZHaklf4XYpInTkM9I=
 github.com/valyala/bytebufferpool v1.0.0 h1:GqA5TC/0021Y/b9FG4Oi9Mr3q7XYx6KllzawFIhcdPw=
 github.com/valyala/bytebufferpool v1.0.0/go.mod h1:6bBcMArwyJ5K/AmCkWv1jt77kVWyCJ6HpOuEn7z0Csc=
 github.com/valyala/fasthttp v1.68.0 h1:v12Nx16iepr8r9ySOwqI+5RBJ/DqTxhOy1HrHoDFnok=
