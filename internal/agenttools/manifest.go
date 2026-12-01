@@ -134,7 +134,7 @@ type Events interface {
 // Registry returns the full manifest. Pure data + stateless handlers; per-turn state
 // arrives via Deps. Order is the system-prompt tool inventory order.
 func Registry() []Entry {
-	all := append(readEntries(), append(kbEntries(), append(writeEntries(), append(workflowEntries(), approvalEntries()...)...)...)...)
+	all := append(readEntries(), append(kbEntries(), append(fileEntries(), append(writeEntries(), append(workflowEntries(), approvalEntries()...)...)...)...)...)
 	return append(all, confirmEntries()...)
 }
 
