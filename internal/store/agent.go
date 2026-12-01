@@ -613,6 +613,20 @@ func (s *Store) LatestFinalSpecShard(featureID, systemRequirementID int64) (cont
 
 // ---------- Feature artifacts (T9 backfill: key-value artifacts such as test reports) ----------
 
+// GetFeatureArtifact reads a feature-level artifact; a missing key returns ErrNotFound.
+func (s *Store) GetFeatureArtifact(featureID int64, key string) (string, error) {
+	var content string
+	err := s.DB().Table("app_flow_artifacts").Select("content").
+		Where("feature_id = ? AND key = ?", featureID, key).Scan(&content).Error
+	if err != nil {
+		return "", err
+	}
+	if content == "" {
+		return "", ErrNotFound
+	}
+	return content, nil
+}
+
 // SetFeatureArtifact writes a feature-level artifact (key-value, e.g. test_report):
 // same (feature_id, key) overwrites (idempotent). The table is raw and hand-created
 // (store.go rawTables, same pattern as specs).
