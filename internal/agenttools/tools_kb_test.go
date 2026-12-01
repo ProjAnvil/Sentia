@@ -118,6 +118,40 @@ func TestKBCLIHandlerRendersOneGlobalList(t *testing.T) {
 	}
 }
 
+func TestKBCLIHandlerLedgerNumbersStayStableAcrossSearches(t *testing.T) {
+	first := &fakeKBSearcher{result: KBSearchResult{Outcome: engine.SearchOutcome{
+		Hits: []engine.Hit{kbHit("docs", "/p/a.md", "a.md", "A", "", "first", 1, 2, 1)},
+	}}}
+	second := &fakeKBSearcher{result: KBSearchResult{Outcome: engine.SearchOutcome{
+		Hits: []engine.Hit{
+			kbHit("base-1", "/p/c.md", "c.md", "C", "", "third", 1, 2, 1),
+			kbHit("docs", "/p/a.md", "a.md", "A", "", "first again", 3, 4, 2),
+		},
+	}}}
+	e := entry(t, "kbcli_search")
+	ledger := engine.NewLedger()
+	d := &Deps{KB: first, ProjectID: 1, Language: "zh", Ledger: ledger}
+	res1, err := e.Run(context.Background(), d, map[string]any{"query": "first question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.KB = second
+	res2, err := e.Run(context.Background(), d, map[string]any{"query": "follow-up"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res1.Content, "[1]") {
+		t.Fatalf("first search content = %q, want [1]", res1.Content)
+	}
+	if !strings.Contains(res2.Content, "[2]") || !strings.Contains(res2.Content, "[1]") {
+		t.Fatalf("second search content = %q, want [2] then the stable [1]", res2.Content)
+	}
+	card := res2.Card.(KBSearchCard)
+	if card.Evidence[0]["number"] != 2 || card.Evidence[1]["number"] != 1 {
+		t.Fatalf("evidence numbers = %+v, want [2, 1]", card.Evidence)
+	}
+}
+
 func TestKBCLIHandlerEngineErrorHasNoEvidence(t *testing.T) {
 	fake := &fakeKBSearcher{
 		result: KBSearchResult{Stages: []engine.StageReport{{Name: engine.StageIndex, Ran: "refused"}}},

@@ -29,6 +29,7 @@ import (
 	"log/slog"
 
 	"sentia/internal/agenttools"
+	"sentia/internal/kb"
 	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/perception"
@@ -134,6 +135,7 @@ func (b *Bot) buildRunner(ev *AgentEvents, u *model.User, sessionID int64, reque
 		St: b.St, User: u, Graph: b.G, SessionID: sessionID, RequestID: requestID,
 		KickRun: b.KickRun, WritesLeft: &writes,
 		KB: b.KB, ProjectID: b.turn.ProjectID, StorageRoot: b.turn.StorageRoot, Language: b.turn.Language,
+		Ledger: kb.LedgerForSession(sessionID),
 	}
 	rec := &eventsRecorder{ev: ev}
 	toolList := agenttools.BuildTools(agenttools.Registry(), deps, rec)
@@ -284,7 +286,8 @@ func (b *Bot) ResumeAgentTurn(ctx context.Context, u *model.User, sessionID int6
 			writes := agenttools.WriteBudget
 			deps := &agenttools.Deps{St: b.St, User: u, Graph: b.G, SessionID: sessionID,
 				RequestID: requestID, KickRun: b.KickRun, WritesLeft: &writes,
-				KB: b.KB, ProjectID: b.turn.ProjectID, StorageRoot: b.turn.StorageRoot, Language: b.turn.Language}
+				KB: b.KB, ProjectID: b.turn.ProjectID, StorageRoot: b.turn.StorageRoot, Language: b.turn.Language,
+				Ledger: kb.LedgerForSession(sessionID)}
 			res, denied := agenttools.RunGuarded(ctx, *entry, deps, a.Args)
 			rec.ToolStart(a.Name, a.Args)
 			rec.ToolEnd(a.Name, res, denied)

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"sentia/internal/embed"
 	"sentia/internal/graph"
+	"sentia/internal/kb"
 	"sentia/internal/llm"
 	"sentia/internal/model"
 	"sentia/internal/store"
@@ -26,6 +28,19 @@ func botFixture(t *testing.T) (*Bot, *store.Store) {
 	g := graph.New(st, t.TempDir()+"/materials.vg")
 	t.Cleanup(func() { g.Close() })
 	return New(st, llm.NewDynamic(st), g), st
+}
+
+func TestUserMessageResetsCitationLedger(t *testing.T) {
+	b, st := botFixture(t)
+	st.SetEmbedder(embed.NewLocal(64))
+	sessionID := int64(4242)
+	before := kb.LedgerForSession(sessionID)
+	if err := b.AppendMessage(sessionID, "user", "a new question"); err != nil {
+		t.Fatal(err)
+	}
+	if after := kb.LedgerForSession(sessionID); after == before {
+		t.Fatal("appending a user message must install a fresh citation ledger")
+	}
 }
 
 func TestIntentRulePriority(t *testing.T) {

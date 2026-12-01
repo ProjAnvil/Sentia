@@ -14,6 +14,7 @@ import (
 
 	"sentia/internal/agenttools"
 	"sentia/internal/graph"
+	"sentia/internal/kb"
 	"sentia/internal/llm"
 	"sentia/internal/model"
 	"sentia/internal/store"
@@ -374,6 +375,10 @@ func (b *Bot) appendMessage(sessionID int64, role, content string) error {
 // (ChatMessage.Events, agent-tools spec 2026-11-21): the history view replays
 // tool timelines and confirmation cards from it.
 func (b *Bot) appendMessageEvents(sessionID int64, role, content, events string) error {
+	if role == "user" {
+		// A new user message starts a new turn: evidence numbers restart here.
+		kb.ResetLedger(sessionID)
+	}
 	msg := model.ChatMessage{SessionID: sessionID, Role: role, Content: content, Events: events, CreatedAt: store.Now()}
 	if err := b.St.DB().Create(&msg).Error; err != nil {
 		return err

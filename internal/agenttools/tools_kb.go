@@ -81,9 +81,14 @@ func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (Result, err
 		Stages:  stageMaps(result.Stages),
 		Indexes: indexMaps(result.Outcome.KBs),
 	}
+	ledger := d.Ledger
+	if ledger == nil {
+		ledger = engine.NewLedger()
+	}
+	numbers, _ := ledger.Register(result.Outcome.Hits)
 	var sb strings.Builder
 	for i, h := range result.Outcome.Hits {
-		number := i + 1
+		number := numbers[i]
 		lines := lineLabel(h)
 		if lines == "" {
 			lines = "unknown lines"

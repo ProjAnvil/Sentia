@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/schema"
 
 	"sentia/internal/graph"
@@ -120,6 +121,8 @@ type Deps struct {
 	StorageRoot string
 	// Language is an engine.Lang value ("zh" or "en") from the chat request's locale.
 	Language string
+	// Ledger keeps evidence numbers stable across searches in one turn.
+	Ledger *engine.Ledger
 }
 
 // Events is the SSE emission surface the tool builder reports through.
