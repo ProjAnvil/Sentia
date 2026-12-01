@@ -452,6 +452,12 @@ func (s *Server) Handler() *fiber.App {
 	// Knowledge-base aggregate (sidebar IA spec §5): repos × kb_docs grouped for the /knowledge-base
 	// page — one round trip instead of a frontend fan-out over /repos + N× /repos/:id/kb.
 	api.Get("/kb", s.handleKBAggregate)
+	// Project knowledge bases (spec §7.4): adding accepts kb:add OR
+	// material:write, removal keeps material:write, rebuild is manual and
+	// requires kb:write plus an explicit kb_id.
+	api.Post("/kb/bases", s.handleAddKBBase)
+	api.Delete("/kb/bases/:id", s.handleDeleteKBBase)
+	api.Post("/kb/rebuild", s.handleRebuildKB)
 	// repo <-> Knot group associations (ADR 0003, maintained by Sentia). NOTE: deliberately still entity:write
 	// (+ project overlay) — the sidebar IA task S1 switched only the projects/repos/databases CRUD guards to
 	// material:write (spec §3/D4); this association surface keeps its historical overlay-writable behavior.
