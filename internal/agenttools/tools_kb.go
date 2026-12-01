@@ -151,6 +151,7 @@ func stageMaps(reports []engine.StageReport) []map[string]any {
 		}
 		if r.Err != nil {
 			entry["error"] = r.Err.Error()
+			entry["error_code"] = string(r.Err.Code)
 		}
 		out = append(out, entry)
 	}
