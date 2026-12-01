@@ -456,6 +456,56 @@ export default {
     editedToast: '已保存 {kind} 文档',
     deletedToast: '已删除 {kind} 文档',
     regenToast: '已重新生成 {repo} 的文档',
+    // kbcli engine (S4): project KB management, add flow, discovery and status
+    manage: {
+      title: '知识库管理',
+      subtitle: '管理当前项目的知识库及其索引。',
+      listTitle: '当前项目知识库',
+      empty: '当前项目尚未添加知识库',
+      colName: '名称', colOrigin: '来源', colStatus: '状态', colUpdated: '更新时间', colActions: '操作',
+      index: '建索引', update: '更新', rebuild: '重建', remove: '移除',
+      details: '详情', detailTitle: '知识库详情 · {name}', detailRoot: '根目录',
+      detailIndexPath: '索引路径', detailRevision: '版本', detailChunks: '分块数',
+      detailBuiltAt: '构建时间', detailChangedFiles: '变更文件数', detailLastError: '最后错误',
+      detailMaterialHash: '物料哈希', schedule: '检查间隔（分钟）',
+      syncNow: '立即同步', verify: '校验', materialize: '重新物化',
+      rebuildConfirm: '重建「{name}」的索引？', indexToast: '已为「{name}」建立索引',
+      updateToast: '已更新「{name}」', rebuildToast: '已重建「{name}」的索引',
+      removeToast: '已移除「{name}」', scheduleToast: '检查间隔已更新',
+    },
+    add: {
+      title: '添加知识库',
+      scvTitle: 'SCV 分析目录', scvHint: '检测到以下 SCV 分析目录',
+      scvEmpty: '未检测到 SCV 候选目录', scvAdd: '添加',
+      localTitle: '本地目录', localPathLabel: '目录路径', localNameLabel: '名称',
+      localPathPlaceholder: '/absolute/path/to/knowledge',
+      submit: '添加知识库', addedToast: '已添加知识库「{name}」',
+      errPath: '请输入目录路径', errName: '请输入名称',
+    },
+    discover: {
+      title: '发现的知识库', subtitle: '发现仅列出候选目录，不会创建索引。',
+      empty: '未发现候选目录', colPath: '路径', colSource: '来源', colAction: '操作',
+      add: '添加', added: '已添加', refresh: '刷新',
+      readOnlyNote: '发现操作不会创建 .kbvec。',
+    },
+    status: {
+      title: '索引状态', empty: '暂无索引状态',
+      notBuilt: '未构建', building: '构建中', updating: '更新中', ready: '就绪',
+      hasUpdates: '有更新', needsRebuild: '需重建', failed: '失败',
+      builtAt: '构建于 {time}', changedFiles: '{n} 个文件变更',
+      lastError: '最后错误：{msg}', summary: '{ready} 就绪 · {changed} 有更新 · {failed} 失败',
+      changedMarker: '物料在索引构建后发生了变更',
+    },
+    config: {
+      title: '知识库设置', subtitle: '配置 kbcli 对本项目的索引与检索行为。',
+      colSetting: '设置项', colDefault: '系统默认值', colOverride: '项目覆盖值', colEffective: '生效值',
+      groupCode: '代码检索', groupRetrieval: '检索', groupPerformance: '性能', groupAdvanced: '高级',
+      locked: '已锁定', lockedIntent: '深度 RAG 意图由引擎管理',
+      lockedMemory: '会话记忆由 Sentia 管理',
+      poweredBy: 'powered by kbcli', save: '保存', saved: '设置已保存',
+      noOverride: '未覆盖', errInvalid: '设置值无效',
+      scheduleLabel: '检查间隔（分钟）', scheduleHint: '后台检查物料变更的周期。', scheduleUnit: '分钟',
+    },
   },
   // Defects domain (sidebar IA S6-S10): source/transition button strings are consumed by the S10 page; severity/status badge strings live in labels.ts (single display source).
   // flow.wont_fix and status.wont_fix key names aligned (both underscored, matching the status values).
@@ -886,6 +936,13 @@ export default {
     stop: '停止', stopped: '已停止，保留已生成部分',
     jumpBottom: '回到最新',
     streamingAria: '正在生成回答',
+    // kbcli evidence (S4): citation drawer, stale marker and stage reports
+    kb: {
+      evidenceTitle: '知识库证据', evidenceEmpty: '本次回答没有知识库证据',
+      evidenceKb: '知识库', evidencePath: '路径', evidenceLines: '第 {from}–{to} 行',
+      openSource: '查看源文件', staleMarker: '索引构建于 {time}；物料随后发生变更',
+      stagesTitle: '阶段报告', stageName: '阶段', stageStatus: '状态', stageDuration: '耗时',
+    },
   },
   // Probes page: switch card + readonly toolchain table (i18n P1 Task 2)
   probe: {
@@ -1066,6 +1123,14 @@ export default {
     statusFresh: '已同步', statusStale: '已落后', statusNone: '未生成', statusUnavailable: '引擎未安装',
     scanningN: '扫描中 {n}',
     scanAria: '感知索引 {name}',
+    // SCV tab in the add-repository dialog (S4)
+    scv: {
+      tab: 'SCV', title: '检测到的 SCV 代码库',
+      subtitle: '来自 ~/.scv 或 <storageRoot>/scv 的克隆仓库。',
+      empty: '未检测到 SCV 代码库', colName: '名称', colHead: 'HEAD', colPath: '目录', colStatus: '状态',
+      add: '接入', added: '已接入', homeLabel: 'Home：{path}', analysisLabel: '分析目录：{path}',
+      reposDirLabel: '仓库目录：{path}', errAdd: '接入「{name}」失败',
+    },
   },
   // ProjectDetail (/projects/:pkey, human-key cutover): the shareable project home
   projd: {

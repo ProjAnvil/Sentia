@@ -454,6 +454,56 @@ export default {
     editedToast: 'Saved the {kind} document',
     deletedToast: 'Deleted the {kind} document',
     regenToast: 'Regenerated documents for {repo}',
+    // kbcli engine (S4): project KB management, add flow, discovery and status
+    manage: {
+      title: 'Knowledge base management',
+      subtitle: 'Manage the knowledge bases of the current project and their indexes.',
+      listTitle: 'Project knowledge bases',
+      empty: 'No knowledge bases added to this project',
+      colName: 'Name', colOrigin: 'Origin', colStatus: 'Status', colUpdated: 'Updated', colActions: 'Actions',
+      index: 'Build index', update: 'Update', rebuild: 'Rebuild', remove: 'Remove',
+      details: 'Details', detailTitle: 'KB details · {name}', detailRoot: 'Root path',
+      detailIndexPath: 'Index path', detailRevision: 'Revision', detailChunks: 'Chunks',
+      detailBuiltAt: 'Built at', detailChangedFiles: 'Changed files', detailLastError: 'Last error',
+      detailMaterialHash: 'Material hash', schedule: 'Check interval (minutes)',
+      syncNow: 'Sync now', verify: 'Verify', materialize: 'Re-materialize',
+      rebuildConfirm: 'Rebuild the index of {name}?', indexToast: 'Built the index for {name}',
+      updateToast: 'Updated {name}', rebuildToast: 'Rebuilt the index for {name}',
+      removeToast: 'Removed {name}', scheduleToast: 'Check interval updated',
+    },
+    add: {
+      title: 'Add knowledge base',
+      scvTitle: 'SCV analysis directories', scvHint: 'The following SCV analysis directories were detected',
+      scvEmpty: 'No SCV candidates detected', scvAdd: 'Add',
+      localTitle: 'Local directory', localPathLabel: 'Directory path', localNameLabel: 'Name',
+      localPathPlaceholder: '/absolute/path/to/knowledge',
+      submit: 'Add knowledge base', addedToast: 'Added knowledge base {name}',
+      errPath: 'Enter a directory path', errName: 'Enter a name',
+    },
+    discover: {
+      title: 'Discovered knowledge bases', subtitle: 'Discovery only lists candidates; it never builds indexes.',
+      empty: 'No candidates found', colPath: 'Path', colSource: 'Source', colAction: 'Action',
+      add: 'Add', added: 'Added', refresh: 'Refresh',
+      readOnlyNote: 'Discovery never creates .kbvec.',
+    },
+    status: {
+      title: 'Index status', empty: 'No index status available',
+      notBuilt: 'Not built', building: 'Building', updating: 'Updating', ready: 'Ready',
+      hasUpdates: 'Has updates', needsRebuild: 'Needs rebuild', failed: 'Failed',
+      builtAt: 'Built at {time}', changedFiles: '{n} changed files',
+      lastError: 'Last error: {msg}', summary: '{ready} ready · {changed} changed · {failed} failed',
+      changedMarker: 'Material changed after the index was built',
+    },
+    config: {
+      title: 'Knowledge base settings', subtitle: 'Configure how kbcli indexes and searches this project.',
+      colSetting: 'Setting', colDefault: 'System default', colOverride: 'Project override', colEffective: 'Effective value',
+      groupCode: 'Code search', groupRetrieval: 'Retrieval', groupPerformance: 'Performance', groupAdvanced: 'Advanced',
+      locked: 'Locked', lockedIntent: 'Deep RAG intent is owned by the engine',
+      lockedMemory: 'Session memory is owned by Sentia',
+      poweredBy: 'powered by kbcli', save: 'Save', saved: 'Settings saved',
+      noOverride: 'No override', errInvalid: 'Invalid setting value',
+      scheduleLabel: 'Check interval (minutes)', scheduleHint: 'How often the background material check runs.', scheduleUnit: 'minutes',
+    },
   },
   // Defects domain (sidebar IA S6-S10): source/flow action copy consumed by the S10 pages;
   // severity/status badge copy lives in labels.ts (single display source).
@@ -885,6 +935,13 @@ export default {
     stop: 'Stop', stopped: 'Stopped; generated part is kept',
     jumpBottom: 'Jump to latest',
     streamingAria: 'Generating answer',
+    // kbcli evidence (S4): citation drawer, stale marker and stage reports
+    kb: {
+      evidenceTitle: 'Knowledge base evidence', evidenceEmpty: 'No knowledge base evidence for this answer',
+      evidenceKb: 'KB', evidencePath: 'Path', evidenceLines: 'Lines {from}–{to}',
+      openSource: 'Open source', staleMarker: 'index built at {time}; material changed later',
+      stagesTitle: 'Stage reports', stageName: 'Stage', stageStatus: 'Status', stageDuration: 'Duration',
+    },
   },
   // Probes page: switch card + readonly toolchain table (i18n P1 Task 2)
   probe: {
@@ -1065,6 +1122,14 @@ export default {
     statusFresh: 'Synced', statusStale: 'Behind', statusNone: 'Not generated', statusUnavailable: 'Engine unavailable',
     scanningN: 'Scanning {n}',
     scanAria: 'Perception index {name}',
+    // SCV tab in the add-repository dialog (S4)
+    scv: {
+      tab: 'SCV', title: 'Detected SCV repositories',
+      subtitle: 'Cloned repositories under ~/.scv or <storageRoot>/scv.',
+      empty: 'No SCV repositories detected', colName: 'Name', colHead: 'HEAD', colPath: 'Directory', colStatus: 'Status',
+      add: 'Add', added: 'Added', homeLabel: 'Home: {path}', analysisLabel: 'Analysis: {path}',
+      reposDirLabel: 'Repos dir: {path}', errAdd: 'Failed to add {name}',
+    },
   },
   // ProjectDetail (/projects/:pkey, human-key cutover): the shareable project home
   projd: {

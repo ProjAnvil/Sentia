@@ -11,6 +11,58 @@ function flatten(obj: Record<string, unknown>, prefix = ''): string[] {
   })
 }
 
+// S4 UI copy contract: every key consumed by the kbcli screens must exist in
+// both dictionaries. Parity alone cannot catch a key missing from both.
+const REQUIRED_S4_KEYS = [
+  'kb.manage.title', 'kb.manage.subtitle', 'kb.manage.listTitle', 'kb.manage.empty',
+  'kb.manage.colName', 'kb.manage.colOrigin', 'kb.manage.colStatus', 'kb.manage.colUpdated',
+  'kb.manage.colActions', 'kb.manage.index', 'kb.manage.update', 'kb.manage.rebuild',
+  'kb.manage.remove', 'kb.manage.details', 'kb.manage.detailTitle', 'kb.manage.detailRoot',
+  'kb.manage.detailIndexPath', 'kb.manage.detailRevision', 'kb.manage.detailChunks',
+  'kb.manage.detailBuiltAt', 'kb.manage.detailChangedFiles', 'kb.manage.detailLastError',
+  'kb.manage.detailMaterialHash', 'kb.manage.schedule', 'kb.manage.syncNow',
+  'kb.manage.verify', 'kb.manage.materialize', 'kb.manage.rebuildConfirm',
+  'kb.manage.indexToast', 'kb.manage.updateToast', 'kb.manage.rebuildToast',
+  'kb.manage.removeToast', 'kb.manage.scheduleToast',
+  'kb.add.title', 'kb.add.scvTitle', 'kb.add.scvHint', 'kb.add.scvEmpty',
+  'kb.add.scvAdd', 'kb.add.localTitle', 'kb.add.localPathLabel', 'kb.add.localNameLabel',
+  'kb.add.localPathPlaceholder', 'kb.add.submit', 'kb.add.addedToast',
+  'kb.add.errPath', 'kb.add.errName',
+  'kb.discover.title', 'kb.discover.subtitle', 'kb.discover.empty',
+  'kb.discover.colPath', 'kb.discover.colSource', 'kb.discover.colAction',
+  'kb.discover.add', 'kb.discover.added', 'kb.discover.refresh', 'kb.discover.readOnlyNote',
+  'kb.status.title', 'kb.status.empty', 'kb.status.notBuilt', 'kb.status.building',
+  'kb.status.updating', 'kb.status.ready', 'kb.status.hasUpdates',
+  'kb.status.needsRebuild', 'kb.status.failed', 'kb.status.builtAt',
+  'kb.status.changedFiles', 'kb.status.lastError', 'kb.status.summary',
+  'kb.status.changedMarker',
+  'kb.config.title', 'kb.config.subtitle', 'kb.config.colSetting',
+  'kb.config.colDefault', 'kb.config.colOverride', 'kb.config.colEffective',
+  'kb.config.groupCode', 'kb.config.groupRetrieval', 'kb.config.groupPerformance',
+  'kb.config.groupAdvanced', 'kb.config.locked', 'kb.config.lockedIntent',
+  'kb.config.lockedMemory', 'kb.config.poweredBy', 'kb.config.save',
+  'kb.config.saved', 'kb.config.noOverride', 'kb.config.errInvalid',
+  'kb.config.scheduleLabel', 'kb.config.scheduleHint', 'kb.config.scheduleUnit',
+  'chat.kb.evidenceTitle', 'chat.kb.evidenceEmpty', 'chat.kb.evidenceKb',
+  'chat.kb.evidencePath', 'chat.kb.evidenceLines', 'chat.kb.openSource',
+  'chat.kb.staleMarker', 'chat.kb.stagesTitle', 'chat.kb.stageName',
+  'chat.kb.stageStatus', 'chat.kb.stageDuration',
+  'repo.scv.tab', 'repo.scv.title', 'repo.scv.subtitle', 'repo.scv.empty',
+  'repo.scv.colName', 'repo.scv.colHead', 'repo.scv.colPath', 'repo.scv.colStatus',
+  'repo.scv.add', 'repo.scv.added', 'repo.scv.homeLabel', 'repo.scv.analysisLabel',
+  'repo.scv.reposDirLabel', 'repo.scv.errAdd',
+]
+
+function hasKey(dict: Record<string, unknown>, key: string): boolean {
+  const node = key.split('.').reduce<unknown>(
+    (current, part) => current && typeof current === 'object'
+      ? (current as Record<string, unknown>)[part]
+      : undefined,
+    dict,
+  )
+  return node !== undefined
+}
+
 describe('i18n dictionary parity', () => {
   it('zh-CN and en-US expose exactly the same keys', () => {
     const zhKeys = new Set(flatten(zh))
@@ -19,5 +71,12 @@ describe('i18n dictionary parity', () => {
     const missingInZh = [...enKeys].filter((k) => !zhKeys.has(k))
     expect(missingInEn, 'keys present in zh-CN but missing in en-US').toEqual([])
     expect(missingInZh, 'keys present in en-US but missing in zh-CN').toEqual([])
+  })
+
+  it('both dictionaries define every S4 key', () => {
+    for (const key of REQUIRED_S4_KEYS) {
+      expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
+      expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
+    }
   })
 })
