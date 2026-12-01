@@ -675,3 +675,63 @@ func TestMigrateRehomesLogSink(t *testing.T) {
 		t.Fatalf("re-homed active log file missing after a write: %v", err)
 	}
 }
+
+// TestStorageMigrateItemsIncludesKB: the knowledge-base subtree is one of the
+// movable storage entries, sourced from <dataDir>/kb and targeted at <target>/kb.
+func TestStorageMigrateItemsIncludesKB(t *testing.T) {
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(srcRoot, "kb"), 0o755); err != nil {
+		t.Fatalf("create kb source: %v", err)
+	}
+	var found *migrateItem
+	for _, it := range storageMigrateItems(srcRoot, "", dstRoot) {
+		if it.name == "kb" {
+			item := it
+			found = &item
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("storageMigrateItems has no kb entry, want one for <dataDir>/kb")
+	}
+	if found.src != filepath.Join(srcRoot, "kb") {
+		t.Errorf("kb item source = %q, want %q", found.src, filepath.Join(srcRoot, "kb"))
+	}
+	if found.dst != filepath.Join(dstRoot, "kb") {
+		t.Errorf("kb item target = %q, want %q", found.dst, filepath.Join(dstRoot, "kb"))
+	}
+	if !found.dir {
+		t.Error("kb item dir = false, want true for a directory subtree")
+	}
+}
+
+// TestStorageMigrateKBDirectory: a storage-root migration carries the kb/
+// subtree with the same move-and-verify path as the other items.
+func TestStorageMigrateKBDirectory(t *testing.T) {
+	_, _, app, token, dirA := migrateTestApp(t)
+	dirB := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dirA, "kb", "project-1", "docs"), 0o755); err != nil {
+		t.Fatalf("create kb subtree: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dirA, "kb", "project-1", "docs", "retry.md"), []byte("retry policy"), 0o644); err != nil {
+		t.Fatalf("write kb document: %v", err)
+	}
+
+	code, raw := designReq(t, app, token, http.MethodPost, "/api/settings/storage/migrate", map[string]any{"path": dirB})
+	if code != fiber.StatusAccepted {
+		t.Fatalf("POST migrate = %d %s (want 202)", code, raw)
+	}
+	m := migrateStateOf(t, app, token)
+	if state, _ := m["state"].(string); state != "done" {
+		t.Fatalf("migration state = %v (want done; error %v)", m["state"], m["error"])
+	}
+	if moved, _ := m["moved"].(float64); moved != 5 {
+		t.Errorf("moved = %v, want 5 including the kb/ subtree", moved)
+	}
+	if b, err := os.ReadFile(filepath.Join(dirB, "kb", "project-1", "docs", "retry.md")); err != nil || string(b) != "retry policy" {
+		t.Errorf("kb document at the new root: %q, %v", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dirA, "kb")); !os.IsNotExist(err) {
+		t.Errorf("old root still holds kb after migration: %v", err)
+	}
+}

@@ -226,7 +226,7 @@ func (s *Server) vgSourcePath() string {
 }
 
 // storageMigrateItems enumerates the movable entries under srcRoot (repos/,
-// scv/, logs/, the materials.vg snapshot), skipping missing ones, and
+// scv/, logs/, kb/, the materials.vg snapshot), skipping missing ones, and
 // pre-computes each item's byte total (progress + the free-space precheck).
 func storageMigrateItems(srcRoot, vgSrc, dstRoot string) []migrateItem {
 	if vgSrc == "" {
@@ -242,6 +242,9 @@ func storageMigrateItems(srcRoot, vgSrc, dstRoot string) []migrateItem {
 		// logs/ (platform hardening T2): the logx file sink writes under the
 		// data dir, so a storage-root migration carries the history along.
 		{logsDirName, filepath.Join(srcRoot, logsDirName), true},
+		// kbcli engine integration (2026-12-01): knowledge-base material and its
+		// per-directory .kbvec index live under <dataDir>/kb and move with the root.
+		{"kb", filepath.Join(srcRoot, "kb"), true},
 		{materialsVGFile, vgSrc, false},
 	}
 	items := make([]migrateItem, 0, len(candidates))
