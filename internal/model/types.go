@@ -1079,3 +1079,83 @@ type PRDDocument struct {
 }
 
 func (PRDDocument) TableName() string { return TableAppFlowPrds }
+
+// ---------- I. kbcli knowledge bases (2026-12-01 kbcli engine integration) ----------
+
+// KBBase is one knowledge base a project added. A directory may be added by
+// several projects, but a project cannot add the same name twice.
+type KBBase struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	ProjectID int64     `json:"project_id" gorm:"uniqueIndex:idx_app_kb_bases_project_name,priority:1;index;not null"`
+	IndexID   int64     `json:"index_id" gorm:"index;not null"`
+	Name      string    `json:"name" gorm:"uniqueIndex:idx_app_kb_bases_project_name,priority:2;size:255;not null"`
+	Origin    string    `json:"origin" gorm:"size:16"` // manual | scv
+	AddedBy   int64     `json:"added_by"`
+	AddedAt   time.Time `json:"added_at"`
+}
+
+func (KBBase) TableName() string { return TableAppKBBases }
+
+// KBIndex is one directory's index. One directory owns one .kbvec, so two
+// projects adding the same root share this row.
+type KBIndex struct {
+	ID            int64      `json:"id" gorm:"primaryKey;autoIncrement"`
+	Kind          string     `json:"kind" gorm:"size:16"` // docs | user
+	RootPath      string     `json:"root_path" gorm:"uniqueIndex:idx_app_kb_indexes_root_path;size:512;not null"`
+	RootProjectID int64      `json:"root_project_id"`
+	MaterialHash  string     `json:"material_hash" gorm:"size:64"`
+	IndexedHash   string     `json:"indexed_hash" gorm:"size:64"`
+	Revision      int64      `json:"revision"`
+	BuiltAt       time.Time  `json:"built_at"`
+	SyncedAt      *time.Time `json:"synced_at"` // nil = never synced after the build
+	Status        string     `json:"status" gorm:"size:32"`
+	LastError     string     `json:"last_error" gorm:"type:text"`
+}
+
+func (KBIndex) TableName() string { return TableAppKBIndexes }
+
+// KBChange is one outbox row written in the same transaction as the store
+// write that changed a feature or release. ProcessedAt is nil until the sync
+// that handled it commits.
+type KBChange struct {
+	ID          int64      `json:"id" gorm:"primaryKey;autoIncrement"`
+	Scope       string     `json:"scope" gorm:"size:32"` // feature | release
+	EntityID    int64      `json:"entity_id"`
+	FeatureID   int64      `json:"feature_id" gorm:"index"`
+	ChangedAt   time.Time  `json:"changed_at"`
+	ProcessedAt *time.Time `json:"processed_at"`
+}
+
+func (KBChange) TableName() string { return TableAppKBChanges }
+
+// KBMaterialized is one row of a materialized knowledge-base document on disk.
+// A path has only one current row so rebuilds replace rather than append.
+type KBMaterialized struct {
+	SourceTable string `json:"table_name" gorm:"column:table_name;size:128;not null"`
+	RowID       int64  `json:"row_id" gorm:"not null"`
+	FeatureID   int64  `json:"feature_id" gorm:"index"`
+	Path        string `json:"path" gorm:"uniqueIndex:idx_app_kb_materialized_path;size:512;not null"`
+	SHA256      string `json:"sha256" gorm:"size:64"`
+}
+
+func (KBMaterialized) TableName() string { return TableAppKBMaterialized }
+
+// KBSettings is one project-level override of a kb.* system setting.
+type KBSettings struct {
+	ProjectID int64     `json:"project_id" gorm:"uniqueIndex:idx_app_kb_settings_project_key,priority:1;not null"`
+	Key       string    `json:"key" gorm:"uniqueIndex:idx_app_kb_settings_project_key,priority:2;size:128;not null"`
+	Value     string    `json:"value" gorm:"type:text"`
+	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedBy int64     `json:"updated_by"`
+}
+
+func (KBSettings) TableName() string { return TableAppKBSettings }
+
+// KBSchedule is one project's directory-index check interval.
+type KBSchedule struct {
+	ProjectID       int64     `json:"project_id" gorm:"primaryKey"`
+	IntervalMinutes int       `json:"interval_minutes"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+func (KBSchedule) TableName() string { return TableAppKBSchedules }
