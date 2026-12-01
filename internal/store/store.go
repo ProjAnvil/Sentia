@@ -5,6 +5,7 @@ package store
 import (
 	"fmt"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -48,6 +49,11 @@ type Store struct {
 	// types that share this interface (local, rembed, test stubs).
 	emb   atomic.Pointer[embedderBox]
 	vault *secrets.Vault
+
+	// knowledge-change observers are registered at startup and notified after a
+	// transaction commits; the mutex protects registration against concurrent writes.
+	kbObserverMu sync.Mutex
+	kbObservers  []KBObserver
 }
 
 // embedderBox wraps one Embedder for atomic.Pointer storage.
