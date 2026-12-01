@@ -48,6 +48,11 @@ type AgentEvents struct {
 	// OnConfirm fires when the turn ended with pending write requests: the UI
 	// shows the ConfirmCard; the user's decision resumes via ResumeAgentTurn.
 	OnConfirm func(payload ConfirmPayload)
+	// OnKBStages carries the stage reports of a kbcli search (the tool_end card
+	// already carries them to the SSE surface; no new event name is introduced).
+	OnKBStages func(stages []map[string]any)
+	// OnEvidence carries kbcli evidence through the existing citations event.
+	OnEvidence func(evidence []map[string]any)
 }
 
 // ConfirmPayload is the card payload plus the confirmation id the decision
@@ -109,6 +114,24 @@ func (r *eventsRecorder) ToolEnd(name string, res agenttools.Result, denied bool
 		entry["card"] = res.Card
 	}
 	r.log = append(r.log, entry)
+	if card, ok := res.Card.(agenttools.KBSearchCard); ok && card.Kind == "kb_search" {
+		// Stage reports and evidence stay in the tool_end card above and are
+		// also recorded as their own log entries for the history view.
+		if len(card.Stages) > 0 {
+			r.log = append(r.log, map[string]any{"type": "kb_stages", "tool": name, "stages": card.Stages})
+		}
+		if len(card.Evidence) > 0 {
+			r.log = append(r.log, map[string]any{"type": "citations", "tool": name, "citations": card.Evidence})
+		}
+		if r.ev != nil {
+			if len(card.Stages) > 0 && r.ev.OnKBStages != nil {
+				r.ev.OnKBStages(card.Stages)
+			}
+			if len(card.Evidence) > 0 && r.ev.OnEvidence != nil {
+				r.ev.OnEvidence(card.Evidence)
+			}
+		}
+	}
 	if r.ev != nil && r.ev.OnToolEnd != nil {
 		payload := map[string]any{"content": res.Content, "denied": denied}
 		if res.Card != nil {

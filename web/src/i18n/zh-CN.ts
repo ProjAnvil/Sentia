@@ -857,6 +857,7 @@ export default {
     footnote: '回答视角跟随当前激活组（右上角切换）。LLM 未配置时返回检索片段列表。',
     // Agent tool layer (2026-11-21): timeline / confirmation / permission / result cards / attachments
     toolsSummary: '执行了 {n} 个操作', toolsPendingConfirm: '1 个待确认',
+    kbStages: '检索阶段',
     confirmTitle: '待确认的操作（{n} 项）', confirmApprove: '确认执行', confirmCancel: '取消',
     confirmExecuting: '执行中…', confirmApproved: '已确认执行', confirmRejected: '已取消', confirmExpired: '确认已过期，请重新发起',
     permYouHold: '你已持有 {action} 权限', permMissing: '当前用户没有 {action} 权限',

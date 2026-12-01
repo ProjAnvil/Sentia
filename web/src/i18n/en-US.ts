@@ -856,6 +856,7 @@ export default {
     footnote: 'Answers follow the active group (switch at the top right). Without an LLM configured, retrieved snippets are returned.',
     // Agent tool layer (2026-11-21): timeline / confirmation / permission / result cards / attachments
     toolsSummary: '{n} operations executed', toolsPendingConfirm: '1 awaiting confirmation',
+    kbStages: 'Retrieval stages',
     confirmTitle: 'Actions awaiting confirmation ({n})', confirmApprove: 'Confirm', confirmCancel: 'Cancel',
     confirmExecuting: 'Executing…', confirmApproved: 'Confirmed and executed', confirmRejected: 'Cancelled', confirmExpired: 'Confirmation expired — start again',
     permYouHold: 'You already hold {action}', permMissing: 'You do not hold {action}',

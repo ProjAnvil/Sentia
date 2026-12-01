@@ -8,6 +8,8 @@
 // and a second entry point — resume() — that answers a paused confirmation through
 // the same SSE surface (body carries resume{thread_id,decision} instead of a message).
 import { ref } from 'vue'
+import { i18n } from '../i18n'
+import { currentProjectId } from '../stores/project'
 
 export interface StreamCitation {
   entity_type: string
@@ -72,7 +74,13 @@ export function useChatStream() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${localStorage.getItem('sentia_token')}`,
         },
-        body: JSON.stringify(body),
+        // The chat turn is project-scoped and locale-shaped: kbcli_search uses
+        // the selected project's knowledge bases, engine.Lang follows the app locale.
+        body: JSON.stringify({
+          ...body,
+          project_id: currentProjectId.value,
+          language: String(i18n.global.locale.value),
+        }),
         signal: ctrl.signal,
       })
       if (!resp.ok || !resp.body) throw new Error('request failed')

@@ -6,6 +6,8 @@
 // the Bearer token from localStorage at send time.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useChatStream } from '../useChatStream'
+import { currentProjectId } from '../../stores/project'
+import { i18n } from '../../i18n'
 
 function sseBody(frames: string[]): ReadableStream<Uint8Array> {
   const enc = new TextEncoder()
@@ -48,6 +50,23 @@ describe('useChatStream', () => {
     })
     expect(order).toEqual(['session:7', 'citations:1:m', 'delta:hel', 'delta:lo', 'done:true'])
     expect(s.streaming.value).toBe(false)
+  })
+
+  it('sends the selected project and app locale with the chat body', async () => {
+    const fetchMock = stubFetch(['event: done\ndata: {"text":"ok"}\n\n'])
+    const previousProject = currentProjectId.value
+    const previousLocale = i18n.global.locale.value
+    currentProjectId.value = 42
+    i18n.global.locale.value = 'en-US'
+    try {
+      await useChatStream().send(0, 'q', {})
+      const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+      expect(body.project_id).toBe(42)
+      expect(body.language).toBe('en-US')
+    } finally {
+      currentProjectId.value = previousProject
+      i18n.global.locale.value = previousLocale
+    }
   })
 
   it('drops malformed frames and unknown event names without losing the stream', async () => {

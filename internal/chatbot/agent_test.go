@@ -101,6 +101,39 @@ func requestWriteMsg(operation string, args map[string]any) messages.Message {
 	return toolCallMsg("sentia_request_write", map[string]any{"operation": operation, "args": args})
 }
 
+func TestEventsRecorderPersistsKBStagesAndEvidence(t *testing.T) {
+	var stages, evidence []map[string]any
+	rec := &eventsRecorder{ev: &AgentEvents{
+		OnKBStages: func(s []map[string]any) { stages = s },
+		OnEvidence: func(e []map[string]any) { evidence = e },
+	}}
+	wantStages := []map[string]any{{"name": "retrieval", "ran": "hybrid"}}
+	wantEvidence := []map[string]any{{"number": 1, "kb": "docs", "path": "/kb/a.md"}}
+	rec.ToolEnd("kbcli_search", agenttools.Result{
+		Content: "evidence",
+		Card:    agenttools.KBSearchCard{Kind: "kb_search", Stages: wantStages, Evidence: wantEvidence},
+	}, false)
+
+	if len(stages) != 1 || stages[0]["ran"] != "hybrid" {
+		t.Fatalf("stage callback = %+v, want the tool_end card stages", stages)
+	}
+	if len(evidence) != 1 || evidence[0]["kb"] != "docs" {
+		t.Fatalf("evidence callback = %+v, want the tool_end card evidence", evidence)
+	}
+	var foundStages, foundEvidence bool
+	for _, entry := range rec.log {
+		if entry["type"] == "kb_stages" {
+			foundStages = true
+		}
+		if entry["type"] == "citations" {
+			foundEvidence = true
+		}
+	}
+	if !foundStages || !foundEvidence {
+		t.Fatalf("persisted event log = %+v, want stages and evidence entries", rec.log)
+	}
+}
+
 func TestAgentWriteRequestApproveExecutesOnce(t *testing.T) {
 	m := &scriptedModel{queue: []messages.Message{
 		requestWriteMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Chat-created feature"}),

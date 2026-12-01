@@ -222,6 +222,9 @@ func agentSSE(send func(string, any)) *chatbot.AgentEvents {
 			send("tool_end", fiber.Map{"name": name, "denied": denied, "content": res["content"], "card": res["card"]})
 		},
 		OnConfirm: func(p chatbot.ConfirmPayload) { send("confirmation_request", p) },
+		// Stage reports already travel on tool_end's card; only evidence needs
+		// the existing citations event. No SSE event name is added.
+		OnEvidence: func(evidence []map[string]any) { send("citations", fiber.Map{"citations": evidence}) },
 	}
 }
 

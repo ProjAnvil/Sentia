@@ -12,6 +12,13 @@ const props = defineProps<{ events: ToolEvent[]; live: boolean }>()
 
 const { t } = useI18n()
 const expanded = ref(false)
+// Per-row expansion of the kbcli_search stage report (index + pipeline stages).
+const stageOpen = ref<Record<number, boolean>>({})
+
+function stagesOf(row: Row): Record<string, any>[] {
+  const stages = row.card && row.card.kind === 'kb_search' ? row.card.stages : null
+  return Array.isArray(stages) ? stages : []
+}
 
 // tool_start rows are superseded by their matching tool_end; the timeline keeps one
 // row per call with its final status (running while no end has arrived).
@@ -61,6 +68,21 @@ const collapsed = computed(() => !props.live && !expanded.value)
         <div class="timeline-end timeline-box py-1 px-2 bg-base-200/60 border-base-300">
           <span class="font-mono">{{ r.name }}</span>
           <p v-if="r.status === 'denied' && r.content" class="text-error/80 line-clamp-2">{{ r.content }}</p>
+          <template v-if="stagesOf(r).length">
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs gap-1 text-base-content/60"
+              data-testid="tool-timeline-stages-toggle"
+              @click="stageOpen[i] = !stageOpen[i]"
+            >{{ t('chat.kbStages') }} ({{ stagesOf(r).length }})</button>
+            <div v-if="stageOpen[i]" class="mt-1 space-y-0.5" data-testid="tool-timeline-stages">
+              <div class="text-[11px] opacity-60">{{ t('chat.kbStages') }}</div>
+              <div v-for="(stage, si) in stagesOf(r)" :key="si" class="font-mono text-[11px] opacity-70">
+                {{ stage.name }}: {{ stage.ran || stage.configured || '-' }}
+                <span v-if="stage.error" class="text-error/80"> · {{ stage.error }}</span>
+              </div>
+            </div>
+          </template>
         </div>
       </li>
     </ul>
