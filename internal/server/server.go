@@ -410,6 +410,11 @@ func (s *Server) Handler() *fiber.App {
 	// A2 Repositories
 	api.Get("/repos", s.handleRepos)
 	api.Post("/repos", s.handleCreateRepo)
+	// SCV discovery is read-only: it lists candidate directories and cloned
+	// repos from ~/.scv and <storageRoot>/scv. Registration and indexing stay
+	// explicit user actions (spec §7.6).
+	api.Get("/repos/scv", s.handleReposSCV)
+	api.Get("/kb/discover", s.handleKBDiscover)
 	// Scan onboarding (RepoScan P0): read-only directory probe preview, nothing persisted; import reuses POST /repos
 	api.Post("/repos/scan-disk", s.handleScanDisk)
 	// Directory browser (Browse button): lists first-level subdirectories for the FolderPicker (server-side view)
