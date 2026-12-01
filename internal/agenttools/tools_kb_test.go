@@ -3,9 +3,13 @@
 package agenttools
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/schema"
 )
 
@@ -41,5 +45,106 @@ func TestKBCLIManifestEntry(t *testing.T) {
 	const wantDesc = "Use the user's original words or a self-contained rewrite"
 	if desc, _ := query["description"].(string); !strings.Contains(desc, wantDesc) {
 		t.Errorf("kbcli_search query description = %q, want it to contain %q", desc, wantDesc)
+	}
+}
+
+// fakeKBSearcher records the handler's call and returns a scripted outcome.
+type fakeKBSearcher struct {
+	result  KBSearchResult
+	err     error
+	project int64
+	session int64
+	query   string
+	lang    string
+	calls   int
+}
+
+func (f *fakeKBSearcher) Search(_ context.Context, projectID, sessionID int64, query, language string) (KBSearchResult, error) {
+	f.project, f.session, f.query, f.lang, f.calls = projectID, sessionID, query, language, f.calls+1
+	return f.result, f.err
+}
+
+func kbHit(kb, path, source, title, heading, text string, start, end, rank int) engine.Hit {
+	return engine.Hit{
+		KB: kb, ChunkID: kb + "-" + path, Path: path, Source: source,
+		Title: title, Heading: heading, Text: text,
+		Lines: engine.LineRange{Start: start, End: end}, Rank: rank,
+	}
+}
+
+func TestKBCLIHandlerRendersOneGlobalList(t *testing.T) {
+	fake := &fakeKBSearcher{result: KBSearchResult{
+		Outcome: engine.SearchOutcome{
+			Hits: []engine.Hit{
+				kbHit("docs", "/root/kb/docs/a.md", "a.md", "Alpha", "Retry policy", "Use exponential backoff", 10, 20, 1),
+				kbHit("base-7", "/root/analysis/b.md", "repo/b.md", "Beta", "Limits", "Three attempts total", 3, 9, 2),
+			},
+			KBs: []engine.IndexInfo{
+				{KB: "docs", BuiltAt: time.Unix(1000, 0), StaleFields: []string{"embedder"}},
+				{KB: "base-7", BuiltAt: time.Unix(2000, 0)},
+			},
+			Stages: []engine.StageReport{{Name: engine.StageRetrieval, Ran: "hybrid"}},
+		},
+		Stages: []engine.StageReport{{Name: engine.StageRetrieval, Ran: "hybrid"}},
+	}}
+	d := &Deps{KB: fake, ProjectID: 7, SessionID: 9, Language: "en"}
+	res, err := entry(t, "kbcli_search").Run(context.Background(), d, map[string]any{"query": "retry policy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 1 || fake.project != 7 || fake.session != 9 || fake.query != "retry policy" || fake.lang != "en" {
+		t.Fatalf("searcher call = %+v, want one call with (7, 9, retry policy, en)", fake)
+	}
+	for _, want := range []string{"[1]", "[2]", "docs", "base-7", "/root/kb/docs/a.md", "10-20", "Retry policy", "exponential backoff", "/root/analysis/b.md"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("result content missing %q: %s", want, res.Content)
+		}
+	}
+	if strings.Index(res.Content, "[1]") > strings.Index(res.Content, "[2]") {
+		t.Fatalf("hits must stay in kbcli's global rank order: %s", res.Content)
+	}
+	card, ok := res.Card.(KBSearchCard)
+	if !ok {
+		t.Fatalf("result card = %T, want KBSearchCard", res.Card)
+	}
+	if card.Kind != "kb_search" || len(card.Evidence) != 2 || len(card.Stages) != 1 || len(card.Indexes) != 2 {
+		t.Fatalf("card mismatch: %+v", card)
+	}
+	if card.Evidence[0]["kb"] != "docs" || card.Evidence[1]["kb"] != "base-7" {
+		t.Fatalf("evidence must keep kb ids and global order: %+v", card.Evidence)
+	}
+	if card.Indexes[0]["stale"] != true {
+		t.Fatalf("stale index must be marked: %+v", card.Indexes[0])
+	}
+}
+
+func TestKBCLIHandlerEngineErrorHasNoEvidence(t *testing.T) {
+	fake := &fakeKBSearcher{
+		result: KBSearchResult{Stages: []engine.StageReport{{Name: engine.StageIndex, Ran: "refused"}}},
+		err:    errors.New("engine: INDEX_NOT_FOUND"),
+	}
+	res, err := entry(t, "kbcli_search").Run(context.Background(),
+		&Deps{KB: fake, ProjectID: 3, Language: "zh"}, map[string]any{"query": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "KB_ENGINE_UNAVAILABLE") {
+		t.Fatalf("engine error content = %q, want an actionable KB_ENGINE_UNAVAILABLE message", res.Content)
+	}
+	if res.Card == nil {
+		t.Fatal("a failed search still reports the stages that ran")
+	}
+	card := res.Card.(KBSearchCard)
+	if len(card.Evidence) != 0 || len(card.Indexes) != 0 || len(card.Stages) != 1 {
+		t.Fatalf("failed search card = %+v, want stages only", card)
+	}
+}
+
+func TestKBCLIHandlerRequiresProjectSelection(t *testing.T) {
+	fake := &fakeKBSearcher{}
+	res, _ := entry(t, "kbcli_search").Run(context.Background(),
+		&Deps{KB: fake, Language: "zh"}, map[string]any{"query": "x"})
+	if !strings.Contains(res.Content, "SELECT_PROJECT") || fake.calls != 0 {
+		t.Fatalf("zero project content = %q calls=%d, want actionable guidance and no search", res.Content, fake.calls)
 	}
 }

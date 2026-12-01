@@ -6,10 +6,13 @@ package agenttools
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/schema"
+
+	"sentia/internal/textutil"
 )
 
 // KBSearchResult is the service seam result. Stages are collected even when a
@@ -43,6 +46,16 @@ func kbEntries() []Entry {
 	}
 }
 
+// KBSearchCard is the structured payload the chat UI and the persisted event
+// log read: stage reports live on the existing tool_end event, evidence rides
+// the existing citations event, and both stay in app_chat_messages.events.
+type KBSearchCard struct {
+	Kind     string           `json:"kind"`
+	Stages   []map[string]any `json:"stages,omitempty"`
+	Evidence []map[string]any `json:"evidence,omitempty"`
+	Indexes  []map[string]any `json:"indexes,omitempty"`
+}
+
 func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (Result, error) {
 	query := strings.TrimSpace(argString(args, "query"))
 	if query == "" {
@@ -54,6 +67,101 @@ func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (Result, err
 	if d.ProjectID <= 0 {
 		return Result{Content: "SELECT_PROJECT: no project is selected for this chat turn. Ask the user to select a project and retry; the tool never guesses a project."}, nil
 	}
-	// The full handler (evidence, ledger and events) is added in S3.4.
-	return Result{Content: "kbcli_search handler is not available in this build"}, nil
+	result, err := d.KB.Search(ctx, d.ProjectID, d.SessionID, query, d.Language)
+	if err != nil {
+		return Result{
+			Content: "KB_ENGINE_UNAVAILABLE: knowledge base search failed (" + err.Error() +
+				"). Ask the administrator to check the KB engine and index status. No evidence was returned.",
+			Card: KBSearchCard{Kind: "kb_search", Stages: stageMaps(result.Stages)},
+		}, nil
+	}
+
+	card := KBSearchCard{
+		Kind:    "kb_search",
+		Stages:  stageMaps(result.Stages),
+		Indexes: indexMaps(result.Outcome.KBs),
+	}
+	var sb strings.Builder
+	for i, h := range result.Outcome.Hits {
+		number := i + 1
+		lines := lineLabel(h)
+		if lines == "" {
+			lines = "unknown lines"
+		}
+		fmt.Fprintf(&sb, "[%d] (%s) %s:%s — %s\n", number, h.KB, h.Path, lines, evidenceTitle(h))
+		fmt.Fprintf(&sb, "%s\n", textutil.Truncate(h.Text, 300))
+		card.Evidence = append(card.Evidence, map[string]any{
+			"number":  number,
+			"kb":      h.KB,
+			"path":    h.Path,
+			"source":  h.Source,
+			"lines":   lineLabel(h),
+			"title":   h.Title,
+			"heading": h.Heading,
+			"excerpt": textutil.Truncate(h.Text, 300),
+		})
+	}
+	if len(result.Outcome.Hits) == 0 {
+		sb.WriteString("No evidence was found in the selected project's knowledge bases.\n")
+	}
+	for _, info := range result.Outcome.KBs {
+		stale := len(info.StaleFields) > 0
+		marker := "current"
+		if stale {
+			marker = "stale: " + strings.Join(info.StaleFields, ", ")
+		}
+		fmt.Fprintf(&sb, "index %s: built %s, status %s\n", info.KB, info.BuiltAt.UTC().Format("2006-01-02T15:04:05Z"), marker)
+	}
+	return Result{Content: sb.String(), Card: card}, nil
+}
+
+func evidenceTitle(h engine.Hit) string {
+	if h.Heading != "" {
+		return h.Heading
+	}
+	return h.Title
+}
+
+func lineLabel(h engine.Hit) string {
+	if h.Lines.Start > 0 {
+		if h.Lines.End > h.Lines.Start {
+			return fmt.Sprintf("%d-%d", h.Lines.Start, h.Lines.End)
+		}
+		return fmt.Sprintf("%d", h.Lines.Start)
+	}
+	if h.Page > 0 {
+		return fmt.Sprintf("page %d", h.Page)
+	}
+	return ""
+}
+
+func stageMaps(reports []engine.StageReport) []map[string]any {
+	out := make([]map[string]any, 0, len(reports))
+	for _, r := range reports {
+		entry := map[string]any{
+			"name":        string(r.Name),
+			"configured":  string(r.Configured),
+			"ran":         string(r.Ran),
+			"duration_ms": r.Duration.Milliseconds(),
+		}
+		if r.Err != nil {
+			entry["error"] = r.Err.Error()
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func indexMaps(infos []engine.IndexInfo) []map[string]any {
+	out := make([]map[string]any, 0, len(infos))
+	for _, info := range infos {
+		out = append(out, map[string]any{
+			"kb":           info.KB,
+			"chunks":       info.Chunks,
+			"built_at":     info.BuiltAt.UTC().Format("2006-01-02T15:04:05Z"),
+			"stale":        len(info.StaleFields) > 0,
+			"stale_fields": info.StaleFields,
+		})
+	}
+	return out
 }

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,13 +14,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/projanvil/langchain-golang/core/language"
+
 	"sentia/internal/chatbot"
 	"sentia/internal/demo"
 	"sentia/internal/graph"
+	"sentia/internal/kb"
+	"sentia/internal/kbengine"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
 	"sentia/internal/logx"
 	"sentia/internal/model"
+	"sentia/internal/perception"
 	"sentia/internal/probe"
 	"sentia/internal/secrets"
 	"sentia/internal/server"
@@ -204,6 +210,32 @@ func serve() {
 	if err != nil {
 		logx.Fatal(err)
 	}
+	// KB engine (S3): one engine and one service per process. The service is the
+	// status/sync/rebuild surface for HTTP and the retrieval seam for chat/MCP;
+	// its scheduler follows the process lifetime and never rebuilds on its own.
+	engineSvc, err := kbengine.Open("", 0)
+	if err != nil {
+		logx.Fatal("KB engine init failed: ", err)
+	}
+	defer engineSvc.Close()
+	kbRoot := func(projectKey string) string { return server.KBRootFor(st, *dataDir, projectKey) }
+	kbSvc := kb.NewService(st, engineSvc.Engine, kbRoot,
+		func() (language.ChatModel, error) { return perception.NewChatModel(st) })
+	rootByProject := func(projectID int64) (string, error) {
+		project, err := st.GetProject(projectID)
+		if err != nil {
+			return "", err
+		}
+		return kbRoot(project.Key), nil
+	}
+	sched := kb.NewScheduler(st, engineSvc.Engine, rootByProject, kb.OptionsForProject, kb.ResolverFor(kbRoot))
+	kbSvc.SetScheduler(sched)
+	processCtx, cancelProcess := context.WithCancel(context.Background())
+	defer cancelProcess()
+	kbSvc.Start(processCtx)
+	srv.KB = kbSvc
+	srv.KBSearch = kbSvc
+	bot.KB = kbSvc
 	// Rebuild the graph after Knot table creation and legacy API migration (at first startup graph.New precedes engine table creation/migration).
 	g.Refresh()
 	// Scheduler: daily environment probing (A11) — nothing else. The periodic repo-sense
