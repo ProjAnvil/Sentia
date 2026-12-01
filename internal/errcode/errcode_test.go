@@ -134,6 +134,11 @@ var specTable = []struct {
 	{"CHAT_ATTACHMENT_UNSUPPORTED", 415, "unsupported file type: {ext} (supported: .pdf / .docx / .xlsx / .txt / .md)"},
 	{"CHAT_ATTACHMENT_TOO_LARGE", 413, "file exceeds 20MB limit"},
 	{"CHAT_ATTACHMENT_EXTRACT_FAILED", 422, "text extraction failed: {err}"},
+	// kbcli engine integration (2026-12-01): the KB_ family for engine startup,
+	// indexing and project setting validation failures.
+	{"KB_ENGINE_UNAVAILABLE", 503, "knowledge base engine unavailable"},
+	{"KB_INDEX_FAILED", 500, "knowledge base index failed"},
+	{"KB_SETTINGS_INVALID", 400, "invalid knowledge base settings"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
@@ -143,12 +148,13 @@ var specTable = []struct {
 // storage-migration rows + 1 design-auto-perception embed-model download row +
 // 2 design-auto-perception perceive-batch rows + 1 design-auto-perception
 // confirm-batch row + 2 API-surface-freeze generic rows + 4 PRD multiformat
-// document-file rows + 7 ORG_ org-chart rows),
+// document-file rows + 7 ORG_ org-chart rows + 3 chat-attachment rows + 3 KB_
+// engine integration rows),
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 88 {
-		t.Fatalf("hardcoded spec table must hold 88 codes, got %d", len(specTable))
+	if len(specTable) != 91 {
+		t.Fatalf("hardcoded spec table must hold 91 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

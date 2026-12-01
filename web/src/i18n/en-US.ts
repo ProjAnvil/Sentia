@@ -184,6 +184,10 @@ export default {
     ORG_NODE_HAS_CHILDREN: 'Node still has child nodes and cannot be deleted',
     ORG_ATTACHMENT_REQUIRED: 'Attachment failed: invalid user or node',
     ORG_MEMBERSHIP_LIMIT: 'Membership limit reached for this node',
+    // kbcli engine integration (2026-12-01): KB_ family
+    KB_ENGINE_UNAVAILABLE: 'Knowledge base engine unavailable',
+    KB_INDEX_FAILED: 'Knowledge base index build failed',
+    KB_SETTINGS_INVALID: 'Invalid knowledge base settings',
   },
   // Code browser drawer (Task 4A: Shiki highlight / file tree / truncation notice)
   repoBrowser: {

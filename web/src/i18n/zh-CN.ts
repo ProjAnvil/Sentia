@@ -185,6 +185,10 @@ export default {
     ORG_NODE_HAS_CHILDREN: '节点下仍有子节点，无法删除',
     ORG_ATTACHMENT_REQUIRED: '设置归属失败：用户或节点无效',
     ORG_MEMBERSHIP_LIMIT: '该节点归属成员数已达上限',
+    // kbcli 引擎接入（2026-12-01）：KB_ 系列
+    KB_ENGINE_UNAVAILABLE: '知识库引擎不可用',
+    KB_INDEX_FAILED: '知识库索引构建失败',
+    KB_SETTINGS_INVALID: '知识库配置无效',
   },
   // Code-browsing drawer (Task 4A: Shiki highlighting / file tree / truncation notice)
   repoBrowser: {

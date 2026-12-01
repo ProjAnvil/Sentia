@@ -176,12 +176,19 @@ const (
 	ORG_NODE_HAS_CHILDREN   Code = "ORG_NODE_HAS_CHILDREN"
 	ORG_ATTACHMENT_REQUIRED Code = "ORG_ATTACHMENT_REQUIRED"
 	ORG_MEMBERSHIP_LIMIT    Code = "ORG_MEMBERSHIP_LIMIT"
-	// Agent-tools batch (2026-11-21) appends the chat-attachment family (+3):
-	// 80 + 3 = 83 registered. chat_handlers.go maps the /api/chat/attachments
-	// upload onto these (whitelist / size / extraction mirror the PRD channel).
+	// Agent-tools batch (2026-11-21) appends the chat-attachment family (+3);
+	// with the PRD document family (+4) the registry reached 88 codes.
+	// chat_handlers.go maps the /api/chat/attachments upload onto these (whitelist /
+	// size / extraction mirror the PRD channel). The kbcli engine integration
+	// (2026-12-01) appends the KB_ family (+3): 88 + 3 = 91 registered.
 	CHAT_ATTACHMENT_UNSUPPORTED    Code = "CHAT_ATTACHMENT_UNSUPPORTED"
 	CHAT_ATTACHMENT_TOO_LARGE      Code = "CHAT_ATTACHMENT_TOO_LARGE"
 	CHAT_ATTACHMENT_EXTRACT_FAILED Code = "CHAT_ATTACHMENT_EXTRACT_FAILED"
+	// kbcli engine integration (2026-12-01): engine startup, index build and
+	// project setting validation failures.
+	KB_ENGINE_UNAVAILABLE Code = "KB_ENGINE_UNAVAILABLE"
+	KB_INDEX_FAILED       Code = "KB_INDEX_FAILED"
+	KB_SETTINGS_INVALID   Code = "KB_SETTINGS_INVALID"
 )
 
 func init() {
@@ -496,4 +503,10 @@ func init() {
 	Register(CHAT_ATTACHMENT_UNSUPPORTED, 415, "unsupported file type: {ext} (supported: .pdf / .docx / .xlsx / .txt / .md)")
 	Register(CHAT_ATTACHMENT_TOO_LARGE, 413, "file exceeds 20MB limit")
 	Register(CHAT_ATTACHMENT_EXTRACT_FAILED, 422, "text extraction failed: {err}")
+
+	// kbcli engine integration (2026-12-01): the engine could not be opened,
+	// an index build failed, or the project KB settings could not be applied.
+	Register(KB_ENGINE_UNAVAILABLE, 503, "knowledge base engine unavailable")
+	Register(KB_INDEX_FAILED, 500, "knowledge base index failed")
+	Register(KB_SETTINGS_INVALID, 400, "invalid knowledge base settings")
 }
