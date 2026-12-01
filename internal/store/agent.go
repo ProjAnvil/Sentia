@@ -617,8 +617,11 @@ func (s *Store) LatestFinalSpecShard(featureID, systemRequirementID int64) (cont
 // same (feature_id, key) overwrites (idempotent). The table is raw and hand-created
 // (store.go rawTables, same pattern as specs).
 func (s *Store) SetFeatureArtifact(featureID int64, key, content string) error {
-	return s.db.Exec(`INSERT INTO app_flow_artifacts(feature_id, key, content, updated_at)
-		VALUES(?,?,?,?)
-		ON CONFLICT(feature_id, key) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at`,
-		featureID, key, content, Now()).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`INSERT INTO app_flow_artifacts(feature_id, key, content, updated_at)
+			VALUES(?,?,?,?)
+			ON CONFLICT(feature_id, key) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at`,
+			featureID, key, content, Now())
+		return recordKBChangeForResult(tx, res, "artifact", featureID, featureID)
+	})
 }

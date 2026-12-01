@@ -77,7 +77,24 @@ func (s *Store) UpdateRepo(r *model.Repo, tokenEnc string) error {
 // DeleteRepo deletes a repo and cascades the removal of repo_groups / feature_repos associations and system requirements
 // (ADR 0003: association rows only, Knot data untouched; spec §9.2/§9.3: one-hop associations are cleaned with their host).
 func (s *Store) DeleteRepo(id int64) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
+		// Cascade removals change feature folders (SR declarations and PRD-level
+		// repos), so capture the affected features before the association rows go.
+		featureIDs := map[int64]bool{}
+		var srFeatures, frFeatures []int64
+		if err := tx.Model(&model.SystemRequirement{}).Where("repo_id = ?", id).
+			Distinct().Pluck("feature_id", &srFeatures).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.FeatureRepo{}).Where("repo_id = ?", id).
+			Distinct().Pluck("feature_id", &frFeatures).Error; err != nil {
+			return err
+		}
+		for _, fid := range append(srFeatures, frFeatures...) {
+			if fid > 0 {
+				featureIDs[fid] = true
+			}
+		}
 		if err := tx.Where("repo_id = ?", id).Delete(&model.RepoGroup{}).Error; err != nil {
 			return err
 		}
@@ -87,7 +104,15 @@ func (s *Store) DeleteRepo(id int64) error {
 		if err := tx.Where("repo_id = ?", id).Delete(&model.SystemRequirement{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.Repo{}, id).Error
+		if err := tx.Delete(&model.Repo{}, id).Error; err != nil {
+			return err
+		}
+		for fid := range featureIDs {
+			if err := recordKBChange(tx, "feature", fid, fid); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -476,20 +501,38 @@ func (s *Store) ListRedisKeysByRepos(repoIDs []int64) ([]model.RedisKeyDesign, e
 
 func (s *Store) CreateTestCase(c *model.TestCase) error {
 	c.CreatedAt = Now()
-	return s.db.Create(c).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Create(c)
+		return recordKBChangeForResult(tx, res, "testcase", c.ID, c.FeatureID)
+	})
 }
 
 func (s *Store) UpdateTestCase(c *model.TestCase) error {
-	return s.db.Model(c).Updates(map[string]any{
-		"title": c.Title, "preconditions": c.Preconditions, "steps": c.Steps,
-		"expected": c.Expected, "env_runtime": c.EnvRuntime, "result": c.Result,
-		"requirement_id": c.RequirementID, "feature_id": c.FeatureID,
-		"system_requirement_id": c.SystemRequirementID,
-	}).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Model(c).Updates(map[string]any{
+			"title": c.Title, "preconditions": c.Preconditions, "steps": c.Steps,
+			"expected": c.Expected, "env_runtime": c.EnvRuntime, "result": c.Result,
+			"requirement_id": c.RequirementID, "feature_id": c.FeatureID,
+			"system_requirement_id": c.SystemRequirementID,
+		})
+		return recordKBChangeForResult(tx, res, "testcase", c.ID, c.FeatureID)
+	})
 }
 
 func (s *Store) DeleteTestCase(id int64) error {
-	return s.db.Delete(&model.TestCase{}, id).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		var found []int64
+		if err := tx.Model(&model.TestCase{}).Where("id = ?", id).
+			Pluck("feature_id", &found).Error; err != nil {
+			return err
+		}
+		var featureID int64
+		if len(found) > 0 {
+			featureID = found[0]
+		}
+		res := tx.Delete(&model.TestCase{}, id)
+		return recordKBChangeForResult(tx, res, "testcase", featureID, featureID)
+	})
 }
 
 // ListTestCases lists test cases; featureID>0 filters by feature, projectID>0 filters by project via a
@@ -628,14 +671,23 @@ func (s *Store) CreateFeature(f *model.Feature) error {
 	f.State = "draft"
 	f.CreatedAt = Now()
 	f.UpdatedAt = Now()
-	return s.db.Create(f).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Create(f)
+		if err := recordKBChangeForResult(tx, res, "feature", f.ID, f.ID); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func (s *Store) UpdateFeature(f *model.Feature) error {
-	return s.db.Model(f).Updates(map[string]any{
-		"project_id": f.ProjectID, "title": f.Title, "description": f.Description,
-		"iteration_id": f.IterationID, "updated_at": Now(),
-	}).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Model(f).Updates(map[string]any{
+			"project_id": f.ProjectID, "title": f.Title, "description": f.Description,
+			"iteration_id": f.IterationID, "updated_at": Now(),
+		})
+		return recordKBChangeForResult(tx, res, "feature", f.ID, f.ID)
+	})
 }
 
 // DeleteFeature deletes a feature and cascades cleanup of PRD-level declarations, system
@@ -646,7 +698,7 @@ func (s *Store) UpdateFeature(f *model.Feature) error {
 // feature_id column); test_cases are deliberately NOT cascaded (ledger ruling: historical
 // execution evidence outlives its feature).
 func (s *Store) DeleteFeature(id int64) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
 		if err := tx.Where("feature_id = ?", id).Delete(&model.FeatureRepo{}).Error; err != nil {
 			return err
 		}
@@ -665,7 +717,8 @@ func (s *Store) DeleteFeature(id int64) error {
 		if err := tx.Where("feature_id = ?", id).Delete(&model.PRDDocument{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.Feature{}, id).Error
+		res := tx.Delete(&model.Feature{}, id)
+		return recordKBChangeForResult(tx, res, "feature", id, id)
 	})
 }
 
@@ -831,8 +884,11 @@ func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error 
 	// precedent): relying on GORM's auto-touch would store the local time zone's offset,
 	// and the paginated list's fixed updated_at DESC ordering compares stored strings —
 	// mixed offsets would misorder rows across zone boundaries.
-	if err := s.db.Model(&model.Feature{}).Where("id = ?", id).
-		Updates(map[string]any{"state": to, "updated_at": Now()}).Error; err != nil {
+	if err := s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Model(&model.Feature{}).Where("id = ?", id).
+			Updates(map[string]any{"state": to, "updated_at": Now()})
+		return recordKBChangeForResult(tx, res, "feature", id, id)
+	}); err != nil {
 		return err
 	}
 	s.Audit(userID, byUser, "feature.state", "feature", id, fmt.Sprintf("%s → %s", from, to))
@@ -883,11 +939,29 @@ func (s *Store) ListSprints(projectID int64) ([]model.Sprint, error) {
 
 func (s *Store) CreateRelease(r *model.Release) error {
 	r.CreatedAt = Now()
-	return s.db.Create(r).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Create(r)
+		return recordKBChangeForResult(tx, res, "release", r.ID, r.FeatureID)
+	})
+}
+
+// releaseFeatureID resolves the feature a release folder belongs to; used by
+// release-scoped outbox rows so materialization can regenerate that feature.
+func releaseFeatureID(tx *gorm.DB, id int64) int64 {
+	var found []int64
+	_ = tx.Model(&model.Release{}).Where("id = ?", id).Pluck("feature_id", &found).Error
+	if len(found) == 0 {
+		return 0
+	}
+	return found[0]
 }
 
 func (s *Store) ArchiveRelease(id int64) error {
-	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("status", "archived").Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		featureID := releaseFeatureID(tx, id)
+		res := tx.Model(&model.Release{}).Where("id = ?", id).Update("status", "archived")
+		return recordKBChangeForResult(tx, res, "release", id, featureID)
+	})
 }
 
 // LatestRelease returns the latest release record of a feature.
@@ -901,12 +975,20 @@ func (s *Store) LatestRelease(featureID int64) (*model.Release, error) {
 
 // SetReleaseWebhookStatus records the CI webhook delivery status.
 func (s *Store) SetReleaseWebhookStatus(id int64, status string) error {
-	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("webhook_status", status).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		featureID := releaseFeatureID(tx, id)
+		res := tx.Model(&model.Release{}).Where("id = ?", id).Update("webhook_status", status)
+		return recordKBChangeForResult(tx, res, "release", id, featureID)
+	})
 }
 
 // UpdateReleasePayload updates a release record's payload (code diff etc.).
 func (s *Store) UpdateReleasePayload(id int64, payload string) error {
-	return s.db.Model(&model.Release{}).Where("id = ?", id).Update("payload_json", payload).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		featureID := releaseFeatureID(tx, id)
+		res := tx.Model(&model.Release{}).Where("id = ?", id).Update("payload_json", payload)
+		return recordKBChangeForResult(tx, res, "release", id, featureID)
+	})
 }
 
 // ListReleases lists release records; featureID>0 filters by feature, projectID>0 filters
@@ -984,7 +1066,7 @@ func (s *Store) ProbeSummary() string {
 // ---------- Requirement items and associations (B1/B2 artifacts) ----------
 
 func (s *Store) ReplaceRequirements(featureID int64, items []model.Requirement) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
 		var ids []int64
 		tx.Model(&model.Requirement{}).Where("feature_id = ?", featureID).Pluck("id", &ids)
 		if len(ids) > 0 {
@@ -992,9 +1074,11 @@ func (s *Store) ReplaceRequirements(featureID int64, items []model.Requirement) 
 				return err
 			}
 		}
-		if err := tx.Where("feature_id = ?", featureID).Delete(&model.Requirement{}).Error; err != nil {
-			return err
+		deleted := tx.Where("feature_id = ?", featureID).Delete(&model.Requirement{})
+		if deleted.Error != nil {
+			return deleted.Error
 		}
+		created := 0
 		for i := range items {
 			items[i].ID = 0
 			items[i].FeatureID = featureID
@@ -1002,25 +1086,51 @@ func (s *Store) ReplaceRequirements(featureID int64, items []model.Requirement) 
 			if err := tx.Create(&items[i]).Error; err != nil {
 				return err
 			}
+			created++
 		}
-		return nil
+		if deleted.RowsAffected == 0 && created == 0 {
+			return nil
+		}
+		return recordKBChange(tx, "requirement", featureID, featureID)
 	})
 }
 
 func (s *Store) UpdateRequirement(id int64, title, description, ambiguity string) error {
-	return s.db.Model(&model.Requirement{}).Where("id = ?", id).
-		Updates(map[string]any{"title": title, "description": description, "ambiguity": ambiguity}).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		var found []int64
+		if err := tx.Model(&model.Requirement{}).Where("id = ?", id).
+			Pluck("feature_id", &found).Error; err != nil {
+			return err
+		}
+		res := tx.Model(&model.Requirement{}).Where("id = ?", id).
+			Updates(map[string]any{"title": title, "description": description, "ambiguity": ambiguity})
+		var featureID int64
+		if len(found) > 0 {
+			featureID = found[0]
+		}
+		return recordKBChangeForResult(tx, res, "requirement", featureID, featureID)
+	})
 }
 
 func (s *Store) DeleteRequirement(id int64) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
+		var found []int64
+		if err := tx.Model(&model.Requirement{}).Where("id = ?", id).
+			Pluck("feature_id", &found).Error; err != nil {
+			return err
+		}
+		var featureID int64
+		if len(found) > 0 {
+			featureID = found[0]
+		}
 		if err := tx.Where("requirement_id = ?", id).Delete(&model.RequirementRepo{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("requirement_id = ?", id).Delete(&model.TestCase{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.Requirement{}, id).Error
+		res := tx.Delete(&model.Requirement{}, id)
+		return recordKBChangeForResult(tx, res, "requirement", featureID, featureID)
 	})
 }
 
@@ -1048,9 +1158,15 @@ func (s *Store) ListRequirements(featureID int64) ([]model.Requirement, error) {
 // SetRequirementRepos persists the B2 confirmation. Spec §9.2: this write point of requirement_repos
 // also merges additions into app_flow_feature_repos (PRD-level declarations); attachment removal/clearing never touches existing declarations.
 func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("requirement_id = ?", reqID).Delete(&model.RequirementRepo{}).Error; err != nil {
-			return err
+	return s.inKBTx(func(tx *gorm.DB) error {
+		removed := tx.Where("requirement_id = ?", reqID).Delete(&model.RequirementRepo{})
+		if removed.Error != nil {
+			return removed.Error
+		}
+		var req model.Requirement
+		if err := tx.Select("feature_id").First(&req, reqID).Error; err != nil || req.FeatureID <= 0 {
+			// An orphan write keeps the old behavior: no declarations, no change row.
+			return nil
 		}
 		for _, r := range repos {
 			r.RequirementID = reqID
@@ -1059,16 +1175,17 @@ func (s *Store) SetRequirementRepos(reqID int64, repos []model.RequirementRepo) 
 				return err
 			}
 		}
-		// Merge into declarations only when the item exists; a miss (orphan write) keeps the old behavior and does not block
-		var req model.Requirement
-		if err := tx.Select("feature_id").First(&req, reqID).Error; err == nil && req.FeatureID > 0 {
-			ids := make([]int64, 0, len(repos))
-			for _, r := range repos {
-				ids = append(ids, r.RepoID)
-			}
-			return addFeatureRepos(tx, req.FeatureID, ids)
+		ids := make([]int64, 0, len(repos))
+		for _, r := range repos {
+			ids = append(ids, r.RepoID)
 		}
-		return nil
+		if err := addFeatureRepos(tx, req.FeatureID, ids); err != nil {
+			return err
+		}
+		if removed.RowsAffected == 0 && len(repos) == 0 {
+			return nil
+		}
+		return recordKBChange(tx, "requirement", req.FeatureID, req.FeatureID)
 	})
 }
 
@@ -1086,8 +1203,11 @@ func (s *Store) FeatureRepoIDs(featureID int64) ([]int64, error) {
 // ---------- Exploration reports / spec / plan ----------
 
 func (s *Store) SaveExplorationReport(featureID int64, content string) error {
-	return s.db.Exec(`INSERT INTO app_flow_exploration_reports(feature_id, content, created_at) VALUES(?,?,?)`,
-		featureID, content, Now()).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`INSERT INTO app_flow_exploration_reports(feature_id, content, created_at) VALUES(?,?,?)`,
+			featureID, content, Now())
+		return recordKBChangeForResult(tx, res, "exploration", featureID, featureID)
+	})
 }
 
 func (s *Store) LatestExplorationReport(featureID int64) (string, error) {
@@ -1106,8 +1226,11 @@ func (s *Store) LatestExplorationReport(featureID int64) (string, error) {
 
 // SaveAcceptanceReport stores the B7 acceptance report.
 func (s *Store) SaveAcceptanceReport(featureID int64, content string) error {
-	return s.db.Exec(`INSERT INTO app_flow_acceptance_reports(feature_id, content, created_at) VALUES(?,?,?)`,
-		featureID, content, Now()).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`INSERT INTO app_flow_acceptance_reports(feature_id, content, created_at) VALUES(?,?,?)`,
+			featureID, content, Now())
+		return recordKBChangeForResult(tx, res, "acceptance", featureID, featureID)
+	})
 }
 
 // LatestAcceptanceReport returns a feature's latest acceptance-report content.
@@ -1134,13 +1257,14 @@ func (s *Store) SaveSpec(featureID, systemRequirementID int64, content string) (
 		return 0, fmt.Errorf("SaveSpec: systemRequirementID must be > 0 (specs hang on system-requirement shards)")
 	}
 	var version int
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.inKBTx(func(tx *gorm.DB) error {
 		var maxVer int
 		tx.Raw(`SELECT COALESCE(MAX(version), 0) FROM app_flow_specs WHERE feature_id = ? AND system_requirement_id = ?`,
 			featureID, systemRequirementID).Scan(&maxVer)
 		version = maxVer + 1
-		return tx.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, status, created_at) VALUES(?,?,?,?,'reviewing',?)`,
-			featureID, systemRequirementID, content, version, Now()).Error
+		res := tx.Exec(`INSERT INTO app_flow_specs(feature_id, system_requirement_id, content, version, status, created_at) VALUES(?,?,?,?,'reviewing',?)`,
+			featureID, systemRequirementID, content, version, Now())
+		return recordKBChangeForResult(tx, res, "spec", featureID, featureID)
 	})
 	if err != nil {
 		return 0, err
@@ -1154,20 +1278,26 @@ func (s *Store) FinalizeSpec(featureID, systemRequirementID int64) error {
 	if systemRequirementID <= 0 {
 		return fmt.Errorf("FinalizeSpec: systemRequirementID must be > 0")
 	}
-	return s.db.Exec(`UPDATE app_flow_specs SET status = 'final' WHERE feature_id = ? AND system_requirement_id = ?
-	  AND version = (SELECT MAX(version) FROM app_flow_specs WHERE feature_id = ? AND system_requirement_id = ?)`,
-		featureID, systemRequirementID, featureID, systemRequirementID).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`UPDATE app_flow_specs SET status = 'final' WHERE feature_id = ? AND system_requirement_id = ?
+		  AND version = (SELECT MAX(version) FROM app_flow_specs WHERE feature_id = ? AND system_requirement_id = ?)`,
+			featureID, systemRequirementID, featureID, systemRequirementID)
+		return recordKBChangeForResult(tx, res, "spec", featureID, featureID)
+	})
 }
 
 // FinalizeAllSpecShards finalizes shard by shard (spec §9.4 b): flips the latest version of every
 // system-requirement shard under the feature to final; called by the engine when the B4 gate passes.
 func (s *Store) FinalizeAllSpecShards(featureID int64) error {
-	return s.db.Exec(`UPDATE app_flow_specs SET status = 'final' WHERE feature_id = ?
-	  AND system_requirement_id IS NOT NULL
-	  AND version = (SELECT MAX(s2.version) FROM app_flow_specs s2
-	    WHERE s2.feature_id = app_flow_specs.feature_id
-	      AND s2.system_requirement_id = app_flow_specs.system_requirement_id)`,
-		featureID).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`UPDATE app_flow_specs SET status = 'final' WHERE feature_id = ?
+		  AND system_requirement_id IS NOT NULL
+		  AND version = (SELECT MAX(s2.version) FROM app_flow_specs s2
+		    WHERE s2.feature_id = app_flow_specs.feature_id
+		      AND s2.system_requirement_id = app_flow_specs.system_requirement_id)`,
+			featureID)
+		return recordKBChangeForResult(tx, res, "spec", featureID, featureID)
+	})
 }
 
 // LatestSpec returns the latest spec: systemRequirementID>0 takes that shard's latest version;
@@ -1199,8 +1329,11 @@ func (s *Store) SavePlan(featureID, systemRequirementID int64, content string) (
 	var maxVer int
 	s.db.Table("app_flow_plans").Select("COALESCE(MAX(version), 0)").
 		Where("feature_id = ? AND system_requirement_id = ?", featureID, systemRequirementID).Scan(&maxVer)
-	if err := s.db.Exec(`INSERT INTO app_flow_plans(feature_id, system_requirement_id, content, version, status, created_at) VALUES(?,?,?,?,'reviewing',?)`,
-		featureID, systemRequirementID, content, maxVer+1, Now()).Error; err != nil {
+	if err := s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`INSERT INTO app_flow_plans(feature_id, system_requirement_id, content, version, status, created_at) VALUES(?,?,?,?,'reviewing',?)`,
+			featureID, systemRequirementID, content, maxVer+1, Now())
+		return recordKBChangeForResult(tx, res, "plan", featureID, featureID)
+	}); err != nil {
 		return 0, err
 	}
 	return maxVer + 1, nil
@@ -1212,20 +1345,26 @@ func (s *Store) FinalizePlan(featureID, systemRequirementID int64) error {
 	if systemRequirementID <= 0 {
 		return fmt.Errorf("FinalizePlan: systemRequirementID must be > 0")
 	}
-	return s.db.Exec(`UPDATE app_flow_plans SET status = 'final' WHERE feature_id = ? AND system_requirement_id = ?
-	  AND version = (SELECT MAX(version) FROM app_flow_plans WHERE feature_id = ? AND system_requirement_id = ?)`,
-		featureID, systemRequirementID, featureID, systemRequirementID).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`UPDATE app_flow_plans SET status = 'final' WHERE feature_id = ? AND system_requirement_id = ?
+		  AND version = (SELECT MAX(version) FROM app_flow_plans WHERE feature_id = ? AND system_requirement_id = ?)`,
+			featureID, systemRequirementID, featureID, systemRequirementID)
+		return recordKBChangeForResult(tx, res, "plan", featureID, featureID)
+	})
 }
 
 // FinalizeAllPlanShards finalizes the latest plan version of every system-requirement shard
 // under the feature; called by the engine when the B5 gate passes (mirrors FinalizeAllSpecShards).
 func (s *Store) FinalizeAllPlanShards(featureID int64) error {
-	return s.db.Exec(`UPDATE app_flow_plans SET status = 'final' WHERE feature_id = ?
-	  AND system_requirement_id IS NOT NULL
-	  AND version = (SELECT MAX(s2.version) FROM app_flow_plans s2
-	    WHERE s2.feature_id = app_flow_plans.feature_id
-	      AND s2.system_requirement_id = app_flow_plans.system_requirement_id)`,
-		featureID).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`UPDATE app_flow_plans SET status = 'final' WHERE feature_id = ?
+		  AND system_requirement_id IS NOT NULL
+		  AND version = (SELECT MAX(s2.version) FROM app_flow_plans s2
+		    WHERE s2.feature_id = app_flow_plans.feature_id
+		      AND s2.system_requirement_id = app_flow_plans.system_requirement_id)`,
+			featureID)
+		return recordKBChangeForResult(tx, res, "plan", featureID, featureID)
+	})
 }
 
 // LatestPlan returns the latest plan: systemRequirementID>0 takes that shard's latest version;
@@ -1442,8 +1581,12 @@ func (s *Store) LatestShardDoc(srID int64, specs bool) (content string, version 
 
 // UpdateRelease allows editing a release record before confirmation (B8 acceptance).
 func (s *Store) UpdateRelease(id int64, releaseNote, rollbackNote string) error {
-	return s.db.Model(&model.Release{}).Where("id = ?", id).
-		Updates(map[string]any{"release_note": releaseNote, "rollback_note": rollbackNote}).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		featureID := releaseFeatureID(tx, id)
+		res := tx.Model(&model.Release{}).Where("id = ?", id).
+			Updates(map[string]any{"release_note": releaseNote, "rollback_note": rollbackNote})
+		return recordKBChangeForResult(tx, res, "release", id, featureID)
+	})
 }
 
 // ProcessStats: process metrics — gate first-pass rate / monthly completed workflows / chatbot weekly active users.

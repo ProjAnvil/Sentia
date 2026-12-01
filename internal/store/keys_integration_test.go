@@ -37,7 +37,7 @@ func openKeyedStore(t *testing.T) *Store {
 		&model.Requirement{}, &model.RequirementRepo{},
 		&model.FeatureRepo{}, &model.SystemRequirement{},
 		&model.Release{}, &model.TestCase{}, &model.AgentPipeline{}, &model.AgentPipelineTask{},
-		&model.Defect{}, &model.DefectEvent{}, &model.WorkflowRun{}); err != nil {
+		&model.Defect{}, &model.DefectEvent{}, &model.WorkflowRun{}, &model.KBChange{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{db: db}

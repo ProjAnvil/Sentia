@@ -25,7 +25,7 @@ func openRepoGroupStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&model.Project{}, &model.Repo{}, &model.RepoFile{},
-		&model.Database{}, &model.RepoGroup{}, &model.FeatureRepo{}, &model.SystemRequirement{}); err != nil {
+		&model.Database{}, &model.RepoGroup{}, &model.FeatureRepo{}, &model.SystemRequirement{}, &model.KBChange{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := knotapi.New(db); err != nil {

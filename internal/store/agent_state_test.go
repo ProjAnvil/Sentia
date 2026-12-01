@@ -27,7 +27,7 @@ func openAgentStore(t *testing.T) *Store {
 	}
 	if err := db.AutoMigrate(&model.Project{}, &model.Feature{}, &model.Sprint{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
-		&model.PluginRegistry{}, &model.PluginItem{}); err != nil {
+		&model.PluginRegistry{}, &model.PluginItem{}, &model.KBChange{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{db: db}

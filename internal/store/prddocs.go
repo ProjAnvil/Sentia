@@ -20,7 +20,10 @@ var ErrPRDDocNotFound = errors.New("prd document not found")
 func (s *Store) CreatePRDDocument(d *model.PRDDocument) error {
 	d.CreatedAt = Now()
 	d.UpdatedAt = Now()
-	return s.db.Create(d).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Create(d)
+		return recordKBChangeForResult(tx, res, "prd", d.ID, d.FeatureID)
+	})
 }
 
 func (s *Store) GetPRDDocument(id int64) (*model.PRDDocument, error) {
@@ -60,20 +63,37 @@ func (s *Store) ListPRDDocuments(featureID int64) ([]model.PRDDocument, error) {
 // a struct save, so a racing reader never blanks CreatedBy/CreatedAt zero values).
 func (s *Store) UpdatePRDDocument(d *model.PRDDocument) error {
 	d.UpdatedAt = Now()
-	return s.db.Model(&model.PRDDocument{}).Where("id = ?", d.ID).Updates(map[string]any{
-		"status":          d.Status,
-		"parsed_markdown": d.ParsedMarkdown,
-		"chars":           d.Chars,
-		"tables":          d.Tables,
-		"images":          d.Images,
-		"images_done":     d.ImagesDone,
-		"degraded":        d.Degraded,
-		"updated_at":      d.UpdatedAt,
-	}).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Model(&model.PRDDocument{}).Where("id = ?", d.ID).Updates(map[string]any{
+			"status":          d.Status,
+			"parsed_markdown": d.ParsedMarkdown,
+			"chars":           d.Chars,
+			"tables":          d.Tables,
+			"images":          d.Images,
+			"images_done":     d.ImagesDone,
+			"degraded":        d.Degraded,
+			"updated_at":      d.UpdatedAt,
+		})
+		return recordKBChangeForResult(tx, res, "prd", d.ID, d.FeatureID)
+	})
 }
 
 func (s *Store) DeletePRDDocument(id int64) error {
-	return s.db.Delete(&model.PRDDocument{}, id).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		var found []struct {
+			FeatureID int64 `gorm:"column:feature_id"`
+		}
+		if err := tx.Table("app_flow_prds").Select("feature_id").Where("id = ?", id).
+			Scan(&found).Error; err != nil {
+			return err
+		}
+		var featureID int64
+		if len(found) > 0 {
+			featureID = found[0].FeatureID
+		}
+		res := tx.Delete(&model.PRDDocument{}, id)
+		return recordKBChangeForResult(tx, res, "prd", id, featureID)
+	})
 }
 
 // AggregatePRDText concatenates every non-failed document's product in upload order,

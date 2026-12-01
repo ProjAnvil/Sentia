@@ -15,21 +15,41 @@ import (
 func (s *Store) CreateSystemRequirement(sr *model.SystemRequirement) error {
 	sr.CreatedAt = Now()
 	sr.UpdatedAt = Now()
-	return s.db.Create(sr).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Create(sr)
+		return recordKBChangeForResult(tx, res, "sr", sr.ID, sr.FeatureID)
+	})
 }
 
 // UpdateSystemRequirement updates a system requirement (attached repo / source item / title / description / ordering).
 func (s *Store) UpdateSystemRequirement(sr *model.SystemRequirement) error {
-	return s.db.Model(&model.SystemRequirement{}).Where("id = ?", sr.ID).
-		Updates(map[string]any{
-			"repo_id": sr.RepoID, "requirement_id": sr.RequirementID,
-			"title": sr.Title, "description": sr.Description, "sort_order": sr.SortOrder,
-			"updated_at": Now(),
-		}).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Model(&model.SystemRequirement{}).Where("id = ?", sr.ID).
+			Updates(map[string]any{
+				"repo_id": sr.RepoID, "requirement_id": sr.RequirementID,
+				"title": sr.Title, "description": sr.Description, "sort_order": sr.SortOrder,
+				"updated_at": Now(),
+			})
+		return recordKBChangeForResult(tx, res, "sr", sr.ID, sr.FeatureID)
+	})
 }
 
 func (s *Store) DeleteSystemRequirement(id int64) error {
-	return s.db.Delete(&model.SystemRequirement{}, id).Error
+	return s.inKBTx(func(tx *gorm.DB) error {
+		featureID := shardFeatureID(tx, id)
+		res := tx.Delete(&model.SystemRequirement{}, id)
+		return recordKBChangeForResult(tx, res, "sr", id, featureID)
+	})
+}
+
+// shardFeatureID resolves a system requirement's feature for outbox rows.
+func shardFeatureID(tx *gorm.DB, id int64) int64 {
+	var found []int64
+	_ = tx.Model(&model.SystemRequirement{}).Where("id = ?", id).Pluck("feature_id", &found).Error
+	if len(found) == 0 {
+		return 0
+	}
+	return found[0]
 }
 
 // GetSystemRequirement fetches one by ID (ErrNotFound when missing).
@@ -148,16 +168,19 @@ func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all bool, kind 
 // (implementation page, 2026-11-19): keyed by user id (display names resolve at read time);
 // an ownership marker only — it never changes shard/spec state. 0 clears the marker.
 func (s *Store) SetShardAssignee(id int64, assigneeID int64) error {
-	res := s.db.Model(&model.SystemRequirement{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"assignee_id": assigneeID, "updated_at": Now()})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.inKBTx(func(tx *gorm.DB) error {
+		featureID := shardFeatureID(tx, id)
+		res := tx.Model(&model.SystemRequirement{}).
+			Where("id = ?", id).
+			Updates(map[string]any{"assignee_id": assigneeID, "updated_at": Now()})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return recordKBChange(tx, "sr", id, featureID)
+	})
 }
 
 // GenerateDefaultSystemRequirements: one-click default split (spec §9.3) — the feature's
@@ -202,7 +225,7 @@ func (s *Store) GenerateDefaultSystemRequirements(featureID int64, createdBy str
 	}
 
 	created := 0
-	err = s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.inKBTx(func(tx *gorm.DB) error {
 		for i, c := range combos {
 			if seen[[2]int64{c.RequirementID, c.RepoID}] {
 				continue
@@ -221,7 +244,10 @@ func (s *Store) GenerateDefaultSystemRequirements(featureID int64, createdBy str
 			}
 			created++
 		}
-		return nil
+		if created == 0 {
+			return nil
+		}
+		return recordKBChange(tx, "sr", featureID, featureID)
 	})
 	if err != nil {
 		return 0, err

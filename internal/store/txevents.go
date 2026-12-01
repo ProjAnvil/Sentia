@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strconv"
 
 	"gorm.io/gorm"
@@ -18,11 +19,13 @@ type KBObserver interface {
 	OnKnowledgeChanged(change KBChange)
 }
 
-const kbChangeCollectorKey = "kb:change-collector"
+type kbCollectorContextKey struct{}
 
-// kbChangeCollector travels with the transaction through GORM statement
-// settings, so recordKBChange can append a change from any write function that
-// receives the transaction handle without a package-global side channel.
+// kbChangeCollector travels with the transaction through its context, so every
+// statement derived from tx sees the same collector without a package-global
+// side channel. The context is set on the transaction statement directly: using
+// gorm.DB.Set would turn the clone-per-statement transaction handle into a
+// reused statement and leak WHERE clauses between writes.
 type kbChangeCollector struct {
 	changes []model.KBChange
 }
@@ -46,7 +49,7 @@ func (s *Store) inKBTx(fn func(tx *gorm.DB) error) error {
 	collector := &kbChangeCollector{}
 	var recorded []model.KBChange
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		tx = tx.Set(kbChangeCollectorKey, collector)
+		tx.Statement.Context = context.WithValue(tx.Statement.Context, kbCollectorContextKey{}, collector)
 		if err := fn(tx); err != nil {
 			return err
 		}
@@ -83,20 +86,38 @@ func (s *Store) notifyKBObservers(changes []model.KBChange) {
 	}
 }
 
+// recordKBChangeForResult records a change only when the write it follows
+// affected at least one row. It is the store-wide filter for no-op updates:
+// SQLite reports RowsAffected=1 even when a column is set to its current value,
+// so content comparison is deliberately left to materialization.
+func recordKBChangeForResult(tx *gorm.DB, res *gorm.DB, scope string, entityID, featureID int64) error {
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil
+	}
+	return recordKBChange(tx, scope, entityID, featureID)
+}
+
 // recordKBChange inserts one outbox row in the same transaction as the write
 // that changed the entity. Callers must skip it when their write affected zero
 // rows; content comparison belongs to the materialization step, not here.
 func recordKBChange(tx *gorm.DB, scope string, entityID, featureID int64) error {
-	change := model.KBChange{
+	change := KBChange{
 		Scope:     scope,
 		EntityID:  entityID,
 		FeatureID: featureID,
 		ChangedAt: Now(),
 	}
-	if err := tx.Create(&change).Error; err != nil {
-		return err
+	// Raw INSERT on the transaction handle: a GORM Create would inherit the
+	// preceding write's cached statement model when several writes share tx.
+	res := tx.Exec(`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at) VALUES(?,?,?,?)`,
+		scope, entityID, featureID, change.ChangedAt)
+	if res.Error != nil {
+		return res.Error
 	}
-	if value, ok := tx.Get(kbChangeCollectorKey); ok {
+	if value := tx.Statement.Context.Value(kbCollectorContextKey{}); value != nil {
 		if collector, ok := value.(*kbChangeCollector); ok {
 			collector.changes = append(collector.changes, change)
 		}

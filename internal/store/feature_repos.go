@@ -22,18 +22,23 @@ func (s *Store) SetFeatureRepos(featureID int64, repoIDs []int64) error {
 			uniq = append(uniq, id)
 		}
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("feature_id = ?", featureID).Delete(&model.FeatureRepo{}).Error; err != nil {
-			return err
+	return s.inKBTx(func(tx *gorm.DB) error {
+		removed := tx.Where("feature_id = ?", featureID).Delete(&model.FeatureRepo{})
+		if removed.Error != nil {
+			return removed.Error
 		}
 		if len(uniq) == 0 {
-			return nil
+			if removed.RowsAffected == 0 {
+				return nil
+			}
+			return recordKBChange(tx, "feature", featureID, featureID)
 		}
 		rows := make([]model.FeatureRepo, len(uniq))
 		for i, rid := range uniq {
 			rows[i] = model.FeatureRepo{FeatureID: featureID, RepoID: rid}
 		}
-		return tx.Create(&rows).Error
+		res := tx.Create(&rows)
+		return recordKBChangeForResult(tx, res, "feature", featureID, featureID)
 	})
 }
 

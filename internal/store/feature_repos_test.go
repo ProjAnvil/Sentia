@@ -31,8 +31,21 @@ func openMaterialStore(t *testing.T) *Store {
 		&model.FeatureRepo{}, &model.SystemRequirement{},
 		&model.Release{}, &model.TestCase{}, &model.AgentPipeline{},
 		&model.Defect{}, &model.DefectEvent{},
-		&model.PRDDocument{}); err != nil {
+		&model.PRDDocument{}, &model.KBChange{}); err != nil {
 		t.Fatal(err)
+	}
+	// Raw material tables are created by migrateBase in production; the hand-built
+	// test DB needs them too because store writes now record outbox rows for them.
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS app_flow_specs (id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, system_requirement_id INTEGER, content TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'reviewing', created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS app_flow_plans (id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, system_requirement_id INTEGER, content TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'reviewing', created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS app_flow_exploration_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS app_flow_acceptance_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS app_flow_artifacts (id INTEGER PRIMARY KEY AUTOINCREMENT, feature_id INTEGER NOT NULL, key TEXT NOT NULL, content TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(feature_id, key))`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	return &Store{db: db}
 }
