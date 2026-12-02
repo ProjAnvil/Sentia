@@ -22,9 +22,11 @@ binary rewrites the shared profile. `coverage-kbcli.out` is gitignored.
 | `sentia/internal/chatbot` | 50.3% |
 | `sentia/internal/sense` | 43.4% |
 | `sentia/cmd/sentia` | 25.2% |
-| **TOTAL** | **56.5%** |
+| **TOTAL** | **56.5–56.6%** |
 
-Gate: `PASS: KB integration coverage 56.5% >= 50.0%`.
+The total varies by ~0.1% between runs (timing-dependent test branches); both
+observed values are recorded. Gate: `PASS: KB integration coverage 56.5% >= 50.0%`
+(also observed `56.6% >= 50.0%`).
 A negative check (`make cover-kbcli COVER_KBCLI_MIN=99`) exits non-zero with
 `FAIL: KB integration coverage ... < 99.0%`, confirming the floor is enforced.
 

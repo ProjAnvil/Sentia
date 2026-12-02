@@ -289,7 +289,7 @@ Full e2e was re-run twice after the fix: **196 passed, 1 skipped, 0 failed**.
 - `make cover-kbcli` (new, gitignored `coverage-kbcli.out`):
   `kb 74.6%`, `kbengine 87.5%`, `agenttools 65.1%`, `store 62.2%`,
   `server 52.6%`, `chatbot 50.3%`, `sense 43.4%`, `cmd/sentia 25.2%`,
-  **TOTAL 56.5%**, PASS against a 50% floor (negative check at 99% exits
+  **TOTAL 56.5–56.6%** (0.1% run-to-run variance), PASS against a 50% floor (negative check at 99% exits
   non-zero). The 50% floor is a floor, not a target: pre-existing low-coverage
   `cmd/sentia`/`sense` are in the changed set, so a high global threshold would
   be unrealistic. No existing threshold was lowered.
