@@ -58,19 +58,36 @@ type KBSearchCard struct {
 	Indexes  []map[string]any `json:"indexes,omitempty"`
 }
 
-func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (Result, error) {
+func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (res Result, err error) {
+	auditResult := "invalid_query"
+	auditHits := 0
+	var auditStages []engine.StageReport
+	defer func() {
+		if d == nil || d.St == nil {
+			return
+		}
+		detail := fmt.Sprintf("project=%d session=%d result=%s hits=%d stages=%s",
+			d.ProjectID, d.SessionID, auditResult, auditHits, stageSummary(auditStages))
+		d.St.AuditVia(userID(d), userName(d), "kb.kb_search", "kb", 0, detail, "agent", d.RequestID)
+	}()
+
 	query := strings.TrimSpace(argString(args, "query"))
 	if query == "" {
 		return Result{Content: "query must not be empty"}, nil
 	}
 	if d == nil || d.KB == nil {
+		auditResult = "unavailable"
 		return Result{Content: "KB_ENGINE_UNAVAILABLE: the knowledge base search service is not configured for this session. Ask the administrator to check the KB engine setup."}, nil
 	}
 	if d.ProjectID <= 0 {
+		auditResult = "no_project"
 		return Result{Content: "SELECT_PROJECT: no project is selected for this chat turn. Ask the user to select a project and retry; the tool never guesses a project."}, nil
 	}
 	result, err := d.KB.Search(ctx, d.ProjectID, d.SessionID, query, d.Language)
+	auditStages = result.Stages
+	auditHits = len(result.Outcome.Hits)
 	if err != nil {
+		auditResult = "failed"
 		return Result{
 			Content: "KB_ENGINE_UNAVAILABLE: knowledge base search failed (" + err.Error() +
 				"). Ask the administrator to check the KB engine and index status. No evidence was returned.",
@@ -78,6 +95,7 @@ func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (Result, err
 		}, nil
 	}
 
+	auditResult = "ok"
 	card := KBSearchCard{
 		Kind:    "kb_search",
 		Stages:  stageMaps(result.Stages),
@@ -148,6 +166,21 @@ func lineLabel(h engine.Hit) string {
 		return fmt.Sprintf("page %d", h.Page)
 	}
 	return ""
+}
+
+// stageSummary renders the engine's typed stage reports for the audit trail:
+// name, configured/ran values and the error code when a stage failed. It never
+// reorders or drops a stage.
+func stageSummary(reports []engine.StageReport) string {
+	parts := make([]string, 0, len(reports))
+	for _, r := range reports {
+		part := string(r.Name) + ":configured=" + string(r.Configured) + ",ran=" + string(r.Ran)
+		if r.Err != nil {
+			part += ",error=" + string(r.Err.Code)
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ";")
 }
 
 func stageMaps(reports []engine.StageReport) []map[string]any {
