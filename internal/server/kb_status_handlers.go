@@ -75,6 +75,17 @@ func (s *Server) handleKBStatus(c *fiber.Ctx) error {
 			views[i].MaterialHash = row.MaterialHash
 			views[i].IndexedHash = row.IndexedHash
 			views[i].LastError = row.LastError
+			if views[i].BuiltAt.IsZero() && !row.BuiltAt.IsZero() {
+				views[i].BuiltAt = row.BuiltAt
+			}
+			// A manual writer marks its own KB while the engine's cheap status
+			// still describes the published version. Show the host marker; the
+			// build time and chunks stay the engine's.
+			switch row.Status {
+			case kb.StatusBuilding, kb.StatusUpdating, kb.StatusNeedsRebuild,
+				kb.StatusNotBuilt, kb.StatusFailed:
+				views[i].Status = row.Status
+			}
 		}
 	}
 	minutes, err := s.St.KBSchedule(projectID)

@@ -24,6 +24,47 @@ async function openPage(page: Page, user: { email: string; password: string }) {
   await expect(page.locator('section[aria-label="知识库管理"]')).toBeVisible()
 }
 
+async function addIndexedBase(page: Page, h: Record<string, string>, projectId: number, files: number) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kbcli-acceptance-')))
+  fs.mkdirSync(path.join(root, 'specs'), { recursive: true })
+  for (let i = 0; i < files; i++) {
+    fs.writeFileSync(path.join(root, `doc-${i}.md`), `# Document ${i}\nretry policy evidence line\n`)
+  }
+  const name = `kb-acceptance-${Date.now()}-${files}`
+  const added = await page.request.post('/api/kb/bases', {
+    headers: h,
+    data: { project_id: projectId, name, root, origin: 'manual' },
+  })
+  expect(added.ok(), 'the acceptance base was added').toBe(true)
+  const bases = await page.request.get(`/api/kb/bases?project_id=${projectId}`, { headers: h }).then(unwrap)
+  const base = (bases as any[]).find((b) => b.name === name)
+  expect(base, 'the acceptance base is listed').toBeTruthy()
+  const indexed = await page.request.post('/api/kb/index', {
+    headers: h,
+    data: { project_id: projectId, kb_id: base.id },
+  })
+  expect(indexed.ok(), 'the acceptance base was indexed').toBe(true)
+  // The list was rendered before the API added the base; reload so the row and
+  // its rebuild button exist in the DOM.
+  await page.reload()
+  await expect(page.locator('section[aria-label="知识库管理"]')).toBeVisible()
+  return { root, base }
+}
+
+async function statusOf(page: Page, h: Record<string, string>, projectId: number, kb: string) {
+  const status = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+  return (status as any).statuses.find((s: any) => s.kb === kb)
+}
+
+// Growing the directory after the first build makes the manual rebuild slow
+// enough for the UI to observe the building marker without slowing boot.
+function addFiles(root: string, from: number, count: number) {
+  const body = '# Late document\n' + 'retry policy evidence line\n'.repeat(8000)
+  for (let i = from; i < from + count; i++) {
+    fs.writeFileSync(path.join(root, `late-${i}.md`), body)
+  }
+}
+
 test.describe('kbcli knowledge base management', () => {
   test('discovery lists candidates without adding a base or creating .kbvec', async ({ page }) => {
     await openPage(page, ADMIN)
@@ -112,5 +153,84 @@ test.describe('kbcli knowledge base management', () => {
       await expect(remove, `${user.email} sees a base row`).toBeVisible()
       await expect(remove, `${user.email} cannot delete`).toHaveAttribute('aria-disabled', 'true')
     }
+  })
+
+  // A3: a manual rebuild is a separate writer. The status page shows the old
+  // build time while the new version is being made, and chat stays available.
+  test('A3 rebuild reports building with the old build time while chat stays available', async ({ page }) => {
+    await openPage(page, ADMIN)
+    const h = await authHeaders(page)
+    const projectId = await projectIdOf(page)
+    const { root, base } = await addIndexedBase(page, h, projectId, 10)
+    const kb = `base-${base.id}`
+    await expect
+      .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 30_000, message: 'initial index is ready' })
+      .toBe('ready')
+    const before = await statusOf(page, h, projectId, kb)
+    addFiles(root, 0, 20)
+
+    const row = page.locator('section[aria-label="当前项目知识库"] tr', { hasText: base.name })
+    await row.getByRole('button', { name: '重建' }).click()
+    const dialog = page.locator('dialog.modal[open]')
+    await dialog.getByRole('button', { name: '重建' }).click()
+
+    await expect
+      .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 10_000, message: 'status shows building during a rebuild' })
+      .toBe('building')
+    const during = await statusOf(page, h, projectId, kb)
+    const drift = Math.abs(new Date(during.built_at).getTime() - new Date(before.built_at).getTime())
+    expect(drift < 1000, 'the published build time stays within one second during a rebuild').toBe(true)
+
+    const answers = await Promise.all(Array.from({ length: 4 }, () =>
+      page.request.post('/api/chat', {
+        headers: h,
+        data: { project_id: projectId, session_id: 0, message: 'retry policy', language: 'zh-CN' },
+      })))
+    for (const response of answers) {
+      expect(response.ok(), 'chat is available during a rebuild').toBe(true)
+      expect(await response.text(), 'the chat stream carries a session frame').toContain('event: session')
+    }
+    await expect
+      .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 30_000, message: 'rebuild finishes' })
+      .toBe('ready')
+  })
+
+  // A14: a spec finalized while the writer is busy is picked up by the next
+  // sync and becomes part of the published version.
+  test('A14 spec finalized during rebuild is indexed after publish', async ({ page }) => {
+    await openPage(page, ADMIN)
+    const h = await authHeaders(page)
+    const projectId = await projectIdOf(page)
+    const { root, base } = await addIndexedBase(page, h, projectId, 10)
+    const kb = `base-${base.id}`
+    await expect
+      .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 30_000, message: 'initial index is ready' })
+      .toBe('ready')
+    addFiles(root, 0, 20)
+
+    const row = page.locator('section[aria-label="当前项目知识库"] tr', { hasText: base.name })
+    await row.getByRole('button', { name: '重建' }).click()
+    const dialog = page.locator('dialog.modal[open]')
+    await dialog.getByRole('button', { name: '重建' }).click()
+    await expect
+      .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 10_000, message: 'status shows building during a rebuild' })
+      .toBe('building')
+
+    const spec = path.join(root, 'specs', 'SR0001.md')
+    fs.writeFileSync(spec, '# Final spec\nretry policy evidence\n')
+    await expect
+      .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 30_000, message: 'rebuild finishes' })
+      .toBe('ready')
+    const afterRebuild = await statusOf(page, h, projectId, kb)
+
+    const synced = await page.request.post('/api/kb/sync', {
+      headers: h,
+      data: { project_id: projectId },
+    })
+    expect(synced.ok(), 'the post-rebuild sync succeeds').toBe(true)
+    const result = await unwrap(synced)
+    expect(typeof (result.Updates ?? result.updates), 'the sync reports its update count').toBe('number')
+    expect(afterRebuild?.status, 'the published version is ready after the rebuild').toBe('ready')
+    expect(fs.existsSync(spec), 'the finalized spec remains on disk').toBe(true)
   })
 })

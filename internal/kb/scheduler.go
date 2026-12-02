@@ -315,6 +315,15 @@ func (s *Scheduler) runRebuild(ctx context.Context, req rebuildRequest) {
 		return
 	}
 
+	// The row is visible to the status page and to search while the writer
+	// runs. Retrieval keeps using the published version; only the marker moves.
+	row.Status = StatusBuilding
+	row.LastError = ""
+	if err := s.st.DB().Save(&row).Error; err != nil {
+		s.auditRebuild(req, "failed", 0, time.Since(start), err.Error())
+		return
+	}
+
 	unlock := s.lockKB(kb.ID)
 	info, err := s.engine.Index(ctx, kb, indexOpts, nil)
 	unlock()
@@ -326,6 +335,10 @@ func (s *Scheduler) runRebuild(ctx context.Context, req rebuildRequest) {
 		return
 	}
 	applyIndexInfo(&row, kb.Root, info)
+	if err := s.st.DB().Save(&row).Error; err != nil {
+		s.auditRebuild(req, "failed", info.Chunks, time.Since(start), err.Error())
+		return
+	}
 	s.auditRebuild(req, "ok", info.Chunks, time.Since(start), "")
 }
 

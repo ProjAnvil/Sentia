@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/gofiber/fiber/v2"
@@ -105,6 +106,43 @@ func TestKBStatusEndpointAndSchedule(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(raw), &status); err != nil || status.IntervalMinutes != 12 {
 		t.Fatalf("status after schedule = %s, %v", raw, err)
+	}
+}
+
+// TestKBStatusShowsHostBuildingMarker covers A3: the manual writer owns the
+// building marker even when the engine's cheap status still reports the
+// published (ready) version.
+func TestKBStatusShowsHostBuildingMarker(t *testing.T) {
+	_, st, app, token, projectID, baseID, _ := kbStatusFixture(t)
+	var base model.KBBase
+	if err := st.DB().Where("id = ?", baseID).First(&base).Error; err != nil {
+		t.Fatal(err)
+	}
+	var row model.KBIndex
+	if err := st.DB().Where("id = ?", base.IndexID).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	row.Status = kb.StatusBuilding
+	row.BuiltAt = time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	if err := st.DB().Save(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	code, raw := designReq(t, app, token, "GET", fmt.Sprintf("/api/kb/status?project_id=%d", projectID), nil)
+	if code != 200 {
+		t.Fatalf("GET /api/kb/status = %d %s", code, raw)
+	}
+	var status struct {
+		Statuses []kb.KBStatusView `json:"statuses"`
+	}
+	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+		t.Fatalf("decode status: %v (%s)", err, raw)
+	}
+	if len(status.Statuses) != 1 || status.Statuses[0].Status != kb.StatusBuilding {
+		t.Fatalf("statuses = %+v, want the host's building marker", status.Statuses)
+	}
+	if !status.Statuses[0].BuiltAt.Equal(row.BuiltAt) {
+		t.Fatalf("built_at = %v, want the published build time %v", status.Statuses[0].BuiltAt, row.BuiltAt)
 	}
 }
 
