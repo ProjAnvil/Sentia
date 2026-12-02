@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test'
 import { login, PM } from './helpers'
 
 // /pipelines 全局列表已并入系统需求页（2026-11-20：执行中视图随「在跑数」列一并下线，
-// 用户不关心在跑数）——/pipelines redirect 到 /system-requirements；/pipelines/new 与
-// /pipelines/:id 保留真实路由（FeatureDetail 执行 tab 的新建入口与流水线深链）。
+// The create entry now lives at /implementation/new; pipeline deep links stay at
+// /projects/:pkey/pipelines/:plkey.
 // demo seed 不创建流水线（POST /pipelines 需定稿 spec）。
 test.describe('执行流水线路由', () => {
   test('/pipelines 重定向 /system-requirements（文档页）', async ({ page }) => {
@@ -16,11 +16,11 @@ test.describe('执行流水线路由', () => {
     await expect(page.locator('table thead')).toContainText('标题')
   })
 
-  test('/pipelines/new 保留：新建页照常渲染', async ({ page }) => {
+  test('implementation wizard keeps the new-run page reachable', async ({ page }) => {
     await login(page, PM)
-    await page.goto('/pipelines/new')
-    await expect(page).toHaveURL(/\/pipelines\/new$/)
-    await expect(page.getByRole('heading', { name: '新建执行流水线' })).toBeVisible()
+    await page.goto('/implementation/new')
+    await expect(page).toHaveURL(/\/implementation\/new$/)
+    await expect(page.getByRole('heading', { name: '发起实现' })).toBeVisible()
   })
 
   test('无效流水线 id：NotFoundState 且「返回流水线列表」落系统需求页', async ({ page }) => {

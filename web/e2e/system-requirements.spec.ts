@@ -80,13 +80,13 @@ test.describe('系统需求页', () => {
     await page.getByRole('row', { name: /对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
 
-    // sidebar IA §4：新增「执行」tab（demo 无流水线 → 空态 + 新建入口）
+    // Execution tab: empty state plus the dispatch entry (the create route moved to the wizard).
     await page.getByRole('tab', { name: '执行' }).click()
-    await expect(page.getByText(/该功能还没有执行流水线/)).toBeVisible()
+    await expect(page.getByText(/该业务需求还没有执行流水线/)).toBeVisible()
     await expect(page.getByRole('button', { name: '新建流水线' }).first()).toBeVisible()
 
-    // 新建入口带 ?feature=<feature key> 预选（PipelinesNew onMounted 消费该查询；project 同步随行）
+    // The entry preselects the feature by key; Layout appends the adopted project key.
     await page.getByRole('button', { name: '新建流水线' }).first().click()
-    await expect(page).toHaveURL(/\/pipelines\/new\?feature=F\d+&project=P\d+$/)
+    await expect(page).toHaveURL(/\/implementation\/new\?feature=F\d+&project=P\d+$/)
   })
 })

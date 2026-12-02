@@ -1,6 +1,6 @@
 // Implementation page (dev module) + defect lifecycle (2026-11-19 batch):
-// 实现: DEV sees the assigned showcase shards (assignee=开发组长), the dispatch modal opens with a
-// prefilled branch (no executor in e2e → the no-executor copy); QA (no assignment) sees the empty state.
+// The runs list replaced the per-shard start modal; DEV can open the /implementation/new
+// dispatch wizard, while QA (no entity:write) gets a permission explanation instead.
 // Defect: QA registers → assigns the developer → developer rejects with a mandatory reason → the
 // reason surfaces on the row + detail → reopen → collaboration comment with an image attachment
 // (multipart upload), author edit flips the edited marker.
@@ -8,32 +8,29 @@ import { test, expect } from '@playwright/test'
 import { login, QA, DEV, authHeaders, unwrap, expectToast } from './helpers'
 
 test.describe('实现页（研发模块）', () => {
-  test('DEV：被派分片列表 + 派发弹层（分支预填/无执行器文案）；QA：空态', async ({ page }) => {
+  test('DEV dispatch entry opens the wizard; QA gets a permission explanation', async ({ page }) => {
     await login(page, DEV)
     const nav = page.getByRole('navigation', { name: '主导航' })
     await nav.getByRole('link', { name: '实现', exact: true }).click()
     await expect(page).toHaveURL(/\/implementation$/)
+    await expect(page.locator('header span.font-semibold')).toHaveText('实现')
 
-    // demo showcase shards assigned to 开发组长 (the dev user): three rows with shard titles
-    const row = page.locator('[data-testid^="impl-row-"]', { hasText: '转账限额校验' }).first()
-    await expect(row).toBeVisible()
-    await expect(row).toContainText('payment')
-    await expect(row).toContainText('v2')
-    await expect(row).toContainText('周明远')
+    // The per-shard start modal was replaced by the project-agnostic dispatch wizard.
+    const create = page.getByRole('button', { name: '发起实现' }).first()
+    await expect(create).toBeEnabled()
+    await expect(create).not.toHaveAttribute('aria-disabled', 'true')
+    await create.click()
+    await expect(page).toHaveURL(/\/implementation\/new$/)
+    await expect(page.getByRole('heading', { name: '发起实现' })).toBeVisible()
 
-    // dispatch modal: prefilled branch; e2e has no executor → the no-executor copy, confirm disabled
-    await row.locator('[data-testid^="impl-start-"]').click()
-    const branch = page.locator('[data-testid="impl-branch"]')
-    await expect(branch).toHaveValue(/^feat\/F\d+-sr\d+$/)
-    await expect(page.getByText('无可用执行器')).toBeVisible()
-    await expect(page.locator('[data-testid="impl-confirm"]')).toBeDisabled()
-    await page.getByRole('button', { name: '取消' }).click()
-
-    // QA has no assignment → empty state (visibility: ordinary roles see only their own shards)
+    // QA has no entity:write: the entry stays focusable but explains the denial.
     await login(page, QA)
     await page.goto('/implementation')
-    await expect(page.locator('[data-testid^="impl-row-"]')).toHaveCount(0)
-    await expect(page.getByText('暂无被派的实现任务')).toBeVisible()
+    const denied = page.getByRole('button', { name: '发起实现' }).first()
+    await expect(denied).toHaveAttribute('aria-disabled', 'true')
+    await denied.focus()
+    await page.keyboard.press('Enter')
+    await expectToast(page, '需要「管理物料配置」权限')
   })
 })
 
