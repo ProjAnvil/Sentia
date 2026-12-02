@@ -176,8 +176,8 @@ func (s *Server) handleRebuildKB(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if body.KBID == 0 {
-		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kb_id is required")
+	if body.ProjectID <= 0 || body.KBID == 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id and kb_id are required")
 	}
 	u, err := s.requireProject(c, "kb:write", body.ProjectID)
 	if err != nil {
