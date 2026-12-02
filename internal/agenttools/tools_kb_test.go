@@ -198,13 +198,13 @@ func TestKBCLIHandlerWritesKBSearchAudit(t *testing.T) {
 	}
 	var found *model.AuditLog
 	for i := range logs {
-		if logs[i].Action == "kb.kb_search" {
+		if logs[i].Action == "chat.kb_search" {
 			found = &logs[i]
 			break
 		}
 	}
 	if found == nil {
-		t.Fatalf("audit actions = %v, want kb.kb_search", logs)
+		t.Fatalf("audit actions = %v, want chat.kb_search", logs)
 	}
 	for _, want := range []string{"project=7", "session=9", "result=ok", "hits=2",
 		"retrieval", "configured=hybrid", "ran=hybrid"} {
@@ -235,7 +235,7 @@ func TestKBCLIHandlerAuditsFailedSearch(t *testing.T) {
 	}
 	var detail string
 	for _, entry := range logs {
-		if entry.Action == "kb.kb_search" {
+		if entry.Action == "chat.kb_search" {
 			detail = entry.Detail
 		}
 	}
