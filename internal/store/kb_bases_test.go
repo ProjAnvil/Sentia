@@ -112,6 +112,9 @@ func TestKBBaseGetOrCreateIndex(t *testing.T) {
 	if created.Kind != "docs" || created.RootProjectID != 33 || created.RootPath != realRoot {
 		t.Fatalf("created index = %+v, want root %q", created, realRoot)
 	}
+	if created.Status != "not_built" {
+		t.Fatalf("new index status = %q, want not_built", created.Status)
+	}
 	again, err := s.GetOrCreateKBIndex(root, 44, "user")
 	if err != nil {
 		t.Fatalf("get index: %v", err)

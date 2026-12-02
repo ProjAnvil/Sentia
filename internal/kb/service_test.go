@@ -5,6 +5,7 @@ package kb
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,16 @@ func newServiceFixture(t *testing.T) (*store.Store, int64, func(string) string, 
 	if _, err := st.AddKBBase(proj.ID, "Analysis", t.TempDir(), "manual", 1); err != nil {
 		t.Fatal(err)
 	}
-	root := func(string) string { return t.TempDir() }
+	rootDir := filepath.Join(t.TempDir(), "kb")
+	root := func(string) string { return rootDir }
+	// Materialize the docs index row too, then mark both indexes built: the
+	// fixture models a project whose indexes already exist and are searchable.
+	if _, err := KBsForProject(st, root, proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&model.KBIndex{}).Where("id > 0").Update("status", StatusReady).Error; err != nil {
+		t.Fatal(err)
+	}
 	eng := &searchFakeEngine{}
 	svc := NewService(st, eng, root, func() (language.ChatModel, error) { return &stubChatModel{}, nil })
 	return st, proj.ID, root, eng, svc
@@ -126,6 +136,54 @@ func TestServiceSearchBuildsStrictDeepRAGRequest(t *testing.T) {
 	}
 	if len(result.Stages) != 1 {
 		t.Fatalf("stages = %+v, want the engine's stage report", result.Stages)
+	}
+}
+
+func TestSearchableKBsSkipsEmptyStatusWithNotBuiltNotice(t *testing.T) {
+	st, projectID, root, _, _ := newServiceFixture(t)
+	kbs, err := KBsForProject(st, root, projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := st.GetOrCreateKBIndex(filepath.Join(root("P0001"), "docs"), projectID, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&model.KBIndex{}).Where("id = ?", docs.ID).Update("status", "").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	searchable, statuses, notices := searchableKBs(st, kbs)
+	if len(searchable) != 1 || searchable[0].ID != "base-1" {
+		t.Fatalf("searchable KBs = %+v, want only the ready manual base", searchable)
+	}
+	if statuses["docs"] != "" {
+		t.Fatalf("docs status = %q, want the stored empty status", statuses["docs"])
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "knowledge base index not built") {
+		t.Fatalf("notices = %+v, want an explicit knowledge base index not built notice", notices)
+	}
+}
+
+func TestServiceSearchSkipsNotBuiltKBWithoutEngineError(t *testing.T) {
+	st, projectID, root, eng, svc := newServiceFixture(t)
+	docs, err := st.GetOrCreateKBIndex(filepath.Join(root("P0001"), "docs"), projectID, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&model.KBIndex{}).Where("id = ?", docs.ID).Update("status", "").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.Search(context.Background(), projectID, 0, "question", "en")
+	if err != nil {
+		t.Fatalf("search with one usable KB must not fail: %v", err)
+	}
+	if len(eng.req.KBs) != 1 || eng.req.KBs[0].ID != "base-1" {
+		t.Fatalf("engine KBs = %+v, want only the ready manual base", eng.req.KBs)
+	}
+	if len(result.Notices) != 1 || !strings.Contains(result.Notices[0], "knowledge base index not built") {
+		t.Fatalf("search notices = %+v, want an explicit knowledge base index not built notice", result.Notices)
 	}
 }
 
