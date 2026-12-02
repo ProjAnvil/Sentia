@@ -30,6 +30,16 @@ export function evidenceFilePath(): string {
   return path.join(process.cwd(), '.e2e-kb-data', 'kb', 'P0001', 'manual', 'retry.md')
 }
 
+/** The SCV source file the A6 code question opens after grep. */
+export function scvEvidenceFilePath(): string {
+  return path.join(process.cwd(), '.e2e-kb-data', 'scv', 'repos', 'order-svc', 'internal', 'retry.go')
+}
+
+/** The SCV source root passed to sentia_grep by the A6 code question. */
+export function scvReposRoot(): string {
+  return path.join(process.cwd(), '.e2e-kb-data', 'scv', 'repos')
+}
+
 const recorded: StubBody[] = []
 
 /** Recorded completions bodies, used by acceptance e2e to inspect tool calls. */
@@ -57,14 +67,15 @@ const DONE = 'data: [DONE]\n\n'
 const ANSWER = 'Seeded evidence: retry policy is documented in [1]; the limit is in [2].'
 const A1_ANSWER = 'The retry policy waits two hundred milliseconds in [1]; the limit is in [2].'
 const A2_ANSWER = 'The workflow plan is ready.'
+const A6_ANSWER = 'The SCV analysis document [1] points to the implementation in [2].'
 
 function toolCall(name: string, args: Record<string, unknown>, id: string) {
   return [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }]
 }
 
-type Phase = 'search' | 'grep' | 'read' | 'plan' | 'answer'
+type Phase = 'search' | 'grep' | 'read' | 'scv-read' | 'plan' | 'answer'
 
-type Scenario = 'legacy' | 'a1' | 'a2'
+type Scenario = 'legacy' | 'a1' | 'a2' | 'a6'
 
 function messageText(message: StubMessage): string {
   const content = message.content
@@ -78,6 +89,7 @@ export function scenarioOf(body: StubBody): Scenario {
     .map(messageText)
     .join('\n')
   if (userText.includes('工作流') || userText.toLowerCase().includes('workflow')) return 'a2'
+  if (userText.includes('代码') || userText.toLowerCase().includes('code')) return 'a6'
   if (userText.includes('重试策略')) return 'a1'
   return 'legacy'
 }
@@ -87,8 +99,8 @@ export function phaseOf(body: StubBody): Phase {
   // Tool names also appear in the system prompt's tool manifest, so the phase
   // is keyed on the call ids this stub emitted (they come back as tool_call_id).
   const history = JSON.stringify(body.messages || [])
-  if (history.includes('call_sentia_grep') || history.includes('call_sentia_read_file') ||
-    history.includes('call_plan_workflow')) return 'answer'
+  if (history.includes('call_sentia_read_file') || history.includes('call_plan_workflow')) return 'answer'
+  if (history.includes('call_sentia_grep')) return scenarioOf(body) === 'a6' ? 'scv-read' : 'answer'
   if (history.includes('call_kbcli_search')) return scenarioOf(body) === 'a1' ? 'read' : 'grep'
   return scenarioOf(body) === 'a2' ? 'plan' : 'search'
 }
@@ -104,6 +116,7 @@ export function rewrittenQuery(body: StubBody): string {
 function answerText(body: StubBody): string {
   if (scenarioOf(body) === 'a2') return A2_ANSWER
   if (scenarioOf(body) === 'a1') return A1_ANSWER
+  if (scenarioOf(body) === 'a6') return A6_ANSWER
   return ANSWER
 }
 
@@ -117,8 +130,14 @@ function nextCall(body: StubBody) {
     return toolCall('sentia_read_file',
       { path: evidenceFilePath(), offset: 0, limit: 5 }, 'call_sentia_read_file')
   }
+  if (phase === 'scv-read') {
+    return toolCall('sentia_read_file',
+      { path: scvEvidenceFilePath(), offset: 0, limit: 20 }, 'call_sentia_read_file')
+  }
   if (phase === 'grep') {
-    return toolCall('sentia_grep', { pattern: 'retry', limit: 2 }, 'call_sentia_grep')
+    return toolCall('sentia_grep', scenarioOf(body) === 'a6'
+      ? { pattern: 'retry', root: scvReposRoot(), limit: 2 }
+      : { pattern: 'retry', limit: 2 }, 'call_sentia_grep')
   }
   return toolCall('kbcli_search', { query: rewrittenQuery(body) }, 'call_kbcli_search')
 }

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { authHeaders, login, PM, unwrap } from './helpers'
-import { evidenceFilePath } from './stubs/openaiSSE'
+import { evidenceFilePath, scvEvidenceFilePath, scvReposRoot } from './stubs/openaiSSE'
 
 const KB_BASE = 'http://127.0.0.1:8402'
 const STUB_BASE = 'http://127.0.0.1:8401'
@@ -170,6 +170,66 @@ test.describe('chat with kbcli evidence stub', () => {
     await citation.locator('summary').click()
     await citation.getByTestId('chat-kb-evidence-open').click()
     await expect(page, 'the citation opens the knowledge-base page').toHaveURL(/\/knowledge-base\?.*kb=/)
+  })
+
+  // A6: a code question uses SCV analysis evidence and the Sentia source tools.
+  test('A6 code answer greps and reads SCV source under scv/repos', async ({ page }) => {
+    const dataDir = path.join(process.cwd(), '.e2e-kb-data')
+    const docsRoot = path.join(dataDir, 'kb', 'P0001', 'docs')
+    const analysisRoot = path.join(dataDir, 'scv', 'analysis')
+    const sourceFile = scvEvidenceFilePath()
+    fs.mkdirSync(docsRoot, { recursive: true })
+    fs.mkdirSync(analysisRoot, { recursive: true })
+    fs.mkdirSync(path.dirname(sourceFile), { recursive: true })
+    fs.writeFileSync(path.join(docsRoot, 'project-notes.md'), 'Project documentation for retry handling.\n')
+    fs.writeFileSync(path.join(analysisRoot, 'order-svc.md'),
+      '# order-svc analysis\nThe retry policy implementation lives in order-svc.\n')
+    fs.writeFileSync(sourceFile, 'package retry\nfunc Retry() { /* two hundred milliseconds */ }\n')
+    execFileSync('go', ['run', './e2e/stubs/indexdocs', docsRoot], {
+      cwd: process.cwd(), stdio: 'pipe', timeout: 60_000,
+    })
+
+    await page.request.post(`${STUB_BASE}/debug/reset`)
+    const { h, projectId } = await pinProject(page)
+    const name = `kb-a6-${Date.now()}`
+    const added = await page.request.post('/api/kb/bases', {
+      headers: h,
+      data: { project_id: projectId, name, root: analysisRoot, origin: 'scv' },
+    })
+    expect(added.ok(), 'the SCV analysis base was added').toBe(true)
+    const bases = await page.request.get(`/api/kb/bases?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const base = (bases as any[]).find((b) => b.name === name)
+    expect(base, 'the SCV analysis base is listed').toBeTruthy()
+    const indexed = await page.request.post('/api/kb/index', {
+      headers: h,
+      data: { project_id: projectId, kb_id: base.id },
+    })
+    expect(indexed.ok(), 'the SCV analysis base was indexed').toBe(true)
+    await expect
+      .poll(async () => {
+        const status = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+        return (status as any).statuses.find((s: any) => s.kb === `base-${base.id}`)?.status
+      }, { timeout: 30_000, message: 'SCV analysis index reaches ready' })
+      .toBe('ready')
+
+    await ask(page, '这个重试逻辑的代码在哪里？')
+    const answer = page.locator('.chat-start .chat-bubble').last()
+    await expect
+      .poll(async () => answer.innerText(), { timeout: 30_000, message: 'A6 answer should land' })
+      .toContain('SCV analysis document')
+
+    const calls = (await stubRequests(page)).flatMap(toolCalls)
+    const grep = calls.find((c) => c.name === 'sentia_grep')
+    expect(grep, 'sentia_grep was called').toBeTruthy()
+    expect(JSON.parse(grep!.arguments).root, 'grep is scoped to scv/repos').toBe(scvReposRoot())
+    const read = calls.find((c) => c.name === 'sentia_read_file')
+    expect(read, 'sentia_read_file was called').toBeTruthy()
+    expect(JSON.parse(read!.arguments).path, 'the source file under scv/repos was read').toBe(sourceFile)
+
+    await page.getByTestId('tool-timeline-summary').last().click()
+    const timeline = page.getByTestId('tool-timeline').last()
+    await expect(timeline).toContainText('sentia_grep')
+    await expect(timeline).toContainText('sentia_read_file')
   })
 
   // A2: a workflow request in the same chat keeps the existing workflow tool.
