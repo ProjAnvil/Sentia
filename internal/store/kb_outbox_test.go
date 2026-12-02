@@ -1,10 +1,13 @@
 package store
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
+
+	"sentia/internal/model"
 )
 
 func kbOutboxStore(t *testing.T) *Store {
@@ -222,5 +225,48 @@ func TestKBOutboxStaleClaimIsReclaimable(t *testing.T) {
 	}
 	if len(claimed) != 1 {
 		t.Fatalf("stale claim recovery = %+v, want one reclaimed row", claimed)
+	}
+}
+
+func TestKBObserverTaskSerializesWithKBTransactions(t *testing.T) {
+	s := kbOutboxStore(t)
+	project := &model.Project{Name: "kb-concurrency"}
+	if err := s.DB().Create(project).Error; err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	const count = 24
+	srIDs := make([]int64, 0, count)
+	for i := 0; i < count; i++ {
+		f := &model.Feature{ProjectID: project.ID, Title: "concurrent feature", State: "draft",
+			CreatedAt: Now(), UpdatedAt: Now()}
+		if err := s.DB().Create(f).Error; err != nil {
+			t.Fatalf("create feature: %v", err)
+		}
+		sr := &model.SystemRequirement{FeatureID: f.ID, Title: "concurrent SR", CreatedAt: Now(), UpdatedAt: Now()}
+		if err := s.DB().Create(sr).Error; err != nil {
+			t.Fatalf("create system requirement: %v", err)
+		}
+		srIDs = append(srIDs, sr.ID)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, count)
+	for _, id := range srIDs {
+		wg.Add(2)
+		go func(id int64) {
+			defer wg.Done()
+			errs <- s.DeleteSystemRequirement(id)
+		}(id)
+		go func(id int64) {
+			defer wg.Done()
+			s.RunKBObserverTask(func() { _ = s.ClearKBChangesForFeature(id) })
+		}(id)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("concurrent KB write failed: %v", err)
+		}
 	}
 }
