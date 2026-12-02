@@ -365,6 +365,59 @@ describe('Repos — legacy data-testids removed, aria labels in place', () => {
 
 // S4.5 — SCV tab in the add-repository dialog. The manual form and scan-import
 // entry stay unchanged; SCV discovery is read-only until the user picks a repo.
+describe('Repos — create affordance follows material:write OR kb:add', () => {
+  function mountWithActions(actions: string[]) {
+    apiGet.mockImplementation(apiGetImpl)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuth().user = { is_admin: false }
+    useAuth().grantedActions = actions
+    return mount(Repos, { global: { plugins: [i18n, pinia] } })
+  }
+
+  it('lets owners and maintainers create without granting repo edit/delete', async () => {
+    for (const actions of [['kb:add', 'feature:read'], ['material:write', 'kb:add']]) {
+      const w = mountWithActions(actions)
+      await flushPromises()
+      const add = w.find('.ml-auto').findAll('button').find((b: any) => b.text().includes('接入代码库'))!
+      expect(add.attributes('aria-disabled'), `${actions.join()} can create`).toBeUndefined()
+      const edit = w.findAll('button').find((b: any) => b.text() === '编辑')!
+      const del = w.findAll('button').find((b: any) => b.text() === '删除')!
+      expect(edit.attributes('disabled'), `${actions.join()} still needs material:write to edit`).toBe('')
+      expect(del.attributes('disabled'), `${actions.join()} still needs material:write to delete`).toBe('')
+      w.unmount()
+    }
+  })
+
+  it('lets a project lead add an SCV repo through the create dialog', async () => {
+    const w = mountWithActions(['kb:add', 'feature:read'])
+    await flushPromises()
+    await w.find('.ml-auto').findAll('button').find((b: any) => b.text().includes('接入代码库'))!.trigger('click')
+    await flushPromises()
+    await w.findAll('button').find((b: any) => b.text().trim() === 'SCV')!.trigger('click')
+    await flushPromises()
+    const add = w.findAll('tbody tr').find((tr: any) => tr.text().includes('scv-repo-1'))!
+      .findAll('button').find((b: any) => b.text().includes('接入'))!
+    expect(add.attributes('aria-disabled'), 'kb:add allows the SCV add button').toBeUndefined()
+    await add.trigger('click')
+    await flushPromises()
+    expect(apiPost.mock.calls.some(([u]: any[]) => u === '/repos'), 'kb:add reaches POST /repos').toBe(true)
+    w.unmount()
+  })
+
+  it('denies creation to a viewer while keeping edit/delete disabled', async () => {
+    const w = mountWithActions(['feature:read'])
+    await flushPromises()
+    const add = w.find('.ml-auto').findAll('button').find((b: any) => b.text().includes('接入代码库'))!
+    expect(add.attributes('aria-disabled'), 'viewer create is denied').toBe('true')
+    await add.trigger('click')
+    expect(apiPost.mock.calls.length, 'viewer sends no create request').toBe(0)
+    const edit = w.findAll('button').find((b: any) => b.text() === '编辑')!
+    expect(edit.attributes('disabled'), 'viewer cannot edit').toBe('')
+    w.unmount()
+  })
+})
+
 describe('Repos — SCV tab in create dialog', () => {
   async function openCreateDialog() {
     const w = mountPage()

@@ -6,7 +6,7 @@
 // DELETE /repos 清理，不污染共享 server 的后续用例。
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
-import { login, ADMIN, authHeaders, unwrap } from './helpers'
+import { login, ADMIN, DEV, PM, QA, QA2, authHeaders, unwrap } from './helpers'
 
 const FIXTURE_ROOT = '/tmp/sentia-repos-crud-e2e'
 
@@ -39,6 +39,31 @@ async function waitAutoPerception(page: Page, headers: Record<string, string>, r
 }
 
 test.describe('代码库注册（Repos 页本体）', () => {
+  test('project roles can create by kb:add while edit/delete stay material:write', async ({ page }) => {
+    const roles = [
+      { user: PM, label: 'owner' },
+      { user: DEV, label: 'maintainer' },
+      { user: QA, label: 'lead' },
+      { user: QA2, label: 'viewer' },
+    ]
+    for (const { user, label } of roles) {
+      await login(page, user)
+      await page.goto('/repos')
+      const add = page.locator('.ml-auto').getByRole('button', { name: '接入代码库' })
+      if (label === 'viewer') await expect(add, `${label} cannot create`).toHaveAttribute('aria-disabled', 'true')
+      else await expect(add, `${label} can create`).not.toHaveAttribute('aria-disabled', 'true')
+      await expect(page.getByRole('button', { name: '编辑', exact: true }).first(), `${label} cannot edit`).toBeDisabled()
+      await expect(page.getByRole('button', { name: '删除', exact: true }).first(), `${label} cannot delete`).toBeDisabled()
+
+      if (label !== 'viewer') {
+        await add.click()
+        const dlg = page.getByRole('dialog')
+        await dlg.getByRole('tab', { name: 'SCV' }).click()
+        await expect(dlg.getByRole('button', { name: '接入' }).first(), `${label} can add an SCV repo`).not.toHaveAttribute('aria-disabled', 'true')
+      }
+    }
+  })
+
   test('空提交：名称/地址字段级错误出现且不发请求', async ({ page }) => {
     await login(page, ADMIN)
     await page.goto('/repos')
