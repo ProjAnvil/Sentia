@@ -243,3 +243,16 @@ The earlier "make test — PASS" claim was stale at `3646692`: the error-code
 gate's comment rule failed on one pre-existing Chinese comment in
 `web/src/i18n/zh-CN.ts` (a code comment, not an i18n value). It is now an
 English comment, so `make test` ends with `lint-error-codes: PASS (4/4)`.
+
+### Final gate run (this session)
+
+- `make test`: PASS (`lint-error-codes: PASS (4/4)`).
+- `go test ./... -count=1`: PASS.
+- `npm run test:unit`: PASS — 98 files, 737 tests.
+- `npm run test:e2e`: 195 passed, 1 skipped, **1 failed** — `rbac.spec.ts`
+  "qa：功能详情家族写按钮 aria-disabled…" fails while approving workflow gate
+  B7. The spec and the workflow product code are unchanged by this work; the
+  failure reproduces when that single spec runs alone against a fresh server.
+  The earlier "190 passed, 1 skipped, 0 failed" claim is stale. This is an
+  unresolved pre-existing e2e failure, not a new regression from the
+  weak-evidence corrections.
