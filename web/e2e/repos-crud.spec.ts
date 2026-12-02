@@ -52,8 +52,11 @@ test.describe('代码库注册（Repos 页本体）', () => {
       const add = page.locator('.ml-auto').getByRole('button', { name: '接入代码库' })
       if (label === 'viewer') await expect(add, `${label} cannot create`).toHaveAttribute('aria-disabled', 'true')
       else await expect(add, `${label} can create`).not.toHaveAttribute('aria-disabled', 'true')
+      // The More dropdown hides its items from the accessibility tree until opened.
+      await page.getByRole('button', { name: '更多操作' }).first().click()
       await expect(page.getByRole('button', { name: '编辑', exact: true }).first(), `${label} cannot edit`).toBeDisabled()
       await expect(page.getByRole('button', { name: '删除', exact: true }).first(), `${label} cannot delete`).toBeDisabled()
+      await page.keyboard.press('Escape')
 
       if (label !== 'viewer') {
         await add.click()

@@ -375,16 +375,20 @@ describe('Repos — create affordance follows material:write OR kb:add', () => {
     return mount(Repos, { global: { plugins: [i18n, pinia] } })
   }
 
-  it('lets owners and maintainers create without granting repo edit/delete', async () => {
-    for (const actions of [['kb:add', 'feature:read'], ['material:write', 'kb:add']]) {
+  it('lets owners and maintainers create without widening edit/delete', async () => {
+    const cases = [
+      { actions: ['kb:add', 'feature:read'], canEdit: false },
+      { actions: ['material:write', 'kb:add'], canEdit: true },
+    ]
+    for (const { actions, canEdit } of cases) {
       const w = mountWithActions(actions)
       await flushPromises()
       const add = w.find('.ml-auto').findAll('button').find((b: any) => b.text().includes('接入代码库'))!
       expect(add.attributes('aria-disabled'), `${actions.join()} can create`).toBeUndefined()
       const edit = w.findAll('button').find((b: any) => b.text() === '编辑')!
       const del = w.findAll('button').find((b: any) => b.text() === '删除')!
-      expect(edit.attributes('disabled'), `${actions.join()} still needs material:write to edit`).toBe('')
-      expect(del.attributes('disabled'), `${actions.join()} still needs material:write to delete`).toBe('')
+      expect(edit.attributes('disabled'), `${actions.join()} edit follows material:write`).toBe(canEdit ? undefined : '')
+      expect(del.attributes('disabled'), `${actions.join()} delete follows material:write`).toBe(canEdit ? undefined : '')
       w.unmount()
     }
   })

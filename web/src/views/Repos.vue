@@ -46,15 +46,15 @@
       <div class="ml-auto flex items-center gap-2">
         <DeniedButton
           class="btn btn-primary btn-sm"
-          :denied="!canWrite"
-          :denied-reason="deniedText"
+          :denied="!canCreate"
+          :denied-reason="createDeniedText"
           @click="openCreate"
         >{{ t('repo.add') }}</DeniedButton>
         <!-- Scan import (RepoScan P0): batch registration via directory probing -->
         <DeniedButton
           class="btn btn-sm"
-          :denied="!canWrite"
-          :denied-reason="deniedText"
+          :denied="!canCreate"
+          :denied-reason="createDeniedText"
           @click="scanDlg = true"
         >{{ t('repo.scanBtn') }}</DeniedButton>
       </div>
@@ -210,8 +210,8 @@
         <!-- Server mode: sourceTotal is the envelope total — 0 with active filters is a
              filtered-empty (offer to clear), 0 without filters is the true empty guide -->
         <template v-if="sourceTotal === 0 && !q && !statusFilter">
-          {{ t('repo.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('repo.add') }}</DeniedButton>
-          {{ t('repo.or') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="scanDlg = true">{{ t('repo.scanBtn') }}</DeniedButton>
+          {{ t('repo.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canCreate" :denied-reason="createDeniedText" @click="openCreate">{{ t('repo.add') }}</DeniedButton>
+          {{ t('repo.or') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canCreate" :denied-reason="createDeniedText" @click="scanDlg = true">{{ t('repo.scanBtn') }}</DeniedButton>
         </template>
         <template v-else>
           {{ t('repo.emptyFiltered') }} <button class="btn btn-xs" @click="clearFilters">{{ t('repo.clearSearch') }}</button>
@@ -261,8 +261,8 @@
                 <DeniedButton
                   v-else
                   class="btn btn-primary btn-xs"
-                  :denied="!canWrite"
-                  :denied-reason="deniedText"
+                  :denied="!canCreate"
+                  :denied-reason="createDeniedText"
                   :disabled="savingForm"
                   @click="addSCVRepo(repo)"
                 >{{ t('repo.scv.add') }}</DeniedButton>
@@ -423,6 +423,10 @@ const auth = useAuth()
 // (materials_guard_test contract) — development's entity:write must NOT grant repo CRUD here.
 const canWrite = computed(() => auth.can('material:write'))
 const deniedText = rbacDeniedText(['material:write'])
+// Repo creation follows POST /repos: material:write globally or kb:add in the
+// selected project. Edit/delete/scan stay on the stricter material:write.
+const canCreate = computed(() => auth.can('material:write') || auth.can('kb:add'))
+const createDeniedText = rbacDeniedText(['material:write', 'kb:add'])
 // AI perception dispatch keeps its own entity:write gate (backend /perceive guard unchanged).
 const canPerceive = computed(() => auth.can('entity:write'))
 const project = useProject()
@@ -579,7 +583,7 @@ async function loadSCV() {
 // Reuse the manual registration path: prefill the form with the SCV directory
 // and let the existing validation + POST /repos + reload handle the write.
 async function addSCVRepo(repo: SCVRepo) {
-  if (!canWrite.value || repo.added || savingForm.value) return
+  if (!canCreate.value || repo.added || savingForm.value) return
   reset({ project_id: projects.value[0]?.id ?? null, name: repo.name, url: repo.path, default_branch: 'main' })
   createTab.value = 'manual'
   await save()
@@ -597,6 +601,9 @@ function openEdit(row: any) {
 }
 
 async function save() {
+  // The dialog's create entries are gated by canCreate; the edit form stays
+  // material:write. Keep the handler safe even if a stale dialog is submitted.
+  if (form.id ? !canWrite.value : !canCreate.value) return
   await run(async () => {
     try {
       if (form.id) await api.put(`/repos/${form.id}`, form)
