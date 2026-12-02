@@ -52,9 +52,6 @@ func TestObserverUsesPerProjectRootResolver(t *testing.T) {
 	}
 	featureB := &model.Feature{ProjectID: projectB.ID, Key: "FB", Title: "Second feature",
 		State: "draft", CreatedAt: store.Now(), UpdatedAt: store.Now()}
-	if err := fx.st.DB().Create(featureB).Error; err != nil {
-		t.Fatalf("create feature B: %v", err)
-	}
 	fx.addPRD(t, fx.feature1.ID, 0, "one.md", "first project body")
 	fx.addPRD(t, featureB.ID, 0, "two.md", "second project body")
 
