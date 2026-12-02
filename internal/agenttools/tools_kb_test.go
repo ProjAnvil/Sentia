@@ -11,6 +11,9 @@ import (
 
 	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/schema"
+
+	"sentia/internal/model"
+	"sentia/internal/store"
 )
 
 func TestKBCLIManifestEntry(t *testing.T) {
@@ -171,6 +174,75 @@ func TestKBCLIHandlerEngineErrorHasNoEvidence(t *testing.T) {
 	card := res.Card.(KBSearchCard)
 	if len(card.Evidence) != 0 || len(card.Indexes) != 0 || len(card.Stages) != 1 {
 		t.Fatalf("failed search card = %+v, want stages only", card)
+	}
+}
+
+func TestKBCLIHandlerWritesKBSearchAudit(t *testing.T) {
+	st, user := fixture(t)
+	fake := &fakeKBSearcher{result: KBSearchResult{
+		Outcome: engine.SearchOutcome{Hits: []engine.Hit{
+			kbHit("docs", "/p/a.md", "a.md", "A", "", "first", 1, 2, 1),
+			kbHit("base-1", "/p/b.md", "b.md", "B", "", "second", 3, 4, 2),
+		}},
+		Stages: []engine.StageReport{{Name: engine.StageRetrieval, Configured: "hybrid", Ran: "hybrid"}},
+	}}
+	d := &Deps{St: st, User: user, KB: fake, ProjectID: 7, SessionID: 9,
+		RequestID: "req-kb-audit", Language: "en"}
+	if _, err := entry(t, "kbcli_search").Run(context.Background(), d, map[string]any{"query": "retry policy"}); err != nil {
+		t.Fatal(err)
+	}
+
+	logs, err := st.ListAudit(store.AuditFilter{EntityType: "kb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *model.AuditLog
+	for i := range logs {
+		if logs[i].Action == "kb.kb_search" {
+			found = &logs[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("audit actions = %v, want kb.kb_search", logs)
+	}
+	for _, want := range []string{"project=7", "session=9", "result=ok", "hits=2",
+		"retrieval", "configured=hybrid", "ran=hybrid"} {
+		if !strings.Contains(found.Detail, want) {
+			t.Errorf("audit detail %q missing %q", found.Detail, want)
+		}
+	}
+	if found.Via != "agent" || found.RequestID != "req-kb-audit" || found.UserID != user.ID {
+		t.Fatalf("audit row = %+v, want the acting user on the agent channel with the request id", found)
+	}
+}
+
+func TestKBCLIHandlerAuditsFailedSearch(t *testing.T) {
+	st, user := fixture(t)
+	fake := &fakeKBSearcher{
+		result: KBSearchResult{Stages: []engine.StageReport{{
+			Name: engine.StageIndex, Ran: "refused", Err: &engine.Error{Code: engine.CodeInvalidArgument},
+		}}},
+		err: errors.New("engine: INDEX_NOT_FOUND"),
+	}
+	d := &Deps{St: st, User: user, KB: fake, ProjectID: 3, SessionID: 4}
+	if _, err := entry(t, "kbcli_search").Run(context.Background(), d, map[string]any{"query": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := st.ListAudit(store.AuditFilter{EntityType: "kb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail string
+	for _, entry := range logs {
+		if entry.Action == "kb.kb_search" {
+			detail = entry.Detail
+		}
+	}
+	for _, want := range []string{"project=3", "session=4", "result=failed", "hits=0", "INVALID_ARGUMENT"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("failed-search audit detail %q missing %q", detail, want)
+		}
 	}
 }
 
