@@ -3,7 +3,7 @@
 // S1 起 projects/repos/databases 三菜单 required_action=material:write（scope=global）：
 // 仅 admin/project_admin 组可见——owner/maintainer 项目叠加不再放行（D4 收窄，全局判定不吃叠加）。
 import { test, expect } from '@playwright/test'
-import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, authHeaders, expectToast, unwrap, featureUrlOf } from './helpers'
+import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, QA2, authHeaders, expectToast, unwrap, featureUrlOf } from './helpers'
 
 test.describe('RBAC v2', () => {
   test('dev：PRD 上传与用例编辑 403（prd:write/testcase:write=false）', async ({ page }) => {
@@ -100,12 +100,12 @@ test.describe('RBAC v2', () => {
   })
 
   // 禁用三语义归位（UIUX 模式债 C+D，docs/specs/2026-11-15-rbac-denied-expression-matrix.md）：
-  // 权限拒绝 ≠ 状态禁用。PM（product 组，entity:write=false，无 repos 菜单行）深链
+  // 权限拒绝 ≠ 状态禁用。QA2（testing 组、普通成员：无 material:write/kb:add，无 repos 菜单行）深链
   // /materials/repos 时写按钮必须 aria-disabled（WAI-ARIA：可聚焦可激活，作者解释原因）+
   // 保留 btn-disabled 视觉；指针与键盘 Enter 激活都给 rbacDeniedText 警告 toast，且不发写请求。
   // 此前只有 class 灰化 + handler 静默 return：触屏零反馈、键盘 Enter 无反应。
-  test('pm：/materials/repos 写按钮 aria-disabled，指针/键盘激活均 toast 警告且零写请求', async ({ page }) => {
-    await login(page, PM)
+  test('plain member：/materials/repos 写按钮 aria-disabled，指针/键盘激活均 toast 警告且零写请求', async ({ page }) => {
+    await login(page, QA2)
 
     // 写请求围栏：记录测试期间页面发出的全部 mutating 请求（期望为零——GET 只读不受限）
     const writes: string[] = []
