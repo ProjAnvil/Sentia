@@ -62,7 +62,7 @@
             <section class="card bg-base-200/40" :aria-label="t('kb.manage.listTitle')">
               <div class="card-body p-3 gap-2">
                 <h3 class="text-sm font-semibold">{{ t('kb.manage.listTitle') }}</h3>
-                <p v-if="!kbBases.length" class="text-xs text-base-content/50">{{ t('kb.manage.empty') }}</p>
+                <p v-if="!baseRows.length" class="text-xs text-base-content/50">{{ t('kb.manage.empty') }}</p>
                 <div v-else class="overflow-x-auto">
                   <table class="table table-sm">
                     <thead>
@@ -73,15 +73,15 @@
                       </tr>
                     </thead>
                     <tbody>
-                      <tr v-for="b in kbBases" :key="b.id">
+                      <tr v-for="b in baseRows" :key="b.id" :data-kb-id="b.id">
                         <td class="max-w-40 truncate">{{ b.name }}</td>
                         <td>{{ b.origin }}</td>
                         <td>
-                          <span class="badge badge-sm" :class="statusBadgeClass(statusOf(b.id).status)">
-                            {{ t(statusKey(statusOf(b.id).status)) }}
+                          <span class="badge badge-sm" :class="statusBadgeClass(statusFor(b).status)">
+                            {{ t(statusKey(statusFor(b).status)) }}
                           </span>
                         </td>
-                        <td class="text-xs">{{ formatTime(statusOf(b.id).built_at) }}</td>
+                        <td class="text-xs">{{ formatTime(statusFor(b).built_at) }}</td>
                         <td class="whitespace-nowrap">
                           <DeniedButton
                             class="btn btn-ghost btn-xs"
@@ -91,6 +91,7 @@
                             @click="doIndex(b)"
                           >{{ t('kb.manage.index') }}</DeniedButton>
                           <DeniedButton
+                            v-if="!isDocsBase(b)"
                             class="btn btn-ghost btn-xs"
                             :denied="!canKbWrite"
                             :denied-reason="writeDeniedText"
@@ -105,6 +106,7 @@
                             @click="doRebuild(b)"
                           >{{ t('kb.manage.rebuild') }}</DeniedButton>
                           <DeniedButton
+                            v-if="!isDocsBase(b)"
                             class="btn btn-ghost btn-xs text-error"
                             :denied="!canRemoveKB"
                             :denied-reason="removeDeniedText"
@@ -597,6 +599,13 @@ const addDeniedText = rbacDeniedText(['kb:add', 'material:write'])
 const removeDeniedText = rbacDeniedText(['material:write'])
 
 const kbBases = computed(() => data.value?.bases || [])
+// The docs KB is a system pseudo-base: its negative id is the engine's project-scoped
+// address. Keep it addressable in the same table, after the user-added bases.
+const isDocsBase = (b: KBBase) => b.kind === 'docs' || b.id < 0
+const baseRows = computed(() => {
+  const docs = kbBases.value.filter(isDocsBase)
+  return [...kbBases.value.filter((b) => !isDocsBase(b)), ...docs]
+})
 const kbStatuses = computed(() => data.value?.statuses || [])
 const discovered = computed(() => data.value?.candidates || [])
 // SCV analysis directories come from both known SCV homes; dedupe by real path.
@@ -613,6 +622,12 @@ const emptyStatus = (): KBStatusView => ({
 })
 const statusOf = (baseId: number): KBStatusView =>
   kbStatuses.value.find((s) => s.kb === `base-${baseId}`) || emptyStatus()
+// Engine status for docs is keyed by the engine id "docs", not by a base id.
+// The row's status from GET /kb/bases is the fallback before the first status read.
+const statusFor = (b: KBBase): KBStatusView =>
+  isDocsBase(b)
+    ? kbStatuses.value.find((s) => s.kb === 'docs') || { ...emptyStatus(), kb: 'docs', status: b.status || 'not_built' }
+    : statusOf(b.id)
 const countByStatus = (status: string) => kbStatuses.value.filter((s) => s.status === status).length
 // Engine status values are snake_case; the S4.1 i18n keys use camelCase.
 const statusKey = (status: string) => `kb.status.${({
@@ -727,7 +742,7 @@ function openDetail(b: KBBase) {
   detailBase.value = b
   detailOpen.value = true
 }
-const detailStatus = computed(() => (detailBase.value ? statusOf(detailBase.value.id) : emptyStatus()))
+const detailStatus = computed(() => (detailBase.value ? statusFor(detailBase.value) : emptyStatus()))
 
 // One edit session at a time, keyed by (repo, kind). The editor renders only when the active tab matches
 // the session; a watch-driven jump (search auto-selection) stashes it instead of dropping the draft, and

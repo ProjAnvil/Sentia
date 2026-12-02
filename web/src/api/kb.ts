@@ -39,6 +39,10 @@ export interface KBBase {
   root: string
   added_by: number
   added_at: string
+  // The docs pseudo-base carries no KBBase row: its negative id, kind and
+  // index status are supplied by GET /kb/bases so the UI can address it.
+  kind?: string
+  status?: string
 }
 
 export interface KBStatusView {
