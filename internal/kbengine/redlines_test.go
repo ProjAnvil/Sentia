@@ -3,6 +3,7 @@ package kbengine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,7 +173,13 @@ func TestR3StagesAndEvidencePersistInMessageEvents(t *testing.T) {
 			Hits: []engine.Hit{{KB: "docs", ChunkID: "c1", Path: "/kb/a.md", Text: "evidence", Rank: 1}},
 			KBs:  []engine.IndexInfo{{KB: "docs"}},
 		},
-		Stages: []engine.StageReport{{Name: engine.StageIndex, Ran: "ready"}},
+		Stages: []engine.StageReport{
+			{Name: engine.StageIndex, Configured: "host-managed", Ran: "ready", Duration: 7 * time.Millisecond},
+			{
+				Name: engine.StageCondense, Configured: "on", Ran: "rule", Duration: 3 * time.Millisecond,
+				Err: &engine.Error{Code: engine.CodeStageFailed, Stage: engine.StageCondense, Cause: errors.New("the model gave no usable rewrite")},
+			},
+		},
 	}}
 	bot := chatbot.New(st, nil, graph.New(st, ""))
 	sessionID, err := bot.NewSession(user.ID, "r3")
@@ -209,6 +216,47 @@ func TestR3StagesAndEvidencePersistInMessageEvents(t *testing.T) {
 		if !strings.Contains(stored.Events, want) {
 			t.Errorf("persisted events missing %s: %s", want, stored.Events)
 		}
+	}
+
+	// Every StageReport field must survive the JSON round trip into the
+	// history view, not just the stage names.
+	var persistedEvents []map[string]any
+	if err := json.Unmarshal([]byte(stored.Events), &persistedEvents); err != nil {
+		t.Fatalf("persisted events are not JSON: %v", err)
+	}
+	var persisted []map[string]any
+	for _, event := range persistedEvents {
+		if event["type"] == "kb_stages" {
+			stages, _ := event["stages"].([]any)
+			for _, raw := range stages {
+				stage, _ := raw.(map[string]any)
+				persisted = append(persisted, stage)
+			}
+		}
+	}
+	if len(persisted) != 2 {
+		t.Fatalf("persisted stages = %+v, want both reports", persisted)
+	}
+	want := []map[string]any{
+		{"name": "index", "configured": "host-managed", "ran": "ready", "duration_ms": float64(7)},
+		{"name": "condense", "configured": "on", "ran": "rule", "duration_ms": float64(3)},
+	}
+	for i, expected := range want {
+		for key, value := range expected {
+			if persisted[i][key] != value {
+				t.Errorf("persisted stage %d %s = %v, want %v", i, key, persisted[i][key], value)
+			}
+		}
+	}
+	if persisted[0]["error"] != nil || persisted[0]["error_code"] != nil {
+		t.Errorf("ready stage carries error fields: %+v", persisted[0])
+	}
+	errText, _ := persisted[1]["error"].(string)
+	if !strings.Contains(errText, "no usable rewrite") {
+		t.Errorf("failed stage error = %v, want the engine error text", persisted[1]["error"])
+	}
+	if persisted[1]["error_code"] != string(engine.CodeStageFailed) {
+		t.Errorf("failed stage error_code = %v, want %q", persisted[1]["error_code"], engine.CodeStageFailed)
 	}
 }
 
