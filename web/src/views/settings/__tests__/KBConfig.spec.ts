@@ -15,12 +15,16 @@ vi.mock('../../../api/http', () => ({
 vi.mock('../../../ui/feedback', () => ({ toast: vi.fn(), confirmDialog: vi.fn() }))
 
 import { api } from '../../../api/http'
+import { toast } from '../../../ui/feedback'
 import router from '../../../router'
 import KBConfig from '../KBConfig.vue'
+import { useAuth } from '../../../stores/auth'
 import { currentProjectId, currentProjectKey } from '../../../stores/project'
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
+const apiPut = api.put as unknown as ReturnType<typeof vi.fn>
+const toastMock = toast as unknown as ReturnType<typeof vi.fn>
 
 const setting = (key: string, group: string, over: Record<string, any> = {}) => ({
   key, group, kind: 'int', min: 1, max: 50, step: 1, options: [], index_affecting: false,
@@ -44,18 +48,21 @@ const schema = {
   ],
 }
 
-function mountPage() {
+function mountPage(admin = false) {
   apiGet.mockImplementation((url: string) => {
     if (url === '/kb/config/schema') return Promise.resolve({ data: schema })
     return Promise.resolve({ data: [] })
   })
   const pinia = createPinia()
   setActivePinia(pinia)
+  useAuth().user = admin ? { is_admin: true } : { is_admin: false }
+  useAuth().grantedActions = admin ? ['kb:write'] : ['feature:read']
   return mount(KBConfig, { global: { plugins: [i18n, pinia] } })
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  apiPut.mockResolvedValue({ data: { project_id: 1, keys: 1 } })
   currentProjectId.value = 1
   currentProjectKey.value = 'P0001'
 })
@@ -104,6 +111,43 @@ describe('S4.4 KB configuration page', () => {
     const w = mountPage()
     await flushPromises()
     expect(w.text(), 'powered by kbcli footer is rendered').toContain('powered by kbcli')
+    w.unmount()
+  })
+
+  it('edits project overrides, saves only changed keys through PUT and keeps locked rows read-only', async () => {
+    const w = mountPage(true)
+    await flushPromises()
+    const rows = w.findAll('tbody tr')
+    const topK = rows.find((r) => r.text().includes('top_k'))!
+    const input = topK.find('input')
+    expect(input.exists(), 'editable rows carry an override editor').toBe(true)
+    expect((input.element as HTMLInputElement).value, 'the editor starts from the project override').toBe('11')
+    const locked = rows.find((r) => r.text().includes('intent_mode'))!
+    expect(locked.find('input,select').exists(), 'a host-locked row has no editor').toBe(false)
+
+    const save = w.findAll('button').find((b) => b.text().includes('保存'))!
+    expect(save.attributes('disabled'), 'save stays state-disabled while the draft is clean').toBe('')
+    await input.setValue('13')
+    expect(save.attributes('disabled'), 'dirty enables save for an admin').toBeUndefined()
+    await save.trigger('click')
+    await flushPromises()
+    expect(apiPut.mock.calls.at(-1), 'save PUTs only changed overrides with the project id').toEqual([
+      '/kb/config/overrides',
+      { project_id: 1, values: { top_k: '13' } },
+    ])
+    expect(apiGet.mock.calls.some(([u]: any[]) => u === '/kb/config/schema'), 'schema reloads so effective values refresh').toBe(true)
+    w.unmount()
+  })
+
+  it('denies the save control to viewers without sending a write', async () => {
+    const w = mountPage(false)
+    await flushPromises()
+    const save = w.findAll('button').find((b) => b.text().includes('保存'))!
+    expect(save.attributes('aria-disabled'), 'viewer save is permission-denied, not state-disabled').toBe('true')
+    await save.trigger('click')
+    await flushPromises()
+    expect(apiPut.mock.calls.length, 'viewer sends no override write').toBe(0)
+    expect(toastMock.mock.calls.at(-1)?.[1], 'the denial explains itself').toBe('warning')
     w.unmount()
   })
 })

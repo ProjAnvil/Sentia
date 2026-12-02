@@ -110,6 +110,24 @@ func TestKBConfigOverridesEndpoints(t *testing.T) {
 		t.Fatalf("overrides = %v, want top_k=4", values)
 	}
 
+	// Clearing an override is an editor action: an empty value removes the row
+	// and must pass the same validation gate as a normal write.
+	code, raw = designReq(t, app, lead, "PUT", "/api/kb/config/overrides",
+		map[string]any{"project_id": project.ID, "values": map[string]string{"top_k": ""}})
+	if code != fiber.StatusOK {
+		t.Fatalf("lead PUT clearing override = %d %s", code, raw)
+	}
+	code, raw = designReq(t, app, lead, "GET", "/api/kb/config/overrides?project_id="+itoa64(project.ID), nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("GET overrides after clearing = %d %s", code, raw)
+	}
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		t.Fatalf("decode cleared overrides: %v (%s)", err, raw)
+	}
+	if _, ok := values["top_k"]; ok {
+		t.Fatalf("overrides = %v, want top_k cleared", values)
+	}
+
 	for _, path := range []string{
 		"/api/kb/config/overrides?project_id=" + itoa64(other.ID),
 		"/api/kb/config/overrides?project_id=" + itoa64(project.ID),
