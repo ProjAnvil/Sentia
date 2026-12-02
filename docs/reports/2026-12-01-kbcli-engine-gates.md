@@ -1,7 +1,7 @@
 # S5 gates report — kbcli engine integration
 
 Branch: `feat/kbcli-engine` (worktree `/Users/yuhaochen/Documents/codebase/projanvil/Sentia-kbcli-engine`).
-Baseline for S5: `fcb1987`. S5 commits: `5d2cfae`, `794de83`, `7dc7d56`, `5634a52`, `72c140c`, `3181502`, `4e055bb`, `ec46f72`, `e2ab2aa`.
+Baseline for S5: `fcb1987`. S5 commits: `5d2cfae`, `794de83`, `7dc7d56`, `5634a52`, `72c140c`, `3181502`, `4e055bb`, `ec46f72`, `e2ab2aa`, `f4bcb04`, `18b3dfc`.
 
 Commands were run in the worktree. The frontend e2e run used a temporary symlink
 `web/node_modules -> /Users/yuhaochen/Documents/codebase/projanvil/Sentia/web/node_modules`;
@@ -80,3 +80,20 @@ baseline, they are recorded as unresolved blockers for A8 rather than silently
 All S5 acceptance and red-line tests pass, and all non-e2e gates pass. The
 full-e2e gate is red because of 22 pre-existing non-KB failures. Completion is
 therefore **with unresolved blockers**; A8 (existing gates green) is FAIL.
+
+## Code review (S5.11)
+
+No subagent/Agent tool was available in this session. The superpowers
+`requesting-code-review` methodology was loaded and applied as a two-stage
+local diff review of all commits on `feat/kbcli-engine`: spec conformance
+against `s5.md`, then code quality (readability, DRY, YAGNI, naming, races).
+
+- Spec conformance: PASS — S5.1–S5.9 each has a focused commit, RED evidence,
+  verification and the named acceptance/red-line test.
+- Code quality finding (Major, fixed): `TestR5ConcurrentUpdateRebuildAndSearch`
+  read `redlineEngine.indexStart` without its mutex while `Index` cleared the
+  field; `go test -race` reported a data race. Fixed with locked
+  `started()`/`setChanged()` accessors in commit `18b3dfc`. Re-verified with
+  `go test ./internal/kbengine -run 'R[1-9]' -race -count=1` (PASS) and
+  `go test ./internal/kbengine -run StrictMatrix -count=1` (PASS).
+- No Critical findings; no production behavior change was needed after review.
