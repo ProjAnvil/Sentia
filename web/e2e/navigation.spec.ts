@@ -13,9 +13,9 @@ test.describe('侧栏导航', () => {
     await expect(nav.getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
     await expect(nav.getByRole('link', { name: '迭代', exact: true })).toHaveCount(0)
 
-    // 链接序 = 旗舰区（问答、工作流）→ 五模块 → 元数据子块（首个链接必须是问答）
+    // Flagship links come first (chat, workflows), then the five modules and metadata sub-blocks.
     const texts = await nav.evaluate((el) => Array.from(el.querySelectorAll('a')).map((a) => (a.textContent || '').trim()))
-    expect(texts[0]).toBe('问答')
+    expect(texts[0]).toBe('聊天')
     expect(texts[1]).toBe('工作流')
     for (const want of ['版本规划', '业务需求', '系统需求', '任务', '测试用例', '缺陷管理', '发布记录', 'API 接口', '服务与代码库', '知识库']) {
       expect(texts).toContain(want)
@@ -36,11 +36,11 @@ test.describe('侧栏导航', () => {
     const headerTitle = page.locator('header span.font-semibold')
     const nav = page.getByRole('navigation', { name: '主导航' })
 
-    // 版本规划（原「迭代」更名）——demo 预置「迭代 1」
+    // "Sprint" is now labeled "version planning"; the demo seed names the row "版本规划 1".
     await nav.getByRole('link', { name: '版本规划', exact: true }).click()
     await expect(page).toHaveURL(/\/sprints$/)
     await expect(headerTitle).toHaveText('版本规划')
-    await expect(page.getByText('迭代 1')).toBeVisible()
+    await expect(page.getByText('版本规划 1')).toBeVisible()
 
     // 业务需求（原「功能」更名）
     await nav.getByRole('link', { name: '业务需求', exact: true }).click()

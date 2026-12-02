@@ -19,13 +19,13 @@ test.describe('侧栏 collapse rail（≥lg，spec §6）', () => {
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(aside).toHaveClass(/\bw-56\b/)
 
-    // 点收起按钮 → w-16 图标态：链接文本转 sr-only、tooltip data-tip 提供悬停名
-    // （2026-11-19 IA：旗舰区问答在最前，先于五模块）
+    // Collapse to the icon rail: link text becomes sr-only and data-tip supplies the hover name.
+    // The flagship chat link is first, ahead of the five modules.
     await page.getByRole('button', { name: '收起侧栏' }).click()
     await expect(aside).toHaveClass(/\bw-16\b/)
     const first = nav.locator('a').first()
-    await expect(first).toHaveAttribute('data-tip', '问答')
-    await expect(first.locator('span.sr-only')).toHaveText('问答')
+    await expect(first).toHaveAttribute('data-tip', '聊天')
+    await expect(first.locator('span.sr-only')).toHaveText('聊天')
     // 图标态仍可点：进 /chat 后照常
     await first.click()
     await expect(page).toHaveURL(/\/chat$/)
@@ -35,12 +35,12 @@ test.describe('侧栏 collapse rail（≥lg，spec §6）', () => {
     // reload 后保持 rail
     await page.reload()
     await expect(aside).toHaveClass(/\bw-16\b/)
-    await expect(nav.locator('a').first()).toHaveAttribute('data-tip', '问答')
+    await expect(nav.locator('a').first()).toHaveAttribute('data-tip', '聊天')
 
     // Ctrl+B 展开：w-56、文本回到可见 span、持久写回 '0'
     await page.keyboard.press('Control+b')
     await expect(aside).toHaveClass(/\bw-56\b/)
-    await expect(nav.getByRole('link', { name: '问答', exact: true })).toBeVisible()
+    await expect(nav.getByRole('link', { name: '聊天', exact: true })).toBeVisible()
     expect(await page.evaluate(() => localStorage.getItem('sentia_sidebar_collapsed'))).toBe('0')
   })
 })
