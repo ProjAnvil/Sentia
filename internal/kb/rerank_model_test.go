@@ -3,6 +3,7 @@ package kb
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,6 +108,30 @@ func parseRerankPrompt(user string) (string, []string) {
 		}
 	}
 	return query, passages
+}
+
+// overlapRerank reorders passages by how many query words they contain. It is
+// independent of the labeled expected source: the script only sees the text a
+// real reranker would see in the engine prompt.
+func overlapRerank(query string, passages []string) []int {
+	words := strings.Fields(strings.ToLower(query))
+	scored := make([]struct{ idx, score int }, len(passages))
+	for i, passage := range passages {
+		lower := strings.ToLower(passage)
+		score := 0
+		for _, word := range words {
+			if strings.Contains(lower, word) {
+				score++
+			}
+		}
+		scored[i] = struct{ idx, score int }{idx: i + 1, score: score}
+	}
+	sort.SliceStable(scored, func(i, j int) bool { return scored[i].score > scored[j].score })
+	out := make([]int, 0, len(scored))
+	for _, row := range scored {
+		out = append(out, row.idx)
+	}
+	return out
 }
 
 // reverseRerank is a deterministic script that changes the retrieval order

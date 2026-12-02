@@ -9,6 +9,10 @@ import (
 	"testing"
 
 	"github.com/ProjAnvil/kbcli/engine"
+	"github.com/projanvil/langchain-golang/core/language"
+
+	"sentia/internal/model"
+	"sentia/internal/store"
 )
 
 type rankingQuestion struct {
@@ -79,12 +83,20 @@ func hitInTop(hits []engine.Hit, q rankingQuestion, n int) bool {
 }
 
 // TestA10GlobalRerankDoesNotRegressGroupedByKB covers acceptance A10: with 20
-// labeled questions (docs-only, code-only and both), the global ranked list's
-// top-5 hit rate is at least the grouped-by-KB baseline in every category.
+// labeled questions (docs-only, code-only and both) and rerank enabled, the
+// global ranked list's top-5 hit rate is at least the grouped-by-KB baseline
+// in every category. The baseline comes from the same real indexes with rerank
+// off, so the comparison measures the global rerank rather than a canned list.
 func TestA10GlobalRerankDoesNotRegressGroupedByKB(t *testing.T) {
 	questions := loadQA20(t)
-	docsRoot := t.TempDir()
-	codeRoot := t.TempDir()
+	storage := t.TempDir()
+	docsRoot := filepath.Join(storage, "docs")
+	codeRoot := filepath.Join(storage, "code")
+	for _, dir := range []string{docsRoot, codeRoot} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, q := range questions {
 		root := docsRoot
 		if q.ExpectedKB == "code" {
@@ -106,45 +118,93 @@ func TestA10GlobalRerankDoesNotRegressGroupedByKB(t *testing.T) {
 		}
 	}
 
-	service, err := engine.Open(engine.Options{AllowDownload: false})
+	st, err := store.OpenPlain(filepath.Join(t.TempDir(), "a10.db"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = service.Close() }()
-	kbs := []engine.KB{
-		{ID: "docs", Root: docsRoot, IndexPath: filepath.Join(docsRoot, ".kbvec")},
-		{ID: "code", Root: codeRoot, IndexPath: filepath.Join(codeRoot, ".kbvec")},
+	defer func() { _ = st.Close() }()
+	project := &model.Project{Key: "P0010", Name: "A10"}
+	if err := st.DB().Create(project).Error; err != nil {
+		t.Fatal(err)
 	}
-	options := engine.IndexOptions{Profile: engine.ProfileCustom}
+	if _, err := st.AddKBBase(project.ID, "code", codeRoot, "scv", 1); err != nil {
+		t.Fatal(err)
+	}
+	rootFn := func(string) string { return storage }
+	kbs, err := KBsForProject(st, rootFn, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kbs) != 2 {
+		t.Fatalf("KBs = %+v, want docs and code", kbs)
+	}
+	if err := st.DB().Model(&model.KBIndex{}).Where("id > 0").Update("status", StatusReady).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	real, err := engine.Open(engine.Options{AllowDownload: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = real.Close() }()
 	for _, kb := range kbs {
-		if _, err := service.Index(context.Background(), kb, options, nil); err != nil {
+		if _, err := real.Index(context.Background(), kb, engine.IndexOptions{Profile: engine.ProfileCustom}, nil); err != nil {
 			t.Fatalf("Index %s: %v", kb.ID, err)
 		}
 		if _, err := os.Stat(kb.IndexPath); err != nil {
-			t.Fatalf("Index %s did not create %s: %v; roots are %s and %s", kb.ID, kb.IndexPath, err, docsRoot, codeRoot)
+			t.Fatalf("Index %s did not create %s: %v", kb.ID, kb.IndexPath, err)
 		}
 	}
-	queryOptions := engine.QueryOptions{
-		TopK:             10,
-		CandidateK:       50,
-		IntentMode:       engine.IntentOff,
-		CondenseEnabled:  engine.Bool(false),
-		QueryTranslation: engine.QueryTranslationOff,
-		QueryTransform:   engine.TransformNone,
-		RerankEnabled:    false,
+	settings := map[string]string{
+		"condense_enabled": "off", "query_translation": "off",
+		"top_k": "10", "candidate_k": "50", "bm25_top_k": "20",
+	}
+	if err := st.SetKBProjectSettings(project.ID, settings, 1); err != nil {
+		t.Fatal(err)
+	}
+	model := &scriptedRerankModel{rank: overlapRerank}
+	svc := NewService(st, real, rootFn, func() (language.ChatModel, error) { return model, nil })
+
+	// Baseline: the same global search with rerank off, then grouped by KB.
+	settings["rerank_enabled"] = "off"
+	if err := st.SetKBProjectSettings(project.ID, settings, 1); err != nil {
+		t.Fatal(err)
+	}
+	baseHits := make([][]engine.Hit, len(questions))
+	for i, q := range questions {
+		res, err := svc.Search(context.Background(), project.ID, 0, q.Question, "en")
+		if err != nil {
+			t.Fatalf("baseline Search %s: %v", q.ID, err)
+		}
+		baseHits[i] = res.Outcome.Hits
 	}
 
+	// Candidate: one global rerank across both knowledge bases.
+	settings["rerank_enabled"] = "on"
+	settings["rerank_type"] = "llm"
+	if err := st.SetKBProjectSettings(project.ID, settings, 1); err != nil {
+		t.Fatal(err)
+	}
 	counts := map[string][2]int{} // category -> {global hits, grouped hits}
-	for _, q := range questions {
-		outcome, err := service.Search(context.Background(), engine.SearchRequest{
-			KBs: kbs, Query: q.Question, Profile: engine.ProfileCustom,
-			Options: queryOptions, Policy: engine.PolicyStrict,
-		})
+	for i, q := range questions {
+		res, err := svc.Search(context.Background(), project.ID, 0, q.Question, "en")
 		if err != nil {
-			t.Fatalf("Search %s: %v", q.ID, err)
+			t.Fatalf("reranked Search %s: %v", q.ID, err)
 		}
-		global := outcome.Hits
-		grouped := groupByKB(global)
+		var ran bool
+		for _, stage := range res.Stages {
+			if stage.Name == engine.StageRerank {
+				ran = true
+				if stage.Configured != "llm" || stage.Ran != "llm" || stage.Err != nil {
+					t.Errorf("rerank stage for %s = %+v, want configured=llm, ran=llm", q.ID, stage)
+				}
+			}
+		}
+		if !ran {
+			t.Fatalf("question %s: no rerank stage in %+v", q.ID, res.Stages)
+		}
+		global := res.Outcome.Hits
+		grouped := groupByKB(baseHits[i])
 		pair := counts[q.Category]
 		if hitInTop(global, q, 5) {
 			pair[0]++
@@ -153,6 +213,9 @@ func TestA10GlobalRerankDoesNotRegressGroupedByKB(t *testing.T) {
 			pair[1]++
 		}
 		counts[q.Category] = pair
+	}
+	if calls := model.rerankCalls(); calls != len(questions) {
+		t.Fatalf("scripted rerank calls = %d, want one per question (%d)", calls, len(questions))
 	}
 
 	totalGlobal, totalGrouped := 0, 0
