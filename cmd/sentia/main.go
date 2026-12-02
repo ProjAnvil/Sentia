@@ -233,6 +233,10 @@ func serve() {
 	processCtx, cancelProcess := context.WithCancel(context.Background())
 	defer cancelProcess()
 	kbSvc.Start(processCtx)
+	// The normal delivery path: a committed write materializes its feature
+	// through the observer and syncs that project's KB via the scheduler hook.
+	// Outbox polling started above remains the crash-recovery path.
+	startKBPostCommitObserver(st, sched, processCtx, rootByProject)
 	srv.KB = kbSvc
 	srv.KBSearch = kbSvc
 	bot.KB = kbSvc
@@ -258,6 +262,16 @@ func serve() {
 	if err := srv.Run(); err != nil && err != http.ErrServerClosed {
 		logx.Fatal(err)
 	}
+}
+
+// startKBPostCommitObserver wires the store's post-commit KB event to a
+// project-aware observer. It is extracted from serve so the real bootstrap
+// path is unit-testable without opening the full HTTP server. The returned
+// observer is owned by ctx and the store registration lives for the process.
+func startKBPostCommitObserver(st *store.Store, sched *kb.Scheduler, ctx context.Context, root kb.RootResolver) {
+	observer := kb.NewObserver(st, root, kb.NewSchedulerSyncHook(sched))
+	st.RegisterKBObserver(observer)
+	observer.Start(ctx)
 }
 
 // demoLegacyGuard refuses to seed when the legacy-adoption trigger holds

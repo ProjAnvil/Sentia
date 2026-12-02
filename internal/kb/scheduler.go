@@ -200,19 +200,75 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 	}
 	result.Changes = len(processed)
 
-	indexOpts, _, issues, err := s.settings(s.st, projectID)
+	writeFailed, err := s.syncIndexStates(ctx, projectID, &result)
 	if err != nil {
 		releaseClaims()
 		return result, err
 	}
-	if len(issues) > 0 {
+	if failed || writeFailed {
 		releaseClaims()
-		return result, errors.New("invalid KB settings: " + issues[0].Field)
+	} else if len(processed) > 0 {
+		if err := s.st.MarkKBChangesProcessed(processed); err != nil {
+			return result, err
+		}
+	}
+	result.Duration = time.Since(start)
+	s.st.Audit(0, "scheduler", "kb.sync", "kb", 0,
+		fmt.Sprintf("project=%d changes=%d files=%d updates=%d needs_rebuild=%d duration=%s",
+			projectID, result.Changes, result.Files, result.Updates, result.NeedsRebuild, result.Duration))
+	return result, nil
+}
+
+// SyncProjectIndex checks one project's KBs and applies only the changes the
+// engine reported. It is the post-commit path used by the observer's SyncHook:
+// no outbox claim or materialization happens here, so the observer owns that
+// work and the poll remains crash recovery only.
+func (s *Scheduler) SyncProjectIndex(ctx context.Context, projectID int64) (SyncResult, error) {
+	start := time.Now()
+	result := SyncResult{}
+	writeFailed, err := s.syncIndexStates(ctx, projectID, &result)
+	result.Duration = time.Since(start)
+	if err == nil && writeFailed {
+		err = errors.New("kb index update failed")
+	}
+	if err == nil {
+		s.st.Audit(0, "scheduler", "kb.sync.index", "kb", 0,
+			fmt.Sprintf("project=%d files=%d updates=%d needs_rebuild=%d duration=%s",
+				projectID, result.Files, result.Updates, result.NeedsRebuild, result.Duration))
+	}
+	return result, err
+}
+
+// schedulerSyncHook is the production SyncHook: a committed feature change
+// that produced new documents asks the engine to update that project's KBs.
+type schedulerSyncHook struct {
+	sched *Scheduler
+}
+
+// NewSchedulerSyncHook builds the hook wired into the post-commit observer.
+func NewSchedulerSyncHook(sched *Scheduler) SyncHook {
+	return &schedulerSyncHook{sched: sched}
+}
+
+func (h *schedulerSyncHook) SyncFiles(projectID, featureID int64, files []KBMaterializedFile) error {
+	_, err := h.sched.SyncProjectIndex(context.Background(), projectID)
+	return err
+}
+
+// syncIndexStates applies engine status reports to one project's index rows.
+// It returns writeFailed when an Update failed; the caller decides whether to
+// acknowledge outbox rows (poll) or retry them (observer hook).
+func (s *Scheduler) syncIndexStates(ctx context.Context, projectID int64, result *SyncResult) (bool, error) {
+	indexOpts, _, issues, err := s.settings(s.st, projectID)
+	if err != nil {
+		return false, err
+	}
+	if len(issues) > 0 {
+		return false, errors.New("invalid KB settings: " + issues[0].Field)
 	}
 	kbs, err := s.kbs(s.st, projectID)
 	if err != nil {
-		releaseClaims()
-		return result, err
+		return false, err
 	}
 	states, err := s.engine.Status(ctx, kbs, engine.StatusRequest{
 		Profile:    indexOpts.Profile,
@@ -221,10 +277,10 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 		Ingest:     indexOpts.Ingest,
 	})
 	if err != nil {
-		releaseClaims()
-		return result, err
+		return false, err
 	}
 
+	writeFailed := false
 	for i, state := range states {
 		if i >= len(kbs) {
 			break
@@ -255,7 +311,7 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 			info, updateErr := s.engine.Update(ctx, kb, "", "kbcli-sync", nil)
 			unlock()
 			if updateErr != nil {
-				failed = true
+				writeFailed = true
 				row.Status = "failed"
 				row.LastError = updateErr.Error()
 				break
@@ -268,22 +324,10 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 			row.LastError = ""
 		}
 		if err := s.st.DB().Save(&row).Error; err != nil {
-			releaseClaims()
-			return result, err
+			return writeFailed, err
 		}
 	}
-	if failed {
-		releaseClaims()
-	} else if len(processed) > 0 {
-		if err := s.st.MarkKBChangesProcessed(processed); err != nil {
-			return result, err
-		}
-	}
-	result.Duration = time.Since(start)
-	s.st.Audit(0, "scheduler", "kb.sync", "kb", 0,
-		fmt.Sprintf("project=%d changes=%d files=%d updates=%d needs_rebuild=%d duration=%s",
-			projectID, result.Changes, result.Files, result.Updates, result.NeedsRebuild, result.Duration))
-	return result, nil
+	return writeFailed, nil
 }
 
 // Rebuild enqueues an operator-triggered full rebuild. It returns as soon as

@@ -2,6 +2,8 @@ package kb
 
 import (
 	"context"
+	"path/filepath"
+	"strconv"
 	"sync"
 
 	"sentia/internal/store"
@@ -9,36 +11,43 @@ import (
 
 var _ store.KBObserver = (*Observer)(nil)
 
-// SyncHook is the seam S2 implements to update the document knowledge base
-// after materialization produced changed files. It is called at most once per
-// queued feature.
+// SyncHook is the seam the scheduler implements to update a project's
+// document knowledge base after materialization produced changed files. It is
+// called at most once per queued feature and carries the owning project so the
+// hook can resolve that project's KBs.
 type SyncHook interface {
-	SyncFiles(featureID int64, files []KBMaterializedFile) error
+	SyncFiles(projectID, featureID int64, files []KBMaterializedFile) error
 }
 
 // Observer turns post-commit KBChange events into one materialization per
 // feature. Repeated changes to the same feature collapse in the queue; a
-// failed sync leaves the outbox rows in place for the next poll.
+// failed sync leaves the outbox rows in place for the next poll. The root
+// resolver is per project: a feature is always written under its own project.
 type Observer struct {
 	st          *store.Store
-	root        string
+	root        RootResolver
 	hook        SyncHook
 	materialize func(*store.Store, string, int64) ([]KBMaterializedFile, error)
 
 	mu      sync.Mutex
-	pending map[int64]bool
-	queue   chan int64
+	pending map[string]bool
+	queue   chan observerTask
+}
+
+type observerTask struct {
+	projectID int64
+	featureID int64
 }
 
 // NewObserver creates an observer; Start must be called to run its worker.
-func NewObserver(st *store.Store, root string, hook SyncHook) *Observer {
+func NewObserver(st *store.Store, root RootResolver, hook SyncHook) *Observer {
 	return &Observer{
 		st:          st,
 		root:        root,
 		hook:        hook,
 		materialize: MaterializeFeature,
-		pending:     map[int64]bool{},
-		queue:       make(chan int64, 256),
+		pending:     map[string]bool{},
+		queue:       make(chan observerTask, 256),
 	}
 }
 
@@ -49,49 +58,58 @@ func (o *Observer) Start(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case featureID := <-o.queue:
-				o.process(featureID)
+			case task := <-o.queue:
+				o.process(task.projectID, task.featureID)
 			}
 		}
 	}()
 }
 
 // OnKnowledgeChanged implements store.KBObserver. Only feature-level changes
-// are queued; release events without a feature are ignored.
+// with a resolvable project are queued; release events without a feature and
+// legacy rows with an unknown project are left to manual attention.
 func (o *Observer) OnKnowledgeChanged(change store.KBChange) {
-	if change.FeatureID <= 0 {
+	if change.FeatureID <= 0 || change.ProjectID <= 0 {
 		return
 	}
+	key := strconv.FormatInt(change.ProjectID, 10) + "\x00" + strconv.FormatInt(change.FeatureID, 10)
 	o.mu.Lock()
-	if o.pending[change.FeatureID] {
+	if o.pending[key] {
 		o.mu.Unlock()
 		return
 	}
-	o.pending[change.FeatureID] = true
+	o.pending[key] = true
 	o.mu.Unlock()
 
+	task := observerTask{projectID: change.ProjectID, featureID: change.FeatureID}
 	select {
-	case o.queue <- change.FeatureID:
+	case o.queue <- task:
 	default:
 		// A full queue must not block the committing store write. Keep the
-		// feature marked pending and hand off the send to a short-lived helper.
-		go func(id int64) { o.queue <- id }(change.FeatureID)
+		// task marked pending and hand off the send to a short-lived helper.
+		go func(t observerTask) { o.queue <- t }(task)
 	}
 }
 
-func (o *Observer) process(featureID int64) {
+func (o *Observer) process(projectID, featureID int64) {
+	key := strconv.FormatInt(projectID, 10) + "\x00" + strconv.FormatInt(featureID, 10)
 	o.mu.Lock()
-	delete(o.pending, featureID)
+	delete(o.pending, key)
 	o.mu.Unlock()
 
+	root, err := o.root(projectID)
+	if err != nil {
+		// The outbox rows stay pending for the next poll.
+		return
+	}
 	before := o.manifestHashes(featureID)
-	files, err := o.materialize(o.st, o.root, featureID)
+	files, err := o.materialize(o.st, filepath.Join(root, "docs"), featureID)
 	if err != nil {
 		// Outbox rows stay pending for the S2 scheduler to retry.
 		return
 	}
 	if manifestChanged(before, files) && o.hook != nil {
-		if err := o.hook.SyncFiles(featureID, files); err != nil {
+		if err := o.hook.SyncFiles(projectID, featureID, files); err != nil {
 			// A failed sync must not acknowledge the outbox rows.
 			return
 		}
