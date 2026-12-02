@@ -142,7 +142,11 @@ test.describe('chat with kbcli evidence stub', () => {
       (r.messages || []).some((m) => m.role === 'user' && String(m.content || '').includes('它用的什么重试策略？')))
     expect(a1Requests.length, 'the pronoun turn reached the stub').toBeGreaterThan(0)
     const calls = a1Requests.flatMap(toolCalls)
-    expect(calls.some((c) => c.name === 'kbcli_search'), 'kbcli_search was called for the pronoun question').toBe(true)
+    const searches = calls.filter((c) => c.name === 'kbcli_search')
+    expect(searches.length, 'kbcli_search was called for the pronoun question').toBeGreaterThan(0)
+    // The stub must not pre-generate the standalone question: the host sends
+    // the user's own words and the engine's condense stage resolves "it".
+    expect(JSON.parse(searches[0].arguments).query, 'kbcli_search carries the original pronoun query').toBe('它用的什么重试策略？')
     const read = calls.find((c) => c.name === 'sentia_read_file')
     expect(read, 'the agent opened the evidence file').toBeTruthy()
     expect(JSON.parse(read!.arguments).path, 'the read follows the evidence path').toBe(evidence)
@@ -154,6 +158,24 @@ test.describe('chat with kbcli evidence stub', () => {
     const history = (messages as any[]).map((m) => String(m.content || '')).join('\n')
     expect(history.includes('支付服务'), 'the earlier turn is persisted as kbcli history').toBe(true)
     expect(history.includes('它用的什么重试策略？'), 'the pronoun turn is persisted').toBe(true)
+
+    // The persisted stage report is the engine's own proof that it rewrote the
+    // pronoun with a model instead of searching the original words unchanged.
+    const persisted = (messages as any[]).flatMap((m: any) => {
+      try {
+        return JSON.parse(m.events || '[]')
+      } catch {
+        return []
+      }
+    })
+    const stageEvents = persisted.filter((e: any) => e?.type === 'kb_stages')
+    expect(stageEvents.length, 'kb_stages events were persisted').toBeGreaterThan(0)
+    const condense = stageEvents
+      .flatMap((e: any) => e.stages || [])
+      .find((s: any) => s?.name === 'condense')
+    expect(condense, 'the engine reported a condense stage').toBeTruthy()
+    expect(condense.configured, 'condense was configured on').toBe('on')
+    expect(condense.ran, 'condense ran with the model, not a fallback').toBe('llm')
 
     await page.getByTestId('tool-timeline-summary').last().click()
     const timeline = page.getByTestId('tool-timeline').last()
