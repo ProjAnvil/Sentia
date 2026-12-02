@@ -109,17 +109,16 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     }
   })
 
-  test('progress 端点语义：无任务 GET /repos/:id/scan/progress → 恒 200 {"state":"idle"}', async ({ page }) => {
+  test('progress endpoint: no task returns 200 with state idle', async ({ page }) => {
     await login(page, ADMIN)
     const headers = await authHeaders(page)
-    // wealth：全套件无人扫描它（code-browser 只动 core-banking，knowledge-base 只动
-    // core-banking/payment，本文件扫描的都是现注册仓库/risk）→ 它的 progress 槽自 serve 起为空
+    // The periodic sense loop scans every repo on the shared server, so no demo repo is
+    // guaranteed to stay unscanned. Use an id no scan in this process can have touched.
     const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
-    const repo = repos.find((r: any) => r.name === 'wealth')
-    expect(repo).toBeTruthy()
-    const resp = await page.request.get(`/api/repos/${repo.id}/scan/progress`, { headers })
+    const unusedId = Math.max(...repos.map((r: any) => Number(r.id)), 0) + 10000
+    const resp = await page.request.get(`/api/repos/${unusedId}/scan/progress`, { headers })
     expect(resp.status()).toBe(200)
-    expect(await unwrap(resp)).toEqual({ repo_id: repo.id, state: 'idle' })
+    expect(await unwrap(resp)).toEqual({ repo_id: unusedId, state: 'idle' })
   })
 
   test('强制重建：dropdown 危险项 → confirm 弹窗；取消不发请求，确认后请求体 {force:true}', async ({ page }) => {
