@@ -1,5 +1,5 @@
 // history_test.go: the host history handed to kbcli — the 20 most recent chat
-// messages plus three vector-matched older messages, within a text budget.
+// turns (40 messages) plus three vector-matched older messages, within a text budget.
 package kb
 
 import (
@@ -40,7 +40,7 @@ func TestHistoryForSearchRecentAndMatched(t *testing.T) {
 	if err := st.DB().Create(&sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 25; i++ {
+	for i := 0; i < 45; i++ {
 		role := "user"
 		if i%2 == 1 {
 			role = "assistant"
@@ -59,19 +59,48 @@ func TestHistoryForSearchRecentAndMatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(history) != 23 {
-		t.Fatalf("history length = %d, want 20 recent messages + 3 vector matches", len(history))
+	if len(history) != 43 {
+		t.Fatalf("history length = %d, want 40 recent messages (20 turns) + 3 vector matches", len(history))
 	}
 	if history[0].Content != "message 05" || history[0].Role != "assistant" {
 		t.Fatalf("first recent turn = %+v, want assistant message 05", history[0])
 	}
-	if history[19].Content != "message 24" || history[19].Role != "user" {
-		t.Fatalf("last recent turn = %+v, want user message 24", history[19])
+	if history[39].Content != "message 44" || history[39].Role != "user" {
+		t.Fatalf("last recent turn = %+v, want user message 44", history[39])
 	}
-	for i := 20; i < 23; i++ {
+	for i := 40; i < 43; i++ {
 		if history[i].Role != "user" || !strings.Contains(history[i].Content, "retry policy exponential backoff") {
 			t.Fatalf("matched turn %d = %+v, want a user-context retry policy match", i, history[i])
 		}
+	}
+}
+
+func TestHistoryForSearchTwentyTurns(t *testing.T) {
+	st := newHistoryStore(t)
+	var sess model.ChatSession
+	if err := st.DB().Create(&sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		msg := model.ChatMessage{SessionID: sess.ID, Role: role,
+			Content: fmt.Sprintf("message %02d", i), CreatedAt: store.Now()}
+		if err := st.DB().Create(&msg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := HistoryForSearch(st, sess.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 40 {
+		t.Fatalf("history length = %d, want 20 turns (40 user/assistant messages)", len(history))
+	}
+	if history[0].Content != "message 10" || history[39].Content != "message 49" {
+		t.Fatalf("history window = %q..%q, want message 10..49", history[0].Content, history[39].Content)
 	}
 }
 
