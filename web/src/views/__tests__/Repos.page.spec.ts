@@ -43,6 +43,7 @@ import { currentProjectId, useProject } from '../../stores/project'
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
+const apiPost = api.post as unknown as ReturnType<typeof vi.fn>
 const apiDelete = api.delete as unknown as ReturnType<typeof vi.fn>
 const confirmMock = confirmDialog as unknown as ReturnType<typeof vi.fn>
 
@@ -81,6 +82,23 @@ let projectsList: any[] = [
   { id: 2, key: 'P0002', name: 'P2' },
 ]
 let progressById: Record<number, any> = {}
+const scvReposFixture = [
+  { name: 'scv-repo-1', path: '/home/me/.scv/repos/scv-repo-1', head: 'abc1234', added: false },
+  { name: 'scv-repo-2', path: '/home/me/.scv/repos/scv-repo-2', head: 'def5678', added: true },
+]
+const defaultSCV = {
+  home: '/home/me/.scv',
+  analysis: '/home/me/.scv/analysis',
+  repos_dir: '/home/me/.scv/repos',
+  repos: scvReposFixture,
+  // The endpoint exposes both the first source flattened at the top level and
+  // the full sources[] list; the dialog reads sources[] so both homes show up.
+  sources: [{
+    home: '/home/me/.scv', analysis: '/home/me/.scv/analysis',
+    repos_dir: '/home/me/.scv/repos', repos: scvReposFixture,
+  }],
+}
+let scvPayload: any = defaultSCV
 
 function apiGetImpl(url: string) {
   if (url === '/repos') {
@@ -90,6 +108,7 @@ function apiGetImpl(url: string) {
   if (url === '/projects') return Promise.resolve({ data: projectsList })
   if (url === '/knot/groups') return Promise.resolve({ data: { data: [] } })
   if (url === '/repo-groups') return Promise.resolve({ data: [] })
+  if (url === '/repos/scv') return Promise.resolve({ data: scvPayload })
   const m = url.match(/^\/repos\/(\d+)\/scan\/progress$/)
   if (m) return Promise.resolve({ data: progressById[Number(m[1])] || { state: 'idle', repo_id: Number(m[1]) } })
   const pm = url.match(/^\/repos\/(\d+)\/perception\/latest$/)
@@ -122,6 +141,8 @@ beforeEach(() => {
   progressById = {}
   confirmMock.mockResolvedValue(false)
   apiDelete.mockResolvedValue({ data: {} })
+  apiPost.mockResolvedValue({ data: {} })
+  scvPayload = structuredClone(defaultSCV)
 })
 
 describe('Repos — server envelope fetch (D3 / T1 ruling)', () => {
@@ -338,6 +359,59 @@ describe('Repos — legacy data-testids removed, aria labels in place', () => {
     ).toBe(true)
     // D-2 badge: reuses the structure-status vocabulary as its accessible name
     expect(w.find('[aria-label="结构图已生成并与最新感知同步"]').exists()).toBe(true)
+    w.unmount()
+  })
+})
+
+// S4.5 — SCV tab in the add-repository dialog. The manual form and scan-import
+// entry stay unchanged; SCV discovery is read-only until the user picks a repo.
+describe('Repos — SCV tab in create dialog', () => {
+  async function openCreateDialog() {
+    const w = mountPage()
+    await flushPromises()
+    await w.find('.ml-auto').find('button').trigger('click')
+    await flushPromises()
+    return w
+  }
+  const createDialog = (w: any) => w.find('dialog[aria-label="接入代码库"]')
+
+  it('offers manual and SCV tabs and lists detected repos with HEAD and added flag', async () => {
+    const w = await openCreateDialog()
+    const dlg = createDialog(w)
+    expect(dlg.exists(), 'create dialog opens').toBe(true)
+    expect(dlg.findAll('[role="tab"]').map((b: any) => b.text()), 'both tabs are offered').toContain('SCV')
+    await dlg.findAll('button').find((b: any) => b.text() === 'SCV')!.trigger('click')
+    await flushPromises()
+    expect(apiGet.mock.calls.some(([u]: any[]) => u === '/repos/scv'), 'SCV list is fetched').toBe(true)
+    const text = dlg.text()
+    expect(text, 'repo name is listed').toContain('scv-repo-1')
+    expect(text, 'HEAD is listed').toContain('abc1234')
+    expect(text, 'added flag is listed').toContain('已接入')
+    expect(text, 'path is listed').toContain('/home/me/.scv/repos/scv-repo-1')
+    w.unmount()
+  })
+
+  it('adds an unadded SCV repo through POST /repos with its directory as url', async () => {
+    const w = await openCreateDialog()
+    const dlg = createDialog(w)
+    await dlg.findAll('button').find((b: any) => b.text() === 'SCV')!.trigger('click')
+    await flushPromises()
+    const rows = dlg.findAll('tbody tr')
+    const target = rows.find((r: any) => r.text().includes('scv-repo-1'))!
+    await target.findAll('button').find((b: any) => b.text().includes('接入'))!.trigger('click')
+    await flushPromises()
+    expect(apiPost.mock.calls.at(-1)?.[0], 'registration reuses POST /repos').toBe('/repos')
+    expect(apiPost.mock.calls.at(-1)?.[1], 'url is the SCV repo directory').toEqual(
+      expect.objectContaining({ name: 'scv-repo-1', url: '/home/me/.scv/repos/scv-repo-1' }),
+    )
+    w.unmount()
+  })
+
+  it('keeps the manual tab form as the default create path', async () => {
+    const w = await openCreateDialog()
+    const dlg = createDialog(w)
+    expect(dlg.find('fieldset').exists(), 'manual fields render by default').toBe(true)
+    expect(dlg.find('input[placeholder="git 地址或本地目录路径"]').exists(), 'manual url field is intact').toBe(true)
     w.unmount()
   })
 })

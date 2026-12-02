@@ -221,7 +221,57 @@
 
     <!-- Register / edit (AppModal + useForm, A3) -->
     <AppModal :open="dlg" :title="form.id ? t('repo.editTitle') : t('repo.add')" max-w="max-w-xl" @close="dlg = false">
-      <div class="space-y-3">
+      <!-- Create dialog tabs (S4.5): the manual path stays the default; SCV only lists what
+           SCV detected, and registration still goes through POST /repos. Editing keeps the
+           original single form (no tabs) — the SCV tab is an add-only entry. -->
+      <div v-if="!form.id" class="tabs tabs-bordered mb-3" role="tablist" :aria-label="t('repo.add')">
+        <button
+          type="button" role="tab" class="tab"
+          :class="{ 'tab-active': createTab === 'manual' }"
+          :aria-selected="createTab === 'manual' ? 'true' : 'false'"
+          @click="createTab = 'manual'"
+        >{{ t('repo.add') }}</button>
+        <button
+          type="button" role="tab" class="tab"
+          :class="{ 'tab-active': createTab === 'scv' }"
+          :aria-selected="createTab === 'scv' ? 'true' : 'false'"
+          @click="createTab = 'scv'; loadSCV()"
+        >{{ t('repo.scv.tab') }}</button>
+      </div>
+      <div v-if="!form.id && createTab === 'scv'" class="space-y-3">
+        <div>
+          <h4 class="text-sm font-semibold">{{ t('repo.scv.title') }}</h4>
+          <p class="text-xs text-base-content/50">{{ t('repo.scv.subtitle') }}</p>
+        </div>
+        <div v-if="scvInfo" class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-base-content/60">
+          <span>{{ t('repo.scv.homeLabel', { path: scvInfo.home }) }}</span>
+          <span>{{ t('repo.scv.analysisLabel', { path: scvInfo.analysis }) }}</span>
+          <span>{{ t('repo.scv.reposDirLabel', { path: scvInfo.repos_dir }) }}</span>
+        </div>
+        <p v-if="!scvRepos.length" class="text-xs text-base-content/40">{{ t('repo.scv.empty') }}</p>
+        <table v-else class="table table-sm">
+          <thead><tr><th>{{ t('repo.scv.colName') }}</th><th>{{ t('repo.scv.colHead') }}</th><th>{{ t('repo.scv.colPath') }}</th><th>{{ t('repo.scv.colStatus') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="repo in scvRepos" :key="repo.path">
+              <td>{{ repo.name }}</td>
+              <td class="font-mono text-xs">{{ repo.head }}</td>
+              <td class="text-xs max-w-52 truncate" :title="repo.path">{{ repo.path }}</td>
+              <td>
+                <span v-if="repo.added" class="badge badge-ghost badge-sm">{{ t('repo.scv.added') }}</span>
+                <DeniedButton
+                  v-else
+                  class="btn btn-primary btn-xs"
+                  :denied="!canWrite"
+                  :denied-reason="deniedText"
+                  :disabled="savingForm"
+                  @click="addSCVRepo(repo)"
+                >{{ t('repo.scv.add') }}</DeniedButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="space-y-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('repo.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('repo.colProject') }}</legend>
@@ -345,6 +395,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
+import { listSCVRepos, type SCVRepo, type SCVResponse } from '../api/kb'
 import { toast, confirmDialog } from '../ui/feedback'
 import ReadOnlyBanner from '../ui/ReadOnlyBanner.vue'
 import { useServerPage } from '../ui/useServerPage'
@@ -510,8 +561,34 @@ const { form, errors, submitting: savingForm, run, reset } = useForm(
 
 // No permission guard here: the toolbar/empty-state entries are DeniedButtons, which
 // intercept a denied click with an explaining toast before this handler can run.
+// SCV tab state (S4.5): detection is read-only; the list is loaded on first open
+// and refreshed on tab switch. Both SCV layouts are flattened for display.
+const createTab = ref<'manual' | 'scv'>('manual')
+const scvInfo = ref<SCVResponse | null>(null)
+const scvRepos = computed<SCVRepo[]>(() => scvInfo.value?.sources.flatMap((s) => s.repos) || [])
+
+async function loadSCV() {
+  try {
+    const { data } = await listSCVRepos()
+    scvInfo.value = data
+  } catch {
+    scvInfo.value = null // interceptor already toasted; the empty state says none detected
+  }
+}
+
+// Reuse the manual registration path: prefill the form with the SCV directory
+// and let the existing validation + POST /repos + reload handle the write.
+async function addSCVRepo(repo: SCVRepo) {
+  if (!canWrite.value || repo.added || savingForm.value) return
+  reset({ project_id: projects.value[0]?.id ?? null, name: repo.name, url: repo.path, default_branch: 'main' })
+  createTab.value = 'manual'
+  await save()
+}
+
 function openCreate() {
   reset({ project_id: projects.value[0]?.id ?? null, default_branch: 'main' })
+  createTab.value = 'manual'
+  void loadSCV()
   dlg.value = true
 }
 function openEdit(row: any) {
