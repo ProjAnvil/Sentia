@@ -522,7 +522,9 @@ function turnHandlers(target: any) {
     onDone(ans: any) {
       if (target) {
         target.pending = false
-        target.citations = ans.citations
+        // The badge counts the message's citations; dedupe them the same way as
+        // the live drawer so both views agree after repeated citations events.
+        target.citations = mergeCitations([], ans.citations || [])
         target.impacts = ans.impacts
         if (!target.content && ans.text) target.content = ans.text
       }
