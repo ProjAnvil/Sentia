@@ -459,8 +459,12 @@ func (s *Server) Handler() *fiber.App {
 	// Project knowledge bases (spec §7.4): adding accepts kb:add OR
 	// material:write, removal keeps material:write, rebuild is manual and
 	// requires kb:write plus an explicit kb_id.
+	api.Get("/kb/bases", s.handleListKBBases)
 	api.Post("/kb/bases", s.handleAddKBBase)
 	api.Delete("/kb/bases/:id", s.handleDeleteKBBase)
+	// Initial full build and manual rebuild share the single-writer queue but are
+	// distinct UX actions (index = not-built base, rebuild = overwrite an index).
+	api.Post("/kb/index", s.handleIndexKB)
 	api.Post("/kb/rebuild", s.handleRebuildKB)
 	api.Get("/kb/status", s.handleKBStatus)
 	api.Post("/kb/sync", s.handleKBSync)

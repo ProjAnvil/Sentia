@@ -36,6 +36,7 @@ export interface KBBase {
   index_id: number
   name: string
   origin: string
+  root: string
   added_by: number
   added_at: string
 }
@@ -87,6 +88,15 @@ export interface AddKBBaseInput {
 }
 
 export const discoverKBs = () => api.get<KBDiscoverResponse>('/kb/discover')
+
+// Project-scoped base list and first full build (S4.3): listing is a read,
+// indexing is a manual write that shares the rebuild writer on the server.
+export const listKBBases = (projectId: number) =>
+  api.get<KBBase[]>('/kb/bases', { params: { project_id: projectId } })
+
+export const indexKB = (projectId: number, kbId: number) =>
+  api.post<KBRebuildResult>('/kb/index', { project_id: projectId, kb_id: kbId })
+
 
 export const listSCVRepos = () => api.get<SCVResponse>('/repos/scv')
 

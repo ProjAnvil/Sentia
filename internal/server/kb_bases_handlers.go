@@ -10,6 +10,74 @@ import (
 	"sentia/internal/model"
 )
 
+// handleListKBBases is the read side of the management page: the bases added
+// to one project, scoped by feature:read. Listing never touches an index —
+// the status endpoint is the only place that asks the engine for state.
+func (s *Server) handleListKBBases(c *fiber.Ctx) error {
+	projectID, err := strconv.ParseInt(c.Query("project_id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id is required")
+	}
+	if _, err := s.requireProject(c, "feature:read", projectID); err != nil {
+		return err
+	}
+	bases, err := s.St.ListProjectKBBases(projectID)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	// The detail subpage needs the directory behind each base; the index row is
+	// shared, so the root comes from it, never from a denormalized base column.
+	rows := make([]struct {
+		model.KBBase
+		Root string `json:"root"`
+	}, 0, len(bases))
+	for _, base := range bases {
+		row := struct {
+			model.KBBase
+			Root string `json:"root"`
+		}{KBBase: base}
+		var index model.KBIndex
+		if err := s.St.DB().Where("id = ?", base.IndexID).First(&index).Error; err == nil {
+			row.Root = index.RootPath
+		}
+		rows = append(rows, row)
+	}
+	return c.JSON(rows)
+}
+
+// handleIndexKB enqueues the first full build of a base. It shares the manual
+// writer with rebuild but is a distinct, non-destructive action: the UI offers
+// it only for a not-built index, while rebuild warns about overwriting one.
+func (s *Server) handleIndexKB(c *fiber.Ctx) error {
+	var body struct {
+		ProjectID int64 `json:"project_id"`
+		KBID      int64 `json:"kb_id"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if body.ProjectID <= 0 || body.KBID <= 0 {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id and kb_id are required")
+	}
+	u, err := s.requireProject(c, "kb:write", body.ProjectID)
+	if err != nil {
+		return err
+	}
+	var base model.KBBase
+	if err := s.St.DB().Where("id = ? AND project_id = ?", body.KBID, body.ProjectID).First(&base).Error; err != nil {
+		return errcode.FailWrap(c, err, errcode.KB_NOT_FOUND)
+	}
+	if s.KB == nil {
+		return errcode.Fail(c, errcode.KB_ENGINE_UNAVAILABLE)
+	}
+	if err := s.KB.Rebuild(c.Context(), body.ProjectID, body.KBID, u.ID); err != nil {
+		return errcode.FailWrap(c, err, errcode.KB_INDEX_FAILED, err)
+	}
+	s.St.Audit(u.ID, u.Name, "kb.index", "kb", body.KBID,
+		"manual project="+itoa64(body.ProjectID))
+	return c.JSON(fiber.Map{"accepted": true, "kb_id": body.KBID})
+}
+
 // handleAddKBBase adds a directory to the current project. Adding is allowed
 // by the global material:write decision or by kb:add in the target project;
 // removal deliberately needs the stricter material:write (spec §10).

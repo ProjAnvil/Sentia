@@ -47,6 +47,202 @@
         </p>
       </div>
 
+      <!-- kbcli management surface (S4.3): project bases, add flow, discovery and index
+           status. The four-document code-KB view below stays untouched. Management is
+           project-scoped; "all projects" keeps the code-KB aggregate only. -->
+      <section v-if="project.projectId" class="card bg-base-100 shadow-sm mb-4" :aria-label="t('kb.manage.title')">
+        <div class="card-body p-4 gap-4">
+          <div>
+            <h2 class="text-base font-semibold">{{ t('kb.manage.title') }}</h2>
+            <p class="text-xs text-base-content/50">{{ t('kb.manage.subtitle') }}</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            <!-- Current project KB list (kbcli bases) -->
+            <section class="card bg-base-200/40" :aria-label="t('kb.manage.listTitle')">
+              <div class="card-body p-3 gap-2">
+                <h3 class="text-sm font-semibold">{{ t('kb.manage.listTitle') }}</h3>
+                <p v-if="!kbBases.length" class="text-xs text-base-content/50">{{ t('kb.manage.empty') }}</p>
+                <div v-else class="overflow-x-auto">
+                  <table class="table table-sm">
+                    <thead>
+                      <tr>
+                        <th>{{ t('kb.manage.colName') }}</th><th>{{ t('kb.manage.colOrigin') }}</th>
+                        <th>{{ t('kb.manage.colStatus') }}</th><th>{{ t('kb.manage.colUpdated') }}</th>
+                        <th>{{ t('kb.manage.colActions') }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="b in kbBases" :key="b.id">
+                        <td class="max-w-40 truncate">{{ b.name }}</td>
+                        <td>{{ b.origin }}</td>
+                        <td>
+                          <span class="badge badge-sm" :class="statusBadgeClass(statusOf(b.id).status)">
+                            {{ t(statusKey(statusOf(b.id).status)) }}
+                          </span>
+                        </td>
+                        <td class="text-xs">{{ formatTime(statusOf(b.id).built_at) }}</td>
+                        <td class="whitespace-nowrap">
+                          <DeniedButton
+                            class="btn btn-ghost btn-xs"
+                            :denied="!canKbWrite"
+                            :denied-reason="writeDeniedText"
+                            :disabled="kbBusy === b.id"
+                            @click="doIndex(b)"
+                          >{{ t('kb.manage.index') }}</DeniedButton>
+                          <DeniedButton
+                            class="btn btn-ghost btn-xs"
+                            :denied="!canKbWrite"
+                            :denied-reason="writeDeniedText"
+                            :disabled="kbBusy === b.id"
+                            @click="doSync"
+                          >{{ t('kb.manage.update') }}</DeniedButton>
+                          <DeniedButton
+                            class="btn btn-ghost btn-xs"
+                            :denied="!canKbWrite"
+                            :denied-reason="writeDeniedText"
+                            :disabled="kbBusy === b.id"
+                            @click="doRebuild(b)"
+                          >{{ t('kb.manage.rebuild') }}</DeniedButton>
+                          <DeniedButton
+                            class="btn btn-ghost btn-xs text-error"
+                            :denied="!canRemoveKB"
+                            :denied-reason="removeDeniedText"
+                            :disabled="kbBusy === b.id"
+                            @click="doRemove(b)"
+                          >{{ t('kb.manage.remove') }}</DeniedButton>
+                          <button class="btn btn-ghost btn-xs" @click="openDetail(b)">{{ t('kb.manage.details') }}</button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+
+            <!-- Add KB: SCV analysis directory plus explicit local path -->
+            <section class="card bg-base-200/40" :aria-label="t('kb.add.title')">
+              <div class="card-body p-3 gap-3">
+                <h3 class="text-sm font-semibold">{{ t('kb.add.title') }}</h3>
+                <div>
+                  <p class="text-xs font-medium">{{ t('kb.add.scvTitle') }}</p>
+                  <p class="text-xs text-base-content/50">{{ t('kb.add.scvHint') }}</p>
+                  <ul v-if="scvAnalysis.length" class="menu menu-sm w-full">
+                    <li v-for="analysis in scvAnalysis" :key="analysis">
+                      <div class="flex items-center gap-2">
+                        <span class="truncate text-xs flex-1" :title="analysis">{{ analysis }}</span>
+                        <DeniedButton
+                          class="btn btn-ghost btn-xs"
+                          :denied="!canAddKB"
+                          :denied-reason="addDeniedText"
+                          @click="addBase(analysis, analysis.split('/').filter(Boolean).pop() || 'scv', 'scv')"
+                        >{{ t('kb.add.scvAdd') }}</DeniedButton>
+                      </div>
+                    </li>
+                  </ul>
+                  <p v-else class="text-xs text-base-content/40">{{ t('kb.add.scvEmpty') }}</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <fieldset class="fieldset">
+                    <legend class="fieldset-legend">{{ t('kb.add.localPathLabel') }}</legend>
+                    <input
+                      v-model.trim="newKbRoot"
+                      class="input input-bordered input-sm w-full"
+                      :aria-label="t('kb.add.localPathLabel')"
+                      :placeholder="t('kb.add.localPathPlaceholder')"
+                    />
+                  </fieldset>
+                  <fieldset class="fieldset">
+                    <legend class="fieldset-legend">{{ t('kb.add.localNameLabel') }}</legend>
+                    <input
+                      v-model.trim="newKbName"
+                      class="input input-bordered input-sm w-full"
+                      :aria-label="t('kb.add.localNameLabel')"
+                    />
+                  </fieldset>
+                </div>
+                <DeniedButton
+                  class="btn btn-primary btn-sm w-fit"
+                  :denied="!canAddKB"
+                  :denied-reason="addDeniedText"
+                  :disabled="adding"
+                  @click="addLocalBase"
+                >{{ t('kb.add.submit') }}</DeniedButton>
+              </div>
+            </section>
+          </div>
+
+          <!-- Discovery: read-only. Adding a candidate is an explicit user action. -->
+          <section class="card bg-base-200/40" :aria-label="t('kb.discover.title')">
+            <div class="card-body p-3 gap-2">
+              <div class="flex items-center gap-2">
+                <h3 class="text-sm font-semibold">{{ t('kb.discover.title') }}</h3>
+                <button class="btn btn-ghost btn-xs" @click="reload">{{ t('kb.discover.refresh') }}</button>
+              </div>
+              <p class="text-xs text-base-content/50">{{ t('kb.discover.subtitle') }} {{ t('kb.discover.readOnlyNote') }}</p>
+              <p v-if="!discovered.length" class="text-xs text-base-content/40">{{ t('kb.discover.empty') }}</p>
+              <table v-else class="table table-sm">
+                <thead><tr><th>{{ t('kb.discover.colPath') }}</th><th>{{ t('kb.discover.colSource') }}</th><th>{{ t('kb.discover.colAction') }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="c in discovered" :key="c.path">
+                    <td class="text-xs">{{ c.path }}</td>
+                    <td>{{ c.source }}</td>
+                    <td>
+                      <DeniedButton
+                        class="btn btn-ghost btn-xs"
+                        :denied="!canAddKB"
+                        :denied-reason="addDeniedText"
+                        @click="addBase(c.path, c.path.split('/').filter(Boolean).pop() || 'kb', 'scv')"
+                      >{{ t('kb.discover.add') }}</DeniedButton>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Index status summary (kb.status) -->
+          <section class="card bg-base-200/40" :aria-label="t('kb.status.title')">
+            <div class="card-body p-3 gap-2">
+              <h3 class="text-sm font-semibold">{{ t('kb.status.title') }}</h3>
+              <p v-if="!kbStatuses.length" class="text-xs text-base-content/50">{{ t('kb.status.empty') }}</p>
+              <template v-else>
+                <p class="text-xs">
+                  {{ t('kb.status.summary', { ready: countByStatus('ready'), changed: countByStatus('has_updates'), failed: countByStatus('failed') }) }}
+                </p>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  <div v-for="s in kbStatuses" :key="s.kb" class="text-xs rounded border border-base-200 p-2">
+                    <div class="flex items-center gap-2">
+                      <span class="font-medium truncate">{{ s.kb }}</span>
+                      <span class="badge badge-sm" :class="statusBadgeClass(s.status)">{{ t(statusKey(s.status)) }}</span>
+                    </div>
+                    <p v-if="s.built_at" class="text-base-content/60">{{ t('kb.status.builtAt', { time: formatTime(s.built_at) }) }}</p>
+                    <p v-if="s.changed_files" class="text-warning">{{ t('kb.status.changedFiles', { n: s.changed_files }) }}</p>
+                    <p v-if="s.last_error" class="text-error" role="alert">{{ t('kb.status.lastError', { msg: s.last_error }) }}</p>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- Index detail: right-side subpage (DetailPanel), never a modal -->
+      <DetailPanel :open="detailOpen" :title="t('kb.manage.detailTitle', { name: detailBase?.name || '' })" @close="detailOpen = false">
+        <template v-if="detailBase">
+          <dl class="grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
+            <dt class="text-base-content/50">{{ t('kb.manage.detailRoot') }}</dt><dd class="break-all">{{ detailBase.root }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.manage.detailIndexPath') }}</dt><dd class="break-all">{{ detailStatus.kb }} · #{{ detailBase.index_id }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.manage.detailRevision') }}</dt><dd>{{ detailStatus.chunks }} {{ t('kb.docUnit') }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.manage.detailChunks') }}</dt><dd>{{ detailStatus.chunks }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.manage.detailBuiltAt') }}</dt><dd>{{ formatTime(detailStatus.built_at) }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.manage.detailChangedFiles') }}</dt><dd>{{ detailStatus.changed_files }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.manage.detailLastError') }}</dt><dd>{{ detailStatus.last_error || '—' }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.manage.detailMaterialHash') }}</dt><dd class="break-all">{{ detailStatus.material_hash || '—' }}</dd>
+          </dl>
+        </template>
+      </DetailPanel>
+
       <!-- Search empty-result state: notice + clear (keeps the search box reachable above) -->
       <div v-if="!visibleRepos.length" class="card bg-base-100 shadow-sm">
         <div class="card-body items-center text-center gap-3 py-16">
@@ -193,6 +389,10 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
+import {
+  discoverKBs, getKBStatus, indexKB, listKBBases, listSCVRepos, rebuildKB, removeKBBase, syncKB,
+  type KBBase, type KBStatusView, type KBDiscoverCandidate, type SCVResponse,
+} from '../api/kb'
 import { renderMarkdown } from '../ui/markdown'
 import { useMermaid } from '../ui/useMermaid'
 import { useDebouncedSearch } from '../ui/useDebouncedSearch'
@@ -205,6 +405,7 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import Icon from '../ui/Icon.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import DetailPanel from '../ui/DetailPanel.vue'
 import MarkdownEditor from '../ui/MarkdownEditor.vue'
 
 interface KBDocItem {
@@ -237,12 +438,31 @@ onMounted(() => project.ensureLoaded())
 // every repo of the aggregate regardless of the current scope). _silent: failures surface through
 // ErrorState, not the global toast.
 const { data, loading, error, reload } = useAsyncPage(async () => {
-  const [kb, repoList] = await Promise.all([
+  // kbcli management data is project-scoped; "all projects" keeps the code-KB aggregate only.
+  // Each management read degrades independently so an unavailable engine never hides the
+  // existing four-document view (the page-level ErrorState stays reserved for /kb itself).
+  const projectId = project.projectId || 0
+  const [kb, repoList, bases, status, discovered, scv] = await Promise.all([
     api.get('/kb', { _silent: true }),
     api.get('/repos', { _silent: true, _skipProject: true }),
+    projectId
+      ? listKBBases(projectId).catch(() => ({ data: [] as KBBase[] }))
+      : Promise.resolve({ data: [] as KBBase[] }),
+    projectId
+      ? getKBStatus(projectId).catch(() => ({ data: { statuses: [] as KBStatusView[], interval_minutes: 5 } }))
+      : Promise.resolve({ data: { statuses: [] as KBStatusView[], interval_minutes: 5 } }),
+    discoverKBs().catch(() => ({ data: { candidates: [] as KBDiscoverCandidate[] } })),
+    listSCVRepos().catch(() => ({ data: null as SCVResponse | null })),
   ])
-  return { kb: (kb.data || []) as KBRepoDocs[], meta: (repoList.data || []) as RepoMeta[] }
-})
+  return {
+    kb: (kb.data || []) as KBRepoDocs[],
+    meta: (repoList.data || []) as RepoMeta[],
+    bases: bases.data || [],
+    statuses: status.data?.statuses || [],
+    candidates: discovered.data?.candidates || [],
+    scv: scv.data,
+  }
+}, { watchDeps: () => project.projectId })
 const repos = computed(() => data.value?.kb || [])
 const repoMeta = computed(() => {
   const m = new Map<number, RepoMeta>()
@@ -365,6 +585,149 @@ watch([visibleRepos, keyword], () => {
 // btn-disabled + denied tooltip for read-only roles — the APIs-page PM-readonly paradigm.
 const canKbWrite = computed(() => auth.can('kb:write'))
 const deniedText = rbacDeniedText(['kb:write'])
+
+// ---------- kbcli management (S4.3) ----------
+// Adding follows the backend's kb:add OR material:write; removal is the stricter
+// material:write only (spec §10). Write buttons stay rendered for read-only roles
+// through DeniedButton; only the destructive confirm path can reach a handler.
+const canAddKB = computed(() => auth.can('kb:add') || auth.can('material:write'))
+const canRemoveKB = computed(() => auth.can('material:write'))
+const writeDeniedText = deniedText
+const addDeniedText = rbacDeniedText(['kb:add', 'material:write'])
+const removeDeniedText = rbacDeniedText(['material:write'])
+
+const kbBases = computed(() => data.value?.bases || [])
+const kbStatuses = computed(() => data.value?.statuses || [])
+const discovered = computed(() => data.value?.candidates || [])
+// SCV analysis directories come from both known SCV homes; dedupe by real path.
+const scvAnalysis = computed(() => {
+  const out: string[] = []
+  for (const source of data.value?.scv?.sources || []) {
+    if (source.analysis && !out.includes(source.analysis)) out.push(source.analysis)
+  }
+  return out
+})
+
+const emptyStatus = (): KBStatusView => ({
+  kb: '', status: 'not_built', chunks: 0, built_at: '', changed_files: 0, hash_mismatch: false,
+})
+const statusOf = (baseId: number): KBStatusView =>
+  kbStatuses.value.find((s) => s.kb === `base-${baseId}`) || emptyStatus()
+const countByStatus = (status: string) => kbStatuses.value.filter((s) => s.status === status).length
+// Engine status values are snake_case; the S4.1 i18n keys use camelCase.
+const statusKey = (status: string) => `kb.status.${({
+  not_built: 'notBuilt', has_updates: 'hasUpdates', needs_rebuild: 'needsRebuild',
+}[status] || status)}`
+const statusBadgeClass = (status: string) => ({
+  ready: 'badge-success', has_updates: 'badge-warning', needs_rebuild: 'badge-warning',
+  failed: 'badge-error', building: 'badge-info', updating: 'badge-info',
+}[status] || 'badge-ghost')
+const formatTime = (value: string) => (value ? new Date(value).toLocaleString() : '—')
+
+const kbBusy = ref<number | null>(null)
+const adding = ref(false)
+const newKbRoot = ref('')
+const newKbName = ref('')
+
+async function addBase(root: string, name: string, origin: string) {
+  const projectId = project.projectId
+  if (!projectId || !canAddKB.value || adding.value) return
+  adding.value = true
+  try {
+    await api.post('/kb/bases', { project_id: projectId, name, root, origin })
+    toast(t('kb.add.addedToast', { name }), 'success')
+    await reload()
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    adding.value = false
+  }
+}
+
+function addLocalBase() {
+  if (!newKbRoot.value) {
+    toast(t('kb.add.errPath'), 'error')
+    return
+  }
+  if (!newKbName.value) {
+    toast(t('kb.add.errName'), 'error')
+    return
+  }
+  void addBase(newKbRoot.value, newKbName.value, 'manual').then(() => {
+    newKbRoot.value = ''
+    newKbName.value = ''
+  })
+}
+
+async function doIndex(b: KBBase) {
+  if (kbBusy.value !== null || !canKbWrite.value) return
+  kbBusy.value = b.id
+  try {
+    await indexKB(project.projectId, b.id)
+    toast(t('kb.manage.indexToast', { name: b.name }), 'success')
+    await reload()
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    kbBusy.value = null
+  }
+}
+
+async function doSync() {
+  if (kbBusy.value !== null || !canKbWrite.value) return
+  kbBusy.value = -1
+  try {
+    await syncKB(project.projectId)
+    // The refreshed status section is the feedback; no extra success toast needed.
+    await reload()
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    kbBusy.value = null
+  }
+}
+
+async function doRebuild(b: KBBase) {
+  if (kbBusy.value !== null || !canKbWrite.value) return
+  if (!(await confirmDialog(t('kb.manage.rebuildConfirm', { name: b.name }), t('kb.manage.title'), {
+    confirmText: t('kb.manage.rebuild'), tone: 'danger',
+  }))) return
+  kbBusy.value = b.id
+  try {
+    await rebuildKB(project.projectId, b.id)
+    toast(t('kb.manage.rebuildToast', { name: b.name }), 'success')
+    await reload()
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    kbBusy.value = null
+  }
+}
+
+async function doRemove(b: KBBase) {
+  if (kbBusy.value !== null || !canRemoveKB.value) return
+  if (!(await confirmDialog(t('kb.manage.removeConfirm', { name: b.name }), t('kb.manage.title'), {
+    confirmText: t('kb.manage.remove'), tone: 'danger',
+  }))) return
+  kbBusy.value = b.id
+  try {
+    await removeKBBase(b.id)
+    toast(t('kb.manage.removeToast', { name: b.name }), 'success')
+    await reload()
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    kbBusy.value = null
+  }
+}
+
+const detailOpen = ref(false)
+const detailBase = ref<KBBase | null>(null)
+function openDetail(b: KBBase) {
+  detailBase.value = b
+  detailOpen.value = true
+}
+const detailStatus = computed(() => (detailBase.value ? statusOf(detailBase.value.id) : emptyStatus()))
 
 // One edit session at a time, keyed by (repo, kind). The editor renders only when the active tab matches
 // the session; a watch-driven jump (search auto-selection) stashes it instead of dropping the draft, and

@@ -28,7 +28,8 @@ export default {
     // sidebar IA §11: defect write action (S9 seed grants testing/development/admin; rbacDeniedText tooltips)
     'defect:write': 'Manage defects',
     // kb-management spec §5.4: KB write action (seed: admin only globally; owner/maintainer via project overlay)
-    'kb:write': 'Manage knowledge base',
+    'kb:write': 'Manage knowledge base', 'kb:add': 'Add knowledge base',
+    'material:write': 'Manage materials',
   },
   // Setting-item keys are dotted DB keys (llm.base …); nested objects make tKey('setting','llm.base')
   // resolve — vue-i18n's t() always splits on dots, so literal 'llm.base' entries were unreachable (T9 fix).
@@ -467,7 +468,7 @@ export default {
       detailBuiltAt: 'Built at', detailChangedFiles: 'Changed files', detailLastError: 'Last error',
       detailMaterialHash: 'Material hash', schedule: 'Check interval (minutes)',
       syncNow: 'Sync now', verify: 'Verify', materialize: 'Re-materialize',
-      rebuildConfirm: 'Rebuild the index of {name}?', indexToast: 'Built the index for {name}',
+      rebuildConfirm: 'Rebuild the index of {name}?', removeConfirm: 'Remove knowledge base {name}?', indexToast: 'Built the index for {name}',
       updateToast: 'Updated {name}', rebuildToast: 'Rebuilt the index for {name}',
       removeToast: 'Removed {name}', scheduleToast: 'Check interval updated',
     },

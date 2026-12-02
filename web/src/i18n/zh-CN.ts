@@ -29,7 +29,8 @@ export default {
     // sidebar IA §11: defect write action (S9 seed grants it to testing/development/admin; consumed by the rbacDeniedText button tooltip)
     'defect:write': '管理缺陷',
     // kb-management spec §5.4: KB write action (seed: admin only globally; owner/maintainer via project overlay)
-    'kb:write': '管理知识库',
+    'kb:write': '管理知识库', 'kb:add': '添加知识库',
+    'material:write': '管理物料',
   },
   // Setting-item keys are dotted DB keys (llm.base …); nested objects make tKey('setting','llm.base')
   // resolve — vue-i18n's t() always splits on dots, so literal 'llm.base' entries were unreachable (T9 fix).
@@ -469,7 +470,7 @@ export default {
       detailBuiltAt: '构建时间', detailChangedFiles: '变更文件数', detailLastError: '最后错误',
       detailMaterialHash: '物料哈希', schedule: '检查间隔（分钟）',
       syncNow: '立即同步', verify: '校验', materialize: '重新物化',
-      rebuildConfirm: '重建「{name}」的索引？', indexToast: '已为「{name}」建立索引',
+      rebuildConfirm: '重建「{name}」的索引？', removeConfirm: '移除知识库「{name}」？', indexToast: '已为「{name}」建立索引',
       updateToast: '已更新「{name}」', rebuildToast: '已重建「{name}」的索引',
       removeToast: '已移除「{name}」', scheduleToast: '检查间隔已更新',
     },
