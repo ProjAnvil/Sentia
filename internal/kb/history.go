@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	// historyRecent is the transcript window named by the spec: the latest 20 messages.
-	historyRecent = 20
+	// historyRecent is the transcript window named by the spec: the latest 20
+	// user/assistant turns, i.e. 40 ChatMessage rows (spec §5.1).
+	historyRecent = 40
 	// historyMatches is the in-session vector recall window.
 	historyMatches = 3
 	// historyTextBudget bounds the total characters sent to the model as history.
@@ -31,7 +32,7 @@ var searchInSession = func(st *store.Store, sessionID int64, query string, k int
 }
 
 // HistoryForSearch builds the engine history of one turn: the 20 most recent
-// chat messages in chronological order, followed by up to three older messages
+// chat turns (40 messages) in chronological order, followed by up to three older messages
 // recalled by in-session vector search. SearchInSession is best-effort — an
 // absent embedder or a failed recall degrades to the transcript window alone.
 func HistoryForSearch(st *store.Store, sessionID int64, query string) ([]engine.Turn, error) {
