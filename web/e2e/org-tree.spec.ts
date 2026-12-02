@@ -123,12 +123,12 @@ test.describe('组织管理：双栏拖拽树', () => {
 
     await userRow.locator('[data-testid^="org-user-addto-"]').click()
     await page.getByTestId(`org-addto-item-${uid}-${aId}`).click()
-    await expectToast(page, /挂靠/)
+    await expectToast(page, /归属/)
     await expect(badge).toHaveText(String(start + 1))
 
     await userRow.locator('[data-testid^="org-user-addto-"]').click()
     await page.getByTestId(`org-addto-item-${uid}-${cId}`).click()
-    await expectToast(page, /挂靠/)
+    await expectToast(page, /归属/)
     await expect(badge).toHaveText(String(start + 2))
 
     // member rows appear under both nodes (default-expanded tree) — exact testids: the
@@ -144,7 +144,7 @@ test.describe('组织管理：双栏拖拽树', () => {
     const rowInA = page.getByTestId(`org-member-${aId}-${uid}`)
     await rowInA.hover()
     await rowInA.getByRole('button').click()
-    await expectToast(page, /解挂/)
+    await expectToast(page, /移出/)
     await expect(rowInA).toHaveCount(0)
     await expect(page.getByTestId(`org-member-${cId}-${uid}`)).toBeVisible()
     await expect(badge).toHaveText(String(start + 1))
@@ -168,7 +168,7 @@ test.describe('组织管理：双栏拖拽树', () => {
     const qaRow = page.locator('div[data-testid^="org-user-row-"]', { hasText: '吴倩文' })
     await expect(qaRow).toBeVisible()
     await qaRow.dragTo(a)
-    await expectToast(page, /挂靠/)
+    await expectToast(page, /归属/)
     await expect(page.locator('.toast-item').getByRole('button', { name: '撤销' })).toBeVisible()
 
     // attach DEV too (dropdown path) so two distinct members sit under A —
@@ -177,7 +177,7 @@ test.describe('组织管理：双栏拖拽树', () => {
     const devUid = (await devRow.getAttribute('data-testid'))!.split('-').pop()
     await devRow.locator('[data-testid^="org-user-addto-"]').click()
     await page.getByTestId(`org-addto-item-${devUid}-${aId}`).click()
-    await expectToast(page, /挂靠/)
+    await expectToast(page, /归属/)
 
     // node row counters: members 2, leads 0 → tick both lead checkboxes
     await expect(page.getByTestId(`org-node-members-${aId}`)).toContainText('2')

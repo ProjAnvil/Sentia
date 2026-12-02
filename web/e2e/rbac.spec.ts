@@ -244,7 +244,7 @@ test.describe('RBAC v2', () => {
       await expect(advance).toHaveClass(/btn-disabled/)
       await advance.focus()
       await page.keyboard.press('Enter')
-      await expectToast(page, /需要「编辑功能与流程」权限/)
+      await expectToast(page, /需要「编辑业务需求与流程」权限/)
       await expect(page.locator('dialog.modal[open]')).toHaveCount(0) // 危险确认弹窗不得打开
       await closeDeniedToasts()
 
