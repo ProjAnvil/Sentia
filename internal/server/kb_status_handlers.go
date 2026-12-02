@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -105,7 +106,8 @@ func (s *Server) handleKBSync(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireProject(c, "kb:write", projectID); err != nil {
+	u, err := s.requireProject(c, "kb:write", projectID)
+	if err != nil {
 		return err
 	}
 	if s.KB == nil {
@@ -115,6 +117,9 @@ func (s *Server) handleKBSync(c *fiber.Ctx) error {
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.KB_INDEX_FAILED, err)
 	}
+	s.St.Audit(u.ID, u.Name, "kb.sync.manual", "kb", 0,
+		fmt.Sprintf("project=%d changes=%d files=%d updates=%d needs_rebuild=%d duration=%s",
+			projectID, result.Changes, result.Files, result.Updates, result.NeedsRebuild, result.Duration))
 	return c.JSON(result)
 }
 
