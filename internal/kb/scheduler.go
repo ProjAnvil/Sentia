@@ -276,6 +276,9 @@ func NewSchedulerSyncHook(sched *Scheduler) SyncHook {
 }
 
 func (h *schedulerSyncHook) SyncFiles(projectID, featureID int64, files []KBMaterializedFile) error {
+	// The engine owns the source hashes: it rechecks the folder through Status
+	// and updates only the files it reports as changed. The materialized files
+	// are the reason this hook fired; passing them again would duplicate state.
 	_, err := h.sched.SyncProjectIndex(context.Background(), projectID)
 	return err
 }

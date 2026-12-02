@@ -267,7 +267,7 @@ func serve() {
 // startKBPostCommitObserver wires the store's post-commit KB event to a
 // project-aware observer. It is extracted from serve so the real bootstrap
 // path is unit-testable without opening the full HTTP server. The returned
-// observer is owned by ctx and the store registration lives for the process.
+// worker is owned by ctx and the store registration lives for the process.
 func startKBPostCommitObserver(st *store.Store, sched *kb.Scheduler, ctx context.Context, root kb.RootResolver) {
 	observer := kb.NewObserver(st, root, kb.NewSchedulerSyncHook(sched))
 	st.RegisterKBObserver(observer)
