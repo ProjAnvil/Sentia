@@ -68,7 +68,7 @@ func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (res Result,
 		}
 		detail := fmt.Sprintf("project=%d session=%d result=%s hits=%d stages=%s",
 			d.ProjectID, d.SessionID, auditResult, auditHits, stageSummary(auditStages))
-		d.St.AuditVia(userID(d), userName(d), "kb.kb_search", "kb", 0, detail, "agent", d.RequestID)
+		d.St.AuditVia(userID(d), userName(d), "chat.kb_search", "kb", 0, detail, "agent", d.RequestID)
 	}()
 
 	query := strings.TrimSpace(argString(args, "query"))
