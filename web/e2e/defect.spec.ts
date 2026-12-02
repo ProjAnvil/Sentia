@@ -147,12 +147,12 @@ test.describe('缺陷管理', () => {
     const box = page.locator('dialog[open] .modal-box')
     await box.locator('input').first().fill('必选校验用缺陷')
     await box.locator('select').first().selectOption('major')
-    // feature select 停在禁用占位「选择关联功能…」（value=0）直接创建
+    // Feature select stays on the disabled placeholder (value=0) before submitting.
     await box.getByRole('button', { name: '创建', exact: true }).click()
 
     // 字段级错误：role=alert 行内提示 + select-error 样式（useForm min:1 规则）
     await expect(box.locator('#err-d-feature')).toBeVisible()
-    await expect(box.locator('#err-d-feature')).toHaveText('请选择关联功能')
+    await expect(box.locator('#err-d-feature')).toHaveText('请选择关联业务需求')
     await expect(box.locator('select').nth(1)).toHaveClass(/select-error/)
     await expect(box.locator('select').nth(1)).toHaveAttribute('aria-invalid', 'true')
     // 模态留在原位可修正，且未发出任何创建请求（① 已覆盖选好后的成功路径）

@@ -11,13 +11,13 @@ test.describe('仪表盘', () => {
     await login(page, PM) // login 后跳转 '/'，仪表盘进入 loading 态
     await expect(page.getByLabel('正在加载，请稍候').first()).toBeVisible()
 
-    // 骨架被真实数据替换：统计卡出现，功能总数为非零（demo 预置 1 个 feature）
-    const totalCard = page.locator('.stat:has(.stat-title:text-is("功能总数"))')
+    // S4 rename: "feature" is displayed as "business requirement" in the stat card label.
+    const totalCard = page.locator('.stat:has(.stat-title:text-is("业务需求总数"))')
     await expect(totalCard.locator('.stat-value')).toHaveText(/[1-9]\d*/)
     await expect(page.getByLabel('正在加载，请稍候')).toHaveCount(0)
 
-    // 资源统计（demo：7 仓库 / 13 接口）
-    await expect(page.getByText(/API 接口：1[0-9]/)).toBeVisible()
+    // Demo seed now registers 7 repos and 29 APIs.
+    await expect(page.getByText(/API 接口：2[0-9]/)).toBeVisible()
     await expect(page.getByText('代码库：7')).toBeVisible()
   })
 

@@ -22,7 +22,7 @@ test.describe('项目详情（/projects/:pkey）', () => {
     // 头卡：key 徽标（可复制）+ 名称 + stats 三联
     await expect(page.locator('h3', { hasText: 'Jiade 银行微缩系统' })).toBeVisible()
     await expect(page.getByTitle(`复制编号 ${jiade.key}`)).toBeVisible()
-    await expect(page.locator('.stat-title', { hasText: '功能数' })).toBeVisible()
+    await expect(page.locator('.stat-title', { hasText: '业务需求数' })).toBeVisible()
     await expect(page.locator('.stat-title', { hasText: '代码库数' })).toBeVisible()
     await expect(page.locator('.stat-title', { hasText: '成员数' })).toBeVisible()
     // 成员卡渲染（demo 预置成员在列；role 徽标 owner/member）
