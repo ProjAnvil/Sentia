@@ -5,7 +5,7 @@
 // so the reader loop runs against real byte framing. jsdom docblock: the composable reads
 // the Bearer token from localStorage at send time.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { useChatStream, staleIndexOf } from '../useChatStream'
+import { useChatStream, staleIndexOf, mergeCitations, citationKey } from '../useChatStream'
 import { currentProjectId } from '../../stores/project'
 import { i18n } from '../../i18n'
 
@@ -119,6 +119,19 @@ describe('useChatStream', () => {
     expect(seen).toContain('aborted')
     expect(seen).not.toContain('error')
     expect(s.streaming.value).toBe(false)
+  })
+
+  it('merges citations across events without losing ledger numbers or entity citations', () => {
+    const entity = { entity_type: 'api', entity_id: 1, title: 'API' }
+    const firstEvidence = { number: 7, kb: 'docs', path: '/kb/a.md', lines: '1-2', title: 'A' }
+    const secondEvidence = { number: 3, kb: 'docs', path: '/kb/b.md', lines: '5-6', title: 'B' }
+    const first = mergeCitations([], [entity, firstEvidence])
+    const merged = mergeCitations(first, [secondEvidence, { ...firstEvidence, excerpt: 'later' }, entity])
+    expect(merged, 'no duplicate rows after a second citations event').toHaveLength(3)
+    expect(merged.map((c) => c.number ?? null), 'ledger numbers stay stable, entity citations keep the index fallback').toEqual([null, 7, 3])
+    expect(merged[1].excerpt, 'the newer copy of a duplicate is merged in').toBe('later')
+    expect(citationKey(merged[0]), 'entity citations keep their own identity').toContain('ent:')
+    expect(citationKey(firstEvidence), 'evidence identity is source based').toContain('src:')
   })
 
   it('carries kbcli evidence and tool_end card on the existing SSE event names', async () => {

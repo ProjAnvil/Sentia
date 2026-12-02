@@ -44,21 +44,21 @@ const frames = [
   `event: done\ndata: ${JSON.stringify({ text: 'See [1]', citations: [evidence] })}\n\n`,
 ]
 
-function stubStream() {
+function stubStream(streamFrames = frames) {
   const enc = new TextEncoder()
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
     ok: true,
     body: new ReadableStream({
       start(ctrl) {
-        for (const f of frames) ctrl.enqueue(enc.encode(f))
+        for (const f of streamFrames) ctrl.enqueue(enc.encode(f))
         ctrl.close()
       },
     }),
   }))
 }
 
-async function mountAndSend() {
-  stubStream()
+async function mountAndSend(streamFrames?: string[]) {
+  stubStream(streamFrames)
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuth().user = { is_admin: true }
@@ -92,6 +92,25 @@ describe('S4.6 chat evidence', () => {
     expect(drawer, 'evidence path is shown').toContain('/kb/retry.md')
     expect(drawer, 'line range is shown').toContain('10')
     expect(drawer, 'open source target is shown').toContain('查看源文件')
+    w.unmount()
+  })
+
+  it('merges repeated citations events and renders ledger numbers instead of array indexes', async () => {
+    const evidenceA = { number: 7, kb: 'docs', path: '/kb/a.md', lines: '1-2', title: 'A' }
+    const evidenceB = { number: 3, kb: 'docs', path: '/kb/b.md', lines: '5-6', title: 'B' }
+    const w = await mountAndSend([
+      `event: citations\ndata: ${JSON.stringify({ citations: [evidenceA] })}\n\n`,
+      `event: citations\ndata: ${JSON.stringify({ citations: [evidenceB, { ...evidenceA, excerpt: 'later copy' }] })}\n\n`,
+      `event: done\ndata: ${JSON.stringify({ text: 'answer', citations: [evidenceA] })}\n\n`,
+    ])
+    const badge = w.find('[data-testid^="chat-cite-badge-"]')
+    await badge.trigger('click')
+    await flushPromises()
+    const items = w.findAll('[data-testid="citation-item"]')
+    expect(items.length, 'two unique citations survive the second event').toBe(2)
+    expect(items[0].text(), 'the first row keeps its ledger number 7').toContain('[7]')
+    expect(items[1].text(), 'the second row keeps its ledger number 3').toContain('[3]')
+    expect(items[0].text(), 'the duplicate carries the newer excerpt').toContain('later copy')
     w.unmount()
   })
 
