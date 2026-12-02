@@ -2,6 +2,7 @@ package store
 
 import (
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -201,5 +202,25 @@ func TestKBOutboxClaimIsProjectScopedAndExclusive(t *testing.T) {
 	}
 	if len(done) != 0 {
 		t.Fatalf("claim after mark = %+v, want no rows", done)
+	}
+}
+
+func TestKBOutboxStaleClaimIsReclaimable(t *testing.T) {
+	s := kbOutboxStore(t)
+	if err := s.DB().Exec(`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at, project_id)
+		VALUES('feature', 7, 7, ?, 7)`, Now()).Error; err != nil {
+		t.Fatalf("insert outbox row: %v", err)
+	}
+	stale := Now().Add(-KBChangeClaimTTL - time.Minute)
+	if err := s.DB().Model(&KBChange{}).Where("1 = 1").Update("claimed_at", stale).Error; err != nil {
+		t.Fatalf("stamp stale claim: %v", err)
+	}
+
+	claimed, err := s.ClaimPendingKBChanges(7, 10)
+	if err != nil {
+		t.Fatalf("ClaimPendingKBChanges: %v", err)
+	}
+	if len(claimed) != 1 {
+		t.Fatalf("stale claim recovery = %+v, want one reclaimed row", claimed)
 	}
 }
