@@ -234,6 +234,32 @@ test.describe('kbcli knowledge base management', () => {
     expect(fs.existsSync(spec), 'the finalized spec remains on disk').toBe(true)
   })
 
+  // A12/A15: the add-KB card and the add-repo SCV tab show detected addresses.
+  test('A12/A15 detected SCV addresses appear in the add cards', async ({ page }) => {
+    const analysis = path.join(process.cwd(), '.e2e-data', 'scv', 'analysis')
+    const repo = path.join(process.cwd(), '.e2e-data', 'scv', 'repos', 'detected-svc')
+    fs.mkdirSync(analysis, { recursive: true })
+    fs.mkdirSync(repo, { recursive: true })
+    fs.writeFileSync(path.join(analysis, 'detected.md'), 'detected analysis\n')
+    await openPage(page, ADMIN)
+    const h = await authHeaders(page)
+    const candidates = await page.request.get('/api/kb/discover', { headers: h }).then(unwrap)
+    const paths = ((candidates as any).candidates || []).map((c: any) => String(c.path))
+    expect(paths, 'the storage analysis directory is detected').toContain(fs.realpathSync(analysis))
+
+    const addCard = page.locator('section[aria-label="添加知识库"]')
+    await expect(addCard).toContainText('SCV')
+    await expect(addCard).toContainText(fs.realpathSync(analysis))
+
+    await page.goto('/repos')
+    await page.locator('.ml-auto button').first().click()
+    const dialog = page.locator('dialog[aria-label="接入代码库"]')
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('tab', { name: 'SCV' }).click()
+    await expect(dialog).toContainText('detected-svc')
+    await expect(dialog).toContainText(fs.realpathSync(repo))
+  })
+
   // A7/A16: a project lead can add a repo and a KB, then trigger a rebuild.
   test('A7/A16 lead adds a repo and rebuilds through project-scoped APIs', async ({ page }) => {
     await openPage(page, ADMIN)
