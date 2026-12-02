@@ -422,6 +422,13 @@ func (s *Server) Handler() *fiber.App {
 	// Settings screen: catalog-driven view of system defaults, project overrides
 	// and host locks. Read-only (feature:read); no index work happens here.
 	api.Get("/kb/config/schema", s.handleKBConfigSchema)
+	// KB configuration writes live on their own gated surfaces: system kb.*
+	// defaults are admin-only, project overrides require kb:write. The generic
+	// /api/settings endpoint deliberately rejects kb.* keys.
+	api.Get("/kb/config/defaults", s.handleKBConfigDefaults)
+	api.Put("/kb/config/defaults", s.handleKBConfigDefaults)
+	api.Get("/kb/config/overrides", s.handleKBConfigOverrides)
+	api.Put("/kb/config/overrides", s.handleKBConfigOverrides)
 	// Scan onboarding (RepoScan P0): read-only directory probe preview, nothing persisted; import reuses POST /repos
 	api.Post("/repos/scan-disk", s.handleScanDisk)
 	// Directory browser (Browse button): lists first-level subdirectories for the FolderPicker (server-side view)

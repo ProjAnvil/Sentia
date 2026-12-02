@@ -83,14 +83,50 @@ func (s *Store) KBConfigSources(projectID int64) (map[string]string, map[string]
 	return defaults, project, nil
 }
 
-// SetKBProjectSettings replaces one project's overrides. Keys outside the
-// engine catalog are rejected before any row is written.
-func (s *Store) SetKBProjectSettings(projectID int64, values map[string]string, updatedBy int64) error {
+// validateKBSettingValues rejects keys outside the engine catalog before any
+// row is written. Host-managed keys are filtered by the HTTP gate, not here:
+// the store already lets the effective-settings resolver override them.
+func validateKBSettingValues(values map[string]string) error {
 	keys := validKBSettingKeys()
 	for key := range values {
 		if !keys[key] {
 			return fmt.Errorf("unknown KB setting key: %s", key)
 		}
+	}
+	return nil
+}
+
+// SetKBSystemDefaults writes the kb.* system defaults. Keys are the engine's
+// catalog keys; the kb. prefix is added here, never by the caller.
+func (s *Store) SetKBSystemDefaults(values map[string]string) error {
+	if err := validateKBSettingValues(values); err != nil {
+		return err
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		for key, value := range values {
+			row := Setting{Key: "kb." + key}
+			if value == "" {
+				if err := tx.Where("key = ?", row.Key).Delete(&Setting{}).Error; err != nil {
+					return err
+				}
+				continue
+			}
+			if err := tx.Where("key = ?", row.Key).
+				Assign(map[string]any{"value": value, "is_secret": 0, "updated_at": Now()}).
+				FirstOrCreate(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// SetKBProjectSettings replaces one project's overrides. Keys outside the
+// engine catalog and the host-managed intent lock are rejected before any row
+// is written.
+func (s *Store) SetKBProjectSettings(projectID int64, values map[string]string, updatedBy int64) error {
+	if err := validateKBSettingValues(values); err != nil {
+		return err
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		for key, value := range values {

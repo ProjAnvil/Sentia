@@ -134,6 +134,7 @@ func TestKBConfigOverridesEndpoints(t *testing.T) {
 		values map[string]string
 	}{
 		{"unknown key", map[string]string{"not_a_setting": "x"}},
+		{"host-managed key", map[string]string{"intent_mode": "off"}},
 		{"invalid value", map[string]string{"top_k": "abc"}},
 	} {
 		code, raw = designReq(t, app, admin, "PUT", "/api/kb/config/overrides",

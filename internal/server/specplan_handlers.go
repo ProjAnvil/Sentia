@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+
 	"sentia/internal/embed"
 	"sentia/internal/errcode"
 	"sentia/internal/llm"
@@ -275,6 +277,13 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&body); err != nil || body.Key == "" {
 		return bodyErr(c, errors.New("key must not be empty"))
+	}
+	// kb.* keys are engine settings with their own gates: system defaults are
+	// admin-only and project overrides require kb:write. A generic settings PUT
+	// must not become a bypass even for an admin.
+	if strings.HasPrefix(body.Key, "kb.") {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"kb.* settings must be written through /api/kb/config/defaults or /api/kb/config/overrides")
 	}
 	// Embedding provider enum guard (rembed spec §7): llm.embed_provider accepts
 	// only {local, rembed}; anything else is rejected before it reaches the store.

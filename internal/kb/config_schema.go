@@ -48,6 +48,15 @@ var hostLocks = []LockView{
 	{Reason: "session_memory", Setting: "", ManagedBy: "sentia"},
 }
 
+// ValidateConfigValues runs a proposed value set through the same engine
+// catalog and option checks the search path uses. A write with issues is
+// rejected before it can make every later search fail.
+func ValidateConfigValues(values map[string]string) []engine.Issue {
+	settings, issues := engine.ResolveSettings(nil, engine.Settings(values))
+	_, _, _, optionIssues := engine.OptionsFromSettings(settings)
+	return append(issues, optionIssues...)
+}
+
 // ConfigSchemaForProject joins the engine catalog with the system defaults,
 // project overrides and effective values. It never writes: changing settings
 // stays a separate, permission-gated action.
