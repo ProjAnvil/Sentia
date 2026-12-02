@@ -4,6 +4,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { authHeaders, login, PM, unwrap } from './helpers'
 import { evidenceFilePath, scvEvidenceFilePath, scvReposRoot } from './stubs/openaiSSE'
@@ -203,6 +204,62 @@ test.describe('chat with kbcli evidence stub', () => {
     await citation.locator('summary').click()
     await citation.getByTestId('chat-kb-evidence-open').click()
     await expect(page, 'the citation opens the knowledge-base page').toHaveURL(/\/knowledge-base\?.*kb=/)
+  })
+
+  // A14: a spec written after the first index is picked up by the next sync and
+  // its own text is retrievable from the real published index.
+  test('A14 finalized spec text is searchable after a real index update', async ({ page }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-a14-'))
+    fs.writeFileSync(path.join(root, 'base.md'), 'base document\n')
+    const docsRoot = path.join(process.cwd(), '.e2e-kb-data', 'kb', 'P0001', 'docs')
+    fs.mkdirSync(docsRoot, { recursive: true })
+    fs.writeFileSync(path.join(docsRoot, 'project-notes.md'), 'Project documentation for retry handling.\n')
+    execFileSync('go', ['run', './e2e/stubs/indexdocs', docsRoot], {
+      cwd: process.cwd(), stdio: 'pipe', timeout: 60_000,
+    })
+
+    await page.request.post(`${STUB_BASE}/debug/reset`)
+    const { h, projectId } = await pinProject(page)
+    const name = `kb-a14-${Date.now()}`
+    const added = await page.request.post('/api/kb/bases', {
+      headers: h,
+      data: { project_id: projectId, name, root, origin: 'manual' },
+    })
+    expect(added.ok(), 'the spec base was added').toBe(true)
+    const bases = await page.request.get(`/api/kb/bases?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const base = (bases as any[]).find((b) => b.name === name)
+    expect(base, 'the spec base is listed').toBeTruthy()
+    const indexed = await page.request.post('/api/kb/index', {
+      headers: h,
+      data: { project_id: projectId, kb_id: base.id },
+    })
+    expect(indexed.ok(), 'the spec base was indexed').toBe(true)
+    await expect
+      .poll(async () => {
+        const status = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+        return (status as any).statuses.find((s: any) => s.kb === `base-${base.id}`)?.status
+      }, { timeout: 30_000, message: 'the spec index reaches ready' })
+      .toBe('ready')
+
+    // The finalized spec lands after the first build; the next sync must
+    // re-embed it instead of leaving the published version unchanged.
+    const marker = 'QUANTUM SPEC RETRY MARKER'
+    const spec = path.join(root, 'SR0001.md')
+    fs.writeFileSync(spec, `# Final spec\n${marker} waits two hundred milliseconds.\n`)
+    const synced = await page.request.post('/api/kb/sync', {
+      headers: h,
+      data: { project_id: projectId },
+    })
+    expect(synced.ok(), 'the post-finalize sync succeeds').toBe(true)
+    const result = await unwrap(synced)
+    expect(Number(result.Updates ?? result.updates), 'the finalized spec produced an index update').toBeGreaterThan(0)
+
+    const chat = await page.request.post('/api/chat', {
+      headers: h,
+      data: { project_id: projectId, session_id: 0, message: marker, language: 'zh-CN' },
+    })
+    expect(chat.ok(), 'chat can search the published index').toBe(true)
+    expect(await chat.text(), 'the published index returns the finalized spec text').toContain(marker)
   })
 
   // A6: a code question uses SCV analysis evidence and the Sentia source tools.

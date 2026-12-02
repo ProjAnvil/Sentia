@@ -311,12 +311,15 @@ test.describe('kbcli knowledge base management', () => {
       .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 10_000, message: 'status shows building during a rebuild' })
       .toBe('building')
 
-    const spec = path.join(root, 'specs', 'SR0001.md')
-    fs.writeFileSync(spec, '# Final spec\nretry policy evidence\n')
     await expect
       .poll(async () => (await statusOf(page, h, projectId, kb))?.status, { timeout: 30_000, message: 'rebuild finishes' })
       .toBe('ready')
     const afterRebuild = await statusOf(page, h, projectId, kb)
+
+    // Finalize the spec after the published version is in place so the next
+    // sync, not the rebuild, has the new file to embed.
+    const spec = path.join(root, 'specs', 'SR0001.md')
+    fs.writeFileSync(spec, '# Final spec\nretry policy evidence\n')
 
     const synced = await page.request.post('/api/kb/sync', {
       headers: h,
@@ -324,7 +327,7 @@ test.describe('kbcli knowledge base management', () => {
     })
     expect(synced.ok(), 'the post-rebuild sync succeeds').toBe(true)
     const result = await unwrap(synced)
-    expect(typeof (result.Updates ?? result.updates), 'the sync reports its update count').toBe('number')
+    expect(Number(result.Updates ?? result.updates), 'the finalized spec update reached the engine').toBeGreaterThan(0)
     expect(afterRebuild?.status, 'the published version is ready after the rebuild').toBe('ready')
     expect(fs.existsSync(spec), 'the finalized spec remains on disk').toBe(true)
   })
