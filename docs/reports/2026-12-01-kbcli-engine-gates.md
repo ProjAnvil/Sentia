@@ -99,3 +99,108 @@ against `s5.md`, then code quality (readability, DRY, YAGNI, naming, races).
   `go test ./internal/kbengine -run 'R[1-9]' -race -count=1` (PASS) and
   `go test ./internal/kbengine -run StrictMatrix -count=1` (PASS).
 - No Critical findings; no production behavior change was needed after review.
+
+## Final review findings and fixes (2026-12-02)
+
+The final code review was re-run on the diff from `47f866b` to `da41401`.
+No subagent/Agent tool was available, so the same two-stage local review was
+used: spec conformance against the review findings, then code quality. The
+findings below were worked RED -> GREEN with focused commits; no test was
+skipped or weakened, no KB acceptance behavior changed, kbcli and SCV were not
+modified, and the remote engine contract is unchanged.
+
+| Severity | Finding | RED commit | Fix commit |
+| --- | --- | --- | --- |
+| Critical | `SyncNow(projectID)` read the global outbox, materialized every change under the target project's docs root and marked all of them processed: project B changes could be written into project A and lost. | `d6bd9aa` | `daa0bb8` |
+| Major | Production never constructed `kb.NewObserver` or called `RegisterKBObserver`; the normal post-commit path did not exist. | `63b4a5a`, `ebd4a9c` | `554fbc1` |
+| Major | `scheduler.projectIDs()` only listed projects with `KBBase` rows, so docs-only projects and projects with pending changes never ticked. | `5ce2ece` | `8b2fb56` |
+| Major | `kbIndexForStatus("docs")` took `First()` by kind and ignored the project; status and verify could show or write another project's index row. | `886ce00` | `aaef0cb` |
+
+Additional finding from the re-run (Major, RED `3a67ef1`, fix `4960ff7`): wiring
+the observer introduced a new concurrent SQLite writer. The store's
+SELECT-then-write transactions (for example `DeleteSystemRequirement`) hit
+`SQLITE_BUSY` on snapshot upgrades — `busy_timeout` does not apply there —
+which broke unrelated e2e writes. `Store.RunKBObserverTask` now holds the KB
+write lock while the observer materializes and syncs, and `inKBTx` holds the
+same lock for the transaction only (observers are dispatched after unlock).
+Commit `da41401` clarifies the hook contract in comments.
+
+### Outbox project scope and migration
+
+`app_kb_changes` gains `project_id` and `claimed_at`. Every `recordKBChange`
+call now passes the owning project explicitly (`f.ProjectID` for feature
+writes, `featureProjectID(tx, featureID)` elsewhere, captured before a delete
+removes the feature row). `ClaimPendingKBChanges(projectID, limit)` claims only
+that project's unprocessed rows; a claim is exclusive until acknowledged,
+released after a failure, or expired after `KBChangeClaimTTL` (5 minutes) for
+crash recovery. `SyncNow` uses the claim and releases it on failure; the global
+`ListPendingKBChanges` remains the diagnostic/crash-recovery view.
+
+Legacy rows are backfilled deterministically from `feature_id -> features.project_id`
+at open time. A row whose feature no longer exists is stamped with
+`KBChangeProjectUnknown (-1)` and is never auto-claimed: `projectIDs()` excludes
+it, the observer ignores it, and each scheduler tick audits the pending count
+as `kb.sync.unattributed` for manual attention. No legacy row is silently
+attributed to a guessed project. The migration is idempotent and covered by
+`TestKBOutboxProjectBackfillAttributesByFeature`.
+
+### Post-commit path
+
+`cmd/sentia` now calls `startKBPostCommitObserver`, which constructs
+`kb.NewObserver` with the per-project root resolver and a
+`NewSchedulerSyncHook` hook, registers it on the store and starts it with the
+process context. The observer materializes the changed feature under its own
+project root and the hook calls `Scheduler.SyncProjectIndex`, which lets kbcli
+recheck the folder and update only changed files. The scheduler tick still
+polls the outbox for crash recovery.
+
+### Tests added
+
+- `internal/store/kb_outbox_test.go`: project-scoped exclusive claiming,
+  stale-claim recovery, observer/store transaction serialization.
+- `internal/store/kb_outbox_migration_test.go`: legacy backfill from
+  `feature_id`, manual-attention sentinel for unresolved rows.
+- `internal/store/kb_tx_writes_test.go`, `txevents_test.go`: every outbox
+  write and observer event carries the owning project.
+- `internal/kb/scheduler_test.go`: project-scoped `SyncNow`, tick list beyond
+  KB bases.
+- `internal/kb/observer_test.go`, `observer_project_test.go`: per-project root
+  resolution, project in `SyncFiles`, and post-commit engine sync without a
+  poll or manual `SyncNow`.
+- `internal/server/kb_status_handlers_test.go`: docs status and verify scoped
+  by project, including "verify project A does not touch project B".
+- `cmd/sentia/kb_observer_wire_test.go`: production wiring helper drives the
+  real observer hook.
+
+### Final gate results
+
+All gates were re-run after the last fix with a temporary
+`web/node_modules -> /Users/yuhaochen/Documents/codebase/projanvil/Sentia/web/node_modules`
+symlink; the symlink was removed before this report and was never committed.
+E2E-generated `internal/webui/dist` artifacts and `.e2e-*` data were restored /
+removed; the temporary baseline worktree used to confirm the two transient
+e2e failures was removed with `git worktree remove --force`.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Build/vet/typecheck/error-code lint | `make test` | PASS (`lint-error-codes: PASS (4/4)`) |
+| Windows cross-compile | `make build-windows` | PASS |
+| Strict matrix | `go test ./internal/kbengine -run StrictMatrix -count=1` | PASS |
+| Race on changed packages | `go test ./internal/kb ./internal/store ./internal/server ./cmd/sentia -race -count=1` | PASS |
+| Frontend typecheck | `cd web && npm run typecheck` | PASS (via `make test`) |
+| Frontend unit tests | `cd web && npm run test:unit` | PASS — 98 files, 725 tests |
+| Full e2e | `cd web && CODEBUDDY_SAFE_DELETE_BULK_THRESHOLD=1000000 npm run test:e2e` | PASS — 190 passed, 1 skipped, 0 failed |
+| Main worktree untouched | `git -C /Users/yuhaochen/Documents/codebase/projanvil/Sentia status --short` | PASS — only the same unrelated pre-existing changes listed above |
+
+### Code review re-run verdict
+
+Spec conformance: PASS — every final-review finding has a RED test and a
+focused fix; the outbox is project-scoped with deterministic legacy handling,
+the normal post-commit path exists in production, the scheduler tick covers
+docs-only and pending-change projects, and docs index lookup is project-scoped
+in both status and verify (the scheduler's internal index lookup was scoped as
+well).
+
+Code quality: PASS — one additional concurrency defect was found during the
+re-run and fixed before the final gates (`4960ff7`). The final gate suite is
+green and there are no unresolved blockers.
