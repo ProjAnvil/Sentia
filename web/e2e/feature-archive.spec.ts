@@ -43,7 +43,7 @@ async function ensureEmptyFeature(page: import('@playwright/test').Page, title: 
 // human-key cutover: rows address features by key (F\d+) and the URL nests under the project.
 async function openDemoFeature(page: import('@playwright/test').Page) {
   await page.goto('/features')
-  await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
+  await page.getByRole('row', { name: /查看业务需求 F\d+ 对公账户余额查询/ }).click()
   await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
   const fkey = page.url().match(/\/features\/(F\d+)$/)![1]
   const h = await authHeaders(page)

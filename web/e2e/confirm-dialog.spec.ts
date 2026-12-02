@@ -6,7 +6,7 @@ test.describe('危险确认弹窗（状态推进）', () => {
     await login(page, PM)
     // 从功能列表进入 demo 功能详情（不硬编码 id）
     await page.goto('/features')
-    await page.getByRole('row', { name: /查看功能 F\d+ 对公账户余额查询/ }).click()
+    await page.getByRole('row', { name: /查看业务需求 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
   })
 
