@@ -364,3 +364,31 @@ func TestSchedulerSyncNowOnlyProcessesTargetProjectChanges(t *testing.T) {
 		t.Errorf("project A feature folder was not materialized: %v", err)
 	}
 }
+
+// TestProjectIDsIncludeDocsOnlyAndPendingChangeProjects covers the tick list:
+// a project with only a docs index, or only an unprocessed change, must still
+// be polled. Otherwise a docs-only project never gets its index updated.
+func TestProjectIDsIncludeDocsOnlyAndPendingChangeProjects(t *testing.T) {
+	sched, _, st, _, _, _ := schedulerFixture(t)
+
+	docsRoot := filepath.Join(t.TempDir(), "other", "docs")
+	docsIndex := model.KBIndex{RootPath: realKBRoot(docsRoot), Kind: "docs", RootProjectID: 8}
+	if err := st.DB().Create(&docsIndex).Error; err != nil {
+		t.Fatalf("create docs index: %v", err)
+	}
+	if err := st.DB().Exec(`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at, project_id)
+		VALUES('feature', 9, 9, ?, 9)`, time.Now().UTC()).Error; err != nil {
+		t.Fatalf("insert pending change: %v", err)
+	}
+
+	ids := sched.projectIDs()
+	want := map[int64]bool{7: true, 8: true, 9: true}
+	if len(ids) != len(want) {
+		t.Fatalf("projectIDs = %v, want %v", ids, want)
+	}
+	for _, id := range ids {
+		if !want[id] {
+			t.Errorf("projectIDs = %v, unexpected project %d", ids, id)
+		}
+	}
+}
