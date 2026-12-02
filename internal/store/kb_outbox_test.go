@@ -149,3 +149,57 @@ func TestKBOutboxLimitAppliesAfterDedupe(t *testing.T) {
 		t.Fatalf("pending changes with limit 2 = %d, want 2", len(pending))
 	}
 }
+
+func TestKBOutboxClaimIsProjectScopedAndExclusive(t *testing.T) {
+	s := kbOutboxStore(t)
+	for _, projectID := range []int64{7, 8} {
+		if err := s.DB().Exec(`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at, project_id)
+			VALUES('feature',?,?,?,?)`, projectID, projectID, Now(), projectID).Error; err != nil {
+			t.Fatalf("insert outbox row: %v", err)
+		}
+	}
+
+	claimed, err := s.ClaimPendingKBChanges(7, 10)
+	if err != nil {
+		t.Fatalf("ClaimPendingKBChanges: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].ProjectID != 7 {
+		t.Fatalf("claimed changes = %+v, want one row of project 7", claimed)
+	}
+	again, err := s.ClaimPendingKBChanges(7, 10)
+	if err != nil {
+		t.Fatalf("second ClaimPendingKBChanges: %v", err)
+	}
+	if len(again) != 0 {
+		t.Fatalf("second claim = %+v, want no rows until the claim is released", again)
+	}
+	other, err := s.ClaimPendingKBChanges(8, 10)
+	if err != nil {
+		t.Fatalf("claim for project 8: %v", err)
+	}
+	if len(other) != 1 || other[0].ProjectID != 8 {
+		t.Fatalf("project 8 claim = %+v, want one row of project 8", other)
+	}
+
+	ids := []int64{claimed[0].ID}
+	if err := s.ReleaseKBChangeClaims(ids); err != nil {
+		t.Fatalf("ReleaseKBChangeClaims: %v", err)
+	}
+	reclaimed, err := s.ClaimPendingKBChanges(7, 10)
+	if err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if len(reclaimed) != 1 {
+		t.Fatalf("reclaimed changes = %+v, want one row after release", reclaimed)
+	}
+	if err := s.MarkKBChangesProcessed(ids); err != nil {
+		t.Fatalf("MarkKBChangesProcessed: %v", err)
+	}
+	done, err := s.ClaimPendingKBChanges(7, 10)
+	if err != nil {
+		t.Fatalf("claim after mark: %v", err)
+	}
+	if len(done) != 0 {
+		t.Fatalf("claim after mark = %+v, want no rows", done)
+	}
+}

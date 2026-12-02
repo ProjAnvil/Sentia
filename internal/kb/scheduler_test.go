@@ -3,6 +3,7 @@ package kb
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -266,4 +267,100 @@ func TestSchedulerRebuildDoesNotBlockSearch(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal(errors.New("kb.rebuild audit was not written"))
+}
+
+// TestSchedulerSyncNowOnlyProcessesTargetProjectChanges is the RED case for the
+// project-scoped outbox: a sync of project A must not materialize or acknowledge
+// outbox rows that belong to project B.
+func TestSchedulerSyncNowOnlyProcessesTargetProjectChanges(t *testing.T) {
+	st, err := store.OpenPlain(t.TempDir()+"/scoped_sync.db", nil)
+	if err != nil {
+		t.Fatalf("OpenPlain: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	projectA := &model.Project{Key: "PA", Name: "Project A"}
+	projectB := &model.Project{Key: "PB", Name: "Project B"}
+	for _, p := range []*model.Project{projectA, projectB} {
+		if err := st.DB().Create(p).Error; err != nil {
+			t.Fatalf("create project: %v", err)
+		}
+	}
+	featureA := &model.Feature{ProjectID: projectA.ID, Key: "FA", Title: "Feature A", State: "draft",
+		CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	featureB := &model.Feature{ProjectID: projectB.ID, Key: "FB", Title: "Feature B", State: "draft",
+		CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	for _, f := range []*model.Feature{featureA, featureB} {
+		if err := st.DB().Create(f).Error; err != nil {
+			t.Fatalf("create feature: %v", err)
+		}
+	}
+
+	rootA := filepath.Join(t.TempDir(), "a")
+	rootB := filepath.Join(t.TempDir(), "b")
+	docsA := filepath.Join(rootA, "docs")
+	docsB := filepath.Join(rootB, "docs")
+	for _, root := range []string{docsA, docsB} {
+		index := model.KBIndex{RootPath: realKBRoot(root), Kind: "docs", RootProjectID: 0}
+		if root == docsA {
+			index.RootProjectID = projectA.ID
+		} else {
+			index.RootProjectID = projectB.ID
+		}
+		if err := st.DB().Create(&index).Error; err != nil {
+			t.Fatalf("create docs index: %v", err)
+		}
+	}
+
+	// Raw INSERT mirrors the pre-fix schema and keeps the test independent of
+	// the store helper while the project column is being introduced.
+	for _, f := range []*model.Feature{featureA, featureB} {
+		projectID := f.ProjectID
+		if err := st.DB().Exec(`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at, project_id)
+			VALUES(?,?,?,?,?)`, "feature", f.ID, f.ID, store.Now(), projectID).Error; err != nil {
+			t.Fatalf("insert outbox row: %v", err)
+		}
+	}
+
+	eng := &fakeEngine{}
+	eng.setStates()
+	settings := func(*store.Store, int64) (engine.IndexOptions, engine.QueryOptions, []engine.Issue, error) {
+		return engine.IndexOptions{Profile: engine.ProfileLite}, engine.QueryOptions{IntentMode: engine.IntentDeepRAG}, nil, nil
+	}
+	rootOf := func(projectID int64) (string, error) {
+		switch projectID {
+		case projectA.ID:
+			return rootA, nil
+		case projectB.ID:
+			return rootB, nil
+		default:
+			return "", errors.New("unknown project")
+		}
+	}
+	kbs := func(st *store.Store, projectID int64) ([]engine.KB, error) {
+		root, err := rootOf(projectID)
+		if err != nil {
+			return nil, err
+		}
+		return []engine.KB{{ID: "docs", Root: filepath.Join(root, "docs")}}, nil
+	}
+	sched := NewScheduler(st, eng, rootOf, settings, kbs)
+
+	if _, err := sched.SyncNow(context.Background(), projectA.ID); err != nil {
+		t.Fatalf("SyncNow(project A): %v", err)
+	}
+
+	var rowB model.KBChange
+	if err := st.DB().Where("feature_id = ?", featureB.ID).First(&rowB).Error; err != nil {
+		t.Fatalf("read project B outbox row: %v", err)
+	}
+	if rowB.ProcessedAt != nil {
+		t.Errorf("project B outbox row was processed by a project A sync")
+	}
+	if _, err := os.Stat(filepath.Join(docsA, "features", "FB")); !os.IsNotExist(err) {
+		t.Errorf("project B feature folder was written under project A docs root (stat error %v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(docsA, "features", "FA")); err != nil {
+		t.Errorf("project A feature folder was not materialized: %v", err)
+	}
 }
