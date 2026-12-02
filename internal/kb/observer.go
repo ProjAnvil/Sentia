@@ -97,24 +97,26 @@ func (o *Observer) process(projectID, featureID int64) {
 	delete(o.pending, key)
 	o.mu.Unlock()
 
-	root, err := o.root(projectID)
-	if err != nil {
-		// The outbox rows stay pending for the next poll.
-		return
-	}
-	before := o.manifestHashes(featureID)
-	files, err := o.materialize(o.st, filepath.Join(root, "docs"), featureID)
-	if err != nil {
-		// Outbox rows stay pending for the S2 scheduler to retry.
-		return
-	}
-	if manifestChanged(before, files) && o.hook != nil {
-		if err := o.hook.SyncFiles(projectID, featureID, files); err != nil {
-			// A failed sync must not acknowledge the outbox rows.
+	o.st.RunKBObserverTask(func() {
+		root, err := o.root(projectID)
+		if err != nil {
+			// The outbox rows stay pending for the next poll.
 			return
 		}
-	}
-	_ = o.st.ClearKBChangesForFeature(featureID)
+		before := o.manifestHashes(featureID)
+		files, err := o.materialize(o.st, filepath.Join(root, "docs"), featureID)
+		if err != nil {
+			// Outbox rows stay pending for the S2 scheduler to retry.
+			return
+		}
+		if manifestChanged(before, files) && o.hook != nil {
+			if err := o.hook.SyncFiles(projectID, featureID, files); err != nil {
+				// A failed sync must not acknowledge the outbox rows.
+				return
+			}
+		}
+		_ = o.st.ClearKBChangesForFeature(featureID)
+	})
 }
 
 func (o *Observer) manifestHashes(featureID int64) map[string]string {

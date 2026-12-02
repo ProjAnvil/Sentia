@@ -54,6 +54,8 @@ type Store struct {
 	// transaction commits; the mutex protects registration against concurrent writes.
 	kbObserverMu sync.Mutex
 	kbObservers  []KBObserver
+	// kbWriteMu serializes KB-tracked transactions with observer tasks.
+	kbWriteMu sync.Mutex
 }
 
 // embedderBox wraps one Embedder for atomic.Pointer storage.

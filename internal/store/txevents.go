@@ -64,7 +64,28 @@ func (s *Store) RegisterKBObserver(o KBObserver) {
 // inKBTx runs fn in one transaction and records the KB changes fn writes
 // through tx. Outbox rows commit with the data; observers are called only after
 // a successful commit. A rollback discards both the data and the events.
+//
+// The lock is held only for the transaction, not for observer dispatch: a
+// post-commit observer runs its task through RunKBObserverTask. Many store
+// paths read before they write inside one transaction, and SQLite's snapshot
+// upgrade fails immediately with SQLITE_BUSY (busy_timeout does not apply) if
+// another writer commits in between. Serializing those transactions against
+// observer materialization keeps the normal delivery path from breaking
+// unrelated writes.
 func (s *Store) inKBTx(fn func(tx *gorm.DB) error) error {
+	s.kbWriteMu.Lock()
+	recorded, err := s.kbTx(fn)
+	s.kbWriteMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if len(recorded) > 0 {
+		s.notifyKBObservers(recorded)
+	}
+	return nil
+}
+
+func (s *Store) kbTx(fn func(tx *gorm.DB) error) ([]model.KBChange, error) {
 	collector := &kbChangeCollector{}
 	var recorded []model.KBChange
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -75,13 +96,18 @@ func (s *Store) inKBTx(fn func(tx *gorm.DB) error) error {
 		recorded = append([]model.KBChange(nil), collector.changes...)
 		return nil
 	})
-	if err != nil {
-		return err
+	return recorded, err
+}
+
+// RunKBObserverTask runs one observer materialization under the KB write lock.
+// It must not call inKBTx: the lock is not reentrant.
+func (s *Store) RunKBObserverTask(fn func()) {
+	if fn == nil {
+		return
 	}
-	if len(recorded) > 0 {
-		s.notifyKBObservers(recorded)
-	}
-	return nil
+	s.kbWriteMu.Lock()
+	defer s.kbWriteMu.Unlock()
+	fn()
 }
 
 // notifyKBObservers dispatches one event per (scope, entity_id) in a committed
