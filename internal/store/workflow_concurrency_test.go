@@ -1,7 +1,6 @@
 package store
 
 import (
-	"strings"
 	"sync"
 	"testing"
 
@@ -46,6 +45,13 @@ func TestSetNodeStatusReturnsIncrementedSnapshotVersion(t *testing.T) {
 		if node.Status != status {
 			t.Errorf("persisted status after %s = %q, want %q", status, node.Status, status)
 		}
+	}
+
+	// A missing node is a no-op, not an error: the old SELECT-then-UPDATE also
+	// updated zero rows without failing, and no caller consumes the version of
+	// a node that does not exist.
+	if _, err := s.SetNodeStatus(999999, "B1", "done", "", ""); err != nil {
+		t.Errorf("SetNodeStatus on a missing node: %v", err)
 	}
 }
 
@@ -99,10 +105,7 @@ func TestSetNodeStatusUnderConcurrentKBWrites(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		if err == nil {
-			continue
-		}
-		if strings.Contains(err.Error(), "database is locked") || strings.Contains(err.Error(), "SQLITE_BUSY") {
+		if err != nil {
 			t.Errorf("SetNodeStatus failed under a concurrent KB write: %v", err)
 		}
 	}
