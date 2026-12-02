@@ -16,7 +16,7 @@ var _ store.KBObserver = (*Observer)(nil)
 // called at most once per queued feature and carries the owning project so the
 // hook can resolve that project's KBs.
 type SyncHook interface {
-	SyncFiles(projectID, featureID int64, files []KBMaterializedFile) error
+	SyncFiles(ctx context.Context, projectID, featureID int64, files []KBMaterializedFile) error
 }
 
 // Observer turns post-commit KBChange events into one materialization per
@@ -28,6 +28,7 @@ type Observer struct {
 	root        RootResolver
 	hook        SyncHook
 	materialize func(*store.Store, string, int64) ([]KBMaterializedFile, error)
+	ctx         context.Context
 
 	mu      sync.Mutex
 	pending map[string]bool
@@ -46,13 +47,18 @@ func NewObserver(st *store.Store, root RootResolver, hook SyncHook) *Observer {
 		root:        root,
 		hook:        hook,
 		materialize: MaterializeFeature,
+		ctx:         context.Background(),
 		pending:     map[string]bool{},
 		queue:       make(chan observerTask, 256),
 	}
 }
 
-// Start launches the materialization worker. Cancelling ctx stops it.
+// Start launches the materialization worker. Cancelling ctx stops it and is
+// observable by the SyncHook (and therefore by the engine's Update call).
 func (o *Observer) Start(ctx context.Context) {
+	o.mu.Lock()
+	o.ctx = ctx
+	o.mu.Unlock()
 	go func() {
 		for {
 			select {
@@ -95,6 +101,7 @@ func (o *Observer) process(projectID, featureID int64) {
 	key := strconv.FormatInt(projectID, 10) + "\x00" + strconv.FormatInt(featureID, 10)
 	o.mu.Lock()
 	delete(o.pending, key)
+	ctx := o.ctx
 	o.mu.Unlock()
 
 	o.st.RunKBObserverTask(func() {
@@ -110,7 +117,7 @@ func (o *Observer) process(projectID, featureID int64) {
 			return
 		}
 		if manifestChanged(before, files) && o.hook != nil {
-			if err := o.hook.SyncFiles(projectID, featureID, files); err != nil {
+			if err := o.hook.SyncFiles(ctx, projectID, featureID, files); err != nil {
 				// A failed sync must not acknowledge the outbox rows.
 				return
 			}

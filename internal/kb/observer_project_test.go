@@ -25,7 +25,7 @@ type recordingProjectHook struct {
 	calls []projectSyncCall
 }
 
-func (h *recordingProjectHook) SyncFiles(projectID, featureID int64, files []KBMaterializedFile) error {
+func (h *recordingProjectHook) SyncFiles(_ context.Context, projectID, featureID int64, files []KBMaterializedFile) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls = append(h.calls, projectSyncCall{projectID: projectID, featureID: featureID, fileCount: len(files)})

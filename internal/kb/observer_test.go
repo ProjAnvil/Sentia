@@ -18,7 +18,7 @@ type countingSyncHook struct {
 	err   error
 }
 
-func (h *countingSyncHook) SyncFiles(projectID, featureID int64, files []KBMaterializedFile) error {
+func (h *countingSyncHook) SyncFiles(_ context.Context, projectID, featureID int64, files []KBMaterializedFile) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls++
