@@ -5,7 +5,7 @@
 // so the reader loop runs against real byte framing. jsdom docblock: the composable reads
 // the Bearer token from localStorage at send time.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { useChatStream } from '../useChatStream'
+import { useChatStream, staleIndexOf } from '../useChatStream'
 import { currentProjectId } from '../../stores/project'
 import { i18n } from '../../i18n'
 
@@ -120,4 +120,33 @@ describe('useChatStream', () => {
     expect(seen).not.toContain('error')
     expect(s.streaming.value).toBe(false)
   })
+
+  it('carries kbcli evidence and tool_end card on the existing SSE event names', async () => {
+    const evidence = { number: 1, kb: 'docs', path: '/kb/a.md', lines: '10-20', title: 'Retry policy' }
+    const card = {
+      kind: 'kb_search',
+      stages: [{ name: 'retrieval', ran: 'hybrid', duration_ms: 12 }],
+      indexes: [{ kb: 'docs', built_at: '2026-12-01T00:00:00Z', stale: true, stale_fields: ['config'] }],
+      evidence: [evidence],
+    }
+    stubFetch([
+      `event: citations\ndata: ${JSON.stringify({ citations: [evidence] })}\n\n`,
+      `event: tool_end\ndata: ${JSON.stringify({ name: 'kbcli_search', card })}\n\n`,
+      'event: done\ndata: {"text":"answer [1]"}\n\n',
+    ])
+    const seen: Record<string, any> = {}
+    await useChatStream().send(0, 'q', {
+      onMeta: (cites) => { seen.citations = cites },
+      onToolEvent: (ev) => { seen.tool = ev },
+    })
+    expect(seen.citations[0], 'KB evidence fields survive the citations event').toEqual(evidence)
+    expect(seen.tool.card.stages, 'stage reports ride tool_end.card').toEqual(card.stages)
+    expect(seen.tool.card.indexes, 'index status rides tool_end.card').toEqual(card.indexes)
+    const stale = staleIndexOf([seen.tool])
+    expect(stale, 'stale index is detected').not.toBeNull()
+    expect(stale?.kb, 'stale index id is reported').toBe('docs')
+    expect(stale?.built_at, 'build time is reported').toBe('2026-12-01T00:00:00Z')
+    expect(staleIndexOf([{ type: 'tool_end', card: { indexes: [{ kb: 'docs', stale: false }] } }]), 'fresh index is not stale').toBeNull()
+  })
+
 })

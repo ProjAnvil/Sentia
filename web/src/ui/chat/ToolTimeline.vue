@@ -77,9 +77,20 @@ const collapsed = computed(() => !props.live && !expanded.value)
             >{{ t('chat.kbStages') }} ({{ stagesOf(r).length }})</button>
             <div v-if="stageOpen[i]" class="mt-1 space-y-0.5" data-testid="tool-timeline-stages">
               <div class="text-[11px] opacity-60">{{ t('chat.kbStages') }}</div>
-              <div v-for="(stage, si) in stagesOf(r)" :key="si" class="font-mono text-[11px] opacity-70">
-                {{ stage.name }}: {{ stage.ran || stage.configured || '-' }}
-                <span v-if="stage.error" class="text-error/80"> · {{ stage.error }}</span>
+              <div class="grid grid-cols-[1fr_1fr_auto] gap-2 text-[11px] font-semibold opacity-60">
+                <span>{{ t('chat.kb.stageName') }}</span>
+                <span>{{ t('chat.kb.stageStatus') }}</span>
+                <span>{{ t('chat.kb.stageDuration') }}</span>
+              </div>
+              <div
+                v-for="(stage, si) in stagesOf(r)" :key="si"
+                class="grid grid-cols-[1fr_1fr_auto] gap-2 font-mono text-[11px] opacity-70"
+              >
+                <span>{{ stage.name }}</span>
+                <span>{{ stage.ran || stage.configured || '-' }}
+                  <span v-if="stage.error" class="text-error/80"> · {{ stage.error }}</span>
+                </span>
+                <span>{{ stage.duration_ms != null ? `${stage.duration_ms}ms` : '—' }}</span>
               </div>
             </div>
           </template>

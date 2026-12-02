@@ -117,6 +117,11 @@
               >
                 <span class="badge badge-xs badge-ghost">{{ t('chat.citationCount', { n: m.citations.length }) }}</span>
               </button>
+              <!-- kbcli stale marker (S4.6): the engine owns the judgement; the host only
+                   shows the build time from tool_end.card.indexes under the answer -->
+              <div v-if="m.stale" class="text-xs text-warning mt-0.5" data-testid="chat-kb-stale">
+                {{ t('chat.kb.staleMarker', { time: m.stale.built_at }) }}
+              </div>
               <!-- stopped marker: partial answer kept (§3.4), no error toast semantics -->
               <div v-if="m.stopped" class="text-xs text-base-content/50 mt-0.5">{{ t('chat.stopped') }}</div>
               <!-- send failure / stream interruption → inline recovery at the bubble position -->
@@ -239,10 +244,23 @@
             data-testid="citation-item"
           >
             <summary class="collapse-title text-sm font-medium py-2 min-h-0">
-              <span class="font-mono text-xs text-base-content/50">[{{ j + 1 }}]</span> {{ c.title }}
-              <span class="badge badge-outline badge-xs ml-1">{{ c.entity_type }}</span>
+              <span class="font-mono text-xs text-base-content/50">[{{ j + 1 }}]</span> {{ c.title || c.path }}
+              <span class="badge badge-outline badge-xs ml-1">{{ c.entity_type || c.kb }}</span>
             </summary>
-            <div class="collapse-content text-xs">
+            <div v-if="isKBCitation(c)" class="collapse-content text-xs space-y-1">
+              <p data-testid="chat-kb-evidence">
+                <span class="opacity-60">{{ t('chat.kb.evidenceKb') }}：</span><span class="font-mono">{{ c.kb }}</span>
+              </p>
+              <p>
+                <span class="opacity-60">{{ t('chat.kb.evidencePath') }}：</span><span class="font-mono break-all">{{ c.path }}</span>
+              </p>
+              <p v-if="lineRange(c)">{{ t('chat.kb.evidenceLines', { from: lineRange(c).from, to: lineRange(c).to }) }}</p>
+              <p class="whitespace-pre-wrap line-clamp-6 text-base-content/70">{{ c.excerpt }}</p>
+              <button class="btn btn-ghost btn-xs mt-1 text-primary" data-testid="chat-kb-evidence-open" @click="openEvidence(c)">
+                {{ t('chat.kb.openSource') }}
+              </button>
+            </div>
+            <div v-else class="collapse-content text-xs">
               <p class="whitespace-pre-wrap line-clamp-6 text-base-content/70">{{ c.excerpt }}</p>
               <button class="btn btn-ghost btn-xs mt-1 text-primary" @click="jump(c)">
                 {{ t('chat.viewCitation') }} <span class="font-mono">{{ citeLabel(c) }}</span>
@@ -308,7 +326,7 @@ import { jumpEntity } from '../ui/jump'
 import { cachedEntityKeyOf } from '../ui/entityKeys'
 import { renderMarkdown } from '../ui/markdown'
 import { useMermaidIn } from '../ui/useMermaid'
-import { useChatStream, type StreamCitation, type ToolEvent } from '../ui/useChatStream'
+import { useChatStream, staleIndexOf, type StreamCitation, type ToolEvent } from '../ui/useChatStream'
 import ToolTimeline from '../ui/chat/ToolTimeline.vue'
 import ConfirmCard from '../ui/chat/ConfirmCard.vue'
 import Cards from '../ui/chat/Cards.vue'
@@ -407,6 +425,7 @@ async function openSession(id: number) {
         try {
           const events: ToolEvent[] = JSON.parse(m.events)
           msg.events = events
+          msg.stale = staleIndexOf(events)
           const req = [...events].reverse().find((e) => e.type === 'confirmation_request')
           const decided = [...events].reverse().find((e) => e.type === 'confirmation_decided')
           if (req?.confirmation) {
@@ -489,6 +508,7 @@ function turnHandlers(target: any) {
       if (!target) return
       target.pending = false
       target.events = [...(target.events || []), ev]
+      target.stale = staleIndexOf(target.events)
       scrollToBottom()
     },
     onConfirm(payload: any) {
@@ -592,6 +612,20 @@ function resend(q: string) {
 
 function jump(c: any) {
   jumpEntity(router, c.entity_type, c.entity_id, c.title)
+}
+
+// KB evidence (S4.6) rides the citations event as {number, kb, path, lines, ...}.
+// It has no entity id to jump through jumpEntity, so the click target is the
+// knowledge-base page narrowed to that KB and path.
+const isKBCitation = (c: StreamCitation) => typeof c.kb === 'string' && !!c.kb
+function lineRange(c: StreamCitation): { from: number; to: number } | null {
+  const m = /^(\d+)(?:-(\d+))?$/.exec(String(c.lines || '').trim())
+  if (!m) return null
+  const from = Number(m[1])
+  return { from, to: Number(m[2] || m[1]) }
+}
+function openEvidence(c: StreamCitation) {
+  router.push({ path: '/knowledge-base', query: { kb: c.kb || '', path: c.path || '' } })
 }
 // Citation suffix: the entity's KEY when its id→key bridge is warmed (repo/testcase/pipeline
 // lists, feature/project refs), the bare #id otherwise (cache-only — the citation row must

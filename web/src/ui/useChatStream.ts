@@ -16,6 +16,20 @@ export interface StreamCitation {
   entity_id: number
   title: string
   excerpt?: string
+  // kbcli evidence rides the same citations event (S3): number/kb/path/lines
+  // are supplied by the engine, never reordered by the host.
+  number?: number
+  kb?: string
+  path?: string
+  lines?: string
+  source?: string
+  heading?: string
+}
+
+export interface StaleIndex {
+  kb: string
+  built_at: string
+  fields?: string[]
 }
 
 export interface StreamAnswer {
@@ -157,4 +171,24 @@ export function useChatStream() {
   }
 
   return { streaming, send, resume, stop }
+}
+
+// staleIndexOf reads the stale marker from the existing tool_end.card.indexes
+// payload. The engine owns the ranking and the staleness judgement; the host
+// only turns the marker into a build-time notice under the answer.
+export function staleIndexOf(events: ToolEvent[]): StaleIndex | null {
+  for (const ev of events) {
+    const indexes = ev.card?.indexes
+    if (!Array.isArray(indexes)) continue
+    for (const index of indexes) {
+      if (index?.stale) {
+        return {
+          kb: String(index.kb ?? ''),
+          built_at: String(index.built_at ?? ''),
+          fields: Array.isArray(index.stale_fields) ? index.stale_fields.map(String) : [],
+        }
+      }
+    }
+  }
+  return null
 }

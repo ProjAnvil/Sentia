@@ -13,6 +13,7 @@ const i18n = createI18n({
   messages: { 'en-US': { chat: {
     toolsSummary: '{n} operations executed', toolsPendingConfirm: '1 awaiting confirmation',
     kbStages: 'Retrieval stages',
+    kb: { stageName: 'Stage', stageStatus: 'Status', stageDuration: 'Duration' },
   } } },
 })
 
@@ -22,7 +23,7 @@ const events: ToolEvent[] = [
     type: 'tool_end', name: 'kbcli_search', content: 'evidence',
     card: {
       kind: 'kb_search',
-      stages: [{ name: 'index', ran: 'ready' }, { name: 'retrieval', ran: 'hybrid' }],
+      stages: [{ name: 'index', ran: 'ready', duration_ms: 7 }, { name: 'retrieval', ran: 'hybrid', duration_ms: 12 }],
       evidence: [{ number: 1, kb: 'docs', path: '/kb/a.md' }],
     },
   },
@@ -44,4 +45,18 @@ describe('ToolTimeline', () => {
     expect(detail.text()).toContain('retrieval')
     expect(detail.text()).toContain('hybrid')
   })
+
+  it('labels each stage with typed name/status/duration columns', async () => {
+    const wrapper = mount(ToolTimeline, {
+      props: { events, live: true },
+      global: { plugins: [i18n] },
+    })
+    await wrapper.find('[data-testid="tool-timeline-stages-toggle"]').trigger('click')
+    const detail = wrapper.find('[data-testid="tool-timeline-stages"]').text()
+    expect(detail, 'stage name header').toContain('Stage')
+    expect(detail, 'stage status header').toContain('Status')
+    expect(detail, 'stage duration header').toContain('Duration')
+    expect(detail, 'duration is rendered').toContain('7ms')
+  })
+
 })
