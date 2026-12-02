@@ -16,10 +16,10 @@ func kbOutboxStore(t *testing.T) *Store {
 	return s
 }
 
-func kbOutboxRecord(t *testing.T, s *Store, scope string, entityID, featureID int64) {
+func kbOutboxRecord(t *testing.T, s *Store, scope string, entityID, featureID, projectID int64) {
 	t.Helper()
 	if err := s.inKBTx(func(tx *gorm.DB) error {
-		return recordKBChange(tx, scope, entityID, featureID)
+		return recordKBChange(tx, scope, entityID, featureID, projectID)
 	}); err != nil {
 		t.Fatalf("record KB change: %v", err)
 	}
@@ -27,9 +27,9 @@ func kbOutboxRecord(t *testing.T, s *Store, scope string, entityID, featureID in
 
 func TestKBOutboxListPendingDeduplicatesKeepingNewest(t *testing.T) {
 	s := kbOutboxStore(t)
-	kbOutboxRecord(t, s, "feature", 7, 7)
-	kbOutboxRecord(t, s, "feature", 7, 7)
-	kbOutboxRecord(t, s, "release", 3, 7)
+	kbOutboxRecord(t, s, "feature", 7, 7, 7)
+	kbOutboxRecord(t, s, "feature", 7, 7, 7)
+	kbOutboxRecord(t, s, "release", 3, 7, 7)
 
 	pending, err := s.ListPendingKBChanges(10)
 	if err != nil {
@@ -63,8 +63,8 @@ func TestKBOutboxListPendingDeduplicatesKeepingNewest(t *testing.T) {
 
 func TestKBOutboxMarkProcessedRemovesFromPoll(t *testing.T) {
 	s := kbOutboxStore(t)
-	kbOutboxRecord(t, s, "feature", 1, 1)
-	kbOutboxRecord(t, s, "feature", 2, 2)
+	kbOutboxRecord(t, s, "feature", 1, 1, 7)
+	kbOutboxRecord(t, s, "feature", 2, 2, 7)
 
 	pending, err := s.ListPendingKBChanges(10)
 	if err != nil {
@@ -91,9 +91,9 @@ func TestKBOutboxMarkProcessedRemovesFromPoll(t *testing.T) {
 
 func TestKBOutboxClearForFeature(t *testing.T) {
 	s := kbOutboxStore(t)
-	kbOutboxRecord(t, s, "feature", 1, 1)
-	kbOutboxRecord(t, s, "spec", 1, 1)
-	kbOutboxRecord(t, s, "feature", 2, 2)
+	kbOutboxRecord(t, s, "feature", 1, 1, 7)
+	kbOutboxRecord(t, s, "spec", 1, 1, 7)
+	kbOutboxRecord(t, s, "feature", 2, 2, 7)
 
 	if err := s.ClearKBChangesForFeature(1); err != nil {
 		t.Fatalf("ClearKBChangesForFeature: %v", err)
@@ -114,7 +114,7 @@ func TestKBOutboxPollSurvivesRestartWithoutObserver(t *testing.T) {
 		t.Fatalf("first OpenPlain: %v", err)
 	}
 	// No observer registered: simulates a crash between commit and dispatch.
-	kbOutboxRecord(t, first, "feature", 11, 11)
+	kbOutboxRecord(t, first, "feature", 11, 11, 7)
 	if err := first.Close(); err != nil {
 		t.Fatalf("close first store: %v", err)
 	}
@@ -138,8 +138,8 @@ func TestKBOutboxPollSurvivesRestartWithoutObserver(t *testing.T) {
 func TestKBOutboxLimitAppliesAfterDedupe(t *testing.T) {
 	s := kbOutboxStore(t)
 	for id := int64(1); id <= 3; id++ {
-		kbOutboxRecord(t, s, "feature", id, id)
-		kbOutboxRecord(t, s, "feature", id, id)
+		kbOutboxRecord(t, s, "feature", id, id, 7)
+		kbOutboxRecord(t, s, "feature", id, id, 7)
 	}
 	pending, err := s.ListPendingKBChanges(2)
 	if err != nil {

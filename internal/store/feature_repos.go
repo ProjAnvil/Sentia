@@ -31,14 +31,14 @@ func (s *Store) SetFeatureRepos(featureID int64, repoIDs []int64) error {
 			if removed.RowsAffected == 0 {
 				return nil
 			}
-			return recordKBChange(tx, "feature", featureID, featureID)
+			return recordKBChange(tx, "feature", featureID, featureID, featureProjectID(tx, featureID))
 		}
 		rows := make([]model.FeatureRepo, len(uniq))
 		for i, rid := range uniq {
 			rows[i] = model.FeatureRepo{FeatureID: featureID, RepoID: rid}
 		}
 		res := tx.Create(&rows)
-		return recordKBChangeForResult(tx, res, "feature", featureID, featureID)
+		return recordKBChangeForResult(tx, res, "feature", featureID, featureID, featureProjectID(tx, featureID))
 	})
 }
 

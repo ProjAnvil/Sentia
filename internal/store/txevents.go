@@ -13,6 +13,25 @@ import (
 // so store callers and observers share one type without a conversion layer.
 type KBChange = model.KBChange
 
+// KBChangeProjectUnknown marks a legacy outbox row whose owning project could
+// not be resolved from its feature. Such rows are never claimed by a sync;
+// they stay pending for manual attention.
+const KBChangeProjectUnknown int64 = -1
+
+// featureProjectID resolves the project that owns a feature inside tx. It is
+// called before a delete removes the feature row, so deletion events keep
+// their project instead of falling back to the unknown sentinel.
+func featureProjectID(tx *gorm.DB, featureID int64) int64 {
+	if featureID <= 0 {
+		return KBChangeProjectUnknown
+	}
+	var found []int64
+	if err := tx.Model(&model.Feature{}).Where("id = ?", featureID).Pluck("project_id", &found).Error; err != nil || len(found) == 0 {
+		return KBChangeProjectUnknown
+	}
+	return found[0]
+}
+
 // KBObserver receives a knowledge-change event after the store transaction
 // containing the change has committed. Notifications are synchronous.
 type KBObserver interface {
@@ -75,7 +94,7 @@ func (s *Store) notifyKBObservers(changes []model.KBChange) {
 
 	seen := make(map[string]bool, len(changes))
 	for _, change := range changes {
-		key := change.Scope + "\x00" + strconv.FormatInt(change.EntityID, 10)
+		key := strconv.FormatInt(change.ProjectID, 10) + "\x00" + change.Scope + "\x00" + strconv.FormatInt(change.EntityID, 10)
 		if seen[key] {
 			continue
 		}
@@ -90,21 +109,24 @@ func (s *Store) notifyKBObservers(changes []model.KBChange) {
 // affected at least one row. It is the store-wide filter for no-op updates:
 // SQLite reports RowsAffected=1 even when a column is set to its current value,
 // so content comparison is deliberately left to materialization.
-func recordKBChangeForResult(tx *gorm.DB, res *gorm.DB, scope string, entityID, featureID int64) error {
+func recordKBChangeForResult(tx *gorm.DB, res *gorm.DB, scope string, entityID, featureID, projectID int64) error {
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
 		return nil
 	}
-	return recordKBChange(tx, scope, entityID, featureID)
+	return recordKBChange(tx, scope, entityID, featureID, projectID)
 }
 
 // recordKBChange inserts one outbox row in the same transaction as the write
 // that changed the entity. Callers must skip it when their write affected zero
 // rows; content comparison belongs to the materialization step, not here.
-func recordKBChange(tx *gorm.DB, scope string, entityID, featureID int64) error {
+// projectID is explicit: a delete may remove the feature row before its change
+// is recorded, so deriving the owner from the feature table here would lose it.
+func recordKBChange(tx *gorm.DB, scope string, entityID, featureID, projectID int64) error {
 	change := KBChange{
+		ProjectID: projectID,
 		Scope:     scope,
 		EntityID:  entityID,
 		FeatureID: featureID,
@@ -112,8 +134,8 @@ func recordKBChange(tx *gorm.DB, scope string, entityID, featureID int64) error 
 	}
 	// Raw INSERT on the transaction handle: a GORM Create would inherit the
 	// preceding write's cached statement model when several writes share tx.
-	res := tx.Exec(`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at) VALUES(?,?,?,?)`,
-		scope, entityID, featureID, change.ChangedAt)
+	res := tx.Exec(`INSERT INTO app_kb_changes(project_id, scope, entity_id, feature_id, changed_at) VALUES(?,?,?,?,?)`,
+		projectID, scope, entityID, featureID, change.ChangedAt)
 	if res.Error != nil {
 		return res.Error
 	}

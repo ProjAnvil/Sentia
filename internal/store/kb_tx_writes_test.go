@@ -53,7 +53,7 @@ func (fx *kbChangeWriteFixture) clearOutbox(t *testing.T) {
 	}
 }
 
-func assertOneKBChange(t *testing.T, s *Store, scope string, featureID int64) {
+func assertOneKBChange(t *testing.T, s *Store, scope string, featureID, projectID int64) {
 	t.Helper()
 	var rows []model.KBChange
 	if err := s.DB().Order("id").Find(&rows).Error; err != nil {
@@ -67,6 +67,9 @@ func assertOneKBChange(t *testing.T, s *Store, scope string, featureID int64) {
 	}
 	if rows[0].FeatureID != featureID {
 		t.Errorf("outbox feature_id = %d, want %d", rows[0].FeatureID, featureID)
+	}
+	if rows[0].ProjectID != projectID {
+		t.Errorf("outbox project_id = %d, want %d", rows[0].ProjectID, projectID)
 	}
 }
 
@@ -167,7 +170,7 @@ func TestKBChangeWriteRegistersEachMaterializedTable(t *testing.T) {
 			fx := newKBChangeWriteFixture(t)
 			fx.clearOutbox(t)
 			wantFeatureID := tc.write(t, fx)
-			assertOneKBChange(t, fx.s, tc.scope, wantFeatureID)
+			assertOneKBChange(t, fx.s, tc.scope, wantFeatureID, fx.project.ID)
 		})
 	}
 }

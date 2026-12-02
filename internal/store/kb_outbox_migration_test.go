@@ -12,19 +12,22 @@ import (
 // never silently attributed to a project.
 func TestKBOutboxProjectBackfillAttributesByFeature(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy_outbox.db")
-	legacy, err := sql.Open("sqlite", "file:"+path)
+	legacy, err := sql.Open("sqlite3", "file:"+path)
 	if err != nil {
 		t.Fatalf("open legacy database: %v", err)
 	}
+	// The legacy schema is the one GORM created for the pre-scope model:
+	// time.Time columns are datetime, and the project/claim columns do not
+	// exist yet.
 	stmts := []string{
 		`CREATE TABLE app_flow_features (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER)`,
 		`CREATE TABLE app_kb_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT,
-			entity_id INTEGER, feature_id INTEGER, changed_at TEXT, processed_at TEXT)`,
+			entity_id INTEGER, feature_id INTEGER, changed_at datetime, processed_at datetime)`,
 		`INSERT INTO app_flow_features(id, project_id) VALUES(101, 7)`,
 		`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at)
-			VALUES('feature', 101, 101, '2026-12-01T00:00:00Z')`,
+			VALUES('feature', 101, 101, '2026-12-01 00:00:00')`,
 		`INSERT INTO app_kb_changes(scope, entity_id, feature_id, changed_at)
-			VALUES('spec', 999, 999, '2026-12-01T00:00:00Z')`,
+			VALUES('spec', 999, 999, '2026-12-01 00:00:00')`,
 	}
 	for _, stmt := range stmts {
 		if _, err := legacy.Exec(stmt); err != nil {

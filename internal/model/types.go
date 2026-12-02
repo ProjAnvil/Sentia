@@ -1115,15 +1115,20 @@ type KBIndex struct {
 func (KBIndex) TableName() string { return TableAppKBIndexes }
 
 // KBChange is one outbox row written in the same transaction as the store
-// write that changed a feature or release. ProcessedAt is nil until the sync
-// that handled it commits.
+// write that changed a feature or release. ProjectID is the owning project:
+// a sync never claims rows of another project. ProcessedAt is nil until the
+// sync that handled it commits; ClaimedAt marks an in-flight claim for crash
+// recovery. A negative ProjectID means a legacy row whose owner could not be
+// resolved and that needs manual attention.
 type KBChange struct {
 	ID          int64      `json:"id" gorm:"primaryKey;autoIncrement"`
+	ProjectID   int64      `json:"project_id" gorm:"index;not null;default:0"`
 	Scope       string     `json:"scope" gorm:"size:32"` // feature | release
 	EntityID    int64      `json:"entity_id"`
 	FeatureID   int64      `json:"feature_id" gorm:"index"`
 	ChangedAt   time.Time  `json:"changed_at"`
 	ProcessedAt *time.Time `json:"processed_at"`
+	ClaimedAt   *time.Time `json:"claimed_at"`
 }
 
 func (KBChange) TableName() string { return TableAppKBChanges }

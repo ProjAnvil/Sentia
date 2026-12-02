@@ -203,6 +203,12 @@ func (s *Store) migrateBase() error {
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
 	}
+	// KB outbox project scope: rows predating project_id are attributed through
+	// their feature's project when that row still exists. Rows with no resolvable
+	// feature get the manual-attention sentinel and are never auto-claimed.
+	if err := s.backfillKBChangeProject(); err != nil {
+		return err
+	}
 	// Human-key rollout (human-key spec): AutoMigrate adds the key column (default '') onto the
 	// 12 registered entities; re-key legacy rows through the same allocator the create hook uses
 	// (counters stay consistent with the data; keyed rows skipped — re-runs are no-ops), then
@@ -337,6 +343,33 @@ func (s *Store) migrateBase() error {
 		}
 	}
 	return nil
+}
+
+// backfillKBChangeProject attributes legacy outbox rows from feature_id. A row
+// whose feature no longer exists cannot be attributed safely, so it keeps the
+// unknown sentinel (never project 0 and never a guessed owner) and is reported
+// for manual attention instead of being silently processed.
+func (s *Store) backfillKBChangeProject() error {
+	if err := s.db.Exec(`UPDATE app_kb_changes SET project_id = (
+			SELECT f.project_id FROM app_flow_features f WHERE f.id = app_kb_changes.feature_id)
+		  WHERE (project_id IS NULL OR project_id <= 0) AND feature_id > 0
+			AND EXISTS (SELECT 1 FROM app_flow_features f WHERE f.id = app_kb_changes.feature_id)`).Error; err != nil {
+		return fmt.Errorf("kb_changes project backfill: %w", err)
+	}
+	if err := s.db.Exec(`UPDATE app_kb_changes SET project_id = ?
+		  WHERE project_id IS NULL OR project_id <= 0`, KBChangeProjectUnknown).Error; err != nil {
+		return fmt.Errorf("kb_changes unattributed backfill: %w", err)
+	}
+	return nil
+}
+
+// CountUnattributedKBChanges reports pending outbox rows that need manual
+// attention because their owning project could not be resolved deterministically.
+func (s *Store) CountUnattributedKBChanges() (int64, error) {
+	var count int64
+	err := s.db.Model(&model.KBChange{}).
+		Where("processed_at IS NULL AND project_id = ?", KBChangeProjectUnknown).Count(&count).Error
+	return count, err
 }
 
 // backfillVecEmbedderVer stamps legacy app_chat_vec_chunks rows into the local-v1 domain — every row

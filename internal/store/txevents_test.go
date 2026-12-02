@@ -55,7 +55,7 @@ func TestKBTransactionRollbackLeavesNoEventAndNoOutboxRow(t *testing.T) {
 	wantErr := errors.New("rollback the transaction")
 
 	err := s.inKBTx(func(tx *gorm.DB) error {
-		if err := recordKBChange(tx, "feature", 11, 11); err != nil {
+		if err := recordKBChange(tx, "feature", 11, 11, 7); err != nil {
 			return err
 		}
 		return wantErr
@@ -75,7 +75,7 @@ func TestKBTransactionCommitFiresObserverOnce(t *testing.T) {
 	s, observer := newKBTxTestStore(t)
 
 	if err := s.inKBTx(func(tx *gorm.DB) error {
-		return recordKBChange(tx, "feature", 23, 23)
+		return recordKBChange(tx, "feature", 23, 23, 7)
 	}); err != nil {
 		t.Fatalf("inKBTx: %v", err)
 	}
@@ -87,8 +87,8 @@ func TestKBTransactionCommitFiresObserverOnce(t *testing.T) {
 		t.Fatalf("observer events = %d, want 1", len(changes))
 	}
 	got := changes[0]
-	if got.Scope != "feature" || got.EntityID != 23 || got.FeatureID != 23 {
-		t.Errorf("observer change = %+v, want scope=feature entity_id=23 feature_id=23", got)
+	if got.ProjectID != 7 || got.Scope != "feature" || got.EntityID != 23 || got.FeatureID != 23 {
+		t.Errorf("observer change = %+v, want project_id=7 scope=feature entity_id=23 feature_id=23", got)
 	}
 	if _, offset := got.ChangedAt.Zone(); offset != 0 {
 		t.Errorf("changed_at zone offset = %d, want 0 (UTC)", offset)
@@ -106,7 +106,7 @@ func TestKBTransactionZeroAffectedRowsDoesNotRecord(t *testing.T) {
 		if res.RowsAffected == 0 {
 			return nil
 		}
-		return recordKBChange(tx, "feature", 987654, 987654)
+		return recordKBChange(tx, "feature", 987654, 987654, 7)
 	}); err != nil {
 		t.Fatalf("inKBTx: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestKBTransactionDedupesObserverEventsAfterCommit(t *testing.T) {
 
 	if err := s.inKBTx(func(tx *gorm.DB) error {
 		for i := 0; i < 10; i++ {
-			if err := recordKBChange(tx, "feature", 42, 42); err != nil {
+			if err := recordKBChange(tx, "feature", 42, 42, 7); err != nil {
 				return err
 			}
 		}

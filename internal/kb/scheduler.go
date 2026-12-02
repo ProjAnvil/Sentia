@@ -168,12 +168,20 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 	start := time.Now()
 	result := SyncResult{}
 
-	changes, err := s.st.ListPendingKBChanges(64)
+	changes, err := s.st.ClaimPendingKBChanges(projectID, 64)
 	if err != nil {
 		return result, err
 	}
+	claimedIDs := make([]int64, 0, len(changes))
+	for _, change := range changes {
+		claimedIDs = append(claimedIDs, change.ID)
+	}
+	// Every failure releases the claim so a later poll retries without waiting
+	// for the claim TTL. Acknowledged rows are marked processed below.
+	releaseClaims := func() { _ = s.st.ReleaseKBChangeClaims(claimedIDs) }
 	root, err := s.root(projectID)
 	if err != nil {
+		releaseClaims()
 		return result, err
 	}
 	docsRoot := filepath.Join(root, "docs")
@@ -194,13 +202,16 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 
 	indexOpts, _, issues, err := s.settings(s.st, projectID)
 	if err != nil {
+		releaseClaims()
 		return result, err
 	}
 	if len(issues) > 0 {
+		releaseClaims()
 		return result, errors.New("invalid KB settings: " + issues[0].Field)
 	}
 	kbs, err := s.kbs(s.st, projectID)
 	if err != nil {
+		releaseClaims()
 		return result, err
 	}
 	states, err := s.engine.Status(ctx, kbs, engine.StatusRequest{
@@ -210,6 +221,7 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 		Ingest:     indexOpts.Ingest,
 	})
 	if err != nil {
+		releaseClaims()
 		return result, err
 	}
 
@@ -256,10 +268,13 @@ func (s *Scheduler) SyncNow(ctx context.Context, projectID int64) (SyncResult, e
 			row.LastError = ""
 		}
 		if err := s.st.DB().Save(&row).Error; err != nil {
+			releaseClaims()
 			return result, err
 		}
 	}
-	if !failed && len(processed) > 0 {
+	if failed {
+		releaseClaims()
+	} else if len(processed) > 0 {
 		if err := s.st.MarkKBChangesProcessed(processed); err != nil {
 			return result, err
 		}

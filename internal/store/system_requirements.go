@@ -17,7 +17,7 @@ func (s *Store) CreateSystemRequirement(sr *model.SystemRequirement) error {
 	sr.UpdatedAt = Now()
 	return s.inKBTx(func(tx *gorm.DB) error {
 		res := tx.Create(sr)
-		return recordKBChangeForResult(tx, res, "sr", sr.ID, sr.FeatureID)
+		return recordKBChangeForResult(tx, res, "sr", sr.ID, sr.FeatureID, featureProjectID(tx, sr.FeatureID))
 	})
 }
 
@@ -30,7 +30,7 @@ func (s *Store) UpdateSystemRequirement(sr *model.SystemRequirement) error {
 				"title": sr.Title, "description": sr.Description, "sort_order": sr.SortOrder,
 				"updated_at": Now(),
 			})
-		return recordKBChangeForResult(tx, res, "sr", sr.ID, sr.FeatureID)
+		return recordKBChangeForResult(tx, res, "sr", sr.ID, sr.FeatureID, featureProjectID(tx, sr.FeatureID))
 	})
 }
 
@@ -38,7 +38,7 @@ func (s *Store) DeleteSystemRequirement(id int64) error {
 	return s.inKBTx(func(tx *gorm.DB) error {
 		featureID := shardFeatureID(tx, id)
 		res := tx.Delete(&model.SystemRequirement{}, id)
-		return recordKBChangeForResult(tx, res, "sr", id, featureID)
+		return recordKBChangeForResult(tx, res, "sr", id, featureID, featureProjectID(tx, featureID))
 	})
 }
 
@@ -179,7 +179,7 @@ func (s *Store) SetShardAssignee(id int64, assigneeID int64) error {
 		if res.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		return recordKBChange(tx, "sr", id, featureID)
+		return recordKBChange(tx, "sr", id, featureID, featureProjectID(tx, featureID))
 	})
 }
 
@@ -247,7 +247,7 @@ func (s *Store) GenerateDefaultSystemRequirements(featureID int64, createdBy str
 		if created == 0 {
 			return nil
 		}
-		return recordKBChange(tx, "sr", featureID, featureID)
+		return recordKBChange(tx, "sr", featureID, featureID, featureProjectID(tx, featureID))
 	})
 	if err != nil {
 		return 0, err

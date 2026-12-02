@@ -636,6 +636,6 @@ func (s *Store) SetFeatureArtifact(featureID int64, key, content string) error {
 			VALUES(?,?,?,?)
 			ON CONFLICT(feature_id, key) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at`,
 			featureID, key, content, Now())
-		return recordKBChangeForResult(tx, res, "artifact", featureID, featureID)
+		return recordKBChangeForResult(tx, res, "artifact", featureID, featureID, featureProjectID(tx, featureID))
 	})
 }

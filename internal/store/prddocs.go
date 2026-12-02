@@ -22,7 +22,7 @@ func (s *Store) CreatePRDDocument(d *model.PRDDocument) error {
 	d.UpdatedAt = Now()
 	return s.inKBTx(func(tx *gorm.DB) error {
 		res := tx.Create(d)
-		return recordKBChangeForResult(tx, res, "prd", d.ID, d.FeatureID)
+		return recordKBChangeForResult(tx, res, "prd", d.ID, d.FeatureID, featureProjectID(tx, d.FeatureID))
 	})
 }
 
@@ -74,7 +74,7 @@ func (s *Store) UpdatePRDDocument(d *model.PRDDocument) error {
 			"degraded":        d.Degraded,
 			"updated_at":      d.UpdatedAt,
 		})
-		return recordKBChangeForResult(tx, res, "prd", d.ID, d.FeatureID)
+		return recordKBChangeForResult(tx, res, "prd", d.ID, d.FeatureID, featureProjectID(tx, d.FeatureID))
 	})
 }
 
@@ -92,7 +92,7 @@ func (s *Store) DeletePRDDocument(id int64) error {
 			featureID = found[0].FeatureID
 		}
 		res := tx.Delete(&model.PRDDocument{}, id)
-		return recordKBChangeForResult(tx, res, "prd", id, featureID)
+		return recordKBChangeForResult(tx, res, "prd", id, featureID, featureProjectID(tx, featureID))
 	})
 }
 
