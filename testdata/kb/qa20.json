@@ -1,0 +1,22 @@
+[
+  {"id":"D01","category":"docs","question":"alpha budget approval","expected_kb":"docs","expected_source":"alpha-budget.md"},
+  {"id":"D02","category":"docs","question":"beta rollout schedule","expected_kb":"docs","expected_source":"beta-rollout.md"},
+  {"id":"D03","category":"docs","question":"gamma quota increase","expected_kb":"docs","expected_source":"gamma-quota.md"},
+  {"id":"D04","category":"docs","question":"delta ledger export","expected_kb":"docs","expected_source":"delta-ledger.md"},
+  {"id":"D05","category":"docs","question":"epsilon voucher expiry","expected_kb":"docs","expected_source":"epsilon-voucher.md"},
+  {"id":"D06","category":"docs","question":"zeta settlement window","expected_kb":"docs","expected_source":"zeta-settlement.md"},
+  {"id":"D07","category":"docs","question":"eta invoice correction","expected_kb":"docs","expected_source":"eta-invoice.md"},
+  {"id":"D08","category":"docs","question":"theta audit retention","expected_kb":"docs","expected_source":"theta-audit.md"},
+  {"id":"C01","category":"code","question":"alpha worker queue","expected_kb":"code","expected_source":"alpha-worker.md"},
+  {"id":"C02","category":"code","question":"beta cache eviction","expected_kb":"code","expected_source":"beta-cache.md"},
+  {"id":"C03","category":"code","question":"gamma parser state","expected_kb":"code","expected_source":"gamma-parser.md"},
+  {"id":"C04","category":"code","question":"delta indexer commit","expected_kb":"code","expected_source":"delta-indexer.md"},
+  {"id":"C05","category":"code","question":"epsilon dispatcher loop","expected_kb":"code","expected_source":"epsilon-dispatcher.md"},
+  {"id":"C06","category":"code","question":"zeta reconciler pass","expected_kb":"code","expected_source":"zeta-reconciler.md"},
+  {"id":"C07","category":"code","question":"eta encoder stream","expected_kb":"code","expected_source":"eta-encoder.md"},
+  {"id":"C08","category":"code","question":"theta gateway middleware","expected_kb":"code","expected_source":"theta-gateway.md"},
+  {"id":"B01","category":"both","question":"alpha retry policy","expected_kb":"docs","expected_source":"alpha-retry-doc.md"},
+  {"id":"B02","category":"both","question":"beta retry policy","expected_kb":"code","expected_source":"beta-retry-code.md"},
+  {"id":"B03","category":"both","question":"gamma retry policy","expected_kb":"docs","expected_source":"gamma-retry-doc.md"},
+  {"id":"B04","category":"both","question":"delta retry policy","expected_kb":"code","expected_source":"delta-retry-code.md"}
+]
