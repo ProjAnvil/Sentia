@@ -12,7 +12,7 @@ export default {
     design: '设计管理', materials: '物料管理',
     group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境', flagship: '拳头功能', product: '产品', dev: '研发', test: '测试', ops: '运维', meta: '元数据' },
     // S6-S10 page strings pre-landed: routes wire up in their own tasks (Layout filters via MENU_PATHS; keys without routes never dead-link)
-    'system-requirements': '系统需求', 'knowledge-base': '知识库', defects: '缺陷管理',
+    'system-requirements': '系统需求', 'knowledge-base': '知识库', 'kb-config': '知识库设置', defects: '缺陷管理',
     // Workflows page (2026-11-15): the global B1-B8 run list
     workflows: '工作流',
     // Group kanban boards (flagship, 2026-11-19): role-perspective staging of BR/SR/DF
@@ -501,6 +501,7 @@ export default {
       title: '知识库设置', subtitle: '配置 kbcli 对本项目的索引与检索行为。',
       colSetting: '设置项', colDefault: '系统默认值', colOverride: '项目覆盖值', colEffective: '生效值',
       groupCode: '代码检索', groupRetrieval: '检索', groupPerformance: '性能', groupAdvanced: '高级',
+      allGroups: '全部分组', indexAffecting: '影响索引',
       locked: '已锁定', lockedIntent: '深度 RAG 意图由引擎管理',
       lockedMemory: '会话记忆由 Sentia 管理',
       poweredBy: 'powered by kbcli', save: '保存', saved: '设置已保存',

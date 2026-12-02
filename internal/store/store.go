@@ -670,6 +670,8 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// Templates menu (template-mgmt spec 2026-11-20 §D2): management gated to the lead
 		// groups' template:write (deny-only visibility; entity:write previously held it).
 		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "template:write", Sort: 3, Enabled: true},
+		// KB settings (S4.4): read-only catalog view of the kbcli engine settings.
+		{Key: "kb-config", Label: "Knowledge Base Settings", Group: "settings.ai", Scope: "global", RequiredAction: "feature:read", Sort: 4, Enabled: true},
 		// sys_core_settings.env — environment & audit: app_material_probes → permissions → audit. The org
 		// tree moved to main.meta (2026-11-21); what stays here is the platform governance
 		// pair (role×action matrix + menu visibility) under the new `permissions` key —

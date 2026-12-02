@@ -12,7 +12,7 @@ export default {
     design: 'Design', materials: 'Materials',
     group: { flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment', flagship: 'Flagship', product: 'Product', dev: 'Development', test: 'Testing', ops: 'Operations', meta: 'Metadata' },
     // Pre-landed for S6-S10 pages: routes arrive in their own tasks (Layout filters by MENU_PATHS, so keyless routes never dead-link)
-    'system-requirements': 'System Requirements', 'knowledge-base': 'Knowledge Base', defects: 'Defects',
+    'system-requirements': 'System Requirements', 'knowledge-base': 'Knowledge Base', 'kb-config': 'KB Settings', defects: 'Defects',
     // Workflows page (2026-11-15): the global B1-B8 run list
     workflows: 'Workflows',
     kanban: 'Kanban',
@@ -499,6 +499,7 @@ export default {
       title: 'Knowledge base settings', subtitle: 'Configure how kbcli indexes and searches this project.',
       colSetting: 'Setting', colDefault: 'System default', colOverride: 'Project override', colEffective: 'Effective value',
       groupCode: 'Code search', groupRetrieval: 'Retrieval', groupPerformance: 'Performance', groupAdvanced: 'Advanced',
+      allGroups: 'All groups', indexAffecting: 'Index affecting',
       locked: 'Locked', lockedIntent: 'Deep RAG intent is owned by the engine',
       lockedMemory: 'Session memory is owned by Sentia',
       poweredBy: 'powered by kbcli', save: 'Save', saved: 'Settings saved',

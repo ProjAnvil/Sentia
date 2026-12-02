@@ -74,6 +74,8 @@ const routes: RouteRecordRaw[] = [
         children: [
           // General (spec 2026-11-13 §C): interface language; default landing — feature:read, visible to all roles
           { path: 'general', component: () => import('./views/settings/General.vue') },
+          // KB settings (S4.4): catalog-driven view under the Settings AI group.
+          { path: 'kb-config', component: () => import('./views/settings/KBConfig.vue') },
           { path: 'integrations', component: () => import('./views/settings/Integrations.vue') },
           // the three material sections moved to /materials/* — old deep links keep working via redirect
           { path: 'repos', redirect: '/materials/repos' },

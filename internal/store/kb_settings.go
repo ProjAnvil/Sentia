@@ -53,6 +53,36 @@ func (s *Store) KBProjectSettings(projectID int64) (map[string]string, error) {
 	return out, nil
 }
 
+// KBConfigSources returns the two value sources of the settings screen
+// separately: system defaults (kb.* from sys_core_settings) and the project's
+// own overrides (app_kb_settings). The screen shows all three columns, so a
+// merged map is not enough. Keys outside the engine catalog are ignored.
+func (s *Store) KBConfigSources(projectID int64) (map[string]string, map[string]string, error) {
+	keys := validKBSettingKeys()
+	var system []Setting
+	if err := s.db.Where("key LIKE ?", "kb.%").Find(&system).Error; err != nil {
+		return nil, nil, err
+	}
+	defaults := make(map[string]string, len(system))
+	for _, row := range system {
+		key := strings.TrimPrefix(row.Key, "kb.")
+		if keys[key] {
+			defaults[key] = row.Value
+		}
+	}
+	var overrides []model.KBSettings
+	if err := s.db.Where("project_id = ?", projectID).Find(&overrides).Error; err != nil {
+		return nil, nil, err
+	}
+	project := make(map[string]string, len(overrides))
+	for _, row := range overrides {
+		if keys[row.Key] {
+			project[row.Key] = row.Value
+		}
+	}
+	return defaults, project, nil
+}
+
 // SetKBProjectSettings replaces one project's overrides. Keys outside the
 // engine catalog are rejected before any row is written.
 func (s *Store) SetKBProjectSettings(projectID int64, values map[string]string, updatedBy int64) error {

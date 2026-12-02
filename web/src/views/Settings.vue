@@ -61,6 +61,7 @@ const auth = useAuth()
 // main.materials) — the keys are gone here and old deep links redirect at the router level.
 const SECTION_PATHS: Record<string, string> = {
   general: '/settings/general',
+  'kb-config': '/settings/kb-config',
   llm: '/settings/integrations',
   probes: '/settings/probes',
   templates: '/settings/templates',
@@ -71,6 +72,8 @@ const SECTION_PATHS: Record<string, string> = {
 const FALLBACK = [
   // General (interface language) has no permission gate — language is a signed-in-user preference
   { key: 'general', denied: [] as string[] },
+  // KB settings is a read-only catalog view (feature:read), like General.
+  { key: 'kb-config', denied: [] as string[] },
   { key: 'llm', denied: ['llm:write'] },
   { key: 'probes', denied: ['entity:write'] },
   { key: 'templates', denied: ['entity:write'] },

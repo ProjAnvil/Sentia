@@ -87,6 +87,39 @@ export interface AddKBBaseInput {
   origin?: string
 }
 
+// S4.4 — catalog-driven settings schema. Every field/option comes from the
+// engine catalog on the server; the client only renders the three value sources.
+export interface KBSettingView {
+  key: string
+  group: string
+  kind: string
+  min: number
+  max: number
+  step: number
+  options: string[]
+  index_affecting: boolean
+  default: string
+  system_default: string
+  project_override: string
+  effective: string
+  locked_reason: string
+}
+
+export interface KBLockView {
+  reason: string
+  setting: string
+  managed_by: string
+}
+
+export interface KBConfigSchema {
+  project_id: number
+  settings: KBSettingView[]
+  locks: KBLockView[]
+}
+
+export const getKBConfigSchema = (projectId: number) =>
+  api.get<KBConfigSchema>('/kb/config/schema', { params: { project_id: projectId } })
+
 export const discoverKBs = () => api.get<KBDiscoverResponse>('/kb/discover')
 
 // Project-scoped base list and first full build (S4.3): listing is a read,

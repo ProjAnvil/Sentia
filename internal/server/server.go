@@ -419,6 +419,9 @@ func (s *Server) Handler() *fiber.App {
 	// explicit user actions (spec §7.6).
 	api.Get("/repos/scv", s.handleReposSCV)
 	api.Get("/kb/discover", s.handleKBDiscover)
+	// Settings screen: catalog-driven view of system defaults, project overrides
+	// and host locks. Read-only (feature:read); no index work happens here.
+	api.Get("/kb/config/schema", s.handleKBConfigSchema)
 	// Scan onboarding (RepoScan P0): read-only directory probe preview, nothing persisted; import reuses POST /repos
 	api.Post("/repos/scan-disk", s.handleScanDisk)
 	// Directory browser (Browse button): lists first-level subdirectories for the FolderPicker (server-side view)

@@ -59,7 +59,8 @@ var iaMenuWant = map[string]wantMenuRow{
 	// settings.ai: llm → plugins → templates
 	"llm":       {"settings.ai", "global", "llm:write", 1, true},
 	"plugins":   {"settings.ai", "global", "plugin:write", 2, true},
-	"templates": {"settings.ai", "project", "template:write", 3, true},
+	"templates":  {"settings.ai", "project", "template:write", 3, true},
+	"kb-config": {"settings.ai", "global", "feature:read", 4, true},
 	// settings.env 环境与审计: probes → permissions → audit. The role matrix + menu
 	// visibility pair stayed in Settings under the `permissions` key (matrix:write, admin-only).
 	"probes":       {"settings.env", "project", "entity:write", 1, true},
