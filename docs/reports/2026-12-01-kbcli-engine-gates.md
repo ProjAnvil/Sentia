@@ -57,18 +57,23 @@ specs; no frontend source was touched. Root-cause categories:
    retired per-shard start modal → runs list plus wizard. Affected `pipelines`,
    `system-requirements` and `implementation-defect`.
 4. Org membership toast wording: `挂靠`/`解挂` → `归属`/`移出`. Affected `org-tree`.
-5. Shared-server state: the periodic repo sense loop scans every demo repo, so
-   no repo can be assumed unscanned. The idle-progress test now uses an unused
-   repo id. Affected `repo-scan`.
+5. Shared-server state: the periodic repo sense loop scans every demo repo on
+   the main e2e instance, so no repo there can be assumed unscanned. The
+   idle-progress test used a fabricated non-existent id; it now checks real
+   demo repos on the isolated KB instance (separate server and data dir, no
+   scans in this process). Affected `repo-scan`.
 6. Suite-order dependence: earlier `apis.spec.ts` bulk-delete changes the API
-   count, so the dashboard test now reads expected values from
-   `/api/stats/dashboard` instead of a hard-coded range.
+   count, so the dashboard test reads expected values from
+   `/api/stats/dashboard` instead of a hard-coded range. That comparison was
+   self-referential, so the test now also asserts `feature_total > 0`.
 
 No Sentia API gap was found; no API was added or extended. No kbcli or SCV
 change was made and KB acceptance behavior is unchanged. No test was skipped or
-disabled and no assertion was weakened: the implementation-defect test was
-rewritten to assert the current dispatch contract, and the dashboard test now
-asserts exact API-derived values.
+disabled. The implementation-defect test was rewritten to assert the current
+dispatch contract. The dashboard test originally compared the UI only with a
+value read from the same API (self-referential); the final version also asserts
+`feature_total > 0`. The repo-scan idle test originally used a fabricated id;
+the final version uses real repos on an isolated instance.
 
 Fix commits: `7d2cdf4`, `61713af`, `d93484a`, `7ef6690`, `7bf6370`, `0d70e69`,
 `f433c02`. Commit `cbda7f1` replaces a fixed 40 ms sleep in a unit test with
@@ -204,3 +209,30 @@ well).
 Code quality: PASS — one additional concurrency defect was found during the
 re-run and fixed before the final gates (`4960ff7`). The final gate suite is
 green and there are no unresolved blockers.
+
+## Weak-evidence review corrections (2026-12-02)
+
+A follow-up review found that several acceptance tests proved less than their
+names claimed. Every item below was worked RED -> GREEN with focused test
+commits; no product behavior was changed, no test was skipped or disabled, and
+no assertion was weakened. No Sentia API was missing, so no API was added;
+kbcli and SCV were not modified.
+
+| Finding | Final evidence |
+| --- | --- |
+| A1 | A real-engine test drives `Service.Search` with a scripted model and asserts the condense stage ran as `llm` and the rewrite retrieved the passage. The e2e stub now answers kbcli's condense prompt with the standalone query instead of pre-writing the tool's query; the test asserts the original pronoun question is sent and the persisted stage report ran `llm`. |
+| A4 | A real-engine test captures `Update(kb, target, sourceTag)` and compares the index payload before and after: only changed feature paths are re-embedded, and the engine's own `Changed` count matches. |
+| A9 | `Service.Search` runs over two real indexes (docs + SCV base) with a scripted reranker; one global ranked list names both KBs and one rerank stage/call is asserted. |
+| A10 | Rerank is enabled with a label-independent scripted model; the 20 labeled questions are compared against a rerank-off grouped-by-KB baseline with no category regression. |
+| A14 | A spec shard is finalized, materialized, applied by a real `Update`, and retrieved from the published index with real text. The e2e tests assert `Updates > 0` and that the spec text is searchable. |
+| A3/A13/R5 | `Service.Search` runs against the same real engine instance while `Index`/`Update` is held open; concurrent searches complete without waiting and see the complete published version. Race detector is green. |
+| R4 | `Service.Search` is asserted per state: missing/stale/failed are skipped with next-step notices, has-updates continues with the built-at marker. |
+| R3 | The full `StageReport` (name, configured, ran, duration, error, code) is asserted in persisted message events. |
+| A11/A12/A16 | `Service.Search` finds the added base only in its project; an added-but-unindexed directory is skipped; a real shared rebuild is immediately visible with new content and built-at in both projects. |
+| A8 | The fabricated progress id is replaced by real repos on the isolated KB instance; the dashboard test asserts a non-zero total in addition to UI == API. |
+
+The earlier claim that the branch "changes only KB product code and KB specs;
+no frontend source was touched" remains true for product source. The corrections
+above intentionally changed e2e specs and the OpenAI SSE stub, which are test
+assets, not the shipped frontend. Final truth: all acceptance and red-line
+tests pass with real-engine or scripted-model evidence; no weakenings remain.

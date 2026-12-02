@@ -17,6 +17,9 @@ test.describe('仪表盘', () => {
     const stats = await page.request
       .get('/api/stats/dashboard', { headers: await authHeaders(page) })
       .then(unwrap)
+    // The API is authoritative for the expected value, but the comparison is
+    // only meaningful when the seeded project actually has entities.
+    expect(Number(stats.feature_total), 'the dashboard has a non-zero requirement total').toBeGreaterThan(0)
     const totalCard = page.locator('.stat:has(.stat-title:text-is("业务需求总数"))')
     await expect(totalCard.locator('.stat-value')).toHaveText(String(stats.feature_total))
     await expect(page.getByLabel('正在加载，请稍候')).toHaveCount(0)

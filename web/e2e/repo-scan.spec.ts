@@ -109,16 +109,28 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     }
   })
 
-  test('progress endpoint: no task returns 200 with state idle', async ({ page }) => {
-    await login(page, ADMIN)
-    const headers = await authHeaders(page)
-    // The periodic sense loop scans every repo on the shared server, so no demo repo is
-    // guaranteed to stay unscanned. Use an id no scan in this process can have touched.
-    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
-    const unusedId = Math.max(...repos.map((r: any) => Number(r.id)), 0) + 10000
-    const resp = await page.request.get(`/api/repos/${unusedId}/scan/progress`, { headers })
-    expect(resp.status()).toBe(200)
-    expect(await unwrap(resp)).toEqual({ repo_id: unusedId, state: 'idle' })
+  test('progress endpoint: a real repo with no scan returns 200 with state idle', async ({ browser }) => {
+    // The shared e2e server's periodic sense loop eventually scans every
+    // repo, so idle cannot be observed there. The KB e2e instance is a
+    // separate server with its own data dir and demo repos; none of those
+    // repos has a scan in this process.
+    const context = await browser.newContext({ baseURL: 'http://127.0.0.1:8402' })
+    try {
+      const idlePage = await context.newPage()
+      await login(idlePage, ADMIN)
+      const headers = await authHeaders(idlePage)
+      const repos = await idlePage.request.get('/api/repos', { headers }).then(unwrap)
+      expect((repos as any[]).length, 'the isolated server has real demo repos').toBeGreaterThan(0)
+      for (const repo of (repos as any[]).slice(0, 3)) {
+        const resp = await idlePage.request.get(`/api/repos/${repo.id}/scan/progress`, { headers })
+        expect(resp.status(), `progress for real repo ${repo.id}`).toBe(200)
+        expect(await unwrap(resp), `real repo ${repo.id} has no scan in this process`).toEqual({
+          repo_id: repo.id, state: 'idle',
+        })
+      }
+    } finally {
+      await context.close()
+    }
   })
 
   test('强制重建：dropdown 危险项 → confirm 弹窗；取消不发请求，确认后请求体 {force:true}', async ({ page }) => {
