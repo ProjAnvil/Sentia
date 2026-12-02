@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,19 @@ import (
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
+
+// capturingSearchEngine observes the request a real engine receives without
+// replacing retrieval: A12 must prove the directory is absent from search
+// before it is added and skipped before it is indexed.
+type capturingSearchEngine struct {
+	*engine.Engine
+	req engine.SearchRequest
+}
+
+func (e *capturingSearchEngine) Search(ctx context.Context, req engine.SearchRequest) (engine.SearchOutcome, error) {
+	e.req = req
+	return e.Engine.Search(ctx, req)
+}
 
 // TestA12DiscoveryIsReadOnlyUntilAddedAndIndexed covers acceptance A12: the
 // candidate list neither registers a base nor writes .kbvec; adding and
@@ -52,12 +67,30 @@ func TestA12DiscoveryIsReadOnlyUntilAddedAndIndexed(t *testing.T) {
 	sched := kb.NewScheduler(st, engineSvc.Engine,
 		func(int64) (string, error) { return filepath.Join(storage, "kb", project.Key), nil },
 		settings, kb.ResolverFor(rootFn))
-	kbSvc := kb.NewService(st, engineSvc.Engine, rootFn, nil)
+	if err := st.SetSetting("llm.base", "http://127.0.0.1:1/v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKBProjectSettings(project.ID, map[string]string{
+		"condense_enabled": "off", "query_translation": "off",
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	capture := &capturingSearchEngine{Engine: engineSvc.Engine}
+	kbSvc := kb.NewService(st, capture, rootFn, nil)
 	kbSvc.SetScheduler(sched)
 	s.KB = kbSvc
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go sched.Start(ctx)
+
+	// Before the directory is added, no searchable KB exists for this project.
+	beforeAdd, err := kbSvc.Search(context.Background(), project.ID, 0, "retry policy", "en")
+	if err == nil {
+		t.Fatal("search before add must fail with an actionable not-built notice")
+	}
+	if !strings.Contains(strings.Join(beforeAdd.Notices, " "), "index not built") {
+		t.Fatalf("pre-add notices = %+v, want an index-not-built notice", beforeAdd.Notices)
+	}
 
 	code, raw := designReq(t, app, token, "GET", "/api/kb/discover", nil)
 	if code != 200 {
@@ -95,6 +128,17 @@ func TestA12DiscoveryIsReadOnlyUntilAddedAndIndexed(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &base); err != nil {
 		t.Fatal(err)
 	}
+	// Added but not indexed: the base is visible to management yet still
+	// skipped by Service.Search, with a next-step notice naming the base.
+	beforeIndex, err := kbSvc.Search(context.Background(), project.ID, 0, "retry policy", "en")
+	if err == nil {
+		t.Fatal("search before index must skip the unbuilt base")
+	}
+	baseID := "base-" + strconv.FormatInt(base.ID, 10)
+	if !strings.Contains(strings.Join(beforeIndex.Notices, " "), baseID) {
+		t.Fatalf("pre-index notices = %+v, want the unbuilt %s", beforeIndex.Notices, baseID)
+	}
+
 	code, raw = designReq(t, app, token, "POST", "/api/kb/index",
 		map[string]any{"project_id": project.ID, "kb_id": base.ID})
 	if code != 200 {
@@ -103,11 +147,25 @@ func TestA12DiscoveryIsReadOnlyUntilAddedAndIndexed(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(filepath.Join(analysis, ".kbvec")); err == nil {
-			return
+			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("explicit indexing did not create .kbvec in the base directory")
+	if _, err := os.Stat(filepath.Join(analysis, ".kbvec")); err != nil {
+		t.Fatalf("explicit indexing did not create .kbvec in the base directory: %v", err)
+	}
+	if _, err := kbSvc.Search(context.Background(), project.ID, 0, "retry policy", "en"); err != nil {
+		t.Fatalf("search after index: %v", err)
+	}
+	searched := false
+	for _, kb := range capture.req.KBs {
+		if kb.ID == baseID {
+			searched = true
+		}
+	}
+	if !searched {
+		t.Fatalf("engine KBs = %+v, want the indexed base %s", capture.req.KBs, baseID)
+	}
 }
 
 // TestA15DetectedAddressesAreExposed covers acceptance A15's data side: the
