@@ -244,7 +244,7 @@ gate's comment rule failed on one pre-existing Chinese comment in
 `web/src/i18n/zh-CN.ts` (a code comment, not an i18n value). It is now an
 English comment, so `make test` ends with `lint-error-codes: PASS (4/4)`.
 
-### Final gate run (this session)
+### Final gate run (prior session; superseded by the correction below)
 
 - `make test`: PASS (`lint-error-codes: PASS (4/4)`).
 - `go test ./... -count=1`: PASS.
@@ -256,3 +256,78 @@ English comment, so `make test` ends with `lint-error-codes: PASS (4/4)`.
   The earlier "190 passed, 1 skipped, 0 failed" claim is stale. This is an
   unresolved pre-existing e2e failure, not a new regression from the
   weak-evidence corrections.
+
+### Correction: the B7 e2e failure was a product bug, now fixed (2026-12-02)
+
+The paragraph above is stale in two ways. First, the "reproduces when that
+single spec runs alone against a fresh server" claim is wrong: the spec passes
+in isolation and fails only in the full suite, where earlier tests leave the
+KB observer writing to the same SQLite file. Second, it was **not** a harmless
+pre-existing test issue — the server log showed the real cause:
+
+```
+POST /api/runs/15/nodes/B7/approve -> VALIDATION_INVALID_BODY:
+  invalid request body: error in node B8: sqlite3: database is locked
+```
+
+Approving B7 resumes the workflow and executes B8, whose `SetNodeStatus` used a
+`SELECT snapshot_version` then `UPDATE` transaction. That read-to-write upgrade
+is rejected immediately with SQLITE_BUSY when the KB observer commits a
+materialization write in between; `busy_timeout` does not apply to snapshot
+upgrades. Worked RED -> GREEN with focused commits, no test skipped or weakened:
+
+| Step | Commit | Evidence |
+| --- | --- | --- |
+| RED | `6677e7e` | `TestSetNodeStatusUnderConcurrentKBWrites` failed with `sqlite3: database is locked` on most of 32 rows. |
+| GREEN | `597baf3` | `SetNodeStatus` uses one atomic `UPDATE ... RETURNING snapshot_version` (increment in SQL, no stale snapshot). Test + `TestSetNodeStatusReturnsIncrementedSnapshotVersion` pass, including under `-race`. |
+| Review follow-up | `b5dfa97` | Strengthened the concurrency test to fail on any `SetNodeStatus` error (not just lock errors) and pinned the missing-node no-op contract. |
+
+Full e2e was re-run twice after the fix: **196 passed, 1 skipped, 0 failed**.
+
+### Coverage gates (2026-12-02)
+
+- `make cover-kbcli` (new, gitignored `coverage-kbcli.out`):
+  `kb 74.6%`, `kbengine 87.5%`, `agenttools 65.1%`, `store 62.2%`,
+  `server 52.6%`, `chatbot 50.3%`, `sense 43.4%`, `cmd/sentia 25.2%`,
+  **TOTAL 56.5%**, PASS against a 50% floor (negative check at 99% exits
+  non-zero). The 50% floor is a floor, not a target: pre-existing low-coverage
+  `cmd/sentia`/`sense` are in the changed set, so a high global threshold would
+  be unrealistic. No existing threshold was lowered.
+- `cd web && npm run test:unit:coverage`: 98 files, 737 tests; configured 70%
+  thresholds (lines/functions/branches/statements) unchanged and passing —
+  `97.76%` stmts/lines, `84.91%` branches, `82.9%` funcs.
+- Full report: `docs/reports/2026-12-02-kbcli-engine-coverage.md`.
+
+### Final gate verdict (2026-12-02)
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Build/vet/typecheck/error-code lint | `make test` | PASS (`lint-error-codes: PASS (4/4)`) |
+| Windows cross-compile | `make build-windows` | PASS |
+| Error-code lint | `make lint-error-codes` | PASS (4/4) |
+| Frontend typecheck | `cd web && npm run typecheck` | PASS |
+| Frontend unit tests | `cd web && npm run test:unit` | PASS — 98 files, 737 tests |
+| Frontend coverage | `cd web && npm run test:unit:coverage` | PASS — all 70% thresholds met |
+| Full e2e | `cd web && CODEBUDDY_SAFE_DELETE_BULK_THRESHOLD=1000000 npm run test:e2e` | PASS — 196 passed, 1 skipped, 0 failed (two consecutive runs) |
+| Strict matrix | `go test ./internal/kbengine -run StrictMatrix -count=1` | PASS |
+| Go coverage | `make cover-kbcli` | PASS — 56.5% >= 50% |
+| Race on changed packages | `go test -count=1 -race ./internal/kb ./internal/kbengine ./internal/agenttools ./internal/store ./internal/server ./internal/chatbot ./internal/sense ./cmd/sentia` | PASS |
+
+All gates are green with no unresolved blockers. Completion is PASS.
+
+### Final code review (2026-12-02, this session)
+
+No subagent/Agent or dedicated code-review tool was available in this session,
+so the same two-stage local diff review was used on the complete session diff
+(`a7c997f..HEAD`): stage 1 spec/rule conformance (English code/comments/commit
+messages, no skip/weakens, no plan/spec/kbcli/SCV changes, focused RED/GREEN
+commits, thresholds untouched), stage 2 code quality (correctness, concurrency,
+naming, test strength).
+
+- Spec conformance: PASS.
+- Code quality: one finding (Major, fixed in `b5dfa97`): the RED concurrency
+  test only failed on lock-error substrings, so an unrelated `SetNodeStatus`
+  error would have gone unnoticed. It now fails on any error and also pins the
+  missing-node no-op behavior of the atomic `RETURNING` update.
+- No Critical findings; no product behavior change beyond the B7 fix; no
+  remaining unresolved findings. All gates were re-run after the fix.
