@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, PM, DEV } from './helpers'
+import { login, PM, DEV, authHeaders, unwrap } from './helpers'
 
 test.describe('仪表盘', () => {
   test('首载骨架 → 数据渲染过渡，统计卡展示非零数据', async ({ page }) => {
@@ -12,13 +12,17 @@ test.describe('仪表盘', () => {
     await expect(page.getByLabel('正在加载，请稍候').first()).toBeVisible()
 
     // S4 rename: "feature" is displayed as "business requirement" in the stat card label.
+    // Read the authoritative stats: earlier specs may delete API groups, so a hard-coded
+    // count would depend on suite order.
+    const stats = await page.request
+      .get('/api/stats/dashboard', { headers: await authHeaders(page) })
+      .then(unwrap)
     const totalCard = page.locator('.stat:has(.stat-title:text-is("业务需求总数"))')
-    await expect(totalCard.locator('.stat-value')).toHaveText(/[1-9]\d*/)
+    await expect(totalCard.locator('.stat-value')).toHaveText(String(stats.feature_total))
     await expect(page.getByLabel('正在加载，请稍候')).toHaveCount(0)
 
-    // Demo seed now registers 7 repos and 29 APIs.
-    await expect(page.getByText(/API 接口：2[0-9]/)).toBeVisible()
-    await expect(page.getByText('代码库：7')).toBeVisible()
+    await expect(page.getByText(`API 接口：${stats.api_count}`)).toBeVisible()
+    await expect(page.getByText(`代码库：${stats.repo_count}`)).toBeVisible()
   })
 
   test('待我确认的审批：demo 的 B1 gate（产品组）对 pm 可见', async ({ page }) => {
