@@ -124,6 +124,11 @@ export interface KBConfigSchema {
 export const getKBConfigSchema = (projectId: number) =>
   api.get<KBConfigSchema>('/kb/config/schema', { params: { project_id: projectId } })
 
+// Project override writes are gated by kb:write on the server. An empty value
+// clears that key's override, which the store treats as a delete.
+export const setKBConfigOverrides = (projectId: number, values: Record<string, string>) =>
+  api.put<{ project_id: number; keys: number }>('/kb/config/overrides', { project_id: projectId, values })
+
 export const discoverKBs = () => api.get<KBDiscoverResponse>('/kb/discover')
 
 // Project-scoped base list and first full build (S4.3): listing is a read,

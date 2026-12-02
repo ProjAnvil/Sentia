@@ -48,9 +48,9 @@ const schema = {
   ],
 }
 
-function mountPage(admin = false) {
+function mountPage(admin = false, payload = schema) {
   apiGet.mockImplementation((url: string) => {
-    if (url === '/kb/config/schema') return Promise.resolve({ data: schema })
+    if (url === '/kb/config/schema') return Promise.resolve({ data: payload })
     return Promise.resolve({ data: [] })
   })
   const pinia = createPinia()
@@ -136,6 +136,18 @@ describe('S4.4 KB configuration page', () => {
       { project_id: 1, values: { top_k: '13' } },
     ])
     expect(apiGet.mock.calls.some(([u]: any[]) => u === '/kb/config/schema'), 'schema reloads so effective values refresh').toBe(true)
+    w.unmount()
+  })
+
+  it('renders editors for catalog rows whose options are null', async () => {
+    const w = mountPage(true, {
+      ...schema,
+      settings: [setting('top_k', 'retrieval', { options: null, project_override: '7' })],
+    })
+    await flushPromises()
+    const input = w.findAll('tbody input')
+    expect(input.length, 'a null options list still renders an editor').toBe(1)
+    expect((input[0].element as HTMLInputElement).value, 'the editor keeps the override').toBe('7')
     w.unmount()
   })
 

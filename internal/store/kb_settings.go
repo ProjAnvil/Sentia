@@ -121,22 +121,28 @@ func (s *Store) SetKBSystemDefaults(values map[string]string) error {
 	})
 }
 
-// SetKBProjectSettings replaces one project's overrides. Keys outside the
+// SetKBProjectSettings upserts one project's overrides. Keys outside the
 // engine catalog and the host-managed intent lock are rejected before any row
-// is written.
+// is written. An empty value clears that key's override: the engine default
+// (or system default) becomes effective again.
 func (s *Store) SetKBProjectSettings(projectID int64, values map[string]string, updatedBy int64) error {
 	if err := validateKBSettingValues(values); err != nil {
 		return err
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		for key, value := range values {
+			if value == "" {
+				if err := tx.Where("project_id = ? AND key = ?", projectID, key).Delete(&model.KBSettings{}).Error; err != nil {
+					return err
+				}
+				continue
+			}
 			row := model.KBSettings{ProjectID: projectID, Key: key}
-			if err := tx.Where("project_id = ? AND key = ?", projectID, key).
-				Assign(map[string]any{
-					"value":      value,
-					"updated_at": Now(),
-					"updated_by": updatedBy,
-				}).FirstOrCreate(&row).Error; err != nil {
+			if err := tx.Where("project_id = ? AND key = ?", projectID, key).Assign(map[string]any{
+				"value":      value,
+				"updated_at": Now(),
+				"updated_by": updatedBy,
+			}).FirstOrCreate(&row).Error; err != nil {
 				return err
 			}
 		}

@@ -121,6 +121,7 @@ func TestKBConfigOverridesEndpoints(t *testing.T) {
 	if code != fiber.StatusOK {
 		t.Fatalf("GET overrides after clearing = %d %s", code, raw)
 	}
+	values = nil // json.Unmarshal retains keys already in the map; start clean
 	if err := json.Unmarshal([]byte(raw), &values); err != nil {
 		t.Fatalf("decode cleared overrides: %v (%s)", err, raw)
 	}

@@ -2,7 +2,7 @@
 // and the host's typed lock reasons. English names/assertions; Chinese strings
 // are UI copy.
 import { expect, test } from '@playwright/test'
-import { ADMIN, authHeaders, login, QA, unwrap } from './helpers'
+import { ADMIN, authHeaders, login, QA2, unwrap } from './helpers'
 
 test.describe('kbcli settings page', () => {
   test('shows the catalog columns, locked reasons and kbcli attribution', async ({ page }) => {
@@ -40,8 +40,9 @@ test.describe('kbcli settings page', () => {
     const original = (schemaBefore as any).settings.find((s: any) => s.key === 'top_k')?.project_override || ''
     const target = original === '13' ? '14' : '13'
 
-    const row = page.locator('table tbody tr', { hasText: 'top_k' })
-    await row.locator('input').fill(target)
+    // Exact aria-label: 'top_k' is also a substring of 'bm25_top_k'.
+    const editor = page.getByRole('textbox', { name: 'top_k 的项目覆盖值', exact: true })
+    await editor.fill(target)
     await page.getByRole('button', { name: '保存' }).click()
     await expect(page.locator('.toast-item').filter({ hasText: '设置已保存' })).toBeVisible()
     const schemaAfter = await page.request.get(`/api/kb/config/schema?project_id=${projectId}`, { headers: h }).then(unwrap)
@@ -51,7 +52,7 @@ test.describe('kbcli settings page', () => {
     ).toBe(target)
 
     // Restore the seed value so later suites keep the original effective search behavior.
-    await row.locator('input').fill(original)
+    await editor.fill(original)
     await page.getByRole('button', { name: '保存' }).click()
     await expect
       .poll(async () => {
@@ -60,7 +61,7 @@ test.describe('kbcli settings page', () => {
       }, { message: 'the original override is restored' })
       .toBe(original)
 
-    await login(page, QA)
+    await login(page, QA2)
     await page.goto('/settings/kb-config?project=P0001')
     await expect(page.getByRole('button', { name: '保存' }), 'a viewer cannot save overrides').toHaveAttribute('aria-disabled', 'true')
   })
