@@ -211,6 +211,25 @@ test.describe('kbcli knowledge base management', () => {
       .toBe(original)
   })
 
+  test('an evidence link selects its KB and opens the path in a right-side subpage', async ({ page }) => {
+    await openPage(page, ADMIN)
+    const h = await authHeaders(page)
+    const projectId = await projectIdOf(page)
+    const bases = await page.request.get(`/api/kb/bases?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const docs = (bases as any[]).find((b) => b.kind === 'docs')
+    expect(docs, 'the docs pseudo-base exists').toBeTruthy()
+
+    await page.goto(`/knowledge-base?project=${PROJECT_KEY}&kb=docs&path=${encodeURIComponent('/kb/retry.md')}`)
+    const row = page.locator(`section[aria-label="当前项目知识库"] tr[data-kb-id="${docs.id}"]`)
+    await expect(row, 'the matching docs KB is selected').toHaveAttribute('data-evidence-selected', 'true')
+    const panel = page.getByTestId('detail-panel')
+    await expect(panel, 'a right-side detail subpage opens').toBeVisible()
+    await expect(panel).toContainText('/kb/retry.md')
+    await expect(page.locator('.modal'), 'no modal is used').toHaveCount(0)
+    await panel.getByTestId('detail-panel-close').click()
+    await expect(panel).toBeHidden()
+  })
+
   test('owner, maintainer and lead can add but cannot delete', async ({ page }) => {
     await openPage(page, ADMIN)
     const h = await authHeaders(page)

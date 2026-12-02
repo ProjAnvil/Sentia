@@ -15,8 +15,10 @@ vi.mock('../../api/http', () => ({
   errMsg: vi.fn((e: any) => e?.message || 'api error'),
 }))
 vi.mock('../../ui/feedback', () => ({ toast: vi.fn(), confirmDialog: vi.fn() }))
+const routeMock = vi.hoisted(() => ({ query: {} as Record<string, string> }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
+  useRoute: () => routeMock,
   onBeforeRouteLeave: vi.fn(),
 }))
 
@@ -107,6 +109,7 @@ beforeEach(() => {
   basesPayload = bases
   statusesPayload = statuses
   intervalMinutes = 5
+  routeMock.query = {}
   currentProjectId.value = 1
   currentProjectKey.value = 'P0001'
   document.body.innerHTML = ''
@@ -295,6 +298,32 @@ describe('S4.3 knowledge base management sections', () => {
     await section(w, '索引状态').findAll('button').find((b: any) => b.text().includes('重新物化'))!.trigger('click')
     await flushPromises()
     expect(apiPost.mock.calls.at(-1), 'materialize is project scoped').toEqual(['/kb/materialize', { project_id: 1 }])
+    w.unmount()
+  })
+
+  it('selects the evidence KB from ?kb=&path= and opens the path in a right-side subpage', async () => {
+    basesPayload = [docsBase, ...bases]
+    routeMock.query = { kb: 'docs', path: '/kb/retry.md' }
+    const w = mountPage()
+    await flushPromises()
+    const row = section(w, '当前项目知识库').findAll('tr').find((tr: any) => tr.text().includes('docs'))!
+    expect(row.attributes('data-evidence-selected'), 'the docs KB row is selected').toBe('true')
+    expect(detail(), 'a detail subpage opens').not.toBeNull()
+    const body = document.querySelector('[data-testid="detail-panel-body"]')?.textContent || ''
+    expect(body, 'the referenced path is shown').toContain('/kb/retry.md')
+    expect(body, 'the matching KB is named').toContain('docs')
+    expect(document.querySelector('.modal'), 'no modal is used').toBeNull()
+    w.unmount()
+  })
+
+  it('resolves a base-N evidence link after the bases arrive', async () => {
+    routeMock.query = { kb: 'base-1', path: '/kb/retry.md' }
+    const w = mountPage()
+    await flushPromises()
+    const row = section(w, '当前项目知识库').findAll('tr').find((tr: any) => tr.text().includes('base-1'))!
+    expect(row.attributes('data-evidence-selected'), 'the matching base row is selected').toBe('true')
+    const body = document.querySelector('[data-testid="detail-panel-body"]')?.textContent || ''
+    expect(body, 'the base root is shown').toContain('/tmp/kb/1')
     w.unmount()
   })
 })
