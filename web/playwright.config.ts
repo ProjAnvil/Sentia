@@ -54,6 +54,9 @@ export default defineConfig({
         // --lang zhcn: the e2e suite asserts the Chinese fixture world (2026-11-19 demo
         // i18n batch: `sentia demo` defaults to English content).
         `SENTIA_NO_BOOT_SWEEP=1 ${BIN} demo --lang zhcn --data ${DATA_DIR}`,
+        // The docs KB root is created lazily by perception in production; the
+        // demo seed has none, so boot data must provide it for engine.Status.
+        `mkdir -p ${DATA_DIR}/kb/P0001/docs`,
         `SENTIA_NO_BOOT_SWEEP=1 exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
       ].join(' && '),
       url: `${BASE}/`,
