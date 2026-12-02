@@ -2,6 +2,8 @@ package server
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -132,6 +134,28 @@ func (s *Server) handleAddKBBase(c *fiber.Ctx) error {
 		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
 			"material:write or kb:add "+c.Method()+" "+c.Path())
 		return errcode.New(errcode.PERM_DENIED, "material:write or kb:add")
+	}
+
+	// An existing .kbvec may belong to another engine version or be read-only.
+	// Refuse it before inserting the base row: no later build may overwrite it.
+	indexPath := filepath.Join(body.Root, ".kbvec")
+	if _, err := os.Stat(indexPath); err == nil {
+		if err := kb.CheckIndexWritable(indexPath); err != nil {
+			s.St.Audit(u.ID, u.Name, "kb.base.rejected", "kb", 0,
+				"project="+itoa64(body.ProjectID)+" root="+body.Root+" error="+err.Error())
+			return errcode.Fail(c, errcode.KB_INDEX_FAILED)
+		}
+		validator, ok := s.KB.(kb.IndexValidator)
+		if !ok {
+			return errcode.Fail(c, errcode.KB_ENGINE_UNAVAILABLE)
+		}
+		if err := validator.ValidateNewBaseIndex(c.Context(), body.ProjectID, body.Root, indexPath); err != nil {
+			s.St.Audit(u.ID, u.Name, "kb.base.rejected", "kb", 0,
+				"project="+itoa64(body.ProjectID)+" root="+body.Root+" error="+err.Error())
+			return errcode.Fail(c, errcode.KB_INDEX_FAILED)
+		}
+	} else if !os.IsNotExist(err) {
+		return errcode.FailWrap(c, err, errcode.KB_INDEX_FAILED)
 	}
 
 	base, err := s.St.AddKBBase(body.ProjectID, body.Name, body.Root, body.Origin, u.ID)
