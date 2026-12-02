@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ProjAnvil/kbcli/engine"
+	"gorm.io/gorm"
 
 	"sentia/internal/model"
 	"sentia/internal/store"
@@ -113,6 +115,10 @@ func (s *Scheduler) Start(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if count, err := s.st.CountUnattributedKBChanges(); err == nil && count > 0 {
+				s.st.Audit(0, "scheduler", "kb.sync.unattributed", "kb", 0,
+					fmt.Sprintf("pending=%d rows need manual project attribution", count))
+			}
 			for _, projectID := range s.projectIDs() {
 				minutes, err := s.st.KBSchedule(projectID)
 				if err != nil || minutes <= 0 {
@@ -152,13 +158,32 @@ func (s *Scheduler) Statuses(ctx context.Context, projectID int64, deep bool) ([
 	})
 }
 
-// projectIDs returns every project that owns a KB base; a project with no
-// bases has nothing to poll.
+// projectIDs returns every project that can have KB work: an added base, a
+// docs index, or an unprocessed outbox change. A docs-only project still needs
+// its index updated, and a crash-recovery row must be polled even if its owner
+// has no base yet. Unattributed legacy rows are excluded (their owner is not
+// known); Start audits them separately for manual attention.
 func (s *Scheduler) projectIDs() []int64 {
-	var ids []int64
-	if err := s.st.DB().Model(&model.KBBase{}).Distinct().Pluck("project_id", &ids).Error; err != nil {
-		return nil
+	seen := map[int64]bool{}
+	collect := func(query *gorm.DB, column string) {
+		var ids []int64
+		if err := query.Distinct().Pluck(column, &ids).Error; err == nil {
+			for _, id := range ids {
+				if id > 0 {
+					seen[id] = true
+				}
+			}
+		}
 	}
+	collect(s.st.DB().Model(&model.KBBase{}), "project_id")
+	collect(s.st.DB().Model(&model.KBIndex{}).Where("kind = ? AND root_project_id > 0", "docs"), "root_project_id")
+	collect(s.st.DB().Model(&model.KBChange{}).Where("processed_at IS NULL AND project_id > 0"), "project_id")
+
+	ids := make([]int64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids
 }
 
