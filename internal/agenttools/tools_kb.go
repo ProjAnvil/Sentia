@@ -19,8 +19,10 @@ import (
 // strict search fails, so a failed call still reports what ran. Hits are never
 // reordered here: kbcli owns the global ranking.
 type KBSearchResult struct {
-	Outcome engine.SearchOutcome
-	Stages  []engine.StageReport
+	Outcome  engine.SearchOutcome
+	Stages   []engine.StageReport
+	Notices  []string          // skipped KBs and why the user must act
+	Statuses map[string]string // host index status by engine KB id
 }
 
 // KBSearcher is the injected seam the handler calls. A concrete kb.Service
@@ -79,7 +81,7 @@ func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (Result, err
 	card := KBSearchCard{
 		Kind:    "kb_search",
 		Stages:  stageMaps(result.Stages),
-		Indexes: indexMaps(result.Outcome.KBs),
+		Indexes: indexMaps(result.Outcome.KBs, result.Statuses),
 	}
 	ledger := d.Ledger
 	if ledger == nil {
@@ -109,11 +111,19 @@ func runKBSearch(ctx context.Context, d *Deps, args map[string]any) (Result, err
 	if len(result.Outcome.Hits) == 0 {
 		sb.WriteString("No evidence was found in the selected project's knowledge bases.\n")
 	}
+	for _, notice := range result.Notices {
+		sb.WriteString(notice + "\n")
+	}
 	for _, info := range result.Outcome.KBs {
-		stale := len(info.StaleFields) > 0
+		status := result.Statuses[info.KB]
+		staleFields := append([]string(nil), info.StaleFields...)
+		if status == "building" || status == "updating" || status == "has_updates" {
+			staleFields = append(staleFields, status)
+		}
+		stale := len(staleFields) > 0
 		marker := "current"
 		if stale {
-			marker = "stale: " + strings.Join(info.StaleFields, ", ")
+			marker = "stale: " + strings.Join(staleFields, ", ")
 		}
 		fmt.Fprintf(&sb, "index %s: built %s, status %s\n", info.KB, info.BuiltAt.UTC().Format("2006-01-02T15:04:05Z"), marker)
 	}
@@ -158,16 +168,24 @@ func stageMaps(reports []engine.StageReport) []map[string]any {
 	return out
 }
 
-func indexMaps(infos []engine.IndexInfo) []map[string]any {
+func indexMaps(infos []engine.IndexInfo, statuses map[string]string) []map[string]any {
 	out := make([]map[string]any, 0, len(infos))
 	for _, info := range infos {
-		out = append(out, map[string]any{
+		fields := append([]string(nil), info.StaleFields...)
+		if status := statuses[info.KB]; status == "building" || status == "updating" || status == "has_updates" {
+			fields = append(fields, status)
+		}
+		entry := map[string]any{
 			"kb":           info.KB,
 			"chunks":       info.Chunks,
 			"built_at":     info.BuiltAt.UTC().Format("2006-01-02T15:04:05Z"),
-			"stale":        len(info.StaleFields) > 0,
-			"stale_fields": info.StaleFields,
-		})
+			"stale":        len(fields) > 0,
+			"stale_fields": fields,
+		}
+		if status := statuses[info.KB]; status != "" {
+			entry["status"] = status
+		}
+		out = append(out, entry)
 	}
 	return out
 }

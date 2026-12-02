@@ -6,12 +6,15 @@ package kb
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/language"
 
 	"sentia/internal/agenttools"
 	"sentia/internal/llm"
+	"sentia/internal/model"
 	"sentia/internal/perception"
 	"sentia/internal/store"
 )
@@ -75,6 +78,11 @@ func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query,
 	if err != nil {
 		return agenttools.KBSearchResult{}, err
 	}
+	searchable, statuses, notices := searchableKBs(s.st, kbs)
+	if len(searchable) == 0 {
+		return agenttools.KBSearchResult{Notices: notices, Statuses: statuses},
+			errors.New(strings.Join(notices, "; "))
+	}
 	_, options, _, err := OptionsForProject(s.st, projectID)
 	if err != nil {
 		return agenttools.KBSearchResult{}, err
@@ -92,7 +100,7 @@ func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query,
 
 	var stages []engine.StageReport
 	outcome, err := s.engine.Search(ctx, engine.SearchRequest{
-		KBs:     kbs,
+		KBs:     searchable,
 		Query:   query,
 		History: history,
 		Model:   llm.MaskChatModel(s.st, model),
@@ -104,7 +112,41 @@ func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query,
 	if len(stages) == 0 {
 		stages = outcome.Stages
 	}
-	return agenttools.KBSearchResult{Outcome: outcome, Stages: stages}, err
+	return agenttools.KBSearchResult{
+		Outcome: outcome, Stages: stages, Notices: notices, Statuses: statuses,
+	}, err
+}
+
+// searchableKBs applies the host's index states before a strict search. Only
+// not-built, needs-rebuild and failed indexes are skipped; building, updating
+// and has-updates keep searching the published version (spec §7.3).
+func searchableKBs(st *store.Store, kbs []engine.KB) ([]engine.KB, map[string]string, []string) {
+	rows := []model.KBIndex{}
+	if err := st.DB().Find(&rows).Error; err != nil {
+		return kbs, map[string]string{}, nil
+	}
+	byRoot := make(map[string]model.KBIndex, len(rows))
+	for _, row := range rows {
+		byRoot[realKBRoot(row.RootPath)] = row
+	}
+	out := make([]engine.KB, 0, len(kbs))
+	statuses := make(map[string]string, len(kbs))
+	notices := []string{}
+	for _, kb := range kbs {
+		row := byRoot[realKBRoot(kb.Root)]
+		statuses[kb.ID] = row.Status
+		switch row.Status {
+		case StatusNotBuilt:
+			notices = append(notices, "knowledge base "+kb.ID+" has no index yet; ask the project admin to build it")
+		case StatusNeedsRebuild:
+			notices = append(notices, "knowledge base "+kb.ID+" needs a manual full rebuild (index-affecting settings changed); skipped in this search")
+		case StatusFailed:
+			notices = append(notices, "knowledge base "+kb.ID+" is unavailable after a failed index job; skipped in this search")
+		default:
+			out = append(out, kb)
+		}
+	}
+	return out, statuses, notices
 }
 
 // engineLang keeps Sentia's zh-first posture for any locale the engine does not
