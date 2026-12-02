@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,6 +144,38 @@ func TestKBStatusShowsHostBuildingMarker(t *testing.T) {
 	}
 	if !status.Statuses[0].BuiltAt.Equal(row.BuiltAt) {
 		t.Fatalf("built_at = %v, want the published build time %v", status.Statuses[0].BuiltAt, row.BuiltAt)
+	}
+}
+
+func TestKBSyncAuditsManualOperator(t *testing.T) {
+	_, st, app, token, projectID, _, _ := kbStatusFixture(t)
+	operator, err := st.GetUserByEmail("designs@test.local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, raw := designReq(t, app, token, "POST", "/api/kb/sync", map[string]any{"project_id": projectID})
+	if code != fiber.StatusOK {
+		t.Fatalf("POST sync = %d %s", code, raw)
+	}
+	logs, err := st.ListAudit(store.AuditFilter{EntityType: "kb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *model.AuditLog
+	for i := range logs {
+		if logs[i].Action == "kb.sync.manual" {
+			found = &logs[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("audit actions = %v, want kb.sync.manual", logs)
+	}
+	if found.UserID != operator.ID || found.UserName != operator.Name {
+		t.Fatalf("sync audit actor = %d/%q, want %d/%q", found.UserID, found.UserName, operator.ID, operator.Name)
+	}
+	if !strings.Contains(found.Detail, "project="+itoa64(projectID)) {
+		t.Fatalf("sync audit detail = %q, want the project id", found.Detail)
 	}
 }
 
