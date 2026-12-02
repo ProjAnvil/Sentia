@@ -25,6 +25,7 @@ type fakeEngine struct {
 	updates      int
 	indexes      int
 	searches     int
+	updateCtx    context.Context
 	blockIndex   chan struct{}
 	indexStarted chan struct{}
 }
@@ -35,11 +36,21 @@ func (f *fakeEngine) Status(context.Context, []engine.KB, engine.StatusRequest) 
 	return append([]engine.KBStatus(nil), f.states...), nil
 }
 
-func (f *fakeEngine) Update(context.Context, engine.KB, string, string, func(engine.Progress)) (engine.IndexInfo, error) {
+func (f *fakeEngine) Update(ctx context.Context, _ engine.KB, _, _ string, _ func(engine.Progress)) (engine.IndexInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.updateCtx = ctx
+	if err := ctx.Err(); err != nil {
+		return engine.IndexInfo{}, err
+	}
 	f.updates++
 	return engine.IndexInfo{Chunks: 7, Changed: 1, BuiltAt: time.Now().UTC()}, nil
+}
+
+func (f *fakeEngine) lastUpdateContext() context.Context {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.updateCtx
 }
 
 func (f *fakeEngine) Index(context.Context, engine.KB, engine.IndexOptions, func(engine.Progress)) (engine.IndexInfo, error) {
