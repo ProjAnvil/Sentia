@@ -233,4 +233,47 @@ test.describe('kbcli knowledge base management', () => {
     expect(afterRebuild?.status, 'the published version is ready after the rebuild').toBe('ready')
     expect(fs.existsSync(spec), 'the finalized spec remains on disk').toBe(true)
   })
+
+  // A7/A16: a project lead can add a repo and a KB, then trigger a rebuild.
+  test('A7/A16 lead adds a repo and rebuilds through project-scoped APIs', async ({ page }) => {
+    await openPage(page, ADMIN)
+    const adminHeaders = await authHeaders(page)
+    const projectId = await projectIdOf(page)
+    const users = await page.request.get('/api/users', { headers: adminHeaders }).then(unwrap)
+    const qa = (users as any[]).find((u) => String(u.email || '').startsWith('qa@'))
+    expect(qa, 'the QA user exists in the demo data').toBeTruthy()
+    const qaId = Number(qa.id)
+    const member = await page.request.post(`/api/projects/${projectId}/members`, {
+      headers: adminHeaders,
+      data: { user_id: qaId, role: 'member' },
+    })
+    expect(member.ok() || member.status() === 409, 'the QA user is a project member').toBe(true)
+    const lead = await page.request.put(`/api/projects/${projectId}/members/${qaId}/lead`, {
+      headers: adminHeaders,
+      data: { lead_group: 'product' },
+    })
+    expect(lead.ok(), 'the admin designates the QA member as lead').toBe(true)
+
+    await login(page, QA)
+    const h = await authHeaders(page)
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kbcli-lead-'))
+    const repo = await page.request.post('/api/repos', {
+      headers: h,
+      data: { name: `lead-repo-${Date.now()}`, url: root, project_id: projectId },
+    })
+    expect(repo.ok(), 'the lead can add a repository').toBe(true)
+    const base = await page.request.post('/api/kb/bases', {
+      headers: h,
+      data: { project_id: projectId, name: `lead-kb-${Date.now()}`, root, origin: 'manual' },
+    })
+    expect(base.ok(), 'the lead can add a knowledge base').toBe(true)
+    const added = await unwrap(base)
+    const rebuild = await page.request.post('/api/kb/rebuild', {
+      headers: h,
+      data: { project_id: projectId, kb_id: added.id },
+    })
+    expect(rebuild.ok(), 'the lead can trigger a rebuild').toBe(true)
+    const remove = await page.request.delete(`/api/kb/bases/${added.id}`, { headers: h })
+    expect(remove.status(), 'the lead cannot delete a knowledge base').toBe(403)
+  })
 })
