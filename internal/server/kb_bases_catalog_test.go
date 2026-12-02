@@ -59,16 +59,35 @@ func TestKBBasesListEndpoint(t *testing.T) {
 	}
 	var rows []struct {
 		model.KBBase
-		Root string `json:"root"`
+		Root   string `json:"root"`
+		Kind   string `json:"kind"`
+		Status string `json:"status"`
 	}
 	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
 		t.Fatalf("decode bases: %v (%s)", err, raw)
 	}
-	if len(rows) != 1 || rows[0].Name != "first" || rows[0].ProjectID != p1.ID {
-		t.Fatalf("bases = %+v, want only p1's first", rows)
+	if len(rows) != 2 {
+		t.Fatalf("bases = %+v, want the docs pseudo-base plus p1's first", rows)
 	}
-	if rows[0].Root == "" {
-		t.Fatal("base row carries no root path for the detail subpage")
+	byKind := map[string]struct {
+		model.KBBase
+		Root   string `json:"root"`
+		Kind   string `json:"kind"`
+		Status string `json:"status"`
+	}{}
+	for _, row := range rows {
+		kind := row.Kind
+		if kind == "" {
+			kind = "user"
+		}
+		byKind[kind] = row
+	}
+	if row := byKind["user"]; row.Name != "first" || row.ProjectID != p1.ID || row.Root == "" {
+		t.Fatalf("manual base = %+v, want p1's first with a root", row)
+	}
+	docs := byKind["docs"]
+	if docs.ID == 0 || docs.ProjectID != p1.ID || docs.Root == "" || docs.Status != "not_built" {
+		t.Fatalf("docs pseudo-base = %+v, want an addressable not-built row scoped to p1", docs)
 	}
 
 	if code, raw := designReq(t, app, admin, "GET", "/api/kb/bases", nil); code != fiber.StatusBadRequest {
@@ -141,5 +160,74 @@ func TestKBIndexEndpoint(t *testing.T) {
 	reader := materialsUser(t, st, "kb-index-reader@test.local", "product")
 	if code, raw := designReq(t, app, reader, "POST", "/api/kb/index", payload); code != fiber.StatusForbidden {
 		t.Fatalf("reader POST /api/kb/index = %d %s, want 403", code, raw)
+	}
+}
+
+// TestKBDocsPseudoBaseBuildAndRebuild pins the docs KB on the product surface:
+// it has an addressable id in the base list and both manual writers accept it,
+// but only within the project that owns the docs index row.
+func TestKBDocsPseudoBaseBuildAndRebuild(t *testing.T) {
+	s, st, app, admin := designTestApp(t)
+	stub := &kbCatalogServiceStub{}
+	s.KB = stub
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	project := &model.Project{Name: "kb-docs-pseudo"}
+	if err := st.CreateProject(project); err != nil {
+		t.Fatal(err)
+	}
+	other := &model.Project{Name: "kb-docs-pseudo-other"}
+	if err := st.CreateProject(other); err != nil {
+		t.Fatal(err)
+	}
+
+	code, raw := designReq(t, app, admin, "GET", fmt.Sprintf("/api/kb/bases?project_id=%d", project.ID), nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("GET /api/kb/bases = %d %s", code, raw)
+	}
+	var rows []struct {
+		ID        int64  `json:"id"`
+		ProjectID int64  `json:"project_id"`
+		Root      string `json:"root"`
+		Kind      string `json:"kind"`
+		Status    string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
+		t.Fatalf("decode bases: %v (%s)", err, raw)
+	}
+	var docsID int64
+	for _, row := range rows {
+		if row.Kind == "docs" {
+			docsID = row.ID
+			if row.ID == 0 || row.ID > 0 || row.ProjectID != project.ID || row.Root == "" || row.Status != "not_built" {
+				t.Fatalf("docs pseudo-base = %+v, want a negative addressable id and p1's not-built row", row)
+			}
+		}
+	}
+	if docsID == 0 {
+		t.Fatalf("bases = %+v, want a docs pseudo-base", rows)
+	}
+
+	for _, path := range []string{"/api/kb/index", "/api/kb/rebuild"} {
+		code, raw = designReq(t, app, admin, "POST", path,
+			map[string]any{"project_id": project.ID, "kb_id": docsID})
+		if code != fiber.StatusOK {
+			t.Fatalf("POST %s for docs = %d %s", path, code, raw)
+		}
+	}
+	if len(stub.rebuilds) != 2 || stub.rebuilds[0] != docsID || stub.rebuilds[1] != docsID {
+		t.Fatalf("enqueued writers = %v, want the docs id twice", stub.rebuilds)
+	}
+
+	for _, path := range []string{"/api/kb/index", "/api/kb/rebuild"} {
+		code, raw = designReq(t, app, admin, "POST", path,
+			map[string]any{"project_id": other.ID, "kb_id": docsID})
+		if code != fiber.StatusNotFound {
+			t.Fatalf("cross-project POST %s = %d %s, want 404", path, code, raw)
+		}
+	}
+	if len(stub.rebuilds) != 2 {
+		t.Fatalf("cross-project requests enqueued extra writers: %v", stub.rebuilds)
 	}
 }
