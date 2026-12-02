@@ -13,6 +13,13 @@ const COLD_PORT = Number(process.env.SENTIA_E2E_COLD_PORT || 8400)
 const COLD_BASE = `http://127.0.0.1:${COLD_PORT}`
 const COLD_DATA_DIR = '.e2e-onboard-data'
 const BIN = '/tmp/sentia-e2e/sentia'
+// S4.7: a second instance with the OpenAI-compatible stub configured as its
+// LLM. The plain instance above keeps the no-LLM (degraded) contract.
+const STUB_PORT = Number(process.env.SENTIA_E2E_STUB_PORT || 8401)
+const STUB_BASE = `http://127.0.0.1:${STUB_PORT}`
+const KB_PORT = Number(process.env.SENTIA_E2E_KB_PORT || 8402)
+const KB_BASE = `http://127.0.0.1:${KB_PORT}`
+const KB_DATA_DIR = '.e2e-kb-data'
 
 export default defineConfig({
   testDir: './e2e',
@@ -36,7 +43,9 @@ export default defineConfig({
       command: [
         'npm run build',
         `mkdir -p /tmp/sentia-e2e`,
+        `rm -f ${BIN}.ready`,
         `go build -o ${BIN} ../cmd/sentia`,
+        `touch ${BIN}.ready`,
         `rm -rf ${DATA_DIR}`,
         // SENTIA_NO_BOOT_SWEEP gates both processes that run the boot sequence: the demo
         // seed plants one deliberately-pending knowledge record for the pending-index
@@ -68,6 +77,33 @@ export default defineConfig({
       ].join(' && '),
       url: `${COLD_BASE}/`,
       timeout: 60_000,
+      reuseExistingServer: !process.env.CI,
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+    {
+      // OpenAI-compatible SSE stub. Native TS stripping keeps the script in one
+      // file with the scripted frames; no extra loader dependency.
+      command: `exec node --experimental-strip-types e2e/stubs/openaiSSE.ts --serve --port=${STUB_PORT}`,
+      url: `${STUB_BASE}/health`,
+      timeout: 60_000,
+      reuseExistingServer: !process.env.CI,
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+    {
+      // KB e2e instance: the same demo world, but llm.base/model/key are injected
+      // from the boot command and migrated into sys_core_settings on first serve.
+      command: [
+        `while [ ! -f ${BIN}.ready ]; do sleep 1; done`,
+        `rm -rf ${KB_DATA_DIR}`,
+        `SENTIA_NO_BOOT_SWEEP=1 ${BIN} demo --lang zhcn --data ${KB_DATA_DIR}`,
+        `SENTIA_NO_BOOT_SWEEP=1 SENTIA_LLM_BASE=${STUB_BASE}/v1 SENTIA_LLM_MODEL=stub-model SENTIA_LLM_KEY=stub-key exec ${BIN} serve --addr 127.0.0.1:${KB_PORT} --data ${KB_DATA_DIR}`,
+      ].join(' && '),
+      url: `${KB_BASE}/`,
+      timeout: 300_000,
       reuseExistingServer: !process.env.CI,
       cwd: fileURLToPath(new URL('.', import.meta.url)),
       stdout: 'pipe',
