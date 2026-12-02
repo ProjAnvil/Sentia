@@ -8,6 +8,8 @@ package chatbot
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,6 +23,7 @@ import (
 
 	"sentia/internal/agenttools"
 	"sentia/internal/embed"
+	"sentia/internal/kb"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
@@ -364,5 +367,139 @@ func TestAgentPolicyDenyHidesWrite(t *testing.T) {
 	st.DB().Model(&model.Feature{}).Where("title = ?", "Denied").Count(&n)
 	if n != 0 {
 		t.Fatal("denied write must not execute")
+	}
+}
+
+// acceptanceSearchEngine records the request the real kb.Service builds so the
+// A1 test can assert history and project scope without loading an engine.
+type acceptanceSearchEngine struct {
+	req     engine.SearchRequest
+	outcome engine.SearchOutcome
+}
+
+func (f *acceptanceSearchEngine) Search(_ context.Context, req engine.SearchRequest) (engine.SearchOutcome, error) {
+	f.req = req
+	return f.outcome, nil
+}
+
+// TestA1RetryPolicyUsesSearchHistoryEvidenceAndCitation covers acceptance A1:
+// the pronoun question reaches kbcli_search with the earlier turns as history,
+// the agent opens the exact evidence file and the answer carries [1]. A2 is
+// covered by the second turn in the same session.
+func TestA1RetryPolicyUsesSearchHistoryEvidenceAndCitation(t *testing.T) {
+	storage := t.TempDir()
+	docs := filepath.Join(storage, "kb", "P0001", "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	evidence := filepath.Join(docs, "retry.md")
+	if err := os.WriteFile(evidence, []byte("# Retry\nThe retry policy waits 200 milliseconds.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &scriptedModel{queue: []messages.Message{
+		toolCallMsg("kbcli_search", map[string]any{"query": "它用的什么重试策略？"}),
+		toolCallMsg("sentia_read_file", map[string]any{"path": evidence, "offset": 0, "limit": 5}),
+		messages.AI("The retry policy waits 200 milliseconds [1]."),
+		toolCallMsg("sentia_plan_workflow_run", map[string]any{"feature_key": "F0001", "prd_text": "Draft the retry workflow"}),
+		messages.AI("The workflow plan is ready."),
+	}}
+	b, st, u := agentFixture(t, m)
+	eng := &acceptanceSearchEngine{outcome: engine.SearchOutcome{
+		Hits: []engine.Hit{{
+			KB: "docs", ChunkID: "c1", Path: evidence, Source: "retry.md",
+			Lines: engine.LineRange{Start: 1, End: 2}, Text: "The retry policy waits 200 milliseconds.", Rank: 1,
+		}},
+		Stages: []engine.StageReport{{Name: engine.StageIndex}},
+	}}
+	svc := kb.NewService(st, eng, func(string) string { return filepath.Join(storage, "kb", "P0001") },
+		func() (language.ChatModel, error) { return &scriptedModel{}, nil })
+	turn := b.ForTurn(TurnContext{ProjectID: 1, StorageRoot: storage, Language: "zh"})
+	turn.KB = svc
+
+	sess := model.ChatSession{}
+	if err := st.DB().Create(&sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := turn.AppendMessage(sess.ID, "user", "What is the retry policy for the payments service?"); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn.AppendMessage(sess.ID, "assistant", "It waits 200 milliseconds."); err != nil {
+		t.Fatal(err)
+	}
+
+	feat := &model.Feature{ProjectID: 1, Title: "Workflow target", State: "draft"}
+	if err := st.CreateFeature(feat); err != nil {
+		t.Fatal(err)
+	}
+	if feat.Key != "F0001" {
+		t.Fatalf("fixture feature key = %q, want F0001", feat.Key)
+	}
+
+	var evidenceSeen []map[string]any
+	ev := &AgentEvents{OnEvidence: func(items []map[string]any) { evidenceSeen = items }}
+	ans, log, err := turn.RunAgentTurn(context.Background(), u, sess.ID, "它用的什么重试策略？", "req-a1", ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eng.req.Query != "它用的什么重试策略？" {
+		t.Fatalf("kbcli_search query = %q, want the user's original words for kbcli to rewrite", eng.req.Query)
+	}
+	var historyText string
+	for _, h := range eng.req.History {
+		historyText += h.Content + "\n"
+	}
+	if !strings.Contains(historyText, "payments service") || !strings.Contains(historyText, "200 milliseconds") {
+		t.Fatalf("kbcli_search history = %q, want the earlier turns for pronoun resolution", historyText)
+	}
+	if len(eng.req.KBs) == 0 || eng.req.KBs[0].ID != "docs" {
+		t.Fatalf("kbcli_search KB list = %+v, want the project docs KB", eng.req.KBs)
+	}
+	if !strings.Contains(ans.Text, "[1]") {
+		t.Fatalf("answer %q must carry evidence number [1]", ans.Text)
+	}
+	var searched, read, readContent bool
+	for _, entry := range log {
+		name, _ := entry["name"].(string)
+		if entry["type"] == "tool_start" && name == "kbcli_search" {
+			searched = true
+		}
+		if entry["type"] == "tool_start" && name == "sentia_read_file" {
+			read = true
+		}
+		if entry["type"] == "tool_end" && name == "sentia_read_file" {
+			content, _ := entry["content"].(string)
+			readContent = strings.Contains(content, "200 milliseconds")
+		}
+	}
+	if !searched || !read || !readContent {
+		t.Fatalf("event log = %+v, want kbcli_search then a successful evidence read", log)
+	}
+	if len(evidenceSeen) != 1 || evidenceSeen[0]["kb"] != "docs" || evidenceSeen[0]["path"] != evidence ||
+		evidenceSeen[0]["lines"] != "1-2" {
+		t.Fatalf("evidence payload = %+v, want a clickable docs citation with path and lines", evidenceSeen)
+	}
+
+	// A2: the next turn in the same session still reaches the existing workflow
+	// tools after the kbcli evidence turn.
+	ans2, log2, err := turn.RunAgentTurn(context.Background(), u, sess.ID, "起草一个工作流", "req-a2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans2.Confirmation != nil {
+		t.Fatal("a workflow preview turn must not surface a confirmation")
+	}
+	var planned bool
+	for _, entry := range log2 {
+		if entry["type"] == "tool_end" && entry["name"] == "sentia_plan_workflow_run" {
+			content, _ := entry["content"].(string)
+			if !strings.Contains(content, "plan for F0001") {
+				t.Fatalf("workflow tool result = %q, want the existing workflow preview", content)
+			}
+			planned = true
+		}
+	}
+	if !planned {
+		t.Fatalf("event log = %+v, want the workflow planning tool to run", log2)
 	}
 }

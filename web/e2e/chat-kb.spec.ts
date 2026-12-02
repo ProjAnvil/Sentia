@@ -1,32 +1,65 @@
 // S4.7 — chat with a seeded OpenAI-compatible SSE stub. This run uses a separate
 // Sentia instance whose llm.base/model/key are injected from the e2e boot data;
 // the ordinary e2e instance (no LLM) stays on the degraded path in chat.spec.ts.
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { authHeaders, login, PM, unwrap } from './helpers'
+import { evidenceFilePath } from './stubs/openaiSSE'
 
 const KB_BASE = 'http://127.0.0.1:8402'
+const STUB_BASE = 'http://127.0.0.1:8401'
+
+interface StubRequest {
+  messages?: { role: string; content?: unknown; tool_calls?: unknown }[]
+}
+
+async function pinProject(page: Page): Promise<{ h: Record<string, string>; projectId: number }> {
+  await login(page, PM)
+  const h = await authHeaders(page)
+  const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
+  const project = projects[0]
+  if (!project?.key) throw new Error('e2e boot data has no project key')
+  await page.evaluate(({ key, id }) => {
+    localStorage.setItem('sentia_project', key)
+    localStorage.setItem('sentia_projects_cache', JSON.stringify([{ id, key, name: key }]))
+  }, { key: String(project.key), id: Number(project.id) })
+  await page.goto('/chat')
+  return { h, projectId: Number(project.id) }
+}
+
+async function ask(page: Page, question: string) {
+  await page.locator('textarea[placeholder*="问点什么"]').fill(question)
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+}
+
+async function stubRequests(page: Page): Promise<StubRequest[]> {
+  const response = await page.request.get(`${STUB_BASE}/debug/requests`)
+  expect(response.ok(), 'stub request log is available').toBe(true)
+  return ((await response.json()) as { requests: StubRequest[] }).requests
+}
+
+function toolCalls(request: StubRequest): { name: string; arguments: string }[] {
+  const calls: { name: string; arguments: string }[] = []
+  for (const message of request.messages || []) {
+    for (const call of (message.tool_calls || []) as {
+      function?: { name?: string; arguments?: string }
+    }[]) {
+      if (call.function?.name) {
+        calls.push({ name: call.function.name, arguments: call.function.arguments || '{}' })
+      }
+    }
+  }
+  return calls
+}
 
 test.describe('chat with kbcli evidence stub', () => {
   test.use({ baseURL: KB_BASE })
 
   test('agent answer streams [1]/[2] after kbcli_search and sentia_grep tool calls', async ({ page }) => {
-    await login(page, PM)
-
-    // Pin a concrete project so kbcli_search is project-scoped (the tool refuses to guess).
-    const h = await authHeaders(page)
-    const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
-    const project = projects[0]
-    if (!project?.key) throw new Error('e2e boot data has no project key')
-    await page.evaluate(({ key, id }) => {
-      localStorage.setItem('sentia_project', key)
-      localStorage.setItem('sentia_projects_cache', JSON.stringify([{ id, key, name: key }]))
-    }, { key: String(project.key), id: Number(project.id) })
-    await page.reload()
-
-    await page.goto('/chat')
-    const box = page.locator('textarea[placeholder*="问点什么"]')
-    await box.fill('retry policy evidence')
-    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await pinProject(page)
+    await ask(page, 'retry policy evidence')
 
     // The stub's final answer is scripted around the two seeded evidence numbers.
     const answer = page.locator('.chat-start .chat-bubble').last()
@@ -37,8 +70,8 @@ test.describe('chat with kbcli evidence stub', () => {
 
     // Tool timeline keeps both calls on the existing SSE event names. It
     // collapses after the turn; expand the summary before asserting rows.
-    await page.getByTestId('tool-timeline-summary').click()
-    const timeline = page.getByTestId('tool-timeline')
+    await page.getByTestId('tool-timeline-summary').last().click()
+    const timeline = page.getByTestId('tool-timeline').last()
     await expect(timeline).toContainText('kbcli_search')
     await expect(timeline).toContainText('sentia_grep')
 
@@ -51,8 +84,112 @@ test.describe('chat with kbcli evidence stub', () => {
     await expect(drawer.getByTestId('citation-item').first()).toBeVisible()
   })
 
+  // A1: the Chinese pronoun question is asked after an earlier turn. The host
+  // keeps both turns as kbcli_search history (verified by the Go acceptance
+  // test); here the stub log proves the tool calls and the click-through works.
+  test('A1 pronoun question searches with history, reads evidence and cites it', async ({ page }) => {
+    const evidence = evidenceFilePath()
+    fs.mkdirSync(path.dirname(evidence), { recursive: true })
+    const docsRoot = path.join(path.dirname(evidence), '..', 'docs')
+    fs.mkdirSync(docsRoot, { recursive: true })
+    fs.writeFileSync(evidence, '# Retry policy\nThe retry policy waits two hundred milliseconds between attempts.\n')
+    fs.writeFileSync(path.join(docsRoot, 'project-notes.md'), 'Project documentation for retry handling.\n')
+    // kbcli searches every project KB at once; the docs KB needs a real index
+    // or the missing file fails the whole strict search before evidence exists.
+    execFileSync('go', ['run', './e2e/stubs/indexdocs', docsRoot], {
+      cwd: process.cwd(), stdio: 'pipe', timeout: 60_000,
+    })
+    await page.request.post(`${STUB_BASE}/debug/reset`)
+    const { h, projectId } = await pinProject(page)
+
+    // The stub final answer cites [1]/[2] regardless; a real indexed base is
+    // needed for the drawer to carry a clickable kbcli citation.
+    const name = `kb-a1-${Date.now()}`
+    const added = await page.request.post('/api/kb/bases', {
+      headers: h,
+      data: { project_id: projectId, name, root: path.dirname(evidence), origin: 'manual' },
+    })
+    expect(added.ok(), 'the evidence base was added').toBe(true)
+    const bases = await page.request.get(`/api/kb/bases?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const base = (bases as any[]).find((b) => b.name === name)
+    expect(base, 'the evidence base is listed').toBeTruthy()
+    const indexed = await page.request.post('/api/kb/index', {
+      headers: h,
+      data: { project_id: projectId, kb_id: base.id },
+    })
+    expect(indexed.ok(), 'the evidence base was indexed').toBe(true)
+    await expect
+      .poll(async () => {
+        const status = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+        return (status as any).statuses.find((s: any) => s.kb === `base-${base.id}`)?.status
+      }, { timeout: 30_000, message: 'evidence index reaches ready' })
+      .toBe('ready')
+
+    await ask(page, '支付服务的重试策略是什么？')
+    const firstAnswer = page.locator('.chat-start .chat-bubble').last()
+    await expect
+      .poll(async () => firstAnswer.innerText(), { timeout: 30_000, message: 'first answer should land' })
+      .toContain('[1]')
+
+    await ask(page, '它用的什么重试策略？')
+    const answer = page.locator('.chat-start .chat-bubble').last()
+    await expect
+      .poll(async () => answer.innerText(), { timeout: 30_000, message: 'A1 answer should land' })
+      .toContain('two hundred milliseconds')
+
+    const requests = await stubRequests(page)
+    const a1Requests = requests.filter((r) =>
+      (r.messages || []).some((m) => m.role === 'user' && String(m.content || '').includes('它用的什么重试策略？')))
+    expect(a1Requests.length, 'the pronoun turn reached the stub').toBeGreaterThan(0)
+    const calls = a1Requests.flatMap(toolCalls)
+    expect(calls.some((c) => c.name === 'kbcli_search'), 'kbcli_search was called for the pronoun question').toBe(true)
+    const read = calls.find((c) => c.name === 'sentia_read_file')
+    expect(read, 'the agent opened the evidence file').toBeTruthy()
+    expect(JSON.parse(read!.arguments).path, 'the read follows the evidence path').toBe(evidence)
+
+    const sessions = await page.request.get('/api/chat/sessions', { headers: h }).then(unwrap)
+    const sessionId = (sessions as any[])[0]?.id
+    expect(sessionId, 'a chat session exists').toBeTruthy()
+    const messages = await page.request.get(`/api/chat/sessions/${sessionId}/messages`, { headers: h }).then(unwrap)
+    const history = (messages as any[]).map((m) => String(m.content || '')).join('\n')
+    expect(history.includes('支付服务'), 'the earlier turn is persisted as kbcli history').toBe(true)
+    expect(history.includes('它用的什么重试策略？'), 'the pronoun turn is persisted').toBe(true)
+
+    await page.getByTestId('tool-timeline-summary').last().click()
+    const timeline = page.getByTestId('tool-timeline').last()
+    await expect(timeline).toContainText('kbcli_search')
+    await expect(timeline).toContainText('sentia_read_file')
+
+    await page.locator('[data-testid^="chat-cite-badge-"]').last().click()
+    const drawer = page.getByTestId('chat-retrieval-drawer')
+    const citation = drawer
+      .getByTestId('citation-item')
+      .filter({ has: page.locator('[data-testid="chat-kb-evidence"]') })
+      .first()
+    await expect(citation).toBeVisible()
+    await citation.locator('summary').click()
+    await citation.getByTestId('chat-kb-evidence-open').click()
+    await expect(page, 'the citation opens the knowledge-base page').toHaveURL(/\/knowledge-base\?.*kb=/)
+  })
+
+  // A2: a workflow request in the same chat keeps the existing workflow tool.
+  test('A2 workflow request still plans a run after KB evidence turns', async ({ page }) => {
+    await page.request.post(`${STUB_BASE}/debug/reset`)
+    await pinProject(page)
+    await ask(page, '帮我起草一个工作流')
+    const answer = page.locator('.chat-start .chat-bubble').last()
+    await expect
+      .poll(async () => answer.innerText(), { timeout: 30_000, message: 'workflow answer should land' })
+      .toContain('workflow plan is ready')
+
+    const calls = (await stubRequests(page)).flatMap(toolCalls)
+    expect(calls.some((c) => c.name === 'sentia_plan_workflow_run'), 'the workflow tool was called').toBe(true)
+    await page.getByTestId('tool-timeline-summary').last().click()
+    await expect(page.getByTestId('tool-timeline').last()).toContainText('sentia_plan_workflow_run')
+  })
+
   test('stub server answers only the OpenAI-compatible completions path', async ({ request }) => {
-    const response = await request.post('http://127.0.0.1:8401/v1/chat/completions', {
+    const response = await request.post(`${STUB_BASE}/v1/chat/completions`, {
       data: { model: 'stub-model', messages: [{ role: 'user', content: 'retry policy' }], stream: true },
     })
     expect(response.ok()).toBe(true)
