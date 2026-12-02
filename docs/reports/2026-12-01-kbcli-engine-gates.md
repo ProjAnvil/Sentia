@@ -236,3 +236,10 @@ no frontend source was touched" remains true for product source. The corrections
 above intentionally changed e2e specs and the OpenAI SSE stub, which are test
 assets, not the shipped frontend. Final truth: all acceptance and red-line
 tests pass with real-engine or scripted-model evidence; no weakenings remain.
+
+### Gate-report correction
+
+The earlier "make test — PASS" claim was stale at `3646692`: the error-code
+gate's comment rule failed on one pre-existing Chinese comment in
+`web/src/i18n/zh-CN.ts` (a code comment, not an i18n value). It is now an
+English comment, so `make test` ends with `lint-error-codes: PASS (4/4)`.
