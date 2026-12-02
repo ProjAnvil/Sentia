@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/language"
@@ -169,5 +170,23 @@ func TestServiceSearchFallsBackToChineseLocale(t *testing.T) {
 	}
 	if eng.req.Options.Language != engine.LangZh {
 		t.Fatalf("language = %q, want %q", eng.req.Options.Language, engine.LangZh)
+	}
+}
+
+// TestServiceStartDoesNotBlockCaller: the scheduler owns its own loop; the
+// process bootstrap must reach HTTP listen instead of parking in Start.
+func TestServiceStartDoesNotBlockCaller(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &Service{Scheduler: NewScheduler(nil, nil, nil, nil, nil)}
+	done := make(chan struct{})
+	go func() {
+		svc.Start(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Service.Start blocked the caller; the scheduler must run in its own goroutine")
 	}
 }

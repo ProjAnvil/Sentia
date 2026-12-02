@@ -53,7 +53,9 @@ func (s *Service) SetScheduler(sched *Scheduler) { s.Scheduler = sched }
 // scheduler is a pure search seam (tests).
 func (s *Service) Start(ctx context.Context) {
 	if s.Scheduler != nil {
-		s.Scheduler.Start(ctx)
+		// The scheduler owns a blocking ticker loop; the caller (process bootstrap)
+		// must return so the HTTP listener can start.
+		go s.Scheduler.Start(ctx)
 	}
 }
 
