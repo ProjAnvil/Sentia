@@ -8,6 +8,47 @@ import (
 	"sentia/internal/model"
 )
 
+// TestSetNodeStatusReturnsIncrementedSnapshotVersion guards the atomic UPDATE's
+// return contract: callers rely on the version to detect stale snapshots, so the
+// value returned must match the value persisted after each status change.
+func TestSetNodeStatusReturnsIncrementedSnapshotVersion(t *testing.T) {
+	s := kbOutboxStore(t)
+	project := &model.Project{Name: "wf-version"}
+	if err := s.DB().Create(project).Error; err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	f := &model.Feature{ProjectID: project.ID, Title: "wf version feature",
+		State: "draft", CreatedAt: Now(), UpdatedAt: Now()}
+	if err := s.DB().Create(f).Error; err != nil {
+		t.Fatalf("create feature: %v", err)
+	}
+	run, err := s.CreateRun(f.ID, 0, "tester")
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	for i, status := range []string{"running", "waiting_gate", "done"} {
+		want := i + 1
+		got, err := s.SetNodeStatus(run.ID, "B1", status, "", "")
+		if err != nil {
+			t.Fatalf("SetNodeStatus(%s): %v", status, err)
+		}
+		if got != want {
+			t.Errorf("SetNodeStatus(%s) version = %d, want %d", status, got, want)
+		}
+		node, err := s.GetNode(run.ID, "B1")
+		if err != nil {
+			t.Fatalf("GetNode: %v", err)
+		}
+		if node.SnapshotVer != want {
+			t.Errorf("persisted snapshot_version after %s = %d, want %d", status, node.SnapshotVer, want)
+		}
+		if node.Status != status {
+			t.Errorf("persisted status after %s = %q, want %q", status, node.Status, status)
+		}
+	}
+}
+
 // TestSetNodeStatusUnderConcurrentKBWrites pins the workflow gate-approval path
 // against SQLite's read-then-write snapshot upgrade failure. SetNodeStatus used
 // to read snapshot_version in a transaction and then UPDATE it; when the KB

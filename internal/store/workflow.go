@@ -345,21 +345,23 @@ func (s *Store) GetNode(runID int64, nodeID string) (*model.WorkflowNode, error)
 	return &n, nil
 }
 
-// SetNodeStatus updates node status and bumps the snapshot version, returning the new version number.
+// SetNodeStatus updates node status and bumps the snapshot version atomically,
+// returning the new version number.
+//
+// The increment lives inside the UPDATE rather than a SELECT-then-UPDATE
+// transaction: SQLite rejects a read-to-write snapshot upgrade immediately
+// with SQLITE_BUSY when another writer (for example the KB observer
+// materializing a post-commit change) commits between the two statements, and
+// busy_timeout does not apply to that upgrade. A single statement only needs
+// the write lock, which busy_timeout does cover, so gate approval survives
+// concurrent KB writes.
 func (s *Store) SetNodeStatus(runID int64, nodeID, status, outputJSON, errMsg string) (int, error) {
+	if outputJSON == "" {
+		outputJSON = "{}"
+	}
 	var ver int
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(`SELECT snapshot_version FROM app_flow_nodes WHERE run_id = ? AND node_id = ?`, runID, nodeID).
-			Scan(&ver).Error; err != nil {
-			return err
-		}
-		ver++
-		if outputJSON == "" {
-			outputJSON = "{}"
-		}
-		return tx.Exec(`UPDATE app_flow_nodes SET status=?, output_json=?, snapshot_version=?, error=?, updated_at=? WHERE run_id=? AND node_id=?`,
-			status, outputJSON, ver, errMsg, Now(), runID, nodeID).Error
-	})
+	err := s.db.Raw(`UPDATE app_flow_nodes SET status=?, output_json=?, snapshot_version=snapshot_version+1, error=?, updated_at=? WHERE run_id=? AND node_id=? RETURNING snapshot_version`,
+		status, outputJSON, errMsg, Now(), runID, nodeID).Scan(&ver).Error
 	return ver, err
 }
 
