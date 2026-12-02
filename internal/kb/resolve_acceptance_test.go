@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/ProjAnvil/kbcli/engine"
+	"github.com/projanvil/langchain-golang/core/language"
 
-	"sentia/internal/agenttools"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
@@ -45,47 +45,87 @@ func TestA9CrossDocumentAndCodeEvidenceIsOneGlobalList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kbs, err := KBsForProject(st, func(string) string { return root }, project.ID)
+	rootFn := func(string) string { return root }
+	kbs, err := KBsForProject(st, rootFn, project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(kbs) < 2 || kbs[0].ID != "docs" || kbs[1].ID != "base-"+itoa64ForTest(base.ID) {
 		t.Fatalf("KB list = %+v, want docs plus the analysis base", kbs)
 	}
-
-	docPath := filepath.Join(docs, "evidence.md")
-	codePath := filepath.Join(analysis, "evidence.md")
-	searcher := acceptanceSearcher{result: agenttools.KBSearchResult{Outcome: engine.SearchOutcome{
-		Hits: []engine.Hit{
-			{KB: "docs", ChunkID: "d1", Path: docPath, Source: "evidence.md", Lines: engine.LineRange{Start: 2, End: 2}, Text: "retry policy", Rank: 1},
-			{KB: "base-" + itoa64ForTest(base.ID), ChunkID: "c1", Path: codePath, Source: "evidence.md", Lines: engine.LineRange{Start: 2, End: 2}, Text: "retry policy implementation", Rank: 2},
-		},
-	}}}
-	entry := kbSearchEntry(t)
-	res, err := entry.Run(context.Background(), &agenttools.Deps{KB: searcher, ProjectID: project.ID},
-		map[string]any{"query": "retry policy"})
+	// Both indexes must be real and published; Service.Search skips an
+	// unbuilt KB, which would hide a missing global ranking.
+	if err := st.DB().Model(&model.KBIndex{}).Where("id > 0").Update("status", StatusReady).Error; err != nil {
+		t.Fatal(err)
+	}
+	real, err := engine.Open(engine.Options{AllowDownload: false})
 	if err != nil {
 		t.Fatal(err)
 	}
-	card := res.Card.(agenttools.KBSearchCard)
-	if len(card.Evidence) != 2 {
-		t.Fatalf("evidence = %+v, want one global list of two hits", card.Evidence)
-	}
-	want := []struct {
-		kb   string
-		path string
-		line string
-	}{
-		{"docs", docPath, "2"},
-		{"base-" + itoa64ForTest(base.ID), codePath, "2"},
-	}
-	for i, item := range want {
-		if card.Evidence[i]["kb"] != item.kb || card.Evidence[i]["path"] != item.path || card.Evidence[i]["lines"] != item.line {
-			t.Errorf("evidence[%d] = %+v, want %+v", i, card.Evidence[i], item)
+	defer func() { _ = real.Close() }()
+	for _, kb := range kbs {
+		if _, err := real.Index(context.Background(), kb, engine.IndexOptions{Profile: engine.ProfileCustom}, nil); err != nil {
+			t.Fatalf("Index %s: %v", kb.ID, err)
 		}
-		if _, err := os.Stat(item.path); err != nil {
-			t.Errorf("citation target %s is not a real file: %v", item.path, err)
+	}
+	if err := st.SetKBProjectSettings(project.ID, map[string]string{
+		"condense_enabled": "off", "query_translation": "off",
+		"rerank_enabled": "on", "rerank_type": "llm",
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	model := &scriptedRerankModel{rank: reverseRerank}
+	svc := NewService(st, real, rootFn, func() (language.ChatModel, error) { return model, nil })
+
+	res, err := svc.Search(context.Background(), project.ID, 0, "retry policy", "en")
+	if err != nil {
+		t.Fatalf("Service.Search: %v", err)
+	}
+
+	// One ranked list, not two per-KB lists: each hit names its own KB and
+	// points at a real file that the UI could open.
+	if len(res.Outcome.Hits) != 2 {
+		t.Fatalf("hits = %+v, want one global list of two hits", res.Outcome.Hits)
+	}
+	seen := map[string]string{}
+	for i, hit := range res.Outcome.Hits {
+		if hit.Rank != i+1 {
+			t.Errorf("hit %d rank = %d, want %d", i, hit.Rank, i+1)
 		}
+		seen[hit.KB] = hit.Path
+		if _, err := os.Stat(hit.Path); err != nil {
+			t.Errorf("citation target %s is not a real file: %v", hit.Path, err)
+		}
+	}
+	realDocs, err := filepath.EvalSymlinks(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realAnalysis, err := filepath.EvalSymlinks(analysis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPaths := map[string]string{
+		"docs":                           filepath.Join(realDocs, "evidence.md"),
+		"base-" + itoa64ForTest(base.ID): filepath.Join(realAnalysis, "evidence.md"),
+	}
+	for kb, path := range wantPaths {
+		if seen[kb] != path {
+			t.Errorf("path for %s = %q, want %q", kb, seen[kb], path)
+		}
+	}
+
+	var reranks int
+	for _, stage := range res.Stages {
+		if stage.Name == engine.StageRerank {
+			reranks++
+			if stage.Configured != "llm" || stage.Ran != "llm" || stage.Err != nil {
+				t.Errorf("rerank stage = %+v, want configured=llm, ran=llm and no fallback", stage)
+			}
+		}
+	}
+	if reranks != 1 || model.rerankCalls() != 1 {
+		t.Fatalf("rerank stages = %d, model calls = %d, want one global rerank", reranks, model.rerankCalls())
 	}
 }
 
