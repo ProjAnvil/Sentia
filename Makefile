@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web deps lint-error-codes build-windows release example example-serve integration-test integration-serve
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web cover-kbcli deps lint-error-codes build-windows release example example-serve integration-test integration-serve
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -117,6 +117,24 @@ cover: ## 语句覆盖率基线：写 coverage.out（已 gitignore），输出�
 
 cover-web: ## 前端单测覆盖率：vitest --coverage（@vitest/coverage-v8）
 	cd web && npm run test:unit:coverage
+
+# KB integration coverage gate (S5/kbcli engine): the packages this branch
+# directly touches. -count=1 is required so every test binary rewrites the
+# shared profile instead of replaying a cached result. The threshold is a
+# deliberate floor, not a target: pre-existing low-coverage cmd/sentia (25%)
+# and internal/sense (43%) are part of the changed set, so a high global number
+# would be unrealistic. 50% leaves headroom above the measured ~56% baseline
+# while still catching a large coverage regression.
+COVER_KBCLI_PKGS := ./internal/kb ./internal/kbengine ./internal/agenttools ./internal/store ./internal/server ./internal/chatbot ./internal/sense ./cmd/sentia
+COVER_KBCLI_MIN := 50
+
+cover-kbcli: ## KB integration coverage gate: changed packages + 50% total floor
+	go test -count=1 -coverprofile=coverage-kbcli.out $(COVER_KBCLI_PKGS)
+	@echo "---- KB integration statement coverage by package ----"
+	@awk 'NR>1 { split($$1, loc, ":"); n=split(loc[1], seg, "/"); pkg=seg[1]; for (i=2;i<n;i++) pkg=pkg "/" seg[i]; tot[pkg]+=$$2; if ($$3>0) cov[pkg]+=$$2 } END { for (p in tot) printf "%-42s %6.1f%%\n", p, 100*cov[p]/tot[p] }' coverage-kbcli.out | sort
+	@total=$$(go tool cover -func=coverage-kbcli.out | awk '/^total:/ {gsub("%","",$$3); print $$3}'); \
+	echo "TOTAL: $$total%"; \
+	awk -v total="$$total" -v min="$(COVER_KBCLI_MIN)" 'BEGIN { if (total+0 < min+0) { printf "FAIL: KB integration coverage %.1f%% < %.1f%%\n", total, min; exit 1 } printf "PASS: KB integration coverage %.1f%% >= %.1f%%\n", total, min }'
 
 # design-auto-perception P0 gate (plan Task 16): aggregate statement coverage of the
 # touched backend packages (perception / gitutil / server — server subsumes the
