@@ -311,7 +311,7 @@ func (s *Scheduler) syncIndexStates(ctx context.Context, projectID int64, result
 			break
 		}
 		kb := kbs[i]
-		row, err := s.indexForKB(kb)
+		row, err := s.indexForKB(kb, projectID)
 		if err != nil {
 			continue
 		}
@@ -447,9 +447,11 @@ func applyIndexInfo(row *model.KBIndex, root string, info engine.IndexInfo) {
 	}
 }
 
-// indexForKB locates the single index row behind a KB id. Manual bases carry
-// their base id in the KB id; the docs KB is found by its root path.
-func (s *Scheduler) indexForKB(kb engine.KB) (model.KBIndex, error) {
+// indexForKB locates the single index row behind a KB id, scoped to one
+// project. Manual bases carry their base id in the KB id; the docs KB is found
+// by its root path and owner. A row belonging to another project is never
+// written by this project's sync.
+func (s *Scheduler) indexForKB(kb engine.KB, projectID int64) (model.KBIndex, error) {
 	var row model.KBIndex
 	if id, ok := strings.CutPrefix(kb.ID, "base-"); ok {
 		baseID, err := strconv.ParseInt(id, 10, 64)
@@ -457,13 +459,13 @@ func (s *Scheduler) indexForKB(kb engine.KB) (model.KBIndex, error) {
 			return row, err
 		}
 		var base model.KBBase
-		if err := s.st.DB().Where("id = ?", baseID).First(&base).Error; err != nil {
+		if err := s.st.DB().Where("project_id = ? AND id = ?", projectID, baseID).First(&base).Error; err != nil {
 			return row, err
 		}
 		err = s.st.DB().Where("id = ?", base.IndexID).First(&row).Error
 		return row, err
 	}
-	err := s.st.DB().Where("root_path = ?", realKBRoot(kb.Root)).First(&row).Error
+	err := s.st.DB().Where("root_path = ? AND root_project_id = ?", realKBRoot(kb.Root), projectID).First(&row).Error
 	return row, err
 }
 

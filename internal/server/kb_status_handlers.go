@@ -27,9 +27,10 @@ func kbProjectFromBody(c *fiber.Ctx) (int64, error) {
 	return body.ProjectID, nil
 }
 
-// kbIndexForStatus resolves an engine KB id to its stored index row. Manual
-// bases carry their base id; the docs KB is found by its scanner key.
-func (s *Server) kbIndexForStatus(kbID string) (model.KBIndex, bool) {
+// kbIndexForStatus resolves an engine KB id to its stored index row within one
+// project. Manual bases carry their base id; the docs KB is identified by kind
+// and owner, never by kind alone: "docs" is not globally unique.
+func (s *Server) kbIndexForStatus(kbID string, projectID int64) (model.KBIndex, bool) {
 	var row model.KBIndex
 	if id, ok := strings.CutPrefix(kbID, "base-"); ok {
 		baseID, err := strconv.ParseInt(id, 10, 64)
@@ -37,7 +38,7 @@ func (s *Server) kbIndexForStatus(kbID string) (model.KBIndex, bool) {
 			return row, false
 		}
 		var base model.KBBase
-		if err := s.St.DB().Where("id = ?", baseID).First(&base).Error; err != nil {
+		if err := s.St.DB().Where("project_id = ? AND id = ?", projectID, baseID).First(&base).Error; err != nil {
 			return row, false
 		}
 		if err := s.St.DB().Where("id = ?", base.IndexID).First(&row).Error; err != nil {
@@ -45,7 +46,7 @@ func (s *Server) kbIndexForStatus(kbID string) (model.KBIndex, bool) {
 		}
 		return row, true
 	}
-	if err := s.St.DB().Where("kind = ?", kbID).First(&row).Error; err != nil {
+	if err := s.St.DB().Where("kind = ? AND root_project_id = ?", kbID, projectID).First(&row).Error; err != nil {
 		return row, false
 	}
 	return row, true
@@ -71,7 +72,7 @@ func (s *Server) handleKBStatus(c *fiber.Ctx) error {
 	}
 	views := kb.MapEngineStatus(states)
 	for i := range views {
-		if row, ok := s.kbIndexForStatus(states[i].KB); ok {
+		if row, ok := s.kbIndexForStatus(states[i].KB, projectID); ok {
 			views[i].MaterialHash = row.MaterialHash
 			views[i].IndexedHash = row.IndexedHash
 			views[i].LastError = row.LastError
@@ -162,7 +163,7 @@ func (s *Server) handleKBVerify(c *fiber.Ctx) error {
 	}
 	views := kb.MapEngineStatus(states)
 	for i := range views {
-		row, ok := s.kbIndexForStatus(states[i].KB)
+		row, ok := s.kbIndexForStatus(states[i].KB, projectID)
 		if !ok {
 			continue
 		}
