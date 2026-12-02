@@ -169,6 +169,48 @@ test.describe('kbcli knowledge base management', () => {
     })
   })
 
+  test('saves the project schedule and runs verify/materialize for that project', async ({ page }) => {
+    await openPage(page, ADMIN)
+    const h = await authHeaders(page)
+    const projectId = await projectIdOf(page)
+    const before = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const original = Number((before as any).interval_minutes)
+    const target = original === 12 ? 13 : 12
+
+    const status = page.locator('section[aria-label="索引状态"]')
+    const input = status.getByLabel('检查间隔（分钟）')
+    await expect(input, 'the input is seeded from GET /kb/status').toHaveValue(String(original))
+    await input.fill(String(target))
+    const put = page.waitForRequest((r) => r.url().includes('/api/kb/schedule') && r.method() === 'PUT')
+    await status.getByRole('button', { name: '保存间隔' }).click()
+    expect((await put).postDataJSON(), 'schedule save is project scoped').toMatchObject({
+      project_id: projectId, minutes: target,
+    })
+    await expect
+      .poll(async () => {
+        const after = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+        return Number((after as any).interval_minutes)
+      }, { message: 'the new interval is persisted' })
+      .toBe(target)
+
+    const verify = page.waitForRequest((r) => r.url().includes('/api/kb/verify') && r.method() === 'POST')
+    await status.getByRole('button', { name: '校验' }).click()
+    expect((await verify).postDataJSON(), 'verify is project scoped').toMatchObject({ project_id: projectId })
+
+    const materialize = page.waitForRequest((r) => r.url().includes('/api/kb/materialize') && r.method() === 'POST')
+    await status.getByRole('button', { name: '重新物化' }).click()
+    expect((await materialize).postDataJSON(), 'materialize is project scoped').toMatchObject({ project_id: projectId })
+
+    await input.fill(String(original))
+    await status.getByRole('button', { name: '保存间隔' }).click()
+    await expect
+      .poll(async () => {
+        const after = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+        return Number((after as any).interval_minutes)
+      }, { message: 'the original interval is restored' })
+      .toBe(original)
+  })
+
   test('owner, maintainer and lead can add but cannot delete', async ({ page }) => {
     await openPage(page, ADMIN)
     const h = await authHeaders(page)

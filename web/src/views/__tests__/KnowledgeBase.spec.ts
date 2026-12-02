@@ -29,6 +29,7 @@ import { currentProjectId, currentProjectKey, useProject } from '../../stores/pr
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
 const apiPost = api.post as unknown as ReturnType<typeof vi.fn>
+const apiPut = api.put as unknown as ReturnType<typeof vi.fn>
 const apiDelete = api.delete as unknown as ReturnType<typeof vi.fn>
 const toastMock = toast as unknown as ReturnType<typeof vi.fn>
 const confirmMock = confirmDialog as unknown as ReturnType<typeof vi.fn>
@@ -60,6 +61,7 @@ const statuses = [status('base-1'), status('base-2', { status: 'has_updates', ch
 // every existing assertion keeps its original data set.
 let basesPayload = bases
 let statusesPayload = statuses
+let intervalMinutes = 5
 const docsBase = base(-5, {
   name: 'docs', origin: 'system', kind: 'docs', root: '/data/kb/P0001/docs', status: 'has_updates',
 })
@@ -81,7 +83,7 @@ function getImpl(url: string, config: any = {}) {
   if (url === '/repos') return Promise.resolve({ data: [{ id: 1, name: 'core', project_id: pid, project_name: 'P1' }] })
   if (url === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: 'P1' }] })
   if (url === '/kb/bases') return Promise.resolve({ data: basesPayload })
-  if (url === '/kb/status') return Promise.resolve({ data: { statuses: statusesPayload, interval_minutes: 5 } })
+  if (url === '/kb/status') return Promise.resolve({ data: { statuses: statusesPayload, interval_minutes: intervalMinutes } })
   if (url === '/kb/discover') return Promise.resolve({ data: { candidates } })
   if (url === '/repos/scv') return Promise.resolve({ data: scv })
   return Promise.resolve({ data: [] })
@@ -104,10 +106,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   basesPayload = bases
   statusesPayload = statuses
+  intervalMinutes = 5
   currentProjectId.value = 1
   currentProjectKey.value = 'P0001'
   document.body.innerHTML = ''
   apiPost.mockResolvedValue({ data: {} })
+  apiPut.mockResolvedValue({ data: {} })
   apiDelete.mockResolvedValue({ data: {} })
   confirmMock.mockResolvedValue(true)
 })
@@ -264,6 +268,33 @@ describe('S4.3 knowledge base management sections', () => {
       apiPost.mock.calls.some(([u, body]: any[]) => u === '/kb/rebuild' && body?.project_id === 1 && body?.kb_id === -5),
       'rebuild uses the project-scoped docs id',
     ).toBe(true)
+    w.unmount()
+  })
+
+  it('saves the project schedule and runs verify/materialize for the current project', async () => {
+    intervalMinutes = 7
+    const w = mountPage()
+    await flushPromises()
+    const status = section(w, '索引状态')
+    const input = status.find('input[aria-label="检查间隔（分钟）"]')
+    expect(input.exists(), 'schedule input is rendered').toBe(true)
+    expect((input.element as HTMLInputElement).value, 'schedule starts from GET /kb/status').toBe('7')
+
+    await input.setValue('15')
+    await status.findAll('button').find((b: any) => b.text().includes('保存间隔'))!.trigger('click')
+    await flushPromises()
+    expect(apiPut.mock.calls.at(-1), 'schedule save uses the current project id').toEqual([
+      '/kb/schedule',
+      { project_id: 1, minutes: 15 },
+    ])
+
+    await section(w, '索引状态').findAll('button').find((b: any) => b.text().includes('校验'))!.trigger('click')
+    await flushPromises()
+    expect(apiPost.mock.calls.at(-1), 'verify is project scoped').toEqual(['/kb/verify', { project_id: 1 }])
+
+    await section(w, '索引状态').findAll('button').find((b: any) => b.text().includes('重新物化'))!.trigger('click')
+    await flushPromises()
+    expect(apiPost.mock.calls.at(-1), 'materialize is project scoped').toEqual(['/kb/materialize', { project_id: 1 }])
     w.unmount()
   })
 })
