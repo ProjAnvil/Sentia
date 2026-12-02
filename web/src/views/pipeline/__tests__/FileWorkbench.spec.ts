@@ -137,9 +137,9 @@ describe('FileWorkbench', () => {
     await toggle.trigger('click')
     expect(toggle.attributes('aria-pressed')).toBe('true')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 40)) // async wrapper + rAF-driven engine build
+    // The async wrapper and rAF-driven engine build have no fixed deadline.
+    await vi.waitFor(() => expect(w.findComponent({ name: 'MonacoView' }).exists()).toBe(true))
     const mv = w.findComponent({ name: 'MonacoView' })
-    expect(mv.exists()).toBe(true)
     expect(mv.props('mode')).toBe('diff')
     expect(mv.props('language')).toBe('go') // src/model.go → monaco 'go' language id
     w.unmount()
