@@ -455,6 +455,11 @@ export default {
     editedToast: 'Saved the {kind} document',
     deletedToast: 'Deleted the {kind} document',
     regenToast: 'Regenerated documents for {repo}',
+    // Chat evidence deep link (S4.6): the referenced path opens in a right-side subpage
+    evidence: {
+      title: 'Evidence · {kb}', kb: 'Knowledge base', path: 'Referenced path',
+      root: 'KB root', status: 'Index status',
+    },
     // kbcli engine (S4): project KB management, add flow, discovery and status
     manage: {
       title: 'Knowledge base management',

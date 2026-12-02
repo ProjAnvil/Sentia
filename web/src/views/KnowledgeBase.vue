@@ -73,7 +73,13 @@
                       </tr>
                     </thead>
                     <tbody>
-                      <tr v-for="b in baseRows" :key="b.id" :data-kb-id="b.id">
+                      <tr
+                        v-for="b in baseRows"
+                        :key="b.id"
+                        :data-kb-id="b.id"
+                        :data-evidence-selected="evidenceBase?.id === b.id ? 'true' : undefined"
+                        :class="{ 'ring-1 ring-primary': evidenceBase?.id === b.id }"
+                      >
                         <td class="max-w-40 truncate">{{ b.name }}</td>
                         <td>{{ b.origin }}</td>
                         <td>
@@ -281,6 +287,26 @@
         </template>
       </DetailPanel>
 
+      <!-- Evidence deep link from chat: right-side subpage, not a modal -->
+      <DetailPanel
+        :open="evidenceOpen"
+        :title="t('kb.evidence.title', { kb: evidenceBase?.name || evidenceKb })"
+        @close="evidenceOpen = false"
+      >
+        <template v-if="evidenceBase">
+          <dl class="grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
+            <dt class="text-base-content/50">{{ t('kb.evidence.kb') }}</dt>
+            <dd class="break-all">{{ evidenceBase.name }} <span class="badge badge-ghost badge-xs">{{ evidenceBase.origin }}</span></dd>
+            <dt class="text-base-content/50">{{ t('kb.evidence.path') }}</dt>
+            <dd class="break-all font-mono" data-testid="evidence-path">{{ evidencePath }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.evidence.root') }}</dt>
+            <dd class="break-all">{{ evidenceBase.root }}</dd>
+            <dt class="text-base-content/50">{{ t('kb.evidence.status') }}</dt>
+            <dd>{{ t(statusKey(statusFor(evidenceBase).status)) }}</dd>
+          </dl>
+        </template>
+      </DetailPanel>
+
       <!-- Search empty-result state: notice + clear (keeps the search box reachable above) -->
       <div v-if="!visibleRepos.length" class="card bg-base-100 shadow-sm">
         <div class="card-body items-center text-center gap-3 py-16">
@@ -423,7 +449,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
@@ -467,6 +493,7 @@ interface RepoMeta {
 
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const project = useProject()
 const auth = useAuth()
 onMounted(() => project.ensureLoaded())
@@ -644,6 +671,33 @@ const baseRows = computed(() => {
   const docs = kbBases.value.filter(isDocsBase)
   return [...kbBases.value.filter((b) => !isDocsBase(b)), ...docs]
 })
+
+// Chat's "Open source" link lands here as ?kb=&path=. Resolve the engine KB id
+// (docs, or base-N) against the bases that just loaded and open the referenced
+// path in the same right-side subpage pattern as the base details — never a modal.
+const evidenceKb = computed(() => String(route.query.kb || ''))
+const evidencePath = computed(() => String(route.query.path || ''))
+const evidenceBase = ref<KBBase | null>(null)
+const evidenceOpen = ref(false)
+watch(
+  [data, evidenceKb, evidencePath],
+  () => {
+    const kb = evidenceKb.value
+    if (!kb || !evidencePath.value) {
+      evidenceBase.value = null
+      evidenceOpen.value = false
+      return
+    }
+    const base = baseRows.value.find((b) =>
+      (kb === 'docs' && isDocsBase(b)) || kb === `base-${b.id}` || b.name === kb,
+    )
+    if (!base) return
+    evidenceBase.value = base
+    evidenceOpen.value = true
+  },
+  { immediate: true },
+)
+
 const kbStatuses = computed(() => data.value?.statuses || [])
 const discovered = computed(() => data.value?.candidates || [])
 // SCV analysis directories come from both known SCV homes; dedupe by real path.

@@ -457,6 +457,11 @@ export default {
     editedToast: '已保存 {kind} 文档',
     deletedToast: '已删除 {kind} 文档',
     regenToast: '已重新生成 {repo} 的文档',
+    // 聊天证据深链（S4.6）：引用路径在右侧子页展示
+    evidence: {
+      title: '证据 · {kb}', kb: '知识库', path: '引用路径',
+      root: '知识库根目录', status: '索引状态',
+    },
     // kbcli engine (S4): project KB management, add flow, discovery and status
     manage: {
       title: '知识库管理',

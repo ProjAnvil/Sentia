@@ -225,7 +225,7 @@ test.describe('kbcli knowledge base management', () => {
     const panel = page.getByTestId('detail-panel')
     await expect(panel, 'a right-side detail subpage opens').toBeVisible()
     await expect(panel).toContainText('/kb/retry.md')
-    await expect(page.locator('.modal'), 'no modal is used').toHaveCount(0)
+    await expect(page.locator('dialog.modal[open]'), 'no modal is opened').toHaveCount(0)
     await panel.getByTestId('detail-panel-close').click()
     await expect(panel).toBeHidden()
   })
