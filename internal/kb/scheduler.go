@@ -387,7 +387,7 @@ func (s *Scheduler) rebuildWorker(ctx context.Context) {
 // writer per KB is enforced by the same per-KB lock SyncNow uses for Update.
 func (s *Scheduler) runRebuild(ctx context.Context, req rebuildRequest) {
 	start := time.Now()
-	kb, row, err := s.kbByID(req.kbID)
+	kb, row, err := ResolveKBForProject(s.st, req.projectID, req.kbID)
 	if err != nil {
 		s.auditRebuild(req, "failed", 0, time.Since(start), err.Error())
 		return
@@ -470,19 +470,6 @@ func (s *Scheduler) indexForKB(kb engine.KB, projectID int64) (model.KBIndex, er
 	}
 	err := s.st.DB().Where("root_path = ? AND root_project_id = ?", realKBRoot(kb.Root), projectID).First(&row).Error
 	return row, err
-}
-
-func (s *Scheduler) kbByID(id int64) (engine.KB, model.KBIndex, error) {
-	var base model.KBBase
-	if err := s.st.DB().Where("id = ?", id).First(&base).Error; err != nil {
-		return engine.KB{}, model.KBIndex{}, err
-	}
-	var row model.KBIndex
-	if err := s.st.DB().Where("id = ?", base.IndexID).First(&row).Error; err != nil {
-		return engine.KB{}, model.KBIndex{}, err
-	}
-	kb := engine.KB{ID: "base-" + strconv.FormatInt(base.ID, 10), Root: row.RootPath}
-	return kb, row, nil
 }
 
 // lockKB serializes writes to one KB. The lock is per id, so a rebuild of one

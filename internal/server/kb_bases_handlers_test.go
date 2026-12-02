@@ -156,7 +156,7 @@ func TestKBBaseEndpointsPermissions(t *testing.T) {
 	}
 	for _, tc := range canRebuild {
 		code, raw := designReq(t, app, tc.token, "POST", "/api/kb/rebuild",
-			map[string]any{"project_id": project.ID, "kb_id": removeID(tc.name)})
+			map[string]any{"project_id": project.ID, "kb_id": removeID("lead")})
 		if code != fiber.StatusOK {
 			t.Fatalf("%s POST rebuild = %d %s", tc.name, code, raw)
 		}

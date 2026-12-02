@@ -1,7 +1,9 @@
 package kb
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 
@@ -52,6 +54,40 @@ func KBsForProject(st *store.Store, root func(string) string, projectID int64) (
 		})
 	}
 	return kbs, nil
+}
+
+// ResolveKBForProject resolves an addressable KB id within one project.
+// Positive ids are KBBase rows; negative ids are docs index rows, addressed by
+// -id so a docs pseudo-base can never collide with a real base. Both lookups
+// are scoped to projectID: another project's id reads as not found.
+func ResolveKBForProject(st *store.Store, projectID, id int64) (engine.KB, model.KBIndex, error) {
+	if projectID <= 0 || id == 0 || id == math.MinInt64 {
+		return engine.KB{}, model.KBIndex{}, errors.New("project_id and kb_id must identify one project KB")
+	}
+	if id > 0 {
+		var base model.KBBase
+		if err := st.DB().Where("project_id = ? AND id = ?", projectID, id).First(&base).Error; err != nil {
+			return engine.KB{}, model.KBIndex{}, err
+		}
+		var index model.KBIndex
+		if err := st.DB().Where("id = ?", base.IndexID).First(&index).Error; err != nil {
+			return engine.KB{}, model.KBIndex{}, err
+		}
+		return engine.KB{
+			ID:        "base-" + strconv.FormatInt(base.ID, 10),
+			Root:      index.RootPath,
+			IndexPath: indexPathFor(index.RootPath, index),
+		}, index, nil
+	}
+	var index model.KBIndex
+	if err := st.DB().Where("id = ? AND kind = ? AND root_project_id = ?", -id, "docs", projectID).First(&index).Error; err != nil {
+		return engine.KB{}, model.KBIndex{}, err
+	}
+	return engine.KB{
+		ID:        "docs",
+		Root:      index.RootPath,
+		IndexPath: indexPathFor(index.RootPath, index),
+	}, index, nil
 }
 
 // indexPathFor uses the index row's root as the index location. Sentia's

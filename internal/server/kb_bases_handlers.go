@@ -1,14 +1,26 @@
 package server
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
 
 	"sentia/internal/errcode"
+	"sentia/internal/kb"
 	"sentia/internal/model"
 )
+
+// kbBaseView is the management page's row for both a real base and the docs
+// pseudo-base. The docs row has no KBBase record, so it carries an addressable
+// negative id (-docs index id) and the index row's root/status/kind.
+type kbBaseView struct {
+	model.KBBase
+	Root   string `json:"root"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+}
 
 // handleListKBBases is the read side of the management page: the bases added
 // to one project, scoped by feature:read. Listing never touches an index —
@@ -25,20 +37,42 @@ func (s *Server) handleListKBBases(c *fiber.Ctx) error {
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	rows := make([]kbBaseView, 0, len(bases)+1)
+	// The docs KB is a system-registered pseudo-base, never a KBBase row. Its
+	// addressable id is the negation of its index id so it cannot collide with
+	// a real base id (spec §7.4).
+	var project model.Project
+	if err := s.St.DB().Select("key").Where("id = ?", projectID).First(&project).Error; err != nil {
+		return errcode.FailWrap(c, err, errcode.KB_NOT_FOUND)
+	}
+	key := project.Key
+	if key == "" {
+		key = fmt.Sprintf("P%04d", projectID)
+	}
+	docs, err := s.St.GetOrCreateKBIndex(s.docsKBRoot(key), projectID, "docs")
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	rows = append(rows, kbBaseView{
+		KBBase: model.KBBase{
+			ID:        -docs.ID,
+			ProjectID: projectID,
+			IndexID:   docs.ID,
+			Name:      "docs",
+			Origin:    "system",
+		},
+		Root:   docs.RootPath,
+		Kind:   "docs",
+		Status: docs.Status,
+	})
 	// The detail subpage needs the directory behind each base; the index row is
 	// shared, so the root comes from it, never from a denormalized base column.
-	rows := make([]struct {
-		model.KBBase
-		Root string `json:"root"`
-	}, 0, len(bases))
 	for _, base := range bases {
-		row := struct {
-			model.KBBase
-			Root string `json:"root"`
-		}{KBBase: base}
+		row := kbBaseView{KBBase: base, Kind: "user"}
 		var index model.KBIndex
 		if err := s.St.DB().Where("id = ?", base.IndexID).First(&index).Error; err == nil {
 			row.Root = index.RootPath
+			row.Status = index.Status
 		}
 		rows = append(rows, row)
 	}
@@ -56,15 +90,14 @@ func (s *Server) handleIndexKB(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if body.ProjectID <= 0 || body.KBID <= 0 {
+	if body.ProjectID <= 0 || body.KBID == 0 {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "project_id and kb_id are required")
 	}
 	u, err := s.requireProject(c, "kb:write", body.ProjectID)
 	if err != nil {
 		return err
 	}
-	var base model.KBBase
-	if err := s.St.DB().Where("id = ? AND project_id = ?", body.KBID, body.ProjectID).First(&base).Error; err != nil {
+	if _, _, err := kb.ResolveKBForProject(s.St, body.ProjectID, body.KBID); err != nil {
 		return errcode.FailWrap(c, err, errcode.KB_NOT_FOUND)
 	}
 	if s.KB == nil {
@@ -133,8 +166,8 @@ func (s *Server) handleDeleteKBBase(c *fiber.Ctx) error {
 }
 
 // handleRebuildKB accepts a manual full rebuild for one knowledge base. A
-// rebuild is enqueued, never started automatically; kb_id identifies which
-// base the operator asked to rebuild.
+// rebuild is enqueued, never started automatically; kb_id identifies a real
+// base or the docs pseudo-base, always within the requested project.
 func (s *Server) handleRebuildKB(c *fiber.Ctx) error {
 	var body struct {
 		ProjectID int64 `json:"project_id"`
@@ -143,12 +176,15 @@ func (s *Server) handleRebuildKB(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if body.KBID <= 0 {
+	if body.KBID == 0 {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM, "kb_id is required")
 	}
 	u, err := s.requireProject(c, "kb:write", body.ProjectID)
 	if err != nil {
 		return err
+	}
+	if _, _, err := kb.ResolveKBForProject(s.St, body.ProjectID, body.KBID); err != nil {
+		return errcode.FailWrap(c, err, errcode.KB_NOT_FOUND)
 	}
 	if s.KB == nil {
 		return errcode.Fail(c, errcode.KB_ENGINE_UNAVAILABLE)

@@ -9,6 +9,64 @@ import (
 	"sentia/internal/store"
 )
 
+func TestResolveKBForProjectResolvesDocsAndBasesByProject(t *testing.T) {
+	st, err := store.OpenPlain(t.TempDir()+"/resolve-id.db", nil)
+	if err != nil {
+		t.Fatalf("OpenPlain: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	first := &model.Project{Key: "P0001", Name: "First"}
+	second := &model.Project{Key: "P0002", Name: "Second"}
+	for _, p := range []*model.Project{first, second} {
+		if err := st.CreateProject(p); err != nil {
+			t.Fatalf("CreateProject: %v", err)
+		}
+	}
+	rootOf := func(key string) string { return filepath.Join(t.TempDir(), "kb", key) }
+	if _, err := KBsForProject(st, rootOf, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := KBsForProject(st, rootOf, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	base, err := st.AddKBBase(first.ID, "manual", t.TempDir(), "manual", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherBase, err := st.AddKBBase(second.ID, "other", t.TempDir(), "manual", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docsFirst, err := st.GetOrCreateKBIndex(filepath.Join(rootOf(first.Key), "docs"), first.ID, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	docs, row, err := ResolveKBForProject(st, first.ID, -docsFirst.ID)
+	if err != nil {
+		t.Fatalf("resolve docs id: %v", err)
+	}
+	if docs.ID != "docs" || row.ID != docsFirst.ID || row.RootProjectID != first.ID {
+		t.Fatalf("docs resolution = %+v row=%+v, want p1's docs index", docs, row)
+	}
+	real, row, err := ResolveKBForProject(st, first.ID, base.ID)
+	if err != nil {
+		t.Fatalf("resolve base id: %v", err)
+	}
+	if real.ID != fmt.Sprintf("base-%d", base.ID) || row.ID != base.IndexID {
+		t.Fatalf("base resolution = %+v row=%+v, want p1's base index", real, row)
+	}
+	if _, _, err := ResolveKBForProject(st, second.ID, -docsFirst.ID); err == nil {
+		t.Fatal("another project must not resolve p1's docs pseudo-base id")
+	}
+	if _, _, err := ResolveKBForProject(st, first.ID, otherBase.ID); err == nil {
+		t.Fatal("another project's base id must not resolve in p1")
+	}
+	if _, _, err := ResolveKBForProject(st, first.ID, 0); err == nil {
+		t.Fatal("zero id must be rejected")
+	}
+}
+
 func TestResolveKBsForProject(t *testing.T) {
 	st, err := store.OpenPlain(t.TempDir()+"/resolve.db", nil)
 	if err != nil {
