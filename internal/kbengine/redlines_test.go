@@ -276,6 +276,18 @@ func (e *redlineEngine) Index(context.Context, engine.KB, engine.IndexOptions, f
 	}
 	return engine.IndexInfo{BuiltAt: time.Now().UTC()}, nil
 }
+func (e *redlineEngine) started() chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.indexStart
+}
+
+func (e *redlineEngine) setChanged(paths ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.states[0].Changed = paths
+}
+
 func (e *redlineEngine) Search(context.Context, engine.SearchRequest) (engine.SearchOutcome, error) {
 	e.mu.Lock()
 	e.searchCalls++
@@ -329,7 +341,7 @@ func TestR5ConcurrentUpdateRebuildAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-eng.indexStart:
+	case <-eng.started():
 	case <-time.After(2 * time.Second):
 		t.Fatal("rebuild did not reach the writer")
 	}
@@ -344,7 +356,7 @@ func TestR5ConcurrentUpdateRebuildAndSearch(t *testing.T) {
 		t.Fatal("search waited for the rebuild")
 	}
 	close(eng.indexBlock)
-	eng.states[0].Changed = []string{"a.md"}
+	eng.setChanged("a.md")
 	if _, err := sched.SyncNow(ctx, 7); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +403,7 @@ func TestR6NoChangeDoesNotTouchIndex(t *testing.T) {
 		t.Fatal("an unchanged index file was rewritten")
 	}
 
-	eng.states[0].Changed = []string{"a.md"}
+	eng.setChanged("a.md")
 	if _, err := sched.SyncNow(context.Background(), 7); err != nil {
 		t.Fatal(err)
 	}
