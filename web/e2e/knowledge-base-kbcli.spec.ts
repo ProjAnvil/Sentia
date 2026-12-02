@@ -135,6 +135,40 @@ test.describe('kbcli knowledge base management', () => {
     await expect(page.locator('.toast-item').filter({ hasText: '已重建' })).toBeVisible()
   })
 
+  test('docs pseudo-base offers build/rebuild and status with the project-scoped id', async ({ page }) => {
+    await openPage(page, ADMIN)
+    const h = await authHeaders(page)
+    const projectId = await projectIdOf(page)
+    const bases = await page.request.get(`/api/kb/bases?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const docs = (bases as any[]).find((b) => b.kind === 'docs')
+    expect(docs, 'GET /kb/bases exposes the docs pseudo-base').toBeTruthy()
+    expect(Number(docs.id), 'the docs pseudo-base has a negative, project-scoped id').toBeLessThan(0)
+
+    const list = page.locator('section[aria-label="当前项目知识库"]')
+    const row = list.locator('tr', { hasText: 'docs' }).first()
+    await expect(row, 'the docs row is rendered').toBeVisible()
+    await expect(row.getByRole('button', { name: '建索引' })).toBeVisible()
+    await expect(row.getByRole('button', { name: '重建' })).toBeVisible()
+
+    const status = await page.request.get(`/api/kb/status?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const docsStatus = (status as any).statuses.find((s: any) => s.kb === 'docs')
+    expect(docsStatus, 'the docs KB has an engine status row').toBeTruthy()
+    const copy: Record<string, string> = {
+      not_built: '未构建', building: '构建中', updating: '更新中', ready: '就绪',
+      has_updates: '有更新', needs_rebuild: '需重建', failed: '失败',
+    }
+    await expect(row, 'the docs row shows the engine status').toContainText(copy[docsStatus.status])
+
+    const rebuild = page.waitForRequest((r) => r.url().includes('/api/kb/rebuild') && r.method() === 'POST')
+    await row.getByRole('button', { name: '重建' }).click()
+    await page.locator('dialog.modal[open]').getByRole('button', { name: '重建' }).click()
+    const request = await rebuild
+    expect(request.postDataJSON(), 'rebuild carries the docs pseudo-base id and project').toMatchObject({
+      project_id: projectId,
+      kb_id: Number(docs.id),
+    })
+  })
+
   test('owner, maintainer and lead can add but cannot delete', async ({ page }) => {
     await openPage(page, ADMIN)
     const h = await authHeaders(page)

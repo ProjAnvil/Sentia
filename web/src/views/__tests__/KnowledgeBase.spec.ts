@@ -56,6 +56,13 @@ const status = (kb: string, over: Record<string, any> = {}) => ({
 
 const bases = [base(1), base(2)]
 const statuses = [status('base-1'), status('base-2', { status: 'has_updates', changed_files: 3 })]
+// Per-test overrides for the docs pseudo-base fixture. Defaults stay unchanged so
+// every existing assertion keeps its original data set.
+let basesPayload = bases
+let statusesPayload = statuses
+const docsBase = base(-5, {
+  name: 'docs', origin: 'system', kind: 'docs', root: '/data/kb/P0001/docs', status: 'has_updates',
+})
 const candidates = [
   { path: '/home/me/.scv/analysis', source: 'home' },
   { path: '/data/scv/analysis', source: 'storage' },
@@ -73,8 +80,8 @@ function getImpl(url: string, config: any = {}) {
   if (url === '/kb') return Promise.resolve({ data: [{ repo_id: 1, repo_name: 'core', docs: [{ kind: 'README', content: '# core' }] }] })
   if (url === '/repos') return Promise.resolve({ data: [{ id: 1, name: 'core', project_id: pid, project_name: 'P1' }] })
   if (url === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: 'P1' }] })
-  if (url === '/kb/bases') return Promise.resolve({ data: bases })
-  if (url === '/kb/status') return Promise.resolve({ data: { statuses, interval_minutes: 5 } })
+  if (url === '/kb/bases') return Promise.resolve({ data: basesPayload })
+  if (url === '/kb/status') return Promise.resolve({ data: { statuses: statusesPayload, interval_minutes: 5 } })
   if (url === '/kb/discover') return Promise.resolve({ data: { candidates } })
   if (url === '/repos/scv') return Promise.resolve({ data: scv })
   return Promise.resolve({ data: [] })
@@ -95,6 +102,8 @@ const detail = () => document.querySelector('[data-testid="detail-panel"]') as H
 
 beforeEach(() => {
   vi.clearAllMocks()
+  basesPayload = bases
+  statusesPayload = statuses
   currentProjectId.value = 1
   currentProjectKey.value = 'P0001'
   document.body.innerHTML = ''
@@ -226,5 +235,35 @@ describe('S4.3 knowledge base management sections', () => {
     expect(toastMock.mock.calls.at(-1)?.[1], 'denial explains itself with a warning toast').toBe('warning')
     expect(apiPost.mock.calls.length, 'no write request is sent').toBe(0)
     ro.unmount()
+  })
+
+  it('renders the docs pseudo-base with build/rebuild/status using its project-scoped id', async () => {
+    basesPayload = [docsBase, ...bases]
+    statusesPayload = [status('docs', { status: 'has_updates', changed_files: 2 }), ...statuses]
+    const w = mountPage()
+    await flushPromises()
+    const list = section(w, '当前项目知识库')
+    const row = list.findAll('tr').find((tr: any) => tr.text().includes('docs'))!
+    expect(row.attributes('data-kb-id'), 'the docs row carries the negative pseudo-base id').toBe('-5')
+    expect(row.text(), 'the docs row shows the engine status, not a base-N fallback').toContain('有更新')
+    const actions = row.findAll('button').map((b: any) => b.text())
+    expect(actions.some((a: string) => a.includes('建索引')), 'docs offers a build action').toBe(true)
+    expect(actions.some((a: string) => a.includes('重建')), 'docs offers a rebuild action').toBe(true)
+    expect(actions.some((a: string) => a.includes('移除')), 'the system pseudo-base cannot be removed').toBe(false)
+
+    await row.findAll('button').find((b: any) => b.text().includes('建索引'))!.trigger('click')
+    await flushPromises()
+    expect(
+      apiPost.mock.calls.some(([u, body]: any[]) => u === '/kb/index' && body?.project_id === 1 && body?.kb_id === -5),
+      'build uses the project-scoped docs id',
+    ).toBe(true)
+    const freshRow = section(w, '当前项目知识库').findAll('tr').find((tr: any) => tr.text().includes('docs'))!
+    await freshRow.findAll('button').find((b: any) => b.text().includes('重建'))!.trigger('click')
+    await flushPromises()
+    expect(
+      apiPost.mock.calls.some(([u, body]: any[]) => u === '/kb/rebuild' && body?.project_id === 1 && body?.kb_id === -5),
+      'rebuild uses the project-scoped docs id',
+    ).toBe(true)
+    w.unmount()
   })
 })
