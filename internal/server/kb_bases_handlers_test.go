@@ -17,7 +17,9 @@ import (
 
 // kbBaseServiceStub keeps the rebuild route enqueueable in base-endpoint
 // tests without loading the engine.
-type kbBaseServiceStub struct{}
+type kbBaseServiceStub struct {
+	rebuilds []int64
+}
 
 func (*kbBaseServiceStub) Statuses(context.Context, int64, bool) ([]engine.KBStatus, error) {
 	return nil, nil
@@ -27,7 +29,10 @@ func (*kbBaseServiceStub) SyncNow(context.Context, int64) (kb.SyncResult, error)
 	return kb.SyncResult{}, nil
 }
 
-func (*kbBaseServiceStub) Rebuild(context.Context, int64, int64, int64) error { return nil }
+func (s *kbBaseServiceStub) Rebuild(_ context.Context, _, kbID, _ int64) error {
+	s.rebuilds = append(s.rebuilds, kbID)
+	return nil
+}
 
 // kbBaseTestUser creates a group user and, when role is non-empty, adds them
 // to the project with that project role.
@@ -187,6 +192,50 @@ func TestKBBaseEndpointsPermissions(t *testing.T) {
 	}
 	if !denied {
 		t.Error("expected rbac.denied audit to name material:write")
+	}
+}
+
+// TestKBRebuildRejectsInvalidProjectBeforeEnqueue pins the ownership gate on
+// the manual rebuild path: a missing/negative project id is a client error,
+// and another project's kb_id never reaches the writer queue.
+func TestKBRebuildRejectsInvalidProjectBeforeEnqueue(t *testing.T) {
+	s, st, app, admin := designTestApp(t)
+	stub := &kbBaseServiceStub{}
+	s.KB = stub
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	project := &model.Project{Name: "kb-rebuild-scope"}
+	if err := st.CreateProject(project); err != nil {
+		t.Fatal(err)
+	}
+	other := &model.Project{Name: "kb-rebuild-scope-other"}
+	if err := st.CreateProject(other); err != nil {
+		t.Fatal(err)
+	}
+	base, err := st.AddKBBase(project.ID, "owned", t.TempDir(), "manual", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, projectID := range []int64{0, -1} {
+		code, raw := designReq(t, app, admin, "POST", "/api/kb/rebuild",
+			map[string]any{"project_id": projectID, "kb_id": base.ID})
+		var parsed errcodeBody
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			t.Fatalf("decode rebuild response: %v (%s)", err, raw)
+		}
+		if code != fiber.StatusBadRequest || parsed.Code != "VALIDATION_INVALID_PARAM" {
+			t.Errorf("rebuild project_id=%d = %d %+v, want 400 VALIDATION_INVALID_PARAM", projectID, code, parsed)
+		}
+	}
+	code, raw := designReq(t, app, admin, "POST", "/api/kb/rebuild",
+		map[string]any{"project_id": other.ID, "kb_id": base.ID})
+	if code != fiber.StatusNotFound && code != fiber.StatusForbidden {
+		t.Errorf("cross-project rebuild = %d %s, want 404 or 403", code, raw)
+	}
+	if len(stub.rebuilds) != 0 {
+		t.Fatalf("invalid rebuilds reached the writer queue: %v", stub.rebuilds)
 	}
 }
 
