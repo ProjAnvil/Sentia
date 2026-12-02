@@ -145,8 +145,11 @@ test.describe('chat with kbcli evidence stub', () => {
     const searches = calls.filter((c) => c.name === 'kbcli_search')
     expect(searches.length, 'kbcli_search was called for the pronoun question').toBeGreaterThan(0)
     // The stub must not pre-generate the standalone question: the host sends
-    // the user's own words and the engine's condense stage resolves "it".
-    expect(JSON.parse(searches[0].arguments).query, 'kbcli_search carries the original pronoun query').toBe('它用的什么重试策略？')
+    // the user's own (possibly context-prefixed) words and the engine's
+    // condense stage resolves "it" against the stored history.
+    const searchQuery = JSON.parse(searches[0].arguments).query as string
+    expect(searchQuery.includes('它用的什么重试策略？'), 'kbcli_search carries the original pronoun question').toBe(true)
+    expect(searchQuery, 'the stub did not pre-generate the standalone query').not.toBe('支付服务的重试策略')
     const read = calls.find((c) => c.name === 'sentia_read_file')
     expect(read, 'the agent opened the evidence file').toBeTruthy()
     expect(JSON.parse(read!.arguments).path, 'the read follows the evidence path').toBe(evidence)
@@ -170,10 +173,12 @@ test.describe('chat with kbcli evidence stub', () => {
     })
     const stageEvents = persisted.filter((e: any) => e?.type === 'kb_stages')
     expect(stageEvents.length, 'kb_stages events were persisted').toBeGreaterThan(0)
-    const condense = stageEvents
+    const condenseStages = stageEvents
       .flatMap((e: any) => e.stages || [])
-      .find((s: any) => s?.name === 'condense')
-    expect(condense, 'the engine reported a condense stage').toBeTruthy()
+      .filter((s: any) => s?.name === 'condense')
+    expect(condenseStages.length, 'the engine reported a condense stage per turn').toBeGreaterThan(1)
+    const condense = condenseStages[condenseStages.length - 1]
+    expect(condense, 'the A1 turn reported a condense stage').toBeTruthy()
     expect(condense.configured, 'condense was configured on').toBe('on')
     expect(condense.ran, 'condense ran with the model, not a fallback').toBe('llm')
 

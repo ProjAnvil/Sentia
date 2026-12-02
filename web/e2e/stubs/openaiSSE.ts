@@ -96,6 +96,9 @@ export function scenarioOf(body: StubBody): Scenario {
 
 /** The phase is derived from the tool history, never from a global counter. */
 export function phaseOf(body: StubBody): Phase {
+  // A completion whose system prompt is kbcli's condense prompt is an answer,
+  // not an agent tool call: the engine needs the standalone query text.
+  if (isEngineCondense(body) || isEngineTranslation(body)) return 'answer'
   // Tool names also appear in the system prompt's tool manifest, so the phase
   // is keyed on the call ids this stub emitted (they come back as tool_call_id).
   const history = JSON.stringify(body.messages || [])
@@ -105,15 +108,39 @@ export function phaseOf(body: StubBody): Phase {
   return scenarioOf(body) === 'a2' ? 'plan' : 'search'
 }
 
-/** The query kbcli would receive after condensing the pronoun with history. */
-export function rewrittenQuery(body: StubBody): string {
-  const userText = (body.messages || []).filter((m) => m.role === 'user').map(messageText).join('\n')
-  return userText.includes('它') && userText.includes('支付服务')
-    ? '支付服务的重试策略'
-    : 'retry policy'
+// The engine's own condense prompt. When this stub sees it as the system
+// message it is answering kbcli, not the Sentia agent: reply with the
+// standalone query so the real engine performs anaphora resolution. The agent
+// still receives the user's original words in the kbcli_search tool call.
+const CONDENSE_SYSTEM_MARKERS = [
+  'Judge whether the current question can stand alone',
+  '判断「当前问题」脱离对话历史后是否仍能独立用于知识库检索',
+]
+const TRANSLATION_SYSTEM_MARKER = 'Translate the retrieval query into English.'
+const A1_CONDENSE_REWRITE = '支付服务的重试策略'
+
+function systemOf(body: StubBody): string {
+  return (body.messages || []).find((m) => m.role === 'system') ? String((body.messages || []).find((m) => m.role === 'system')!.content || '') : ''
+}
+
+function isEngineCondense(body: StubBody): boolean {
+  const system = systemOf(body)
+  return CONDENSE_SYSTEM_MARKERS.some((marker) => system.includes(marker))
+}
+
+function isEngineTranslation(body: StubBody): boolean {
+  return systemOf(body).includes(TRANSLATION_SYSTEM_MARKER)
+}
+
+/** The user's own words, passed to kbcli_search without a scripted rewrite. */
+export function originalQuery(body: StubBody): string {
+  const texts = (body.messages || []).filter((m) => m.role === 'user').map(messageText)
+  return texts[texts.length - 1] || 'retry policy'
 }
 
 function answerText(body: StubBody): string {
+  if (isEngineCondense(body)) return A1_CONDENSE_REWRITE
+  if (isEngineTranslation(body)) return originalQuery(body)
   if (scenarioOf(body) === 'a2') return A2_ANSWER
   if (scenarioOf(body) === 'a1') return A1_ANSWER
   if (scenarioOf(body) === 'a6') return A6_ANSWER
@@ -139,7 +166,7 @@ function nextCall(body: StubBody) {
       ? { pattern: 'retry', root: scvReposRoot(), limit: 2 }
       : { pattern: 'retry', limit: 2 }, 'call_sentia_grep')
   }
-  return toolCall('kbcli_search', { query: rewrittenQuery(body) }, 'call_kbcli_search')
+  return toolCall('kbcli_search', { query: originalQuery(body) }, 'call_kbcli_search')
 }
 
 /** Scripted frames for one chat-completions request. */
