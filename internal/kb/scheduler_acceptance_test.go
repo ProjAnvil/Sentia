@@ -20,15 +20,17 @@ import (
 // tests. Index can be held open so concurrent searches can be measured while a
 // manual rebuild owns the writer.
 type acceptanceEngine struct {
-	mu         sync.Mutex
-	states     []engine.KBStatus
-	outcome    engine.SearchOutcome
-	updates    int
-	indexes    int
-	searches   int
-	changed    []string
-	blockIndex chan struct{}
-	indexStart chan struct{}
+	mu          sync.Mutex
+	states      []engine.KBStatus
+	outcome     engine.SearchOutcome
+	updates     int
+	indexes     int
+	searches    int
+	changed     []string
+	blockIndex  chan struct{}
+	indexStart  chan struct{}
+	blockUpdate chan struct{}
+	updateStart chan struct{}
 }
 
 func (e *acceptanceEngine) Status(context.Context, []engine.KB, engine.StatusRequest) ([]engine.KBStatus, error) {
@@ -39,8 +41,16 @@ func (e *acceptanceEngine) Status(context.Context, []engine.KB, engine.StatusReq
 
 func (e *acceptanceEngine) Update(_ context.Context, _ engine.KB, _ string, _ string, _ func(engine.Progress)) (engine.IndexInfo, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.updates++
+	if e.updateStart != nil {
+		close(e.updateStart)
+		e.updateStart = nil
+	}
+	block := e.blockUpdate
+	e.mu.Unlock()
+	if block != nil {
+		<-block
+	}
 	return engine.IndexInfo{Chunks: 11, BuiltAt: time.Now().UTC(), Changed: 1}, nil
 }
 
@@ -98,6 +108,28 @@ func (e *acceptanceEngine) started() chan struct{} {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.indexStart
+}
+
+func (e *acceptanceEngine) holdUpdate() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.blockUpdate = make(chan struct{})
+	e.updateStart = make(chan struct{})
+}
+
+func (e *acceptanceEngine) releaseUpdate() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.blockUpdate != nil {
+		close(e.blockUpdate)
+		e.blockUpdate = nil
+	}
+}
+
+func (e *acceptanceEngine) updateStarted() chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.updateStart
 }
 
 func (e *acceptanceEngine) counts() (updates, indexes, searches int) {
@@ -295,5 +327,71 @@ func TestA14SpecFinalizedDuringRebuildIsSearchable(t *testing.T) {
 	}
 	if _, err := os.Stat(specPath); err != nil {
 		t.Fatalf("finalized spec is missing on disk: %v", err)
+	}
+}
+
+// TestA13ManualChangeUpdatesOneFileWithoutBlockingSearch covers acceptance A13:
+// the next check finds one changed file, applies one update, and retrieval
+// keeps reading a complete published version while the writer runs.
+func TestA13ManualChangeUpdatesOneFileWithoutBlockingSearch(t *testing.T) {
+	sched, _, _, _, root, kb := schedulerFixture(t)
+	eng := &acceptanceEngine{}
+	sched.engine = eng
+	if err := os.WriteFile(filepath.Join(root, "a.md"), []byte("old version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "b.md"), []byte("stable"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.md"), []byte("new version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	old := engine.SearchOutcome{Hits: []engine.Hit{{KB: kb.ID, ChunkID: "a", Text: "old version", Path: filepath.Join(root, "a.md")}}}
+	eng.setOutcome(old)
+	eng.set(schedulerStatusState(kb.ID, engine.KBReady, []string{"a.md"}))
+	eng.holdUpdate()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := sched.SyncNow(ctx, 7)
+		done <- err
+	}()
+	select {
+	case <-eng.updateStarted():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the changed file never reached engine.Update")
+	}
+
+	start := time.Now()
+	out, err := eng.Search(ctx, engine.SearchRequest{})
+	if err != nil {
+		t.Fatalf("search during update: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("search waited %v for the update writer", elapsed)
+	}
+	if len(out.Hits) != 1 || out.Hits[0].Text != "old version" {
+		t.Fatalf("search during update = %+v, want the complete old version", out.Hits)
+	}
+
+	eng.releaseUpdate()
+	if err := <-done; err != nil {
+		t.Fatalf("SyncNow: %v", err)
+	}
+	updates, indexes, _ := eng.counts()
+	if updates != 1 || indexes != 0 {
+		t.Fatalf("engine update/index calls = %d/%d, want 1/0", updates, indexes)
+	}
+
+	eng.setOutcome(engine.SearchOutcome{Hits: []engine.Hit{{KB: kb.ID, ChunkID: "a2", Text: "new version", Path: filepath.Join(root, "a.md")}}})
+	out, err = eng.Search(ctx, engine.SearchRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Hits) != 1 || out.Hits[0].Text != "new version" {
+		t.Fatalf("search after update = %+v, want the published new version", out.Hits)
 	}
 }
