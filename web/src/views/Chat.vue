@@ -239,12 +239,12 @@
           <p v-else-if="!liveCitations.length" class="text-sm text-base-content/50 py-4 text-center">{{ t('chat.citationsEmpty') }}</p>
           <details
             v-for="(c, j) in liveCitations"
-            :key="j"
+            :key="citationKey(c)"
             class="collapse collapse-arrow border border-base-300 bg-base-100"
             data-testid="citation-item"
           >
             <summary class="collapse-title text-sm font-medium py-2 min-h-0">
-              <span class="font-mono text-xs text-base-content/50">[{{ j + 1 }}]</span> {{ c.title || c.path }}
+              <span class="font-mono text-xs text-base-content/50">[{{ c.number ?? j + 1 }}]</span> {{ c.title || c.path }}
               <span class="badge badge-outline badge-xs ml-1">{{ c.entity_type || c.kb }}</span>
             </summary>
             <div v-if="isKBCitation(c)" class="collapse-content text-xs space-y-1">
@@ -326,7 +326,7 @@ import { jumpEntity } from '../ui/jump'
 import { cachedEntityKeyOf } from '../ui/entityKeys'
 import { renderMarkdown } from '../ui/markdown'
 import { useMermaidIn } from '../ui/useMermaid'
-import { useChatStream, staleIndexOf, type StreamCitation, type ToolEvent } from '../ui/useChatStream'
+import { useChatStream, staleIndexOf, mergeCitations, citationKey, type StreamCitation, type ToolEvent } from '../ui/useChatStream'
 import ToolTimeline from '../ui/chat/ToolTimeline.vue'
 import ConfirmCard from '../ui/chat/ConfirmCard.vue'
 import Cards from '../ui/chat/Cards.vue'
@@ -501,7 +501,9 @@ function turnHandlers(target: any) {
       scrollToBottom()
     },
     onMeta(citations: StreamCitation[]) {
-      liveCitations.value = citations
+      // Prep hits and tool evidence ride separate citations events: merge them
+      // so earlier rows survive later events.
+      liveCitations.value = mergeCitations(liveCitations.value, citations)
       citationsLoading.value = false
     },
     onToolEvent(ev: ToolEvent) {
@@ -524,7 +526,7 @@ function turnHandlers(target: any) {
         target.impacts = ans.impacts
         if (!target.content && ans.text) target.content = ans.text
       }
-      if (ans.citations?.length && liveCitations.value.length === 0) liveCitations.value = ans.citations
+      if (ans.citations?.length) liveCitations.value = mergeCitations(liveCitations.value, ans.citations)
       liveImpacts.value = ans.impacts || []
       citationsLoading.value = false
       if (ans.degraded) toast(t('chat.degradedToast'), 'warning')

@@ -12,9 +12,10 @@ import { i18n } from '../i18n'
 import { currentProjectId } from '../stores/project'
 
 export interface StreamCitation {
-  entity_type: string
-  entity_id: number
-  title: string
+  // Entity citations carry type/id; KB evidence carries number/kb/path instead.
+  entity_type?: string
+  entity_id?: number
+  title?: string
   excerpt?: string
   // kbcli evidence rides the same citations event (S3): number/kb/path/lines
   // are supplied by the engine, never reordered by the host.
@@ -24,6 +25,32 @@ export interface StreamCitation {
   lines?: string
   source?: string
   heading?: string
+}
+
+// Citations from one turn can arrive through several `citations` events (prep
+// hits, then tool evidence). Identify a row by its source (KB evidence) or its
+// entity (regular retrieval) so a later event merges into the existing row
+// instead of replacing the whole drawer. The ledger number stays attached to
+// the evidence even when its excerpt is refreshed.
+export function citationKey(c: StreamCitation): string {
+  if (c.kb || c.path) return `src:${c.kb || ''}|${c.path || ''}|${c.lines || ''}`
+  return `ent:${c.entity_type || ''}|${c.entity_id ?? 0}`
+}
+
+export function mergeCitations(existing: StreamCitation[], incoming: StreamCitation[]): StreamCitation[] {
+  const out = [...existing]
+  const position = new Map(out.map((c, i) => [citationKey(c), i]))
+  for (const citation of incoming) {
+    const key = citationKey(citation)
+    const at = position.get(key)
+    if (at === undefined) {
+      position.set(key, out.length)
+      out.push(citation)
+    } else {
+      out[at] = { ...out[at], ...citation }
+    }
+  }
+  return out
 }
 
 export interface StaleIndex {

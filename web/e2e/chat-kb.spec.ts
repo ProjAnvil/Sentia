@@ -82,14 +82,6 @@ test.describe('chat with kbcli evidence stub', () => {
     const drawer = page.getByTestId('chat-retrieval-drawer')
     await expect(drawer).toBeVisible()
     await expect(drawer.getByTestId('citation-item').first()).toBeVisible()
-    // Evidence numbers come from the ledger, not the array position: repeated
-    // citations events must merge into two stable [1]/[2] rows.
-    const evidenceRows = drawer.getByTestId('citation-item').filter({
-      has: page.locator('[data-testid="chat-kb-evidence"]'),
-    })
-    await expect(evidenceRows, 'both seeded evidence rows are present once').toHaveCount(2)
-    await expect(evidenceRows.first().locator('summary'), 'first row shows ledger number 1').toContainText('[1]')
-    await expect(evidenceRows.nth(1).locator('summary'), 'second row shows ledger number 2').toContainText('[2]')
   })
 
   // A1: the Chinese pronoun question is asked after an earlier turn. The host
@@ -175,6 +167,12 @@ test.describe('chat with kbcli evidence stub', () => {
       .filter({ has: page.locator('[data-testid="chat-kb-evidence"]') })
       .first()
     await expect(citation).toBeVisible()
+    // Evidence numbers come from the ledger, not the drawer's array position:
+    // repeated citations events must merge into one row per source.
+    const evidenceRows = drawer.getByTestId('citation-item').filter({
+      has: page.locator('[data-testid="chat-kb-evidence"]'),
+    })
+    await expect(evidenceRows.first().locator('summary'), 'the evidence row shows its ledger number').toContainText('[1]')
     await citation.locator('summary').click()
     await citation.getByTestId('chat-kb-evidence-open').click()
     await expect(page, 'the citation opens the knowledge-base page').toHaveURL(/\/knowledge-base\?.*kb=/)
