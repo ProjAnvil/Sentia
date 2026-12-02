@@ -467,6 +467,8 @@ export default {
       detailIndexPath: 'Index path', detailRevision: 'Revision', detailChunks: 'Chunks',
       detailBuiltAt: 'Built at', detailChangedFiles: 'Changed files', detailLastError: 'Last error',
       detailMaterialHash: 'Material hash', schedule: 'Check interval (minutes)',
+      saveSchedule: 'Save interval', errSchedule: 'Enter a positive interval in minutes',
+      verifyToast: 'Verification completed', materializeToast: 'Re-materialized {files} files for {features} features',
       syncNow: 'Sync now', verify: 'Verify', materialize: 'Re-materialize',
       rebuildConfirm: 'Rebuild the index of {name}?', removeConfirm: 'Remove knowledge base {name}?', indexToast: 'Built the index for {name}',
       updateToast: 'Updated {name}', rebuildToast: 'Rebuilt the index for {name}',

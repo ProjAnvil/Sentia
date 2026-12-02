@@ -224,6 +224,42 @@
                   </div>
                 </div>
               </template>
+              <!-- Project-wide KB operations (S4): schedule is read from GET /kb/status and
+                   written through PUT /kb/schedule; verify/materialize are explicit writes. -->
+              <div class="flex flex-wrap items-center gap-2 border-t border-base-200 pt-2">
+                <fieldset class="fieldset">
+                  <legend class="fieldset-legend">{{ t('kb.manage.schedule') }}</legend>
+                  <input
+                    v-model.number="scheduleMinutes"
+                    type="number"
+                    min="1"
+                    class="input input-bordered input-sm w-24"
+                    :aria-label="t('kb.manage.schedule')"
+                    :disabled="statusBusy"
+                  />
+                </fieldset>
+                <DeniedButton
+                  class="btn btn-sm"
+                  :denied="!canKbWrite"
+                  :denied-reason="writeDeniedText"
+                  :disabled="statusBusy"
+                  @click="doSaveSchedule"
+                >{{ t('kb.manage.saveSchedule') }}</DeniedButton>
+                <DeniedButton
+                  class="btn btn-sm"
+                  :denied="!canKbWrite"
+                  :denied-reason="writeDeniedText"
+                  :disabled="statusBusy"
+                  @click="doVerify"
+                >{{ t('kb.manage.verify') }}</DeniedButton>
+                <DeniedButton
+                  class="btn btn-sm"
+                  :denied="!canKbWrite"
+                  :denied-reason="writeDeniedText"
+                  :disabled="statusBusy"
+                  @click="doMaterialize"
+                >{{ t('kb.manage.materialize') }}</DeniedButton>
+              </div>
             </div>
           </section>
         </div>
@@ -392,7 +428,8 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import {
-  discoverKBs, getKBStatus, indexKB, listKBBases, listSCVRepos, rebuildKB, removeKBBase, syncKB,
+  discoverKBs, getKBStatus, indexKB, listKBBases, listSCVRepos, materializeKB, rebuildKB,
+  removeKBBase, setKBSchedule, syncKB, verifyKB,
   type KBBase, type KBStatusView, type KBDiscoverCandidate, type SCVResponse,
 } from '../api/kb'
 import { renderMarkdown } from '../ui/markdown'
@@ -461,6 +498,7 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
     meta: (repoList.data || []) as RepoMeta[],
     bases: bases.data || [],
     statuses: status.data?.statuses || [],
+    interval: status.data?.interval_minutes || 5,
     candidates: discovered.data?.candidates || [],
     scv: scv.data,
   }
@@ -640,6 +678,14 @@ const statusBadgeClass = (status: string) => ({
 const formatTime = (value: string) => (value ? new Date(value).toLocaleString() : '—')
 
 const kbBusy = ref<number | null>(null)
+// Project-wide operations share one busy flag; the per-base actions use kbBusy.
+const statusBusy = ref(false)
+const scheduleMinutes = ref(5)
+watch(
+  () => data.value?.interval,
+  (minutes) => { if (minutes) scheduleMinutes.value = minutes },
+  { immediate: true },
+)
 const adding = ref(false)
 const newKbRoot = ref('')
 const newKbName = ref('')
@@ -699,6 +745,52 @@ async function doSync() {
     // Interceptor already toasted
   } finally {
     kbBusy.value = null
+  }
+}
+
+async function doSaveSchedule() {
+  if (statusBusy.value || !canKbWrite.value) return
+  const minutes = Number(scheduleMinutes.value)
+  if (!Number.isInteger(minutes) || minutes <= 0) {
+    toast(t('kb.manage.errSchedule'), 'error')
+    return
+  }
+  statusBusy.value = true
+  try {
+    await setKBSchedule(project.projectId, minutes)
+    toast(t('kb.manage.scheduleToast'), 'success')
+    await reload()
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    statusBusy.value = false
+  }
+}
+
+async function doVerify() {
+  if (statusBusy.value || !canKbWrite.value) return
+  statusBusy.value = true
+  try {
+    const { data: result } = await verifyKB(project.projectId)
+    if (data.value && result?.statuses) data.value = { ...data.value, statuses: result.statuses }
+    toast(t('kb.manage.verifyToast'), 'success')
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    statusBusy.value = false
+  }
+}
+
+async function doMaterialize() {
+  if (statusBusy.value || !canKbWrite.value) return
+  statusBusy.value = true
+  try {
+    const { data: result } = await materializeKB(project.projectId)
+    toast(t('kb.manage.materializeToast', { features: result?.features ?? 0, files: result?.files ?? 0 }), 'success')
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    statusBusy.value = false
   }
 }
 

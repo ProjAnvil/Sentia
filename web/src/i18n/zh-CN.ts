@@ -469,6 +469,8 @@ export default {
       detailIndexPath: '索引路径', detailRevision: '版本', detailChunks: '分块数',
       detailBuiltAt: '构建时间', detailChangedFiles: '变更文件数', detailLastError: '最后错误',
       detailMaterialHash: '物料哈希', schedule: '检查间隔（分钟）',
+      saveSchedule: '保存间隔', errSchedule: '请输入正整数分钟数',
+      verifyToast: '校验完成', materializeToast: '已为 {features} 个业务需求重新物化 {files} 个文件',
       syncNow: '立即同步', verify: '校验', materialize: '重新物化',
       rebuildConfirm: '重建「{name}」的索引？', removeConfirm: '移除知识库「{name}」？', indexToast: '已为「{name}」建立索引',
       updateToast: '已更新「{name}」', rebuildToast: '已重建「{name}」的索引',
