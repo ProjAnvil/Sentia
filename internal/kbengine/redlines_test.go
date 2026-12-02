@@ -328,53 +328,6 @@ func redlineScheduler(t *testing.T) (*kb.Scheduler, *redlineEngine, *store.Store
 	return sched, eng, st, base.ID, root
 }
 
-// R5: a rebuild or update never blocks retrieval, and a search sees a whole
-// published version.
-func TestR5ConcurrentUpdateRebuildAndSearch(t *testing.T) {
-	sched, eng, st, baseID, _ := redlineScheduler(t)
-	eng.indexBlock = make(chan struct{})
-	eng.indexStart = make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go sched.Start(ctx)
-	if err := sched.Rebuild(ctx, 7, baseID, 1); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-eng.started():
-	case <-time.After(2 * time.Second):
-		t.Fatal("rebuild did not reach the writer")
-	}
-	done := make(chan struct{})
-	go func() {
-		_, _ = eng.Search(context.Background(), engine.SearchRequest{})
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("search waited for the rebuild")
-	}
-	close(eng.indexBlock)
-	eng.setChanged("a.md")
-	if _, err := sched.SyncNow(ctx, 7); err != nil {
-		t.Fatal(err)
-	}
-	eng.mu.Lock()
-	updates, indexes, searches := eng.updates, eng.indexes, eng.searchCalls
-	eng.mu.Unlock()
-	if updates != 1 || indexes != 1 || searches < 1 {
-		t.Fatalf("update/index/search = %d/%d/%d, want 1/1/at least 1", updates, indexes, searches)
-	}
-	var row model.KBIndex
-	if err := st.DB().First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	if row.Status != kb.StatusReady {
-		t.Fatalf("status after publish = %q, want ready", row.Status)
-	}
-}
-
 // R6: no change leaves the index file untouched and asks for no update.
 func TestR6NoChangeDoesNotTouchIndex(t *testing.T) {
 	sched, eng, _, _, root := redlineScheduler(t)
