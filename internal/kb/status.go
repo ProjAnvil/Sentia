@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/ProjAnvil/kbcli/engine"
+
+	"sentia/internal/store"
 )
 
 // Status names displayed for an engine index state (spec §7.3).
 const (
-	StatusNotBuilt     = "not_built"
+	StatusNotBuilt     = store.KBStatusNotBuilt
 	StatusBuilding     = "building"
 	StatusUpdating     = "updating"
 	StatusReady        = "ready"

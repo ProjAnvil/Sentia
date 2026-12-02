@@ -414,6 +414,15 @@ func TestA1RetryPolicyUsesSearchHistoryEvidenceAndCitation(t *testing.T) {
 	}}
 	svc := kb.NewService(st, eng, func(string) string { return filepath.Join(storage, "kb", "P0001") },
 		func() (language.ChatModel, error) { return &scriptedModel{}, nil })
+	// The acceptance engine has no real .kbvec; mark the docs index as built so
+	// the new not-built skip does not suppress this seeded retrieval.
+	docsIndex, err := st.GetOrCreateKBIndex(docs, 1, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&model.KBIndex{}).Where("id = ?", docsIndex.ID).Update("status", kb.StatusReady).Error; err != nil {
+		t.Fatal(err)
+	}
 	turn := b.ForTurn(TurnContext{ProjectID: 1, StorageRoot: storage, Language: "zh"})
 	turn.KB = svc
 

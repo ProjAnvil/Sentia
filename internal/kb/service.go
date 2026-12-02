@@ -117,9 +117,9 @@ func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query,
 	}, err
 }
 
-// searchableKBs applies the host's index states before a strict search. Only
-// not-built, needs-rebuild and failed indexes are skipped; building, updating
-// and has-updates keep searching the published version (spec §7.3).
+// searchableKBs applies the host's index states before a strict search. An
+// empty status counts as not-built, as do needs-rebuild and failed; building,
+// updating and has-updates keep searching the published version (spec §7.3).
 func searchableKBs(st *store.Store, kbs []engine.KB) ([]engine.KB, map[string]string, []string) {
 	rows := []model.KBIndex{}
 	if err := st.DB().Find(&rows).Error; err != nil {
@@ -136,8 +136,9 @@ func searchableKBs(st *store.Store, kbs []engine.KB) ([]engine.KB, map[string]st
 		row := byRoot[realKBRoot(kb.Root)]
 		statuses[kb.ID] = row.Status
 		switch row.Status {
-		case StatusNotBuilt:
-			notices = append(notices, "knowledge base "+kb.ID+" has no index yet; ask the project admin to build it")
+		case "", StatusNotBuilt:
+			// §7.3/R4: an empty status is an unbuilt index, not a usable one.
+			notices = append(notices, "knowledge base index not built: "+kb.ID+"; ask the project admin to build it")
 		case StatusNeedsRebuild:
 			notices = append(notices, "knowledge base "+kb.ID+" needs a manual full rebuild (index-affecting settings changed); skipped in this search")
 		case StatusFailed:

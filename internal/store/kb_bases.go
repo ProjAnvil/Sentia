@@ -6,6 +6,10 @@ import (
 	"sentia/internal/model"
 )
 
+// KBStatusNotBuilt is the initial state of a newly registered index row. A row
+// with no status at all means the same thing to search: no published index.
+const KBStatusNotBuilt = "not_built"
+
 // realKBRoot resolves a configured knowledge-base directory to its real path.
 // A directory owned by two projects must produce the same index key even when
 // one side reaches it through a symlink. A path that does not exist yet still
@@ -28,7 +32,7 @@ func (s *Store) GetOrCreateKBIndex(rootPath string, rootProjectID int64, kind st
 	root := realKBRoot(rootPath)
 	row := model.KBIndex{}
 	err := s.db.Where("root_path = ?", root).
-		Attrs(model.KBIndex{Kind: kind, RootProjectID: rootProjectID, RootPath: root}).
+		Attrs(model.KBIndex{Kind: kind, RootProjectID: rootProjectID, RootPath: root, Status: KBStatusNotBuilt}).
 		FirstOrCreate(&row).Error
 	return row, err
 }

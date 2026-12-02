@@ -325,7 +325,7 @@ func (s *Scheduler) syncIndexStates(ctx context.Context, projectID int64, result
 			row.LastError = strings.Join(state.Index.StaleFields, ",")
 			result.NeedsRebuild++
 		case state.State == engine.KBMissing:
-			row.Status = "not_built"
+			row.Status = StatusNotBuilt
 			row.LastError = ""
 		case state.State == engine.KBFailed:
 			row.Status = "failed"
