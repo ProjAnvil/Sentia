@@ -248,3 +248,67 @@ func TestKBStatusVerifyAndMaterialize(t *testing.T) {
 	}
 	kbAssertNoIndexFile(t, s.kbRoot("P0100"))
 }
+
+// TestKBStatusAndVerifyScopeDocsIndexByProject covers the status/verify paths:
+// "docs" is not a globally unique KB id, so the index row must be resolved by
+// both kind and project. A verify of project A must not touch project B.
+func TestKBStatusAndVerifyScopeDocsIndexByProject(t *testing.T) {
+	s, st, app, token, projectA, _, _ := kbStatusFixture(t)
+	projectB := &model.Project{Key: "P0101", Name: "kb-status-other"}
+	if err := st.DB().Create(projectB).Error; err != nil {
+		t.Fatalf("create project B: %v", err)
+	}
+	indexA := model.KBIndex{RootPath: t.TempDir(), Kind: "docs", RootProjectID: projectA,
+		MaterialHash: "a-material", IndexedHash: "a-indexed", Status: "ready"}
+	indexB := model.KBIndex{RootPath: t.TempDir(), Kind: "docs", RootProjectID: projectB.ID,
+		MaterialHash: "b-material", IndexedHash: "b-indexed", Status: "ready"}
+	for _, row := range []*model.KBIndex{&indexA, &indexB} {
+		if err := st.DB().Create(row).Error; err != nil {
+			t.Fatalf("create docs index: %v", err)
+		}
+	}
+	svc := s.KB.(*fakeKBStatusService)
+	svc.statuses = []engine.KBStatus{{KB: "docs", State: engine.KBReady, Index: engine.IndexInfo{Chunks: 4}}}
+
+	for _, tc := range []struct {
+		projectID int64
+		wantHash  string
+	}{
+		{projectA, "a-material"},
+		{projectB.ID, "b-material"},
+	} {
+		code, raw := designReq(t, app, token, "GET",
+			fmt.Sprintf("/api/kb/status?project_id=%d", tc.projectID), nil)
+		if code != 200 {
+			t.Fatalf("GET status for project %d = %d %s", tc.projectID, code, raw)
+		}
+		var status struct {
+			Statuses []kb.KBStatusView `json:"statuses"`
+		}
+		if err := json.Unmarshal([]byte(raw), &status); err != nil {
+			t.Fatalf("decode status: %v (%s)", err, raw)
+		}
+		if len(status.Statuses) != 1 || status.Statuses[0].MaterialHash != tc.wantHash {
+			t.Errorf("statuses for project %d = %+v, want material hash %q",
+				tc.projectID, status.Statuses, tc.wantHash)
+		}
+	}
+
+	code, raw := designReq(t, app, token, "POST", "/api/kb/verify", map[string]any{"project_id": projectA})
+	if code != 200 {
+		t.Fatalf("POST verify for project A = %d %s", code, raw)
+	}
+	var afterA, afterB model.KBIndex
+	if err := st.DB().First(&afterA, indexA.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().First(&afterB, indexB.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterA.Status != kb.StatusNeedsRebuild {
+		t.Errorf("project A docs status = %q, want needs_rebuild", afterA.Status)
+	}
+	if afterB.Status != "ready" || afterB.MaterialHash != "b-material" {
+		t.Errorf("project B docs row changed by project A verify: %+v", afterB)
+	}
+}
