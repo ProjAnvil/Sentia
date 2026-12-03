@@ -65,7 +65,7 @@ var moveMigrateItem = moveTreeItem
 // warnLogsItemSkipped is the skip notice for a failed logs move; a var seam
 // for the same tests.
 var warnLogsItemSkipped = func(src string, err error) {
-	logx.L().Warn("logs directory left at old root; will be recreated at new root", "src", src, "err", err)
+	logx.Component(logx.ComponentMigration).Warn("logs directory left at old root; will be recreated at new root", "src", src, "err", err)
 }
 
 // storageMigrationSlot is the in-memory migration state served by GET

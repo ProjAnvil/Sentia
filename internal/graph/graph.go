@@ -71,11 +71,11 @@ func (gr *Graph) loadSnapshotLocked() bool {
 	defer f.Close()
 	loaded, err := vectra.Load(f)
 	if err != nil {
-		logx.L().Warn("graph: snapshot corrupted, rebuilding")
+		logx.Component(logx.ComponentGraph).Warn("graph: snapshot corrupted, rebuilding")
 		return false
 	}
 	gr.g = loaded
-	logx.L().Info(fmt.Sprintf("graph: loaded from snapshot (%d nodes / %d edges)", loaded.NodeCount(), loaded.EdgeCount()))
+	logx.Component(logx.ComponentGraph).Info(fmt.Sprintf("graph: loaded from snapshot (%d nodes / %d edges)", loaded.NodeCount(), loaded.EdgeCount()))
 	return true
 }
 
@@ -243,7 +243,7 @@ func (gr *Graph) Refresh() {
 func (gr *Graph) rebuildLocked() {
 	g, err := gr.rebuild()
 	if err != nil {
-		logx.L().Error("graph: rebuild failed: " + err.Error())
+		logx.Component(logx.ComponentGraph).Error("graph: rebuild failed: " + err.Error())
 		return
 	}
 	old := gr.g
@@ -251,7 +251,7 @@ func (gr *Graph) rebuildLocked() {
 	if old != nil {
 		_ = old.Close()
 	}
-	logx.L().Info(fmt.Sprintf("graph: rebuilt (%d nodes / %d edges)", g.NodeCount(), g.EdgeCount()))
+	logx.Component(logx.ComponentGraph).Info(fmt.Sprintf("graph: rebuilt (%d nodes / %d edges)", g.NodeCount(), g.EdgeCount()))
 	gr.saveLocked()
 }
 

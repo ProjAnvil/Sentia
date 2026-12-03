@@ -602,11 +602,11 @@ func (s *Store) Seed() error {
 				}).Error; err != nil {
 					return err
 				}
-				logx.L().Info(fmt.Sprintf("store: template %s upgraded to v%d", t.kind, cur.Version+1))
+				logx.Component(logx.ComponentStore).Info(fmt.Sprintf("store: template %s upgraded to v%d", t.kind, cur.Version+1))
 			}
 		}
 	}
-	logx.L().Info("store: seed done")
+	logx.Component(logx.ComponentStore).Info("store: seed done")
 	return nil
 }
 

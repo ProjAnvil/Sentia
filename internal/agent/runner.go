@@ -99,7 +99,7 @@ func (r *Runner) Loop(ctx context.Context) {
 		}
 		p, err := r.St.ClaimPipeline(runnerID)
 		if err != nil {
-			logx.L().Error(fmt.Sprintf("[runner] claim pipeline failed: %v", err))
+			logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] claim pipeline failed: %v", err))
 		} else if p != nil {
 			r.runClaimed(ctx, p)
 			continue // try claiming the next one immediately (more may be queued)
@@ -118,7 +118,7 @@ func (r *Runner) Loop(ctx context.Context) {
 func (r *Runner) RunOnce(ctx context.Context) bool {
 	p, err := r.St.ClaimPipeline(runnerID)
 	if err != nil {
-		logx.L().Error(fmt.Sprintf("[runner] claim pipeline failed: %v", err))
+		logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] claim pipeline failed: %v", err))
 		return false
 	}
 	if p == nil {
@@ -132,14 +132,14 @@ func (r *Runner) RunOnce(ctx context.Context) bool {
 func (r *Runner) runClaimed(ctx context.Context, p *model.AgentPipeline) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			logx.L().Error(fmt.Sprintf("[runner] pipeline %d panic: %v\n%s", p.ID, rec, debug.Stack()))
+			logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] pipeline %d panic: %v\n%s", p.ID, rec, debug.Stack()))
 			msg := fmt.Sprintf("runner panic: %v", rec)
 			_ = r.St.UpdatePipelineStatus(p.ID, "failed", "", msg)
 			r.emit(p.ID, "system", msg, nil)
 		}
 	}()
 	if err := r.runOne(ctx, p); err != nil {
-		logx.L().Error(fmt.Sprintf("[runner] pipeline %d execution failed: %v", p.ID, err))
+		logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] pipeline %d execution failed: %v", p.ID, err))
 	}
 }
 
@@ -362,7 +362,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		// a resume after pause-during-coding must not lose the session.
 		OnSession: func(sessionID string) {
 			if err := r.St.SetPipelineSession(p.ID, sessionID); err != nil {
-				logx.L().Error(fmt.Sprintf("[runner] pipeline %d immediate session persistence failed: %v", p.ID, err))
+				logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] pipeline %d immediate session persistence failed: %v", p.ID, err))
 			}
 		},
 	})
@@ -502,7 +502,7 @@ func (r *Runner) sweepWorktrees() {
 	cutoff := time.Now().UTC().AddDate(0, 0, -days)
 	ids, err := r.St.TerminalPipelineIDsBefore(cutoff, 200)
 	if err != nil {
-		logx.L().Error(fmt.Sprintf("[runner] worktree sweep query failed: %v", err))
+		logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] worktree sweep query failed: %v", err))
 		return
 	}
 	for _, id := range ids {
@@ -511,10 +511,10 @@ func (r *Runner) sweepWorktrees() {
 			continue
 		}
 		if err := RemoveWorktree(&Worktree{Dir: wtDir}, true); err != nil {
-			logx.L().Error(fmt.Sprintf("[runner] worktree sweep: remove %s: %v", wtDir, err))
+			logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] worktree sweep: remove %s: %v", wtDir, err))
 			continue
 		}
-		logx.L().Info(fmt.Sprintf("[runner] worktree sweep: removed terminal pipeline %d worktree (retention %dd)", id, days))
+		logx.Component(logx.ComponentAgent).Info(fmt.Sprintf("[runner] worktree sweep: removed terminal pipeline %d worktree (retention %dd)", id, days))
 	}
 }
 
@@ -584,7 +584,7 @@ func (r *Runner) repoToken(repo *model.Repo) (string, error) {
 // surface DB-level faults as proper errors).
 func (r *Runner) setStage(p *model.AgentPipeline, status, stage string) {
 	if err := r.St.UpdatePipelineStatus(p.ID, status, stage, ""); err != nil {
-		logx.L().Error(fmt.Sprintf("[runner] pipeline %d status advance to %s/%s failed: %v", p.ID, status, stage, err))
+		logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] pipeline %d status advance to %s/%s failed: %v", p.ID, status, stage, err))
 	}
 }
 
@@ -599,7 +599,7 @@ func (r *Runner) emit(pipelineID int64, channel, text string, data map[string]an
 		payload = []byte(fmt.Sprintf(`{"text":%q,"data":{}}`, text))
 	}
 	if _, err := r.St.AppendEvent(pipelineID, channel, string(payload)); err != nil {
-		logx.L().Error(fmt.Sprintf("[runner] pipeline %d write %s event failed: %v", pipelineID, channel, err))
+		logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] pipeline %d write %s event failed: %v", pipelineID, channel, err))
 	}
 }
 
@@ -625,7 +625,7 @@ func (r *Runner) linkAutoDefects(p *model.AgentPipeline, report *TestReport) {
 		title := "[自动] 用例 " + c.Name + " 失败"
 		desc := fmt.Sprintf("流水线 #%d 测试阶段用例失败(耗时 %s)", p.ID, c.Duration)
 		if err := r.St.UpsertAutoDefect(p.ID, 0, title, desc, "", "", ""); err != nil {
-			logx.L().Error(fmt.Sprintf("[runner] pipeline %d auto defect %q failed: %v", p.ID, c.Name, err))
+			logx.Component(logx.ComponentAgent).Error(fmt.Sprintf("[runner] pipeline %d auto defect %q failed: %v", p.ID, c.Name, err))
 			continue
 		}
 		linked++

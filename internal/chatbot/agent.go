@@ -105,7 +105,7 @@ func (r *eventsRecorder) ToolEnd(name string, res agenttools.Result, denied bool
 		// Per-tool telemetry (agent-tools leftover #4): duration + denial shape in the
 		// structured log; Anthropic's monitoring loop reads these to retune schemas.
 		delete(r.started, name)
-		logx.L().Info("agent.tool",
+		logx.Component(logx.ComponentChatbot).Info("agent.tool",
 			slog.String("tool", name),
 			slog.Int64("ms", time.Since(t0).Milliseconds()),
 			slog.Bool("denied", denied))

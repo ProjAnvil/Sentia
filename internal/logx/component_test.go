@@ -6,6 +6,7 @@ package logx
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -218,6 +219,32 @@ func TestComponentNamesListsManagedComponents(t *testing.T) {
 		if !set[name] {
 			t.Fatalf("ComponentNames() missing %q: %v", name, got)
 		}
+	}
+}
+
+// TestComponentFatalLogsAndExits: component Fatal helpers write to the
+// component file and exit 1.
+func TestComponentFatalLogsAndExits(t *testing.T) {
+	reset(t)
+	dir := t.TempDir()
+	Setup(dir)
+	var code int
+	exit = func(c int) { code = c }
+	t.Cleanup(func() { exit = os.Exit })
+
+	ComponentFatal(ComponentCLI, "startup failed: ", io.EOF)
+	if code != 1 {
+		t.Fatalf("ComponentFatal exit code = %d (want 1)", code)
+	}
+	ComponentFatalf(ComponentCLI, "bad value %q", "x")
+
+	path := ActiveComponentFilePath(ComponentCLI)
+	raw := string(mustReadFile(t, path))
+	if !strings.Contains(raw, "startup failed: EOF") || !strings.Contains(raw, "bad value") {
+		t.Fatalf("component fatal file = %q", raw)
+	}
+	if !strings.Contains(raw, "component") || !strings.Contains(raw, ComponentCLI) {
+		t.Fatalf("fatal file missing component tag: %q", raw)
 	}
 }
 

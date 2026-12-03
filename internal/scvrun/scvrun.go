@@ -191,12 +191,12 @@ func (r *Runner) ensureConfig() {
 		return
 	}
 	if err := os.MkdirAll(r.Home, 0o755); err != nil {
-		logx.L().Error(fmt.Sprintf("scvrun: create scv home: %v", err))
+		logx.Component(logx.ComponentSCV).Error(fmt.Sprintf("scvrun: create scv home: %v", err))
 		return
 	}
 	cfg := []byte(`{"structure_analysis_enabled":true,"deep_analysis_enabled":false}`)
 	if err := os.WriteFile(path, cfg, 0o644); err != nil {
-		logx.L().Error(fmt.Sprintf("scvrun: write engine config: %v", err))
+		logx.Component(logx.ComponentSCV).Error(fmt.Sprintf("scvrun: write engine config: %v", err))
 	}
 }
 
@@ -219,7 +219,7 @@ func (r *Runner) Run(ctx context.Context, source, project string, force bool, on
 	// A linked entry never touches its target directory (repo remove
 	// semantics), so dropping the stale entry and retrying once is safe.
 	if err != nil && errors.Is(err, ErrNameExists) {
-		logx.L().Warn(fmt.Sprintf("scvrun: repos entry %s stale (%v); removing and retrying", project, err))
+		logx.Component(logx.ComponentSCV).Warn(fmt.Sprintf("scvrun: repos entry %s stale (%v); removing and retrying", project, err))
 		r.execAdmin("repo", "remove", project, "--confirm")
 		res, err = r.runOnce(ctx, source, project, force, onEvent)
 	}
@@ -297,7 +297,7 @@ func (r *Runner) runOnce(ctx context.Context, source, project string, force bool
 		}
 		var ev Event
 		if err := json.Unmarshal(line, &ev); err != nil {
-			logx.L().Warn(fmt.Sprintf("scvrun: undecodable event line: %v", err))
+			logx.Component(logx.ComponentSCV).Warn(fmt.Sprintf("scvrun: undecodable event line: %v", err))
 			continue
 		}
 		res.observe(ev)
@@ -390,7 +390,7 @@ func (r *Runner) execAdmin(args ...string) {
 	cmd := exec.Command(r.Binary, full...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		logx.L().Error(fmt.Sprintf("scvrun: %s: %v: %s", strings.Join(args, " "), err, bytes.TrimSpace(out)))
+		logx.Component(logx.ComponentSCV).Error(fmt.Sprintf("scvrun: %s: %v: %s", strings.Join(args, " "), err, bytes.TrimSpace(out)))
 	}
 }
 

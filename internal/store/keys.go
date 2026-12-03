@@ -53,7 +53,7 @@ func (s *Store) backfillKeysFor(e keys.Entry) error {
 			}
 		}
 		if len(ids) > 0 {
-			logx.L().Info(fmt.Sprintf("store: backfilled %d human keys onto %s", len(ids), e.Table))
+			logx.Component(logx.ComponentStore).Info(fmt.Sprintf("store: backfilled %d human keys onto %s", len(ids), e.Table))
 		}
 		return nil
 	})

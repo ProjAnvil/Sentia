@@ -68,11 +68,11 @@ func openStoreWithEmbedder(dataDir string, wire func(*store.Store) error) (*stor
 		go func() {
 			n, err := st.SweepPendingIndexRecords()
 			if err != nil {
-				logx.L().Error(fmt.Sprintf("[boot] knowledge index sweep failed: %v", err))
+				logx.Component(logx.ComponentCLI).Error(fmt.Sprintf("[boot] knowledge index sweep failed: %v", err))
 				return
 			}
 			if n > 0 {
-				logx.L().Info(fmt.Sprintf("[boot] knowledge index sweep: indexed %d pending archive record(s)", n))
+				logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("[boot] knowledge index sweep: indexed %d pending archive record(s)", n))
 			}
 		}()
 	}
@@ -92,7 +92,7 @@ func maybeRebuildDomain(st *store.Store, ver string) {
 	if ver == store.LocalEmbedderVersion {
 		return
 	}
-	logx.L().Info(fmt.Sprintf("embedder: rembed provider active, retrieval domain %s", ver))
+	logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("embedder: rembed provider active, retrieval domain %s", ver))
 	const from = store.LocalEmbedderVersion
 	if st.CountDomainChunks(ver) == 0 {
 		if src := st.CountDomainChunks(from); src > 0 {
@@ -102,10 +102,10 @@ func maybeRebuildDomain(st *store.Store, ver string) {
 				// domain empty again — the next restart retries cleanly. Local rows
 				// stay on disk; boot continues (log-and-continue, matching the probe
 				// sweep tone) with retrieval degraded in the new domain until then.
-				logx.L().Error(fmt.Sprintf("[boot] domain rebuild %s -> %s failed after %s: %v (retry on next restart)",
+				logx.Component(logx.ComponentCLI).Error(fmt.Sprintf("[boot] domain rebuild %s -> %s failed after %s: %v (retry on next restart)",
 					from, ver, time.Since(started), err))
 			} else {
-				logx.L().Info(fmt.Sprintf("[boot] domain rebuild %s -> %s: copied %d chunk(s) in %s",
+				logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("[boot] domain rebuild %s -> %s: copied %d chunk(s) in %s",
 					from, ver, src, time.Since(started)))
 			}
 		}

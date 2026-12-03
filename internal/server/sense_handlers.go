@@ -641,7 +641,7 @@ func LogScvStepFailure(scope string, repoID int64, stats map[string]any) {
 	if esc == nil {
 		return
 	}
-	logx.L().Error(fmt.Sprintf("%s: scv structure failed for repo %d: %v", scope, repoID, esc))
+	logx.Component(logx.ComponentSense).Error(fmt.Sprintf("%s: scv structure failed for repo %d: %v", scope, repoID, esc))
 }
 
 func fnvHash(a int64, b string) int64 {

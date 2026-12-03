@@ -314,7 +314,7 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 		// Error-level but non-blocking: the gate decision stands — a failed archive write must not block the flow, and
 		// saved rows with a failed index write stay indexed_at NULL for the compensation sweep.
 		if err := e.archiveFinalSpecs(run.FeatureID); err != nil {
-			logx.L().Error(fmt.Sprintf("[workflow] archive final specs (feature %d): %v", run.FeatureID, err))
+			logx.Component(logx.ComponentWorkflow).Error(fmt.Sprintf("[workflow] archive final specs (feature %d): %v", run.FeatureID, err))
 		}
 	}
 	// B5 plan review passed: finalize every shard's latest plan version (2026-11-20 ruling — plans
@@ -829,12 +829,12 @@ func (e *Engine) b4Spec(ctx context.Context, featureID, runID, focusSR int64) (m
 		switch {
 		case e.DocGen == nil:
 			engineUsed = engineTemplateDegraded
-			logx.L().Warn("[workflow] B4 superpowers engine configured but no generator wired; rendering templates")
+			logx.Component(logx.ComponentWorkflow).Warn("[workflow] B4 superpowers engine configured but no generator wired; rendering templates")
 		default:
 			docs, reason := e.genShardDocs(ctx, "spec", targets, feat.Title, report, nil)
 			if docs == nil {
 				engineUsed = engineTemplateDegraded
-				logx.L().Warn("[workflow] B4 superpowers generation degraded to templates: " + reason)
+				logx.Component(logx.ComponentWorkflow).Warn("[workflow] B4 superpowers generation degraded to templates: " + reason)
 			} else {
 				engineUsed = store.GenEngineSuperpowers
 				for _, sr := range targets {
@@ -1065,12 +1065,12 @@ func (e *Engine) b5Plan(ctx context.Context, featureID, runID int64) (map[string
 		switch {
 		case e.DocGen == nil:
 			engineUsed = engineTemplateDegraded
-			logx.L().Warn("[workflow] B5 superpowers engine configured but no generator wired; rendering templates")
+			logx.Component(logx.ComponentWorkflow).Warn("[workflow] B5 superpowers engine configured but no generator wired; rendering templates")
 		default:
 			docs, reason := e.genShardDocs(ctx, "plan", srs, feat.Title, "", specOf)
 			if docs == nil {
 				engineUsed = engineTemplateDegraded
-				logx.L().Warn("[workflow] B5 superpowers generation degraded to templates: " + reason)
+				logx.Component(logx.ComponentWorkflow).Warn("[workflow] B5 superpowers generation degraded to templates: " + reason)
 			} else {
 				engineUsed = store.GenEngineSuperpowers
 				for _, sr := range srs {
@@ -1461,7 +1461,7 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	var caseLines strings.Builder
 	writeCaseLines(&caseLines, cases)
 	if err := e.archiveReleasePkg(rel, pass, fail, caseLines.String()); err != nil {
-		logx.L().Error(fmt.Sprintf("[workflow] archive release pkg (release %d): %v", rel.ID, err))
+		logx.Component(logx.ComponentWorkflow).Error(fmt.Sprintf("[workflow] archive release pkg (release %d): %v", rel.ID, err))
 	}
 	return map[string]any{"release_id": rel.ID, "version": version,
 		"template": tplName, "template_version": tplVer}, nil

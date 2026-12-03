@@ -146,7 +146,7 @@ func MaybeAdoptLegacyDataDir(resolvedDataDir string) (bool, error) {
 			return false, err
 		}
 	}
-	logx.L().Info(fmt.Sprintf("adopted legacy data directory ./data → %s", resolvedDataDir))
+	logx.Component(logx.ComponentMigration).Info(fmt.Sprintf("adopted legacy data directory ./data → %s", resolvedDataDir))
 	return true, nil
 }
 

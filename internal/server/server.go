@@ -109,11 +109,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	}
 	// Migrate legacy homegrown A3 data (apis table) into Knot tables: idempotent; failure only warns, never blocks startup.
 	if err := knotapi.MigrateLegacyAPIs(st.DB()); err != nil {
-		logx.L().Error(fmt.Sprintf("server: legacy API data migration failed (rolled back, will retry next start): %v", err))
+		logx.Component(logx.ComponentMigration).Error(fmt.Sprintf("legacy API data migration failed (rolled back, will retry next start): %v", err))
 	}
 	// Backfill repo_groups associations (ADR 0003: one-time promotion of legacy same-name weak links into association rows; idempotent).
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
-		logx.L().Error(fmt.Sprintf("server: repo group association backfill failed: %v", err))
+		logx.Component(logx.ComponentMigration).Error(fmt.Sprintf("repo group association backfill failed: %v", err))
 	}
 	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvrun.Detect(dataDir),
 		scvEmbed: scvembed.New(scvembed.Deps{
@@ -803,9 +803,9 @@ func (s *Server) Run() error {
 	// previous process are marked failed — otherwise the running row never resolves and the re-entry-guard
 	// NOT EXISTS of EnqueuePerception would 409 that repo forever. Runs before the consumer starts.
 	if n, err := s.St.FailStalePerceptions(); err != nil {
-		logx.L().Error(fmt.Sprintf("perception: startup sweep failed: %v", err))
+		logx.Component(logx.ComponentPerception).Error(fmt.Sprintf("startup sweep failed: %v", err))
 	} else if n > 0 {
-		logx.L().Warn(fmt.Sprintf("perception: startup sweep — %d stale crashed tasks set to failed (interrupted by process restart)", n))
+		logx.Component(logx.ComponentPerception).Warn(fmt.Sprintf("startup sweep marked %d stale crashed tasks as failed (interrupted by process restart)", n))
 	}
 	// Task 9: wire up the perception consumer — run = RunPerception (InProcess shares the same MCP
 	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the

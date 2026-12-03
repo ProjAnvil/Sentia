@@ -100,7 +100,7 @@ func (g *superpowersDocGen) GenerateDoc(ctx context.Context, in workflow.DocGenI
 			// Progress bridge: keep node-level visibility without a pipeline identity
 			// (events land in the server log; the workflows drawer shows the doc result).
 			if channel == "system" {
-				logx.L().Info(fmt.Sprintf("docgen[%s]: %s", in.Kind, text))
+				logx.Component(logx.ComponentDocgen).Info(fmt.Sprintf("docgen[%s]: %s", in.Kind, text))
 			}
 		},
 	})

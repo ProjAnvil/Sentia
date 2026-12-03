@@ -935,7 +935,7 @@ func (s *Server) ensureDefaultSDDPlugin() {
 		if existing.Enabled {
 			return // already installed and on
 		}
-		logx.L().Info("default SDD plugin present but disabled; keeping the admin decision")
+		logx.Component(logx.ComponentServer).Info("default SDD plugin present but disabled; keeping the admin decision")
 		return
 	}
 	// Find-or-create by name (review 2026-11-19): a name column without a unique index must not
@@ -945,7 +945,7 @@ func (s *Server) ensureDefaultSDDPlugin() {
 	if existing, ferr := s.St.FindRegistryByName(name); ferr == nil && existing != nil {
 		reg = existing
 	} else if err := s.St.CreateRegistry(reg); err != nil {
-		logx.L().Warn(fmt.Sprintf("default SDD plugin registry seed failed (retry on next start): %v", err))
+		logx.Component(logx.ComponentServer).Warn(fmt.Sprintf("default SDD plugin registry seed failed (retry on next start): %v", err))
 		return
 	} else {
 		created = true
@@ -953,16 +953,16 @@ func (s *Server) ensureDefaultSDDPlugin() {
 	_ = created
 	rev, err := s.resolveRegistryHead(reg)
 	if err != nil {
-		logx.L().Warn(fmt.Sprintf("default SDD plugin rev resolution failed (offline? retry on next start): %v", err))
+		logx.Component(logx.ComponentServer).Warn(fmt.Sprintf("default SDD plugin rev resolution failed (offline? retry on next start): %v", err))
 		return
 	}
 	item := &model.PluginItem{Name: name, RegistryID: reg.ID, SourceType: "git", Rev: rev, Enabled: true, InstalledBy: "system"}
 	if err := s.St.UpsertPlugin(item); err != nil {
-		logx.L().Warn(fmt.Sprintf("default SDD plugin install failed (retry on next start): %v", err))
+		logx.Component(logx.ComponentServer).Warn(fmt.Sprintf("default SDD plugin install failed (retry on next start): %v", err))
 		return
 	}
 	s.St.Audit(0, "system", "plugin.install", "plugin", item.ID, fmt.Sprintf("%s(git) rev=%s [default SDD seed]", name, rev))
-	logx.L().Info(fmt.Sprintf("default SDD plugin installed: %s@%s", name, rev))
+	logx.Component(logx.ComponentServer).Info(fmt.Sprintf("default SDD plugin installed: %s@%s", name, rev))
 }
 
 // resolvePluginRev normalizes the rev pin of market/git plugins: empty or "HEAD" resolves to the

@@ -118,7 +118,7 @@ func (s *Store) SweepPendingIndexRecords() (n int, err error) {
 	}
 	for i := range pending {
 		if err := s.IndexKnowledgeRecord(&pending[i]); err != nil {
-			logx.L().Error(fmt.Sprintf("[store] SweepPendingIndexRecords: record %d: %v", pending[i].ID, err))
+			logx.Component(logx.ComponentStore).Error(fmt.Sprintf("[store] SweepPendingIndexRecords: record %d: %v", pending[i].ID, err))
 			continue
 		}
 		n++

@@ -261,9 +261,9 @@ func Respond(c *fiber.Ctx, err error) error {
 	// client turnover (a stale localStorage token after a reseed/restart fires three
 	// 401s per reload until re-login) — Warn keeps the error stream for real faults.
 	if code == AUTH_UNAUTHENTICATED {
-		logx.L().Warn("request error", attrs...)
+		logx.Component(logx.ComponentErrcode).Warn("request error", attrs...)
 	} else {
-		logx.L().Error("request error", attrs...)
+		logx.Component(logx.ComponentErrcode).Error("request error", attrs...)
 	}
 	if jerr := c.Status(status).JSON(body); jerr != nil {
 		return jerr
@@ -381,7 +381,7 @@ func lookup(code Code) registration {
 func formatTemplate(code Code, template string, args ...any) string {
 	n := len(placeholderRe.FindAllString(template, -1))
 	if n != len(args) {
-		logx.L().Warn("errcode: template arg mismatch",
+		logx.Component(logx.ComponentErrcode).Warn("errcode: template arg mismatch",
 			"code", string(code), "placeholders", n, "args", len(args))
 		if n == 0 {
 			return template + ": " + fmt.Sprint(args...)

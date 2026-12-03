@@ -216,12 +216,12 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	}
 	if err := s.materializeRepoCopy(&body.Repo, body.Token); err != nil {
 		if delErr := s.St.DeleteRepo(body.Repo.ID); delErr != nil {
-			logx.L().Error(fmt.Sprintf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr))
+			logx.Component(logx.ComponentSense).Error(fmt.Sprintf("repo %d registration rollback failed (orphaned row remains, repoLocalPath backfill can still materialize it): %v", body.Repo.ID, delErr))
 		}
 		// Never leave this registration's dir behind; RemoveAll on a link unlinks only the link
 		// (the linked original tree is untouched).
 		if rmErr := os.RemoveAll(s.repoDir(body.Repo.ID)); rmErr != nil {
-			logx.L().Error(fmt.Sprintf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr))
+			logx.Component(logx.ComponentSense).Error(fmt.Sprintf("repo %d registration dir cleanup failed: %v", body.Repo.ID, rmErr))
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errcode.Fail(c, errcode.REPO_CLONE_TIMEOUT, body.Repo.URL)
@@ -244,7 +244,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		defer func() { <-senseSem }()
 		stats, err := s.SenseRepo(repoID, false, "")
 		if err != nil {
-			logx.L().Error(fmt.Sprintf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err))
+			logx.Component(logx.ComponentSense).Error(fmt.Sprintf("repo %d auto-perception after registration failed (manual scan can retry): %v", repoID, err))
 			return
 		}
 		// SCV failures are partial success — logged here, never fatal (D-2 surfaces them later).
@@ -390,14 +390,14 @@ func runSenseLoop(ctx context.Context, d senseLoopDeps) {
 		}
 		repos, err := d.repos()
 		if err != nil {
-			logx.L().Error(fmt.Sprintf("sense loop: repo list failed (next round retries): %v", err))
+			logx.Component(logx.ComponentSense).Error(fmt.Sprintf("sense loop: repo list failed (next round retries): %v", err))
 		}
 		for _, r := range repos {
 			if ctx.Err() != nil {
 				return
 			}
 			if err := d.sense(r.ID, false, ""); err != nil {
-				logx.L().Error(fmt.Sprintf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err))
+				logx.Component(logx.ComponentSense).Error(fmt.Sprintf("sense loop: repo %d scan failed (next round retries): %v", r.ID, err))
 			}
 		}
 	}

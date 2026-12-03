@@ -63,7 +63,7 @@ func (s *Server) handleCreateProject(c *fiber.Ctx) error {
 	// The creator is the project owner (2026-11-20 ruling): project content/config
 	// edits and lead designations belong to the owner from the first minute.
 	if err := s.St.SetProjectMember(p.ID, u.ID, "owner"); err != nil {
-		logx.L().Warn(fmt.Sprintf("project create: owner membership for user %d failed: %v", u.ID, err))
+		logx.Component(logx.ComponentServer).Warn(fmt.Sprintf("project create: owner membership for user %d failed: %v", u.ID, err))
 	}
 	s.St.Audit(u.ID, u.Name, "project.create", "project", p.ID, p.Name)
 	s.touchGraph()

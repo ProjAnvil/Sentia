@@ -73,7 +73,7 @@ func demoCmd() {
 	_ = fs.Parse(os.Args[2:])
 	lang, err := demo.ParseLang(*langFlag)
 	if err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	// Logging first (before any store open) so every later line lands in
 	// <dataDir>/logs (platform hardening T2).
@@ -86,21 +86,21 @@ func demoCmd() {
 	// boot EMPTY. Demo never adopts on its own: seeding over adopted REAL data
 	// would taint it, so the only safe move is the diagnostic below.
 	if err := demoLegacyGuard(*dataDir); err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		logx.Fatal("secret key init failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"secret key init failed: ", err)
 	}
 	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
 		st.SetVault(vault)
 		return st.Seed()
 	})
 	if err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	defer st.Close()
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
@@ -110,21 +110,21 @@ func demoCmd() {
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", demo.AdminName(lang), envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}, model.CredentialStateNormal); err != nil {
-			logx.Fatal("create admin failed: ", err)
+			logx.ComponentFatal(logx.ComponentCLI,"create admin failed: ", err)
 		}
 	}
 	// Knot engine (A3 data plane): set the table prefix and create knot_ tables; the demo seed writes Knot models directly.
 	if _, err := knotapi.New(st.DB()); err != nil {
-		logx.Fatal("knot engine init failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"knot engine init failed: ", err)
 	}
 	eng := workflow.New(st, llm.NewDynamic(st))
 	// Per-task agent configuration (2026-11-19): each generation slot may override the
 	// default provider; an empty task base inherits llm.* (settings UI inherit switch).
 	eng.LLMFor = func(task string) llm.Provider { return llm.NewDynamicTask(st, task) }
 	if err := demo.Seed(st, eng, vault, *dataDir, lang); err != nil {
-		logx.Fatal("demo data generation failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"demo data generation failed: ", err)
 	}
-	logx.L().Info("demo data generated. Log in with pm@jiade.demo / dev@jiade.demo etc. (password demo123) to explore.")
+	logx.Component(logx.ComponentCLI).Info("demo data generated. Log in with pm@jiade.demo / dev@jiade.demo etc. (password demo123) to explore.")
 }
 
 func serve() {
@@ -146,22 +146,22 @@ func serve() {
 	// with. A failure is fatal — never boot a silently-empty default-root
 	// instance while the user's data sits in ./data.
 	if _, err := server.MaybeAdoptLegacyDataDir(*dataDir); err != nil {
-		logx.Fatal("legacy data directory adoption failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"legacy data directory adoption failed: ", err)
 	}
 
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		logx.Fatal("secret key init failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"secret key init failed: ", err)
 	}
 	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
 		st.SetVault(vault)
 		return st.Seed()
 	})
 	if err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	defer st.Close()
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
@@ -176,24 +176,24 @@ func serve() {
 	adminPass := envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", "系统管理员", adminPass, true, []string{}, model.CredentialStateNormal); err != nil {
-			logx.Fatal("create admin failed: ", err)
+			logx.ComponentFatal(logx.ComponentCLI,"create admin failed: ", err)
 		}
-		logx.L().Info("default admin admin@sentia.local created (password: see SENTIA_ADMIN_PASSWORD, default sentia-admin)")
+		logx.Component(logx.ComponentCLI).Info("default admin admin@sentia.local created (password: see SENTIA_ADMIN_PASSWORD, default sentia-admin)")
 	}
 	// Run the environment probe once at startup (A11).
 	if results := probe.RunAll(nil); len(results) > 0 {
 		if err := st.ReplaceProbes(results); err != nil {
-			logx.L().Error("environment probe persistence failed: " + err.Error())
+			logx.Component(logx.ComponentCLI).Error("environment probe persistence failed: " + err.Error())
 		} else {
-			logx.L().Info(fmt.Sprintf("environment probe complete: %d items", len(results)))
+			logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("environment probe complete: %d items", len(results)))
 		}
 	}
 
 	provider := llm.NewDynamic(st)
 	if provider.Available() {
-		logx.L().Info("LLM already configured in settings")
+		logx.Component(logx.ComponentCLI).Info("LLM already configured in settings")
 	} else {
-		logx.L().Warn("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
+		logx.Component(logx.ComponentCLI).Warn("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
 	}
 	eng := workflow.New(st, provider)
 	// Per-task agent configuration (2026-11-19): generation slots resolve their own provider
@@ -208,14 +208,14 @@ func serve() {
 	bot := chatbot.New(st, provider, g)
 	srv, err := server.New(st, vault, eng, bot, provider, *addr, *dataDir, g)
 	if err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	// KB engine (S3): one engine and one service per process. The service is the
 	// status/sync/rebuild surface for HTTP and the retrieval seam for chat/MCP;
 	// its scheduler follows the process lifetime and never rebuilds on its own.
 	engineSvc, err := kbengine.Open("", 0)
 	if err != nil {
-		logx.Fatal("KB engine init failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"KB engine init failed: ", err)
 	}
 	defer engineSvc.Close()
 	kbRoot := func(projectKey string) string { return server.KBRootFor(st, *dataDir, projectKey) }
@@ -253,14 +253,14 @@ func serve() {
 		for range probeTicker.C {
 			if results := probe.RunAll(srvProbeDisabled(st)); len(results) > 0 {
 				if err := st.ReplaceProbes(results); err != nil {
-					logx.L().Error("scheduled probe failed: " + err.Error())
+					logx.Component(logx.ComponentCLI).Error("scheduled probe failed: " + err.Error())
 				}
 			}
 		}
 	}()
-	logx.L().Info(fmt.Sprintf("Sentia listening on http://localhost%s", *addr))
+	logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("Sentia listening on http://localhost%s", *addr))
 	if err := srv.Run(); err != nil && err != http.ErrServerClosed {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 }
 
@@ -308,7 +308,7 @@ func migrateEnvSetting(st *store.Store, env, key string) {
 	}
 	if v := os.Getenv(env); v != "" {
 		_ = st.SetSetting(key, v)
-		logx.L().Info(fmt.Sprintf("setting %s migrated from %s", key, env))
+		logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("setting %s migrated from %s", key, env))
 	}
 }
 
@@ -356,9 +356,9 @@ func migrateSenseIntervalSetting(st *store.Store) {
 			mins = 1
 		}
 		_ = st.SetSetting(newKey, strconv.Itoa(mins))
-		logx.L().Info(fmt.Sprintf("setting %s migrated from %s (%s = %d minute(s))", newKey, src.name, src.val, mins))
+		logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("setting %s migrated from %s (%s = %d minute(s))", newKey, src.name, src.val, mins))
 		return
 	}
 	_ = st.SetSetting(newKey, "10")
-	logx.L().Info(fmt.Sprintf("setting %s defaulted to 10 (pre-branch scheduler default: always-on 10m)", newKey))
+	logx.Component(logx.ComponentCLI).Info(fmt.Sprintf("setting %s defaulted to 10 (pre-branch scheduler default: always-on 10m)", newKey))
 }

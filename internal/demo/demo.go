@@ -268,7 +268,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		return err
 	}
 	if err := eng.Resume(context.Background(), run.ID); err != nil {
-		logx.L().Warn("demo: workflow B1 执行告警: " + err.Error())
+		logx.Component(logx.ComponentDemo).Warn("demo: workflow B1 warning: " + err.Error())
 	}
 	// 8. Knowledge-archive prerequisite (e2e / dev instances): the demo run stops at the B1 gate, so
 	// the engine archive trigger points (B4 freeze / B8 publish) never fire. Fabricate the "frozen +
@@ -368,7 +368,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	if err := seedVolume(st, project.ID, sprint.ID, sprintB.ID, feature.ID, showcase.ID, repoIDs, dbIDs, b); err != nil {
 		return err
 	}
-	logx.L().Info(fmt.Sprintf("demo: 项目=%d 服务=%d API=%d 用户=%d feature=%d run=%d 知识库=%d组 设计物料=枚举%d+库表%d（另：加厚批次 features+%d 缺陷+%d API+%d）",
+	logx.Component(logx.ComponentDemo).Info(fmt.Sprintf("demo seed complete: project=%d services=%d apis=%d users=%d feature=%d run=%d knowledge_groups=%d enum_values=%d db_tables=%d extra_features=%d defects=%d extra_apis=%d",
 		project.ID, len(b.services), len(b.apis)+len(b.volAPIs), len(b.users), feature.ID, run.ID, len(b.services),
 		len(b.enums)+3, len(b.dbDesigns)+2, len(b.volFeatures), len(b.volDefects), len(b.volAPIs)))
 	return nil
@@ -587,7 +587,7 @@ func saveAndIndexKnowledge(st *store.Store, rec *model.KnowledgeRecord) error {
 		return err
 	}
 	if err := st.IndexKnowledgeRecord(rec); err != nil {
-		logx.L().Warn(fmt.Sprintf("demo: 归档索引写入告警 (record %d): %v", rec.ID, err))
+		logx.Component(logx.ComponentDemo).Warn(fmt.Sprintf("demo: archive index write warning (record %d): %v", rec.ID, err))
 	}
 	return nil
 }

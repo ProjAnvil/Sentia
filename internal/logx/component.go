@@ -8,6 +8,7 @@ package logx
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,20 @@ func ComponentNames() []string {
 // usable before Setup (stderr only) and survives later Setup calls.
 func Component(name string) *slog.Logger {
 	return slog.New(componentHandler{name: sanitizeComponentName(name)})
+}
+
+// ComponentFatal logs at Error through the named component and exits with
+// status 1. It is the component-aware replacement for Fatal at process entry.
+func ComponentFatal(component string, v ...any) {
+	Component(component).Error(fmt.Sprint(v...))
+	exit(1)
+}
+
+// ComponentFatalf logs a formatted Error through the named component and
+// exits with status 1.
+func ComponentFatalf(component, format string, args ...any) {
+	Component(component).Error(fmt.Sprintf(format, args...))
+	exit(1)
 }
 
 // ActiveComponentFilePath returns the dedicated file path for a component,

@@ -29,21 +29,21 @@ func worktreesCmd() {
 
 	logx.Setup(*dataDir)
 	if _, err := server.MaybeAdoptLegacyDataDir(*dataDir); err != nil {
-		logx.Fatal("legacy data directory adoption failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"legacy data directory adoption failed: ", err)
 	}
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	vault, err := secrets.New(*dataDir)
 	if err != nil {
-		logx.Fatal("secret key init failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI,"secret key init failed: ", err)
 	}
 	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
 		st.SetVault(vault)
 		return st.Seed()
 	})
 	if err != nil {
-		logx.Fatal(err)
+		logx.ComponentFatal(logx.ComponentCLI,err)
 	}
 	defer st.Close()
 

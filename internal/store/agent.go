@@ -312,7 +312,7 @@ func (s *Store) StalePausePipelines(olderThan time.Time) int64 {
 		Where("heartbeat_at < ?", olderThan).
 		Updates(map[string]any{"status": "paused"})
 	if res.Error != nil {
-		logx.L().Error(fmt.Sprintf("[store] StalePausePipelines(olderThan=%s): %v", olderThan.Format(time.RFC3339), res.Error))
+		logx.Component(logx.ComponentStore).Error(fmt.Sprintf("[store] StalePausePipelines(olderThan=%s): %v", olderThan.Format(time.RFC3339), res.Error))
 		return 0
 	}
 	return res.RowsAffected
