@@ -48,11 +48,31 @@ func reset(t *testing.T) {
 	t.Cleanup(restore)
 }
 
+// syncBuffer guards the async pipe drain against the test goroutine reading
+// the captured text. The race detector treats an unguarded bytes.Buffer as a
+// data race even though the writes happen-before the final cleanup wait.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // pipeStderr swaps the package stderr seam for a pipe and returns the buffer
 // its reader drains; the TEXT mirror is asserted through this capture. The
 // drain goroutine keeps the pipe from filling up; the returned buffer lags a
 // moment behind the synchronous handler writes, hence waitFor below.
-func pipeStderr(t *testing.T) *bytes.Buffer {
+func pipeStderr(t *testing.T) *syncBuffer {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -60,12 +80,12 @@ func pipeStderr(t *testing.T) *bytes.Buffer {
 	}
 	old := stdErr
 	stdErr = w
-	var buf bytes.Buffer
+	buf := &syncBuffer{}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(&buf, r)
+		_, _ = io.Copy(buf, r)
 	}()
 	t.Cleanup(func() {
 		stdErr = old
@@ -73,7 +93,7 @@ func pipeStderr(t *testing.T) *bytes.Buffer {
 		wg.Wait()
 		_ = r.Close()
 	})
-	return &buf
+	return buf
 }
 
 // waitFor polls cond until it holds or the deadline expires (the mirror
