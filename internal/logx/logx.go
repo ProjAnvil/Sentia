@@ -32,6 +32,7 @@ var (
 	std              = slog.New(slog.NewTextHandler(stdErr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	activeFile       *rotatingWriter
 	activeComponents = map[string]*rotatingWriter{}
+	componentFailure = map[string]bool{}
 	activeConfig     = config{maxBytes: defaultMaxBytes, keepFiles: defaultKeepFiles}
 	activeLevel      = slog.LevelInfo
 )
@@ -130,6 +131,7 @@ func Setup(dataDir string, opts ...Option) {
 	prevComponents := activeComponents
 	activeFile = fileSink
 	activeComponents = make(map[string]*rotatingWriter)
+	componentFailure = make(map[string]bool)
 	activeConfig = cfg
 	activeLevel = level
 	std = l

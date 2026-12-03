@@ -304,7 +304,8 @@ func (s *Server) Handler() *fiber.App {
 	app.Use(recover.New(recover.Config{
 		EnableStackTrace: true,
 		StackTraceHandler: func(c *fiber.Ctx, e any) {
-			fmt.Printf("[panic] %s %s: %v\n%s", c.Method(), c.Path(), e, debug.Stack())
+			logx.Component(logx.ComponentServer).Error("request panic recovered",
+				"method", c.Method(), "path", c.Path(), "error", fmt.Sprint(e), "stack", string(debug.Stack()))
 		},
 	}))
 

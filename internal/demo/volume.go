@@ -70,7 +70,7 @@ func seedVolume(st *store.Store, projectID, sprintAID, sprintBID, mainFeatureID,
 		return err
 	}
 	seedVolumeChat(st, ids, b)
-	logx.Component(logx.ComponentDemo).Info(fmt.Sprintf("demo: volume pass done — features=%d defects=%d apis=+%d redis=+%d", len(b.volFeatures), len(b.volDefects), len(b.volAPIs), len(b.volRedis)))
+	logx.Component(logx.ComponentDemo).Info(fmt.Sprintf("demo: volume pass done - features=%d defects=%d apis=+%d redis=+%d", len(b.volFeatures), len(b.volDefects), len(b.volAPIs), len(b.volRedis)))
 	return nil
 }
 

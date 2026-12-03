@@ -558,7 +558,7 @@ func (s *Store) Seed() error {
 	// start (knot-migration precedent); SeedGroupsOnly above already ran.
 	if s.GetSetting("org.seed.backfill") == "" {
 		if err := s.seedOrgFromGroups(); err != nil {
-			fmt.Printf("[seed] org backfill failed (will retry next start): %v\n", err)
+			logx.Component(logx.ComponentStore).Warn("org backfill failed; retrying next start", "err", err)
 		} else {
 			_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('org.seed.backfill','1',0,?)`, Now()).Error
 		}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -172,6 +173,44 @@ func TestComponentLoggerSurvivesRehome(t *testing.T) {
 	raw := string(mustReadFile(t, wantB))
 	if !strings.Contains(raw, "after rehome") || strings.Contains(raw, "before rehome") {
 		t.Fatalf("new component file = %q (want only the post-rehome record)", raw)
+	}
+}
+
+// TestComponentLoggerConcurrentRehome logs while Setup swaps the log root.
+// The read lock held across Handle must make the rehome wait for in-flight
+// records and let every later record use the new root.
+func TestComponentLoggerConcurrentRehome(t *testing.T) {
+	reset(t)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	Setup(dirA)
+	logger := Component(ComponentServer)
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			<-start
+			for j := 0; j < 25; j++ {
+				logger.Info("concurrent rehome record", "worker", n, "seq", j)
+			}
+		}(i)
+	}
+	close(start)
+	Setup(dirB)
+	wg.Wait()
+	logger.Info("after concurrent rehome")
+
+	path := ActiveComponentFilePath(ComponentServer)
+	wantB := filepath.Join(dirB, "logs", "components", ComponentServer, ComponentServer+"-"+time.Now().Format("20060102")+".log")
+	if path != wantB {
+		t.Fatalf("component path = %q, want %q", path, wantB)
+	}
+	raw := string(mustReadFile(t, wantB))
+	if !strings.Contains(raw, "after concurrent rehome") {
+		t.Fatalf("new component file missing post-rehome record: %q", raw)
 	}
 }
 

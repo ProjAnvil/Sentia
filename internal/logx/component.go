@@ -82,15 +82,18 @@ func ActiveComponentFilePath(name string) string {
 }
 
 // componentSink returns the open rotating writer for a component, creating it
-// on first use. File logging failures degrade to the central/stderr sinks.
+// on first use. File logging failures degrade to the central/stderr sinks and
+// are cached until the next Setup so one broken directory cannot emit a stderr
+// error for every record.
 func componentSink(name string) *rotatingWriter {
 	key := sanitizeComponentName(name)
 	mu.RLock()
 	w := activeComponents[key]
+	failed := componentFailure[key]
 	cfg := activeConfig
 	hasFile := activeFile != nil
 	mu.RUnlock()
-	if w != nil || !hasFile {
+	if w != nil || failed || !hasFile {
 		return w
 	}
 
@@ -98,15 +101,27 @@ func componentSink(name string) *rotatingWriter {
 		filepath.Join(cfg.dataDir, "logs", "components", key),
 		key, cfg.maxBytes, cfg.keepFiles)
 	if err := fresh.open(); err != nil {
-		// Component logging must never kill the process. Report once on the
-		// working stderr sink and continue with the central aggregate.
-		slog.New(slog.NewTextHandler(stdErr, nil)).Error(
-			"component log file sink unavailable, continuing with the central log",
-			"component", key, "err", err)
+		mu.Lock()
+		if !componentFailure[key] {
+			componentFailure[key] = true
+			mu.Unlock()
+			// Component logging must never kill the process. Report once on
+			// the working stderr sink and continue with the central log.
+			slog.New(slog.NewTextHandler(stdErr, nil)).Error(
+				"component log file sink unavailable, continuing with the central log",
+				"component", key, "err", err)
+		} else {
+			mu.Unlock()
+		}
 		return nil
 	}
 
 	mu.Lock()
+	if !hasActiveFileLocked() || componentFailure[key] {
+		mu.Unlock()
+		_ = fresh.Close()
+		return nil
+	}
 	if existing := activeComponents[key]; existing != nil {
 		mu.Unlock()
 		_ = fresh.Close()
@@ -115,6 +130,12 @@ func componentSink(name string) *rotatingWriter {
 	activeComponents[key] = fresh
 	mu.Unlock()
 	return fresh
+}
+
+// hasActiveFileLocked reports whether the current Setup installed a file sink.
+// The caller must hold mu for reading or writing.
+func hasActiveFileLocked() bool {
+	return activeFile != nil
 }
 
 // sanitizeComponentName maps arbitrary input to a safe directory and file
@@ -156,20 +177,40 @@ type componentOp struct {
 }
 
 func (h componentHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	return h.handler().Enabled(ctx, level)
+	mu.RLock()
+	base := std
+	active := activeLevel
+	mu.RUnlock()
+	if level < active {
+		return false
+	}
+	return base.Enabled(ctx, level)
 }
 
 func (h componentHandler) Handle(ctx context.Context, r slog.Record) error {
-	return h.handler().Handle(ctx, r)
+	key := sanitizeComponentName(h.name)
+	// Warm a lazily created component sink before taking the read lock. The
+	// lock is then held for the whole write so a rehome cannot close the file
+	// between sink resolution and Handle.
+	componentSink(key)
+
+	mu.RLock()
+	defer mu.RUnlock()
+	var w *rotatingWriter
+	if activeFile != nil {
+		w = activeComponents[key]
+	}
+	return h.handlerLocked(std, activeLevel, w).Handle(ctx, r)
 }
 
 func (h componentHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	if len(attrs) == 0 {
 		return h
 	}
-	next := componentHandler{name: h.name, ops: append([]componentOp(nil), h.ops...)}
+	next := componentHandler{name: h.name, ops: cloneComponentOps(h.ops)}
 	if len(next.ops) > 0 && next.ops[len(next.ops)-1].group == "" {
-		next.ops[len(next.ops)-1].attrs = append(next.ops[len(next.ops)-1].attrs, attrs...)
+		last := &next.ops[len(next.ops)-1]
+		last.attrs = append(append([]slog.Attr(nil), last.attrs...), attrs...)
 	} else {
 		next.ops = append(next.ops, componentOp{attrs: append([]slog.Attr(nil), attrs...)})
 	}
@@ -180,20 +221,29 @@ func (h componentHandler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
-	next := componentHandler{name: h.name, ops: append([]componentOp(nil), h.ops...)}
+	next := componentHandler{name: h.name, ops: cloneComponentOps(h.ops)}
 	next.ops = append(next.ops, componentOp{group: name})
 	return next
 }
 
-func (h componentHandler) handler() slog.Handler {
-	key := sanitizeComponentName(h.name)
-	mu.RLock()
-	base := std
-	level := activeLevel
-	mu.RUnlock()
+func cloneComponentOps(ops []componentOp) []componentOp {
+	cloned := make([]componentOp, len(ops))
+	for i, op := range ops {
+		cloned[i] = componentOp{group: op.group}
+		if len(op.attrs) > 0 {
+			cloned[i].attrs = append([]slog.Attr(nil), op.attrs...)
+		}
+	}
+	return cloned
+}
 
+// handlerLocked builds the sink set while mu is held for reading. Passing the
+// resolved writer avoids a second lock acquisition during Handle, which would
+// either deadlock a write-side Setup or race with its writer close.
+func (h componentHandler) handlerLocked(base *slog.Logger, level slog.Level, w *rotatingWriter) slog.Handler {
+	key := sanitizeComponentName(h.name)
 	sinks := []slog.Handler{base.Handler()}
-	if w := componentSink(key); w != nil {
+	if w != nil {
 		sinks = append(sinks, slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level}))
 	}
 
