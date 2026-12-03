@@ -1,5 +1,18 @@
 import { defineConfig } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { BIN_PATH, cleanStaleBuildMarker, cleanStaleFixtureDirs } from './e2e/support/e2e-environment'
+
+// Delete the previous run's marker/lock and fixture roots before Playwright
+// starts any webServer. Wait-only consumers then cannot mistake a stale binary
+// for this run's build, and specs start from clean /tmp fixture directories.
+cleanStaleBuildMarker()
+cleanStaleFixtureDirs()
+
+// Shared by the build and wait processes so a stale .ready from another run
+// can never satisfy this run's waiters, even if config load races with a build.
+const RUN_TOKEN = randomUUID()
+const RUN_ENV = { SENTIA_E2E_RUN_TOKEN: RUN_TOKEN }
 
 // Sentia 端到端测试：对 Go 单二进制内嵌的真实 UI（vite build → internal/webui/dist → embed）
 // 跑全链路。webServer 命令链：前端构建 → go build → 独立临时数据目录 demo 预置 → serve。
@@ -12,7 +25,7 @@ const DATA_DIR = '.e2e-data'
 const COLD_PORT = Number(process.env.SENTIA_E2E_COLD_PORT || 8400)
 const COLD_BASE = `http://127.0.0.1:${COLD_PORT}`
 const COLD_DATA_DIR = '.e2e-onboard-data'
-const BIN = '/tmp/sentia-e2e/sentia'
+const BIN = BIN_PATH
 // S4.7: a second instance with the OpenAI-compatible stub configured as its
 // LLM. The plain instance above keeps the no-LLM (degraded) contract.
 const STUB_PORT = Number(process.env.SENTIA_E2E_STUB_PORT || 8401)
@@ -29,6 +42,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
+  globalTeardown: fileURLToPath(new URL('./e2e/support/global-teardown.ts', import.meta.url)),
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
     baseURL: BASE,
@@ -41,11 +55,7 @@ export default defineConfig({
   webServer: [
     {
       command: [
-        'npm run build',
-        `mkdir -p /tmp/sentia-e2e`,
-        `rm -f ${BIN}.ready`,
-        `go build -o ${BIN} ../cmd/sentia`,
-        `touch ${BIN}.ready`,
+        'node --experimental-strip-types e2e/support/prepare-binary.ts build',
         `rm -rf ${DATA_DIR}`,
         // SENTIA_NO_BOOT_SWEEP gates both processes that run the boot sequence: the demo
         // seed plants one deliberately-pending knowledge record for the pending-index
@@ -61,8 +71,11 @@ export default defineConfig({
       ].join(' && '),
       url: `${BASE}/`,
       // 首次运行包含 vite build + go build，放宽启动超时
-      timeout: 300_000,
-      reuseExistingServer: !process.env.CI,
+      // Must stay above prepare-binary's 300s lock and ready budgets so the
+      // webServer itself does not time out before the build helper reports why.
+      timeout: 360_000,
+      env: RUN_ENV,
+      reuseExistingServer: false,
       cwd: fileURLToPath(new URL('.', import.meta.url)),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -70,17 +83,18 @@ export default defineConfig({
     {
       // Empty-db instance: only the bootstrap admin exists (first_run=true),
       // serving the onboarding specs that override baseURL per test file.
-      // Builds the binary itself so a cold cache never races webServer[0]'s
-      // build for the shared BIN path (review M8).
+      // Waits for the primary's serialized build instead of rebuilding the
+      // shared BIN path; its own data directory is still reset every run.
       command: [
-        'mkdir -p /tmp/sentia-e2e',
-        `go build -o ${BIN} ../cmd/sentia`,
+        'node --experimental-strip-types e2e/support/prepare-binary.ts wait',
         `rm -rf ${COLD_DATA_DIR}`,
         `exec ${BIN} serve --addr 127.0.0.1:${COLD_PORT} --data ${COLD_DATA_DIR}`,
       ].join(' && '),
       url: `${COLD_BASE}/`,
-      timeout: 60_000,
-      reuseExistingServer: !process.env.CI,
+      // Above prepare-binary's 300s ready budget (see the primary server).
+      timeout: 360_000,
+      env: RUN_ENV,
+      reuseExistingServer: false,
       cwd: fileURLToPath(new URL('.', import.meta.url)),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -91,7 +105,8 @@ export default defineConfig({
       command: `exec node --experimental-strip-types e2e/stubs/openaiSSE.ts --serve --port=${STUB_PORT}`,
       url: `${STUB_BASE}/health`,
       timeout: 60_000,
-      reuseExistingServer: !process.env.CI,
+      // Stateless scripted stub: reusing it across runs is intentional.
+      reuseExistingServer: true,
       cwd: fileURLToPath(new URL('.', import.meta.url)),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -100,14 +115,16 @@ export default defineConfig({
       // KB e2e instance: the same demo world, but llm.base/model/key are injected
       // from the boot command and migrated into sys_core_settings on first serve.
       command: [
-        `while [ ! -f ${BIN}.ready ]; do sleep 1; done`,
+        'node --experimental-strip-types e2e/support/prepare-binary.ts wait',
         `rm -rf ${KB_DATA_DIR}`,
         `SENTIA_NO_BOOT_SWEEP=1 ${BIN} demo --lang zhcn --data ${KB_DATA_DIR}`,
         `SENTIA_NO_BOOT_SWEEP=1 SENTIA_LLM_BASE=${STUB_BASE}/v1 SENTIA_LLM_MODEL=stub-model SENTIA_LLM_KEY=stub-key exec ${BIN} serve --addr 127.0.0.1:${KB_PORT} --data ${KB_DATA_DIR}`,
       ].join(' && '),
       url: `${KB_BASE}/`,
-      timeout: 300_000,
-      reuseExistingServer: !process.env.CI,
+      // Above prepare-binary's 300s ready budget (see the primary server).
+      timeout: 360_000,
+      env: RUN_ENV,
+      reuseExistingServer: false,
       cwd: fileURLToPath(new URL('.', import.meta.url)),
       stdout: 'pipe',
       stderr: 'pipe',

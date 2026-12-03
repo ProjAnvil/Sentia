@@ -8,6 +8,7 @@
 // + run + 逐 gate 审批至 B6 等待），手法与 rbac.spec 的 fd-denied-expression 用例一致；finally 里删除 feature 级联清理。
 import { test, expect } from '@playwright/test'
 import { login, QA, PADMIN, ADMIN, PM, authHeaders, expectToast, unwrap } from './helpers'
+import { approveGatesUntil, deleteFeatureWithRetry } from './support/api'
 
 // Demo seed 的示例 run 停在 B1 gate（product 组）——列表渲染与「非我组」负向断言的数据源
 const DEMO_FEATURE = '对公账户余额查询'
@@ -79,42 +80,45 @@ test.describe('工作流页面', () => {
   })
 
   test('ADMIN assigns the testing gate to QA → QA sees my-group + assigned-to-me; B1 dot opens the read-only panel', async ({ page }) => {
+    test.setTimeout(180_000)
+    let adminH: Record<string, string> | undefined
+    let fid: number | undefined
+    let passed = false
+
     // ---- fixture (ADMIN API): a dedicated feature with a REAL uploaded PRD document (the
     // pipeline input of record — B1 parses the doc's markdown, not the description), whose
     // workflow is driven to the B6 (testing) gate
     const PRD_MD = '# 代发工资明细导出\n支持按月导出代发明细 CSV 文件\n大额代发（单笔 ≥ 100 万元）需运营复核？\n'
     await login(page, ADMIN)
-    const adminH = await authHeaders(page)
-    const projects = await page.request.get('/api/projects', { headers: adminH }).then(unwrap)
-    const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
-    const created = await page.request
-      .post('/api/features', {
-        headers: adminH,
-        data: { title: 'workflows-page-e2e', description: 'workflows 页面 e2e：上传文档走 B1 解析，run 推进到 B6 gate 断言指派', project_id: jiade?.id ?? 0 },
-      })
-      .then(unwrap)
-    const fid = created.id
-    // upload the PRD (multipart file channel; md has no images → status ready in the response)
-    const prdDoc = await page.request
-      .post(`/api/features/${fid}/prd`, {
-        headers: adminH,
-        multipart: { file: { name: 'payroll-export-prd.md', mimeType: 'text/markdown', buffer: Buffer.from(PRD_MD) } },
-      })
-      .then(unwrap)
-    expect(prdDoc.status).toBe('ready')
+    const headers: Record<string, string> = await authHeaders(page)
+    adminH = headers
     try {
-      const { run_id: runId } = await page.request
-        .post(`/api/features/${fid}/runs`, { headers: adminH, data: {} })
+      const projects = await page.request.get('/api/projects', { headers }).then(unwrap)
+      const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
+      const created = await page.request
+        .post('/api/features', {
+          headers,
+          data: { title: 'workflows-page-e2e', description: 'workflows 页面 e2e：上传文档走 B1 解析，run 推进到 B6 gate 断言指派', project_id: jiade?.id ?? 0 },
+        })
         .then(unwrap)
-      // approve B1..B5 one by one (admin bypasses gateRoleAllowed), parking at the B6 gate
-      for (let i = 0; i < 8; i++) {
-        const nodes: any[] = await page.request.get(`/api/runs/${runId}/nodes`, { headers: adminH }).then(unwrap)
-        const gate = nodes.find((n) => n.status === 'waiting_gate')
-        if (!gate || gate.node_id === 'B6') break
-        const res = await page.request
-          .post(`/api/runs/${runId}/nodes/${gate.node_id}/approve`, { headers: adminH, data: { comment: 'workflows e2e' } })
-        expect(res.ok(), `gate ${gate.node_id} approve`).toBeTruthy()
-      }
+      fid = Number(created.id)
+      expect(Number.isFinite(fid), 'created feature should have a numeric id').toBeTruthy()
+      // upload the PRD (multipart file channel; md has no images → status ready in the response)
+      const prdDoc = await page.request
+        .post(`/api/features/${String(fid)}/prd`, {
+          headers,
+          multipart: { file: { name: 'payroll-export-prd.md', mimeType: 'text/markdown', buffer: Buffer.from(PRD_MD) } },
+        })
+        .then(unwrap)
+      expect(prdDoc.status).toBe('ready')
+      const runResult: { run_id?: number } = await page.request
+        .post(`/api/features/${String(fid)}/runs`, { headers, data: {} })
+        .then(unwrap)
+      const runId = Number(runResult.run_id)
+      expect(Number.isFinite(runId), 'created run should have a numeric id').toBeTruthy()
+      // Node-state polling parks the run at B6. A timed-out approve is accepted
+      // only when node states confirm the workflow moved past the prior gate.
+      await approveGatesUntil(page, headers, runId, 'B6', 'workflows e2e')
 
       // ---- ADMIN view: row renders + expand (stage bar, B6 current) + assign
       await page.goto('/workflows')
@@ -180,11 +184,18 @@ test.describe('工作流页面', () => {
       await qaRow.locator('[data-testid="wf-step-B2"]').click()
       await expect(panel).toContainText('系统解析')
       await expect(panel).toContainText('归属微服务')
+      passed = true
     } finally {
-      // cascade cleanup (rbac.spec pattern): drop the dedicated feature, leaving clean demo data
-      await page.request
-        .delete(`/api/features/${fid}`, { headers: adminH })
-        .then((r) => expect(r.ok()).toBeTruthy())
+      // Cascade cleanup: drop the dedicated feature with retry and post-delete
+      // verification. A failure here must not mask the original assertion.
+      if (fid !== undefined && adminH) {
+        try {
+          await deleteFeatureWithRetry(page, adminH, fid)
+        } catch (error) {
+          if (passed) throw error
+          console.warn(`workflows fixture cleanup failed after test failure: ${String(error)}`)
+        }
+      }
     }
   })
 })

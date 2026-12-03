@@ -4,6 +4,21 @@
 // 仅 admin/project_admin 组可见——owner/maintainer 项目叠加不再放行（D4 收窄，全局判定不吃叠加）。
 import { test, expect } from '@playwright/test'
 import { login, PM, DEV, ARCH, PADMIN, ADMIN, QA, QA2, authHeaders, expectToast, unwrap, featureUrlOf } from './helpers'
+import { approveGatesUntil, deleteFeatureWithRetry, setMatrixPermission } from './support/api'
+
+// A poll asserting `writes.length === 0` resolves on its first sample, so it
+// cannot observe a mutating request that fires after a denied interaction.
+// Watch for a real window instead, checking throughout that nothing slipped in.
+const ZERO_WRITE_WINDOW_MS = 1_000
+
+async function expectNoWrites(writes: string[], message: string): Promise<void> {
+  const deadline = Date.now() + ZERO_WRITE_WINDOW_MS
+  while (Date.now() < deadline) {
+    expect(writes, message).toEqual([])
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+  }
+  expect(writes, message).toEqual([])
+}
 
 test.describe('RBAC v2', () => {
   test('dev：PRD 上传与用例编辑 403（prd:write/testcase:write=false）', async ({ page }) => {
@@ -29,7 +44,7 @@ test.describe('RBAC v2', () => {
     for (const k of ['projects', 'repos', 'databases']) expect(keys).toContain(k)
     // 深链兜底：大模型设置不可见 → 重定向到第一个可见分区
     await page.goto('/settings/integrations')
-    await page.waitForTimeout(600)
+    await page.waitForURL((url) => !url.pathname.includes('/settings/integrations'), { timeout: 10_000 })
     expect(page.url()).not.toContain('/settings/integrations')
   })
 
@@ -142,8 +157,9 @@ test.describe('RBAC v2', () => {
     await page.keyboard.press('Enter')
     await expectToast(page, /权限/)
 
-    await page.waitForTimeout(300)
-    expect(writes).toEqual([])
+    // Zero-write window: a denied interaction must never reach the API, even
+    // after deferred UI work has had a chance to run.
+    await expectNoWrites(writes, 'denied interaction should issue no mutating requests')
   })
 
   // 禁用三语义 · FeatureDetail 家族（batch3 终审 I-1+I-2，ee328e8 随拆分迁移的欠账）：
@@ -156,57 +172,60 @@ test.describe('RBAC v2', () => {
   // （canConfirm）、发布单归档（I-2：后端 POST /releases/:id/archive 的权限码是 gate:confirm
   // → 对齐 ctx.canConfirm，不是 canWrite）。
   test('qa：功能详情家族写按钮 aria-disabled（推进/gate 审批/发布单归档），激活 toast 且零写请求', async ({ page }) => {
+    test.setTimeout(180_000)
+    let adminH: Record<string, string> | undefined
+    let fid: number | undefined
+    let matrixFlipped = false
+    let passed = false
+
     // ---- 造数（ADMIN API）：专用 feature，工作流推进到 B8——留下一个等待中的 gate（gate 按钮）
     // 和一条 draft 发布单（归档按钮只在 draft 行渲染）。无 LLM 时引擎按规则降级（D6），ConfirmGate
     // 同步 Resume，逐 gate 审批是确定性的；admin 走 gateRoleAllowed 的 is_admin 直通。
     await login(page, ADMIN)
-    const adminH = await authHeaders(page)
-    const projects = await page.request.get('/api/projects', { headers: adminH }).then(unwrap)
-    const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
-    const created = await page.request
-      .post('/api/features', {
-        headers: adminH,
-        data: { title: 'fd-denied-expression-e2e', description: 'rbac e2e：FD 家族禁用三语义断言专用', project_id: jiade?.id ?? 0 },
-      })
-      .then(unwrap)
-    const fid = created.id
-    const { run_id: runId } = await page.request
-      .post(`/api/features/${fid}/runs`, { headers: adminH, data: {} })
-      .then(unwrap)
-    // 逐个审批当前等待 gate（B1..B7）；B8 节点执行会落 draft 发布单，其 gate 留在等待态
-    for (let i = 0; i < 7; i++) {
-      const nodes: any[] = await page.request.get(`/api/runs/${runId}/nodes`, { headers: adminH }).then(unwrap)
-      const gate = nodes.find((n) => n.status === 'waiting_gate')
-      if (!gate || gate.node_id === 'B8') break
-      const res = await page.request
-        .post(`/api/runs/${runId}/nodes/${gate.node_id}/approve`, { headers: adminH, data: { comment: 'rbac e2e' } })
-      expect(res.ok(), `gate ${gate.node_id} approve`).toBeTruthy()
-    }
-    const rels: any[] = await page.request
-      .get('/api/releases', { headers: adminH, params: { feature_id: String(fid) } })
-      .then(unwrap)
-    expect(rels.some((r) => r.status === 'draft')).toBe(true)
-    // 矩阵翻转（matrix:write=admin）：testing.gate:confirm=false —— finally 里用同一 admin 头恢复
-    const flip = await page.request
-      .put('/api/matrix', { headers: adminH, data: { role: 'testing', action: 'gate:confirm', allowed: false } })
-    expect(flip.ok()).toBeTruthy()
-
-    // ---- 断言面（QA 深链进详情页；写请求围栏记录期间的一切 mutating 请求）
-    await login(page, QA)
-    const writes: string[] = []
-    page.on('request', (r) => {
-      if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(r.method())) writes.push(`${r.method()} ${r.url()}`)
-    })
-    // 关闭「权限」类 toast 清场（FeedbackHost 对同文案去重合并，逐点位激活间需关闭）
-    async function closeDeniedToasts() {
-      const denied = page.locator('[role="status"]').filter({ hasText: /权限/ })
-      for (let i = 0; i < await denied.count(); i++) {
-        await denied.nth(i).getByRole('button', { name: '关闭' }).click()
-      }
-      await expect(denied).toHaveCount(0)
-    }
-
+    const headers: Record<string, string> = await authHeaders(page)
+    adminH = headers
     try {
+      const projects = await page.request.get('/api/projects', { headers }).then(unwrap)
+      const jiade = projects.find((p: any) => p.name === 'Jiade 银行微缩系统')
+      const created = await page.request
+        .post('/api/features', {
+          headers,
+          data: { title: 'fd-denied-expression-e2e', description: 'rbac e2e：FD 家族禁用三语义断言专用', project_id: jiade?.id ?? 0 },
+        })
+        .then(unwrap)
+      fid = Number(created.id)
+      expect(Number.isFinite(fid), 'created feature should have a numeric id').toBeTruthy()
+      const runResult: { run_id?: number } = await page.request
+        .post(`/api/features/${String(fid)}/runs`, { headers, data: {} })
+        .then(unwrap)
+      const runId = Number(runResult.run_id)
+      expect(Number.isFinite(runId), 'created run should have a numeric id').toBeTruthy()
+      // Node-state polling replaces a fixed-count GET/approve loop. An approve
+      // timeout is accepted only when the gate status proves advancement.
+      await approveGatesUntil(page, headers, runId, 'B8', 'rbac e2e')
+      const rels: any[] = await page.request
+        .get('/api/releases', { headers, params: { feature_id: String(fid) } })
+        .then(unwrap)
+      expect(rels.some((r) => r.status === 'draft')).toBe(true)
+      // 矩阵翻转（matrix:write=admin）：testing.gate:confirm=false —— finally 里用同一 admin 头恢复
+      matrixFlipped = true
+      await setMatrixPermission(page, headers, 'testing', 'gate:confirm', false)
+
+      // ---- 断言面（QA 深链进详情页；写请求围栏记录期间的一切 mutating 请求）
+      await login(page, QA)
+      const writes: string[] = []
+      page.on('request', (r) => {
+        if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(r.method())) writes.push(`${r.method()} ${r.url()}`)
+      })
+      // 关闭「权限」类 toast 清场（FeedbackHost 对同文案去重合并，逐点位激活间需关闭）
+      async function closeDeniedToasts() {
+        const denied = page.locator('[role="status"]').filter({ hasText: /权限/ })
+        for (let i = 0; i < await denied.count(); i++) {
+          await denied.nth(i).getByRole('button', { name: '关闭' }).click()
+        }
+        await expect(denied).toHaveCount(0)
+      }
+
       // Spot 1: workflow gate approval (the expanded row's action row on /workflows, canConfirm=false)
       // — aria-disabled + btn-disabled. Since the 2026-11-18 ruling gate actions live only on
       // /workflows; the dedicated run's B8 gate is waiting.
@@ -229,7 +248,7 @@ test.describe('RBAC v2', () => {
 
       // Spot 2 precondition: open the feature page (human-key cutover: nested key route)
       const hQa = await authHeaders(page)
-      await page.goto(await featureUrlOf(page, hQa, fid))
+      await page.goto(await featureUrlOf(page, hQa, Number(fid)))
 
       // 点位 2：header 状态推进（FeatureHeaderCard，canWrite=false）。先选目标解除状态禁用
       // （native :disabled 是状态语义，权限拒绝不得混入），再断言纯权限层表达
@@ -237,7 +256,7 @@ test.describe('RBAC v2', () => {
       const advanceSel = page.locator('select.select-sm.w-44')
       await expect(advanceSel).toBeVisible()
       const optionCount = await advanceSel.locator('option').count()
-      test.skip(optionCount <= 1, '功能状态已达终点，无可推进目标')
+      test.skip(optionCount <= 1, 'feature status is already terminal; no advance target available')
       await advanceSel.selectOption({ index: 1 })
       const advance = page.getByRole('button', { name: /推进到「/ })
       await expect(advance).toHaveAttribute('aria-disabled', 'true')
@@ -264,18 +283,30 @@ test.describe('RBAC v2', () => {
       const draftRow = page.locator('div.mb-3').filter({ has: page.getByRole('button', { name: '归档', exact: true }) })
       await expect(draftRow.getByRole('button', { name: '编辑', exact: true })).toHaveAttribute('aria-disabled', 'true')
 
-      await page.waitForTimeout(300)
-      expect(writes).toEqual([]) // 全程零写请求：拒绝表达在前端截住，从不到达后端
+      // Zero-write window: the denied buttons must never reach the API, even
+      // after deferred UI work has had a chance to run.
+      await expectNoWrites(writes, 'denied interactions should issue no mutating requests')
+      passed = true
     } finally {
-      // 清理共享后端状态（同一 admin 会话头；串行共享后端，留给后续用例干净的 demo 数据）：
-      // 删除专用 feature（级联清掉 B4 自动生成的系统需求分片，否则 /system-requirements 的
-      // demo 空态断言会命中残留行），并恢复被翻转的矩阵行。
-      await page.request
-        .delete(`/api/features/${fid}`, { headers: adminH })
-        .then((r) => expect(r.ok()).toBeTruthy())
-      await page.request
-        .put('/api/matrix', { headers: adminH, data: { role: 'testing', action: 'gate:confirm', allowed: true } })
-        .then((r) => expect(r.ok()).toBeTruthy())
+      // Cleanup shared backend state with the same admin headers. Both steps are
+      // idempotent and verified; attempt both even if one of them fails.
+      const cleanupErrors: unknown[] = []
+      if (matrixFlipped && adminH) {
+        try {
+          await setMatrixPermission(page, adminH, 'testing', 'gate:confirm', true)
+        } catch (error) {
+          cleanupErrors.push(error)
+        }
+      }
+      if (fid !== undefined && adminH) {
+        try {
+          await deleteFeatureWithRetry(page, adminH, fid)
+        } catch (error) {
+          cleanupErrors.push(error)
+        }
+      }
+      for (const error of cleanupErrors) console.warn(`RBAC cleanup error: ${String(error)}`)
+      if (passed && cleanupErrors.length > 0) throw cleanupErrors[0]
     }
   })
 })
