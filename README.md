@@ -63,16 +63,19 @@ make demo
 
 Open http://localhost:8321.
 
-The target seeds Jiade sample data, then starts the server in the foreground. The seed uses English by default. Run `LANG=zhcn make demo` for Chinese seed text.
+The target seeds Jiade sample data, then starts the server in the foreground. The seed uses English by default. Run `make LANG=zhcn demo` for Chinese seed text.
 
 | Account | Password | Role |
 | --- | --- | --- |
 | `admin@sentia.local` | `sentia-admin` | System administrator |
 | `pm@jiade.demo` | `demo123` | Product |
 | `dev@jiade.demo` | `demo123` | Development |
+| `dev2@jiade.demo` | `demo123` | Development |
 | `qa@jiade.demo` | `demo123` | Test |
+| `qa2@jiade.demo` | `demo123` | Test |
 | `ops@jiade.demo` | `demo123` | Operations |
 | `arch@jiade.demo` | `demo123` | Architecture |
+| `padmin@jiade.demo` | `demo123` | Project administrator |
 
 Change these passwords before shared use. Member credentials may be stored in plaintext in the database.
 
@@ -132,7 +135,7 @@ Product terms follow the [docs unification spec](docs/specs/2026-11-20-docs-unif
 | LLM | OpenAI-compatible provider; rules provide a fallback when absent |
 | Logs | Central log plus per-component rotating logs under `<dataDir>/logs/components/` |
 
-The kbcli engine does not run as an external CLI. Chat can call one read-only `kbcli_search` tool. Sentia generates the final answer. Chat cannot edit indexes or delete material. Index updates follow Sentia-managed resource changes.
+The kbcli engine does not run as an external CLI. Chat can call one read-only `kbcli_search` tool. Sentia generates the final answer. Chat cannot edit indexes or delete material. Confirmed chat write tools can create Sentia features, defects, and workflow runs under RBAC. Index updates follow Sentia-managed resource changes.
 
 ## Documentation
 

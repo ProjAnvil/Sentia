@@ -61,16 +61,19 @@ make demo
 
 打开 http://localhost:8321。
 
-该命令会灌入 Jiade 示例数据，然后前台启动服务。默认使用英文种子数据。`LANG=zhcn make demo` 使用中文种子数据。
+该命令会灌入 Jiade 示例数据，然后前台启动服务。默认使用英文种子数据。`make LANG=zhcn demo` 使用中文种子数据。
 
 | 账号 | 密码 | 角色 |
 | --- | --- | --- |
 | `admin@sentia.local` | `sentia-admin` | 系统管理员 |
 | `pm@jiade.demo` | `demo123` | 产品 |
 | `dev@jiade.demo` | `demo123` | 开发 |
+| `dev2@jiade.demo` | `demo123` | 开发 |
 | `qa@jiade.demo` | `demo123` | 测试 |
+| `qa2@jiade.demo` | `demo123` | 测试 |
 | `ops@jiade.demo` | `demo123` | 运维 |
 | `arch@jiade.demo` | `demo123` | 架构 |
+| `padmin@jiade.demo` | `demo123` | 项目管理员 |
 
 共享使用前请修改密码。成员凭据可能以明文保存在数据库中。
 
@@ -114,6 +117,45 @@ make build
 | 流水线 | 一个 spec 与 worktree 对应的 Agent 执行记录 |
 
 产品术语遵循[文档统一规范](docs/specs/2026-11-20-docs-unification-spec.md)。
+
+## 架构
+
+| 层 | 实现 |
+| --- | --- |
+| 二进制 | Go，`CGO_ENABLED=0` |
+| HTTP | Fiber v2，REST 与 SSE |
+| 界面 | Vue 3、Vite、Pinia、Tailwind CSS、daisyUI，`go:embed` 内嵌 |
+| 存储 | SQLite，通过 GORM 与 gormlite 访问 |
+| 向量 | sqlite-vec，本地哈希 embedder 或配置的 embedding provider |
+| 图谱 | projanvil/vectra |
+| Git | go-git v5 |
+| 知识库 | kbcli engine v0.5.0，作为 Go 库内嵌 |
+| LLM | OpenAI 兼容 provider；未配置时规则降级 |
+| 日志 | 中央日志与按组件滚动日志，目录为 `<dataDir>/logs/components/` |
+
+kbcli engine 不作为外部 CLI 运行。聊天只调用只读的 `kbcli_search`。Sentia 生成最终答案。聊天不能编辑索引，也不能删除物料。经用户确认的写工具可在 RBAC 下创建 Sentia 业务需求、缺陷和工作流运行。索引更新由 Sentia 管控资源变化触发。
+
+## 仓库结构
+
+```text
+cmd/sentia          CLI 入口
+internal/agent      Agent runner
+internal/agenttools 聊天工具
+internal/chatbot    RAG 聊天
+internal/graph      物料图谱
+internal/kb         KB 服务、调度、observer、索引策略
+internal/kbengine   kbcli engine 宿主
+internal/knotapi    API 管理后端
+internal/logx       中央日志与组件日志
+internal/model      GORM 模型
+internal/perception 仓库与设计物料感知
+internal/scvrun     SCV 执行
+internal/server     HTTP 路由与内嵌 SPA
+internal/store      存储、RBAC、审计、向量记录
+internal/workflow   B1-B8 工作流引擎
+web/                Vue 3 SPA
+docs/product/       公开产品文档
+```
 
 ## 文档
 

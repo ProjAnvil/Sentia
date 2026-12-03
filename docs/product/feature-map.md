@@ -15,7 +15,7 @@ This document groups Sentia features by the jobs users perform. It lists current
 | Plan cycles | Sprints attached to features | Minimal cycle management. |
 | Record releases | Release records with linked features, test results, code diff, and webhook delivery status | Operations confirms the release document. |
 | Check hosts | Environment probes for uv, python3, and Java; startup, daily, and manual runs | Probes can be disabled. |
-| Control access | Role-by-action RBAC; five built-in groups; project roles | See [Security and Limits](security-and-limits.md). |
+| Control access | Role-by-action RBAC; six built-in groups; project roles | See [Security and Limits](security-and-limits.md). |
 
 ## Move work from PRD to release
 
@@ -59,8 +59,8 @@ The B1-B8 workflow implements this group. Human gates sit at each step. Each ste
 | Agent runtime | Claude Code CLI must be installed separately. |
 | Knowledge bases | kbcli engine v0.5.0 is embedded as a Go library. There is no external CLI. Model downloads are disabled for the engine. |
 | Visibility | No project-level permission isolation for knowledge-base search. |
-| Chat | Chat is read-only. It does not change material or trigger workflow actions. |
-| Out of scope | Multi-tenancy, OIDC, chatbot write operations, natural-language query, and a Jira replacement are not in this version. |
+| Chat | `kbcli_search` is read-only. After user confirmation, chat can create Sentia features, defects, and workflow runs under RBAC. Chat has no delete tool. |
+| Out of scope | Multi-tenancy, OIDC, chatbot deletion, direct kbcli index management, natural-language query, and a Jira replacement are not in this version. |
 
 ## Related documents
 

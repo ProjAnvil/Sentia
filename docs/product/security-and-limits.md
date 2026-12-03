@@ -4,7 +4,7 @@ This document states the current security posture and limits of Sentia. Read it 
 
 ## Default passwords
 
-The demo seed creates known accounts. The administrator is `admin@sentia.local` with password `sentia-admin`. Demo users are `pm@jiade.demo`, `dev@jiade.demo`, `qa@jiade.demo`, `ops@jiade.demo`, and `arch@jiade.demo`, all with password `demo123`.
+The demo seed creates known accounts. The administrator is `admin@sentia.local` with password `sentia-admin`. Demo users are `pm@jiade.demo`, `dev@jiade.demo`, `dev2@jiade.demo`, `qa@jiade.demo`, `qa2@jiade.demo`, `ops@jiade.demo`, `arch@jiade.demo`, and `padmin@jiade.demo`, all with password `demo123`.
 
 Change these passwords before any shared use. Leaving them in place gives anyone with network access the administrator and demo accounts.
 
@@ -41,9 +41,13 @@ Sentia sends prompts and material excerpts to the configured LLM endpoint. That 
 - Index updates follow Sentia-managed material changes. Full rebuilds are manual.
 - There is no project-level permission isolation for knowledge-base retrieval.
 
+## Chat write boundary
+
+Chat manages Sentia material only. It does not manage kbcli indexes and has no delete tool. After user confirmation, write tools can create Sentia features, defects, and workflow runs. Each write passes `RunGuarded`, which checks RBAC, applies the write budget, and records an audit entry.
+
 ## Scope note
 
-The items above are known gaps in this version. Multi-tenancy, OIDC, and chatbot write operations are out of scope. See the [Feature Map](feature-map.md) for the full limitation list.
+The items above are known gaps in this version. Multi-tenancy, OIDC, chatbot deletion, and direct index management are out of scope. See the [Feature Map](feature-map.md) for the full limitation list.
 
 ## Related documents
 

@@ -15,7 +15,7 @@ This document gets a local Sentia instance running with demo data, lists the sup
 make demo
 ```
 
-The target seeds Jiade sample data, then starts the server in the foreground on port 8321. The seed uses English by default. `LANG=zhcn make demo` seeds Chinese text.
+The target seeds Jiade sample data, then starts the server in the foreground on port 8321. The seed uses English by default. `make LANG=zhcn demo` seeds Chinese text.
 
 Open http://localhost:8321.
 
@@ -26,9 +26,12 @@ Default accounts:
 | `admin@sentia.local` | `sentia-admin` | System administrator |
 | `pm@jiade.demo` | `demo123` | Product |
 | `dev@jiade.demo` | `demo123` | Development |
+| `dev2@jiade.demo` | `demo123` | Development |
 | `qa@jiade.demo` | `demo123` | Test |
+| `qa2@jiade.demo` | `demo123` | Test |
 | `ops@jiade.demo` | `demo123` | Operations |
 | `arch@jiade.demo` | `demo123` | Architecture |
+| `padmin@jiade.demo` | `demo123` | Project administration |
 
 Change these passwords before you expose the instance to other users.
 
