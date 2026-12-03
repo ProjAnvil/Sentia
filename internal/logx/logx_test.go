@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -38,6 +39,7 @@ func reset(t *testing.T) {
 			_ = w.Close()
 		}
 		activeComponents = make(map[string]*rotatingWriter)
+		componentFailure = make(map[string]bool)
 		activeConfig = config{maxBytes: defaultMaxBytes, keepFiles: defaultKeepFiles}
 		activeLevel = slog.LevelInfo
 		std = slog.New(slog.NewTextHandler(stdErr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -327,6 +329,81 @@ func TestFatalLogsAndExits(t *testing.T) {
 	}, "both Fatal lines on the stderr mirror")
 	if code != 1 {
 		t.Fatalf("Fatalf exit code = %d (want 1)", code)
+	}
+}
+
+// probeHandler is a minimal slog.Handler used to observe fan-out decisions:
+// it can reject records by level, fail on Handle, and remember With/Group calls.
+type probeHandler struct {
+	level     slog.Level
+	handleErr error
+	handled   int
+	attrs     []slog.Attr
+	groups    []string
+}
+
+func (h *probeHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.level }
+
+func (h *probeHandler) Handle(_ context.Context, _ slog.Record) error {
+	h.handled++
+	return h.handleErr
+}
+
+func (h *probeHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.attrs = append(append([]slog.Attr(nil), h.attrs...), attrs...)
+	return h
+}
+
+func (h *probeHandler) WithGroup(name string) slog.Handler {
+	h.groups = append(append([]string(nil), h.groups...), name)
+	return h
+}
+
+// TestMultiHandlerEnabledAndHandle covers the fan-out gate and error join: a
+// sink that would filter the record is skipped, an error from another sink is
+// returned, and Enabled stays true when at least one sink accepts the level.
+func TestMultiHandlerEnabledAndHandle(t *testing.T) {
+	ctx := context.Background()
+	if (multiHandler{}).Enabled(ctx, slog.LevelInfo) {
+		t.Fatal("an empty multiHandler must not enable any record")
+	}
+
+	quiet := &probeHandler{level: slog.LevelError}
+	if (multiHandler{sinks: []slog.Handler{quiet}}).Enabled(ctx, slog.LevelInfo) {
+		t.Fatal("multiHandler enabled Info with every sink at Error")
+	}
+	active := &probeHandler{level: slog.LevelInfo}
+	if !(multiHandler{sinks: []slog.Handler{quiet, active}}).Enabled(ctx, slog.LevelInfo) {
+		t.Fatal("multiHandler must enable Info when one sink accepts it")
+	}
+
+	sentinel := errors.New("sink write failed")
+	failing := &probeHandler{level: slog.LevelInfo, handleErr: sentinel}
+	h := multiHandler{sinks: []slog.Handler{quiet, failing, active}}
+	err := h.Handle(ctx, slog.NewRecord(time.Now(), slog.LevelInfo, "fan out", 0))
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("Handle error = %v (want the sink error)", err)
+	}
+	if quiet.handled != 0 {
+		t.Fatalf("filtered sink handled %d records (want 0)", quiet.handled)
+	}
+	if failing.handled != 1 || active.handled != 1 {
+		t.Fatalf("handled counts = failing %d, active %d (want 1 each)", failing.handled, active.handled)
+	}
+}
+
+// TestMultiHandlerWithAttrsAndGroup: WithAttrs/WithGroup must reach every sink
+// so the component tag and groups survive the fan-out.
+func TestMultiHandlerWithAttrsAndGroup(t *testing.T) {
+	p := &probeHandler{level: slog.LevelInfo}
+	h := multiHandler{sinks: []slog.Handler{p}}
+	derived := h.WithAttrs([]slog.Attr{slog.String("k", "v")}).WithGroup("g")
+	_ = derived.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelInfo, "derived", 0))
+	if len(p.attrs) != 1 || p.attrs[0].Key != "k" || p.attrs[0].Value.String() != "v" {
+		t.Fatalf("sink attrs = %v (want k=v)", p.attrs)
+	}
+	if len(p.groups) != 1 || p.groups[0] != "g" {
+		t.Fatalf("sink groups = %v (want [g])", p.groups)
 	}
 }
 

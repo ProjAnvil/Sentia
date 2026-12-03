@@ -12,7 +12,7 @@ ADDR     ?= :8321
 PID_FILE := .sentia.pid
 LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web cover-kbcli deps lint-error-codes build-windows release example example-serve integration-test integration-serve
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web cover-kbcli cover-p0 cover-logx deps lint-error-codes build-windows release example example-serve integration-test integration-serve
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -149,9 +149,14 @@ cover-kbcli: ## KB integration coverage gate: changed packages + 50% total floor
 # merged profile prints the single aggregate figure, the awk loop adds the per-package
 # breakdown from the same merged profile (extras — the gate figure is the aggregate).
 COVERPKG := ./internal/perception,./internal/gitutil,./internal/server
+# Enforced floor for the P0 aggregate. The measured baseline is ~55%; 50 is a
+# deliberate floor (not a target) that leaves headroom for timing-dependent
+# coverage while still failing on a large regression. It does not change the
+# separate COVER_KBCLI_MIN gate.
+COVER_P0_MIN := 50
 
 .PHONY: cover-p0
-cover-p0: ## P0 门禁：perception/gitutil/server 聚合语句覆盖率（-coverpkg 跨测试包合并）
+cover-p0: ## P0 门禁：perception/gitutil/server 聚合语句覆盖率（-coverpkg 跨测试包合并；>= $(COVER_P0_MIN)%）
 	go test -count=1 ./internal/... -coverpkg=$(COVERPKG) -coverprofile=coverage-p0.out
 	@head -1 coverage-p0.out > coverage-p0.tmp && \
 	tail -n +2 coverage-p0.out | sort -k1,1 -k3,3nr | awk '!seen[$$1]++' >> coverage-p0.tmp && \
@@ -160,6 +165,23 @@ cover-p0: ## P0 门禁：perception/gitutil/server 聚合语句覆盖率（-cove
 	@go tool cover -func=coverage-p0.out | tail -1
 	@echo "---- per-package breakdown (same merged profile) ----"
 	@awk 'NR>1 { split($$1, loc, ":"); n=split(loc[1], seg, "/"); pkg=seg[1]; for (i=2;i<n;i++) pkg=pkg "/" seg[i]; tot[pkg]+=$$2; if ($$3>0) cov[pkg]+=$$2 } END { for (p in tot) printf "%-42s %6.1f%%\n", p, 100*cov[p]/tot[p] }' coverage-p0.out | sort
+	@total=$$(go tool cover -func=coverage-p0.out | awk '/^total:/ {gsub("%","",$$3); print $$3}'); \
+	echo "P0 aggregate: $$total% (floor $(COVER_P0_MIN)%)"; \
+	awk -v total="$$total" -v min="$(COVER_P0_MIN)" 'BEGIN { if (total+0 < min+0) { printf "FAIL: P0 aggregate coverage %.1f%% < %.1f%%\n", total, min; exit 1 } printf "PASS: P0 aggregate coverage %.1f%% >= %.1f%%\n", total, min }'
+
+# Focused gate for the process-wide logging package. logx is not part of the
+# -coverpkg set used by cover-p0, so without this target its coverage is only
+# reported (never enforced). The floor is set below the measured baseline so
+# small timing-dependent fluctuations do not flap the gate.
+COVER_LOGX_MIN := 90
+
+cover-logx: ## logx 门禁：internal/logx 语句覆盖率（>= $(COVER_LOGX_MIN)%）
+	go test -count=1 -coverprofile=coverage-logx.out ./internal/logx
+	@echo "---- logx statement coverage ----"
+	@go tool cover -func=coverage-logx.out | tail -1
+	@total=$$(go tool cover -func=coverage-logx.out | awk '/^total:/ {gsub("%","",$$3); print $$3}'); \
+	echo "logx: $$total% (floor $(COVER_LOGX_MIN)%)"; \
+	awk -v total="$$total" -v min="$(COVER_LOGX_MIN)" 'BEGIN { if (total+0 < min+0) { printf "FAIL: logx coverage %.1f%% < %.1f%%\n", total, min; exit 1 } printf "PASS: logx coverage %.1f%% >= %.1f%%\n", total, min }'
 
 # ---- 错误码门禁（docs/specs/2026-11-12-error-code-system-spec.md §8/§9） ----
 # 四项检查全部要求零命中，任一命中即非零退出。余量（有意保留、非零白名单）：

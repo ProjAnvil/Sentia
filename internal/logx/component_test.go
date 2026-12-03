@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -284,6 +285,141 @@ func TestComponentFatalLogsAndExits(t *testing.T) {
 	}
 	if !strings.Contains(raw, "component") || !strings.Contains(raw, ComponentCLI) {
 		t.Fatalf("fatal file missing component tag: %q", raw)
+	}
+}
+
+// TestComponentSinkUnwritableDirDegrades: a component whose dedicated log
+// directory is blocked must not kill the process. The first record emits one
+// stderr warning, later records are cached silent, the central log keeps every
+// record, and a later Setup clears the cached failure.
+func TestComponentSinkUnwritableDirDegrades(t *testing.T) {
+	reset(t)
+	buf := pipeStderr(t)
+	dir := t.TempDir()
+	Setup(dir)
+
+	// Block only this component's directory, so the central file sink stays up.
+	blocked := "blocked-component"
+	if err := os.WriteFile(filepath.Join(dir, "logs", "components", blocked), []byte("not a dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	date := time.Now().Format("20060102")
+	central := filepath.Join(dir, "logs", "sentia-"+date+".log")
+
+	logger := Component(blocked)
+	logger.Info("degraded one", "seq", 1)
+	logger.Info("degraded two", "seq", 2)
+	logger.Info("degraded three", "seq", 3)
+
+	const warning = "component log file sink unavailable"
+	waitFor(t, func() bool {
+		return strings.Count(buf.String(), warning) >= 1
+	}, "the component-sink degradation warning")
+	if got := strings.Count(buf.String(), warning); got != 1 {
+		t.Fatalf("degradation warnings = %d, want 1 (failure must be cached)", got)
+	}
+	mu.RLock()
+	failed := componentFailure[blocked]
+	w := activeComponents[blocked]
+	mu.RUnlock()
+	if !failed {
+		t.Fatal("unwritable component sink failure was not cached")
+	}
+	if w != nil {
+		t.Fatalf("blocked component got a file sink: %v", w)
+	}
+
+	// The central JSON log remains usable and carries all three records.
+	raw := string(mustReadFile(t, central))
+	for _, msg := range []string{"degraded one", "degraded two", "degraded three"} {
+		if !strings.Contains(raw, msg) {
+			t.Fatalf("central log missing %q: %q", msg, raw)
+		}
+	}
+	tag := `"component":"` + blocked + `"`
+	if got := strings.Count(raw, tag); got != 3 {
+		t.Fatalf("central log component tags = %d, want 3: %q", got, raw)
+	}
+
+	// A second Setup resets the failure cache and re-homes the component sink.
+	dir2 := t.TempDir()
+	Setup(dir2)
+	mu.RLock()
+	failed = componentFailure[blocked]
+	mu.RUnlock()
+	if failed {
+		t.Fatal("Setup did not reset the cached component failure")
+	}
+	logger.Info("after reset")
+	// Re-read the date: a second Setup can straddle midnight.
+	date = time.Now().Format("20060102")
+	want := filepath.Join(dir2, "logs", "components", blocked, blocked+"-"+date+".log")
+	if got := ActiveComponentFilePath(blocked); got != want {
+		t.Fatalf("component path after reset = %q, want %q", got, want)
+	}
+	rec := readJSONRecord(t, want)
+	if rec["msg"] != "after reset" || rec["component"] != blocked {
+		t.Fatalf("recovered component record = %v", rec)
+	}
+	if got := strings.Count(buf.String(), warning); got != 1 {
+		t.Fatalf("degradation warnings after reset = %d, want 1", got)
+	}
+}
+
+// TestComponentLoggerMultiLevelWithAndGroup: nested With/WithGroup calls keep
+// slog ordering — each group nests the fields that follow it (including record
+// attrs), while the component tag stays at the record root.
+func TestComponentLoggerMultiLevelWithAndGroup(t *testing.T) {
+	reset(t)
+	dir := t.TempDir()
+	Setup(dir)
+
+	Component(ComponentAgent).
+		With("root", "r").
+		WithGroup("outer").
+		With("mid", 1).
+		WithGroup("inner").
+		With("leaf", true).
+		Info("nested", "tail", "t")
+
+	path := filepath.Join(dir, "logs", "components", ComponentAgent, ComponentAgent+"-"+time.Now().Format("20060102")+".log")
+	rec := readJSONRecord(t, path)
+	if rec["component"] != ComponentAgent || rec["root"] != "r" || rec["msg"] != "nested" {
+		t.Fatalf("root record fields = %v", rec)
+	}
+	outer, ok := rec["outer"].(map[string]any)
+	if !ok {
+		t.Fatalf("outer group = %v (want an object)", rec["outer"])
+	}
+	if outer["mid"] != float64(1) {
+		t.Fatalf("outer.mid = %v (want 1)", outer["mid"])
+	}
+	inner, ok := outer["inner"].(map[string]any)
+	if !ok {
+		t.Fatalf("outer.inner = %v (want an object)", outer["inner"])
+	}
+	if inner["leaf"] != true || inner["tail"] != "t" {
+		t.Fatalf("outer.inner fields = %v (want leaf=true and tail=t)", inner)
+	}
+	if _, leaked := rec["mid"]; leaked {
+		t.Fatalf("mid leaked out of its group: %v", rec)
+	}
+	if _, leaked := rec["tail"]; leaked {
+		t.Fatalf("record attr tail leaked out of the open group: %v", rec)
+	}
+}
+
+// TestComponentHandlerEmptyOpsAreNoOps covers the empty-input branches of
+// WithAttrs/WithGroup: neither may grow the op list.
+func TestComponentHandlerEmptyOpsAreNoOps(t *testing.T) {
+	h := componentHandler{name: "noop"}
+	gotAttrs, ok := h.WithAttrs(nil).(componentHandler)
+	if !ok || !reflect.DeepEqual(gotAttrs, h) {
+		t.Fatalf("WithAttrs(nil) = %#v (want the unchanged handler)", gotAttrs)
+	}
+	gotGroup, ok := h.WithGroup("").(componentHandler)
+	if !ok || !reflect.DeepEqual(gotGroup, h) {
+		t.Fatalf("WithGroup(\"\") = %#v (want the unchanged handler)", gotGroup)
 	}
 }
 

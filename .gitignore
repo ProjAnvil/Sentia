@@ -11,7 +11,9 @@ web/test-results/
 test-results/
 coverage.out
 coverage-p0.out
+coverage-p0.tmp
 coverage-kbcli.out
+coverage-logx.out
 .superpowers/
 .worktrees/
 .env
