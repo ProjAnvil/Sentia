@@ -34,7 +34,13 @@ func reset(t *testing.T) {
 			_ = activeFile.Close()
 			activeFile = nil
 		}
-		std = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		for _, w := range activeComponents {
+			_ = w.Close()
+		}
+		activeComponents = make(map[string]*rotatingWriter)
+		activeConfig = config{maxBytes: defaultMaxBytes, keepFiles: defaultKeepFiles}
+		activeLevel = slog.LevelInfo
+		std = slog.New(slog.NewTextHandler(stdErr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 		mu.Unlock()
 		slog.SetDefault(prevDefault)
 	}

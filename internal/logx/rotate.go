@@ -38,8 +38,15 @@ type rotatingWriter struct {
 }
 
 func newRotatingWriter(dir string, maxBytes int64, keepFiles int) *rotatingWriter {
+	return newRotatingWriterWithPrefix(dir, "sentia", maxBytes, keepFiles)
+}
+
+// newRotatingWriterWithPrefix builds a writer for a named prefix. Component
+// loggers pass their sanitized component name so each component owns an
+// isolated rotation sequence.
+func newRotatingWriterWithPrefix(dir, prefix string, maxBytes int64, keepFiles int) *rotatingWriter {
 	return &rotatingWriter{
-		dir: dir, prefix: "sentia", ext: ".log",
+		dir: dir, prefix: prefix, ext: ".log",
 		maxBytes: maxBytes, keepFiles: keepFiles,
 		now: time.Now,
 	}

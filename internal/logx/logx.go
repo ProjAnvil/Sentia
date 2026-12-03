@@ -28,9 +28,12 @@ const (
 // mu guards std and activeFile. L() takes the read side per call; Setup takes
 // the write side exactly once per process entry (tests may re-Setup).
 var (
-	mu         sync.RWMutex
-	std        = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	activeFile *rotatingWriter
+	mu               sync.RWMutex
+	std              = slog.New(slog.NewTextHandler(stdErr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	activeFile       *rotatingWriter
+	activeComponents = map[string]*rotatingWriter{}
+	activeConfig     = config{maxBytes: defaultMaxBytes, keepFiles: defaultKeepFiles}
+	activeLevel      = slog.LevelInfo
 )
 
 // stdErr is the writer the TEXT mirror attaches to. A variable (not the
@@ -50,6 +53,7 @@ type config struct {
 	consoleOnly bool
 	maxBytes    int64
 	keepFiles   int
+	dataDir     string
 }
 
 // WithDebug opens the Debug level on both sinks (same as
@@ -63,6 +67,20 @@ func WithDebug() Option {
 // dir. The default (no options) writes files.
 func WithConsoleOnly() Option {
 	return func(c *config) { c.consoleOnly = true }
+}
+
+// WithRotation tunes the rotating file limits: maxBytes per file and
+// keepFiles retained files. Non-positive values keep the defaults. The same
+// limits apply to the central log and every component log.
+func WithRotation(maxBytes int64, keepFiles int) Option {
+	return func(c *config) {
+		if maxBytes > 0 {
+			c.maxBytes = maxBytes
+		}
+		if keepFiles > 0 {
+			c.keepFiles = keepFiles
+		}
+	}
 }
 
 // envEnablesDebug reports whether SENTIA_LOG_LEVEL opts the process into the
@@ -80,7 +98,7 @@ func envEnablesDebug() bool {
 // line lands in the file. L() keeps answering before Setup (stderr default),
 // and a second Setup swaps the sinks cleanly (used by tests).
 func Setup(dataDir string, opts ...Option) {
-	cfg := config{maxBytes: defaultMaxBytes, keepFiles: defaultKeepFiles}
+	cfg := config{maxBytes: defaultMaxBytes, keepFiles: defaultKeepFiles, dataDir: dataDir}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -109,15 +127,29 @@ func Setup(dataDir string, opts ...Option) {
 	l := slog.New(multiHandler{sinks: sinks})
 	mu.Lock()
 	prevFile := activeFile
+	prevComponents := activeComponents
 	activeFile = fileSink
+	activeComponents = make(map[string]*rotatingWriter)
+	activeConfig = cfg
+	activeLevel = level
 	std = l
 	mu.Unlock()
 	if prevFile != nil {
 		_ = prevFile.Close()
 	}
+	for _, w := range prevComponents {
+		_ = w.Close()
+	}
 	// Route slog.Default() and any residual stdlib log output (third-party
 	// packages) into the same sinks — one logging ecosystem process-wide.
 	slog.SetDefault(l)
+	// Pre-create the managed component files. A component logger used before
+	// Setup still resolves these sinks on its first later record.
+	if fileSink != nil {
+		for _, name := range componentNames {
+			componentSink(name)
+		}
+	}
 }
 
 // L returns the process logger. Before Setup it is a stderr TEXT logger at
