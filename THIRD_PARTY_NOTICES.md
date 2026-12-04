@@ -39,6 +39,9 @@ This document is informational, is not legal advice, and is not a complete compl
 | vue-i18n | 11.4.18 | MIT | `web/node_modules/vue-i18n/package.json` and `LICENSE` |
 | vue-pdf-embed | 2.1.7 | MIT | `web/node_modules/vue-pdf-embed/package.json` and `LICENSE` |
 | docx-preview | 0.4.1 | Apache-2.0 | `web/node_modules/docx-preview/package.json` and `LICENSE` |
+| Cobra | 1.10.2 | Apache-2.0 | Go module cache `LICENSE.txt` |
+| pflag | 1.0.10 | BSD-3-Clause | Go module cache `LICENSE` |
+| mousetrap | 1.1.0 | Apache-2.0 | Go module cache `LICENSE` |
 | SheetJS xlsx | 0.20.3 | Apache-2.0 | `web/node_modules/xlsx/package.json` and `LICENSE` |
 
 Transitive dependencies not listed above and components with unverified licenses should be reviewed before release. Where an installed component ships its own license text, that text remains authoritative.

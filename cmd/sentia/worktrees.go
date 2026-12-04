@@ -7,7 +7,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,34 +19,28 @@ import (
 	"sentia/internal/store"
 )
 
-func worktreesCmd() {
-	fs := flag.NewFlagSet("worktrees", flag.ExitOnError)
-	dataDir := fs.String("data", envOr("SENTIA_DATA", server.DefaultDataDir()), "数据目录")
-	days := fs.Int("days", -1, "闲置判定天数；-1 = 读设置 agent.worktree_retention_days（缺省 14）；0 = 永不判闲置")
-	prune := fs.Bool("prune", false, "删除 idle 与 orphan 工作区（默认只报告不动盘）")
-	_ = fs.Parse(os.Args[2:])
-
-	logx.Setup(*dataDir)
-	if _, err := server.MaybeAdoptLegacyDataDir(*dataDir); err != nil {
-		logx.ComponentFatal(logx.ComponentCLI,"legacy data directory adoption failed: ", err)
+func worktreesCmd(dataDir string, days int, prune bool) {
+	logx.Setup(dataDir)
+	if _, err := server.MaybeAdoptLegacyDataDir(dataDir); err != nil {
+		logx.ComponentFatal(logx.ComponentCLI, "legacy data directory adoption failed: ", err)
 	}
-	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		logx.ComponentFatal(logx.ComponentCLI,err)
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		logx.ComponentFatal(logx.ComponentCLI, err)
 	}
-	vault, err := secrets.New(*dataDir)
+	vault, err := secrets.New(dataDir)
 	if err != nil {
-		logx.ComponentFatal(logx.ComponentCLI,"secret key init failed: ", err)
+		logx.ComponentFatal(logx.ComponentCLI, "secret key init failed: ", err)
 	}
-	st, err := openStoreWithEmbedder(*dataDir, func(st *store.Store) error {
+	st, err := openStoreWithEmbedder(dataDir, func(st *store.Store) error {
 		st.SetVault(vault)
 		return st.Seed()
 	})
 	if err != nil {
-		logx.ComponentFatal(logx.ComponentCLI,err)
+		logx.ComponentFatal(logx.ComponentCLI, err)
 	}
 	defer st.Close()
 
-	retention := *days
+	retention := days
 	if retention < 0 {
 		retention = 14
 		if v := st.GetSetting("agent.worktree_retention_days"); v != "" {
@@ -57,11 +50,11 @@ func worktreesCmd() {
 		}
 	}
 
-	root := filepath.Join(server.StorageRootFor(st, *dataDir), "agent", "worktrees")
+	root := filepath.Join(server.StorageRootFor(st, dataDir), "agent", "worktrees")
 	rows := agent.ScanWorktrees(st, root, retention)
 	fmt.Println(agent.HumanSummarize(rows))
 
-	if !*prune {
+	if !prune {
 		fmt.Println("(dry-run; pass --prune to remove idle/orphan worktrees)")
 		return
 	}

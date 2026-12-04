@@ -9,10 +9,8 @@
 BINARY   := bin/sentia
 DATA_DIR ?= ./data
 ADDR     ?= :8321
-PID_FILE := .sentia.pid
-LOG_FILE := $(DATA_DIR)/serve.log
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web cover-kbcli cover-p0 cover-logx deps lint-error-codes build-windows release example example-serve integration-test integration-serve
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web cover-kbcli cover-p0 cover-logx deps lint-error-codes build-windows build-linux release example example-serve integration-test integration-serve
 
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -29,6 +27,9 @@ build: web ## 构建前端 + 零 CGO 单二进制
 # binary is produced here.
 build-windows: ## 门禁：GOOS=windows 全仓交叉编译（Windows 构建不破）
 	CGO_ENABLED=0 GOOS=windows go build ./...
+
+build-linux: ## 门禁：GOOS=linux 全仓交叉编译（Linux 构建不破）
+	CGO_ENABLED=0 GOOS=linux go build ./...
 
 # Release matrix (PRD-multiformat batch T10): one embedded-web single binary per
 # platform, version injected via -X main.version. CGO stays off everywhere — the
@@ -54,27 +55,11 @@ release: web ## 发布产物：六平台单二进制（$(VERSION)；含 sha256 �
 
 .PHONY: release
 
-start: build ## 构建并后台启动（数据目录 $(DATA_DIR)，端口 $(ADDR)，日志 $(LOG_FILE)）
-	@mkdir -p $(DATA_DIR)
-	@if [ -f $(PID_FILE) ] && kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
-		echo "already running: pid $$(cat $(PID_FILE)) addr $(ADDR)"; exit 0; fi
-	@nohup $(BINARY) serve --addr $(ADDR) --data $(DATA_DIR) >> $(LOG_FILE) 2>&1 & \
-		echo $$! > $(PID_FILE); sleep 0.5; \
-		if kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
-			echo "started: pid $$(cat $(PID_FILE)) addr $(ADDR) log $(LOG_FILE)"; \
-		else \
-			echo "start failed, see $(LOG_FILE)"; rm -f $(PID_FILE); exit 1; \
-		fi
+start: build ## 构建并后台启动（PID 与状态写入 ~/.sentia）
+	$(BINARY) start --addr $(ADDR) --data $(DATA_DIR)
 
-stop: ## 停止后台进程（按 $(PID_FILE)，未运行则提示）
-	@if [ -f $(PID_FILE) ] && kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
-		pid=$$(cat $(PID_FILE)); kill $$pid; \
-		until ! kill -0 $$pid 2>/dev/null; do sleep 0.1; done; \
-		echo "stopped: pid $$pid"; \
-	else \
-		echo "not running"; \
-	fi
-	@rm -f $(PID_FILE)
+stop: ## 停止后台进程（PID 从 ~/.sentia 读取）
+	@if [ -x $(BINARY) ]; then $(BINARY) stop; else echo "not running"; fi
 
 restart: stop start ## 重启（stop + start）
 

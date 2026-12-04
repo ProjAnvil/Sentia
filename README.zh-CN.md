@@ -95,11 +95,33 @@ make build
 
 | 命令 | 用途 |
 | --- | --- |
-| `sentia serve` | 启动 Web 界面和 API |
-| `sentia demo` | 灌入演示数据并启动服务 |
+| `sentia serve` | 前台启动 Web 界面和 API |
+| `sentia demo` | 灌入演示数据并前台启动服务 |
+| `sentia start` | 后台启动服务 |
+| `sentia stop` | 停止后台服务 |
+| `sentia restart` | 重启后台服务 |
+| `sentia status` | 查看后台服务状态 |
 | `sentia agent` | 运行 Agent 任务 runner |
 | `sentia worktrees` | 检查或清理 Agent worktree |
 | `sentia version` | 打印二进制版本 |
+
+`--data` 设置应用数据目录。后台控制文件固定放在 `~/.sentia/`：
+
+```text
+~/.sentia/sentia.pid         后台服务 PID
+~/.sentia/sentia.daemon.json 地址、数据目录、程序路径、启动时间
+~/.sentia/sentia.start.lock  启动期间的临时锁
+~/.sentia/logs/sentia-daemon.log 后台服务标准输出与错误输出
+```
+
+示例：
+
+```bash
+sentia start --addr :8321 --data ~/.sentia
+sentia status
+sentia restart
+sentia stop
+```
 
 用独立进程运行 `sentia agent --data <同一目录>`。数据目录必须与 `sentia serve` 一致。
 

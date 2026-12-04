@@ -97,11 +97,33 @@ Run `make help` for all targets.
 
 | Command | Purpose |
 | --- | --- |
-| `sentia serve` | Start the web UI and API |
-| `sentia demo` | Seed demo data and start the server |
+| `sentia serve` | Start the web UI and API in the foreground |
+| `sentia demo` | Seed demo data and start the server in the foreground |
+| `sentia start` | Start the server in the background |
+| `sentia stop` | Stop the background server |
+| `sentia restart` | Restart the background server |
+| `sentia status` | Show background server status |
 | `sentia agent` | Run the agent task runner |
 | `sentia worktrees` | Inspect or clean agent worktrees |
 | `sentia version` | Print the binary version |
+
+Use `--data` to set the application data directory. Daemon control files always live under `~/.sentia`:
+
+```text
+~/.sentia/sentia.pid          PID of the managed server
+~/.sentia/sentia.daemon.json  address, data dir, executable, start time
+~/.sentia/sentia.start.lock   short-lived start lock
+~/.sentia/logs/sentia-daemon.log  daemon stdout and stderr
+```
+
+Example:
+
+```bash
+sentia start --addr :8321 --data ~/.sentia
+sentia status
+sentia restart
+sentia stop
+```
 
 Run `sentia agent --data <same dir>` in a separate process. Point it at the same data directory as `sentia serve`.
 

@@ -1,6 +1,6 @@
 # Sentia Quick Start
 
-This document gets a local Sentia instance running with demo data, lists the supported build and serve commands, and states the cautions for shared use. Read the [Overview](overview.md) first for the product model.
+This document gets a local Sentia instance running with demo data. It also lists the supported build, serve, and daemon commands. Read the [Overview](overview.md) first for the product model.
 
 ## Prerequisites
 
@@ -42,9 +42,27 @@ make build            # build the frontend and the binary into bin/sentia
 ./bin/sentia serve    # or: sentia serve, when the binary is on PATH
 ```
 
-`make serve` starts the built binary with `--addr :8321 --data ./data`. It does not rebuild. `make start` builds, then starts the binary in the background and records the PID in `.sentia.pid`.
+`make serve` starts the built binary with `--addr :8321 --data ./data`. It does not rebuild. `make start` builds, then starts the binary in the background through the CLI.
 
-The binary reads the data directory from `--data <dir>` or `SENTIA_DATA`. The binary default is `~/.sentia` on Linux and macOS, and `%USERPROFILE%\.sentia` on Windows. The Makefile targets default to `./data`.
+The binary reads its data directory from `--data <dir>` or `SENTIA_DATA`. The binary default is `~/.sentia` on Linux and macOS, and `%USERPROFILE%\.sentia` on Windows. The Makefile targets default to `./data`.
+
+To run the server as a background service, use the CLI daemon commands:
+
+```bash
+sentia start --addr :8321 --data ~/.sentia
+sentia status
+sentia restart
+sentia stop
+```
+
+`start`, `stop`, `restart`, and `status` keep their control files in the default home. On Linux and macOS, this is `~/.sentia`:
+
+- `sentia.pid`: managed server PID.
+- `sentia.daemon.json`: address, data directory, executable, and start time.
+- `sentia.start.lock`: short-lived start lock.
+- `logs/sentia-daemon.log`: daemon stdout and stderr.
+
+The application data directory remains controlled by `--data`. Daemon control files do not move when `--data` changes.
 
 ## Other commands
 
@@ -54,12 +72,14 @@ Makefile targets:
 | --- | --- |
 | `make demo` | Seed demo data and start in the foreground |
 | `make start` | Build and start in the background |
+| `make stop` | Stop the background server |
+| `make restart` | Stop and start the background server |
 | `make serve` | Start the built binary in the foreground, no rebuild |
 | `make build` | Build the frontend and the single binary |
 | `make test` | Build all packages, run vet and frontend typecheck, run the error-code gate |
 | `make help` | List all targets |
 
-CLI subcommands: `serve`, `demo`, `agent`, `worktrees`, `version`.
+CLI subcommands: `serve`, `demo`, `start`, `stop`, `restart`, `status`, `agent`, `worktrees`, `version`.
 
 Run `sentia agent --data <same dir>` in a separate process to claim and run agent tasks. Point it at the same data directory as `sentia serve`.
 
