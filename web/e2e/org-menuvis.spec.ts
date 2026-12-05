@@ -99,7 +99,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
     await expect(page.getByText('元数据')).toBeVisible()
 
     // defects 行：admin 列（最后一列）勾选且锁定（is_admin 豁免）
-    const defectsRow = page.locator('tr', { hasText: 'defects' })
+    const defectsRow = page.locator('tr', { hasText: '缺陷管理' })
     await expect(defectsRow).toBeVisible()
     const adminBox = defectsRow.locator('input[type="checkbox"]').last()
     await expect(adminBox).toBeChecked()
@@ -107,7 +107,7 @@ test.describe('菜单可见性（deny-only overlay）', () => {
 
     // llm 行（llm:write 全局判定 dev 不可见）：development 列派生不可见 → disabled
     //（repos 行 2026-11-19 只读可见裁决后 dev 已派生可见，不再作不可见样本）
-    const llmRow = page.locator('tr', { hasText: 'llm' })
+    const llmRow = page.locator('tr', { hasText: '大模型设置' })
     await expect(llmRow.locator('input[type="checkbox"]').nth(1)).toBeDisabled()
 
     // development × defects 取消勾选 → PUT 即时落库（列序 product(0) development(1)…admin(last)）。
@@ -215,7 +215,7 @@ test.describe('组织架构页四态与 Permissions ARIA tabs', () => {
     const tablist = page.getByRole('tablist')
     await expect(tablist).toBeVisible()
     await expect(tablist.getByRole('tab')).toHaveCount(2)
-    await expect(tablist.getByRole('tab', { name: '角色 × 动作矩阵' })).toHaveAttribute('aria-selected', 'true')
+    await expect(tablist.getByRole('tab', { name: '角色权限' })).toHaveAttribute('aria-selected', 'true')
     await expect(tablist.getByRole('tab', { name: '菜单可见性' })).toHaveAttribute('aria-selected', 'false')
   })
 })
@@ -227,7 +227,7 @@ test('方向键切换 tab 后焦点跟随移动', async ({ page }) => {
   await login(page, ADMIN)
   await page.goto('/settings/permissions')
 
-  const matrixTab = page.getByRole('tab', { name: '角色 × 动作矩阵' })
+  const matrixTab = page.getByRole('tab', { name: '角色权限' })
   await matrixTab.focus()
   await page.keyboard.press('ArrowRight')
   const menuVisTab = page.getByRole('tab', { name: '菜单可见性' })

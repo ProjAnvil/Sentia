@@ -91,8 +91,11 @@ function getImpl(url: string, config: any = {}) {
   return Promise.resolve({ data: [] })
 }
 
-function mountPage() {
-  apiGet.mockImplementation(getImpl)
+function mountPage(kbPayload: any = [{ repo_id: 1, repo_name: 'core', docs: [{ kind: 'README', content: '# core' }] }]) {
+  apiGet.mockImplementation((url: string, config: any = {}) => {
+    if (url === '/kb') return Promise.resolve({ data: kbPayload })
+    return getImpl(url, config)
+  })
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuth()
@@ -324,6 +327,33 @@ describe('S4.3 knowledge base management sections', () => {
     expect(row.attributes('data-evidence-selected'), 'the matching base row is selected').toBe('true')
     const body = document.querySelector('[data-testid="detail-panel-body"]')?.textContent || ''
     expect(body, 'the base root is shown').toContain('/tmp/kb/1')
+    w.unmount()
+  })
+
+  it('keeps KB management usable when no code repo exists', async () => {
+    const w = mountPage([])
+    await flushPromises()
+    expect(section(w, '知识库管理').exists(), 'management stays visible without repos').toBe(true)
+    expect(section(w, '添加知识库').exists(), 'add section stays visible without repos').toBe(true)
+    expect(w.text(), 'repo guide still shows').toContain('在代码库页对代码库执行感知索引')
+    expect(w.find('[data-testid="standalone-kb-create"]').exists(), 'standalone form is available').toBe(true)
+    w.unmount()
+  })
+
+  it('renders the standalone KB form and creates without a path', async () => {
+    const w = mountPage()
+    await flushPromises()
+    expect(section(w, '知识库管理').exists(), 'management section is rendered').toBe(true)
+    expect(w.text(), 'standalone form hint is shown').toContain('无需接入代码库')
+
+    const nameInput = w.find('[data-testid="standalone-kb-name"]')
+    await nameInput.setValue('My Docs')
+    await w.find('[data-testid="standalone-kb-create"]').trigger('click')
+    await flushPromises()
+    expect(apiPost.mock.calls.at(-1), 'standalone create sends only project and name').toEqual([
+      '/kb/bases/create',
+      { project_id: 1, name: 'My Docs' },
+    ])
     w.unmount()
   })
 })

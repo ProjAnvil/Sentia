@@ -53,6 +53,23 @@ const REQUIRED_S4_KEYS = [
   'repo.scv.reposDirLabel', 'repo.scv.errAdd',
 ]
 
+const REQUIRED_PERMISSION_KEYS = [
+  'org.permissionsTab', 'org.roleSelectLabel', 'org.roleSelectAria',
+  'org.searchPermissionsPlaceholder', 'org.searchPermissionsAria',
+  'org.permissionSearchEmpty', 'org.permissionsEmpty', 'org.permissionToggleDenied',
+  'org.permissionGroup.audit', 'org.permissionGroup.knowledge', 'org.permissionGroup.requirements',
+  'org.permissionGroup.testing', 'org.permissionGroup.ai', 'org.permissionGroup.organization',
+  'org.permissionGroup.materials', 'org.permissionGroup.roles',
+  'org.permissionName.auditRead', 'org.permissionName.kbAdd', 'org.permissionName.kbWrite',
+  'org.permissionName.viewRequirements', 'org.permissionName.manageRequirements',
+  'org.permissionName.managePrd', 'org.permissionName.approveFlow',
+  'org.permissionName.manageTestCases', 'org.permissionName.manageDefects',
+  'org.permissionName.useAiChat', 'org.permissionName.manageModelServices',
+  'org.permissionName.managePlugins', 'org.permissionName.managePeople',
+  'org.permissionName.manageDesignMaterials', 'org.permissionName.manageProjectMaterials',
+  'org.permissionName.manageRoles', 'org.permissionName.manageDocumentTemplates', 'org.permissionName.unknown',
+]
+
 function hasKey(dict: Record<string, unknown>, key: string): boolean {
   const node = key.split('.').reduce<unknown>(
     (current, part) => current && typeof current === 'object'
@@ -75,6 +92,13 @@ describe('i18n dictionary parity', () => {
 
   it('both dictionaries define every S4 key', () => {
     for (const key of REQUIRED_S4_KEYS) {
+      expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
+      expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
+    }
+  })
+
+  it('both dictionaries define every product permission UI key', () => {
+    for (const key of REQUIRED_PERMISSION_KEYS) {
       expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
       expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
     }

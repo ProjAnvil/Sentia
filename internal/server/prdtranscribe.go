@@ -15,11 +15,14 @@ import (
 	"fmt"
 	"strings"
 
+	"sentia/internal/llm"
 	"sentia/internal/model"
+	"sentia/internal/parserconfig"
 	"sentia/internal/perception"
 	"sentia/internal/prddoc"
 	"sentia/internal/store"
 
+	"github.com/projanvil/langchain-golang/core/language"
 	"github.com/projanvil/langchain-golang/core/messages"
 )
 
@@ -27,10 +30,28 @@ import (
 // reading order, no external knowledge — a faithful transcript, not a description.
 const prdTranscribePrompt = "你是文档配图转录器。请转录这张图中出现的全部文字,按阅读顺序输出 markdown:标题用 #,流程/框图用列表,数据表输出 markdown 表格,坐标轴/图例/脚注文字一并保留。只输出图中实际存在的内容,不要解释、不要推测、不要补充图外知识。图中确实没有文字时,用一句话客观描述图示内容。"
 
-// transcribeImage sends one image through the vision model; llm.base unset or a
-// non-vision endpoint surfaces as an error the caller degrades to a placeholder.
-func (s *Server) transcribeImage(ctx context.Context, img prddoc.ExtractedImage) (string, error) {
-	cm, err := perception.NewChatModel(s.St)
+// imageReadSkipReason returns the degradation reason when image reading is off
+// for a document format, or "" when transcription should run.
+func imageReadSkipReason(cfg parserconfig.Config, ext string) string {
+	ext = strings.TrimPrefix(strings.ToLower(ext), ".")
+	fc, ok := cfg.Formats[ext]
+	if ok && !fc.ImageRead {
+		return "图片阅读已关闭"
+	}
+	return ""
+}
+
+// transcribeImage sends one image through the configured vision provider. An
+// empty providerID falls back to the document_vision feature binding or global.
+// A missing or failing provider degrades to a placeholder note.
+func (s *Server) transcribeImage(ctx context.Context, img prddoc.ExtractedImage, providerID string) (string, error) {
+	var cm language.ChatModel
+	var err error
+	if providerID != "" {
+		cm, err = perception.NewChatModelForProvider(s.St, providerID)
+	} else {
+		cm, err = perception.NewChatModelForFeature(s.St, llm.FeatureDocumentVision)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -96,11 +117,16 @@ func (s *Server) runPRDTranscription(doc *model.PRDDocument, images []prddoc.Ext
 		if d.Degraded != "" {
 			_ = json.Unmarshal([]byte(d.Degraded), &notes)
 		}
+		cfg, _ := s.loadParserConfig()
 		for i := d.ImagesDone; i < d.Images; i++ {
 			var text string
-			if i < len(images) {
+			if reason := imageReadSkipReason(cfg, d.Ext); reason != "" {
+				notes = append(notes, degradedNote{Image: i + 1, Reason: reason})
+			} else if i < len(images) {
 				var terr error
-				text, terr = s.transcribeImage(context.Background(), images[i])
+				ext := strings.TrimPrefix(strings.ToLower(d.Ext), ".")
+				providerID := cfg.Formats[ext].VisionProviderID
+				text, terr = s.transcribeImage(context.Background(), images[i], providerID)
 				if terr != nil {
 					text = ""
 					notes = append(notes, degradedNote{Image: i + 1, Reason: "视觉模型不可用或调用失败"})

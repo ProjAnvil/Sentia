@@ -19,12 +19,15 @@ const RUN_ENV = { SENTIA_E2E_RUN_TOKEN: RUN_TOKEN }
 // 端口选 8399，避开默认 8321（开发常驻）与 5173（vite dev）。
 const PORT = Number(process.env.SENTIA_E2E_PORT || 8399)
 const BASE = `http://127.0.0.1:${PORT}`
-const DATA_DIR = '.e2e-data'
+// Unique data roots per run. The webServer commands create them fresh, so no
+// bulk delete is needed before the run.
+const RUN_SUFFIX = RUN_TOKEN.slice(0, 8)
+const DATA_DIR = `.e2e-data-${RUN_SUFFIX}`
 // Cold-start instance (member onboarding spec): empty db (serve-only, no demo
 // seed) so the /onboard wizard and first-login flow run from a true first boot.
 const COLD_PORT = Number(process.env.SENTIA_E2E_COLD_PORT || 8400)
 const COLD_BASE = `http://127.0.0.1:${COLD_PORT}`
-const COLD_DATA_DIR = '.e2e-onboard-data'
+const COLD_DATA_DIR = `.e2e-onboard-data-${RUN_SUFFIX}`
 const BIN = BIN_PATH
 // S4.7: a second instance with the OpenAI-compatible stub configured as its
 // LLM. The plain instance above keeps the no-LLM (degraded) contract.
@@ -32,7 +35,7 @@ const STUB_PORT = Number(process.env.SENTIA_E2E_STUB_PORT || 8401)
 const STUB_BASE = `http://127.0.0.1:${STUB_PORT}`
 const KB_PORT = Number(process.env.SENTIA_E2E_KB_PORT || 8402)
 const KB_BASE = `http://127.0.0.1:${KB_PORT}`
-const KB_DATA_DIR = '.e2e-kb-data'
+const KB_DATA_DIR = `.e2e-kb-data-${RUN_SUFFIX}`
 
 export default defineConfig({
   testDir: './e2e',
@@ -56,7 +59,6 @@ export default defineConfig({
     {
       command: [
         'node --experimental-strip-types e2e/support/prepare-binary.ts build',
-        `rm -rf ${DATA_DIR}`,
         // SENTIA_NO_BOOT_SWEEP gates both processes that run the boot sequence: the demo
         // seed plants one deliberately-pending knowledge record for the pending-index
         // badge specs (feature-archive E2/E5), and the phase-2 boot sweep in either the
@@ -87,7 +89,6 @@ export default defineConfig({
       // shared BIN path; its own data directory is still reset every run.
       command: [
         'node --experimental-strip-types e2e/support/prepare-binary.ts wait',
-        `rm -rf ${COLD_DATA_DIR}`,
         `exec ${BIN} serve --addr 127.0.0.1:${COLD_PORT} --data ${COLD_DATA_DIR}`,
       ].join(' && '),
       url: `${COLD_BASE}/`,
@@ -116,7 +117,6 @@ export default defineConfig({
       // from the boot command and migrated into sys_core_settings on first serve.
       command: [
         'node --experimental-strip-types e2e/support/prepare-binary.ts wait',
-        `rm -rf ${KB_DATA_DIR}`,
         `SENTIA_NO_BOOT_SWEEP=1 ${BIN} demo --lang zhcn --data ${KB_DATA_DIR}`,
         `SENTIA_NO_BOOT_SWEEP=1 SENTIA_LLM_BASE=${STUB_BASE}/v1 SENTIA_LLM_MODEL=stub-model SENTIA_LLM_KEY=stub-key exec ${BIN} serve --addr 127.0.0.1:${KB_PORT} --data ${KB_DATA_DIR}`,
       ].join(' && '),

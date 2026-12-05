@@ -135,36 +135,3 @@ func TestMaskOutboundRules(t *testing.T) {
 		t.Fatalf("empty input must stay empty, got %q", got)
 	}
 }
-
-func TestTaskSettingOverrideChain(t *testing.T) {
-	src := mapSrc{
-		"llm.base": "https://global.example/v1", "llm.key": "gk", "llm.model": "gm",
-		"llm.task.spec.base": "https://spec.example/v1", "llm.task.spec.model": "sm",
-	}
-	d := NewDynamicTask(src, "spec")
-	if got := d.setting("base"); got != "https://spec.example/v1" {
-		t.Fatalf("task base must win, got %q", got)
-	}
-	if got := d.setting("key"); got != "gk" {
-		t.Fatalf("empty task key must inherit the default, got %q", got)
-	}
-	if got := d.setting("model"); got != "sm" {
-		t.Fatalf("task model must win, got %q", got)
-	}
-	src["llm.task.spec.model"] = "   "
-	if got := d.setting("model"); got != "gm" {
-		t.Fatalf("whitespace slot value must inherit the default, got %q", got)
-	}
-	if got := NewDynamicTask(src, "release").setting("base"); got != "https://global.example/v1" {
-		t.Fatalf("unmapped task must inherit, got %q", got)
-	}
-}
-
-func TestDynamicUnavailableWithoutBase(t *testing.T) {
-	if NewDynamic(mapSrc{}).Available() {
-		t.Fatal("no llm.base setting means unavailable")
-	}
-	if !NewDynamic(mapSrc{"llm.base": "https://x.example/v1"}).Available() {
-		t.Fatal("a configured base must be available")
-	}
-}

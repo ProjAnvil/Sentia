@@ -76,9 +76,6 @@ func demoCmd(dataDir, langFlag string) {
 	}
 	defer st.Close()
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
-	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
-	migrateEnvSetting(st, "SENTIA_LLM_KEY", "llm.key")
-	migrateEnvSetting(st, "SENTIA_LLM_MODEL", "llm.model")
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
 	if _, err := st.GetUserByEmail("admin@sentia.local"); err != nil {
 		if _, err := st.CreateUser("admin@sentia.local", demo.AdminName(lang), envOr("SENTIA_ADMIN_PASSWORD", "sentia-admin"), true, []string{}, model.CredentialStateNormal); err != nil {
@@ -89,10 +86,7 @@ func demoCmd(dataDir, langFlag string) {
 	if _, err := knotapi.New(st.DB()); err != nil {
 		logx.ComponentFatal(logx.ComponentCLI, "knot engine init failed: ", err)
 	}
-	eng := workflow.New(st, llm.NewDynamic(st))
-	// Per-task agent configuration (2026-11-19): each generation slot may override the
-	// default provider; an empty task base inherits llm.* (settings UI inherit switch).
-	eng.LLMFor = func(task string) llm.Provider { return llm.NewDynamicTask(st, task) }
+	eng := workflow.New(st, llm.FromEnv())
 	if err := demo.Seed(st, eng, vault, dataDir, lang); err != nil {
 		logx.ComponentFatal(logx.ComponentCLI, "demo data generation failed: ", err)
 	}
@@ -132,9 +126,6 @@ func serve(addr, dataDir string) {
 	}
 	defer st.Close()
 	// Environment variables -> one-time settings migration (legacy-deploy compatibility; the web settings take precedence afterwards).
-	migrateEnvSetting(st, "SENTIA_LLM_BASE", "llm.base")
-	migrateEnvSetting(st, "SENTIA_LLM_KEY", "llm.key")
-	migrateEnvSetting(st, "SENTIA_LLM_MODEL", "llm.model")
 	migrateEnvSetting(st, "SENTIA_CI_WEBHOOK", "ci.webhook")
 	// One-time migration onto the sense loop's hot settings key (final review C1) — must
 	// run before Server.Run starts the loop, which reads the key every round.
@@ -156,23 +147,20 @@ func serve(addr, dataDir string) {
 		}
 	}
 
-	provider := llm.NewDynamic(st)
+	provider := llm.FromEnv()
 	if provider.Available() {
-		logx.Component(logx.ComponentCLI).Info("LLM already configured in settings")
+		logx.Component(logx.ComponentCLI).Info("environment LLM provider configured for callers without a store")
 	} else {
-		logx.Component(logx.ComponentCLI).Warn("LLM not configured (set it on the settings page); workflow and chatbot fall back to rule-based mode")
+		logx.Component(logx.ComponentCLI).Warn("chat has no LLM configured; register a provider (chat feature binding or global provider) or set SENTIA_LLM_* env vars, otherwise it falls back to rule-based mode")
 	}
 	eng := workflow.New(st, provider)
-	// Per-task agent configuration (2026-11-19): generation slots resolve their own provider
-	// (llm.NewDynamicTask falls back to the llm.* defaults on an empty task base).
-	eng.LLMFor = func(task string) llm.Provider { return llm.NewDynamicTask(st, task) }
 	// D7: the materials.vg path derivation lives in the server package (storage.dataDir
 	// setting wins over the startup --data dir); main only opens the initial graph, and
 	// server.MaterialsGraphPath guarantees the initial open and the server's later
 	// reloadGraph resolve to the same file.
 	g := graph.New(st, server.MaterialsGraphPath(st, dataDir))
 	defer g.Close()
-	bot := chatbot.New(st, provider, g)
+	bot := chatbot.New(st, llm.NewDescriptorProvider(st, llm.FeatureChat, provider), g)
 	srv, err := server.New(st, vault, eng, bot, provider, addr, dataDir, g)
 	if err != nil {
 		logx.ComponentFatal(logx.ComponentCLI, err)
@@ -187,7 +175,7 @@ func serve(addr, dataDir string) {
 	defer engineSvc.Close()
 	kbRoot := func(projectKey string) string { return server.KBRootFor(st, dataDir, projectKey) }
 	kbSvc := kb.NewService(st, engineSvc.Engine, kbRoot,
-		func() (language.ChatModel, error) { return perception.NewChatModel(st) })
+		func() (language.ChatModel, error) { return perception.NewChatModelForFeature(st, llm.FeatureKB) })
 	rootByProject := func(projectID int64) (string, error) {
 		project, err := st.GetProject(projectID)
 		if err != nil {

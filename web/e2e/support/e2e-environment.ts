@@ -13,12 +13,6 @@ export const BIN_PATH = path.join(TMP_ROOT, 'sentia')
 export const BIN_READY_PATH = `${BIN_PATH}.ready`
 export const BUILD_LOCK_DIR = path.join(TMP_ROOT, 'build.lock')
 
-export const DATA_DIRS = [
-  '.e2e-data',
-  '.e2e-onboard-data',
-  '.e2e-kb-data',
-].map((name) => path.join(WEB_ROOT, name))
-
 // Fixture roots created by individual specs under /tmp. They are cleaned both
 // at config load (so a crashed run cannot poison the next one) and in global
 // teardown (so the current run leaves nothing behind).
@@ -43,6 +37,6 @@ export function cleanStaleFixtureDirs(): void {
 }
 
 export function cleanE2eArtifacts(): void {
-  for (const dir of DATA_DIRS) fs.rmSync(dir, { recursive: true, force: true })
+  // Per-run data roots are fresh and small; only shared temp roots need clearing.
   for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true })
 }

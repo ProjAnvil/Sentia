@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ProjAnvil/kbcli/engine"
+	"github.com/projanvil/langchain-golang/core/language"
 
 	"sentia/internal/kb"
 	"sentia/internal/kbengine"
@@ -67,16 +68,14 @@ func TestA12DiscoveryIsReadOnlyUntilAddedAndIndexed(t *testing.T) {
 	sched := kb.NewScheduler(st, engineSvc.Engine,
 		func(int64) (string, error) { return filepath.Join(storage, "kb", project.Key), nil },
 		settings, kb.ResolverFor(rootFn))
-	if err := st.SetSetting("llm.base", "http://127.0.0.1:1/v1"); err != nil {
-		t.Fatal(err)
-	}
 	if err := st.SetKBProjectSettings(project.ID, map[string]string{
 		"condense_enabled": "off", "query_translation": "off",
 	}, 1); err != nil {
 		t.Fatal(err)
 	}
 	capture := &capturingSearchEngine{Engine: engineSvc.Engine}
-	kbSvc := kb.NewService(st, capture, rootFn, nil)
+	kbSvc := kb.NewService(st, capture, rootFn,
+		func() (language.ChatModel, error) { return nil, nil })
 	kbSvc.SetScheduler(sched)
 	s.KB = kbSvc
 	ctx, cancel := context.WithCancel(context.Background())

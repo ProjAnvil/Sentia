@@ -44,7 +44,7 @@ var (
 // settings-page ChatModel construction is used per call.
 func NewService(st *store.Store, eng SearchEngine, root func(string) string, newModel func() (language.ChatModel, error)) *Service {
 	if newModel == nil {
-		newModel = func() (language.ChatModel, error) { return perception.NewChatModel(st) }
+		newModel = func() (language.ChatModel, error) { return perception.NewChatModelForFeature(st, llm.FeatureKB) }
 	}
 	return &Service{st: st, engine: eng, root: root, newModel: newModel}
 }

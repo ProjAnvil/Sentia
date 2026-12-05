@@ -144,6 +144,11 @@ export const listSCVRepos = () => api.get<SCVResponse>('/repos/scv')
 
 export const addKBBase = (input: AddKBBaseInput) => api.post<KBBase>('/kb/bases', input)
 
+// Standalone creation: the server allocates a fresh directory under the
+// project's KB root, so no code repo or pre-existing path is required.
+export const createKBBase = (projectId: number, name: string) =>
+  api.post<KBBase>('/kb/bases/create', { project_id: projectId, name })
+
 export const removeKBBase = (id: number) => api.delete<{ ok: boolean }>(`/kb/bases/${id}`)
 
 export const rebuildKB = (projectId: number, kbId: number) =>

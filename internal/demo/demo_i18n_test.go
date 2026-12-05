@@ -38,7 +38,7 @@ func seedLangWorld(t *testing.T, lang Lang) *store.Store {
 	if _, err := knotapi.New(st.DB()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Seed(st, workflow.New(st, llm.NewDynamic(st)), vault, dir, lang); err != nil {
+	if err := Seed(st, workflow.New(st, llm.FromEnv()), vault, dir, lang); err != nil {
 		t.Fatal(err)
 	}
 	return st

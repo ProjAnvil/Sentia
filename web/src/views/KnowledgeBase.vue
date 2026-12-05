@@ -3,18 +3,9 @@
     <PageSkeleton v-if="loading" variant="table" />
     <ErrorState v-else-if="error" :error="error" @retry="reload" />
 
-    <!-- Empty-state guide (spec §5): no repo has produced the four-doc set — run perception indexing on the repos page -->
-    <div v-else-if="!repos.length" class="card bg-base-100 shadow-sm">
-      <div class="card-body items-center text-center gap-3 py-16">
-        <Icon name="book-open" :size="36" class="opacity-30" />
-        <p class="max-w-md">{{ t('kb.emptyGuide') }}</p>
-        <button class="btn btn-sm btn-outline btn-primary" @click="router.push('/materials/repos')">
-          {{ t('kb.goRepos') }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Data state: cross-repo search bar (sidebar IA §14.10) + left repo list + right four-doc pane -->
+    <!-- Management and repo views are independent: a user can create and index a
+         standalone KB without any code repo. The repo empty state is scoped to
+         the four-doc pane below, not the whole page. -->
     <template v-else>
       <div class="flex flex-wrap items-center gap-2 mb-3">
         <!-- In-page project scope (kb-management §6.1): the same useProject store as the sidebar switcher —
@@ -29,7 +20,7 @@
           <option :value="0">{{ t('common.allProjects') }}</option>
           <option v-for="p in project.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
-        <div class="join">
+        <div v-if="repos.length" class="join">
           <input
             v-model.trim="keyword"
             class="input input-bordered input-sm join-item w-72"
@@ -150,6 +141,27 @@
                   </ul>
                   <p v-else class="text-xs text-base-content/40">{{ t('kb.add.scvEmpty') }}</p>
                 </div>
+                <!-- Standalone KB: no repo and no pre-existing directory needed. -->
+                <div class="border-t border-base-200 pt-3 flex flex-wrap items-end gap-2">
+                  <fieldset class="fieldset flex-1 min-w-40">
+                    <legend class="fieldset-legend">{{ t('kb.add.standaloneNameLabel') }}</legend>
+                    <input
+                      v-model.trim="newStandaloneName"
+                      class="input input-bordered input-sm w-full"
+                      :aria-label="t('kb.add.standaloneNameLabel')"
+                      data-testid="standalone-kb-name"
+                    />
+                  </fieldset>
+                  <DeniedButton
+                    class="btn btn-outline btn-primary btn-sm"
+                    :denied="!canAddKB"
+                    :denied-reason="addDeniedText"
+                    :disabled="creating"
+                    data-testid="standalone-kb-create"
+                    @click="createStandaloneBase"
+                  >{{ t('kb.add.standaloneSubmit') }}</DeniedButton>
+                </div>
+                <p class="text-xs text-base-content/50">{{ t('kb.add.standaloneHint') }}</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <fieldset class="fieldset">
                     <legend class="fieldset-legend">{{ t('kb.add.localPathLabel') }}</legend>
@@ -307,8 +319,19 @@
         </template>
       </DetailPanel>
 
+      <!-- No repo yet: only the four-doc pane is gated; KB management above stays usable. -->
+      <div v-if="!repos.length" class="card bg-base-100 shadow-sm">
+        <div class="card-body items-center text-center gap-3 py-16">
+          <Icon name="book-open" :size="36" class="opacity-30" />
+          <p class="max-w-md">{{ t('kb.emptyGuide') }}</p>
+          <button class="btn btn-sm btn-outline btn-primary" @click="router.push('/materials/repos')">
+            {{ t('kb.goRepos') }}
+          </button>
+        </div>
+      </div>
+
       <!-- Search empty-result state: notice + clear (keeps the search box reachable above) -->
-      <div v-if="!visibleRepos.length" class="card bg-base-100 shadow-sm">
+      <div v-else-if="!visibleRepos.length" class="card bg-base-100 shadow-sm">
         <div class="card-body items-center text-center gap-3 py-16">
           <Icon name="book-open" :size="36" class="opacity-30" />
           <p class="max-w-md">{{ t('kb.emptyFiltered') }}</p>
@@ -454,7 +477,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import {
-  discoverKBs, getKBStatus, indexKB, listKBBases, listSCVRepos, materializeKB, rebuildKB,
+  createKBBase, discoverKBs, getKBStatus, indexKB, listKBBases, listSCVRepos, materializeKB, rebuildKB,
   removeKBBase, setKBSchedule, syncKB, verifyKB,
   type KBBase, type KBStatusView, type KBDiscoverCandidate, type SCVResponse,
 } from '../api/kb'
@@ -741,8 +764,10 @@ watch(
   { immediate: true },
 )
 const adding = ref(false)
+const creating = ref(false)
 const newKbRoot = ref('')
 const newKbName = ref('')
+const newStandaloneName = ref('')
 
 async function addBase(root: string, name: string, origin: string) {
   const projectId = project.projectId
@@ -756,6 +781,23 @@ async function addBase(root: string, name: string, origin: string) {
     // Interceptor already toasted
   } finally {
     adding.value = false
+  }
+}
+
+async function createStandaloneBase() {
+  const projectId = project.projectId
+  const name = newStandaloneName.value
+  if (!projectId || !name || !canAddKB.value || creating.value) return
+  creating.value = true
+  try {
+    await createKBBase(projectId, name)
+    toast(t('kb.add.standaloneAddedToast', { name }), 'success')
+    newStandaloneName.value = ''
+    await reload()
+  } catch {
+    // Interceptor already toasted
+  } finally {
+    creating.value = false
   }
 }
 

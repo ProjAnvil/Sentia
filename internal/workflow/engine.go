@@ -26,11 +26,7 @@ import (
 
 type Engine struct {
 	St  *store.Store
-	LLM llm.Provider
-	// LLMFor resolves a task-scoped provider (llm.Tasks: requirement/spec/plan/testcase/release).
-	// nil (or a nil return) falls back to LLM — the per-task agent configuration of the settings
-	// page plugs in here (llm.NewDynamicTask), unmapped nodes stay on the default provider.
-	LLMFor func(task string) llm.Provider
+	LLM llm.Provider // fallback for callers without a store; registry-backed nodes resolve per feature
 	// OnGateWait: notification callback when a node enters gate waiting (optional; the server injects webhook/audit).
 	OnGateWait func(featureID int64, nodeID, title string)
 	// DocGen: the optional superpowers document generator (template-mgmt spec 2026-11-20
@@ -90,15 +86,23 @@ func (e *Engine) genShardDocs(ctx context.Context, kind string, targets []model.
 	return docs, ""
 }
 
-// taskLLM picks the provider for one generation task (B1→requirement, B4→spec, B5→plan,
-// B6→testcase, B8→release; unmapped nodes keep the default provider).
-func (e *Engine) taskLLM(task string) llm.Provider {
-	if e.LLMFor != nil {
-		if p := e.LLMFor(task); p != nil {
-			return p
+// taskLLM resolves the registry provider for one product function (B1→requirement,
+// B4→spec, B5→plan, B6→testcase, B8→release). An unavailable registry degrades to
+// Engine.LLM for callers without provider configuration; unknown features are errors.
+func (e *Engine) taskLLM(featureID string) (llm.Provider, error) {
+	if e.St != nil {
+		p, err := llm.NewProviderFor(e.St, featureID)
+		if err == nil {
+			return p, nil
+		}
+		if !errors.Is(err, llm.ErrUnavailable) {
+			return nil, err
 		}
 	}
-	return e.LLM
+	if e.LLM != nil {
+		return e.LLM, nil
+	}
+	return nil, llm.ErrUnavailable
 }
 
 func New(st *store.Store, p llm.Provider) *Engine {
@@ -397,7 +401,7 @@ func (e *Engine) parseOnePRD(ctx context.Context, runID int64, text string) []mo
 	}
 	shards := shardPRDAtH2(text, prdShardRunes)
 	var items []model.Requirement
-	if e.taskLLM(llm.TaskRequirement).Available() {
+	if p, err := e.taskLLM(llm.FeatureRequirement); err == nil && p.Available() {
 		for _, sh := range shards {
 			if parsed, err := e.llmParsePRD(ctx, runID, sh); err == nil && len(parsed) > 0 {
 				items = append(items, parsed...)
@@ -472,8 +476,11 @@ func (e *Engine) llmParsePRD(ctx context.Context, runID int64, prd string) ([]mo
 			}},
 		},
 	}
-	raw, err := e.taskLLM(llm.TaskRequirement).Structured(ctx, sysPrompt,
-		"PRD 内容：\n"+prd, schema)
+	provider, err := e.taskLLM(llm.FeatureRequirement)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := provider.Structured(ctx, sysPrompt, "PRD 内容：\n"+prd, schema)
 	if err != nil {
 		return nil, err
 	}
@@ -563,8 +570,8 @@ func (e *Engine) b2RecommendRepos(ctx context.Context, featureID int64) (map[str
 	for _, r := range reqs {
 		text := r.Title + " " + r.Description
 		picked := []model.RequirementRepo{}
-		if e.LLM.Available() && len(repos) > 0 {
-			if sel, err := e.llmPickRepos(ctx, text, repos, kb); err == nil && len(sel) > 0 {
+		if provider, perr := e.taskLLM(llm.FeatureRequirement); perr == nil && provider.Available() && len(repos) > 0 {
+			if sel, err := e.llmPickRepos(ctx, provider, text, repos, kb); err == nil && len(sel) > 0 {
 				picked = sel
 			}
 		}
@@ -578,7 +585,7 @@ func (e *Engine) b2RecommendRepos(ctx context.Context, featureID int64) (map[str
 	return map[string]any{"requirement_count": len(reqs)}, nil
 }
 
-func (e *Engine) llmPickRepos(ctx context.Context, reqText string, repos []model.Repo, kb map[int64]string) ([]model.RequirementRepo, error) {
+func (e *Engine) llmPickRepos(ctx context.Context, provider llm.Provider, reqText string, repos []model.Repo, kb map[int64]string) ([]model.RequirementRepo, error) {
 	names := []string{}
 	for _, r := range repos {
 		line := fmt.Sprintf("%d:%s(%s)", r.ID, r.Name, r.Description)
@@ -587,7 +594,7 @@ func (e *Engine) llmPickRepos(ctx context.Context, reqText string, repos []model
 		}
 		names = append(names, line)
 	}
-	s, err := e.LLM.Complete(ctx, "你是架构师。为需求挑选最相关的微服务（参考各服务的知识库摘要），每行输出 repo_id:理由。只输出相关项。",
+	s, err := provider.Complete(ctx, "你是架构师。为需求挑选最相关的微服务（参考各服务的知识库摘要），每行输出 repo_id:理由。只输出相关项。",
 		fmt.Sprintf("需求：%s\n候选服务：\n%s", reqText, strings.Join(names, "\n")))
 	if err != nil {
 		return nil, err
@@ -754,8 +761,8 @@ func (e *Engine) b3Explore(ctx context.Context, featureID int64) (map[string]any
 	}
 	fmt.Fprintf(&sb, "\n## 可用运行时（A11 探测）\n\n- %s\n", e.St.ProbeSummary())
 	report := sb.String()
-	if e.LLM.Available() {
-		if summarized, err := e.LLM.Complete(ctx,
+	if provider, err := e.taskLLM(llm.FeaturePerception); err == nil && provider.Available() {
+		if summarized, err := provider.Complete(ctx,
 			"你是架构师。把以下探索材料整理成结构化的探索报告：涉及模块、接口、表结构、缓存 key 引用。每条结论附来源引用。",
 			report); err == nil && summarized != "" {
 			report = summarized
@@ -900,8 +907,9 @@ func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, ext
 		vars[k] = v
 	}
 	spec := render(tplContent, vars)
-	if e.taskLLM(llm.TaskSpec).Available() {
-		if polished, err := e.taskLLM(llm.TaskSpec).Complete(ctx,
+	provider, terr := e.taskLLM(llm.FeatureSpec)
+	if terr == nil && provider.Available() {
+		if polished, err := provider.Complete(ctx,
 			"你是资深工程师。基于模板草稿与探索报告写出可评审的微服务 spec。严格遵守模板的 SDD 章节结构（User Scenarios / Functional Requirements FR-编号 / Success Criteria SC-编号 / Assumptions），不得删减章节。",
 			spec); err == nil && polished != "" {
 			spec = polished
@@ -909,7 +917,7 @@ func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, ext
 		// evaluator-optimizer loop: generate -> self-review -> revise per comments, at most 2 rounds;
 		// exits on review PASS or when the LLM is unavailable.
 		for range 2 {
-			critique, err := e.taskLLM(llm.TaskSpec).Complete(ctx,
+			critique, err := provider.Complete(ctx,
 				"你是严格的架构评审。检查 spec 的完整性、与需求条目的一致性、可执行性。只输出问题列表；没有问题输出 PASS。",
 				spec)
 			if err != nil || critique == "" {
@@ -918,7 +926,7 @@ func (e *Engine) renderSpec(ctx context.Context, featureTitle, input string, ext
 			if strings.Contains(strings.ToUpper(critique), "PASS") && len(critique) < 200 {
 				break
 			}
-			revised, err := e.taskLLM(llm.TaskSpec).Complete(ctx,
+			revised, err := provider.Complete(ctx,
 				"按评审意见修订 spec，保持章节结构，输出完整修订版。",
 				spec+"\n\n评审意见：\n"+critique)
 			if err != nil || revised == "" {
@@ -1164,8 +1172,8 @@ func (e *Engine) renderPlan(ctx context.Context, featureID int64, featureTitle s
 		"deps":               "- T001 → T002/T003/T004（Setup 先行）\n- 每个 US 的 T 编号连续，[P] 任务可并行\n- schema 变更先于代码变更",
 		"estimates":          estimates.String(),
 	})
-	if e.taskLLM(llm.TaskPlan).Available() {
-		if refined, err := e.taskLLM(llm.TaskPlan).Complete(ctx,
+	if provider, err := e.taskLLM(llm.FeaturePlan); err == nil && provider.Available() {
+		if refined, err := provider.Complete(ctx,
 			"你是开发组长。把 spec 拆成可执行 plan，严格遵守模板的 SDD 结构：Technical Context 九字段、Constitution Check、Phase 组织的任务（T 编号、[P] 可并行、[US-n] 追溯）。",
 			plan); err == nil && refined != "" {
 			plan = refined
@@ -1230,8 +1238,8 @@ var b6Kinds = []struct{ title, given, when, expected, priority string }{
 func (e *Engine) genCasesForSource(ctx context.Context, usID int, title, desc, env string,
 	reqID, srID int64, testcaseTpl string, tplErr error) []model.TestCase {
 	var cases []model.TestCase
-	if e.taskLLM(llm.TaskTestcase).Available() {
-		cases, _ = e.llmGenCases(ctx, title, desc, env)
+	if provider, err := e.taskLLM(llm.FeatureTestcase); err == nil && provider.Available() {
+		cases, _ = e.llmGenCases(ctx, provider, title, desc, env)
 	}
 	if len(cases) == 0 {
 		for _, k := range b6Kinds {
@@ -1261,7 +1269,7 @@ func (e *Engine) genCasesForSource(ctx context.Context, usID int, title, desc, e
 	return cases
 }
 
-func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]model.TestCase, error) {
+func (e *Engine) llmGenCases(ctx context.Context, provider llm.Provider, title, desc, env string) ([]model.TestCase, error) {
 	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -1276,7 +1284,7 @@ func (e *Engine) llmGenCases(ctx context.Context, title, desc, env string) ([]mo
 			}},
 		},
 	}
-	raw, err := e.taskLLM(llm.TaskTestcase).Structured(ctx, "你是测试专家。按 SDD Acceptance Scenario 格式设计用例：preconditions 以 Given 开头，steps 以 When 开头，expected 以 Then 开头；标题带 [优先级][US 编号] 前缀；覆盖 Happy Path / Boundary / Error Path 三类。",
+	raw, err := provider.Structured(ctx, "你是测试专家。按 SDD Acceptance Scenario 格式设计用例：preconditions 以 Given 开头，steps 以 When 开头，expected 以 Then 开头；标题带 [优先级][US 编号] 前缀；覆盖 Happy Path / Boundary / Error Path 三类。",
 		fmt.Sprintf("需求：%s\n描述：%s\n执行环境：%s", title, desc, env), schema)
 	if err != nil {
 		return nil, err
@@ -1369,8 +1377,8 @@ func (e *Engine) b7Acceptance(ctx context.Context, featureID int64) (map[string]
 	}
 	fmt.Fprintf(&sb, "\n未覆盖系统需求数：%d\n", uncovered)
 	report := sb.String()
-	if e.LLM.Available() {
-		if summarized, err := e.LLM.Complete(ctx,
+	if provider, err := e.taskLLM(llm.FeatureTestcase); err == nil && provider.Available() {
+		if summarized, err := provider.Complete(ctx,
 			"你是产品经理。核对以下验收矩阵，输出结论与风险，未覆盖项高亮。", report); err == nil && summarized != "" {
 			report = summarized
 		}
@@ -1445,8 +1453,8 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 		RollbackNote: "恢复上一版本；按发布单反向执行。",
 		Status:       "draft", PayloadJSON: mustJSONStr(payload),
 	}
-	if e.taskLLM(llm.TaskRelease).Available() {
-		if rn, err := e.taskLLM(llm.TaskRelease).Complete(ctx, "你是运维。基于验收信息写 release note 与回滚说明。",
+	if provider, err := e.taskLLM(llm.FeatureRelease); err == nil && provider.Available() {
+		if rn, err := provider.Complete(ctx, "你是运维。基于验收信息写 release note 与回滚说明。",
 			note+"\n\n回滚要求：可执行、分步骤。"); err == nil && rn != "" {
 			rel.ReleaseNote = rn
 		}

@@ -43,9 +43,9 @@ const (
 )
 
 // Deps wires the embedder into the server: the scv home is shared with
-// scvrun (<DataDir>/scv), NewModel reuses the perception settings reader
-// (llm.base/llm.model/llm.key — settings-page changes take effect on the
-// next scan), and Root anchors every engine run the supervisor starts.
+// scvrun (<DataDir>/scv), NewModel resolves the perception provider from the
+// registry (feature binding or global provider — registry changes take effect
+// on the next scan), and Root anchors every engine run the supervisor starts.
 type Deps struct {
 	Root     context.Context
 	Home     string
@@ -120,7 +120,7 @@ func New(d Deps) *Runner {
 
 // Active reports whether this scan should take the agent-mode path: the
 // model must be configured (NewModel succeeding is the same
-// llm.base-nonempty test the perception path applies) AND the perception
+// registry-provider check the perception path applies) AND the perception
 // runtime must be present under the shared home. The scv BINARY is
 // deliberately not required — the engine is imported in-process — which
 // is the one condition this path narrows against scvrun.Available. On

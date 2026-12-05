@@ -2,15 +2,14 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
 
 	"sentia/internal/embed"
 	"sentia/internal/errcode"
-	"sentia/internal/llm"
 	"sentia/internal/model"
+	"sentia/internal/parserconfig"
 	"sentia/internal/store"
 	"strconv"
 	"time"
@@ -285,6 +284,12 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
 			"kb.* settings must be written through /api/kb/config/defaults or /api/kb/config/overrides")
 	}
+	// parser.config carries a structured policy with cross-field validation; a
+	// generic settings PUT would bypass /api/parser-config checks.
+	if body.Key == parserconfig.SettingKey {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"parser.config must be written through PUT /api/parser-config")
+	}
 	// Embedding provider enum guard (rembed spec §7): llm.embed_provider accepts
 	// only {local, rembed}; anything else is rejected before it reaches the store.
 	// Empty stays legal (clears the key, downstream wiring falls back to local).
@@ -321,22 +326,18 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handleTestLLM tests LLM connectivity against current settings (admin only).
+// handleTestLLM keeps the legacy test endpoint working on top of the provider
+// registry test handler; the payload shape is unchanged for existing clients.
 func (s *Server) handleTestLLM(c *fiber.Ctx) error {
 	u := userOf(c)
-	if !u.IsAdmin {
+	if u == nil || !u.IsAdmin {
 		return errcode.Fail(c, errcode.PERM_DENIED, "admin only")
 	}
-	d, ok := s.LLM.(*llm.Dynamic)
-	if !ok {
-		return bodyErr(c, errors.New("LLM provider does not support dynamic configuration"))
-	}
-	resp, err := d.TestConnection(context.Background())
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
+	if err := s.handleTestLLMProvider(c); err != nil {
+		return err
 	}
 	s.St.Audit(u.ID, u.Name, "settings.llm.test", "setting", 0, "ok")
-	return c.JSON(fiber.Map{"response": resp})
+	return nil
 }
 
 // handleOnboarding: first-use onboarding checklist; returns per-step completion status and entry routes.
@@ -347,7 +348,8 @@ func (s *Server) handleOnboarding(c *fiber.Ctx) error {
 	s.St.DB().Model(&model.User{}).Where("is_admin = 0").Count(&users)
 	s.St.DB().Model(&model.Feature{}).Count(&features)
 	s.St.DB().Table("app_material_repo_files").Distinct("repo_id").Count(&files)
-	llmSet := s.St.GetSetting("llm.base") != ""
+	_, llmErr := s.St.GlobalLLMProvider()
+	llmSet := llmErr == nil
 	webhookSet := s.St.GetSetting("ci.webhook") != ""
 	steps := []map[string]any{
 		{"key": "llm", "label": "配置 LLM（不配则规则降级，随时可补）", "done": llmSet, "route": "/settings", "optional": true},

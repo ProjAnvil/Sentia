@@ -62,6 +62,7 @@ const auth = useAuth()
 const SECTION_PATHS: Record<string, string> = {
   general: '/settings/general',
   'kb-config': '/settings/kb-config',
+  'document-parsing': '/settings/document-parsing',
   llm: '/settings/integrations',
   probes: '/settings/probes',
   templates: '/settings/templates',
@@ -74,6 +75,7 @@ const FALLBACK = [
   { key: 'general', denied: [] as string[] },
   // KB settings is a read-only catalog view (feature:read), like General.
   { key: 'kb-config', denied: [] as string[] },
+  { key: 'document-parsing', denied: ['llm:write'] },
   { key: 'llm', denied: ['llm:write'] },
   { key: 'probes', denied: ['entity:write'] },
   { key: 'templates', denied: ['entity:write'] },

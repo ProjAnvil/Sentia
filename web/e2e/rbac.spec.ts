@@ -97,7 +97,7 @@ test.describe('RBAC v2', () => {
 
   // kb:write（kb-management spec §5，2026-11-13）：知识库管理权限码——全局矩阵仅 admin=true，
   // development 收窄为只读（owner/maintainer 项目叠加是后端 requireProject 语义，不进全局矩阵）。
-  test('kb:write 矩阵行 dev=false admin=true；Org 矩阵页出现「管理知识库」动作标签', async ({ page }) => {
+  test('kb:write 矩阵行 dev=false admin=true；角色权限页显示「管理知识库」且不暴露动作码', async ({ page }) => {
     await login(page, DEV)
     const h = await authHeaders(page)
     const matrix = await page.request.get('/api/matrix', { headers: h }).then(unwrap)
@@ -105,13 +105,13 @@ test.describe('RBAC v2', () => {
     expect(row('development')?.allowed).toBe(false)
     expect(row('admin')?.allowed).toBe(true)
 
-    // 动作标签（i18n action['kb:write']）在 Org 角色矩阵页展示：kb-management §5.4 第 4 步
+    // Product-facing permission name is visible on the role permissions page; raw codes stay API-only.
     await login(page, ADMIN)
     await page.goto('/settings/permissions')
-    await page.getByRole('tab', { name: '角色 × 动作矩阵' }).click()
-    const kbRow = page.locator('tr', { hasText: 'kb:write' })
+    await page.getByRole('tab', { name: '角色权限' }).click()
+    const kbRow = page.locator('[data-testid="permission-row"]', { hasText: '管理知识库' })
     await expect(kbRow).toBeVisible()
-    await expect(kbRow).toContainText('管理知识库')
+    await expect(page.getByRole('tabpanel')).not.toContainText('kb:write')
   })
 
   // 禁用三语义归位（UIUX 模式债 C+D，docs/specs/2026-11-15-rbac-denied-expression-matrix.md）：

@@ -18,6 +18,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import zh from '../../i18n/zh-CN'
 import { SEED_MATRIX, grantedFor, asUser, type MockUserOptions } from '../../testing/rbac'
+import { permissionGroups } from '../../ui/permissionCatalog'
 
 vi.mock('../../api/http', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -50,11 +51,13 @@ import { rbacDeniedText } from '../../ui/labels'
 import { useAuth } from '../../stores/auth'
 import Defects from '../Defects.vue'
 import Features from '../Features.vue'
+import Permissions from '../Permissions.vue'
 import TestCases from '../TestCases.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
 const apiPost = api.post as unknown as ReturnType<typeof vi.fn>
+const apiPut = api.put as unknown as ReturnType<typeof vi.fn>
 
 // jsdom shims (Defects.page.spec precedent)
 beforeAll(() => {
@@ -301,6 +304,143 @@ describe('can() fallback branch — grantedActions=null walks groups×matrix', (
     await create.trigger('click')
     expect(toastLines()).toContain(`warning:${rbacDeniedText(['feature:write'])}`)
     expect(apiPost).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+// Product-function permission page (Phase G): the role selector replaces the
+// role matrix, and every action code remains an API-only detail.
+const permissionActions = permissionGroups.flatMap((group) => group.permissions.map((p) => p.action))
+const menuVisibilityFixture = {
+  roles: ['product', 'admin'],
+  menus: [
+    { key: 'features', label: '业务需求', group: 'main.product', required_action: 'feature:read', sort: 1 },
+    { key: 'llm', label: '大模型设置', group: 'settings.ai', required_action: 'matrix:write', sort: 2 },
+    { key: 'templates', label: '文档模板', group: 'main.flow', required_action: 'template:write', sort: 3 },
+  ],
+  overrides: [],
+  derived: [
+    { role: 'product', menu_key: 'features', visible: true },
+    { role: 'product', menu_key: 'llm', visible: false },
+    { role: 'product', menu_key: 'templates', visible: false },
+    { role: 'admin', menu_key: 'features', visible: true },
+    { role: 'admin', menu_key: 'llm', visible: true },
+    { role: 'admin', menu_key: 'templates', visible: true },
+  ],
+}
+
+function mountPermissions(isAdmin = true): VueWrapper<any> {
+  apiGet.mockImplementation((url: string) => {
+    if (url === '/matrix') return Promise.resolve({ data: SEED_MATRIX.map((row) => ({ ...row })) })
+    if (url === '/menu-visibility') return Promise.resolve({ data: menuVisibilityFixture })
+    return Promise.resolve({ data: [] })
+  })
+  apiPut.mockResolvedValue({ data: {} })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  asUser(useAuth(), isAdmin ? { isAdmin: true, name: 'Admin' } : { role: 'product', id: 11, name: 'PM' })
+  return mount(Permissions, { global: { plugins: [i18n, pinia] } })
+}
+
+describe('Permissions page — product-function permission UI', () => {
+  it('renders a dynamic role selector, product groups, and product permission names', async () => {
+    const w = mountPermissions()
+    await flushPromises()
+
+    const options = w.findAll('select option').map((option) => option.text())
+    expect(options).toContain('项目管理')
+    expect(options).not.toContain('project_admin')
+    for (const title of ['审计', '知识库', '需求与流程', '测试与缺陷', 'AI 能力', '组织与人员', '物料管理']) {
+      expect(w.text()).toContain(title)
+    }
+    for (const group of permissionGroups) {
+      for (const permission of group.permissions) {
+        const key = permission.labelKey.split('.').pop()!
+        expect(w.text()).toContain((zh as any).org.permissionName[key])
+      }
+    }
+    w.unmount()
+  })
+
+  it('hides raw action codes and unknown matrix actions from the rendered page', async () => {
+    const w = mountPermissions()
+    await flushPromises()
+    expect(w.text()).toContain('管理文档模板')
+    for (const code of permissionActions) {
+      expect(w.html()).not.toContain(code)
+    }
+    w.unmount()
+  })
+
+  it('filters product permissions through the search box', async () => {
+    const w = mountPermissions()
+    await flushPromises()
+
+    await w.find('input[type="search"]').setValue('审计')
+    expect(w.text()).toContain('查看审计日志')
+    expect(w.text()).not.toContain('管理缺陷')
+
+    await w.find('input[type="search"]').setValue('no-such-permission')
+    expect(w.text()).toContain('没有匹配的权限')
+    expect(w.findAll('[data-testid="permission-row"]')).toHaveLength(0)
+    w.unmount()
+  })
+
+  it('keeps PUT /api/matrix in raw-action form when a product toggle changes', async () => {
+    const w = mountPermissions()
+    await flushPromises()
+
+    const selector = w.find('select')
+    await selector.setValue('product')
+    const row = w.findAll('[data-testid="permission-row"]').find((r) => r.text().includes('查看审计日志'))!
+    await row.find('input[type="checkbox"]').setValue(true)
+    await flushPromises()
+
+    expect(apiPut).toHaveBeenCalledWith('/matrix', {
+      role: 'product',
+      action: 'audit:read',
+      allowed: true,
+    })
+    w.unmount()
+  })
+
+  it('menu visibility tab hides raw menu keys and uses product permission names in hints', async () => {
+    const w = mountPermissions()
+    await flushPromises()
+    await buttonByText(w, '菜单可见性').trigger('click')
+    await flushPromises()
+
+    const llmRow = w.findAll('tr').find((row) => row.text().includes('大模型设置'))!
+    expect(llmRow.text()).not.toContain('llm')
+    const productBox = llmRow.findAll('input[type="checkbox"]')[0]
+    expect(productBox.attributes('title')).toContain('配置角色权限')
+
+    const templateRow = w.findAll('tr').find((row) => row.text().includes('模板'))!
+    expect(templateRow.text()).not.toContain('templates')
+    const templateBox = templateRow.findAll('input[type="checkbox"]')[0]
+    expect(templateBox.attributes('title')).toContain('管理文档模板')
+    expect(templateBox.attributes('title')).not.toContain('未分类权限')
+
+    for (const code of [...permissionActions, 'llm']) {
+      expect(w.html()).not.toContain(code)
+    }
+    w.unmount()
+  })
+
+  it('menu visibility denial hints use the product-facing role permission name', async () => {
+    const w = mountPermissions(false)
+    await flushPromises()
+    await buttonByText(w, '菜单可见性').trigger('click')
+    await flushPromises()
+
+    const resetButton = buttonByText(w, '恢复全部默认')
+    expect(resetButton.attributes('title')).toContain('配置角色权限')
+    expect(resetButton.attributes('title')).not.toContain('调整权限矩阵')
+
+    const featuresRow = w.findAll('tr').find((row) => row.text().includes('业务需求'))!
+    const productBox = featuresRow.findAll('input[type="checkbox"]')[0]
+    expect(productBox.attributes('title')).toContain('配置角色权限')
+    expect(productBox.attributes('title')).not.toContain('调整权限矩阵')
     w.unmount()
   })
 })

@@ -77,6 +77,16 @@ func (s *Store) GetKBBase(projectID, id int64) (model.KBBase, error) {
 	return row, nil
 }
 
+// GetKBBaseByName returns one project's base with the exact display name.
+// ErrNotFound when the project has no such base.
+func (s *Store) GetKBBaseByName(projectID int64, name string) (model.KBBase, error) {
+	var row model.KBBase
+	if err := s.db.Where("project_id = ? AND name = ?", projectID, name).First(&row).Error; err != nil {
+		return model.KBBase{}, err
+	}
+	return row, nil
+}
+
 // RemoveKBBase removes one project's reference. The shared index row is kept:
 // other projects may still use it, and a later re-add by the same or another
 // project must find the same configuration.

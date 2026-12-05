@@ -18,7 +18,7 @@ type User struct {
 	IsAdmin         bool      `json:"is_admin"`
 	CredentialState string    `json:"credential_state" gorm:"size:16;default:normal"` // credential lifecycle: init / normal (disabled reserved, see constants)
 	InitialPassword string    `json:"-" gorm:"size:255"`                              // plaintext stash for hand-off display only; never serialized, never used for auth (onboarding spec §5.3)
-	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:product"`      // the chatbot persona switches on the currently active group
+	ActiveGroup     string    `json:"active_group" gorm:"size:64;default:product"`    // the chatbot persona switches on the currently active group
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -973,13 +973,30 @@ type AgentPipelineEvent struct {
 
 func (AgentPipelineEvent) TableName() string { return TableAppAgentPipelineEvents }
 
+// Plugin async job states. Registries and installed plugins share the same
+// lifecycle: pending is stored at request time, downloading at worker start,
+// ready after clone/resolve completes, failed with Error populated.
+const (
+	PluginStatusPending     = "pending"
+	PluginStatusDownloading = "downloading"
+	PluginStatusReady       = "ready"
+	PluginStatusFailed      = "failed"
+)
+
 // PluginRegistry: plugin marketplace/git registry entry.
 type PluginRegistry struct {
-	ID        int64     `json:"id" gorm:"primaryKey"`
-	Name      string    `json:"name"`
-	GitURL    string    `json:"git_url"`
-	AddedBy   string    `json:"added_by"`
-	CreatedAt time.Time `json:"created_at"`
+	ID      int64  `json:"id" gorm:"primaryKey"`
+	Name    string `json:"name"`
+	GitURL  string `json:"git_url"`
+	AddedBy string `json:"added_by"`
+	Status  string `json:"status"`
+	Error   string `json:"error,omitempty" gorm:"column:error_message"`
+	// CatalogJSON holds the full marketplace catalog. Large markets (thousands
+	// of entries) are paged in memory by the handler; the raw JSON is never
+	// serialized into registry list responses.
+	CatalogJSON      string     `json:"-" gorm:"column:catalog_json;type:text"`
+	CatalogFetchedAt *time.Time `json:"catalog_fetched_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
 }
 
 func (PluginRegistry) TableName() string { return TableAppAgentPluginRegistries }
@@ -993,6 +1010,8 @@ type PluginItem struct {
 	Version     string `json:"version"`
 	Rev         string `json:"rev"` // pinned commit
 	Enabled     bool   `json:"enabled"`
+	Status      string `json:"status"`
+	Error       string `json:"error,omitempty" gorm:"column:error_message"`
 	InstalledBy string `json:"installed_by"`
 	OriginRunID int64  `json:"origin_run_id"` // 0 = installed by an admin
 	// GitURL: runtime-only field (not persisted, not serialized) — for market/git items the repository URL
@@ -1004,6 +1023,14 @@ type PluginItem struct {
 }
 
 func (PluginItem) TableName() string { return TableAppAgentPlugins }
+
+// PluginSummary is the compact inventory projection used by the marketplace
+// to badge installed plugins without loading the full paginated inventory.
+type PluginSummary struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+}
 
 // ---------- F. AI perception layer (2026-11-11 spec Task 8+) ----------
 
@@ -1164,3 +1191,29 @@ type KBSchedule struct {
 }
 
 func (KBSchedule) TableName() string { return TableAppKBSchedules }
+
+// ---------- LLM provider registry (2026-12-05 provider-registry spec §3.1) ----------
+
+// LLMProvider is one OpenAI-compatible endpoint. APIKeyEnc holds the vault
+// ciphertext only; the json:"-" tag keeps it out of every API response.
+type LLMProvider struct {
+	ID        string    `json:"id" gorm:"primaryKey;size:64"`
+	Name      string    `json:"name" gorm:"uniqueIndex;size:128;not null"`
+	BaseURL   string    `json:"base_url" gorm:"size:512;not null"`
+	APIKeyEnc string    `json:"-" gorm:"column:api_key_enc;type:text;not null"`
+	Model     string    `json:"model" gorm:"size:128;not null"`
+	IsGlobal  bool      `json:"is_global" gorm:"not null;default:false"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (LLMProvider) TableName() string { return TableSysLLMProviders }
+
+// LLMProviderBinding is a per-feature override of the global provider. A
+// missing row means the feature inherits the global provider.
+type LLMProviderBinding struct {
+	FeatureID  string `json:"feature_id" gorm:"primaryKey;size:64"`
+	ProviderID string `json:"provider_id" gorm:"size:64;not null;index"`
+}
+
+func (LLMProviderBinding) TableName() string { return TableSysLLMProviderBindings }

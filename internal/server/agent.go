@@ -69,6 +69,8 @@ func (s *Server) mountAgentRoutes(api fiber.Router) {
 	api.Post("/plugin-registries", s.handleCreatePluginRegistry)
 	api.Delete("/plugin-registries/:id", s.handleDeletePluginRegistry)
 	api.Post("/plugin-registries/:id/refresh", s.handleRefreshPluginRegistry)
+	api.Get("/plugin-registries/:id/catalog", s.handlePluginCatalog)
+	api.Get("/plugin-summaries", s.handlePluginSummaries)
 	api.Get("/plugins", s.handlePlugins)
 	api.Post("/plugins", s.handleInstallPlugin)
 	api.Patch("/plugins/:id", s.handleTogglePlugin)
@@ -858,11 +860,14 @@ func (s *Server) handleCreatePluginRegistry(c *fiber.Ctx) error {
 	if body.Name == "" || body.GitURL == "" {
 		return bodyErr(c, errors.New("name and git_url are required"))
 	}
-	r := &model.PluginRegistry{Name: body.Name, GitURL: body.GitURL, AddedBy: u.Name}
+	r := &model.PluginRegistry{
+		Name: body.Name, GitURL: body.GitURL, AddedBy: u.Name, Status: model.PluginStatusPending,
+	}
 	if err := s.St.CreateRegistry(r); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "registry.add", "plugin_registry", r.ID, r.Name+" "+r.GitURL)
+	s.startRegistryCatalogSync(r.ID)
 	return c.Status(fiber.StatusCreated).JSON(r)
 }
 
@@ -940,7 +945,9 @@ func (s *Server) ensureDefaultSDDPlugin() {
 	}
 	// Find-or-create by name (review 2026-11-19): a name column without a unique index must not
 	// accumulate one duplicate registry row per failed offline boot.
-	reg := &model.PluginRegistry{Name: name, GitURL: "https://github.com/obra/" + name, AddedBy: "system"}
+	reg := &model.PluginRegistry{
+		Name: name, GitURL: "https://github.com/obra/" + name, AddedBy: "system", Status: model.PluginStatusReady,
+	}
 	created := false
 	if existing, ferr := s.St.FindRegistryByName(name); ferr == nil && existing != nil {
 		reg = existing
@@ -956,7 +963,10 @@ func (s *Server) ensureDefaultSDDPlugin() {
 		logx.Component(logx.ComponentServer).Warn(fmt.Sprintf("default SDD plugin rev resolution failed (offline? retry on next start): %v", err))
 		return
 	}
-	item := &model.PluginItem{Name: name, RegistryID: reg.ID, SourceType: "git", Rev: rev, Enabled: true, InstalledBy: "system"}
+	item := &model.PluginItem{
+		Name: name, RegistryID: reg.ID, SourceType: "git", Rev: rev,
+		Enabled: true, Status: model.PluginStatusReady, InstalledBy: "system",
+	}
 	if err := s.St.UpsertPlugin(item); err != nil {
 		logx.Component(logx.ComponentServer).Warn(fmt.Sprintf("default SDD plugin install failed (retry on next start): %v", err))
 		return
@@ -976,51 +986,6 @@ func (s *Server) resolvePluginRev(reg *model.PluginRegistry, rev string) (string
 	return s.resolveRegistryHead(reg)
 }
 
-// handleRefreshPluginRegistry clones the registry source and reads .claude-plugin/
-// marketplace.json, returning the marketplace catalog (for browsing, nothing persisted). Clones into
-// a throwaway temp dir deleted afterwards; clone/read failure -> 502 with cause.
-func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
-	// refresh is read-only browsing (no persistence, no audit); permission check only.
-	if _, err := s.require(c, "entity:write"); err != nil {
-		return err
-	}
-	id, err := idParam(c, "id")
-	if err != nil {
-		return bodyErr(c, err)
-	}
-	reg, err := s.findRegistry(id)
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.PLUGIN_REGISTRY_NOT_FOUND)
-	}
-	tmp, err := s.cloneRegistryTemp(reg)
-	if err != nil {
-		// Coded exit: registry clone is an upstream git dependency, 502 kept.
-		return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
-	}
-	defer os.RemoveAll(tmp)
-	data, err := os.ReadFile(filepath.Join(tmp, ".claude-plugin", "marketplace.json"))
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.PLUGIN_MARKETPLACE_INVALID, err)
-	}
-	var manifest struct {
-		Plugins []struct {
-			Name        string `json:"name"`
-			Version     string `json:"version"`
-			Description string `json:"description"`
-		} `json:"plugins"`
-	}
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return errcode.FailWrap(c, err, errcode.PLUGIN_MARKETPLACE_INVALID, err)
-	}
-	plugins := make([]fiber.Map, 0, len(manifest.Plugins))
-	for _, p := range manifest.Plugins {
-		plugins = append(plugins, fiber.Map{
-			"name": p.Name, "version": p.Version, "description": p.Description,
-		})
-	}
-	return c.JSON(fiber.Map{"plugins": plugins})
-}
-
 // findRegistry locates a registry entry by id (no dedicated Get; matched within the list).
 func (s *Server) findRegistry(id int64) (*model.PluginRegistry, error) {
 	list, err := s.St.ListRegistries()
@@ -1036,75 +1001,6 @@ func (s *Server) findRegistry(id int64) (*model.PluginRegistry, error) {
 }
 
 // ---------- Plugin inventory ----------
-
-func (s *Server) handlePlugins(c *fiber.Ctx) error {
-	list, err := s.St.ListPlugins()
-	if err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	return c.JSON(list)
-}
-
-// handleInstallPlugin registers a plugin inventory item (idempotent: same name overwrites). market/git
-// items need a registered registry_id + rev pin: when rev is empty or "HEAD", the registry is cloned and
-// the real hash of its current HEAD is stored (storing "HEAD" verbatim drifts with upstream pushes,
-// making the pin irreproducible; a rev that is not a tag name would also fail only at runtime checkout),
-// any other rev (hash/tag) is stored as-is; the response echoes the resolved rev. The local-item
-// directory convention is <DataDir>/agent/plugins/<name> (validated at materialization); registry_id is
-// force-zeroed and rev keeps the caller-supplied semantics (no registry resolution).
-func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
-	if err != nil {
-		return err
-	}
-	var body model.PluginItem // GitURL is a json:"-" runtime field, not injected from requests
-	if err := c.BodyParser(&body); err != nil {
-		return bodyErr(c, err)
-	}
-	body.Name = strings.TrimSpace(body.Name)
-	if body.Name == "" {
-		return bodyErr(c, errors.New("name is required"))
-	}
-	switch body.SourceType {
-	case "market", "git":
-		if body.RegistryID <= 0 {
-			return bodyErr(c, errors.New("market/git plugins must specify registry_id"))
-		}
-		reg, err := s.findRegistry(body.RegistryID)
-		if err != nil {
-			return bodyErr(c, fmt.Errorf("registry %d not found", body.RegistryID))
-		}
-		rev, err := s.resolvePluginRev(reg, body.Rev)
-		if err != nil {
-			// Coded exit: rev resolution clones the registry, upstream git dep, 502 kept.
-			return errcode.FailWrap(c, err, errcode.UPSTREAM_UNAVAILABLE, err)
-		}
-		body.Rev = rev
-	case "local":
-		body.RegistryID = 0
-	default:
-		return bodyErr(c, fmt.Errorf("source_type %q unsupported (must be market|git|local)", body.SourceType))
-	}
-	body.Enabled = true // installed = enabled; disabling goes through PATCH
-	body.InstalledBy = u.Name
-	// Decide create/update in place (same name = update, same locating rule as UpsertPlugin's name key):
-	// 201 for create, 200 for overwrite-update. Install semantics locate by name and ignore any id in the request.
-	body.ID = 0
-	_, lookupErr := s.St.GetPluginByName(body.Name)
-	if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
-		return errcode.FailWrap(c, lookupErr, errcode.INTERNAL_ERROR, lookupErr)
-	}
-	if err := s.St.UpsertPlugin(&body); err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	s.St.Audit(u.ID, u.Name, "plugin.install", "plugin", body.ID,
-		fmt.Sprintf("%s(%s) rev=%s", body.Name, body.SourceType, body.Rev))
-	status := fiber.StatusCreated
-	if lookupErr == nil {
-		status = fiber.StatusOK // overwrite-update of an existing plugin
-	}
-	return c.Status(status).JSON(body)
-}
 
 // handleTogglePlugin enables/disables a plugin (affects the next pipeline's plugin snapshot).
 func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
@@ -1124,12 +1020,16 @@ func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
 	}
 	// Existence pre-check: store.Toggle silently succeeds on a missing id (0 rows affected);
 	// return an explicit 404 here, consistent with the registry delete semantics.
-	if _, err := s.St.GetPlugin(id); err != nil {
+	p, err := s.St.GetPlugin(id)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// Coded exit: keep the errors.Is branch during migration (spec 4.4).
 			return errcode.FailWrap(c, err, errcode.PLUGIN_NOT_FOUND)
 		}
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	if p.Status != "" && p.Status != model.PluginStatusReady {
+		return errcode.Fail(c, errcode.CONFLICT, "plugin is still installing")
 	}
 	if err := s.St.TogglePlugin(id, body.Enabled); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)

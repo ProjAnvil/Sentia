@@ -8,6 +8,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -73,8 +74,8 @@ func (s *Server) shardDocTools(sr *model.SystemRequirement, kind string) []llm.T
 }
 
 // handleReviseShard runs one agent-revision turn: the caller's instruction + the two shard
-// document tools over the task-scoped provider (spec/plan slots of the settings page). The
-// reply and the version the agent saved (0 = it only discussed) both return to the drawer.
+// document tools over the registry provider bound to the spec/plan feature. The reply and
+// the version the agent saved (0 = it only discussed) both return to the drawer.
 func (s *Server) handleReviseShard(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -103,10 +104,12 @@ func (s *Server) handleReviseShard(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.PRD_NOT_FOUND, "shard not found")
 	}
 
-	// Task-scoped provider (settings slots; DynamicTask falls back to the llm.* defaults).
-	provider := llm.NewDynamicTask(s.St, body.Kind)
-	if !provider.Available() {
-		return errcode.Fail(c, errcode.UPSTREAM_UNAVAILABLE, "LLM not configured for the "+body.Kind+" task slot")
+	provider, err := llm.NewProviderFor(s.St, body.Kind)
+	if errors.Is(err, llm.ErrUnavailable) {
+		return errcode.Fail(c, errcode.UPSTREAM_UNAVAILABLE, "no LLM provider configured for "+body.Kind)
+	}
+	if err != nil {
+		return bodyErr(c, err)
 	}
 	system := "你是 Sentia 的 " + body.Kind + " 文档修订 agent。用 " + body.Kind + "_read 读取当前文档，按用户指令修订全文，" +
 		"再用 " + body.Kind + "_save_draft 保存完整新版本（不要输出片段）。最后用一两句话说明你改了什么。"

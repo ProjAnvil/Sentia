@@ -4,6 +4,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -469,6 +470,20 @@ func (s *Store) ListRegistries() ([]model.PluginRegistry, error) {
 	return out, s.db.Order("id DESC").Find(&out).Error
 }
 
+// UpdateRegistrySync persists the outcome of a background catalog fetch. An
+// empty catalogJSON leaves the previous catalog in place, so a failed refresh
+// never wipes a market the user could browse before.
+func (s *Store) UpdateRegistrySync(id int64, status, errMsg, catalogJSON string, fetchedAt *time.Time) error {
+	fields := map[string]any{"status": status, "error_message": errMsg}
+	if catalogJSON != "" {
+		fields["catalog_json"] = catalogJSON
+	}
+	if fetchedAt != nil {
+		fields["catalog_fetched_at"] = fetchedAt
+	}
+	return s.db.Model(&model.PluginRegistry{}).Where("id = ?", id).Updates(fields).Error
+}
+
 // FindRegistryByName locates a registry row by name (nil, ErrNotFound-shaped when missing).
 func (s *Store) FindRegistryByName(name string) (*model.PluginRegistry, error) {
 	var r model.PluginRegistry
@@ -493,6 +508,44 @@ func (s *Store) DeleteRegistry(id int64) error {
 func (s *Store) ListPlugins() ([]model.PluginItem, error) {
 	out := []model.PluginItem{}
 	return out, s.db.Order("id DESC").Find(&out).Error
+}
+
+// ListPluginsPage serves the paginated inventory. q narrows by name or source
+// type; total counts the filtered set, independent of the page window.
+func (s *Store) ListPluginsPage(q string, page, size int) ([]model.PluginItem, int64, error) {
+	pq := PageQuery{Page: page, Size: size}.Normalize()
+	query := s.db.Model(&model.PluginItem{})
+	if q = strings.TrimSpace(q); q != "" {
+		like := "%" + likeEscape(q) + "%"
+		query = query.Where("name LIKE ? ESCAPE '\\' OR source_type LIKE ? ESCAPE '\\'", like, like)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []model.PluginItem{}
+	err := query.Order("id DESC").Limit(pq.Size).Offset(pq.Offset()).Find(&out).Error
+	return out, total, err
+}
+
+// ListPluginSummaries returns the compact projection used to badge marketplace
+// entries. Hundreds of installed plugins cost only three short columns here.
+func (s *Store) ListPluginSummaries() ([]model.PluginSummary, error) {
+	out := []model.PluginSummary{}
+	err := s.db.Model(&model.PluginItem{}).Select("name", "version", "status").Order("name").Find(&out).Error
+	return out, err
+}
+
+// MarkPluginJob updates a plugin row owned by a background install. rev is
+// only written when resolved, so a failed attempt keeps the original pin.
+func (s *Store) MarkPluginJob(id int64, status, errMsg, rev string, enabled bool) error {
+	fields := map[string]any{
+		"status": status, "error_message": errMsg, "enabled": enabled, "updated_at": Now(),
+	}
+	if rev != "" {
+		fields["rev"] = rev
+	}
+	return s.db.Model(&model.PluginItem{}).Where("id = ?", id).Updates(fields).Error
 }
 
 // GetPlugin fetches a plugin inventory item by id; ErrNotFound when missing.
@@ -558,9 +611,12 @@ func (s *Store) DeletePlugin(id int64) error {
 }
 
 // EnabledPlugins: enabled plugins (the assembly manifest for the agent runtime).
+// A queued/failed plugin is never enabled by the API, but the explicit status
+// guard keeps a half-installed row out of an agent snapshot.
 func (s *Store) EnabledPlugins() ([]model.PluginItem, error) {
 	out := []model.PluginItem{}
-	return out, s.db.Where("enabled = ?", true).Order("id").Find(&out).Error
+	return out, s.db.Where("enabled = ? AND status IN ?", true,
+		[]string{model.PluginStatusReady, ""}).Order("id").Find(&out).Error
 }
 
 // ---------- spec/plan snapshot sources (raw tables) ----------

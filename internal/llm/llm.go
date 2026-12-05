@@ -286,11 +286,17 @@ func (n *noop) WithTools(ctx context.Context, system, user string, tools []Tool)
 	return "", ErrUnavailable
 }
 
-// ---------- Dynamic provider: web settings take effect immediately ----------
+// ---------- Outbound masking (shared by registry providers and chat models) ----------
 
 // SettingGetter is implemented by store.
 type SettingGetter interface {
 	GetSetting(key string) string
+}
+
+// Dynamic keeps only the mask-helper shape used by existing tests; provider
+// configuration now comes from the registry or SENTIA_LLM_* env vars.
+type Dynamic struct {
+	Src SettingGetter
 }
 
 // maskOutbound redacts outbound content per the llm.mask setting (one regex per line); invalid lines skipped.
@@ -313,133 +319,9 @@ func (d *Dynamic) maskOutbound(s string) string {
 	return s
 }
 
-// Dynamic builds a provider from sys_core_settings on every call: saving in the web UI takes effect immediately, no restart needed.
-type Dynamic struct {
-	Src SettingGetter
-}
-
-func NewDynamic(src SettingGetter) *Dynamic { return &Dynamic{Src: src} }
-
-// NewDynamicFromStore: convenience constructor for the legacy signature (*store.Store implements SettingGetter).
-func (d *Dynamic) current() Provider {
-	base := d.Src.GetSetting("llm.base")
-	if base == "" {
-		return &noop{}
-	}
-	model := d.Src.GetSetting("llm.model")
-	if model == "" {
-		model = "gpt-4o-mini"
-	}
-	return &openAI{
-		base:   strings.TrimRight(base, "/"),
-		key:    d.Src.GetSetting("llm.key"),
-		model:  model,
-		client: &http.Client{Timeout: 120 * time.Second},
-	}
-}
-
-func (d *Dynamic) Available() bool { return d.current().Available() }
-func (d *Dynamic) Complete(ctx context.Context, system, user string) (string, error) {
-	return d.current().Complete(ctx, d.maskOutbound(system), d.maskOutbound(user))
-}
-func (d *Dynamic) Stream(ctx context.Context, system, user string) (<-chan string, <-chan error) {
-	return d.current().Stream(ctx, d.maskOutbound(system), d.maskOutbound(user))
-}
-func (d *Dynamic) Structured(ctx context.Context, system, user string, schema map[string]any) (json.RawMessage, error) {
-	return d.current().Structured(ctx, d.maskOutbound(system), d.maskOutbound(user), schema)
-}
-func (d *Dynamic) WithTools(ctx context.Context, system, user string, tools []Tool) (string, error) {
-	return d.current().WithTools(ctx, d.maskOutbound(system), d.maskOutbound(user), tools)
-}
-
-// ---------- Task-scoped providers: per-task agent config slots (2026-11-19) ----------
-
-// Task slot ids (workflow node side of the per-task agent configuration): requirement = B1
-// requirements analysis, spec = B4, plan = B5, testcase = B6, release = B8 document generation.
-const (
-	TaskRequirement = "requirement"
-	TaskSpec        = "spec"
-	TaskPlan        = "plan"
-	TaskTestcase    = "testcase"
-	TaskRelease     = "release"
-)
-
-// Tasks is the canonical slot list (settings UI iterates this order).
-var Tasks = []string{TaskRequirement, TaskSpec, TaskPlan, TaskTestcase, TaskRelease}
-
-// DynamicTask wraps a task-scoped provider: settings keys llm.task.<slot>.{base,model,key}
-// override the global llm.* trio for that slot; an empty task base inherits the default
-// (the "inherit default" switch in the settings UI writes an empty base). Masking applies
-// on every call like Dynamic.
-type DynamicTask struct {
-	Src  SettingGetter
-	Task string
-}
-
-// NewDynamicTask builds the task-scoped provider for one slot.
-func NewDynamicTask(src SettingGetter, task string) *DynamicTask {
-	return &DynamicTask{Src: src, Task: task}
-}
-
-// setting reads slot-first, default-fallback: the task key when non-empty, else llm.<field>.
-func (d *DynamicTask) setting(field string) string {
-	if v := strings.TrimSpace(d.Src.GetSetting("llm.task." + d.Task + "." + field)); v != "" {
-		return v
-	}
-	return d.Src.GetSetting("llm." + field)
-}
-
-func (d *DynamicTask) current() Provider {
-	base := d.setting("base")
-	if base == "" {
-		return &noop{}
-	}
-	model := d.setting("model")
-	if model == "" {
-		model = "gpt-4o-mini"
-	}
-	return &openAI{
-		base:   strings.TrimRight(base, "/"),
-		key:    d.setting("key"),
-		model:  model,
-		client: &http.Client{Timeout: 120 * time.Second},
-	}
-}
-
-func (d *DynamicTask) Available() bool { return d.current().Available() }
-func (d *DynamicTask) Complete(ctx context.Context, system, user string) (string, error) {
-	return d.current().Complete(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user))
-}
-func (d *DynamicTask) Stream(ctx context.Context, system, user string) (<-chan string, <-chan error) {
-	return d.current().Stream(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user))
-}
-func (d *DynamicTask) Structured(ctx context.Context, system, user string, schema map[string]any) (json.RawMessage, error) {
-	return d.current().Structured(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user), schema)
-}
-func (d *DynamicTask) WithTools(ctx context.Context, system, user string, tools []Tool) (string, error) {
-	return d.current().WithTools(ctx, maskOutbound(d.Src, system), maskOutbound(d.Src, user), tools)
-}
-
-// maskOutbound is the free function half of Dynamic.maskOutbound (shared with DynamicTask).
+// maskOutbound applies the llm.mask rules to one outbound string. The registry
+// provider and the chat-model wrapper share this helper.
 func maskOutbound(src SettingGetter, s string) string {
 	d := &Dynamic{Src: src}
 	return d.maskOutbound(s)
-}
-
-// TestConnection runs a short-timeout connectivity test with the current settings.
-func (d *Dynamic) TestConnection(ctx context.Context) (string, error) {
-	if !d.Available() {
-		return "", ErrUnavailable
-	}
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	p := d.current()
-	if o, ok := p.(*openAI); ok {
-		o.client = &http.Client{Timeout: 15 * time.Second}
-	}
-	resp, err := p.Complete(cctx, "你是连通性测试。", "只回复：ok")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(resp), nil
 }

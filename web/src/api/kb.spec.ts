@@ -14,6 +14,7 @@ vi.mock('./http', () => ({ api: mocks }))
 
 import {
   addKBBase,
+  createKBBase,
   discoverKBs,
   getKBStatus,
   listSCVRepos,
@@ -50,6 +51,14 @@ describe('KB api client', () => {
     expect(mocks.post.mock.calls[0]).toEqual([
       '/kb/bases',
       { project_id: 7, name: 'design', root: '/data/kb', origin: 'manual' },
+    ])
+  })
+
+  it('standalone creation POSTs only project and name', async () => {
+    await createKBBase(9, 'Safe Docs')
+    expect(mocks.post.mock.calls[0]).toEqual([
+      '/kb/bases/create',
+      { project_id: 9, name: 'Safe Docs' },
     ])
   })
 

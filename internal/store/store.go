@@ -201,9 +201,24 @@ func (s *Store) migrateBase() error {
 		// the change outbox, the materialized-file manifest and project settings/schedule.
 		&model.KBBase{}, &model.KBIndex{}, &model.KBChange{},
 		&model.KBMaterialized{}, &model.KBSettings{}, &model.KBSchedule{},
+		&model.LLMProvider{}, &model.LLMProviderBinding{},
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
+	}
+	// Provider registry: SQLite partial unique index keeps at most one global provider.
+	if err := s.db.Exec(fmt.Sprintf(`
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sys_llm_providers_one_global
+ON %s(is_global) WHERE is_global = 1`, model.TableSysLLMProviders)).Error; err != nil {
+		return fmt.Errorf("llm provider global index: %w", err)
+	}
+	// Async plugin status is new; rows created before this migration must be
+	// treated as already installed and already synced.
+	for _, target := range []any{&model.PluginRegistry{}, &model.PluginItem{}} {
+		if err := s.db.Model(target).Where("status = ? OR status IS NULL", "").
+			Update("status", model.PluginStatusReady).Error; err != nil {
+			return fmt.Errorf("backfill plugin status: %w", err)
+		}
 	}
 	// KB outbox project scope: rows predating project_id are attributed through
 	// their feature's project when that row still exists. Rows with no resolvable
@@ -507,7 +522,7 @@ func (s *Store) Seed() error {
 		{"product", "template:write", false}, {"development", "template:write", false},
 		{"testing", "template:write", false}, {"operations", "template:write", false}, {"architect", "template:write", false},
 	}
-	_ = s.db.Exec(`DELETE FROM sys_rbac_matrix WHERE action = 'template:write' AND role LIKE '%\\_lead' ESCAPE '\\'`).Error
+	_ = s.db.Exec(`DELETE FROM sys_rbac_matrix WHERE action = 'template:write' AND role LIKE '%\_lead' ESCAPE '\'`).Error
 	_ = s.db.Exec(`DELETE FROM sys_rbac_groups WHERE name IN ('product_lead','development_lead','testing_lead','operations_lead')`).Error
 	for _, m := range matrix {
 		entry := model.RoleMatrixEntry{Role: m.role, Action: m.action, Allowed: m.allow}
@@ -707,6 +722,9 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "template:write", Sort: 3, Enabled: true},
 		// KB settings (S4.4): read-only catalog view of the kbcli engine settings.
 		{Key: "kb-config", Label: "Knowledge Base Settings", Group: "settings.ai", Scope: "global", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		// Document parsing policy (2026-12-05): per-format parser, image reading and
+		// vision model selection. Write gate is llm:write (admin-only in the seed).
+		{Key: "document-parsing", Label: "Document Parsing", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 5, Enabled: true},
 		// sys_core_settings.env — environment & audit: app_material_probes → permissions → audit. The org
 		// tree moved to main.meta (2026-11-21); what stays here is the platform governance
 		// pair (role×action matrix + menu visibility) under the new `permissions` key —

@@ -27,7 +27,7 @@ func botFixture(t *testing.T) (*Bot, *store.Store) {
 	}
 	g := graph.New(st, t.TempDir()+"/materials.vg")
 	t.Cleanup(func() { g.Close() })
-	return New(st, llm.NewDynamic(st), g), st
+	return New(st, llm.FromEnv(), g), st
 }
 
 func TestUserMessageResetsCitationLedger(t *testing.T) {

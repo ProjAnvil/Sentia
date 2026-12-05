@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	langchainmcp "github.com/projanvil/langchain-golang/partners/mcp"
 	"github.com/projanvil/langchain-golang/partners/openai"
 
+	"sentia/internal/llm"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
@@ -51,24 +53,58 @@ type Deps struct {
 	RecursionLimit int
 }
 
-// NewChatModel builds a langchain-golang OpenAI-compatible ChatModel from sys_core_settings
-// (Chat Completions API; llm.base/llm.model read directly, llm.key goes through GetSetting's
-// vault decryption). llm.base unconfigured -> explicit error (the perception task immediately fails).
-func NewChatModel(st *store.Store) (language.ChatModel, error) {
-	base := strings.TrimRight(st.GetSetting("llm.base"), "/")
-	if base == "" {
-		return nil, errors.New("LLM not configured (llm.base is empty on the settings page), cannot run perception task")
+// NewChatModelForFeature builds an OpenAI-compatible ChatModel from the provider
+// registry for one product function. A missing provider returns an error so the
+// caller can fail or degrade deliberately; llm.mask still applies outbound.
+func NewChatModelForFeature(st *store.Store, featureID string) (language.ChatModel, error) {
+	rec, err := llm.ResolveProviderRecord(st, featureID)
+	if err != nil {
+		return nil, err
 	}
-	name := st.GetSetting("llm.model")
-	if name == "" {
-		name = "gpt-4o-mini" // consistent with the internal/llm Dynamic default
+	return chatModelFromRecord(st, rec), nil
+}
+
+// NewChatModelForFeatureWithFallback resolves a ChatModel from the registry
+// first, and falls back to SENTIA_LLM_* env vars when no provider is registered.
+func NewChatModelForFeatureWithFallback(st *store.Store, featureID string, fallback llm.Provider) (language.ChatModel, error) {
+	cm, registryErr := NewChatModelForFeature(st, featureID)
+	if registryErr == nil {
+		return cm, nil
 	}
-	return openai.NewChatModel(
-		modelconfig.WithBaseURL(base),
-		modelconfig.WithAPIKey(st.GetSetting("llm.key")),
-		modelconfig.WithModel(name),
-		modelconfig.WithTimeout(120*time.Second), // timeout consistent with the homegrown openAI client
-	).WithChatCompletions(), nil
+	if fallback != nil && fallback.Available() {
+		base := os.Getenv("SENTIA_LLM_BASE")
+		model := os.Getenv("SENTIA_LLM_MODEL")
+		if model == "" {
+			model = "gpt-4o-mini"
+		}
+		rec := llm.ProviderRecord{
+			BaseURL: strings.TrimRight(base, "/"),
+			Key:     os.Getenv("SENTIA_LLM_KEY"),
+			Model:   model,
+		}
+		return chatModelFromRecord(st, rec), nil
+	}
+	return nil, registryErr
+}
+
+// NewChatModelForProvider builds an OpenAI-compatible ChatModel from one
+// explicitly configured provider id.
+func NewChatModelForProvider(st *store.Store, providerID string) (language.ChatModel, error) {
+	rec, err := llm.ResolveProviderRecordByID(st, providerID)
+	if err != nil {
+		return nil, err
+	}
+	return chatModelFromRecord(st, rec), nil
+}
+
+func chatModelFromRecord(st *store.Store, rec llm.ProviderRecord) language.ChatModel {
+	cm := openai.NewChatModel(
+		modelconfig.WithBaseURL(rec.BaseURL),
+		modelconfig.WithAPIKey(rec.Key),
+		modelconfig.WithModel(rec.Model),
+		modelconfig.WithTimeout(120*time.Second), // timeout consistent with the homegrown OpenAI client
+	).WithChatCompletions()
+	return llm.MaskChatModel(st, cm)
 }
 
 // RunPerception assembles and runs one perception-agent round: discover tools over InProcess against the same MCP instance,

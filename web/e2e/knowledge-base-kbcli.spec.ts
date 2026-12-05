@@ -400,4 +400,24 @@ test.describe('kbcli knowledge base management', () => {
     const remove = await page.request.delete(`/api/kb/bases/${added.id}`, { headers: h })
     expect(remove.status(), 'the lead cannot delete a knowledge base').toBe(403)
   })
+
+  test('creates a standalone knowledge base without a code repo or a path', async ({ page }) => {
+    await openPage(page, ADMIN)
+    const h = await authHeaders(page)
+    const projectId = await projectIdOf(page)
+    const name = `standalone-kb-${Date.now()}`
+
+    await page.getByTestId('standalone-kb-name').fill(name)
+    await page.getByTestId('standalone-kb-create').click()
+    await expect(page.locator('section[aria-label="当前项目知识库"]').getByText(name)).toBeVisible()
+
+    const bases = await page.request.get(`/api/kb/bases?project_id=${projectId}`, { headers: h }).then(unwrap)
+    const base = (bases as any[]).find((b) => b.name === name)
+    expect(base, 'the standalone base is listed').toBeTruthy()
+    expect(base.origin, 'the base is marked standalone').toBe('standalone')
+
+    expect(base.root, 'the server allocated a KB directory').toBeTruthy()
+
+    await page.request.delete(`/api/kb/bases/${base.id}`, { headers: h })
+  })
 })

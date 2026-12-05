@@ -82,7 +82,10 @@ export async function buildOnce(): Promise<void> {
   try {
     // Invalidate any marker from an in-process earlier build before starting.
     fs.rmSync(BIN_READY_PATH, { force: true })
-    run('npm', ['run', 'build'])
+    // Keep the previously embedded assets in place while writing the new
+    // build. A clean checkout has no stale files; this avoids a bulk delete
+    // of generated assets on developer machines.
+    run('npx', ['vite', 'build', '--emptyOutDir', 'false'])
     run('go', ['build', '-o', BIN_PATH, '../cmd/sentia'])
     fs.writeFileSync(BIN_READY_PATH, `${token}\n`)
   } finally {

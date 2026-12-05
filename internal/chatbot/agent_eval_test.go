@@ -1,7 +1,7 @@
 // agent_eval_test.go: the live-LLM evaluation smoke (agent-tools leftover #4). The
 // scripted-model tests pin the mechanics; this gate exercises the REAL model from
-// sys_core_settings (llm.base/key/model — set them on the settings page or via the
-// test env) against three golden tasks and asserts the agent actually used tools
+// the provider registry (chat feature binding or global provider — configure it on
+// the settings page) against three golden tasks and asserts the agent actually used tools
 // and surfaced sane output. It skips when no LLM is configured (CI default), and
 // runs when SENTIA_AGENT_EVAL=1 — `SENTIA_AGENT_EVAL=1 go test ./internal/chatbot -run TestAgentEval`.
 package chatbot
@@ -36,11 +36,11 @@ func evalFixture(t *testing.T) (*Bot, *model.User) {
 
 func TestAgentEvalLiveSmoke(t *testing.T) {
 	if os.Getenv("SENTIA_AGENT_EVAL") != "1" {
-		t.Skip("live-LLM eval gate: set SENTIA_AGENT_EVAL=1 and configure llm.base/llm.key/llm.model in the test DB settings")
+		t.Skip("live-LLM eval gate: set SENTIA_AGENT_EVAL=1 and register a chat provider in the test store")
 	}
 	b, u := evalFixture(t)
 	if !b.AgentModelReady() {
-		t.Skip("no function-calling LLM configured in the test store's settings")
+		t.Skip("no function-calling LLM configured in the test store's provider registry")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()

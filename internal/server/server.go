@@ -99,6 +99,14 @@ type Server struct {
 	embedModelMu   sync.Mutex
 	embedModelSlot *modelDownloadSlot
 	embedModelLoad embedModelLoader
+	// pluginJobs tracks in-flight background catalog fetches and plugin
+	// installs. Keys are "registry:<id>" / "plugin:<id>"; one job per target.
+	// The DB status is the durable truth; this map only prevents duplicate
+	// workers in the same process. The two seams are swapped by tests.
+	pluginJobsMu         sync.Mutex
+	pluginJobs           map[string]struct{}
+	registryCatalogFetch registryCatalogFetcher
+	pluginRevResolver    pluginRevResolver
 }
 
 func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.Bot, p llm.Provider, addr, dataDir string, g *graph.Graph) (*Server, error) {
@@ -119,9 +127,11 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 		scvEmbed: scvembed.New(scvembed.Deps{
 			Root: context.Background(), // runs derive from the scan caller's ctx; the root only anchors supervisor-owned unwind
 			Home: filepath.Join(dataDir, "scv"),
-			// NewModel reuses the perception settings reader (llm.base/model/key):
-			// settings-page changes take effect on the next scan, no restart.
-			NewModel: func() (language.ChatModel, error) { return perception.NewChatModel(st) },
+			// NewModel resolves the perception provider on every scan, so registry
+			// changes take effect without a restart.
+			NewModel: func() (language.ChatModel, error) {
+				return perception.NewChatModelForFeature(st, llm.FeaturePerception)
+			},
 		})}
 	// D7: the Server owns the materials.vg path. cmd/sentia opens the initial graph with
 	// MaterialsGraphPath so both sides resolve identically (storage.dataDir wins over the
@@ -137,6 +147,8 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	}
 	// Default SDD plugin (2026-11-19 ruling): best-effort superpowers install at boot (offline = warn + retry next start).
 	go s.ensureDefaultSDDPlugin()
+	// Re-queue plugin work interrupted by a previous process shutdown.
+	s.resumePluginJobs()
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
 	// are kept as-is and only bound to registry codes here — exits without an explicit code
 	// still resolve to one via Respond's second-level decoding. Idempotent: re-registering the same sentinel is a no-op.
@@ -472,6 +484,7 @@ func (s *Server) Handler() *fiber.App {
 	// requires kb:write plus an explicit kb_id.
 	api.Get("/kb/bases", s.handleListKBBases)
 	api.Post("/kb/bases", s.handleAddKBBase)
+	api.Post("/kb/bases/create", s.handleCreateKBBase)
 	api.Delete("/kb/bases/:id", s.handleDeleteKBBase)
 	// Initial full build and manual rebuild share the single-writer queue but are
 	// distinct UX actions (index = not-built base, rebuild = overwrite an index).
@@ -680,6 +693,21 @@ func (s *Server) Handler() *fiber.App {
 	// poll of the background download+load slot started by an embed settings
 	// PUT (idle synthesized when no download has run).
 	api.Get("/settings/embed-model", s.handleEmbedModelProgress)
+	// Document parsing policy (2026-12-05): per-format engine, image reading,
+	// and the vision-capable model catalog derived from configured LLM models.
+	api.Get("/parser-config", s.handleGetParserConfig)
+	api.Put("/parser-config", s.handlePutParserConfig)
+	// LLM provider registry (2026-12-05 spec §3.5): every route is admin-only
+	// inside its handler. Static segments are registered before /:id slots.
+	api.Get("/llm-providers", s.handleListLLMProviders)
+	api.Post("/llm-providers", s.handleCreateLLMProvider)
+	api.Post("/llm-providers/test", s.handleTestLLMProvider)
+	api.Put("/llm-providers/bindings/:featureId", s.handleSetLLMProviderBinding)
+	api.Delete("/llm-providers/bindings/:featureId", s.handleClearLLMProviderBinding)
+	api.Put("/llm-providers/:id", s.handleUpdateLLMProvider)
+	api.Delete("/llm-providers/:id", s.handleDeleteLLMProvider)
+	api.Put("/llm-providers/:id/global", s.handleSetGlobalLLMProvider)
+	api.Delete("/llm-providers/:id/global", s.handleClearGlobalLLMProvider)
 
 	// First-use onboarding
 	api.Get("/onboarding", s.handleOnboarding)
@@ -822,7 +850,7 @@ func (s *Server) Run() error {
 			MCPServer: s.MCPServer(),
 			Principal: store.SystemPrincipal(),
 			NewModel: func() (language.ChatModel, error) {
-				return perception.NewChatModel(s.St)
+				return perception.NewChatModelForFeature(s.St, llm.FeaturePerception)
 			},
 		})
 	})

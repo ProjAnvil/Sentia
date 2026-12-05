@@ -1659,9 +1659,6 @@ var KnownSettings = map[string]struct {
 	Name   string
 }{
 	// English names (i18n spec DR5: English baseline in the DB; frontend display goes through t('setting.'+key))
-	"llm.base":       {false, "LLM Base URL"},
-	"llm.key":        {true, "LLM API Key"},
-	"llm.model":      {false, "LLM Model"},
 	"llm.mask":       {false, "LLM Egress Mask (regex per line)"},
 	"ci.webhook":     {true, "CI Webhook URL"},
 	"probe.disabled": {false, "Disabled Probes"},
@@ -1680,6 +1677,9 @@ var KnownSettings = map[string]struct {
 	// llm.embed_model is free text (a Hugging Face repo id, e.g. intfloat/multilingual-e5-small).
 	"llm.embed_provider": {false, "Embedding Provider"},
 	"llm.embed_model":    {false, "Embedding Model"},
+	// Document parsing policy (2026-12-05): JSON blob owned by /api/parser-config;
+	// direct PUT /settings writes are rejected there so validation is not bypassed.
+	"parser.config": {false, "Document Parsing Config"},
 	// Registration clone budget (design-auto-perception D6): seconds POST /repos
 	// may spend cloning a remote repo before the registration fails with
 	// REPO_CLONE_TIMEOUT; empty/invalid falls back to 300 (parsed server-side,
@@ -1703,30 +1703,6 @@ var KnownSettings = map[string]struct {
 	// executor call budget before the node degrades to template rendering.
 	"gen.spec.timeout": {false, "Spec Generation Timeout (seconds)"},
 	"gen.plan.timeout": {false, "Plan Generation Timeout (seconds)"},
-}
-
-// taskSettingDefs seeds the per-task agent configuration keys (2026-11-19): five generation
-// slots × {base, key, model}. An empty task base inherits the llm.* defaults at runtime
-// (llm.DynamicTask), so "inherit" is simply an unset row — the settings UI toggle maps to that.
-func init() {
-	taskNames := map[string]string{
-		"requirement": "Requirements Analysis", "spec": "Spec Generation", "plan": "Plan Generation",
-		"testcase": "Test Case Generation", "release": "Release Document Generation",
-	}
-	for slot, name := range taskNames {
-		KnownSettings["llm.task."+slot+".base"] = struct {
-			Secret bool
-			Name   string
-		}{false, name + " · Endpoint"}
-		KnownSettings["llm.task."+slot+".key"] = struct {
-			Secret bool
-			Name   string
-		}{true, name + " · API Key"}
-		KnownSettings["llm.task."+slot+".model"] = struct {
-			Secret bool
-			Name   string
-		}{false, name + " · Model"}
-	}
 }
 
 // SetSetting writes a setting; secret items are encrypted. Empty value = delete.

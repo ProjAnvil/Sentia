@@ -31,6 +31,7 @@ import (
 
 	"sentia/internal/agenttools"
 	"sentia/internal/kb"
+	"sentia/internal/llm"
 	"sentia/internal/logx"
 	"sentia/internal/model"
 	"sentia/internal/perception"
@@ -400,18 +401,18 @@ func lastAIText(values map[string]any) string {
 }
 
 // AgentModelReady reports whether a function-calling ChatModel can be built from the
-// current settings (the handler picks the agent vs plain path on this).
+// current provider registry (the handler picks the agent vs plain path on this).
 func (b *Bot) AgentModelReady() bool {
 	_, err := b.resolveModel()
 	return err == nil
 }
 
-// resolveModel prefers the test-injected factory over the settings construction.
+// resolveModel prefers the test-injected factory over the registry-first construction.
 func (b *Bot) resolveModel() (language.ChatModel, error) {
 	if b.NewModel != nil {
 		return b.NewModel()
 	}
-	return perception.NewChatModel(b.St)
+	return perception.NewChatModelForFeatureWithFallback(b.St, llm.FeatureChat, b.LLM)
 }
 
 // PrepareMeta exposes the retrieval prep for the handler's citations event.
