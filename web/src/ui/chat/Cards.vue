@@ -6,6 +6,7 @@
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { jumpEntity } from '../jump'
+import { permissionForAction, permissionGroups } from '../permissionCatalog'
 
 const props = defineProps<{ card: Record<string, any> }>()
 const emit = defineEmits<{ (e: 'notify', userId: number, name: string): void }>()
@@ -14,6 +15,29 @@ const router = useRouter()
 
 const isPermission = () => props.card?.kind === 'permission'
 const isPlan = () => props.card?.kind === 'plan'
+// Permission cards are a product surface: the raw RBAC action code (feature:write,
+// matrix:write, …) stays in the payload but never reaches the user's eyes. Tool
+// names (sentia_create_feature) are intentionally left untouched — they identify
+// the operation the agent attempted, not the permission itself.
+function actionLabel(action: unknown): string {
+  const code = String(action || '')
+  const entry = code ? permissionForAction(code) : undefined
+  return entry ? t(entry.labelKey) : t('chat.permActionGeneric')
+}
+// The backend may still put a raw action code in card.hint. The permission card
+// is a product surface, so swap every known RBAC code for its product label;
+// tool names (sentia_*) contain no ":" and are deliberately left intact.
+function hintText(): string {
+  let text = String(props.card?.hint || '')
+  for (const group of permissionGroups) {
+    for (const permission of group.permissions) {
+      if (text.includes(permission.action)) {
+        text = text.split(permission.action).join(t(permission.labelKey))
+      }
+    }
+  }
+  return text
+}
 const entityKinds: Record<string, string> = { feature: 'feature', defect: 'defect', run: 'run' }
 const jump = () => {
   const kind = entityKinds[props.card?.kind]
@@ -25,7 +49,7 @@ const jump = () => {
   <!-- PermissionCard: who holds the action -->
   <div v-if="isPermission()" class="alert alert-warning text-sm py-2 w-full max-w-[80%] flex items-start" data-testid="permission-card">
     <div class="flex-1">
-      <p class="font-medium">{{ card.granted ? t('chat.permYouHold', { action: card.action }) : t('chat.permMissing', { action: card.action }) }}</p>
+      <p class="font-medium">{{ card.granted ? t('chat.permYouHold', { action: actionLabel(card.action) }) : t('chat.permMissing', { action: actionLabel(card.action) }) }}</p>
       <ul v-if="card.holders?.length" class="mt-1 space-y-0.5">
         <li v-for="h in card.holders" :key="h.user_id" class="flex items-center gap-2">
           <span class="font-medium">{{ h.name }}</span>
@@ -40,7 +64,7 @@ const jump = () => {
         </li>
       </ul>
       <p v-else class="text-base-content/70 mt-1">{{ t('chat.permNoHolder') }}</p>
-      <p v-if="card.hint" class="text-base-content/60 mt-1">{{ card.hint }}</p>
+      <p v-if="card.hint" class="chat-muted mt-1">{{ hintText() }}</p>
     </div>
   </div>
 
@@ -52,7 +76,7 @@ const jump = () => {
           <span v-if="card.key" class="badge badge-primary badge-outline font-mono">{{ card.key }}</span>
           <span class="text-sm font-medium truncate">{{ card.title }}</span>
         </div>
-        <p class="text-xs text-base-content/50">{{ t('chat.resultKind.' + card.kind) }}</p>
+        <p class="text-xs chat-muted">{{ t('chat.resultKind.' + card.kind) }}</p>
       </div>
       <button class="btn btn-outline btn-sm" @click="jump">{{ t('chat.resultOpen') }}</button>
     </div>
@@ -64,7 +88,7 @@ const jump = () => {
       <h4 class="font-semibold">{{ t('chat.planTitle') }}</h4>
       <p><span class="font-mono">{{ card.feature_key }}</span> {{ card.feature_title }} <span class="badge badge-ghost badge-xs ml-1">{{ card.feature_state }}</span></p>
       <p v-if="card.prd_chars">{{ t('chat.planPrd', { name: card.prd_source, n: card.prd_chars }) }}</p>
-      <p v-else class="text-base-content/60">{{ t('chat.planNoPrd') }}</p>
+      <p v-else class="chat-muted">{{ t('chat.planNoPrd') }}</p>
       <p class="text-base-content/70">{{ card.will_create }}</p>
     </div>
   </div>

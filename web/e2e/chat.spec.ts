@@ -32,7 +32,7 @@ test.describe('AI 助手对话（/chat）', () => {
       .toBeGreaterThan(0)
   })
 
-  test('引用 badge 打开检索 drawer：引用条目数一致，记忆 tab 可达，Esc 关闭', async ({ page }) => {
+  test('引用 badge 打开证据 ledger 并高亮；关闭证据后三 tab 可达，Esc 关闭', async ({ page }) => {
     await login(page, PM)
     await page.goto('/chat')
     const box = page.locator('textarea[placeholder*="问点什么"]')
@@ -45,13 +45,22 @@ test.describe('AI 助手对话（/chat）', () => {
     const n = Number((await badge.innerText()).match(/\d+/)?.[0] || 0)
     expect(n).toBeGreaterThanOrEqual(1)
 
-    // badge → drawer 打开，引用 tab 条目数与 badge 计数一致。
+    // badge → 唯一的右面板打开在证据 ledger，且对应行被 aria-current 高亮。
     await badge.click()
     const drawer = page.getByTestId('chat-retrieval-drawer')
     await expect(drawer).toBeVisible()
+    await expect(page.getByTestId('chat-evidence-ledger')).toBeVisible()
+    await expect(drawer.getByTestId('chat-evidence-toggle')).toHaveAttribute('aria-pressed', 'true')
     await expect(drawer.getByTestId('citation-item')).toHaveCount(n)
+    const highlighted = drawer.locator('[data-testid^="chat-evidence-row-"][aria-current="true"]')
+    await expect(highlighted).toHaveCount(1)
+    await expect(highlighted).toBeVisible()
 
-    // 记忆 tab：空态或摘要卡（demo 会话无摘要 → 空态文案）。
+    // 切到 OFF 才出现引用 / 影响面 / 会话记忆三 tab；记忆仍是空态文案。
+    await drawer.getByTestId('chat-evidence-toggle').click()
+    await expect(drawer.getByTestId('chat-evidence-toggle')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByTestId('chat-evidence-ledger')).toHaveCount(0)
+    await expect(drawer.getByRole('tab')).toHaveCount(3)
     await drawer.getByRole('tab', { name: /会话记忆/ }).click()
     await expect(drawer.getByText('会话摘要将在消息超过阈值后生成')).toBeVisible()
 

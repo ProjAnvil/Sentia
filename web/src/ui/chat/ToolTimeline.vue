@@ -1,17 +1,23 @@
 <script setup lang="ts">
 // ToolTimeline: the agent "doing things" strip (UIUX spec §1, agent-tools 2026-11-21) —
-// a compact vertical timeline above the answer bubble. Live turns show the running
-// step with dots; finished turns collapse to a one-line summary (click to expand —
-// once expanded by hand it never re-collapses). Failed/denied rows carry the inline
-// reason; rows with a result card emit card-view so the parent renders it below.
+// a compact vertical timeline above the answer bubble. Three user-selected densities:
+// compact (summary only) / balanced (default: summary + running/failed/denied rows) /
+//Detailed (every step with its stage report). A live turn (or any running step) pins
+// the strip open: the timeline cannot be downgraded until the turn finishes, then the
+// user's saved choice is restored. Everything derives from the existing ToolEvent
+// stream — no new SSE event name is introduced.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import Icon from '../Icon.vue'
 import type { ToolEvent } from '../useChatStream'
 
 const props = defineProps<{ events: ToolEvent[]; live: boolean }>()
 
 const { t } = useI18n()
-const expanded = ref(false)
+type Density = 'compact' | 'balanced' | 'detailed'
+const densities: Density[] = ['compact', 'balanced', 'detailed']
+const userDensity = ref<Density>('balanced')
+const manualExpanded = ref(false)
 // Per-row expansion of the kbcli_search stage report (index + pipeline stages).
 const stageOpen = ref<Record<number, boolean>>({})
 
@@ -22,7 +28,13 @@ function stagesOf(row: Row): Record<string, any>[] {
 
 // tool_start rows are superseded by their matching tool_end; the timeline keeps one
 // row per call with its final status (running while no end has arrived).
-interface Row { name: string; status: 'running' | 'ok' | 'denied'; content?: string; card?: Record<string, any> | null }
+interface Row {
+  name: string
+  status: 'running' | 'ok' | 'failed' | 'denied'
+  content?: string
+  card?: Record<string, any> | null
+}
+const FAILURE_RE = /^\s*(?:error|failed|failure|permission_denied|denied)\b/i
 const rows = computed<Row[]>(() => {
   const out: Row[] = []
   const idx = new Map<string, Row>()
@@ -33,7 +45,7 @@ const rows = computed<Row[]>(() => {
       idx.set(ev.name, row)
     } else if (ev.type === 'tool_end' && ev.name) {
       const row = idx.get(ev.name) ?? { name: ev.name, status: 'ok' as const }
-      row.status = ev.denied ? 'denied' : 'ok'
+      row.status = ev.denied ? 'denied' : FAILURE_RE.test(ev.content || '') ? 'failed' : 'ok'
       row.content = ev.content
       row.card = ev.card ?? null
       if (!idx.has(ev.name)) out.push(row)
@@ -47,48 +59,87 @@ const pendingConfirm = computed(() => props.events.some((e) => e.type === 'confi
 const summaryLabel = computed(() =>
   t('chat.toolsSummary', { n: toolCount.value }) + (pendingConfirm.value ? ` · ${t('chat.toolsPendingConfirm')}` : ''),
 )
-const collapsed = computed(() => !props.live && !expanded.value)
+const hasRunning = computed(() => rows.value.some((r) => r.status === 'running'))
+// A streaming turn pins the strip at full detail; the saved choice comes back on done.
+const pinned = computed(() => props.live || hasRunning.value)
+const density = computed(() => (pinned.value ? 'detailed' : userDensity.value))
+const densityLabel = computed(() => t(`chat.density${density.value[0].toUpperCase()}${density.value.slice(1)}`))
+const important = (r: Row) => r.status === 'running' || r.status === 'failed' || r.status === 'denied'
+const visibleRows = computed<Row[]>(() => {
+  if (density.value === 'detailed' || manualExpanded.value) return rows.value
+  if (density.value === 'compact') return []
+  return rows.value.filter(important)
+})
+const showSummary = computed(() => density.value !== 'detailed' && !manualExpanded.value)
+// A user-selected Detailed density opens stage reports up front. The live-forced
+// pin keeps the historic toggle-first behaviour (a streaming turn must not spam
+// half-finished stage reports).
+const stagesOpenByDefault = computed(() => userDensity.value === 'detailed' && !pinned.value)
+const stageVisible = (i: number) => stageOpen.value[i] ?? stagesOpenByDefault.value
+const stateLabel = (status: Row['status']) =>
+  t(`chat.toolState${status[0].toUpperCase()}${status.slice(1)}`)
+
+function cycleDensity() {
+  if (pinned.value) return
+  const next = (densities.indexOf(userDensity.value) + 1) % densities.length
+  userDensity.value = densities[next]
+  manualExpanded.value = false
+}
 </script>
 
 <template>
-  <div v-if="rows.length" class="text-xs" data-testid="tool-timeline">
-    <button
-      v-if="collapsed"
-      class="btn btn-ghost btn-xs gap-1 text-base-content/60"
-      data-testid="tool-timeline-summary"
-      @click="expanded = true"
-    >{{ summaryLabel }}</button>
-    <ul v-else class="timeline timeline-compact timeline-vertical gap-0.5">
-      <li v-for="(r, i) in rows" :key="i">
-        <div class="timeline-middle">
+  <div v-if="rows.length" class="chat-tool-timeline text-xs" data-testid="tool-timeline">
+    <div class="flex items-center gap-1 flex-wrap">
+      <button
+        v-if="showSummary"
+        class="chat-tool-summary chat-muted"
+        data-testid="tool-timeline-summary"
+        @click="manualExpanded = true"
+      >{{ summaryLabel }}</button>
+      <button
+        class="chat-density-btn chat-subtle"
+        type="button"
+        data-testid="tool-density"
+        :aria-label="t('chat.densityLabel')"
+        :title="pinned ? t('chat.toolStateRunning') : t('chat.densityLabel')"
+        :disabled="pinned"
+        :aria-disabled="pinned"
+        @click="cycleDensity"
+      >{{ densityLabel }}</button>
+    </div>
+    <ul v-if="visibleRows.length" class="chat-tool-list">
+      <li v-for="(r, i) in visibleRows" :key="`${r.name}-${i}`" class="chat-tool-row">
+        <span class="chat-tool-status" :class="`chat-tool-status-${r.status}`">
           <span v-if="r.status === 'running'" class="loading loading-dots loading-xs"></span>
-          <span v-else-if="r.status === 'denied'" class="text-error">✕</span>
-          <span v-else class="text-success">✓</span>
-        </div>
-        <div class="timeline-end timeline-box py-1 px-2 bg-base-200/60 border-base-300">
+          <Icon v-else-if="r.status === 'ok'" name="check" :size="13" />
+          <Icon v-else name="x" :size="13" />
+          <span class="sr-only">{{ stateLabel(r.status) }}</span>
+        </span>
+        <div class="chat-tool-detail">
           <span class="font-mono">{{ r.name }}</span>
-          <p v-if="r.status === 'denied' && r.content" class="text-error/80 line-clamp-2">{{ r.content }}</p>
+          <p v-if="r.status === 'failed' || r.status === 'denied'" class="chat-tool-error">{{ r.content }}</p>
+          <p v-else-if="r.content && density === 'detailed'" class="chat-muted line-clamp-2">{{ r.content }}</p>
           <template v-if="stagesOf(r).length">
             <button
               type="button"
-              class="btn btn-ghost btn-xs gap-1 text-base-content/60"
+              class="chat-tool-summary chat-muted"
               data-testid="tool-timeline-stages-toggle"
-              @click="stageOpen[i] = !stageOpen[i]"
+              @click="stageOpen[i] = !stageVisible(i)"
             >{{ t('chat.kbStages') }} ({{ stagesOf(r).length }})</button>
-            <div v-if="stageOpen[i]" class="mt-1 space-y-0.5" data-testid="tool-timeline-stages">
-              <div class="text-[11px] opacity-60">{{ t('chat.kbStages') }}</div>
-              <div class="grid grid-cols-[1fr_1fr_auto] gap-2 text-[11px] font-semibold opacity-60">
+            <div v-if="stageVisible(i)" class="chat-stages" data-testid="tool-timeline-stages">
+              <div class="chat-fs-11 chat-subtle">{{ t('chat.kbStages') }}</div>
+              <div class="chat-fs-11 chat-muted chat-stage-grid">
                 <span>{{ t('chat.kb.stageName') }}</span>
                 <span>{{ t('chat.kb.stageStatus') }}</span>
                 <span>{{ t('chat.kb.stageDuration') }}</span>
               </div>
               <div
                 v-for="(stage, si) in stagesOf(r)" :key="si"
-                class="grid grid-cols-[1fr_1fr_auto] gap-2 font-mono text-[11px] opacity-70"
+                class="chat-fs-11 chat-stage-grid font-mono"
               >
                 <span>{{ stage.name }}</span>
                 <span>{{ stage.ran || stage.configured || '-' }}
-                  <span v-if="stage.error" class="text-error/80"> · {{ stage.error }}</span>
+                  <span v-if="stage.error" class="chat-tool-error"> · {{ stage.error }}</span>
                 </span>
                 <span>{{ stage.duration_ms != null ? `${stage.duration_ms}ms` : '—' }}</span>
               </div>
@@ -99,3 +150,37 @@ const collapsed = computed(() => !props.live && !expanded.value)
     </ul>
   </div>
 </template>
+
+<style scoped>
+.chat-tool-timeline { margin-bottom: 4px; }
+.chat-tool-summary,
+.chat-density-btn {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  padding: 0 6px;
+  border-radius: 999px;
+}
+.chat-tool-summary:hover,
+.chat-density-btn:hover:not(:disabled) { background: var(--chat-surface-hover); color: var(--chat-text); }
+.chat-density-btn:disabled { cursor: default; opacity: .7; }
+.chat-tool-list { display: flex; flex-direction: column; gap: 4px; }
+.chat-tool-row { display: flex; align-items: flex-start; gap: 8px; }
+.chat-tool-status { display: inline-flex; align-items: center; min-width: 16px; padding-top: 2px; }
+.chat-tool-status-ok { color: var(--chat-success); }
+.chat-tool-status-failed,
+.chat-tool-status-denied { color: var(--chat-danger); }
+.chat-tool-status-running { color: var(--chat-accent); }
+.chat-tool-detail {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--chat-border);
+  border-radius: 8px;
+  background: var(--chat-surface-sunken);
+  padding: 4px 8px;
+}
+.chat-tool-error { color: var(--chat-danger); }
+.chat-stages { margin-top: 4px; }
+.chat-stage-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
+</style>

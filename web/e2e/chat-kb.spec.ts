@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { authHeaders, login, PM, unwrap } from './helpers'
+import { ADMIN, authHeaders, login, PM, unwrap } from './helpers'
 import { evidenceFilePath, scvEvidenceFilePath, scvReposRoot } from './stubs/openaiSSE'
 
 const KB_BASE = 'http://127.0.0.1:8402'
@@ -33,6 +33,41 @@ async function pinProject(page: Page): Promise<{ h: Record<string, string>; proj
 async function ask(page: Page, question: string) {
   await page.locator('textarea[placeholder*="问点什么"]').fill(question)
   await page.getByRole('button', { name: '发送', exact: true }).click()
+}
+
+// Dense timeline contract: balanced folds an all-success turn behind a summary;
+// a failed/denied step is already visible, and running/live turns are pinned open.
+// Expand only when a summary is actually present, so the tool-name assertions hold
+// in every density state without assuming the old always-collapsed UI.
+async function expectTimelineTools(page: Page, names: string[]) {
+  const timeline = page.getByTestId('tool-timeline').last()
+  await expect(timeline).toBeVisible()
+  const summary = timeline.getByTestId('tool-timeline-summary')
+  if (await summary.count()) await summary.click()
+  for (const name of names) await expect(timeline).toContainText(name)
+}
+
+// The KB engine resolves its LLM through the `kb` provider binding. The boot
+// data only binds `chat`, so point `kb` at the same stubbed endpoint.
+async function bindKBToStub(page: Page) {
+  await login(page, ADMIN)
+  const h = await authHeaders(page)
+  const created = await page.request.post('/api/llm-providers', {
+    headers: h,
+    data: {
+      name: `e2e-kb-${Date.now()}`,
+      base_url: `${STUB_BASE}/v1`,
+      key: 'stub-key',
+      model: 'stub-model',
+    },
+  })
+  expect(created.ok(), 'admin creates the temporary KB provider').toBe(true)
+  const provider = await unwrap(created) as { id: string }
+  const bound = await page.request.put('/api/llm-providers/bindings/kb', {
+    headers: h,
+    data: { provider_id: provider.id },
+  })
+  expect(bound.ok(), 'admin binds kb to the scripted model endpoint').toBe(true)
 }
 
 async function stubRequests(page: Page): Promise<StubRequest[]> {
@@ -69,12 +104,9 @@ test.describe('chat with kbcli evidence stub', () => {
       .toContain('[1]')
     await expect(answer).toContainText('[2]')
 
-    // Tool timeline keeps both calls on the existing SSE event names. It
-    // collapses after the turn; expand the summary before asserting rows.
-    await page.getByTestId('tool-timeline-summary').last().click()
-    const timeline = page.getByTestId('tool-timeline').last()
-    await expect(timeline).toContainText('kbcli_search')
-    await expect(timeline).toContainText('sentia_grep')
+    // Tool timeline keeps both calls on the existing SSE event names. Density
+    // decides whether they sit behind a summary or are already on screen.
+    await expectTimelineTools(page, ['kbcli_search', 'sentia_grep'])
 
     // The retrieval drawer shows the evidence carried by the citations event.
     const badge = page.locator('[data-testid^="chat-cite-badge-"]').last()
@@ -101,6 +133,7 @@ test.describe('chat with kbcli evidence stub', () => {
       cwd: process.cwd(), stdio: 'pipe', timeout: 60_000,
     })
     await page.request.post(`${STUB_BASE}/debug/reset`)
+    await bindKBToStub(page)
     const { h, projectId } = await pinProject(page)
 
     // The stub final answer cites [1]/[2] regardless; a real indexed base is
@@ -183,10 +216,7 @@ test.describe('chat with kbcli evidence stub', () => {
     expect(condense.configured, 'condense was configured on').toBe('on')
     expect(condense.ran, 'condense ran with the model, not a fallback').toBe('llm')
 
-    await page.getByTestId('tool-timeline-summary').last().click()
-    const timeline = page.getByTestId('tool-timeline').last()
-    await expect(timeline).toContainText('kbcli_search')
-    await expect(timeline).toContainText('sentia_read_file')
+    await expectTimelineTools(page, ['kbcli_search', 'sentia_read_file'])
 
     await page.locator('[data-testid^="chat-cite-badge-"]').last().click()
     const drawer = page.getByTestId('chat-retrieval-drawer')
@@ -316,10 +346,7 @@ test.describe('chat with kbcli evidence stub', () => {
     expect(read, 'sentia_read_file was called').toBeTruthy()
     expect(JSON.parse(read!.arguments).path, 'the source file under scv/repos was read').toBe(sourceFile)
 
-    await page.getByTestId('tool-timeline-summary').last().click()
-    const timeline = page.getByTestId('tool-timeline').last()
-    await expect(timeline).toContainText('sentia_grep')
-    await expect(timeline).toContainText('sentia_read_file')
+    await expectTimelineTools(page, ['sentia_grep', 'sentia_read_file'])
   })
 
   // A2: a workflow request in the same chat keeps the existing workflow tool.
@@ -334,8 +361,7 @@ test.describe('chat with kbcli evidence stub', () => {
 
     const calls = (await stubRequests(page)).flatMap(toolCalls)
     expect(calls.some((c) => c.name === 'sentia_plan_workflow_run'), 'the workflow tool was called').toBe(true)
-    await page.getByTestId('tool-timeline-summary').last().click()
-    await expect(page.getByTestId('tool-timeline').last()).toContainText('sentia_plan_workflow_run')
+    await expectTimelineTools(page, ['sentia_plan_workflow_run'])
   })
 
   test('stub server answers only the OpenAI-compatible completions path', async ({ request }) => {

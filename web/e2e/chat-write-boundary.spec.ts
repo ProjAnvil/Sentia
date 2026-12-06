@@ -4,11 +4,14 @@
 // write goes through RBAC and lands an audit row with via=agent.
 //
 // The shared openaiSSE stub used by chat-kb.spec.ts only scripts read tools; it
-// cannot emit sentia_request_write. This spec therefore repoints the KB instance's
-// llm.base at a minimal write-request stub (helpers/writeStub.ts) for the duration
-// of the test and restores it in finally. The chat UI, ConfirmCard, SSE resume,
-// RunGuarded, RBAC and audit path are all real; only the model's tool choice is
-// scripted. Material is never deleted through chat — cleanup uses the API.
+// cannot emit sentia_request_write. This spec therefore binds the chat feature to
+// a temporary provider pointing at a minimal write-request stub
+// (helpers/writeStub.ts) for the duration of the test and restores the original
+// binding in finally. The legacy llm.base setting was removed by the provider
+// registry; binding one product function leaves the global provider untouched.
+// The chat UI, ConfirmCard, SSE resume, RunGuarded, RBAC and audit path are all
+// real; only the model's tool choice is scripted. Material is never deleted
+// through chat — cleanup uses the API.
 import { expect, test, type Page } from '@playwright/test'
 import { authHeaders, login, PM, unwrap } from './helpers'
 import { startWriteStub, type WriteStubHandle } from './helpers/writeStub'
@@ -35,6 +38,16 @@ interface AuditRow {
   detail: string
   via: string
   request_id: string
+}
+
+interface ProviderState {
+  providers: { id: string; name: string }[]
+  global_id: string
+  bindings: Record<string, string>
+}
+
+async function providerState(page: Page, h: Record<string, string>): Promise<ProviderState> {
+  return page.request.get('/api/llm-providers', { headers: h }).then(unwrap)
 }
 
 // Exact tool inventories, not name patterns: a new destructive tool must fail
@@ -128,7 +141,8 @@ test.describe('chat write boundary', () => {
     let stub: WriteStubHandle | undefined
     let adminH: Record<string, string> | undefined
     let pmH: Record<string, string> | undefined
-    let originalBase: string | undefined
+    let initialChatBinding: string | undefined
+    let restoreChatProvider: (() => Promise<void>) | undefined
     let projectId = 0
     let createdId = 0
 
@@ -173,14 +187,10 @@ test.describe('chat write boundary', () => {
         'MCP projection is exactly the reviewed tool inventory',
       ).toEqual([...MCP_TOOLS].sort())
 
-      // ---- 2. Repoint only the scripted model endpoint (restored in finally). ----
+      // ---- 2. Bind only the chat feature to the scripted endpoint (restored in finally). ----
       await login(page, ADMIN)
       adminH = await authHeaders(page)
-      const settings = (await page.request.get('/api/settings', { headers: adminH }).then(unwrap)) as {
-        key: string
-        value: string
-      }[]
-      originalBase = settings.find((s) => s.key === 'llm.base')?.value || ''
+      initialChatBinding = (await providerState(page, adminH)).bindings.chat
 
       await login(page, PM)
       pmH = await authHeaders(page)
@@ -193,11 +203,29 @@ test.describe('chat write boundary', () => {
         title: featureTitle,
         description,
       })
-      const repointed = await page.request.put('/api/settings', {
+      const providerName = `e2e-chat-write-${marker}`
+      const providerCreated = await page.request.post('/api/llm-providers', {
         headers: adminH,
-        data: { key: 'llm.base', value: stub.base },
+        data: { name: providerName, base_url: stub.base, key: 'sk-e2e-write-boundary', model: 'e2e-write-stub' },
       })
-      expect(repointed.ok(), 'admin repoints the scripted model endpoint').toBe(true)
+      expect(providerCreated.ok(), 'admin creates the temporary chat provider').toBe(true)
+      const createdProvider = await unwrap(providerCreated) as { id: string }
+      restoreChatProvider = async () => {
+        const previous = initialChatBinding
+        const restored = previous
+          ? await page.request.put('/api/llm-providers/bindings/chat', {
+            headers: adminH!, data: { provider_id: previous },
+          })
+          : await page.request.delete('/api/llm-providers/bindings/chat', { headers: adminH! })
+        if (!restored.ok()) throw new Error(`chat binding restore returned ${restored.status()}`)
+        const removed = await page.request.delete(`/api/llm-providers/${createdProvider.id}`, { headers: adminH! })
+        if (!removed.ok()) throw new Error(`temporary provider cleanup returned ${removed.status()}`)
+      }
+      const bound = await page.request.put('/api/llm-providers/bindings/chat', {
+        headers: adminH,
+        data: { provider_id: createdProvider.id },
+      })
+      expect(bound.ok(), 'admin binds chat to the scripted model endpoint').toBe(true)
 
       // ---- 3. Deny: the card is shown but no write happens. ----
       await ask(page, `${marker} please create the fixture feature (deny turn)`)
@@ -289,22 +317,14 @@ test.describe('chat write boundary', () => {
           cleanupErrors.push(error)
         }
       }
-      if (adminH && originalBase !== undefined) {
+      if (restoreChatProvider) {
         try {
-          const restored = await page.request.put('/api/settings', {
-            headers: adminH,
-            data: { key: 'llm.base', value: originalBase },
-            timeout: 15_000,
-          })
-          if (!restored.ok()) throw new Error(`llm.base restore returned ${restored.status()}`)
-          await expect
-            .poll(async () => {
-              const settings: { key: string; value: string }[] = await page.request
-                .get('/api/settings', { headers: adminH })
-                .then(unwrap)
-              return settings.find((s) => s.key === 'llm.base')?.value
-            }, { timeout: 10_000, message: 'llm.base is restored after cleanup' })
-            .toBe(originalBase)
+          if (!adminH) throw new Error('provider restore state is missing')
+          await restoreChatProvider()
+          const after = await providerState(page, adminH)
+          expect(after.bindings.chat || '', 'original chat provider binding is restored').toBe(
+            initialChatBinding || '',
+          )
         } catch (error) {
           cleanupErrors.push(error)
         }

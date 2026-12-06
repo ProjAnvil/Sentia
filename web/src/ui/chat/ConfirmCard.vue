@@ -25,17 +25,20 @@ const argLines = (args: Record<string, unknown>) =>
     class="card bg-base-100 border w-full max-w-[80%]"
     :class="state === 'pending' || state === 'executing' ? 'border-primary/40' : 'border-base-300'"
     data-testid="confirm-card"
+    role="group"
+    :aria-label="t('chat.confirmTitle', { n: confirmation.actions.length })"
   >
     <div class="card-body p-3 gap-2">
       <h4 class="text-sm font-semibold flex items-center gap-2">
-        <span v-if="state === 'executing'" class="loading loading-spinner loading-xs"></span>
+        <span v-if="state === 'executing'" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+        <span v-if="state === 'executing'" class="sr-only">{{ t('chat.confirmExecuting') }}</span>
         {{ t('chat.confirmTitle', { n: confirmation.actions.length }) }}
       </h4>
 
       <div v-for="(a, i) in confirmation.actions" :key="i" class="text-xs bg-base-200/60 rounded-lg p-2">
         <div class="font-mono">{{ a.name }}</div>
         <p v-if="a.summary" class="text-base-content/70 line-clamp-2">{{ a.summary }}</p>
-        <ul v-if="argLines(a.args).length" class="mt-1 space-y-0.5 text-base-content/60">
+        <ul v-if="argLines(a.args).length" class="mt-1 space-y-0.5 chat-muted">
           <li v-for="line in argLines(a.args)" :key="line" class="font-mono truncate">{{ line }}</li>
         </ul>
       </div>
@@ -48,9 +51,9 @@ const argLines = (args: Record<string, unknown>) =>
           {{ t('chat.confirmApprove') }}
         </button>
       </div>
-      <p v-else-if="state === 'executing'" class="text-xs text-base-content/60">{{ t('chat.confirmExecuting') }}</p>
+      <p v-else-if="state === 'executing'" class="text-xs chat-muted">{{ t('chat.confirmExecuting') }}</p>
       <p v-else-if="state === 'approved'" class="text-xs text-success/80" data-testid="confirm-approved">{{ t('chat.confirmApproved') }}</p>
-      <p v-else-if="state === 'rejected'" class="text-xs text-base-content/50" data-testid="confirm-rejected">{{ t('chat.confirmRejected') }}</p>
+      <p v-else-if="state === 'rejected'" class="text-xs chat-muted" data-testid="confirm-rejected">{{ t('chat.confirmRejected') }}</p>
       <p v-else class="text-xs text-warning/80">{{ t('chat.confirmExpired') }}</p>
     </div>
   </div>

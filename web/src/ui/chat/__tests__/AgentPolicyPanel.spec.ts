@@ -18,7 +18,7 @@ const i18n = createI18n({
   legacy: false,
   locale: 'zh-CN',
   messages: { 'zh-CN': { chat: {
-    policyTitle: 'Agent 权限', policyHint: 'x',
+    policyTitle: 'Agent 权限', policyHint: 'x', panelCurrentRoundHint: '当前轮次不受影响，设置将在下一轮对话生效。',
     policyWrites: '写操作（默认需确认）', policyReads: '只读操作（默认允许）', policyCustom: '已自定义',
     policy_ask: '需确认', policy_allow: '自动允许', policy_deny: '禁用', policySaved: '已更新 {tool}', policyLabel: '工具权限',
   } } },
@@ -48,6 +48,7 @@ describe('AgentPolicyPanel', () => {
     api.mockResolvedValueOnce({ data: { policies: rows } })
     const w = mountPanel()
     await flushPromises()
+    expect(w.get('[data-testid="chat-policy-round-hint"]').text()).toContain('当前轮次不受影响')
     const cards = w.findAll('[data-testid="policy-row"]')
     expect(cards).toHaveLength(2)
     const write = cards[0]

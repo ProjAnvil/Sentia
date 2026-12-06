@@ -12,6 +12,8 @@ const i18n = createI18n({
   locale: 'en-US',
   messages: { 'en-US': { chat: {
     toolsSummary: '{n} operations executed', toolsPendingConfirm: '1 awaiting confirmation',
+    densityLabel: 'Tool detail density', densityCompact: 'Compact', densityBalanced: 'Balanced', densityDetailed: 'Detailed',
+    toolStateRunning: 'Running', toolStateOk: 'Done', toolStateFailed: 'Failed', toolStateDenied: 'Denied',
     kbStages: 'Retrieval stages',
     kb: { stageName: 'Stage', stageStatus: 'Status', stageDuration: 'Duration' },
   } } },
@@ -59,4 +61,57 @@ describe('ToolTimeline', () => {
     expect(detail, 'duration is rendered').toContain('7ms')
   })
 
+  it('defaults to balanced and cycles detailed → compact for a finished success turn', async () => {
+    const success: ToolEvent[] = [
+      { type: 'tool_start', name: 'sentia_search_entities' },
+      { type: 'tool_end', name: 'sentia_search_entities', content: 'ok' },
+      { type: 'tool_end', name: 'sentia_read_file', content: 'ok' },
+    ]
+    const w = mount(ToolTimeline, { props: { events: success, live: false }, global: { plugins: [i18n] } })
+    const density = w.get('[data-testid="tool-density"]')
+    expect(density.text(), 'saved default is balanced').toContain('Balanced')
+    expect(w.find('[data-testid="tool-timeline-summary"]').exists(), 'all-success turn folds').toBe(true)
+    expect(w.findAll('li')).toHaveLength(0)
+
+    await density.trigger('click')
+    expect(density.text()).toContain('Detailed')
+    expect(w.find('[data-testid="tool-timeline-summary"]').exists()).toBe(false)
+    expect(w.findAll('li')).toHaveLength(2)
+
+    await density.trigger('click')
+    expect(density.text()).toContain('Compact')
+    expect(w.find('[data-testid="tool-timeline-summary"]').exists()).toBe(true)
+    expect(w.findAll('li')).toHaveLength(0)
+  })
+
+  it('pins detailed while a step is still running, even when the saved density is compact', async () => {
+    const w = mount(ToolTimeline, {
+      props: { events: [{ type: 'tool_start', name: 'kbcli_search' }], live: false },
+      global: { plugins: [i18n] },
+    })
+    const density = w.get('[data-testid="tool-density"]')
+    expect(density.text()).toContain('Detailed')
+    expect(density.attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="tool-timeline-summary"]').exists()).toBe(false)
+    expect(w.findAll('li')).toHaveLength(1)
+    expect(w.text()).toContain('kbcli_search')
+  })
+
+  it('shows failed and denied rows directly in balanced density', () => {
+    const w = mount(ToolTimeline, {
+      props: { events: [
+        { type: 'tool_end', name: 'sentia_read_file', content: 'ok' },
+        { type: 'tool_end', name: 'kbcli_search', content: 'Error: index unavailable' },
+        { type: 'tool_end', name: 'sentia_create_feature', denied: true, content: 'PERMISSION_DENIED' },
+      ], live: false },
+      global: { plugins: [i18n] },
+    })
+    const rows = w.findAll('li')
+    expect(rows, 'problem rows are not hidden behind the summary').toHaveLength(2)
+    expect(rows[0].text()).toContain('kbcli_search')
+    expect(rows[0].text()).toContain('Error: index unavailable')
+    expect(rows[1].text()).toContain('sentia_create_feature')
+    expect(rows[1].text()).toContain('PERMISSION_DENIED')
+    expect(w.text()).not.toContain('sentia_read_file')
+  })
 })

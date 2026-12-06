@@ -17,6 +17,8 @@ const EXPECTED_NAMES = [
   'braces',
   // Org chart standalone page (2026-11-21): menu entry, node types, drag grip, overflow menu
   'share-2', 'users', 'folder', 'grip-vertical', 'ellipsis',
+  // Chat surface controls (2026-12 rewrite): icon-only buttons / tool status glyphs
+  'shield', 'x', 'paperclip', 'arrow-down', 'check', 'circle-alert',
 ]
 
 describe('icons registry', () => {
