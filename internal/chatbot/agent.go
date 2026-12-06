@@ -86,37 +86,42 @@ type pendingTurn struct {
 type eventsRecorder struct {
 	ev  *AgentEvents
 	log []map[string]any
+	// ToolNode executes parallel calls in goroutines. Protect both the log slice
+	// and the start-time map; the callbacks run outside the lock.
+	mu sync.Mutex
 	// started tracks per-call start times for the telemetry log lines (leftover #4).
 	started map[string]time.Time
 }
 
 func (r *eventsRecorder) ToolStart(name string, args map[string]any) {
+	r.mu.Lock()
 	if r.started == nil {
 		r.started = map[string]time.Time{}
 	}
 	r.started[name] = time.Now()
 	r.log = append(r.log, map[string]any{"type": "tool_start", "name": name, "args": args})
+	r.mu.Unlock()
 	if r.ev != nil && r.ev.OnToolStart != nil {
 		r.ev.OnToolStart(name, args)
 	}
 }
 
 func (r *eventsRecorder) ToolEnd(name string, res agenttools.Result, denied bool) {
+	var startedAt time.Time
+	var seen bool
+	r.mu.Lock()
 	if t0, ok := r.started[name]; ok {
-		// Per-tool telemetry (agent-tools leftover #4): duration + denial shape in the
-		// structured log; Anthropic's monitoring loop reads these to retune schemas.
+		startedAt = t0
+		seen = true
 		delete(r.started, name)
-		logx.Component(logx.ComponentChatbot).Info("agent.tool",
-			slog.String("tool", name),
-			slog.Int64("ms", time.Since(t0).Milliseconds()),
-			slog.Bool("denied", denied))
 	}
 	entry := map[string]any{"type": "tool_end", "name": name, "denied": denied, "content": res.Content}
 	if res.Card != nil {
 		entry["card"] = res.Card
 	}
 	r.log = append(r.log, entry)
-	if card, ok := res.Card.(agenttools.KBSearchCard); ok && card.Kind == "kb_search" {
+	card, hasKB := res.Card.(agenttools.KBSearchCard)
+	if hasKB && card.Kind == "kb_search" {
 		// Stage reports and evidence stay in the tool_end card above and are
 		// also recorded as their own log entries for the history view.
 		if len(card.Stages) > 0 {
@@ -125,13 +130,23 @@ func (r *eventsRecorder) ToolEnd(name string, res agenttools.Result, denied bool
 		if len(card.Evidence) > 0 {
 			r.log = append(r.log, map[string]any{"type": "citations", "tool": name, "citations": card.Evidence})
 		}
-		if r.ev != nil {
-			if len(card.Stages) > 0 && r.ev.OnKBStages != nil {
-				r.ev.OnKBStages(card.Stages)
-			}
-			if len(card.Evidence) > 0 && r.ev.OnEvidence != nil {
-				r.ev.OnEvidence(card.Evidence)
-			}
+	}
+	r.mu.Unlock()
+
+	if seen {
+		// Per-tool telemetry (agent-tools leftover #4): duration + denial shape in the
+		// structured log; Anthropic's monitoring loop reads these to retune schemas.
+		logx.Component(logx.ComponentChatbot).Info("agent.tool",
+			slog.String("tool", name),
+			slog.Int64("ms", time.Since(startedAt).Milliseconds()),
+			slog.Bool("denied", denied))
+	}
+	if hasKB && card.Kind == "kb_search" && r.ev != nil {
+		if len(card.Stages) > 0 && r.ev.OnKBStages != nil {
+			r.ev.OnKBStages(card.Stages)
+		}
+		if len(card.Evidence) > 0 && r.ev.OnEvidence != nil {
+			r.ev.OnEvidence(card.Evidence)
 		}
 	}
 	if r.ev != nil && r.ev.OnToolEnd != nil {
@@ -280,19 +295,9 @@ func (b *Bot) RunAgentTurn(ctx context.Context, u *model.User, sessionID int64, 
 	ans.Text = lastAIText(values)
 
 	// Collect the write requests the model issued (the request tool's cards).
-	var confirms []ConfirmAction
-	for _, e := range r.rec.log {
-		if e["type"] != "tool_end" {
-			continue
-		}
-		card, ok := e["card"].(agenttools.ConfirmCardPayload)
-		if !ok || card.Kind != "confirm" {
-			continue
-		}
-		for _, a := range card.Actions {
-			confirms = append(confirms, ConfirmAction{Name: a.Name, Args: a.Args, Summary: a.Summary})
-		}
-	}
+	// Streaming tool nodes can repeat a call while events settle; one unique
+	// operation must still produce exactly one pending confirmation.
+	confirms := collectConfirmActions(r.rec.log)
 	if len(confirms) > 0 {
 		id := fmt.Sprintf("cf-%d-%d", sessionID, time.Now().UnixNano())
 		payload := ConfirmPayload{ThreadID: id, Actions: confirms}
@@ -396,8 +401,39 @@ func argsOneLine(args map[string]any) string {
 	return string(bb)
 }
 
+// collectConfirmActions folds request_write cards into a unique action list.
+// The same (tool, args) pair repeated in the event log must not become two
+// pending operations or execute the same write twice after approval.
+func collectConfirmActions(log []map[string]any) []ConfirmAction {
+	out := []ConfirmAction{}
+	seen := map[string]bool{}
+	for _, e := range log {
+		if e["type"] != "tool_end" {
+			continue
+		}
+		card, ok := e["card"].(agenttools.ConfirmCardPayload)
+		if !ok || card.Kind != "confirm" {
+			continue
+		}
+		for _, a := range card.Actions {
+			key := a.Name + "|" + argsOneLine(a.Args)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, ConfirmAction{Name: a.Name, Args: a.Args, Summary: a.Summary})
+		}
+	}
+	return out
+}
+
 // agentUserPrompt carries the retrieval context + memory + the question (one message).
 func (b *Bot) agentUserPrompt(ctx context.Context, u *model.User, sessionID int64, question string) string {
+	// Small talk must not be seeded with unrelated KB hits: the handler skips the
+	// citations event for the same question, and the prompt has to agree with it.
+	if !RequiresRetrieval(question) {
+		return question
+	}
 	citations, _, err := b.prepare(u, question, sessionID)
 	if err == nil && len(citations) > 0 {
 		memory, _ := b.memorySummary(sessionID)

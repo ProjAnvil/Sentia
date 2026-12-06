@@ -63,6 +63,17 @@ function hasToolResult(body: StubBody): boolean {
   return false
 }
 
+// The agent can issue the same model request more than once while a tool node
+// settles. A write stub that replies with a tool call on every request turns
+// one user action into two pending operations. Key each turn by its unique
+// e2e marker + phase so the stub asks for the write exactly once per turn.
+function turnKey(body: StubBody): string {
+  const text = (body.messages || []).filter((m) => m.role === 'user').map(textOf).join('\n')
+  const marker = text.match(/e2e-wb-\d+-\d+/)?.[0] || text
+  const phase = text.match(/\b(deny|approve|ops) turn\b/)?.[1] || ''
+  return `${marker}|${phase}`
+}
+
 // A resumed approval/rejection seeds the follow-up as a user message, not a
 // tool result. Recognize it here so the stub ends the turn instead of asking
 // for the same write a second time.
@@ -126,6 +137,7 @@ function jsonResponse(body: StubBody, answer: string, toolCall: { name: string; 
 
 /** Start a stub that requests exactly the supplied write operation per turn. */
 export function startWriteStub(operation: string, args: Record<string, unknown>): Promise<WriteStubHandle> {
+  const requested = new Set<string>()
   const server: Server = createServer((req, res) => {
     const parts: Buffer[] = []
     req.on('data', (p: Buffer) => parts.push(p))
@@ -142,7 +154,10 @@ export function startWriteStub(operation: string, args: Record<string, unknown>)
       // final answer. Neither may request the write again.
       const enginePrompt = isEnginePrompt(body)
       const answer = enginePrompt ? originalQuery(body) : FINAL_ANSWER
-      const toolCall = !enginePrompt && !hasDecision(body) && !hasToolResult(body)
+      const key = turnKey(body)
+      const askForWrite = !enginePrompt && !hasDecision(body) && !hasToolResult(body) && !requested.has(key)
+      if (askForWrite) requested.add(key)
+      const toolCall = askForWrite
         ? { name: CONFIRM_TOOL, arguments: JSON.stringify({ operation, args }) }
         : null
       if (body.stream === true) {

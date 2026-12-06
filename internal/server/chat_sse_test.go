@@ -18,7 +18,7 @@ func TestAgentSSEEmitsIncrementalDeltasAndEvidence(t *testing.T) {
 	var frames []sseFrame
 	ev := agentSSE(func(name string, payload any) {
 		frames = append(frames, sseFrame{name: name, payload: payload})
-	})
+	}, true)
 
 	ev.OnDelta("hel")
 	ev.OnDelta("lo")
@@ -47,5 +47,20 @@ func TestAgentSSEEmitsIncrementalDeltasAndEvidence(t *testing.T) {
 	}
 	if list, ok := body["citations"].([]map[string]any); !ok || len(list) != 1 {
 		t.Fatalf("citations payload = %v, want one evidence row", body["citations"])
+	}
+}
+
+// TestAgentSSENeverAttachesEvidenceToSmallTalk pins the "你好" regression: even
+// if a model mistakenly calls kbcli_search on a greeting, its evidence must not
+// reach the chat citation ledger.
+func TestAgentSSENeverAttachesEvidenceToSmallTalk(t *testing.T) {
+	var frames []sseFrame
+	ev := agentSSE(func(name string, payload any) {
+		frames = append(frames, sseFrame{name: name, payload: payload})
+	}, false)
+
+	ev.OnEvidence([]map[string]any{{"number": 1, "title": "should be dropped"}})
+	if len(frames) != 0 {
+		t.Fatalf("small-talk evidence frames = %+v, want none", frames)
 	}
 }

@@ -8,9 +8,11 @@ package chatbot
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -87,6 +89,51 @@ func (m *chunkedModel) Capabilities() language.ChatModelCapabilities {
 
 func (m *chunkedModel) BindTools(boundTools []coretools.Tool) (language.ChatModel, error) {
 	return m, nil
+}
+
+func TestEventsRecorderHandlesParallelToolCalls(t *testing.T) {
+	rec := &eventsRecorder{}
+	const calls = 64
+	var wg sync.WaitGroup
+	for i := 0; i < calls; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			name := fmt.Sprintf("tool_%d", i)
+			rec.ToolStart(name, map[string]any{"i": i})
+			rec.ToolEnd(name, agenttools.Result{Content: "ok"}, false)
+		}(i)
+	}
+	wg.Wait()
+	if len(rec.log) != calls*2 {
+		t.Fatalf("recorded %d events, want %d", len(rec.log), calls*2)
+	}
+	if len(rec.started) != 0 {
+		t.Fatalf("start-time map retained %d entries after parallel calls", len(rec.started))
+	}
+}
+
+func TestCollectConfirmActionsDeduplicatesRepeatedToolEnds(t *testing.T) {
+	createArgs := map[string]any{"title": "one write"}
+	createCard := agenttools.ConfirmCardPayload{Kind: "confirm", Actions: []agenttools.ConfirmEntry{{
+		Name: "sentia_create_feature", Args: createArgs, Summary: "create feature",
+	}}}
+	defectCard := agenttools.ConfirmCardPayload{Kind: "confirm", Actions: []agenttools.ConfirmEntry{{
+		Name: "sentia_create_defect", Args: createArgs, Summary: "create defect",
+	}}}
+	log := []map[string]any{
+		{"type": "tool_end", "card": createCard},
+		{"type": "tool_end", "card": createCard},
+		{"type": "tool_end", "card": defectCard},
+	}
+
+	got := collectConfirmActions(log)
+	if len(got) != 2 {
+		t.Fatalf("confirm actions = %+v, want two unique operations", got)
+	}
+	if got[0].Name != "sentia_create_feature" || got[1].Name != "sentia_create_defect" {
+		t.Fatalf("confirm action order/names = %+v", got)
+	}
 }
 
 func TestRunAgentTurnStreamsModelDeltas(t *testing.T) {

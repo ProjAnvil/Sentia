@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sentia/internal/textutil"
 	"strings"
 
@@ -108,6 +109,30 @@ func groupPrompt(group string) string {
 	return "你是研发平台的问答助手。回答基于平台内物料，附引用来源。"
 }
 
+// smallTalkPunct strips punctuation, whitespace and symbols so "Hello!",
+// "你好呀" and "How are you?" share one canonical phrase with their bare forms.
+var smallTalkPunct = regexp.MustCompile(`[\s\p{P}\p{S}]+`)
+
+// smallTalk holds greetings and social replies that must not trigger retrieval.
+// A greeting with a real question ("你好，接口进展？") is intentionally absent:
+// normalization keeps the whole sentence, so it still reaches KB evidence.
+var smallTalk = map[string]bool{
+	"hi": true, "hello": true, "hey": true, "howareyou": true,
+	"goodmorning": true, "goodafternoon": true, "goodevening": true,
+	"thanks": true, "thankyou": true, "bye": true, "goodbye": true,
+	"你好": true, "您好": true, "你好呀": true, "你好啊": true, "嗨": true, "哈喽": true,
+	"早上好": true, "下午好": true, "晚上好": true, "再见": true, "拜拜": true,
+	"谢谢": true, "谢谢你": true, "辛苦了": true,
+}
+
+// RequiresRetrieval reports whether a question should consult material evidence.
+// It gates both the handler's pre-turn citations event and the agent prompt's
+// material context, so small talk cannot borrow citations from an unrelated KB hit.
+func RequiresRetrieval(q string) bool {
+	normalized := strings.ToLower(smallTalkPunct.ReplaceAllString(strings.TrimSpace(q), ""))
+	return !smallTalk[normalized]
+}
+
 // Intent detection: rules (D6). Even with an LLM available it only amplifies quality; the rules guarantee availability.
 func (b *Bot) intent(q string) string {
 	rules := []struct {
@@ -185,14 +210,24 @@ func degradedFragmentAnswer(citations []model.Citation, intent, prefix string) *
 
 // Ask: non-streaming Q&A.
 func (b *Bot) Ask(ctx context.Context, u *model.User, sessionID int64, question string) (*Answer, error) {
-	citations, _, err := b.prepare(u, question, sessionID)
-	if err != nil {
-		return nil, err
+	retrieval := RequiresRetrieval(question)
+	citations := []model.Citation{}
+	if retrieval {
+		got, _, err := b.prepare(u, question, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		citations = got
 	}
 	_ = b.appendMessage(sessionID, "user", question)
 	intent := b.intent(question)
 
 	if !b.LLM.Available() {
+		if !retrieval {
+			ans := &Answer{Intent: intent}
+			_ = b.appendMessage(sessionID, "assistant", ans.Text)
+			return ans, nil
+		}
 		ans := degradedFragmentAnswer(citations, intent, "（LLM 未配置，以下为检索到的相关物料片段）")
 		ans.Impacts = b.impactOf(citations, intent)
 		_ = b.appendMessage(sessionID, "assistant", ans.Text)
@@ -200,7 +235,10 @@ func (b *Bot) Ask(ctx context.Context, u *model.User, sessionID int64, question 
 	}
 	system := groupPrompt(u.ActiveGroup)
 	memory, _ := b.memorySummary(sessionID)
-	contextBlock := b.buildContext(citations, memory)
+	contextBlock := ""
+	if retrieval {
+		contextBlock = b.buildContext(citations, memory)
+	}
 	// Porto pattern: agentic answering goes through WithTools — the model can actively retrieve materials / query impact surfaces.
 	resp, err := b.LLM.WithTools(ctx, system,
 		fmt.Sprintf("会话摘要：%s\n\n相关物料：\n%s\n\n用户问题：%s\n\n要求：回答末尾用 [n] 标注引用编号。", memory, contextBlock, question),
@@ -224,11 +262,16 @@ func (b *Bot) Ask(ctx context.Context, u *model.User, sessionID int64, question 
 // path needs it for the prompt — one extra cheap store read, kept for signature clarity.
 func (b *Bot) StreamAsk(ctx context.Context, u *model.User, sessionID int64, question string,
 	onDelta func(string) error, onMeta func(citations []model.Citation, memorySummary string)) (*Answer, error) {
-	citations, _, err := b.prepare(u, question, sessionID)
-	if err != nil {
-		return nil, err
+	retrieval := RequiresRetrieval(question)
+	citations := []model.Citation{}
+	if retrieval {
+		got, _, err := b.prepare(u, question, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		citations = got
 	}
-	if onMeta != nil {
+	if retrieval && onMeta != nil {
 		mem, _ := b.memorySummary(sessionID)
 		onMeta(citations, mem)
 	}
@@ -236,6 +279,11 @@ func (b *Bot) StreamAsk(ctx context.Context, u *model.User, sessionID int64, que
 	intent := b.intent(question)
 
 	if !b.LLM.Available() {
+		if !retrieval {
+			ans := &Answer{Intent: intent}
+			_ = b.appendMessage(sessionID, "assistant", ans.Text)
+			return ans, nil
+		}
 		ans := degradedFragmentAnswer(citations, intent, "（LLM 未配置，以下为检索到的相关物料片段）")
 		ans.Impacts = b.impactOf(citations, intent)
 		_ = onDelta(ans.Text)
@@ -245,7 +293,10 @@ func (b *Bot) StreamAsk(ctx context.Context, u *model.User, sessionID int64, que
 
 	memory, _ := b.memorySummary(sessionID)
 	system := groupPrompt(u.ActiveGroup)
-	contextBlock := b.buildContext(citations, memory)
+	contextBlock := ""
+	if retrieval {
+		contextBlock = b.buildContext(citations, memory)
+	}
 	full := ""
 	stream, errc := b.LLM.Stream(ctx, system,
 		fmt.Sprintf("会话摘要：%s\n\n相关物料：\n%s\n\n用户问题：%s\n\n要求：回答末尾用 [n] 标注引用编号。", memory, contextBlock, question))

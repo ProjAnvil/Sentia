@@ -179,14 +179,21 @@ func (s *Server) streamPlain(ctx context.Context, send func(string, any), u *mod
 // user prompt), then the live tool/text events, then done — carrying confirmation
 // when the run paused.
 func (s *Server) streamAgentAsk(ctx context.Context, send func(string, any), u *model.User, sessID int64, msg, requestID string, tc chatbot.TurnContext) {
-	citations, _, err := s.Bot.PrepareMeta(u, msg, sessID)
-	if err == nil {
-		mem, _ := s.Bot.MemorySummaryText(sessID)
-		send("citations", fiber.Map{"citations": citations, "memory": mem})
+	// Greetings and social replies have no retrieval intent. Running PrepareMeta
+	// for them used to attach unrelated KB hits to the answer's citation ledger.
+	citations := []model.Citation{}
+	allowEvidence := chatbot.RequiresRetrieval(msg)
+	if allowEvidence {
+		got, _, err := s.Bot.PrepareMeta(u, msg, sessID)
+		if err == nil {
+			citations = got
+			mem, _ := s.Bot.MemorySummaryText(sessID)
+			send("citations", fiber.Map{"citations": citations, "memory": mem})
+		}
 	}
 	_ = s.Bot.AppendMessage(sessID, "user", msg)
 
-	events := agentSSE(send)
+	events := agentSSE(send, allowEvidence)
 	ans, log, err := s.Bot.ForTurn(tc).RunAgentTurn(ctx, u, sessID, msg, requestID, events)
 	if err != nil {
 		s.sendStreamError(send, err)
@@ -202,7 +209,7 @@ func (s *Server) streamAgentAsk(ctx context.Context, send func(string, any), u *
 // streamAgentResume continues a paused confirmation: the turn's follow-up events
 // stream through the same surface and fold back into the paused assistant message.
 func (s *Server) streamAgentResume(ctx context.Context, send func(string, any), u *model.User, sessID int64, thread, decision, requestID string, tc chatbot.TurnContext) {
-	events := agentSSE(send)
+	events := agentSSE(send, true)
 	ans, log, err := s.Bot.ForTurn(tc).ResumeAgentTurn(ctx, u, sessID, thread, decision, requestID, events)
 	if err != nil {
 		s.sendStreamError(send, err)
@@ -213,8 +220,10 @@ func (s *Server) streamAgentResume(ctx context.Context, send func(string, any), 
 	send("done", ans)
 }
 
-// agentSSE wires the AgentEvents callbacks onto SSE frames.
-func agentSSE(send func(string, any)) *chatbot.AgentEvents {
+// agentSSE wires the AgentEvents callbacks onto SSE frames. allowEvidence is
+// false only for retrieval-free turns (small talk), where a mistaken kbcli call
+// must not leak into the chat citation ledger.
+func agentSSE(send func(string, any), allowEvidence bool) *chatbot.AgentEvents {
 	return &chatbot.AgentEvents{
 		OnDelta:     func(text string) { send("delta", fiber.Map{"text": text}) },
 		OnToolStart: func(name string, args map[string]any) { send("tool_start", fiber.Map{"name": name, "args": args}) },
@@ -224,7 +233,11 @@ func agentSSE(send func(string, any)) *chatbot.AgentEvents {
 		OnConfirm: func(p chatbot.ConfirmPayload) { send("confirmation_request", p) },
 		// Stage reports already travel on tool_end's card; only evidence needs
 		// the existing citations event. No SSE event name is added.
-		OnEvidence: func(evidence []map[string]any) { send("citations", fiber.Map{"citations": evidence}) },
+		OnEvidence: func(evidence []map[string]any) {
+			if allowEvidence {
+				send("citations", fiber.Map{"citations": evidence})
+			}
+		},
 	}
 }
 

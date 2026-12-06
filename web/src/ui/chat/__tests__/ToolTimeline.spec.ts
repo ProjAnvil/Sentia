@@ -97,6 +97,26 @@ describe('ToolTimeline', () => {
     expect(w.text()).toContain('kbcli_search')
   })
 
+  it('pairs repeated tool calls by invocation instead of tool name', async () => {
+    const repeated: ToolEvent[] = [
+      { type: 'tool_start', name: 'kbcli_search' },
+      { type: 'tool_start', name: 'kbcli_search' },
+      { type: 'tool_end', name: 'kbcli_search', content: 'first' },
+      { type: 'tool_end', name: 'sentia_read_file', content: 'ok' },
+      { type: 'tool_end', name: 'kbcli_search', content: 'second' },
+    ]
+    const w = mount(ToolTimeline, {
+      props: { events: repeated, live: false },
+      global: { plugins: [i18n] },
+    })
+    await w.get('[data-testid="tool-density"]').trigger('click')
+    const rows = w.findAll('li')
+    expect(rows, 'each call owns one row').toHaveLength(3)
+    expect(w.text(), 'no call stays stuck as running').not.toContain('Running')
+    expect(rows[0].text()).toContain('first')
+    expect(rows[1].text()).toContain('second')
+  })
+
   it('shows failed and denied rows directly in balanced density', () => {
     const w = mount(ToolTimeline, {
       props: { events: [

@@ -4,6 +4,7 @@
 package chatbot
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -43,6 +44,26 @@ func TestUserMessageResetsCitationLedger(t *testing.T) {
 	}
 }
 
+func TestRequiresRetrievalSkipsSmallTalk(t *testing.T) {
+	cases := []struct {
+		question string
+		want     bool
+	}{
+		{"你好", false},
+		{"您好！", false},
+		{"Hello", false},
+		{"How are you?", false},
+		{"谢谢", false},
+		{"retry policy", true},
+		{"你好，支付接口的进展怎么样？", true},
+	}
+	for _, c := range cases {
+		if got := RequiresRetrieval(c.question); got != c.want {
+			t.Errorf("RequiresRetrieval(%q) = %v, want %v", c.question, got, c.want)
+		}
+	}
+}
+
 func TestIntentRulePriority(t *testing.T) {
 	b, _ := botFixture(t)
 	cases := []struct {
@@ -61,6 +82,25 @@ func TestIntentRulePriority(t *testing.T) {
 		if got := b.intent(c.q); got != c.want {
 			t.Errorf("intent(%q) = %s, want %s", c.q, got, c.want)
 		}
+	}
+}
+
+func TestStreamAskSkipsRetrievalForSmallTalk(t *testing.T) {
+	b, st := botFixture(t)
+	st.SetEmbedder(embed.NewLocal(64))
+	metaCalls := 0
+	ans, err := b.StreamAsk(context.Background(), &model.User{ID: 1, ActiveGroup: "product"}, 0, "你好",
+		func(string) error { return nil },
+		func([]model.Citation, string) { metaCalls++ },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metaCalls != 0 {
+		t.Fatalf("small talk emitted %d retrieval meta events, want zero", metaCalls)
+	}
+	if len(ans.Citations) != 0 {
+		t.Fatalf("small talk citations = %+v, want none", ans.Citations)
 	}
 }
 

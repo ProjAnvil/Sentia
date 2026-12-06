@@ -29,6 +29,7 @@ function stagesOf(row: Row): Record<string, any>[] {
 // tool_start rows are superseded by their matching tool_end; the timeline keeps one
 // row per call with its final status (running while no end has arrived).
 interface Row {
+  id: number
   name: string
   status: 'running' | 'ok' | 'failed' | 'denied'
   content?: string
@@ -37,18 +38,26 @@ interface Row {
 const FAILURE_RE = /^\s*(?:error|failed|failure|permission_denied|denied)\b/i
 const rows = computed<Row[]>(() => {
   const out: Row[] = []
-  const idx = new Map<string, Row>()
+  // Calls are keyed by invocation, not tool name: one turn can legitimately run
+  // kbcli_search twice, and a name-only index leaves the first row stuck in
+  // "running" while both ends are applied to the last row.
+  const pending = new Map<string, Row[]>()
+  let nextID = 0
   for (const ev of props.events) {
     if (ev.type === 'tool_start' && ev.name) {
-      const row: Row = { name: ev.name, status: 'running' }
+      const row: Row = { id: ++nextID, name: ev.name, status: 'running' }
       out.push(row)
-      idx.set(ev.name, row)
+      const queue = pending.get(ev.name) ?? []
+      queue.push(row)
+      pending.set(ev.name, queue)
     } else if (ev.type === 'tool_end' && ev.name) {
-      const row = idx.get(ev.name) ?? { name: ev.name, status: 'ok' as const }
+      const queue = pending.get(ev.name)
+      const match = queue && queue.length ? queue.shift()! : null
+      const row = match ?? { id: ++nextID, name: ev.name, status: 'ok' as const }
       row.status = ev.denied ? 'denied' : FAILURE_RE.test(ev.content || '') ? 'failed' : 'ok'
       row.content = ev.content
       row.card = ev.card ?? null
-      if (!idx.has(ev.name)) out.push(row)
+      if (!match) out.push(row)
     }
   }
   return out
