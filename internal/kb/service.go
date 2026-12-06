@@ -7,12 +7,14 @@ package kb
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/ProjAnvil/kbcli/engine"
 	"github.com/projanvil/langchain-golang/core/language"
 
 	"sentia/internal/agenttools"
+	"sentia/internal/execgov"
 	"sentia/internal/llm"
 	"sentia/internal/model"
 	"sentia/internal/perception"
@@ -73,26 +75,38 @@ func ResolverFor(root func(string) string) KBSResolver {
 // project's knowledge bases, resolved settings, host history and a masked
 // ChatModel. It never sorts the outcome and never refuses a changed-material
 // index — kbcli owns ranking and continued search.
-func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query, languageCode string) (agenttools.KBSearchResult, error) {
+func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query, languageCode string) (result agenttools.KBSearchResult, retErr error) {
+	gov, govCtx, err := beginExecGovRun(ctx, s.st, execgov.KindKBQuery, strconv.FormatInt(projectID, 10))
+	if err != nil {
+		return agenttools.KBSearchResult{}, err
+	}
+	reason := execgov.ReasonFailed
+	defer func() { gov.finish(reason, retErr) }()
+	ctx = govCtx
+
 	kbs, err := KBsForProject(s.st, s.root, projectID)
 	if err != nil {
+		retErr = err
 		return agenttools.KBSearchResult{}, err
 	}
 	searchable, statuses, notices := searchableKBs(s.st, kbs)
 	if len(searchable) == 0 {
-		return agenttools.KBSearchResult{Notices: notices, Statuses: statuses},
-			errors.New(strings.Join(notices, "; "))
+		retErr = errors.New(strings.Join(notices, "; "))
+		return agenttools.KBSearchResult{Notices: notices, Statuses: statuses}, retErr
 	}
 	_, options, _, err := OptionsForProject(s.st, projectID)
 	if err != nil {
+		retErr = err
 		return agenttools.KBSearchResult{}, err
 	}
 	history, err := HistoryForSearch(s.st, sessionID, query)
 	if err != nil {
+		retErr = err
 		return agenttools.KBSearchResult{}, err
 	}
 	model, err := s.newModel()
 	if err != nil {
+		retErr = err
 		return agenttools.KBSearchResult{}, err
 	}
 	options.IntentMode = engine.IntentDeepRAG
@@ -107,14 +121,23 @@ func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query,
 		Profile: engine.ProfileCustom,
 		Options: options,
 		Policy:  engine.PolicyStrict,
-		OnStage: func(report engine.StageReport) { stages = append(stages, report) },
+		OnStage: func(report engine.StageReport) {
+			gov.progress(string(report.Name), "")
+			stages = append(stages, report)
+		},
 	})
+	err = gov.checkTimeout(err)
+	if err != nil {
+		retErr = err
+		return agenttools.KBSearchResult{}, err
+	}
 	if len(stages) == 0 {
 		stages = outcome.Stages
 	}
+	reason = execgov.ReasonCompleted
 	return agenttools.KBSearchResult{
 		Outcome: outcome, Stages: stages, Notices: notices, Statuses: statuses,
-	}, err
+	}, nil
 }
 
 // searchableKBs applies the host's index states before a strict search. An

@@ -24,10 +24,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 import (
+	"sentia/internal/execgov"
 	"sentia/internal/logx"
 )
 
@@ -70,6 +72,8 @@ var (
 	// ErrTimeout is the Sentia-side wall clock firing: SIGTERM to the
 	// scv process group, 30s grace, then SIGKILL via WaitDelay.
 	ErrTimeout = errors.New("scv: run exceeded wall-clock budget")
+	// ErrIdleTimeout means the run produced no events for the configured idle budget.
+	ErrIdleTimeout = errors.New("scv: run exceeded idle budget")
 	// ErrRunFailed is every other non-zero exit (usage, clone/pull/
 	// analyzer/finalize failures, I/O): wrap preserves the engine's
 	// event error code and stderr tail in the message.
@@ -116,12 +120,29 @@ type Result struct {
 // concurrent use. Timeout is the per-run wall clock (zero disables it —
 // tests only; production always sets one).
 type Runner struct {
-	Binary  string
-	Home    string // scv home = <DataDir>/scv; engine artifacts live under it
-	Timeout time.Duration
+	Binary   string
+	Home     string // scv home = <DataDir>/scv; engine artifacts live under it
+	Timeout  time.Duration
+	Policies execgov.Provider
 
 	mu       sync.Mutex
 	inflight map[string]bool // per-project guard: the engine flock only guards the analysis dir after spawn
+}
+
+// policy resolves the frozen subprocess policy. The Timeout field stays as a
+// fallback for direct construction and tests without settings wiring.
+func (r *Runner) policy() execgov.Policy {
+	if r != nil && r.Policies != nil {
+		p := r.Policies.Policy(execgov.KindSCVSubprocess)
+		if p.WallClock > 0 {
+			return p
+		}
+	}
+	fallback := 20 * time.Minute
+	if r != nil && r.Timeout > 0 {
+		fallback = r.Timeout
+	}
+	return execgov.Policy{WallClock: fallback, GracePeriod: 30 * time.Second}
 }
 
 // Detect resolves the engine placement: the binary from $SENTIA_SCV_BIN,
@@ -253,16 +274,43 @@ func (r *Runner) release(project string) {
 // bounded) because the engine's repair hints and human diagnostics go
 // there; stdout is the NDJSON event stream and nothing else.
 func (r *Runner) runOnce(ctx context.Context, source, project string, force bool, onEvent func(Event)) (*Result, error) {
-	if r.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, r.Timeout)
-		defer cancel()
+	policy := r.policy()
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if policy.WallClock > 0 {
+		var timeoutCancel context.CancelFunc
+		runCtx, timeoutCancel = context.WithTimeout(runCtx, policy.WallClock)
+		defer timeoutCancel()
 	}
+	var lastProgress atomic.Int64
+	lastProgress.Store(time.Now().UnixNano())
+	var idleHit atomic.Bool
+	watchStop := make(chan struct{})
+	if policy.IdleTimeout > 0 {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-watchStop:
+					return
+				case <-ticker.C:
+					last := time.Unix(0, lastProgress.Load())
+					if time.Since(last) >= policy.IdleTimeout {
+						idleHit.Store(true)
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	defer close(watchStop)
 	args := []string{"run", source, "--scv-home", r.Home, "--project", project, "--skip-unchanged"}
 	if force {
 		args = append(args, "--force")
 	}
-	cmd := exec.CommandContext(ctx, r.Binary, args...)
+	cmd := exec.CommandContext(runCtx, r.Binary, args...)
 	// Platform seam: own process group on unix (signal scv + its perceive
 	// subtree together); on Windows the scv binary is a plain direct child.
 	ownRunGroup(cmd)
@@ -271,7 +319,11 @@ func (r *Runner) runOnce(ctx context.Context, source, project string, force bool
 	// kill the direct child on Windows; WaitDelay then hard-kills a stuck
 	// unwind (the engine's own relay is single-shot).
 	cmd.Cancel = func() error { return terminateRun(cmd) }
-	cmd.WaitDelay = 30 * time.Second
+	grace := policy.GracePeriod
+	if grace <= 0 {
+		grace = 30 * time.Second
+	}
+	cmd.WaitDelay = grace
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -295,6 +347,7 @@ func (r *Runner) runOnce(ctx context.Context, source, project string, force bool
 		if len(line) == 0 {
 			continue
 		}
+		lastProgress.Store(time.Now().UnixNano())
 		var ev Event
 		if err := json.Unmarshal(line, &ev); err != nil {
 			logx.Component(logx.ComponentSCV).Warn(fmt.Sprintf("scvrun: undecodable event line: %v", err))
@@ -308,10 +361,13 @@ func (r *Runner) runOnce(ctx context.Context, source, project string, force bool
 	waitErr := cmd.Wait()
 
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%w after %s (%s)", ErrTimeout, r.Timeout, errTail.Tail())
-		}
 		return nil, fmt.Errorf("%w: %s", ErrCancelled, errTail.Tail())
+	}
+	if idleHit.Load() {
+		return nil, fmt.Errorf("%w after %s (%s)", ErrIdleTimeout, policy.IdleTimeout, errTail.Tail())
+	}
+	if ctxErr := runCtx.Err(); ctxErr != nil && errors.Is(ctxErr, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("%w after %s (%s)", ErrTimeout, policy.WallClock, errTail.Tail())
 	}
 	if waitErr != nil {
 		exitErr := &exec.ExitError{}

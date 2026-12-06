@@ -30,6 +30,7 @@ import (
 	"sentia/internal/chatbot"
 	"sentia/internal/codeprofile"
 	"sentia/internal/errcode"
+	"sentia/internal/execgov"
 	"sentia/internal/graph"
 	"sentia/internal/kb"
 	"sentia/internal/knotapi"
@@ -123,10 +124,16 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	if err := knotapi.BackfillRepoGroups(st.DB()); err != nil {
 		logx.Component(logx.ComponentMigration).Error(fmt.Sprintf("repo group association backfill failed: %v", err))
 	}
-	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvrun.Detect(dataDir),
+	execPolicies := execgov.NewSettingsProvider(st)
+	scvRunner := scvrun.Detect(dataDir)
+	if scvRunner != nil {
+		scvRunner.Policies = execPolicies
+	}
+	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvRunner,
 		scvEmbed: scvembed.New(scvembed.Deps{
-			Root: context.Background(), // runs derive from the scan caller's ctx; the root only anchors supervisor-owned unwind
-			Home: filepath.Join(dataDir, "scv"),
+			Root:     context.Background(), // runs derive from the scan caller's ctx; the root only anchors supervisor-owned unwind
+			Home:     filepath.Join(dataDir, "scv"),
+			Policies: execPolicies,
 			// NewModel resolves the perception provider on every scan, so registry
 			// changes take effect without a restart.
 			NewModel: func() (language.ChatModel, error) {
@@ -697,6 +704,12 @@ func (s *Server) Handler() *fiber.App {
 	// and the vision-capable model catalog derived from configured LLM models.
 	api.Get("/parser-config", s.handleGetParserConfig)
 	api.Put("/parser-config", s.handlePutParserConfig)
+	// Execution governance (2026-12-06): frozen run policies, governed-run
+	// list, and the incremental event stream for one run.
+	api.Get("/execgov/policies", s.handleGetExecGovPolicies)
+	api.Put("/execgov/policies", s.handlePutExecGovPolicies)
+	api.Get("/execgov/runs", s.handleListExecGovRuns)
+	api.Get("/execgov/runs/:id/events", s.handleListExecGovEvents)
 	// LLM provider registry (2026-12-05 spec §3.5): every route is admin-only
 	// inside its handler. Static segments are registered before /:id slots.
 	api.Get("/llm-providers", s.handleListLLMProviders)

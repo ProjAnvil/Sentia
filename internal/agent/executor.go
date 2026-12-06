@@ -32,8 +32,14 @@ type ExecInput struct {
 
 // ExecResult is the outcome of one successful execution: session ID (for resuming) and the final reply text.
 type ExecResult struct {
-	SessionID string
-	FinalText string
+	SessionID      string
+	FinalText      string
+	TotalCostUSD   float64
+	NumTurns       int
+	DurationMS     int
+	StopReason     string
+	TerminalReason string
+	Usage          map[string]any
 }
 
 // Executor is a usable agent executor (e.g. the claude CLI).

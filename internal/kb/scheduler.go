@@ -14,6 +14,7 @@ import (
 	"github.com/ProjAnvil/kbcli/engine"
 	"gorm.io/gorm"
 
+	"sentia/internal/execgov"
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
@@ -335,9 +336,23 @@ func (s *Scheduler) syncIndexStates(ctx context.Context, projectID int64, result
 			row.Status = view.Status
 			row.LastError = ""
 		case view.ChangedFiles > 0:
+			gov, govCtx, govErr := beginExecGovRun(ctx, s.st, execgov.KindKBIndex,
+				fmt.Sprintf("project:%d/kb:%s", projectID, kb.ID))
+			if govErr != nil {
+				writeFailed = true
+				row.Status = "failed"
+				row.LastError = govErr.Error()
+				break
+			}
 			unlock := s.lockKB(kb.ID)
-			info, updateErr := s.engine.Update(ctx, kb, "", "kbcli-sync", nil)
+			info, updateErr := s.engine.Update(govCtx, kb, "", "kbcli-sync", gov.engineProgress)
 			unlock()
+			updateErr = gov.checkTimeout(updateErr)
+			reason := execgov.ReasonCompleted
+			if updateErr != nil {
+				reason = execgov.ReasonFailed
+			}
+			gov.finish(reason, updateErr)
 			if updateErr != nil {
 				writeFailed = true
 				row.Status = "failed"
@@ -411,9 +426,21 @@ func (s *Scheduler) runRebuild(ctx context.Context, req rebuildRequest) {
 		return
 	}
 
+	gov, govCtx, govErr := beginExecGovRun(ctx, s.st, execgov.KindKBRebuild,
+		fmt.Sprintf("project:%d/kb:%d", req.projectID, req.kbID))
+	if govErr != nil {
+		s.auditRebuild(req, "failed", 0, time.Since(start), govErr.Error())
+		return
+	}
 	unlock := s.lockKB(kb.ID)
-	info, err := s.engine.Index(ctx, kb, indexOpts, nil)
+	info, err := s.engine.Index(govCtx, kb, indexOpts, gov.engineProgress)
 	unlock()
+	err = gov.checkTimeout(err)
+	reason := execgov.ReasonCompleted
+	if err != nil {
+		reason = execgov.ReasonFailed
+	}
+	gov.finish(reason, err)
 	if err != nil {
 		row.Status = "failed"
 		row.LastError = err.Error()

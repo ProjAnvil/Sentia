@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"sentia/internal/execgov"
 	"sentia/internal/gitutil"
 	"sentia/internal/logx"
 	"sentia/internal/model"
@@ -63,11 +64,13 @@ var _ RunStore = (*store.Store)(nil)
 // Runner is the execution-layer orchestration core: a v1 single executor consuming queued pipelines serially
 // (plugin materialization of a pipeline also relies on that seriality — see the premise comment in plugins.go).
 type Runner struct {
-	St       RunStore       // pipeline/event/repo persistence dependency
-	Executor Executor       // v1 single executor
-	Vault    *secrets.Vault // decrypts repo access tokens; nil = clone/push without auth
-	DataDir  string         // startup data root: <DataDir>/agent/{worktrees,plugins} and the storageRoot() fallback
-	Interval time.Duration  // poll interval when idle; <=0 takes 5s
+	St        RunStore         // pipeline/event/repo persistence dependency
+	Executor  Executor         // v1 single executor
+	Vault     *secrets.Vault   // decrypts repo access tokens; nil = clone/push without auth
+	DataDir   string           // startup data root: <DataDir>/agent/{worktrees,plugins} and the storageRoot() fallback
+	Interval  time.Duration    // poll interval when idle; <=0 takes 5s
+	Policies  execgov.Provider // execution governance provider; nil uses shipped defaults
+	EventSink execgov.EventSink
 }
 
 // NewRunner builds a Runner (nil vault clones/pushes without auth).
@@ -146,22 +149,96 @@ func (r *Runner) runClaimed(ctx context.Context, p *model.AgentPipeline) {
 // runOne orchestrates the full execution of a single pipeline (test entry point). Any stage failure: persist
 // failed + current stage + Error + system event and return the error; when the pause/cancel watchdog cancels ctx,
 // respect the status already written by the API (no overwrite), emit a system event, and return nil.
-func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	stage := "dispatching"
+	govPolicy := execgov.DefaultConfig().Policy(execgov.KindAgentRun)
+	if r.Policies != nil {
+		govPolicy = r.Policies.Policy(execgov.KindAgentRun)
+	}
+	gov, govErr := execgov.NewSupervisor().Begin(execgov.BeginInput{
+		Ctx:    ctx,
+		Kind:   execgov.KindAgentRun,
+		RefID:  strconv.FormatInt(p.ID, 10),
+		Policy: govPolicy,
+		Sink:   r.EventSink,
+		OnTerminate: func(reason execgov.Reason, cause error) {
+			r.Executor.Interrupt(p.ID)
+			if cause == nil {
+				cause = errors.New(string(reason))
+			}
+			cancel(cause)
+		},
+	})
+	if govErr != nil {
+		return govErr
+	}
+	govStore, _ := r.St.(ExecGovRunStore)
+	if govStore != nil {
+		policyJSON, _ := json.Marshal(map[string]any{
+			"wall_clock_seconds":   int(govPolicy.WallClock.Seconds()),
+			"idle_timeout_seconds": int(govPolicy.IdleTimeout.Seconds()),
+			"grace_period_seconds": int(govPolicy.GracePeriod.Seconds()),
+		})
+		now := time.Now().UTC()
+		_ = govStore.CreateExecGovRun(&model.ExecGovRun{
+			ID:             gov.ID(),
+			Kind:           string(execgov.KindAgentRun),
+			RefID:          strconv.FormatInt(p.ID, 10),
+			Status:         "running",
+			StartedAt:      now,
+			LastProgressAt: now,
+			Deadline:       now.Add(govPolicy.WallClock),
+			PolicyJSON:     string(policyJSON),
+		})
+	}
+	defer func() {
+		reason := gov.Reason()
+		if reason == "" {
+			if retErr == nil {
+				reason = execgov.ReasonCompleted
+			} else {
+				reason = execgov.ReasonFailed
+			}
+		}
+		meta := map[string]any{"stage": stage}
+		if retErr != nil {
+			meta["error"] = retErr.Error()
+		}
+		_ = gov.Finish(reason, meta)
+		if govStore != nil {
+			status := "success"
+			if reason != execgov.ReasonCompleted {
+				status = "failed"
+			}
+			errMsg := ""
+			if retErr != nil {
+				errMsg = retErr.Error()
+			}
+			_ = govStore.FinishExecGovRun(gov.ID(), status, string(reason), errMsg, meta, nil)
+		}
+	}()
+	emit := func(channel, text string, data map[string]any) {
+		r.emit(p.ID, channel, text, data)
+		gov.Progress(text)
+		if govStore != nil {
+			_ = govStore.TouchExecGovRunProgress(gov.ID())
+		}
+		_ = gov.Emit(channel, text, data)
+	}
 	// interrupted handles the exit after ctx cancellation: paused/cancelled already written by the API are not
 	// overwritten, only an event is emitted; other cancellations (e.g. runner shutdown) persist failed so the pipeline
 	// cannot be stuck running with nobody owning it.
 	interrupted := func(err error) error {
 		if cur, gerr := r.St.GetPipeline(p.ID); gerr == nil &&
 			(cur.Status == "paused" || cur.Status == "cancelled") {
-			r.emit(p.ID, "system", "流水线已"+statusWord(cur.Status)+",runner 中断执行", nil)
+			emit("system", "流水线已"+statusWord(cur.Status)+",runner 中断执行", nil)
 			return nil
 		}
 		_ = r.St.UpdatePipelineStatus(p.ID, "failed", stage, "runner 中断: "+err.Error())
-		r.emit(p.ID, "system", "runner 中断("+stage+"): "+err.Error(), nil)
+		emit("system", "runner 中断("+stage+"): "+err.Error(), nil)
 		return fmt.Errorf("pipeline %d stage %s cancelled: %w", p.ID, stage, err)
 	}
 	// yield re-checks execution eligibility before every stage transition and terminal write: if the API already set
@@ -171,7 +248,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	yield := func(cause error) (stop bool, retErr error) {
 		if cur, gerr := r.St.GetPipeline(p.ID); gerr == nil &&
 			(cur.Status == "paused" || cur.Status == "cancelled") {
-			r.emit(p.ID, "system", "流水线已"+statusWord(cur.Status)+",runner 中断执行", nil)
+			emit("system", "流水线已"+statusWord(cur.Status)+",runner 中断执行", nil)
 			return true, nil
 		}
 		if ctx.Err() != nil {
@@ -189,7 +266,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 			return yerr
 		}
 		_ = r.St.UpdatePipelineStatus(p.ID, "failed", stage, err.Error())
-		r.emit(p.ID, "system", "执行失败("+stage+"): "+err.Error(), nil)
+		emit("system", "执行失败("+stage+"): "+err.Error(), nil)
 		return fmt.Errorf("pipeline %d stage %s failed: %w", p.ID, stage, err)
 	}
 
@@ -234,7 +311,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 				}
 				if cur.Status == "paused" || cur.Status == "cancelled" {
 					r.Executor.Interrupt(p.ID)
-					cancel()
+					cancel(nil)
 					return
 				}
 			}
@@ -247,7 +324,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		return yerr
 	}
 	r.setStage(p, "dispatching", "dispatching")
-	r.emit(p.ID, "dispatch", "已认领流水线,开始下发", map[string]any{
+	emit("dispatch", "已认领流水线,开始下发", map[string]any{
 		"feature_id": p.FeatureID, "repo_id": p.RepoID, "branch": p.BranchName,
 	})
 
@@ -303,7 +380,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if _, err := CommitAll(wt.Dir, "sentia: 下发 spec 快照"); err != nil {
 		return fail(err)
 	}
-	r.emit(p.ID, "dispatch", "spec/plan 快照已下发到分支 "+p.BranchName, map[string]any{
+	emit("dispatch", "spec/plan 快照已下发到分支 "+p.BranchName, map[string]any{
 		"worktree": wt.Dir, "branch": p.BranchName, "base": p.BaseBranch,
 		"worktree_reused": reused,
 	})
@@ -314,7 +391,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 	stage = "coding"
 	r.setStage(p, "coding", "coding")
-	r.emit(p.ID, "system", "进入 coding 阶段", nil)
+	emit("system", "进入 coding 阶段", nil)
 
 	items, err := parsePluginSnapshot(p.PluginSnapshot)
 	if err != nil {
@@ -326,7 +403,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		// The default SDD plugin degrades, never blocks (2026-11-19): an offline upstream drops
 		// superpowers from this dispatch with a warning event; the run continues on the built-in
 		// prompt. Any other plugin materialization still fails the pipeline.
-		r.emit(p.ID, "plugin", "superpowers 物化失败,本次按内置 prompt 继续: "+err.Error(), nil)
+		emit("plugin", "superpowers 物化失败,本次按内置 prompt 继续: "+err.Error(), nil)
 		var kept []MaterializedPlugin
 		for _, it := range items {
 			if it.Name != "superpowers" {
@@ -346,7 +423,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		for _, mp := range plugins {
 			names = append(names, mp.Name)
 		}
-		r.emit(p.ID, "plugin", "插件已物化: "+strings.Join(names, ", "), map[string]any{"plugins": names})
+		emit("plugin", "插件已物化: "+strings.Join(names, ", "), map[string]any{"plugins": names})
 	}
 
 	res, err := r.Executor.Run(ExecInput{
@@ -357,7 +434,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 		Plugins:         plugins,
 		BudgetUSD:       p.BudgetUSD, // 0 = executor falls back to the setting
 		ResumeSessionID: p.SessionID, // non-empty = pause/resume restores the session
-		OnEvent:         func(channel, text string, data map[string]any) { r.emit(p.ID, channel, text, data) },
+		OnEvent:         func(channel, text string, data map[string]any) { emit(channel, text, data) },
 		// Persist the session ID the moment it arrives (callback during execution, not waiting for Run to finish) —
 		// a resume after pause-during-coding must not lose the session.
 		OnSession: func(sessionID string) {
@@ -381,15 +458,16 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 	stage = "testing"
 	r.setStage(p, "testing", "testing")
-	r.emit(p.ID, "system", "进入 testing 阶段", nil)
+	emit("system", "进入 testing 阶段", nil)
 
 	var report *TestReport
 	if cmd := DetectTestCmd(wt.Dir); cmd == "" {
-		r.emit(p.ID, "test", "未探测到测试命令,跳过测试", nil)
+		emit("test", "未探测到测试命令,跳过测试", nil)
 		report = &TestReport{Cmd: "", Cases: []TestCase{}}
 	} else {
-		r.emit(p.ID, "test", "执行测试: "+cmd, nil)
-		report, err = RunTests(ctx, wt.Dir, func(line string) { r.emit(p.ID, "test", line, nil) })
+		emit("test", "执行测试: "+cmd, nil)
+		report, err = RunTestsWithGovernance(ctx, wt.Dir, func(line string) { emit("test", line, nil) }, r.Policies,
+			TestGovernance{Sink: r.EventSink, Store: govStore})
 		if err != nil {
 			return fail(err) // fail yields first: paused/cancelled/ctx-cancelled never land as failed
 		}
@@ -405,7 +483,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	}
 	stage = "reporting"
 	r.setStage(p, "reporting", "reporting")
-	r.emit(p.ID, "system", "进入 reporting 阶段", nil)
+	emit("system", "进入 reporting 阶段", nil)
 
 	// Backstop-commit uncommitted agent changes (no-op when everything is committed).
 	if _, err := CommitAll(wt.Dir, "sentia: agent 变更兜底提交"); err != nil {
@@ -450,7 +528,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) error {
 	if pushed {
 		pushWord = "已推送到远端"
 	}
-	r.emit(p.ID, "system", "执行完成:"+pushWord+",等待人工审核", map[string]any{
+	emit("system", "执行完成:"+pushWord+",等待人工审核", map[string]any{
 		"pushed": pushed, "files": len(stats),
 	})
 	return nil

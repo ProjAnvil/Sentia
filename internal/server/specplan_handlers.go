@@ -8,6 +8,7 @@ import (
 
 	"sentia/internal/embed"
 	"sentia/internal/errcode"
+	"sentia/internal/execgov"
 	"sentia/internal/model"
 	"sentia/internal/parserconfig"
 	"sentia/internal/store"
@@ -289,6 +290,12 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	if body.Key == parserconfig.SettingKey {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
 			"parser.config must be written through PUT /api/parser-config")
+	}
+	// execgov.policies carries a validated policy set with cross-field bounds;
+	// generic settings writes must go through the owned endpoint.
+	if body.Key == execgov.SettingKey {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"execgov.policies must be written through PUT /api/execgov/policies")
 	}
 	// Embedding provider enum guard (rembed spec §7): llm.embed_provider accepts
 	// only {local, rembed}; anything else is rejected before it reaches the store.

@@ -239,8 +239,22 @@ func (e *ClaudeExecutor) Run(in ExecInput) (ExecResult, error) {
 			case *claude.ResultMessage:
 				res.SessionID = m.SessionID
 				res.FinalText = m.Result
+				res.TotalCostUSD = m.TotalCostUSD
+				res.NumTurns = m.NumTurns
+				res.DurationMS = m.DurationMS
+				res.StopReason = m.StopReason
+				res.TerminalReason = m.TerminalReason
+				res.Usage = m.Usage
 				resultIs = m.IsError
 				notifySession(m.SessionID)
+				emit("agent", "usage", map[string]any{
+					"total_cost_usd":  m.TotalCostUSD,
+					"num_turns":       m.NumTurns,
+					"duration_ms":     m.DurationMS,
+					"stop_reason":     m.StopReason,
+					"terminal_reason": m.TerminalReason,
+					"usage":           m.Usage,
+				})
 			}
 		case err, ok := <-errs:
 			if !ok {

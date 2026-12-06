@@ -63,6 +63,7 @@ const SECTION_PATHS: Record<string, string> = {
   general: '/settings/general',
   'kb-config': '/settings/kb-config',
   'document-parsing': '/settings/document-parsing',
+  execgov: '/settings/execgov',
   'chat-settings': '/settings/chat',
   llm: '/settings/integrations',
   probes: '/settings/probes',
@@ -77,6 +78,7 @@ const FALLBACK = [
   // KB settings is a read-only catalog view (feature:read), like General.
   { key: 'kb-config', denied: [] as string[] },
   { key: 'document-parsing', denied: ['llm:write'] },
+  { key: 'execgov', denied: ['matrix:write'] },
   { key: 'chat-settings', denied: ['matrix:write'] },
   { key: 'llm', denied: ['llm:write'] },
   { key: 'probes', denied: ['entity:write'] },

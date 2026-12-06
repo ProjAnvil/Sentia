@@ -1680,6 +1680,10 @@ var KnownSettings = map[string]struct {
 	// Document parsing policy (2026-12-05): JSON blob owned by /api/parser-config;
 	// direct PUT /settings writes are rejected there so validation is not bypassed.
 	"parser.config": {false, "Document Parsing Config"},
+	// Execution governance policy blob (2026-12-06): JSON owned by
+	// /api/execgov/policies; direct PUT /settings writes are rejected so the
+	// cross-field validation cannot be bypassed.
+	"execgov.policies": {false, "Execution Governance Policies"},
 	// Registration clone budget (design-auto-perception D6): seconds POST /repos
 	// may spend cloning a remote repo before the registration fails with
 	// REPO_CLONE_TIMEOUT; empty/invalid falls back to 300 (parsed server-side,

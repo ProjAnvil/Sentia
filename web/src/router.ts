@@ -77,6 +77,7 @@ const routes: RouteRecordRaw[] = [
           // KB settings (S4.4): catalog-driven view under the Settings AI group.
           { path: 'kb-config', component: () => import('./views/settings/KBConfig.vue') },
           { path: 'document-parsing', component: () => import('./views/settings/DocumentParsing.vue') },
+          { path: 'execgov', component: () => import('./views/settings/ExecutionGovernance.vue') },
           // Chat Settings (2026-12): admin-owned org-wide agent tool baseline.
           { path: 'chat', component: () => import('./views/settings/ChatSettings.vue') },
           { path: 'integrations', component: () => import('./views/settings/Integrations.vue') },

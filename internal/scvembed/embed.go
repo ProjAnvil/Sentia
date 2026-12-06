@@ -18,6 +18,7 @@ import (
 	"github.com/projanvil/langchain-golang/core/language"
 	"github.com/projanvil/langchain-golang/core/messages"
 
+	"sentia/internal/execgov"
 	"sentia/internal/scvrun"
 )
 
@@ -51,6 +52,23 @@ type Deps struct {
 	Home     string
 	NewModel func() (language.ChatModel, error)
 	Timeout  time.Duration // whole-run wall clock; zero -> defaultWallClock
+	Policies execgov.Provider
+}
+
+// policy resolves the frozen in-process policy. Timeout stays as the fallback
+// for direct construction and tests without settings wiring.
+func (r *Runner) policy() execgov.Policy {
+	if r != nil && r.deps.Policies != nil {
+		p := r.deps.Policies.Policy(execgov.KindSCVEmbed)
+		if p.WallClock > 0 {
+			return p
+		}
+	}
+	fallback := defaultWallClock
+	if r != nil && r.deps.Timeout > 0 {
+		fallback = r.deps.Timeout
+	}
+	return execgov.Policy{WallClock: fallback, GracePeriod: 30 * time.Second}
 }
 
 // agentInvoker is the platform-neutral executor seam of agent mode: the
@@ -233,23 +251,48 @@ func (r *Runner) Run(ctx context.Context, source, project string, force bool, la
 		return nil, err
 	}
 
-	// Wall clock: on expiry cancel the run and flag the timeout so the
-	// failure mapping prefers the budget sentinel over the engine's
-	// cancelled-state code. The flag is atomic — set from the timer
-	// goroutine, read after Wait returns.
+	// Wall clock and idle budget: on expiry cancel the run and flag the
+	// cause so failure mapping prefers the governance sentinel over the
+	// engine's cancelled-state code.
+	policy := r.policy()
 	var timedOut atomic.Bool
+	var idleHit atomic.Bool
+	var lastProgress atomic.Int64
+	lastProgress.Store(time.Now().UnixNano())
 	var timer *time.Timer
-	if r.deps.Timeout > 0 {
-		timer = time.AfterFunc(r.deps.Timeout, func() {
+	if policy.WallClock > 0 {
+		timer = time.AfterFunc(policy.WallClock, func() {
 			timedOut.Store(true)
 			_ = handle.Cancel(context.Background())
 		})
 	}
+	idleStop := make(chan struct{})
+	if policy.IdleTimeout > 0 {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-idleStop:
+					return
+				case <-ticker.C:
+					last := time.Unix(0, lastProgress.Load())
+					if time.Since(last) >= policy.IdleTimeout {
+						idleHit.Store(true)
+						_ = handle.Cancel(context.Background())
+						return
+					}
+				}
+			}
+		}()
+	}
+	defer close(idleStop)
 
 	res := &Result{Lang: lang}
 	lastErr := new(scvrun.EventError)
 	sawErr := false
 	feed := func(ev scvrun.Event) {
+		lastProgress.Store(time.Now().UnixNano())
 		res.observe(ev)
 		if ev.Error != nil && ev.Error.Code != "" {
 			*lastErr = *ev.Error
@@ -302,6 +345,9 @@ func (r *Runner) Run(ctx context.Context, source, project string, force bool, la
 		timer.Stop()
 	}
 
+	if idleHit.Load() {
+		return res, fmt.Errorf("%w: agent-mode run exceeded its idle budget: %v", scvrun.ErrIdleTimeout, waitErr)
+	}
 	if waitErr != nil {
 		code := ""
 		var evErr *scvrun.EventError

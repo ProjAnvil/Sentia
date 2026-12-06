@@ -1217,3 +1217,46 @@ type LLMProviderBinding struct {
 }
 
 func (LLMProviderBinding) TableName() string { return TableSysLLMProviderBindings }
+
+// ---------- Execution governance (frozen run policies and event streams) ----------
+
+// Execution-governance tables. Declared here with their models so the run and
+// event shapes stay in one place; all other physical table names live in table.go.
+const (
+	TableAppAgentExecGovRuns   = "app_agent_execgov_runs"
+	TableAppAgentExecGovEvents = "app_agent_execgov_events"
+)
+
+// ExecGovRun is one governed execution, carrying the policy snapshot and the
+// terminal outcome of the run.
+type ExecGovRun struct {
+	ID                string     `json:"id" gorm:"primaryKey;size:64"`
+	Kind              string     `json:"kind" gorm:"size:64;index"`
+	RefID             string     `json:"ref_id" gorm:"size:128;index"`
+	Status            string     `json:"status" gorm:"size:32;index"`
+	StartedAt         time.Time  `json:"started_at"`
+	LastProgressAt    time.Time  `json:"last_progress_at"`
+	FinishedAt        *time.Time `json:"finished_at"`
+	TerminationReason string     `json:"termination_reason" gorm:"size:64"`
+	Deadline          time.Time  `json:"deadline"`
+	PolicyJSON        string     `json:"policy_json" gorm:"type:text"`
+	ExitCode          *int       `json:"exit_code"`
+	Error             string     `json:"error" gorm:"type:text"`
+	MetadataJSON      string     `json:"metadata_json" gorm:"type:text"`
+}
+
+func (ExecGovRun) TableName() string { return TableAppAgentExecGovRuns }
+
+// ExecGovEvent is one ordered event of a governed run. Seq is dense per run
+// and guarded by a composite unique index for concurrent appends.
+type ExecGovEvent struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RunID     string    `json:"run_id" gorm:"size:64;not null;uniqueIndex:idx_app_execgov_events_run_seq,priority:1;index"`
+	Seq       int64     `json:"seq" gorm:"not null;uniqueIndex:idx_app_execgov_events_run_seq,priority:2"`
+	Type      string    `json:"type" gorm:"size:64"`
+	Channel   string    `json:"channel" gorm:"size:64"`
+	Payload   string    `json:"payload" gorm:"type:text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (ExecGovEvent) TableName() string { return TableAppAgentExecGovEvents }

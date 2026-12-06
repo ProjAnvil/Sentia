@@ -67,6 +67,22 @@ func newRootCmd() *cobra.Command {
 	agentCmdCobra.Flags().BoolVar(&agentOnce, "once", false, "claim one round and exit")
 	root.AddCommand(agentCmdCobra)
 
+	execGovRun := &cobra.Command{
+		Use:                "run -- <command> [args...]",
+		Short:              "Run an external tool under execution governance",
+		DisableFlagParsing: true,
+		Args:               cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return execGovRunCmd(dataDir, args)
+		},
+	}
+	execGovCmd := &cobra.Command{
+		Use:   "execgov",
+		Short: "Execute governed commands",
+	}
+	execGovCmd.AddCommand(execGovRun)
+	root.AddCommand(execGovCmd)
+
 	worktreeDays := -1
 	worktreePrune := false
 	worktreesCmdCobra := &cobra.Command{

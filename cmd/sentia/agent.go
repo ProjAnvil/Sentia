@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"sentia/internal/agent"
+	"sentia/internal/execgov"
 	"sentia/internal/logx"
 	"sentia/internal/secrets"
 	"sentia/internal/server"
@@ -83,6 +84,8 @@ func agentCmd(dataDir, interval string, once bool) {
 
 	r := agent.NewRunner(st, ex, vault, dataDir)
 	r.Interval = pollInterval
+	r.Policies = execgov.NewSettingsProvider(st)
+	r.EventSink = &store.ExecGovEventSink{St: st}
 
 	if once {
 		if r.RunOnce(context.Background()) {

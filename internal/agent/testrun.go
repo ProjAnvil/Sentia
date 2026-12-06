@@ -15,7 +15,23 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"sentia/internal/execgov"
+	"sentia/internal/model"
 )
+
+// ExecGovRunStore is the persistence seam used by governed test commands.
+type ExecGovRunStore interface {
+	CreateExecGovRun(*model.ExecGovRun) error
+	FinishExecGovRun(id, status, reason, errMsg string, metadata map[string]any, exitCode *int) error
+	TouchExecGovRunProgress(id string) error
+}
+
+// TestGovernance carries the optional run persistence and event sink for tool.test.
+type TestGovernance struct {
+	Sink  execgov.EventSink
+	Store ExecGovRunStore
+}
 
 // testCmdTimeout is the execution cap of one test command (RunTests wraps it in a ctx).
 const testCmdTimeout = 10 * time.Minute
@@ -70,11 +86,91 @@ func DetectTestCmd(dir string) string {
 // the test stage). A non-zero exit code is not an error (the report carries ExitCode); only launch failures
 // (ctx cancellation/timeout, missing binary, unusable working directory) return an error.
 func RunTests(ctx context.Context, dir string, onLine func(string)) (*TestReport, error) {
+	return RunTestsWithGovernance(ctx, dir, onLine, nil)
+}
+
+// RunTestsWithGovernance executes the detected test command through execgov.
+// A nil provider uses the shipped tool.test policy.
+func RunTestsWithGovernance(ctx context.Context, dir string, onLine func(string), provider execgov.Provider, governance ...TestGovernance) (*TestReport, error) {
 	cmdStr := DetectTestCmd(dir)
 	if cmdStr == "" {
 		return &TestReport{Cmd: "", Cases: []TestCase{}}, nil
 	}
-	return runTestCmd(ctx, dir, cmdStr, strings.Fields(cmdStr), onLine)
+	argv := strings.Fields(cmdStr)
+	run := newTestRun(cmdStr, isGoTestJSON(argv))
+	policy := execgov.DefaultConfig().Policy(execgov.KindToolTest)
+	if provider != nil {
+		policy = provider.Policy(execgov.KindToolTest)
+	}
+	gov := TestGovernance{}
+	if len(governance) > 0 {
+		gov = governance[0]
+	}
+	supervisor := execgov.NewSupervisor()
+	handle, err := supervisor.Begin(execgov.BeginInput{
+		Ctx: ctx, Kind: execgov.KindToolTest, RefID: dir,
+		Policy: policy, Sink: gov.Sink,
+	})
+	if err != nil {
+		return nil, err
+	}
+	policyJSON, _ := json.Marshal(map[string]any{
+		"wall_clock_seconds":   int(policy.WallClock.Seconds()),
+		"idle_timeout_seconds": int(policy.IdleTimeout.Seconds()),
+		"grace_period_seconds": int(policy.GracePeriod.Seconds()),
+	})
+	now := time.Now().UTC()
+	if gov.Store != nil {
+		_ = gov.Store.CreateExecGovRun(&model.ExecGovRun{
+			ID: handle.ID(), Kind: string(execgov.KindToolTest), RefID: dir,
+			Status: "running", StartedAt: now, LastProgressAt: now,
+			Deadline: now.Add(policy.WallClock), PolicyJSON: string(policyJSON),
+		})
+	}
+	result, err := supervisor.RunCommand(execgov.CommandInput{
+		Ctx: ctx, Handle: handle, Kind: execgov.KindToolTest, RefID: dir,
+		Policy: policy, Command: argv[0], Args: argv[1:], Dir: dir,
+		Env: []string{"CI=1"}, Sink: gov.Sink,
+		OnLine: func(_, line string) {
+			run.feedLine(line)
+			if gov.Store != nil {
+				_ = gov.Store.TouchExecGovRunProgress(handle.ID())
+			}
+			if onLine != nil {
+				onLine(line)
+			}
+		},
+	})
+	reason := result.Reason
+	if current := handle.Reason(); current != "" {
+		reason = current
+	}
+	if reason == "" {
+		if err != nil {
+			reason = execgov.ReasonFailed
+		} else {
+			reason = execgov.ReasonCompleted
+		}
+	}
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+	_ = handle.Finish(reason, map[string]any{"exit_code": result.ExitCode, "error": errMsg})
+	if gov.Store != nil {
+		status := "success"
+		if reason != execgov.ReasonCompleted {
+			status = "failed"
+		}
+		_ = gov.Store.FinishExecGovRun(handle.ID(), status, string(reason), errMsg, map[string]any{"exit_code": result.ExitCode}, &result.ExitCode)
+	}
+	if reason == execgov.ReasonWallClockTimeout || reason == execgov.ReasonIdleTimeout {
+		return nil, fmt.Errorf("test command %q aborted: %w", cmdStr, err)
+	}
+	if reason == execgov.ReasonCancelled || result.ExitCode < 0 {
+		return nil, fmt.Errorf("test command %q aborted: exit=%d err=%v", cmdStr, result.ExitCode, err)
+	}
+	return run.report(result.ExitCode, result.Duration), nil
 }
 
 // runTestCmd executes argv at dir (env inherited + CI=1, 10-minute cap); display

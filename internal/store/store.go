@@ -202,6 +202,7 @@ func (s *Store) migrateBase() error {
 		&model.KBBase{}, &model.KBIndex{}, &model.KBChange{},
 		&model.KBMaterialized{}, &model.KBSettings{}, &model.KBSchedule{},
 		&model.LLMProvider{}, &model.LLMProviderBinding{},
+		&model.ExecGovRun{}, &model.ExecGovEvent{}, // execution governance runs and events
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
@@ -736,6 +737,9 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "probes", Label: "Probes", Group: "settings.env", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
 		{Key: "permissions", Label: "Roles & Permissions", Group: "settings.env", Scope: "global", RequiredAction: "matrix:write", Sort: 2, Enabled: true},
 		{Key: "audit", Label: "Audit Log", Group: "settings.env", Scope: "global", RequiredAction: "audit:read", Sort: 3, Enabled: true},
+		// Execution governance (2026-12-06): frozen run policies and the live
+		// run/event inspection surface. Admin-only through the matrix:write gate.
+		{Key: "execgov", Label: "Execution Governance", Group: "settings.env", Scope: "global", RequiredAction: "matrix:write", Sort: 4, Enabled: true},
 		// dashboard disabled (spec D2): / stays as the home page, just no nav entry. Row kept (legacy main group)
 		// so an upgrade rollback is a flip back to enabled.
 		{Key: "dashboard", Label: "Dashboard", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: false},

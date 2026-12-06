@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"sentia/internal/codeprofile"
 	"sentia/internal/errcode"
+	"sentia/internal/execgov"
 	"sentia/internal/gitutil"
 	"sentia/internal/logx"
 	"sentia/internal/model"
@@ -19,6 +21,7 @@ import (
 	"sentia/internal/scvrun"
 	"sentia/internal/sense"
 	"sentia/internal/store"
+	"strconv"
 	"strings"
 	"time"
 
@@ -275,25 +278,105 @@ func scanLang(c *fiber.Ctx) string {
 // the subprocess structure-only path, then engine-absent. Exactly one SCV
 // path runs per scan; mutual exclusion across the two paths is the
 // engine's shared per-analysis-dir flock.
+func (s *Server) beginScvExecGov(repoID int64, kind execgov.Kind) (*execgov.Handle, context.Context) {
+	policy := execgov.NewSettingsProvider(s.St).Policy(kind)
+	handle, err := execgov.NewSupervisor().Begin(execgov.BeginInput{
+		Ctx:    context.Background(),
+		Kind:   kind,
+		RefID:  strconv.FormatInt(repoID, 10),
+		Policy: policy,
+		Sink:   &store.ExecGovEventSink{St: s.St},
+	})
+	if err != nil {
+		return nil, context.Background()
+	}
+	policyJSON, _ := json.Marshal(map[string]any{
+		"wall_clock_seconds":   int(policy.WallClock.Seconds()),
+		"idle_timeout_seconds": int(policy.IdleTimeout.Seconds()),
+		"grace_period_seconds": int(policy.GracePeriod.Seconds()),
+	})
+	now := time.Now().UTC()
+	_ = s.St.CreateExecGovRun(&model.ExecGovRun{
+		ID:             handle.ID(),
+		Kind:           string(kind),
+		RefID:          strconv.FormatInt(repoID, 10),
+		Status:         "running",
+		StartedAt:      now,
+		LastProgressAt: now,
+		Deadline:       now.Add(policy.WallClock),
+		PolicyJSON:     string(policyJSON),
+	})
+	return handle, handle.Context()
+}
+
+func (s *Server) emitScvExecGovEvent(handle *execgov.Handle, ev scvrun.Event) {
+	if handle == nil {
+		return
+	}
+	handle.Progress(ev.Type)
+	_ = handle.Emit("scv", ev.Type, map[string]any{
+		"id": ev.ID, "seq": ev.Seq, "stage": ev.Stage, "detail": ev.Detail, "error": ev.Error,
+	})
+}
+
+func (s *Server) finishScvExecGov(handle *execgov.Handle, stats map[string]any) {
+	if handle == nil {
+		return
+	}
+	reason := execgov.ReasonCompleted
+	if r, ok := stats["state"].(string); ok && r == "failed" {
+		reason = execgov.ReasonFailed
+	}
+	if hReason := handle.Reason(); hReason != "" {
+		reason = hReason
+	}
+	meta := map[string]any{"state": stats["state"]}
+	if msg, ok := stats["error"].(string); ok {
+		meta["error"] = msg
+	}
+	_ = handle.Finish(reason, meta)
+	status := "success"
+	if reason != execgov.ReasonCompleted {
+		status = "failed"
+	}
+	errMsg, _ := meta["error"].(string)
+	_ = s.St.FinishExecGovRun(handle.ID(), status, string(reason), errMsg, meta, nil)
+}
+
 func (s *Server) runScvStructure(repoID int64, root string, force bool, lang string) map[string]any {
 	if s.scvEmbed != nil && s.scvEmbed.Active() {
-		return s.runScvAgent(repoID, root, force, lang)
+		handle, ctx := s.beginScvExecGov(repoID, execgov.KindSCVEmbed)
+		stats := s.runScvAgent(ctx, handle, repoID, root, force, lang)
+		s.finishScvExecGov(handle, stats)
+		return stats
 	}
 	r := s.scv
 	if !r.Available() {
 		return map[string]any{"available": false}
 	}
-	res, err := r.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, func(ev scvrun.Event) {
-		switch ev.Type {
-		case "stage_started":
-			s.scanStage(repoID, ev.Stage)
-			s.scanJob(repoID, ev.ID)
-		case "degraded":
-			if reason, _ := ev.Detail["reason"].(string); reason != "" {
-				s.scanDegraded(repoID, reason)
-			}
-		}
+	handle, ctx := s.beginScvExecGov(repoID, execgov.KindSCVSubprocess)
+	stats := s.runScvSubprocess(ctx, handle, r, repoID, root, force, func(ev scvrun.Event) {
+		s.handleScvEvent(repoID, ev)
+		s.emitScvExecGovEvent(handle, ev)
 	})
+	s.finishScvExecGov(handle, stats)
+	return stats
+}
+
+func (s *Server) handleScvEvent(repoID int64, ev scvrun.Event) {
+	switch ev.Type {
+	case "stage_started":
+		s.scanStage(repoID, ev.Stage)
+		s.scanJob(repoID, ev.ID)
+	case "degraded":
+		if reason, _ := ev.Detail["reason"].(string); reason != "" {
+			s.scanDegraded(repoID, reason)
+		}
+	}
+}
+
+func (s *Server) runScvSubprocess(ctx context.Context, handle *execgov.Handle, r *scvrun.Runner, repoID int64, root string, force bool, onEvent func(scvrun.Event)) map[string]any {
+	res, err := r.Run(ctx, root, fmt.Sprintf("r%d", repoID), force, onEvent)
 	if err != nil {
 		return map[string]any{
 			"available": true, "state": "failed",
@@ -301,11 +384,10 @@ func (s *Server) runScvStructure(repoID int64, root string, force bool, lang str
 			"error": scvErrorDetail(err),
 		}
 	}
-	vg := codeprofile.Path(r.Home, repoID)
 	stats := map[string]any{
 		"available": true, "job": res.JobID, "state": res.State,
 		"skipped": res.Skipped, "stages": res.Stages, "analysis_dir": res.AnalysisDir,
-		"graph": codeprofile.Exists(r.Home, repoID), "graph_path": vg,
+		"graph": codeprofile.Exists(r.Home, repoID), "graph_path": codeprofile.Path(r.Home, repoID),
 	}
 	if res.Skipped {
 		stats["skip_reason"] = res.SkippedReason
@@ -323,21 +405,14 @@ func (s *Server) runScvStructure(repoID int64, root string, force bool, lang str
 // shared home) plus the agent-only keys: engine ("agent"), docs (the
 // generated document paths), and lang. The progress wiring is identical —
 // the engine's event vocabulary is the same over both paths.
-func (s *Server) runScvAgent(repoID int64, root string, force bool, lang string) map[string]any {
+func (s *Server) runScvAgent(ctx context.Context, handle *execgov.Handle, repoID int64, root string, force bool, lang string) map[string]any {
 	if lang == "" {
 		lang = "zh"
 	}
 	home := s.scvHome()
-	res, err := s.scvEmbed.Run(context.Background(), root, fmt.Sprintf("r%d", repoID), force, lang, func(ev scvrun.Event) {
-		switch ev.Type {
-		case "stage_started":
-			s.scanStage(repoID, ev.Stage)
-			s.scanJob(repoID, ev.ID)
-		case "degraded":
-			if reason, _ := ev.Detail["reason"].(string); reason != "" {
-				s.scanDegraded(repoID, reason)
-			}
-		}
+	res, err := s.scvEmbed.Run(ctx, root, fmt.Sprintf("r%d", repoID), force, lang, func(ev scvrun.Event) {
+		s.handleScvEvent(repoID, ev)
+		s.emitScvExecGovEvent(handle, ev)
 	})
 	if err != nil {
 		return map[string]any{

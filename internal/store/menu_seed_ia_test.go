@@ -68,6 +68,7 @@ var iaMenuWant = map[string]wantMenuRow{
 	"probes":      {"settings.env", "project", "entity:write", 1, true},
 	"permissions": {"settings.env", "global", "matrix:write", 2, true},
 	"audit":       {"settings.env", "global", "audit:read", 3, true},
+	"execgov":     {"settings.env", "global", "matrix:write", 4, true},
 	// dashboard disabled (spec D2): home page stays, nav entry goes
 	"dashboard": {"main", "project", "feature:read", 1, false},
 }
