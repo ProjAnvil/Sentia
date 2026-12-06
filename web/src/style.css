@@ -210,32 +210,31 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 }
 
 /* ---------- Chat surface (2026-12 modern AI chat) ----------
- * Every token below is scoped to .chat-shell — no daisyUI theme is touched globally.
- * The daisyUI bridge re-points the theme variables *inside* the shell so the
- * retained .chat-bubble/.btn/.badge markup inherits the chat palette automatically.
- * No var(--x, fallback) fallbacks: a missing token is a bug, not a silent theme. */
+ * Chat tokens are derived from the active daisyUI/Sentia theme. No private
+ * teal palette and no local override of --color-*; light/dark switches follow
+ * the rest of the app automatically. */
 .chat-shell {
-  --chat-canvas: #F6F7F9;
-  --chat-surface: #FFFFFF;
-  --chat-surface-sunken: #EFF1F4;
-  --chat-surface-hover: #F1F4F6;
-  --chat-border: #DFE3E8;
-  --chat-border-strong: #C7CED7;
-  --chat-text: #121821;
-  --chat-text-secondary: #55606F;
-  --chat-text-tertiary: #69727E;
-  --chat-accent: #0F766E;
-  --chat-accent-hover: #0B5D56;
-  --chat-accent-soft: #E7F3F1;
-  --chat-accent-on: #FFFFFF;
-  --chat-warning: #B45309;
-  --chat-warning-soft: #FFF4E5;
-  --chat-danger: #B42318;
-  --chat-danger-soft: #FEF0EE;
-  --chat-success: #12704A;
-  --chat-success-soft: #E9F6EF;
-  --chat-focus-ring: #0F766E;
-  --chat-overlay: rgba(9, 14, 20, .48);
+  --chat-canvas: var(--color-base-200);
+  --chat-surface: var(--color-base-100);
+  --chat-surface-sunken: var(--color-base-200);
+  --chat-surface-hover: var(--color-base-300);
+  --chat-border: var(--color-base-300);
+  --chat-border-strong: color-mix(in oklab, var(--color-base-content) 24%, var(--color-base-300));
+  --chat-text: var(--color-base-content);
+  --chat-text-secondary: color-mix(in oklab, var(--color-base-content) 70%, transparent);
+  --chat-text-tertiary: color-mix(in oklab, var(--color-base-content) 55%, transparent);
+  --chat-accent: var(--color-primary);
+  --chat-accent-hover: color-mix(in oklab, var(--color-primary) 88%, black);
+  --chat-accent-soft: color-mix(in oklab, var(--color-primary) 12%, var(--color-base-100));
+  --chat-accent-on: var(--color-primary-content);
+  --chat-warning: var(--color-warning);
+  --chat-warning-soft: color-mix(in oklab, var(--color-warning) 12%, var(--color-base-100));
+  --chat-danger: var(--color-error);
+  --chat-danger-soft: color-mix(in oklab, var(--color-error) 12%, var(--color-base-100));
+  --chat-success: var(--color-success);
+  --chat-success-soft: color-mix(in oklab, var(--color-success) 12%, var(--color-base-100));
+  --chat-focus-ring: var(--color-primary);
+  --chat-overlay: color-mix(in oklab, var(--color-base-content) 48%, transparent);
 
   --chat-space-1: 4px;
   --chat-space-2: 8px;
@@ -247,79 +246,12 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   --chat-radius-card: 12px;
   --chat-radius-chip: 999px;
 
-  color-scheme: light;
+  color-scheme: light dark;
   font-family: Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 14px;
   line-height: 1.65;
   color: var(--chat-text);
   background: var(--chat-canvas);
-
-  --color-base-100: var(--chat-surface);
-  --color-base-200: var(--chat-surface-sunken);
-  --color-base-300: var(--chat-border);
-  --color-base-content: var(--chat-text);
-  --color-primary: var(--chat-accent);
-  --color-primary-content: var(--chat-accent-on);
-  --color-error: var(--chat-danger);
-  --color-error-content: var(--chat-accent-on);
-  --color-warning: var(--chat-warning);
-  --color-warning-content: var(--chat-accent-on);
-  --color-success: var(--chat-success);
-  --color-success-content: var(--chat-accent-on);
-  --radius-field: var(--chat-radius-button);
-  --radius-box: var(--chat-radius-card);
-  --radius-selector: var(--chat-radius-chip);
-  --border: 1px;
-}
-@media (prefers-color-scheme: dark) {
-  .chat-shell:not([data-theme='light']) {
-    --chat-canvas: #0F1419;
-    --chat-surface: #171D24;
-    --chat-surface-sunken: #111820;
-    --chat-surface-hover: #1E2630;
-    --chat-border: #2A3441;
-    --chat-border-strong: #3C4A5A;
-    --chat-text: #EDF1F5;
-    --chat-text-secondary: #AAB6C4;
-    --chat-text-tertiary: #7C8999;
-    --chat-accent: #5FD4C4;
-    --chat-accent-hover: #7FE3D5;
-    --chat-accent-soft: #12332F;
-    --chat-accent-on: #06231F;
-    --chat-warning: #F5B544;
-    --chat-warning-soft: #3A2A0F;
-    --chat-danger: #FF8A7A;
-    --chat-danger-soft: #3A1B18;
-    --chat-success: #5AD99B;
-    --chat-success-soft: #103427;
-    --chat-focus-ring: #5FD4C4;
-    --chat-overlay: rgba(0, 0, 0, .64);
-    color-scheme: dark;
-  }
-}
-:root[data-theme='dark'] .chat-shell {
-  --chat-canvas: #0F1419;
-  --chat-surface: #171D24;
-  --chat-surface-sunken: #111820;
-  --chat-surface-hover: #1E2630;
-  --chat-border: #2A3441;
-  --chat-border-strong: #3C4A5A;
-  --chat-text: #EDF1F5;
-  --chat-text-secondary: #AAB6C4;
-  --chat-text-tertiary: #7C8999;
-  --chat-accent: #5FD4C4;
-  --chat-accent-hover: #7FE3D5;
-  --chat-accent-soft: #12332F;
-  --chat-accent-on: #06231F;
-  --chat-warning: #F5B544;
-  --chat-warning-soft: #3A2A0F;
-  --chat-danger: #FF8A7A;
-  --chat-danger-soft: #3A1B18;
-  --chat-success: #5AD99B;
-  --chat-success-soft: #103427;
-  --chat-focus-ring: #5FD4C4;
-  --chat-overlay: rgba(0, 0, 0, .64);
-  color-scheme: dark;
 }
 
 /* Grid: left → main → right in DOM order. Right column is docked only at xl. */
@@ -462,10 +394,31 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .chat-composer { border-top: 1px solid var(--chat-border); padding: var(--chat-space-3); }
 .chat-empty { text-align: center; color: var(--chat-text-secondary); }
 .chat-panel-title { font-size: 14px; font-weight: 600; }
+/* daisyUI .chat is an avatar grid (auto 1fr / 1fr auto). Without an avatar the
+ * first child lands in the auto column and collapses to min-content, which
+ * wraps CJK one character per line. Chat turns here are avatar-less, so use a
+ * plain flex column and keep .chat-start/.chat-end only for alignment/testids. */
+.chat-shell .chat {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--chat-space-2);
+  width: 100%;
+  min-width: 0;
+  padding-block: 0;
+}
+.chat-shell .chat-start { align-items: flex-start; }
+.chat-shell .chat-end { align-items: flex-end; }
 .chat-shell .chat-bubble {
+  width: fit-content;
+  max-width: min(80%, 720px);
+  min-width: 0;
   border-radius: var(--chat-radius-card);
   font-size: 14px;
   line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
 }
 .chat-shell .chat-start .chat-bubble {
   background: transparent;
