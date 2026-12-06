@@ -6,7 +6,7 @@ export default {
     'test-cases': 'Test Cases', sprints: 'Sprints', releases: 'Releases',
     chat: 'Chat', general: 'General', llm: 'Model Settings', repos: 'Services & Repos', databases: 'Databases',
     probes: 'Probes', templates: 'Templates', plugins: 'Plugins', 'document-parsing': 'Document Parsing', org: 'Organization', permissions: 'Roles & Permissions',
-    execgov: 'Execution Governance', 'chat-settings': 'Chat Settings',
+    execgov: 'Execution Governance', 'chat-settings': 'Chat Settings', 'execgov-runs': 'Execution Overview',
     projects: 'Projects', audit: 'Audit Log',
     // sidebar IA (2026-11-12) new visible copy: logo aria-label, group labels, accordion parents
     home: 'Sentia Home',
@@ -1970,5 +1970,19 @@ export default {
     save: 'Save',
     saving: 'Saving...',
     saved: 'Execution governance settings saved',
+  },
+  execgovOverview: {
+    title: 'Execution Overview',
+    subtitle: 'Inspect governed executions by kind, status and project. Stop cancels the active context immediately.',
+    running: 'Running', finished: 'Finished 24h', failed: 'Failed 24h', timeout: 'Timeout 24h',
+    allKinds: 'All kinds', allStatus: 'All statuses', allProjects: 'All projects', projectId: 'Project ID',
+    id: 'Run ID', kind: 'Kind', project: 'Project', status: 'Status', started: 'Started',
+    deadline: 'Deadline', progress: 'Last progress', reason: 'Termination reason', actions: 'Actions',
+    events: 'Events', stop: 'Stop run', stopping: 'Stopping...', stopped: 'Stop requested',
+    stale: 'Likely lost (no heartbeat after restart)', noRuns: 'No executions in this scope',
+    refresh: 'Refresh', grantTitle: 'Access grants', grantHint: 'System admins grant global or project rights; project admins grant only inside projects they manage.',
+    scope: 'Scope', global: 'Global', principal: 'Principal', role: 'Role', user: 'User',
+    selectPrincipal: 'Select role or user', userId: 'User ID', read: 'View overview', stopRight: 'Stop executions',
+    grant: 'Grant', revoke: 'Revoke', grantSaved: 'Permission updated', denied: 'You cannot view the execution overview',
   },
 }

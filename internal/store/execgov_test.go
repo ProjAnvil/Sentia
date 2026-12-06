@@ -16,6 +16,9 @@ func openExecGovStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SeedGroupsOnly(); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
@@ -30,6 +33,98 @@ func createExecGovRun(t *testing.T, s *Store, id, kind string) {
 	}
 	if err := s.CreateExecGovRun(run); err != nil {
 		t.Fatalf("CreateExecGovRun: %v", err)
+	}
+}
+
+func TestExecGovGrantsAreScopedAndRevocable(t *testing.T) {
+	s := openExecGovStore(t)
+	u, err := s.CreateUser("viewer@example.com", "Viewer", "pw", false, []string{"operations"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s.ExecGovAllowed(u, ExecGovRead, 0) {
+		t.Fatal("no grant must deny overview")
+	}
+	if err := s.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "global", PrincipalType: "role", PrincipalRole: "operations",
+		Action: ExecGovRead, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ExecGovAllowed(u, ExecGovRead, 0) || !s.ExecGovAllowed(u, ExecGovRead, 42) {
+		t.Fatal("global role grant must apply everywhere")
+	}
+	if s.ExecGovAllowed(u, ExecGovStop, 0) {
+		t.Fatal("read grant must not imply stop")
+	}
+
+	if err := s.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "project", ProjectID: 42, PrincipalType: "user", UserID: u.ID,
+		Action: ExecGovStop, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ExecGovAllowed(u, ExecGovStop, 42) || s.ExecGovAllowed(u, ExecGovStop, 43) {
+		t.Fatal("project user grant must be project-scoped")
+	}
+	ids, err := s.ExecGovGrantProjectIDs(u, ExecGovStop)
+	if err != nil || len(ids) != 1 || ids[0] != 42 {
+		t.Fatalf("grant project ids = %v, err=%v", ids, err)
+	}
+
+	if err := s.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "project", ProjectID: 42, PrincipalType: "user", UserID: u.ID,
+		Action: ExecGovStop, Allowed: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s.ExecGovAllowed(u, ExecGovStop, 42) {
+		t.Fatal("revoke must remove the grant")
+	}
+}
+
+func TestExecGovProjectAdminRightsAreScoped(t *testing.T) {
+	s := openExecGovStore(t)
+	if err := s.SeedMenuRegistryOnly(); err != nil {
+		t.Fatal(err)
+	}
+	padmin, err := s.CreateUser("padmin@example.com", "Project Admin", "pw", false, []string{"project_admin"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, err := s.CreateUser("plain@example.com", "Viewer", "pw", false, []string{"operations"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !s.IsProjectAdmin(padmin, 42) || !s.IsProjectAdminAny(padmin) {
+		t.Fatal("project_admin group must administer project-scoped executions")
+	}
+	if s.IsProjectAdmin(viewer, 42) || s.ExecGovAllowed(viewer, ExecGovRead, 42) {
+		t.Fatal("plain member must not inherit project-admin execution rights")
+	}
+	actions := map[string]bool{}
+	for _, action := range s.EffectiveActions(padmin) {
+		actions[action] = true
+	}
+	for _, action := range []string{ExecGovRead, ExecGovStop, ExecGovGrant} {
+		if !actions[action] {
+			t.Fatalf("project admin effective actions missing %s: %v", action, actions)
+		}
+	}
+	menus, err := s.VisibleMenus(padmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, menu := range menus {
+		if menu.Key == "execgov-runs" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("project admin must see the execution overview menu")
 	}
 }
 

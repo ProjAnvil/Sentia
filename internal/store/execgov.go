@@ -5,6 +5,8 @@ package store
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -13,6 +15,142 @@ import (
 	"sentia/internal/execgov"
 	"sentia/internal/model"
 )
+
+// Execgov permission actions. Grants are admin-issued and independent from the
+// global role matrix so project admins can delegate inside their own projects.
+const (
+	ExecGovRead  = "execgov:read"
+	ExecGovStop  = "execgov:stop"
+	ExecGovGrant = "execgov:grant"
+)
+
+// ExecGovAllowed reports whether a user holds an execgov action through the
+// admin-issued grant table. Global grants apply everywhere; project grants apply
+// only to that project. admin is handled by the caller's normal bypass.
+func (s *Store) ExecGovAllowed(u *model.User, action string, projectID int64) bool {
+	if u == nil || u.ID == 0 || action == "" {
+		return false
+	}
+	roles, err := s.GroupsOf(u.ID)
+	if err != nil {
+		return false
+	}
+	var n int64
+	q := s.db.Model(&model.ExecGovGrant{}).
+		Where("action = ?", action).
+		Where("(user_id = ? OR (principal_type = ? AND principal_role IN ?))", u.ID, "role", roles).
+		Where("project_id = 0 OR project_id = ?", projectID)
+	if err := q.Count(&n).Error; err != nil {
+		return false
+	}
+	return n > 0
+}
+
+// ExecGovAllowedAny mirrors ExecGovAllowed for a project-agnostic menu probe.
+func (s *Store) ExecGovAllowedAny(u *model.User, action string) bool {
+	if u == nil || u.ID == 0 {
+		return false
+	}
+	roles, err := s.GroupsOf(u.ID)
+	if err != nil {
+		return false
+	}
+	var n int64
+	q := s.db.Model(&model.ExecGovGrant{}).
+		Where("action = ?", action).
+		Where("(user_id = ? OR (principal_type = ? AND principal_role IN ?))", u.ID, "role", roles)
+	if err := q.Count(&n).Error; err != nil {
+		return false
+	}
+	return n > 0
+}
+
+// ExecGovGrantProjectIDs lists project ids where the user holds one action.
+func (s *Store) ExecGovGrantProjectIDs(u *model.User, action string) ([]int64, error) {
+	out := []int64{}
+	if u == nil || u.ID == 0 {
+		return out, nil
+	}
+	roles, err := s.GroupsOf(u.ID)
+	if err != nil {
+		return nil, err
+	}
+	err = s.db.Model(&model.ExecGovGrant{}).
+		Where("action = ? AND project_id > 0", action).
+		Where("(user_id = ? OR (principal_type = ? AND principal_role IN ?))", u.ID, "role", roles).
+		Distinct().Pluck("project_id", &out).Error
+	return out, err
+}
+
+// IsProjectAdminAny reports whether the user holds the platform project_admin
+// role. It drives sidebar visibility and project-admin affordances without
+// requiring the caller to know a project id.
+func (s *Store) IsProjectAdminAny(u *model.User) bool {
+	return s.IsProjectAdmin(u, 1)
+}
+
+// ExecGovVisibleProjectIDs lists project ids from explicit grants only.
+// Project admins and global grant holders are handled by the caller because
+// their visibility is broader than a finite grant list.
+func (s *Store) ExecGovVisibleProjectIDs(u *model.User, action string) ([]int64, error) {
+	granted, err := s.ExecGovGrantProjectIDs(u, action)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(granted, func(i, j int) bool { return granted[i] < granted[j] })
+	return granted, nil
+}
+
+// ListExecGovGrants returns the grant rows visible for one scope ("" = all).
+func (s *Store) ListExecGovGrants(scope string, projectID int64) ([]model.ExecGovGrant, error) {
+	q := s.db.Order("project_id, principal_type, principal_role, user_id, action")
+	if scope != "" {
+		q = q.Where("scope = ?", scope)
+	}
+	if projectID > 0 {
+		q = q.Where("project_id = ?", projectID)
+	}
+	out := []model.ExecGovGrant{}
+	return out, q.Find(&out).Error
+}
+
+// SetExecGovGrant upserts one allow grant; allowed=false removes the row.
+func (s *Store) SetExecGovGrant(g model.ExecGovGrant) error {
+	if g.Scope != "global" && g.Scope != "project" {
+		return fmt.Errorf("invalid execgov grant scope %q", g.Scope)
+	}
+	if g.Scope == "global" {
+		g.ProjectID = 0
+	} else if g.ProjectID <= 0 {
+		return fmt.Errorf("project scope requires project_id")
+	}
+	if g.PrincipalType != "role" && g.PrincipalType != "user" {
+		return fmt.Errorf("invalid execgov grant principal %q", g.PrincipalType)
+	}
+	if g.PrincipalType == "role" && g.PrincipalRole == "" {
+		return fmt.Errorf("role grant requires principal_role")
+	}
+	if g.PrincipalType == "user" && g.UserID <= 0 {
+		return fmt.Errorf("user grant requires user_id")
+	}
+	if g.Action != ExecGovRead && g.Action != ExecGovStop {
+		return fmt.Errorf("invalid execgov grant action %q", g.Action)
+	}
+	q := s.db.Where("scope = ? AND project_id = ? AND principal_type = ? AND action = ?",
+		g.Scope, g.ProjectID, g.PrincipalType, g.Action)
+	if g.PrincipalType == "role" {
+		q = q.Where("principal_role = ?", g.PrincipalRole)
+	} else {
+		q = q.Where("user_id = ?", g.UserID)
+	}
+	if !g.Allowed {
+		return q.Delete(&model.ExecGovGrant{}).Error
+	}
+	row := g
+	row.ID = 0
+	row.CreatedAt = Now()
+	return q.Assign(row).FirstOrCreate(&row).Error
+}
 
 // execGovEventMu serializes seq allocation inside this process. The composite
 // unique index on (run_id, seq) is the durable backstop across processes.

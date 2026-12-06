@@ -337,7 +337,7 @@ func (s *Scheduler) syncIndexStates(ctx context.Context, projectID int64, result
 			row.LastError = ""
 		case view.ChangedFiles > 0:
 			gov, govCtx, govErr := beginExecGovRun(ctx, s.st, execgov.KindKBIndex,
-				fmt.Sprintf("project:%d/kb:%s", projectID, kb.ID))
+				fmt.Sprintf("project:%d/kb:%s", projectID, kb.ID), int64(projectID))
 			if govErr != nil {
 				writeFailed = true
 				row.Status = "failed"
@@ -427,7 +427,7 @@ func (s *Scheduler) runRebuild(ctx context.Context, req rebuildRequest) {
 	}
 
 	gov, govCtx, govErr := beginExecGovRun(ctx, s.st, execgov.KindKBRebuild,
-		fmt.Sprintf("project:%d/kb:%d", req.projectID, req.kbID))
+		fmt.Sprintf("project:%d/kb:%d", req.projectID, req.kbID), int64(req.projectID))
 	if govErr != nil {
 		s.auditRebuild(req, "failed", 0, time.Since(start), govErr.Error())
 		return

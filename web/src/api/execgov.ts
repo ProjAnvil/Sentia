@@ -20,6 +20,7 @@ export interface ExecGovRun {
   id: number | string
   kind: string
   ref_id: number | string | null
+  project_id: number
   status: string
   started_at: string
   last_progress_at: string | null
@@ -32,9 +33,28 @@ export interface ExecGovRun {
   metadata_json: string
 }
 
+export interface ExecGovStats {
+  running: number
+  finished: number
+  failed: number
+  timeout: number
+}
+
 export interface ExecGovRunList {
   runs: ExecGovRun[]
   total: number
+  stats: ExecGovStats
+}
+
+export interface ExecGovGrant {
+  id?: number
+  scope: 'global' | 'project'
+  project_id: number
+  principal_type: 'role' | 'user'
+  principal_role?: string
+  user_id?: number
+  action: 'execgov:read' | 'execgov:stop'
+  allowed?: boolean
 }
 
 export interface ExecGovEvent {
@@ -82,4 +102,19 @@ export async function getExecGovEvents(
   if (limit !== undefined) params.limit = limit
   const { data } = await api.get<ExecGovEventList>(`/execgov/runs/${id}/events`, { params })
   return data
+}
+
+export async function stopExecGovRun(id: number | string): Promise<void> {
+  await api.post(`/execgov/runs/${id}/stop`)
+}
+
+export async function listExecGovGrants(scope: string, projectID = 0): Promise<ExecGovGrant[]> {
+  const { data } = await api.get<{ grants: ExecGovGrant[] }>('/execgov/grants', {
+    params: { scope, project_id: projectID },
+  })
+  return data.grants || []
+}
+
+export async function putExecGovGrant(grant: ExecGovGrant): Promise<void> {
+  await api.put('/execgov/grants', grant)
 }

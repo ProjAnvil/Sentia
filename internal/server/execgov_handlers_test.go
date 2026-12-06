@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"sentia/internal/errcode"
 	"sentia/internal/execgov"
 	"sentia/internal/model"
+	"sentia/internal/store"
 )
 
 type execGovResponse struct {
@@ -27,8 +29,9 @@ type execGovResponse struct {
 		Seq     int64  `json:"seq"`
 		Payload string `json:"payload"`
 	} `json:"events"`
-	Status            string `json:"status"`
-	TerminationReason string `json:"termination_reason"`
+	Status            string               `json:"status"`
+	TerminationReason string               `json:"termination_reason"`
+	Grants            []model.ExecGovGrant `json:"grants"`
 }
 
 func execGovBody(t *testing.T, raw string) execGovResponse {
@@ -38,6 +41,37 @@ func execGovBody(t *testing.T, raw string) execGovResponse {
 		t.Fatalf("response JSON %q: %v", raw, err)
 	}
 	return out
+}
+
+func execGovUserToken(t *testing.T, st *store.Store, email, group string) (int64, string) {
+	t.Helper()
+	u, err := st.CreateUser(email, email, "pass123", false, []string{group}, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := st.CreateSession(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.ID, token
+}
+
+func execGovProject(t *testing.T, st *store.Store, name string) int64 {
+	t.Helper()
+	p := &model.Project{Name: name}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	return p.ID
+}
+
+func execGovRunRow(id string, projectID int64, status string, started time.Time) *model.ExecGovRun {
+	return &model.ExecGovRun{
+		ID: id, Kind: string(execgov.KindAgentRun), RefID: "ref-" + id,
+		ProjectID: projectID, Status: status, StartedAt: started,
+		LastProgressAt: started, Deadline: started.Add(time.Hour),
+		PolicyJSON: `{}`, MetadataJSON: `{}`,
+	}
 }
 
 func TestExecGovPoliciesGetReturnsConfigAndDefaults(t *testing.T) {
@@ -212,5 +246,231 @@ func TestExecGovRunListAndEventsEndpoints(t *testing.T) {
 	code, raw = designReq(t, app, token, "GET", "/api/execgov/runs/missing/events", nil)
 	if code != fiber.StatusNotFound {
 		t.Fatalf("missing run events status %d: %s", code, raw)
+	}
+}
+
+func TestExecGovRunListHonorsGrantScopeAndProjectAdmin(t *testing.T) {
+	_, st, app, _ := designTestApp(t)
+	projectA := execGovProject(t, st, "execgov-list-a")
+	projectB := execGovProject(t, st, "execgov-list-b")
+	now := time.Now().UTC()
+	for _, run := range []*model.ExecGovRun{
+		execGovRunRow("run-global", 0, "success", now),
+		execGovRunRow("run-a", projectA, "running", now),
+		execGovRunRow("run-b", projectB, "failed", now),
+	} {
+		if err := st.CreateExecGovRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	viewerID, viewer := execGovUserToken(t, st, "execgov-list-viewer@test.local", "operations")
+	if code, raw := designReq(t, app, viewer, "GET", "/api/execgov/runs", nil); code != fiber.StatusForbidden {
+		t.Fatalf("ungranted run list = %d %s, want 403", code, raw)
+	}
+
+	if err := st.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "project", ProjectID: projectA, PrincipalType: "user", UserID: viewerID,
+		Action: store.ExecGovRead, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, raw := designReq(t, app, viewer, "GET", "/api/execgov/runs", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("project-granted run list = %d %s", code, raw)
+	}
+	body := execGovBody(t, raw)
+	if body.Total != 1 || len(body.Runs) != 1 || body.Runs[0].ID != "run-a" {
+		t.Fatalf("project-granted runs = %+v total=%d, want only run-a", body.Runs, body.Total)
+	}
+
+	_, projectAdmin := execGovUserToken(t, st, "execgov-list-padmin@test.local", "project_admin")
+	code, raw = designReq(t, app, projectAdmin, "GET", "/api/execgov/runs", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("project admin run list = %d %s", code, raw)
+	}
+	body = execGovBody(t, raw)
+	if body.Total != 2 || len(body.Runs) != 2 {
+		t.Fatalf("project admin runs = %+v total=%d, want two project runs", body.Runs, body.Total)
+	}
+	for _, run := range body.Runs {
+		if run.ID == "run-global" {
+			t.Fatal("project admin must not see global runs")
+		}
+	}
+
+	if err := st.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "global", PrincipalType: "role", PrincipalRole: "operations",
+		Action: store.ExecGovRead, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, raw = designReq(t, app, viewer, "GET", "/api/execgov/runs", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("global-granted run list = %d %s", code, raw)
+	}
+	body = execGovBody(t, raw)
+	if body.Total != 3 || len(body.Runs) != 3 {
+		t.Fatalf("global-granted runs = %+v total=%d, want all three", body.Runs, body.Total)
+	}
+}
+
+func TestExecGovEventsRequireProjectScopedRead(t *testing.T) {
+	_, st, app, _ := designTestApp(t)
+	projectA := execGovProject(t, st, "execgov-events-a")
+	projectB := execGovProject(t, st, "execgov-events-b")
+	started := time.Now().UTC()
+	if err := st.CreateExecGovRun(execGovRunRow("events-a", projectA, "running", started)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateExecGovRun(execGovRunRow("events-global", 0, "running", started)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendExecGovEvent("events-a", execgov.Event{
+		Type: "log", Channel: "system", Message: "visible", At: started,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	viewerID, viewer := execGovUserToken(t, st, "execgov-events-viewer@test.local", "operations")
+	if code, raw := designReq(t, app, viewer, "GET", "/api/execgov/runs/events-a/events", nil); code != fiber.StatusForbidden {
+		t.Fatalf("ungranted events = %d %s, want 403", code, raw)
+	}
+	if err := st.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "project", ProjectID: projectB, PrincipalType: "user", UserID: viewerID,
+		Action: store.ExecGovRead, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw := designReq(t, app, viewer, "GET", "/api/execgov/runs/events-a/events", nil); code != fiber.StatusForbidden {
+		t.Fatalf("other-project events = %d %s, want 403", code, raw)
+	}
+	if err := st.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "project", ProjectID: projectA, PrincipalType: "user", UserID: viewerID,
+		Action: store.ExecGovRead, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, raw := designReq(t, app, viewer, "GET", "/api/execgov/runs/events-a/events", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("granted events = %d %s", code, raw)
+	}
+	if body := execGovBody(t, raw); len(body.Events) != 1 || !strings.Contains(body.Events[0].Payload, "visible") {
+		t.Fatalf("events body = %+v", body.Events)
+	}
+
+	_, projectAdmin := execGovUserToken(t, st, "execgov-events-padmin@test.local", "project_admin")
+	if code, raw := designReq(t, app, projectAdmin, "GET", "/api/execgov/runs/events-a/events", nil); code != fiber.StatusOK {
+		t.Fatalf("project admin events = %d %s", code, raw)
+	}
+	if code, raw := designReq(t, app, projectAdmin, "GET", "/api/execgov/runs/events-global/events", nil); code != fiber.StatusForbidden {
+		t.Fatalf("project admin global events = %d %s, want 403", code, raw)
+	}
+}
+
+func TestExecGovStopRequiresDedicatedRight(t *testing.T) {
+	_, st, app, _ := designTestApp(t)
+	projectID := execGovProject(t, st, "execgov-stop")
+	h, err := execgov.NewSupervisor().Begin(execgov.BeginInput{
+		Ctx: context.Background(), Kind: execgov.KindAgentRun, RefID: "stop-ref",
+		Policy: execgov.Policy{WallClock: time.Hour},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateExecGovRun(execGovRunRow(h.ID(), projectID, "running", time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+
+	viewerID, viewer := execGovUserToken(t, st, "execgov-stop-viewer@test.local", "operations")
+	if err := st.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "project", ProjectID: projectID, PrincipalType: "user", UserID: viewerID,
+		Action: store.ExecGovRead, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw := designReq(t, app, viewer, "POST", "/api/execgov/runs/"+h.ID()+"/stop", nil); code != fiber.StatusForbidden {
+		t.Fatalf("read-only stop = %d %s, want 403", code, raw)
+	}
+
+	if err := st.SetExecGovGrant(model.ExecGovGrant{
+		Scope: "project", ProjectID: projectID, PrincipalType: "user", UserID: viewerID,
+		Action: store.ExecGovStop, Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, raw := designReq(t, app, viewer, "POST", "/api/execgov/runs/"+h.ID()+"/stop", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("stopped run = %d %s", code, raw)
+	}
+	select {
+	case <-h.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("stopped handle did not terminate")
+	}
+	if h.Reason() != execgov.ReasonCancelled {
+		t.Fatalf("termination reason = %q, want %q", h.Reason(), execgov.ReasonCancelled)
+	}
+}
+
+func TestExecGovGrantsAreAdminIssuedAndScopeLimited(t *testing.T) {
+	_, st, app, admin := designTestApp(t)
+	projectID := execGovProject(t, st, "execgov-grants")
+	_, viewer := execGovUserToken(t, st, "execgov-grants-viewer@test.local", "operations")
+	_, projectAdmin := execGovUserToken(t, st, "execgov-grants-padmin@test.local", "project_admin")
+
+	code, raw := designReq(t, app, admin, "GET", "/api/execgov/grants", nil)
+	if code != fiber.StatusOK || len(execGovBody(t, raw).Grants) != 0 {
+		t.Fatalf("admin grants = %d %s, want empty", code, raw)
+	}
+
+	globalGrant := model.ExecGovGrant{
+		Scope: "global", PrincipalType: "role", PrincipalRole: "operations",
+		Action: store.ExecGovRead, Allowed: true,
+	}
+	if code, raw := designReq(t, app, viewer, "PUT", "/api/execgov/grants", globalGrant); code != fiber.StatusForbidden {
+		t.Fatalf("viewer grant = %d %s, want 403", code, raw)
+	}
+	if code, raw := designReq(t, app, projectAdmin, "PUT", "/api/execgov/grants", globalGrant); code != fiber.StatusForbidden {
+		t.Fatalf("project admin global grant = %d %s, want 403", code, raw)
+	}
+	if code, raw := designReq(t, app, admin, "PUT", "/api/execgov/grants", globalGrant); code != fiber.StatusOK {
+		t.Fatalf("admin global grant = %d %s", code, raw)
+	}
+
+	projectGrant := model.ExecGovGrant{
+		Scope: "project", ProjectID: projectID, PrincipalType: "role", PrincipalRole: "operations",
+		Action: store.ExecGovStop, Allowed: true,
+	}
+	if code, raw := designReq(t, app, projectAdmin, "PUT", "/api/execgov/grants", projectGrant); code != fiber.StatusOK {
+		t.Fatalf("project admin grant = %d %s", code, raw)
+	}
+	code, raw = designReq(t, app, projectAdmin, "GET", "/api/execgov/grants", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("project admin grant list = %d %s", code, raw)
+	}
+	grants := execGovBody(t, raw).Grants
+	if len(grants) != 1 || grants[0].Scope != "project" || grants[0].ProjectID != projectID {
+		t.Fatalf("project admin visible grants = %+v, want one project row", grants)
+	}
+	if code, raw := designReq(t, app, projectAdmin, "GET", "/api/execgov/grants?scope=global", nil); code != fiber.StatusForbidden {
+		t.Fatalf("project admin global grant list = %d %s, want 403", code, raw)
+	}
+	if code, raw := designReq(t, app, viewer, "GET", "/api/execgov/grants", nil); code != fiber.StatusForbidden {
+		t.Fatalf("viewer grant list = %d %s, want 403", code, raw)
+	}
+
+	code, raw = designReq(t, app, admin, "GET", "/api/execgov/grants", nil)
+	if code != fiber.StatusOK || len(execGovBody(t, raw).Grants) != 2 {
+		t.Fatalf("admin grant list = %d %s, want two rows", code, raw)
+	}
+	projectGrant.Allowed = false
+	if code, raw := designReq(t, app, projectAdmin, "PUT", "/api/execgov/grants", projectGrant); code != fiber.StatusOK {
+		t.Fatalf("project admin revoke = %d %s", code, raw)
+	}
+	code, raw = designReq(t, app, admin, "GET", "/api/execgov/grants", nil)
+	grants = execGovBody(t, raw).Grants
+	if code != fiber.StatusOK || len(grants) != 1 || grants[0].Scope != "global" {
+		t.Fatalf("grants after revoke = %d %+v, want one global row", code, grants)
 	}
 }

@@ -362,6 +362,7 @@ const MENU_PATHS: Record<string, string> = {
   'redis-keys': '/design/cache', 'enum-designs': '/design/enum', 'database-designs': '/design/db',
   'test-cases': '/test-cases', defects: '/defects', sprints: '/sprints',
   releases: '/releases', chat: '/chat', 'knowledge-base': '/knowledge-base',
+  'execgov-runs': '/execgov/runs',
   projects: '/materials/projects', repos: '/materials/repos', databases: '/materials/databases',
   org: '/org',
 }
@@ -372,7 +373,7 @@ const MENU_ICONS: Record<string, string> = {
   workflows: 'workflow', kanban: 'kanban', tasks: 'list-checks', implementation: 'hammer',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
-  org: 'share-2',
+  org: 'share-2', 'execgov-runs': 'workflow',
 }
 // Static fallback (when /menus is unavailable): the 2026-11-19 IA shape (flagship + five modules);
 // chat keeps its grayed-without-chat:use policy (B2).
@@ -391,6 +392,7 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'test-cases', label: 'Test Cases', group: 'main.test', sort: 1 },
   { key: 'defects', label: 'Defects', group: 'main.test', sort: 2 },
   { key: 'releases', label: 'Releases', group: 'main.ops', sort: 1 },
+  { key: 'execgov-runs', label: 'Execution Overview', group: 'main.ops', sort: 2 },
   { key: 'apis', label: 'APIs', group: 'main.meta', sort: 1 },
   { key: 'redis-keys', label: 'Cache Design', group: 'main.meta', sort: 2 },
   { key: 'database-designs', label: 'Database Designs', group: 'main.meta', sort: 3 },

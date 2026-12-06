@@ -202,7 +202,7 @@ func (s *Store) migrateBase() error {
 		&model.KBBase{}, &model.KBIndex{}, &model.KBChange{},
 		&model.KBMaterialized{}, &model.KBSettings{}, &model.KBSchedule{},
 		&model.LLMProvider{}, &model.LLMProviderBinding{},
-		&model.ExecGovRun{}, &model.ExecGovEvent{}, // execution governance runs and events
+		&model.ExecGovRun{}, &model.ExecGovEvent{}, &model.ExecGovGrant{}, // execution governance runs, events and grants
 	)
 	if err != nil {
 		return fmt.Errorf("AutoMigrate: %w", err)
@@ -696,6 +696,7 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "defects", Label: "Defects", Group: "main.test", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		// main.ops: app_flow_releases
 		{Key: "releases", Label: "Releases", Group: "main.ops", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
+		{Key: "execgov-runs", Label: "Execution Overview", Group: "main.ops", Scope: "global", RequiredAction: "execgov:read", Sort: 2, Enabled: true},
 		// main.meta — the design block: apis → redis-keys → database-designs → enum-designs.
 		{Key: "apis", Label: "APIs", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "redis-keys", Label: "Cache Design", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},

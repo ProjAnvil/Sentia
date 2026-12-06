@@ -300,6 +300,7 @@ func (s *Server) beginScvExecGov(repoID int64, kind execgov.Kind) (*execgov.Hand
 		ID:             handle.ID(),
 		Kind:           string(kind),
 		RefID:          strconv.FormatInt(repoID, 10),
+		ProjectID:      s.projectOfRepo(repoID),
 		Status:         "running",
 		StartedAt:      now,
 		LastProgressAt: now,

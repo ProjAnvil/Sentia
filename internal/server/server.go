@@ -357,7 +357,11 @@ func (s *Server) Handler() *fiber.App {
 			return c.Next()
 		}
 		p := c.Path()
-		if p == "/api/auth/me" || p == "/api/onboarding" || strings.HasPrefix(p, "/api/chat") {
+		// Execution governance endpoints own their read gate via execgov grants;
+		// the generic feature:read gate must not hide the overview from a
+		// dedicated viewer or a project admin.
+		if p == "/api/auth/me" || p == "/api/onboarding" || strings.HasPrefix(p, "/api/chat") ||
+			strings.HasPrefix(p, "/api/execgov/") {
 			return c.Next()
 		}
 		// Paths like /apis accidentally caught by the group prefix match have no user injected; let them through to the SPA.
@@ -723,6 +727,9 @@ func (s *Server) Handler() *fiber.App {
 	api.Put("/execgov/policies", s.handlePutExecGovPolicies)
 	api.Get("/execgov/runs", s.handleListExecGovRuns)
 	api.Get("/execgov/runs/:id/events", s.handleListExecGovEvents)
+	api.Post("/execgov/runs/:id/stop", s.handleStopExecGovRun)
+	api.Get("/execgov/grants", s.handleListExecGovGrants)
+	api.Put("/execgov/grants", s.handlePutExecGovGrants)
 	// LLM provider registry (2026-12-05 spec §3.5): every route is admin-only
 	// inside its handler. Static segments are registered before /:id slots.
 	api.Get("/llm-providers", s.handleListLLMProviders)

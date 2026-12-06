@@ -6,7 +6,7 @@ export default {
     'test-cases': '测试用例', sprints: '版本规划', releases: '发布记录',
     chat: '聊天', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', 'document-parsing': '文档解析', org: '组织架构', permissions: '角色与权限',
-    execgov: '执行治理', 'chat-settings': '聊天设置',
+    execgov: '执行治理', 'chat-settings': '聊天设置', 'execgov-runs': '执行总览',
     projects: '项目管理', audit: '审计日志',
     // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
     home: 'Sentia 首页',
@@ -1972,5 +1972,19 @@ export default {
     save: '保存',
     saving: '保存中',
     saved: '执行治理设置已保存',
+  },
+  execgovOverview: {
+    title: '执行总览',
+    subtitle: '查看所有受治理的执行，按执行类型、状态和项目筛选；停止操作会立即取消运行中的上下文。',
+    running: '运行中', finished: '24h 完成', failed: '24h 失败', timeout: '24h 超时',
+    allKinds: '全部执行类型', allStatus: '全部状态', allProjects: '全部项目', projectId: '项目 ID',
+    id: '运行 ID', kind: '类型', project: '项目', status: '状态', started: '开始时间',
+    deadline: '截止时间', progress: '最后进度', reason: '结束原因', actions: '操作',
+    events: '事件', stop: '停止运行', stopping: '停止中…', stopped: '已发送停止请求',
+    stale: '疑似失联（服务重启后无心跳）', noRuns: '当前范围内没有执行记录',
+    refresh: '刷新', grantTitle: '访问授权', grantHint: '系统管理员可授予全局或项目权限；项目管理员只能授予自己管理的项目。',
+    scope: '范围', global: '全局', principal: '对象', role: '角色', user: '个人',
+    selectPrincipal: '选择角色或个人', userId: '用户 ID', read: '查看总览', stopRight: '停止执行',
+    grant: '授予', revoke: '撤销', grantSaved: '权限已更新', denied: '你没有查看执行总览的权限',
   },
 }

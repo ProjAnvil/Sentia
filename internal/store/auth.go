@@ -384,6 +384,28 @@ func (s *Store) AllowedAnyProject(u *model.User, action string) bool {
 	return n > 0
 }
 
+// IsProjectAdmin reports whether the user holds the platform project_admin
+// role (or is a system admin). The platform role owns the materials domain and
+// may delegate execution governance inside projects, but never globally.
+func (s *Store) IsProjectAdmin(u *model.User, projectID int64) bool {
+	if u == nil || projectID <= 0 {
+		return false
+	}
+	if u.IsAdmin || s.IsSysAdmin(u) {
+		return true
+	}
+	groups, err := s.GroupsOf(u.ID)
+	if err != nil {
+		return false
+	}
+	for _, group := range groups {
+		if group == "project_admin" {
+			return true
+		}
+	}
+	return false
+}
+
 // effectiveProjectRoles: the member row's Role plus the implicit "lead" overlay role when
 // the row designates a function lead (LeadGroup non-empty). Empty slice = non-member.
 func (s *Store) effectiveProjectRoles(userID, projectID int64) []string {
@@ -550,6 +572,18 @@ func (s *Store) EffectiveActions(u *model.User) []string {
 			set[a] = true
 		}
 	}
+	// Admin-issued execgov grants are project-scoped too; surface them so the
+	// frontend can enable the stop affordance without a second round trip.
+	projectAdmin := s.IsProjectAdminAny(u)
+	execGovActions := []string{ExecGovRead, ExecGovStop}
+	if projectAdmin {
+		execGovActions = append(execGovActions, ExecGovGrant)
+	}
+	for _, action := range execGovActions {
+		if projectAdmin || s.ExecGovAllowedAny(u, action) {
+			set[action] = true
+		}
+	}
 	out := make([]string, 0, len(set))
 	for a := range set {
 		out = append(out, a)
@@ -634,6 +668,12 @@ func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
 			if alt := altMenuAction[m.Key]; alt != "" && s.Allowed(u, alt) {
 				ok = true
 			}
+		}
+		// Admin-issued execgov grants and project-admin ownership reveal the
+		// overview menu even when the global role matrix has no matching row.
+		if !ok && m.RequiredAction == ExecGovRead &&
+			(s.ExecGovAllowedAny(u, ExecGovRead) || s.IsProjectAdminAny(u)) {
+			ok = true
 		}
 		if ok && !hidden[m.Key] {
 			out = append(out, m)

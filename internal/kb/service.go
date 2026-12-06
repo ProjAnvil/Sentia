@@ -76,7 +76,7 @@ func ResolverFor(root func(string) string) KBSResolver {
 // ChatModel. It never sorts the outcome and never refuses a changed-material
 // index — kbcli owns ranking and continued search.
 func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query, languageCode string) (result agenttools.KBSearchResult, retErr error) {
-	gov, govCtx, err := beginExecGovRun(ctx, s.st, execgov.KindKBQuery, strconv.FormatInt(projectID, 10))
+	gov, govCtx, err := beginExecGovRun(ctx, s.st, execgov.KindKBQuery, strconv.FormatInt(projectID, 10), projectID)
 	if err != nil {
 		return agenttools.KBSearchResult{}, err
 	}

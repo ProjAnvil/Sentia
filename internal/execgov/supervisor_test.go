@@ -55,6 +55,49 @@ func TestSupervisorWallClockTimeout(t *testing.T) {
 	}
 }
 
+func TestSupervisorCancelRunNotifiesOnce(t *testing.T) {
+	notified := make(chan Reason, 2)
+	h, err := NewSupervisor().Begin(BeginInput{
+		Ctx:    t.Context(),
+		Kind:   KindAgentRun,
+		RefID:  "cancel-test",
+		Policy: Policy{WallClock: time.Hour},
+		OnTerminate: func(reason Reason, _ error) {
+			notified <- reason
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !CancelRun(h.ID()) {
+		t.Fatal("active run was not cancelled")
+	}
+	select {
+	case <-h.Done():
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not close the run")
+	}
+	if h.Reason() != ReasonCancelled {
+		t.Fatalf("reason = %s, want %s", h.Reason(), ReasonCancelled)
+	}
+	select {
+	case reason := <-notified:
+		if reason != ReasonCancelled {
+			t.Fatalf("notified reason = %s, want %s", reason, ReasonCancelled)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("onTerminate was not called")
+	}
+	select {
+	case reason := <-notified:
+		t.Fatalf("duplicate termination notification: %s", reason)
+	default:
+	}
+	if CancelRun(h.ID()) {
+		t.Fatal("finished run must not be cancellable")
+	}
+}
+
 func TestSupervisorIdleTimeoutResetsOnProgress(t *testing.T) {
 	s := NewSupervisor()
 	h, err := s.Begin(BeginInput{

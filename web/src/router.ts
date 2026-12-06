@@ -54,6 +54,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'defects', component: () => import('./views/Defects.vue') },
       { path: 'sprints', component: () => import('./views/Sprints.vue') },
       { path: 'releases', component: () => import('./views/Releases.vue') },
+      { path: 'execgov/runs', component: () => import('./views/execgov/ExecutionOverview.vue') },
       { path: 'chat', component: () => import('./views/Chat.vue') },
       // Knowledge base page (sidebar IA §5): repo-grouped doc browsing (GET /kb aggregate)
       { path: 'knowledge-base', component: () => import('./views/KnowledgeBase.vue') },
@@ -77,9 +78,9 @@ const routes: RouteRecordRaw[] = [
           // KB settings (S4.4): catalog-driven view under the Settings AI group.
           { path: 'kb-config', component: () => import('./views/settings/KBConfig.vue') },
           { path: 'document-parsing', component: () => import('./views/settings/DocumentParsing.vue') },
-          { path: 'execgov', component: () => import('./views/settings/ExecutionGovernance.vue') },
           // Chat Settings (2026-12): admin-owned org-wide agent tool baseline.
           { path: 'chat', component: () => import('./views/settings/ChatSettings.vue') },
+          { path: 'execgov', component: () => import('./views/settings/ExecutionGovernance.vue') },
           { path: 'integrations', component: () => import('./views/settings/Integrations.vue') },
           // the three material sections moved to /materials/* — old deep links keep working via redirect
           { path: 'repos', redirect: '/materials/repos' },

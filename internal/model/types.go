@@ -1225,6 +1225,7 @@ func (LLMProviderBinding) TableName() string { return TableSysLLMProviderBinding
 const (
 	TableAppAgentExecGovRuns   = "app_agent_execgov_runs"
 	TableAppAgentExecGovEvents = "app_agent_execgov_events"
+	TableAppAgentExecGovGrants = "app_agent_execgov_grants"
 )
 
 // ExecGovRun is one governed execution, carrying the policy snapshot and the
@@ -1233,6 +1234,7 @@ type ExecGovRun struct {
 	ID                string     `json:"id" gorm:"primaryKey;size:64"`
 	Kind              string     `json:"kind" gorm:"size:64;index"`
 	RefID             string     `json:"ref_id" gorm:"size:128;index"`
+	ProjectID         int64      `json:"project_id" gorm:"index;default:0"`
 	Status            string     `json:"status" gorm:"size:32;index"`
 	StartedAt         time.Time  `json:"started_at"`
 	LastProgressAt    time.Time  `json:"last_progress_at"`
@@ -1260,3 +1262,20 @@ type ExecGovEvent struct {
 }
 
 func (ExecGovEvent) TableName() string { return TableAppAgentExecGovEvents }
+
+// ExecGovGrant is one admin-issued overview/stop right for a role or a single
+// user. scope=global uses project_id=0; scope=project is valid only with a
+// project id. allowed=false rows are never stored (absence means deny).
+type ExecGovGrant struct {
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Scope         string    `json:"scope" gorm:"size:16;not null;uniqueIndex:idx_execgov_grant,priority:1"`
+	ProjectID     int64     `json:"project_id" gorm:"not null;default:0;uniqueIndex:idx_execgov_grant,priority:2"`
+	PrincipalType string    `json:"principal_type" gorm:"size:16;not null;uniqueIndex:idx_execgov_grant,priority:3"`
+	PrincipalRole string    `json:"principal_role,omitempty" gorm:"size:64;uniqueIndex:idx_execgov_grant,priority:4"`
+	UserID        int64     `json:"user_id,omitempty" gorm:"uniqueIndex:idx_execgov_grant,priority:5"`
+	Action        string    `json:"action" gorm:"size:32;not null;uniqueIndex:idx_execgov_grant,priority:6"`
+	Allowed       bool      `json:"allowed,omitempty" gorm:"-"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (ExecGovGrant) TableName() string { return TableAppAgentExecGovGrants }

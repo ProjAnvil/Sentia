@@ -20,7 +20,7 @@ type govRun struct {
 }
 
 // beginExecGovRun starts one governed kbcli operation and returns its context.
-func beginExecGovRun(ctx context.Context, st *store.Store, kind execgov.Kind, refID string) (*govRun, context.Context, error) {
+func beginExecGovRun(ctx context.Context, st *store.Store, kind execgov.Kind, refID string, projectID int64) (*govRun, context.Context, error) {
 	provider := execgov.NewSettingsProvider(st)
 	policy := provider.Policy(kind)
 	handle, err := execgov.NewSupervisor().Begin(execgov.BeginInput{
@@ -44,6 +44,7 @@ func beginExecGovRun(ctx context.Context, st *store.Store, kind execgov.Kind, re
 		ID:             handle.ID(),
 		Kind:           string(kind),
 		RefID:          refID,
+		ProjectID:      projectID,
 		Status:         "running",
 		StartedAt:      now,
 		LastProgressAt: now,

@@ -13,6 +13,15 @@ var (
 	ErrWallClockTimeout = errors.New("execgov: wall clock timeout")
 	// ErrIdleTimeout is the cause of an idle termination.
 	ErrIdleTimeout = errors.New("execgov: idle timeout")
+	// ErrCancelled is the cause of an operator-requested stop.
+	ErrCancelled = errors.New("execgov: cancelled by operator")
+)
+
+// Active handles live only in this process. A restart leaves the persisted run
+// row in "running"; the UI must treat a stale last_progress_at as lost.
+var (
+	activeMu sync.Mutex
+	active   = map[string]*Handle{}
 )
 
 // Reason is the terminal classification of one governed run.
@@ -75,6 +84,8 @@ type Handle struct {
 	lastProgress time.Time
 	lastDetail   string
 	closed       bool
+	notified     bool
+	onTerminate  func(Reason, error)
 }
 
 // Begin starts supervision. A zero policy falls back to the shipped default.
@@ -100,7 +111,11 @@ func (s *Supervisor) Begin(in BeginInput) (*Handle, error) {
 		done:         make(chan struct{}),
 		metadata:     in.Metadata,
 		lastProgress: now,
+		onTerminate:  in.OnTerminate,
 	}
+	activeMu.Lock()
+	active[h.id] = h
+	activeMu.Unlock()
 	if h.metadata == nil {
 		h.metadata = map[string]any{}
 	}
@@ -170,9 +185,6 @@ func (h *Handle) terminate(reason Reason, cause error, onTerminate func(Reason, 
 	h.reason = reason
 	h.cause = cause
 	h.mu.Unlock()
-	if onTerminate != nil {
-		go onTerminate(reason, cause)
-	}
 	h.cancel(cause)
 	h.close(reason, cause, map[string]any{"cause": cause.Error()})
 }
@@ -262,5 +274,52 @@ func (h *Handle) close(reason Reason, cause error, metadata map[string]any) erro
 		"metadata": h.metadata,
 	})
 	close(h.done)
+	activeMu.Lock()
+	delete(active, h.id)
+	activeMu.Unlock()
+	h.notify(reason, cause)
 	return err
+}
+
+func (h *Handle) notify(reason Reason, cause error) {
+	h.mu.Lock()
+	if h.notified {
+		h.mu.Unlock()
+		return
+	}
+	h.notified = true
+	cb := h.onTerminate
+	h.mu.Unlock()
+	if cb != nil {
+		go cb(reason, cause)
+	}
+}
+
+// Cancel requests an operator stop. The monitor observes the cancelled
+// context and closes the run with ReasonCancelled, notifying the caller once.
+func (h *Handle) Cancel() error {
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	if closed {
+		return nil
+	}
+	if err := h.Emit("system", "cancel_requested", map[string]any{"reason": string(ReasonCancelled)}); err != nil {
+		return err
+	}
+	h.cancel(ErrCancelled)
+	return nil
+}
+
+// CancelRun stops one in-process governed run by id. False means the run is
+// absent (already finished or owned by another process).
+func CancelRun(id string) bool {
+	activeMu.Lock()
+	h := active[id]
+	activeMu.Unlock()
+	if h == nil {
+		return false
+	}
+	_ = h.Cancel()
+	return true
 }
