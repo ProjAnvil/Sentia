@@ -56,12 +56,18 @@ const (
 // Guarded by Server.embedModelMu; Err is write-once and shared by copies
 // safely.
 type modelDownloadSlot struct {
-	State   string    `json:"state"`
-	Model   string    `json:"model"`
-	Bytes   int64     `json:"bytes"`
-	Total   int64     `json:"total,omitempty"`
-	Err     *scanErr  `json:"error,omitempty"`
-	Started time.Time `json:"-"`
+	Kind       string    `json:"kind,omitempty"`
+	State      string    `json:"state"`
+	Model      string    `json:"model"`
+	Dir        string    `json:"dir,omitempty"`
+	Bytes      int64     `json:"bytes"`
+	Total      int64     `json:"total,omitempty"`
+	Phase      string    `json:"phase,omitempty"`
+	File       string    `json:"file,omitempty"`
+	FilesDone  int       `json:"files_done,omitempty"`
+	FilesTotal int       `json:"files_total,omitempty"`
+	Err        *scanErr  `json:"error,omitempty"`
+	Started    time.Time `json:"-"`
 }
 
 // modelDownloadView is the served slot shape plus the serve-time derived

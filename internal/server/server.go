@@ -50,6 +50,7 @@ import (
 type Server struct {
 	St            *store.Store
 	KB            kb.StatusService      // KB status/sync/rebuild service; nil in tests that do not use KB endpoints
+	KBModels      KBModelService        // kbcli model provisioning; nil in tests that do not download models
 	KBSearch      agenttools.KBSearcher // retrieval seam shared by MCP and chat turns; nil when no engine is wired
 	Vault         *secrets.Vault
 	Engine        *workflow.Engine
@@ -100,6 +101,14 @@ type Server struct {
 	embedModelMu   sync.Mutex
 	embedModelSlot *modelDownloadSlot
 	embedModelLoad embedModelLoader
+	// kbModelMu guards the kbcli v0.6 provisioning slot. One job per process;
+	// the slot carries its model kind so GET can poll either kind while a
+	// different kind's status comes from the engine's shared state file.
+	kbModelMu   sync.Mutex
+	kbModelSlot *modelDownloadSlot
+	// kbModelEnsure is the provisioning seam. nil means the engine's own
+	// kind-aware EnsureModel; tests swap a scripted function so no network is used.
+	kbModelEnsure modelEnsureFunc
 	// pluginJobs tracks in-flight background catalog fetches and plugin
 	// installs. Keys are "registry:<id>" / "plugin:<id>"; one job per target.
 	// The DB status is the durable truth; this map only prevents duplicate
@@ -441,6 +450,10 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/kb/discover", s.handleKBDiscover)
 	// Settings screen: catalog-driven view of system defaults, project overrides
 	// and host locks. Read-only (feature:read); no index work happens here.
+	// kbcli model provisioning (Settings → Knowledge base → Models): GET is the
+	// always-200 poll, POST starts one download behind kb:write.
+	api.Get("/kb/models", s.handleKBModelProgress)
+	api.Post("/kb/models", s.handleKBModelEnsure)
 	api.Get("/kb/config/schema", s.handleKBConfigSchema)
 	// KB configuration writes live on their own gated surfaces: system kb.*
 	// defaults are admin-only, project overrides require kb:write. The generic

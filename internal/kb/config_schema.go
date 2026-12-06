@@ -10,19 +10,19 @@ import (
 // screen renders. The catalog shape itself comes from engine.SettingCatalog()
 // and is never restated here.
 type SettingView struct {
-	Key            string   `json:"key"`
-	Group          string   `json:"group"`
-	Kind           string   `json:"kind"`
-	Min            float64  `json:"min"`
-	Max            float64  `json:"max"`
-	Step           float64  `json:"step"`
-	Options        []string `json:"options"`
-	IndexAffecting bool     `json:"index_affecting"`
-	Default        string   `json:"default"`
-	SystemDefault  string   `json:"system_default"`
-	ProjectOverride string  `json:"project_override"`
-	Effective       string  `json:"effective"`
-	LockedReason    string  `json:"locked_reason"`
+	Key             string   `json:"key"`
+	Group           string   `json:"group"`
+	Kind            string   `json:"kind"`
+	Min             float64  `json:"min"`
+	Max             float64  `json:"max"`
+	Step            float64  `json:"step"`
+	Options         []string `json:"options"`
+	IndexAffecting  bool     `json:"index_affecting"`
+	Default         string   `json:"default"`
+	SystemDefault   string   `json:"system_default"`
+	ProjectOverride string   `json:"project_override"`
+	Effective       string   `json:"effective"`
+	LockedReason    string   `json:"locked_reason"`
 }
 
 // LockView is a typed host lock. A lock with a Setting key marks a catalog
@@ -35,7 +35,7 @@ type LockView struct {
 
 // ConfigSchema is the read-only payload behind GET /api/kb/config/schema.
 type ConfigSchema struct {
-	ProjectID int64        `json:"project_id"`
+	ProjectID int64         `json:"project_id"`
 	Settings  []SettingView `json:"settings"`
 	Locks     []LockView    `json:"locks"`
 }

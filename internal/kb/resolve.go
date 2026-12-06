@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strconv"
 
@@ -12,6 +13,15 @@ import (
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
+
+// ensureDocsRoot creates the system-owned docs directory on first use. The
+// docs KB is virtual until feature rows are materialized into it, so a fresh
+// data dir has no folder. The engine rejects a missing root before it reads
+// any other KB in the request, which also blocks status and sync for bases
+// the user added. Creating it here keeps every engine path valid.
+func ensureDocsRoot(root string) error {
+	return os.MkdirAll(root, 0o755)
+}
 
 // KBsForProject builds the engine input for one project: the registered docs
 // KB first, then every directory the project added, in id order. Each KB owns
@@ -28,6 +38,9 @@ func KBsForProject(st *store.Store, root func(string) string, projectID int64) (
 		projectKey = fmt.Sprintf("P%04d", projectID)
 	}
 	docsRoot := filepath.Join(root(projectKey), "docs")
+	if err := ensureDocsRoot(docsRoot); err != nil {
+		return nil, err
+	}
 	docsIndex, err := st.GetOrCreateKBIndex(docsRoot, projectID, "docs")
 	if err != nil {
 		return nil, err
@@ -81,6 +94,9 @@ func ResolveKBForProject(st *store.Store, projectID, id int64) (engine.KB, model
 	}
 	var index model.KBIndex
 	if err := st.DB().Where("id = ? AND kind = ? AND root_project_id = ?", -id, "docs", projectID).First(&index).Error; err != nil {
+		return engine.KB{}, model.KBIndex{}, err
+	}
+	if err := ensureDocsRoot(index.RootPath); err != nil {
 		return engine.KB{}, model.KBIndex{}, err
 	}
 	return engine.KB{

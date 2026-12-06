@@ -21,7 +21,7 @@ async function projectIdOf(page: Page): Promise<number> {
 async function openPage(page: Page, user: { email: string; password: string }) {
   await login(page, user)
   await page.goto(`/knowledge-base?project=${PROJECT_KEY}`)
-  await expect(page.locator('section[aria-label="知识库管理"]')).toBeVisible()
+  await expect(page.locator('section[aria-label="项目知识库"]')).toBeVisible()
 }
 
 async function addIndexedBase(page: Page, h: Record<string, string>, projectId: number, files: number) {
@@ -47,7 +47,7 @@ async function addIndexedBase(page: Page, h: Record<string, string>, projectId: 
   // The list was rendered before the API added the base; reload so the row and
   // its rebuild button exist in the DOM.
   await page.reload()
-  await expect(page.locator('section[aria-label="知识库管理"]')).toBeVisible()
+  await expect(page.locator('section[aria-label="项目知识库"]')).toBeVisible()
   return { root, base }
 }
 

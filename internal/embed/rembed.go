@@ -240,9 +240,10 @@ func validHubShardName(name string) bool {
 	return name != "" && !strings.ContainsAny(name, `/\`) && !strings.Contains(name, "..")
 }
 
-// rembedCacheDir mirrors rembed's hub.CacheDir ($REMBED_CACHE, else the user
-// cache dir + /rembed).
-func rembedCacheDir() (string, error) {
+// CacheDir resolves the shared rembed model cache: $REMBED_CACHE, else the
+// user cache dir + /rembed. Hosts opening a kbcli engine pass this root so
+// engine downloads and Sentia's own embedder load see the same files.
+func CacheDir() (string, error) {
 	if env := os.Getenv("REMBED_CACHE"); env != "" {
 		return env, nil
 	}
@@ -252,6 +253,9 @@ func rembedCacheDir() (string, error) {
 	}
 	return filepath.Join(base, "rembed"), nil
 }
+
+// rembedCacheDir keeps the local name used by the download path.
+func rembedCacheDir() (string, error) { return CacheDir() }
 
 // fetchHubFile downloads one file into dir unless it is already cached
 // (returning the cached size), atomically (tmp + rename under rembed's

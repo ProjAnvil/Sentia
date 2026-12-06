@@ -26,6 +26,8 @@ package errcode
 // registered. The API-surface freeze (ADR 0006, 2026-11-17) appends the two
 // router-level generic codes (+2): 71 + 2 = 73 registered. The org-chart batch
 // (2026-11-20) appends the ORG_ family (+7): 73 + 7 = 80 registered.
+// The kbcli v0.6 model provisioning (2026-12-06) appends the download-failure
+// code (+1): 91 + 1 = 92 registered.
 //
 // Two codes have alternate message variants listed in the spec (registered
 // template = first variant; alternates are passed as args at the noted sites):
@@ -189,6 +191,9 @@ const (
 	KB_ENGINE_UNAVAILABLE Code = "KB_ENGINE_UNAVAILABLE"
 	KB_INDEX_FAILED       Code = "KB_INDEX_FAILED"
 	KB_SETTINGS_INVALID   Code = "KB_SETTINGS_INVALID"
+	// kbcli v0.6 provisioning: an async model download failed after it
+	// started. The code rides the GET /api/kb/models error field.
+	KB_MODEL_DOWNLOAD_FAILED Code = "KB_MODEL_DOWNLOAD_FAILED"
 )
 
 func init() {
@@ -509,4 +514,8 @@ func init() {
 	Register(KB_ENGINE_UNAVAILABLE, 503, "knowledge base engine unavailable")
 	Register(KB_INDEX_FAILED, 500, "knowledge base index failed")
 	Register(KB_SETTINGS_INVALID, 400, "invalid knowledge base settings")
+	// server/kb_model_handlers.go settles a failed model download with this
+	// code. The download is async, so the code rides the GET /api/kb/models
+	// error field with the engine's failure text.
+	Register(KB_MODEL_DOWNLOAD_FAILED, 500, "kbcli model download failed: {err}")
 }

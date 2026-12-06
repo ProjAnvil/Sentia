@@ -34,19 +34,19 @@ func TestKBConfigSchemaEndpoint(t *testing.T) {
 	}
 
 	type settingRow struct {
-		Key            string   `json:"key"`
-		Group          string   `json:"group"`
-		Kind           string   `json:"kind"`
-		Min            float64  `json:"min"`
-		Max            float64  `json:"max"`
-		Step           float64  `json:"step"`
-		Options        []string `json:"options"`
-		IndexAffecting bool     `json:"index_affecting"`
-		Default        string   `json:"default"`
-		SystemDefault  string   `json:"system_default"`
-		ProjectOverride string `json:"project_override"`
-		Effective       string `json:"effective"`
-		LockedReason    string `json:"locked_reason"`
+		Key             string   `json:"key"`
+		Group           string   `json:"group"`
+		Kind            string   `json:"kind"`
+		Min             float64  `json:"min"`
+		Max             float64  `json:"max"`
+		Step            float64  `json:"step"`
+		Options         []string `json:"options"`
+		IndexAffecting  bool     `json:"index_affecting"`
+		Default         string   `json:"default"`
+		SystemDefault   string   `json:"system_default"`
+		ProjectOverride string   `json:"project_override"`
+		Effective       string   `json:"effective"`
+		LockedReason    string   `json:"locked_reason"`
 	}
 	type lockRow struct {
 		Reason    string `json:"reason"`

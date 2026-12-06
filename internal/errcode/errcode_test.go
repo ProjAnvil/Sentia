@@ -139,6 +139,8 @@ var specTable = []struct {
 	{"KB_ENGINE_UNAVAILABLE", 503, "knowledge base engine unavailable"},
 	{"KB_INDEX_FAILED", 500, "knowledge base index failed"},
 	{"KB_SETTINGS_INVALID", 400, "invalid knowledge base settings"},
+	// kbcli v0.6 model provisioning: async download failure.
+	{"KB_MODEL_DOWNLOAD_FAILED", 500, "kbcli model download failed: {err}"},
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
@@ -149,12 +151,12 @@ var specTable = []struct {
 // 2 design-auto-perception perceive-batch rows + 1 design-auto-perception
 // confirm-batch row + 2 API-surface-freeze generic rows + 4 PRD multiformat
 // document-file rows + 7 ORG_ org-chart rows + 3 chat-attachment rows + 3 KB_
-// engine integration rows),
+// engine integration rows + 1 KB model download row),
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 91 {
-		t.Fatalf("hardcoded spec table must hold 91 codes, got %d", len(specTable))
+	if len(specTable) != 92 {
+		t.Fatalf("hardcoded spec table must hold 92 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

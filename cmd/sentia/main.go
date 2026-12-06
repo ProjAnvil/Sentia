@@ -193,6 +193,7 @@ func serve(addr, dataDir string) {
 	// Outbox polling started above remains the crash-recovery path.
 	startKBPostCommitObserver(st, sched, processCtx, rootByProject)
 	srv.KB = kbSvc
+	srv.KBModels = engineSvc
 	srv.KBSearch = kbSvc
 	bot.KB = kbSvc
 	// Rebuild the graph after Knot table creation and legacy API migration (at first startup graph.New precedes engine table creation/migration).

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// S4.3 — the kbcli management surface on the knowledge base page. The legacy
-// four-document code-KB view stays; this spec pins the new sections (project
-// KB list, add, discovery, index status), the right-side detail subpage and
-// the permission gates. All assertions/messages are English; Chinese strings
-// are UI copy from the locale dictionaries.
+// S4.3 — the knowledge base page has one model: project kbcli bases.
+// SCV analysis directories are addable bases; the standalone repo four-doc
+// browser is not part of this page. Assertions/messages are English; Chinese
+// strings are UI copy from the locale dictionaries.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -59,8 +58,6 @@ const status = (kb: string, over: Record<string, any> = {}) => ({
 
 const bases = [base(1), base(2)]
 const statuses = [status('base-1'), status('base-2', { status: 'has_updates', changed_files: 3 })]
-// Per-test overrides for the docs pseudo-base fixture. Defaults stay unchanged so
-// every existing assertion keeps its original data set.
 let basesPayload = bases
 let statusesPayload = statuses
 let intervalMinutes = 5
@@ -76,26 +73,27 @@ const scv = {
   analysis: '/home/me/.scv/analysis',
   repos_dir: '/home/me/.scv/repos',
   repos: [],
-  sources: [],
+  sources: [{
+    home: '/home/me/.scv',
+    analysis: '/home/me/.scv/analysis',
+    repos_dir: '/home/me/.scv/repos',
+    repos: [],
+  }],
 }
 
 function getImpl(url: string, config: any = {}) {
   const pid = config?.params?.project_id ?? 1
-  if (url === '/kb') return Promise.resolve({ data: [{ repo_id: 1, repo_name: 'core', docs: [{ kind: 'README', content: '# core' }] }] })
-  if (url === '/repos') return Promise.resolve({ data: [{ id: 1, name: 'core', project_id: pid, project_name: 'P1' }] })
   if (url === '/projects') return Promise.resolve({ data: [{ id: 1, key: 'P0001', name: 'P1' }] })
   if (url === '/kb/bases') return Promise.resolve({ data: basesPayload })
   if (url === '/kb/status') return Promise.resolve({ data: { statuses: statusesPayload, interval_minutes: intervalMinutes } })
   if (url === '/kb/discover') return Promise.resolve({ data: { candidates } })
   if (url === '/repos/scv') return Promise.resolve({ data: scv })
+  void pid
   return Promise.resolve({ data: [] })
 }
 
-function mountPage(kbPayload: any = [{ repo_id: 1, repo_name: 'core', docs: [{ kind: 'README', content: '# core' }] }]) {
-  apiGet.mockImplementation((url: string, config: any = {}) => {
-    if (url === '/kb') return Promise.resolve({ data: kbPayload })
-    return getImpl(url, config)
-  })
+function mountPage() {
+  apiGet.mockImplementation(getImpl)
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuth()
@@ -122,18 +120,38 @@ beforeEach(() => {
   confirmMock.mockResolvedValue(true)
 })
 
-describe('S4.3 knowledge base management sections', () => {
-  it('renders the four management sections alongside the legacy document view', async () => {
+describe('knowledge base single model', () => {
+  it('renders management sections without the standalone code-document view', async () => {
     const w = mountPage()
     await flushPromises()
-    expect(section(w, '知识库管理').exists(), 'management section is rendered').toBe(true)
+    expect(section(w, '项目知识库').exists(), 'management section is rendered').toBe(true)
     expect(section(w, '当前项目知识库').exists(), 'project base list is rendered').toBe(true)
     expect(section(w, '添加知识库').exists(), 'add section is rendered').toBe(true)
     expect(section(w, '发现的知识库').exists(), 'discovery section is rendered').toBe(true)
     expect(section(w, '索引状态').exists(), 'index status section is rendered').toBe(true)
-    expect(w.text(), 'legacy four-document view stays').toContain('core')
+    expect(w.text(), 'no code-document tab').not.toContain('代码库文档')
+    expect(w.find('input[type="search"]').exists(), 'no code-document search').toBe(false)
+    expect(w.find('nav[aria-label="代码库列表"]').exists(), 'no repo navigation').toBe(false)
+    w.unmount()
+  })
+
+  it('does not fetch the standalone repo four-document aggregate', async () => {
+    const w = mountPage()
+    await flushPromises()
+    expect(apiGet.mock.calls.some(([u]: any[]) => u === '/kb'), 'no /kb aggregate call').toBe(false)
+    expect(apiGet.mock.calls.some(([u]: any[]) => u === '/repos'), 'no /repos aggregate call').toBe(false)
     expect(apiGet.mock.calls.some(([u]: any[]) => u === '/kb/bases'), 'bases are fetched').toBe(true)
     expect(apiGet.mock.calls.some(([u]: any[]) => u === '/kb/status'), 'statuses are fetched').toBe(true)
+    w.unmount()
+  })
+
+  it('shows a project prompt when no project is selected', async () => {
+    currentProjectId.value = 0
+    currentProjectKey.value = ''
+    const w = mountPage()
+    await flushPromises()
+    expect(w.text(), 'project prompt is shown').toContain('请选择项目')
+    expect(section(w, '当前项目知识库').exists(), 'base list is hidden').toBe(false)
     w.unmount()
   })
 
@@ -172,7 +190,7 @@ describe('S4.3 knowledge base management sections', () => {
     w.unmount()
   })
 
-  it('adds a base from the local form and from the SCV analysis card without building an index', async () => {
+  it('adds a base from the local form without building an index', async () => {
     const w = mountPage()
     await flushPromises()
     const add = section(w, '添加知识库')
@@ -187,6 +205,20 @@ describe('S4.3 knowledge base management sections', () => {
       { project_id: 1, name: 'new-kb', root: '/tmp/new-kb', origin: 'manual' },
     ])
     expect(apiPost.mock.calls.some(([u]: any[]) => u === '/kb/index'), 'adding does not build an index').toBe(false)
+    w.unmount()
+  })
+
+  it('adds an SCV analysis directory as a knowledge base', async () => {
+    const w = mountPage()
+    await flushPromises()
+    const add = section(w, '添加知识库')
+    expect(add.text(), 'SCV path is listed').toContain('/home/me/.scv/analysis')
+    await add.findAll('button').find((b: any) => b.text().includes('添加'))!.trigger('click')
+    await flushPromises()
+    expect(apiPost.mock.calls.at(-1), 'SCV analysis is added as a base').toEqual([
+      '/kb/bases',
+      { project_id: 1, name: 'analysis', root: '/home/me/.scv/analysis', origin: 'scv' },
+    ])
     w.unmount()
   })
 
@@ -223,18 +255,13 @@ describe('S4.3 knowledge base management sections', () => {
   })
 
   it('gates write actions for read-only users through DeniedButton', async () => {
-    const w = mountPage()
-    await flushPromises()
-    const pinia = (w.vm as any).$pinia
-    void pinia
-    // remount with a read-only user: the page computes gates from the store at render time
-    w.unmount()
-    const p2 = createPinia()
-    setActivePinia(p2)
+    mountPage().unmount()
+    const pinia = createPinia()
+    setActivePinia(pinia)
     useAuth().user = { is_admin: false }
     useAuth().grantedActions = ['feature:read']
     apiGet.mockImplementation(getImpl)
-    const ro = mount(KnowledgeBase, { global: { plugins: [i18n, p2] } })
+    const ro = mount(KnowledgeBase, { global: { plugins: [i18n, pinia] } })
     await flushPromises()
     const actions = section(ro, '当前项目知识库').findAll('button').filter((b: any) =>
       ['建索引', '更新', '重建', '移除'].some((a) => b.text().includes(a)),
@@ -255,7 +282,7 @@ describe('S4.3 knowledge base management sections', () => {
     const list = section(w, '当前项目知识库')
     const row = list.findAll('tr').find((tr: any) => tr.text().includes('docs'))!
     expect(row.attributes('data-kb-id'), 'the docs row carries the negative pseudo-base id').toBe('-5')
-    expect(row.text(), 'the docs row shows the engine status, not a base-N fallback').toContain('有更新')
+    expect(row.text(), 'the docs row shows the engine status').toContain('有更新')
     const actions = row.findAll('button').map((b: any) => b.text())
     expect(actions.some((a: string) => a.includes('建索引')), 'docs offers a build action').toBe(true)
     expect(actions.some((a: string) => a.includes('重建')), 'docs offers a rebuild action').toBe(true)
@@ -281,13 +308,13 @@ describe('S4.3 knowledge base management sections', () => {
     intervalMinutes = 7
     const w = mountPage()
     await flushPromises()
-    const status = section(w, '索引状态')
-    const input = status.find('input[aria-label="检查间隔（分钟）"]')
+    const statusSection = section(w, '索引状态')
+    const input = statusSection.find('input[aria-label="检查间隔（分钟）"]')
     expect(input.exists(), 'schedule input is rendered').toBe(true)
     expect((input.element as HTMLInputElement).value, 'schedule starts from GET /kb/status').toBe('7')
 
     await input.setValue('15')
-    await status.findAll('button').find((b: any) => b.text().includes('保存间隔'))!.trigger('click')
+    await statusSection.findAll('button').find((b: any) => b.text().includes('保存间隔'))!.trigger('click')
     await flushPromises()
     expect(apiPut.mock.calls.at(-1), 'schedule save uses the current project id').toEqual([
       '/kb/schedule',
@@ -330,20 +357,9 @@ describe('S4.3 knowledge base management sections', () => {
     w.unmount()
   })
 
-  it('keeps KB management usable when no code repo exists', async () => {
-    const w = mountPage([])
-    await flushPromises()
-    expect(section(w, '知识库管理').exists(), 'management stays visible without repos').toBe(true)
-    expect(section(w, '添加知识库').exists(), 'add section stays visible without repos').toBe(true)
-    expect(w.text(), 'repo guide still shows').toContain('在代码库页对代码库执行感知索引')
-    expect(w.find('[data-testid="standalone-kb-create"]').exists(), 'standalone form is available').toBe(true)
-    w.unmount()
-  })
-
   it('renders the standalone KB form and creates without a path', async () => {
     const w = mountPage()
     await flushPromises()
-    expect(section(w, '知识库管理').exists(), 'management section is rendered').toBe(true)
     expect(w.text(), 'standalone form hint is shown').toContain('无需接入代码库')
 
     const nameInput = w.find('[data-testid="standalone-kb-name"]')

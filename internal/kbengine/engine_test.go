@@ -1,6 +1,12 @@
 package kbengine
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	kbmodel "github.com/ProjAnvil/kbcli/engine/model"
+)
 
 func TestOpenEmptyCacheDirAndClose(t *testing.T) {
 	svc, err := Open("", 0)
@@ -28,6 +34,85 @@ func TestOpenNormalizesNegativeWorkers(t *testing.T) {
 	}
 	if err := svc.Close(); err != nil {
 		t.Errorf("Close after negative workers: %v, want nil", err)
+	}
+}
+
+func TestModelSpecCoversBothKinds(t *testing.T) {
+	svc, err := Open(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	embedSpec, err := svc.ModelSpec(kbmodel.Embedder, "BAAI/bge-m3", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEmbedDir := filepath.Join(svc.cacheDir, "BAAI--bge-m3")
+	if embedSpec.Kind != kbmodel.Embedder || embedSpec.Ref != "BAAI/bge-m3" || embedSpec.Dir != wantEmbedDir {
+		t.Fatalf("embedder spec = %+v, want dir %q", embedSpec, wantEmbedDir)
+	}
+
+	rerankSpec, err := svc.ModelSpec(kbmodel.Reranker, "ms-marco-MiniLM-L-6-v2", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRerankDir := filepath.Join(svc.cacheDir, "rerank", "ms-marco-MiniLM-L-6-v2")
+	if rerankSpec.Kind != kbmodel.Reranker || rerankSpec.Ref != "ms-marco-MiniLM-L-6-v2" || rerankSpec.Dir != wantRerankDir {
+		t.Fatalf("reranker spec = %+v, want dir %q", rerankSpec, wantRerankDir)
+	}
+
+	custom, err := svc.ModelSpec(kbmodel.Reranker, "org/cross-encoder", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.Ref != "org/cross-encoder" || !filepath.IsAbs(custom.Dir) {
+		t.Fatalf("custom reranker spec = %+v, want an absolute dir", custom)
+	}
+	if _, err := svc.ModelSpec(kbmodel.Reranker, "../bad", ""); err == nil {
+		t.Fatal("a parent-segment reranker ref must be refused")
+	}
+}
+
+func TestDownloadStateWriterAndModelStatus(t *testing.T) {
+	svc, err := Open(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+	spec := kbmodel.Spec{
+		Kind: kbmodel.Reranker, Ref: "ms-marco-MiniLM-L-6-v2",
+		Dir: filepath.Join(svc.cacheDir, "rerank", "ms-marco-MiniLM-L-6-v2"),
+	}
+
+	writer := &downloadStateWriter{path: svc.stateFile, spec: spec}
+	writer.write(kbmodel.Progress{
+		Kind: kbmodel.Reranker, Phase: "downloading", File: "model.onnx",
+		Downloaded: 3, Total: 6,
+	})
+	state, err := kbmodel.ReadState(svc.stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.State != "downloading" || state.File != "model.onnx" || state.Downloaded != 3 || state.Total != 6 {
+		t.Fatalf("state = %+v, want downloading progress", state)
+	}
+	statuses, err := svc.ModelStatus(spec)
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("ModelStatus = %+v, %v", statuses, err)
+	}
+	if statuses[0].State != "downloading" || statuses[0].Percent != 50 {
+		t.Fatalf("status = %+v, want downloading at 50%%", statuses[0])
+	}
+
+	writer.fail()
+	state, err = kbmodel.ReadState(svc.stateFile)
+	if err != nil || state.State != "incomplete" {
+		t.Fatalf("failed state = %+v, %v", state, err)
+	}
+	writer.clear()
+	if _, err := os.Stat(svc.stateFile); !os.IsNotExist(err) {
+		t.Fatalf("state file still exists after clear: %v", err)
 	}
 }
 

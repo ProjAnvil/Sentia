@@ -168,3 +168,55 @@ export const verifyKB = (projectId: number) =>
 
 export const materializeKB = (projectId: number) =>
   api.post<KBMaterializeResult>('/kb/materialize', { project_id: projectId })
+
+// kbcli v0.6 model provisioning: GET is always 200 with one kind's slot
+// state, POST starts one background download. Embedder refs are org/name Hub
+// ids or local dirs; reranker refs are a bare cross-encoder name or org/name.
+export type KBModelKind = 'embedder' | 'reranker'
+
+export interface KBModelSlot {
+  kind?: KBModelKind
+  state: 'idle' | 'downloading' | 'done' | 'failed'
+  model: string
+  dir?: string
+  bytes: number
+  total?: number
+  percent?: number
+  phase?: string
+  file?: string
+  files_done?: number
+  files_total?: number
+  error?: { code: string; message: string }
+}
+
+export interface KBModelQuery {
+  kind: KBModelKind
+  projectId?: number
+  model?: string
+  dir?: string
+}
+
+export interface KBModelEnsureInput extends KBModelQuery {
+  model: string
+}
+
+export interface KBModelEnsureResult {
+  accepted: boolean
+  kind: KBModelKind
+  model: string
+  dir: string
+}
+
+export const getKBModelSlot = ({ kind, projectId, model, dir }: KBModelQuery) =>
+  api.get<KBModelSlot>('/kb/models', {
+    params: { kind, project_id: projectId || undefined, model, dir },
+    _silent: true,
+  })
+
+export const ensureKBModel = ({ kind, model, dir, projectId }: KBModelEnsureInput) =>
+  api.post<KBModelEnsureResult>('/kb/models', {
+    kind,
+    model,
+    dir,
+    project_id: projectId || undefined,
+  })

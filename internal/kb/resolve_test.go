@@ -2,6 +2,7 @@ package kb
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -149,5 +150,47 @@ func TestResolveKBsForProject(t *testing.T) {
 	}
 	if docsIndex.RootPath != wantDocsRoot {
 		t.Fatalf("docs index root = %q, want %q", docsIndex.RootPath, wantDocsRoot)
+	}
+}
+
+func TestKBsForProjectCreatesDocsRootOnFirstUse(t *testing.T) {
+	st, err := store.OpenPlain(t.TempDir()+"/docs-root.db", nil)
+	if err != nil {
+		t.Fatalf("OpenPlain: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	project := &model.Project{Key: "P0001", Name: "Fresh"}
+	if err := st.CreateProject(project); err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	storage := t.TempDir()
+	rootOf := func(key string) string { return filepath.Join(storage, "kb", key) }
+	docsRoot := filepath.Join(rootOf(project.Key), "docs")
+	if _, err := os.Stat(docsRoot); !os.IsNotExist(err) {
+		t.Fatalf("docs root must not exist before first resolve: %v", err)
+	}
+
+	kbs, err := KBsForProject(st, rootOf, project.ID)
+	if err != nil {
+		t.Fatalf("KBsForProject: %v", err)
+	}
+	if len(kbs) == 0 || kbs[0].ID != "docs" || kbs[0].Root != docsRoot {
+		t.Fatalf("first KB = %+v, want docs at %s", kbs[0], docsRoot)
+	}
+	fi, err := os.Stat(docsRoot)
+	if err != nil {
+		t.Fatalf("docs root not created: %v", err)
+	}
+	if !fi.IsDir() {
+		t.Fatalf("docs root %s is not a directory", docsRoot)
+	}
+
+	var docsIndex model.KBIndex
+	if err := st.DB().Where("kind = ? AND root_project_id = ?", "docs", project.ID).First(&docsIndex).Error; err != nil {
+		t.Fatalf("docs index row missing: %v", err)
+	}
+	if _, _, err := ResolveKBForProject(st, project.ID, -docsIndex.ID); err != nil {
+		t.Fatalf("ResolveKBForProject docs: %v", err)
 	}
 }
