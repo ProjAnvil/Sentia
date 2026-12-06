@@ -135,7 +135,10 @@ func TestScanProgressRunningAndTerminal(t *testing.T) {
 		if code != fiber.StatusOK {
 			t.Fatalf("progress status = %d, want 200 mid-scan", code)
 		}
-		if resp.State == "running" && resp.Stage == "checking" {
+		// The stub emits stage events before the degraded event. Wait for the
+		// degraded reason as well so a slow event pump cannot make this test
+		// observe the intermediate checking stage.
+		if resp.State == "running" && resp.Stage == "checking" && len(resp.Degraded) == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
