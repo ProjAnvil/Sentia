@@ -31,6 +31,19 @@ export interface ExecGovRun {
   exit_code: number | null
   error: string | null
   metadata_json: string
+  duration_ms: number
+}
+
+export interface ExecGovOutcomePoint {
+  date: string
+  success: number
+  failed: number
+}
+
+export interface ExecGovDurationPoint {
+  date: string
+  avg_seconds: number
+  p95_seconds: number
 }
 
 export interface ExecGovStats {
@@ -38,6 +51,8 @@ export interface ExecGovStats {
   finished: number
   failed: number
   timeout: number
+  outcomes: ExecGovOutcomePoint[]
+  duration_trend: ExecGovDurationPoint[]
 }
 
 export interface ExecGovRunList {

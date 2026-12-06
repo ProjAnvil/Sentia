@@ -42,7 +42,7 @@ var iaMenuWant = map[string]wantMenuRow{
 	"defects":    {"main.test", "project", "feature:read", 2, true},
 	// main.ops 运维: 发布记录
 	"releases":     {"main.ops", "project", "feature:read", 1, true},
-	"execgov-runs": {"main.ops", "global", "execgov:read", 2, true},
+	"execgov-runs": {"main.flagship", "global", "execgov:read", 4, true},
 	// main.meta 元数据 — design block (设计管理) sorts 1-4, materials block (物料管理) sorts 5-8,
 	// org block (组织架构) sort 9: standalone /org page visible to exactly admin+project_admin
 	// (material:write); writes stay page-gated on org:write (2026-11-21 org-menu ruling).

@@ -23,7 +23,24 @@ type execGovResponse struct {
 		Kind              string `json:"kind"`
 		Status            string `json:"status"`
 		TerminationReason string `json:"termination_reason"`
+		DurationMS        int64  `json:"duration_ms"`
 	} `json:"runs"`
+	Stats struct {
+		Running  int64 `json:"running"`
+		Finished int64 `json:"finished"`
+		Failed   int64 `json:"failed"`
+		Timeout  int64 `json:"timeout"`
+		Outcomes []struct {
+			Date    string `json:"date"`
+			Success int64  `json:"success"`
+			Failed  int64  `json:"failed"`
+		} `json:"outcomes"`
+		DurationTrend []struct {
+			Date       string  `json:"date"`
+			AvgSeconds float64 `json:"avg_seconds"`
+			P95Seconds float64 `json:"p95_seconds"`
+		} `json:"duration_trend"`
+	} `json:"stats"`
 	Total  int64 `json:"total"`
 	Events []struct {
 		Seq     int64  `json:"seq"`
@@ -63,6 +80,13 @@ func execGovProject(t *testing.T, st *store.Store, name string) int64 {
 		t.Fatal(err)
 	}
 	return p.ID
+}
+
+func execGovJoinProject(t *testing.T, st *store.Store, userID, projectID int64) {
+	t.Helper()
+	if err := st.SetProjectMember(projectID, userID, "member"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func execGovRunRow(id string, projectID int64, status string, started time.Time) *model.ExecGovRun {
@@ -265,6 +289,9 @@ func TestExecGovRunListHonorsGrantScopeAndProjectAdmin(t *testing.T) {
 	}
 
 	viewerID, viewer := execGovUserToken(t, st, "execgov-list-viewer@test.local", "operations")
+	// Project membership is the hard outer boundary: even a global grant cannot
+	// reveal runs from a project the user does not belong to.
+	execGovJoinProject(t, st, viewerID, projectA)
 	if code, raw := designReq(t, app, viewer, "GET", "/api/execgov/runs", nil); code != fiber.StatusForbidden {
 		t.Fatalf("ungranted run list = %d %s, want 403", code, raw)
 	}
@@ -284,7 +311,9 @@ func TestExecGovRunListHonorsGrantScopeAndProjectAdmin(t *testing.T) {
 		t.Fatalf("project-granted runs = %+v total=%d, want only run-a", body.Runs, body.Total)
 	}
 
-	_, projectAdmin := execGovUserToken(t, st, "execgov-list-padmin@test.local", "project_admin")
+	projectAdminID, projectAdmin := execGovUserToken(t, st, "execgov-list-padmin@test.local", "project_admin")
+	execGovJoinProject(t, st, projectAdminID, projectA)
+	execGovJoinProject(t, st, projectAdminID, projectB)
 	code, raw = designReq(t, app, projectAdmin, "GET", "/api/execgov/runs", nil)
 	if code != fiber.StatusOK {
 		t.Fatalf("project admin run list = %d %s", code, raw)
@@ -310,8 +339,69 @@ func TestExecGovRunListHonorsGrantScopeAndProjectAdmin(t *testing.T) {
 		t.Fatalf("global-granted run list = %d %s", code, raw)
 	}
 	body = execGovBody(t, raw)
-	if body.Total != 3 || len(body.Runs) != 3 {
-		t.Fatalf("global-granted runs = %+v total=%d, want all three", body.Runs, body.Total)
+	if body.Total != 1 || len(body.Runs) != 1 || body.Runs[0].ID != "run-a" {
+		t.Fatalf("global-granted runs = %+v total=%d, want only the member project run", body.Runs, body.Total)
+	}
+}
+
+func TestExecGovRunListExposesDurationAndDashboardSeries(t *testing.T) {
+	_, st, app, token := designTestApp(t)
+	dayStart := time.Now().UTC().Truncate(24 * time.Hour).Add(time.Hour)
+	successEnd := dayStart.Add(time.Hour)
+	failedEnd := dayStart.Add(30 * time.Minute)
+	success := execGovRunRow("run-success", 0, "success", dayStart)
+	success.FinishedAt = &successEnd
+	success.TerminationReason = string(execgov.ReasonCompleted)
+	failed := execGovRunRow("run-failed", 0, "failed", dayStart)
+	failed.FinishedAt = &failedEnd
+	failed.TerminationReason = string(execgov.ReasonFailed)
+	for _, run := range []*model.ExecGovRun{success, failed, execGovRunRow("run-running", 0, "running", dayStart)} {
+		if err := st.CreateExecGovRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	code, raw := designReq(t, app, token, "GET", "/api/execgov/runs", nil)
+	if code != fiber.StatusOK {
+		t.Fatalf("GET runs status %d: %s", code, raw)
+	}
+	body := execGovBody(t, raw)
+	durations := map[string]int64{}
+	for _, run := range body.Runs {
+		durations[run.ID] = run.DurationMS
+	}
+	if durations["run-success"] != int64(time.Hour/time.Millisecond) || durations["run-failed"] != int64(30*time.Minute/time.Millisecond) {
+		t.Fatalf("duration_ms = %+v, want 1h and 30m", durations)
+	}
+	if len(body.Stats.Outcomes) != 7 || len(body.Stats.DurationTrend) != 7 {
+		t.Fatalf("dashboard series lengths = %d/%d, want 7/7", len(body.Stats.Outcomes), len(body.Stats.DurationTrend))
+	}
+	today := dayStart.Format("2006-01-02")
+	foundToday := false
+	for _, point := range body.Stats.Outcomes {
+		if point.Date != today {
+			continue
+		}
+		foundToday = true
+		if point.Success != 1 || point.Failed != 1 {
+			t.Fatalf("today outcome = %+v, want 1 success and 1 failure", point)
+		}
+	}
+	if !foundToday {
+		t.Fatalf("outcomes do not include today %q", today)
+	}
+	foundTrend := false
+	for _, point := range body.Stats.DurationTrend {
+		if point.Date != today {
+			continue
+		}
+		foundTrend = true
+		if point.AvgSeconds != 2700 || point.P95Seconds != 3600 {
+			t.Fatalf("today duration trend = %+v, want avg=2700 p95=3600", point)
+		}
+	}
+	if !foundTrend {
+		t.Fatalf("duration trend does not include today %q", today)
 	}
 }
 
@@ -351,6 +441,7 @@ func TestExecGovEventsRequireProjectScopedRead(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	execGovJoinProject(t, st, viewerID, projectA)
 	code, raw := designReq(t, app, viewer, "GET", "/api/execgov/runs/events-a/events", nil)
 	if code != fiber.StatusOK {
 		t.Fatalf("granted events = %d %s", code, raw)
@@ -359,7 +450,8 @@ func TestExecGovEventsRequireProjectScopedRead(t *testing.T) {
 		t.Fatalf("events body = %+v", body.Events)
 	}
 
-	_, projectAdmin := execGovUserToken(t, st, "execgov-events-padmin@test.local", "project_admin")
+	projectAdminID, projectAdmin := execGovUserToken(t, st, "execgov-events-padmin@test.local", "project_admin")
+	execGovJoinProject(t, st, projectAdminID, projectA)
 	if code, raw := designReq(t, app, projectAdmin, "GET", "/api/execgov/runs/events-a/events", nil); code != fiber.StatusOK {
 		t.Fatalf("project admin events = %d %s", code, raw)
 	}
@@ -383,6 +475,7 @@ func TestExecGovStopRequiresDedicatedRight(t *testing.T) {
 	}
 
 	viewerID, viewer := execGovUserToken(t, st, "execgov-stop-viewer@test.local", "operations")
+	execGovJoinProject(t, st, viewerID, projectID)
 	if err := st.SetExecGovGrant(model.ExecGovGrant{
 		Scope: "project", ProjectID: projectID, PrincipalType: "user", UserID: viewerID,
 		Action: store.ExecGovRead, Allowed: true,
@@ -417,7 +510,8 @@ func TestExecGovGrantsAreAdminIssuedAndScopeLimited(t *testing.T) {
 	_, st, app, admin := designTestApp(t)
 	projectID := execGovProject(t, st, "execgov-grants")
 	_, viewer := execGovUserToken(t, st, "execgov-grants-viewer@test.local", "operations")
-	_, projectAdmin := execGovUserToken(t, st, "execgov-grants-padmin@test.local", "project_admin")
+	projectAdminID, projectAdmin := execGovUserToken(t, st, "execgov-grants-padmin@test.local", "project_admin")
+	execGovJoinProject(t, st, projectAdminID, projectID)
 
 	code, raw := designReq(t, app, admin, "GET", "/api/execgov/grants", nil)
 	if code != fiber.StatusOK || len(execGovBody(t, raw).Grants) != 0 {

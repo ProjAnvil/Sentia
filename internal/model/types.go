@@ -1245,6 +1245,9 @@ type ExecGovRun struct {
 	ExitCode          *int       `json:"exit_code"`
 	Error             string     `json:"error" gorm:"type:text"`
 	MetadataJSON      string     `json:"metadata_json" gorm:"type:text"`
+	// DurationMS is derived at read time: finished_at - started_at for completed
+	// runs, or now - started_at while still running. It is not persisted.
+	DurationMS int64 `json:"duration_ms" gorm:"-"`
 }
 
 func (ExecGovRun) TableName() string { return TableAppAgentExecGovRuns }

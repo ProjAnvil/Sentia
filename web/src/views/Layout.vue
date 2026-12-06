@@ -384,6 +384,9 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'chat', label: 'Chat', group: 'main.flagship', sort: 1 },
   { key: 'workflows', label: 'Workflows', group: 'main.flagship', sort: 2 },
   { key: 'kanban', label: 'Kanban', group: 'main.flagship', sort: 3 },
+  // Execution Overview is a standalone Sentia feature directly under Kanban (看板),
+  // not an operations sub-page.
+  { key: 'execgov-runs', label: 'Execution Overview', group: 'main.flagship', sort: 4 },
   { key: 'sprints', label: 'Sprints', group: 'main.product', sort: 1 },
   { key: 'features', label: 'Features', group: 'main.product', sort: 2 },
   { key: 'system-requirements', label: 'System Requirements', group: 'main.dev', sort: 1 },
@@ -392,7 +395,6 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'test-cases', label: 'Test Cases', group: 'main.test', sort: 1 },
   { key: 'defects', label: 'Defects', group: 'main.test', sort: 2 },
   { key: 'releases', label: 'Releases', group: 'main.ops', sort: 1 },
-  { key: 'execgov-runs', label: 'Execution Overview', group: 'main.ops', sort: 2 },
   { key: 'apis', label: 'APIs', group: 'main.meta', sort: 1 },
   { key: 'redis-keys', label: 'Cache Design', group: 'main.meta', sort: 2 },
   { key: 'database-designs', label: 'Database Designs', group: 'main.meta', sort: 3 },

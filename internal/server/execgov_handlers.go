@@ -5,6 +5,8 @@ package server
 import (
 	"errors"
 	"fmt"
+	"math"
+	"sort"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -35,7 +37,9 @@ func (s *Server) requireExecGovAdmin(c *fiber.Ctx) (*model.User, error) {
 // belongs to the system/project administrator grant surface.
 func (s *Server) requireExecGovRight(c *fiber.Ctx, action string, projectID int64) (*model.User, error) {
 	u := userOf(c)
-	allowed := u != nil && (u.IsAdmin || s.St.IsSysAdmin(u) ||
+	admin := u != nil && (u.IsAdmin || s.St.IsSysAdmin(u))
+	member := admin || s.execGovIsMember(u, projectID)
+	allowed := u != nil && member && (admin ||
 		s.St.ExecGovAllowed(u, action, projectID) ||
 		(projectID > 0 && s.St.IsProjectAdmin(u, projectID)))
 	if !allowed {
@@ -63,12 +67,52 @@ func (s *Server) requireExecGovOverview(c *fiber.Ctx) (*model.User, error) {
 	return u, nil
 }
 
+// execGovIsMember enforces the product boundary: a non-admin may only touch
+// executions in projects they belong to. Grant and project-admin rights narrow
+// this set further; they never widen it.
+func (s *Server) execGovIsMember(u *model.User, projectID int64) bool {
+	if u == nil || projectID <= 0 {
+		return false
+	}
+	for _, id := range s.St.MemberProjectIDs(u.ID) {
+		if id == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+// execGovReadableProjectIDs returns the member projects where the user also has
+// an overview grant (global grants and project-admin ownership included).
+func (s *Server) execGovReadableProjectIDs(u *model.User) ([]int64, error) {
+	if u == nil {
+		return nil, nil
+	}
+	granted, err := s.St.ExecGovGrantProjectIDs(u, store.ExecGovRead)
+	if err != nil {
+		return nil, err
+	}
+	allowed := map[int64]bool{}
+	for _, id := range granted {
+		allowed[id] = true
+	}
+	global := s.St.ExecGovAllowed(u, store.ExecGovRead, 0)
+	projectAdmin := s.St.IsProjectAdminAny(u)
+	out := []int64{}
+	for _, id := range s.St.MemberProjectIDs(u.ID) {
+		if global || projectAdmin || allowed[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 // requireExecGovGrantAdmin allows system admins everywhere and platform
 // project admins to issue project-scoped grants.
 func (s *Server) requireExecGovGrantAdmin(c *fiber.Ctx, scope string, projectID int64) (*model.User, error) {
 	u := userOf(c)
 	allowed := u != nil && (u.IsAdmin || s.St.IsSysAdmin(u) ||
-		(scope == "project" && projectID > 0 && s.St.IsProjectAdmin(u, projectID)))
+		(scope == "project" && s.execGovIsMember(u, projectID) && s.St.IsProjectAdmin(u, projectID)))
 	if !allowed {
 		if u != nil {
 			s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0, "execgov:grant "+c.Method()+" "+c.Path())
@@ -96,6 +140,101 @@ func execGovListLimit(c *fiber.Ctx) int {
 		return 500
 	}
 	return limit
+}
+
+// execGovStats is the read model behind the overview dashboard. Outcome points
+// cover the last seven UTC days; duration points report mean and p95 seconds
+// for runs that finished in the same window.
+type execGovStats struct {
+	Running       int64                  `json:"running"`
+	Finished      int64                  `json:"finished"`
+	Failed        int64                  `json:"failed"`
+	Timeout       int64                  `json:"timeout"`
+	Outcomes      []execGovOutcomePoint  `json:"outcomes"`
+	DurationTrend []execGovDurationPoint `json:"duration_trend"`
+}
+
+type execGovOutcomePoint struct {
+	Date    string `json:"date"`
+	Success int64  `json:"success"`
+	Failed  int64  `json:"failed"`
+}
+
+type execGovDurationPoint struct {
+	Date       string  `json:"date"`
+	AvgSeconds float64 `json:"avg_seconds"`
+	P95Seconds float64 `json:"p95_seconds"`
+}
+
+type execGovStatsRow struct {
+	StartedAt         time.Time
+	FinishedAt        *time.Time
+	Status            string
+	TerminationReason string
+}
+
+// execGovDashboardStats derives counters and seven-day series from the same
+// visibility-scoped query as the run list, so filters and charts never disagree.
+func execGovDashboardStats(scope func() *gorm.DB, now time.Time) (execGovStats, error) {
+	out := execGovStats{
+		Outcomes:      []execGovOutcomePoint{},
+		DurationTrend: []execGovDurationPoint{},
+	}
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	since := day.AddDate(0, 0, -6)
+	outcomes := map[string]*execGovOutcomePoint{}
+	durations := map[string][]float64{}
+	for i := 0; i < 7; i++ {
+		date := since.AddDate(0, 0, i).Format("2006-01-02")
+		outcomes[date] = &execGovOutcomePoint{Date: date}
+		durations[date] = []float64{}
+	}
+	rows := []execGovStatsRow{}
+	if err := scope().Where("started_at >= ?", since).
+		Select("started_at", "finished_at", "status", "termination_reason").
+		Find(&rows).Error; err != nil {
+		return out, err
+	}
+	for _, row := range rows {
+		date := row.StartedAt.UTC().Format("2006-01-02")
+		point, ok := outcomes[date]
+		if !ok {
+			continue
+		}
+		if row.Status == "success" {
+			point.Success++
+		} else if row.Status != "running" {
+			point.Failed++
+		}
+		if row.FinishedAt == nil {
+			continue
+		}
+		seconds := row.FinishedAt.UTC().Sub(row.StartedAt.UTC()).Seconds()
+		if seconds >= 0 {
+			durations[date] = append(durations[date], seconds)
+		}
+	}
+	for i := 0; i < 7; i++ {
+		date := since.AddDate(0, 0, i).Format("2006-01-02")
+		out.Outcomes = append(out.Outcomes, *outcomes[date])
+		values := durations[date]
+		point := execGovDurationPoint{Date: date}
+		if len(values) > 0 {
+			var total float64
+			for _, v := range values {
+				total += v
+			}
+			point.AvgSeconds = total / float64(len(values))
+			sort.Float64s(values)
+			idx := int(math.Ceil(0.95*float64(len(values)))) - 1
+			if idx < 0 {
+				idx = 0
+			}
+			point.P95Seconds = values[idx]
+		}
+		out.DurationTrend = append(out.DurationTrend, point)
+	}
+	return out, nil
 }
 
 // loadExecGovConfig reads the stored blob hot, falling back to defaults when
@@ -166,18 +305,15 @@ func (s *Server) handleListExecGovRuns(c *fiber.Ctx) error {
 	kind := c.Query("kind")
 	projectFilter := c.QueryInt("project_id")
 	limit := execGovListLimit(c)
-	sysAdmin := u.IsAdmin || s.St.IsSysAdmin(u)
-	projectAdmin := !sysAdmin && s.St.IsProjectAdmin(u, 1)
-	unrestricted := sysAdmin || s.St.ExecGovAllowed(u, store.ExecGovRead, 0)
-	visibleProjects := []int64{}
-	if !unrestricted && !projectAdmin {
-		ids, err := s.St.ExecGovVisibleProjectIDs(u, store.ExecGovRead)
+	unrestricted := u.IsAdmin || s.St.IsSysAdmin(u)
+	visibleProjects := []int64{-1}
+	if !unrestricted {
+		ids, err := s.execGovReadableProjectIDs(u)
 		if err != nil {
 			return bodyErr(c, err)
 		}
-		visibleProjects = ids
-		if len(visibleProjects) == 0 {
-			visibleProjects = []int64{-1}
+		if len(ids) > 0 {
+			visibleProjects = ids
 		}
 	}
 	scope := func() *gorm.DB {
@@ -189,11 +325,7 @@ func (s *Server) handleListExecGovRuns(c *fiber.Ctx) error {
 			q = q.Where("project_id = ?", projectFilter)
 		}
 		if !unrestricted {
-			if projectAdmin {
-				q = q.Where("project_id > 0")
-			} else {
-				q = q.Where("project_id IN ?", visibleProjects)
-			}
+			q = q.Where("project_id IN ?", visibleProjects)
 		}
 		return q
 	}
@@ -205,18 +337,27 @@ func (s *Server) handleListExecGovRuns(c *fiber.Ctx) error {
 	if err := scope().Order("started_at DESC").Limit(limit).Find(&runs).Error; err != nil {
 		return bodyErr(c, err)
 	}
-	since := time.Now().UTC().Add(-24 * time.Hour)
-	var stats struct {
-		Running  int64
-		Finished int64
-		Failed   int64
-		Timeout  int64
+	now := time.Now().UTC()
+	since := now.Add(-24 * time.Hour)
+	stats, err := execGovDashboardStats(scope, now)
+	if err != nil {
+		return bodyErr(c, err)
 	}
 	_ = scope().Where("status = ?", "running").Count(&stats.Running).Error
 	_ = scope().Where("started_at >= ? AND status = ?", since, "success").Count(&stats.Finished).Error
 	_ = scope().Where("started_at >= ? AND status = ?", since, "failed").Count(&stats.Failed).Error
 	_ = scope().Where("started_at >= ? AND termination_reason IN ?", since,
 		[]string{string(execgov.ReasonWallClockTimeout), string(execgov.ReasonIdleTimeout)}).Count(&stats.Timeout).Error
+	for i := range runs {
+		end := now
+		if runs[i].FinishedAt != nil && runs[i].FinishedAt.After(runs[i].StartedAt) {
+			end = *runs[i].FinishedAt
+		}
+		runs[i].DurationMS = end.Sub(runs[i].StartedAt).Milliseconds()
+		if runs[i].DurationMS < 0 {
+			runs[i].DurationMS = 0
+		}
+	}
 	return c.JSON(fiber.Map{"runs": runs, "total": total, "stats": stats})
 }
 
@@ -263,7 +404,7 @@ func (s *Server) handleListExecGovGrants(c *fiber.Ctx) error {
 		return s.denyExecGovGrant(c, u)
 	}
 	if projectID > 0 {
-		if !s.St.IsProjectAdmin(u, projectID) {
+		if !s.execGovIsMember(u, projectID) || !s.St.IsProjectAdmin(u, projectID) {
 			return s.denyExecGovGrant(c, u)
 		}
 		rows, err := s.St.ListExecGovGrants(scope, projectID)
@@ -285,7 +426,17 @@ func (s *Server) handleListExecGovGrants(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	return c.JSON(fiber.Map{"grants": rows})
+	memberProjects := map[int64]bool{}
+	for _, id := range s.St.MemberProjectIDs(u.ID) {
+		memberProjects[id] = true
+	}
+	visible := []model.ExecGovGrant{}
+	for _, row := range rows {
+		if memberProjects[row.ProjectID] {
+			visible = append(visible, row)
+		}
+	}
+	return c.JSON(fiber.Map{"grants": visible})
 }
 
 // handlePutExecGovGrants issues or revokes one role/user grant.

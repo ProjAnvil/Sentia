@@ -57,9 +57,23 @@ const runs = [
     termination_reason: 'failed',
     last_progress_at: at(-30_000),
   }),
+  run('run-system', { kind: 'agent.run', project_id: 0 }),
 ]
 
-const stats = { running: 2, finished: 1, failed: 3, timeout: 4 }
+const stats = {
+  running: 2,
+  finished: 1,
+  failed: 3,
+  timeout: 4,
+  outcomes: [
+    { date: '2026-12-05', success: 2, failed: 1 },
+    { date: '2026-12-06', success: 3, failed: 2 },
+  ],
+  duration_trend: [
+    { date: '2026-12-05', avg_seconds: 12, p95_seconds: 30 },
+    { date: '2026-12-06', avg_seconds: 18, p95_seconds: 45 },
+  ],
+}
 const events = {
   events: [{
     id: 1, run_id: 'run-live', seq: 1, type: 'log', channel: 'system',
@@ -114,9 +128,29 @@ describe('execution overview', () => {
     const w = mountPage()
     await flushPromises()
     expect(w.get('[data-testid="execgov-stat-running"]').text()).toBe('2')
-    expect(w.findAll('[data-testid="execgov-run-row"]').length).toBe(3)
+    expect(w.findAll('[data-testid="execgov-run-row"]').length).toBe(4)
     expect(w.text()).toContain('run-live')
     expect(w.text()).toContain('kbcli.query')
+    w.unmount()
+  })
+
+  it('shows last-updated duration columns and the seven-day dashboard', async () => {
+    const w = mountPage()
+    await flushPromises()
+    const text = w.text()
+    expect(text).toContain('最后更新时间')
+    expect(text).toContain('耗时')
+    expect(text).toContain('1 分钟')
+    expect(w.find('[data-testid="execgov-dashboard"]').exists()).toBe(true)
+    expect(w.findAll('[data-testid="execgov-outcome-bar"]').length).toBeGreaterThan(0)
+    expect(w.findAll('[data-testid="execgov-duration-point"]').length).toBeGreaterThan(0)
+    w.unmount()
+  })
+
+  it('labels projectless system runs instead of showing a bare dash', async () => {
+    const w = mountPage()
+    await flushPromises()
+    expect(w.text()).toContain('系统级')
     w.unmount()
   })
 

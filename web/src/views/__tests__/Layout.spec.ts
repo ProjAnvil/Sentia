@@ -84,6 +84,17 @@ describe('Layout app shell', () => {
     expect(main.classes()).toContain('overflow-y-auto')
   })
 
+  it('places Execution Overview directly below Kanban, outside the operations module', () => {
+    const text = mountLayout().text()
+    const kanban = text.indexOf('看板')
+    const overview = text.indexOf('执行总览')
+    const releases = text.indexOf('发布记录')
+    expect(kanban, 'Kanban is present in the fallback nav').toBeGreaterThan(-1)
+    expect(overview, 'Execution Overview is present in the fallback nav').toBeGreaterThan(-1)
+    expect(overview).toBeGreaterThan(kanban)
+    expect(overview).toBeLessThan(releases)
+  })
+
   it('route change closes the drawer and resets the main pane scroll', async () => {
     const w = mountLayout()
     // Open the <lg overlay drawer via its checkbox v-model

@@ -28,6 +28,52 @@
         </div>
       </div>
 
+      <div class="card bg-base-100 shadow-sm" data-testid="execgov-dashboard">
+        <div class="card-body p-4 gap-3">
+          <h2 class="text-sm font-semibold">{{ t('execgovOverview.dashboard') }}</h2>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <div class="flex gap-4 text-xs text-base-content/60 mb-2">
+                <span class="inline-flex items-center gap-1"><i class="w-2 h-2 rounded-sm bg-success"></i>{{ t('execgovOverview.success') }}</span>
+                <span class="inline-flex items-center gap-1"><i class="w-2 h-2 rounded-sm bg-error"></i>{{ t('execgovOverview.failed') }}</span>
+              </div>
+              <div class="flex items-end gap-1 h-20 border-b border-base-300">
+                <div
+                  v-for="p in outcomes"
+                  :key="p.date"
+                  class="flex-1 flex flex-col justify-end items-center gap-[2px] h-full"
+                  data-testid="execgov-outcome-bar"
+                  :title="`${p.date}: ${p.success} / ${p.failed}`"
+                >
+                  <span class="w-full bg-success rounded-t-sm" :style="{ height: `${barHeight(p.success, outcomeMax)}%` }"></span>
+                  <span class="w-full bg-error rounded-t-sm" :style="{ height: `${barHeight(p.failed, outcomeMax)}%` }"></span>
+                  <span class="text-[10px] text-base-content/40">{{ p.date.slice(5) }}</span>
+                </div>
+              </div>
+            </div>
+            <div>
+              <div class="flex gap-4 text-xs text-base-content/60 mb-2">
+                <span>{{ t('execgovOverview.avgDuration') }}</span>
+                <span>{{ t('execgovOverview.p95Duration') }}</span>
+              </div>
+              <svg viewBox="0 0 280 80" class="w-full h-20" role="img" :aria-label="t('execgovOverview.avgDuration')">
+                <polyline :points="durationPolyline('avg_seconds')" fill="none" class="stroke-primary" stroke-width="2" />
+                <polyline :points="durationPolyline('p95_seconds')" fill="none" class="stroke-error" stroke-width="1" stroke-dasharray="4 3" />
+                <circle
+                  v-for="(p, i) in durationTrend"
+                  :key="p.date"
+                  :cx="durationX(i)"
+                  :cy="durationY(p.avg_seconds)"
+                  r="2.5"
+                  class="fill-primary"
+                  data-testid="execgov-duration-point"
+                />
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-4 gap-3">
           <div class="flex flex-wrap items-end gap-2">
@@ -63,6 +109,7 @@
                   <th>{{ t('execgovOverview.started') }}</th>
                   <th>{{ t('execgovOverview.deadline') }}</th>
                   <th>{{ t('execgovOverview.progress') }}</th>
+                  <th>{{ t('execgovOverview.duration') }}</th>
                   <th>{{ t('execgovOverview.reason') }}</th>
                   <th>{{ t('execgovOverview.actions') }}</th>
                 </tr>
@@ -71,13 +118,14 @@
                 <tr v-for="run in visibleRuns" :key="run.id" data-testid="execgov-run-row">
                   <td class="font-mono text-xs">{{ run.id }}</td>
                   <td>{{ run.kind }}</td>
-                  <td>{{ run.project_id || '-' }}</td>
+                  <td>{{ run.project_id > 0 ? run.project_id : t('execgovOverview.systemProject') }}</td>
                   <td>
                     <span class="badge badge-xs" :class="badgeClass(run)">{{ displayStatus(run) }}</span>
                   </td>
                   <td class="text-xs">{{ format(run.started_at) }}</td>
                   <td class="text-xs">{{ format(run.deadline) }}</td>
                   <td class="text-xs">{{ format(run.last_progress_at) }}</td>
+                  <td class="text-xs tabular-nums" :data-testid="`execgov-duration-${run.id}`">{{ formatDuration(run) }}</td>
                   <td class="text-xs">{{ run.termination_reason || '-' }}</td>
                   <td class="flex gap-1">
                     <button type="button" class="btn btn-ghost btn-xs" :data-testid="`execgov-events-${run.id}`" @click="openEvents(run)">
@@ -183,7 +231,7 @@ const canStop = computed(() => !!auth.user?.is_admin || auth.can('matrix:write')
 const canGrant = computed(() => !!auth.user?.is_admin || auth.can('matrix:write') || auth.can('execgov:grant'))
 const filters = reactive({ kind: '', status: '', project_id: 0 })
 const runs = ref<ExecGovRun[]>([])
-const stats = ref<ExecGovStats>({ running: 0, finished: 0, failed: 0, timeout: 0 })
+const stats = ref<ExecGovStats>({ running: 0, finished: 0, failed: 0, timeout: 0, outcomes: [], duration_trend: [] })
 const loadError = ref('')
 const stoppingId = ref('')
 const selected = ref<ExecGovRun | null>(null)
@@ -199,6 +247,43 @@ const visibleRuns = computed(() => runs.value.filter((r) =>
   (!filters.status || r.status === filters.status) &&
   (!filters.project_id || r.project_id === filters.project_id),
 ))
+const outcomes = computed(() => stats.value.outcomes || [])
+const durationTrend = computed(() => stats.value.duration_trend || [])
+const outcomeMax = computed(() => Math.max(1, ...outcomes.value.flatMap((p) => [p.success, p.failed])))
+const durationMax = computed(() => Math.max(1, ...durationTrend.value.flatMap((p) => [p.p95_seconds, p.avg_seconds])))
+
+function barHeight(value: number, max: number): number {
+  if (!value || !max) return 0
+  return Math.max(6, (value / max) * 100)
+}
+function durationX(index: number): number {
+  if (durationTrend.value.length <= 1) return 140
+  return 10 + (index * 260) / (durationTrend.value.length - 1)
+}
+function durationY(seconds: number): number {
+  return 72 - (seconds / durationMax.value) * 62
+}
+function durationPolyline(key: 'avg_seconds' | 'p95_seconds'): string {
+  return durationTrend.value.map((point, i) => `${durationX(i)},${durationY(point[key])}`).join(' ')
+}
+function elapsedMs(run: ExecGovRun): number {
+  if (typeof run.duration_ms === 'number' && run.duration_ms > 0) return run.duration_ms
+  const start = new Date(run.started_at).getTime()
+  const end = run.finished_at ? new Date(run.finished_at).getTime() : Date.now()
+  return Number.isNaN(start) || Number.isNaN(end) ? 0 : Math.max(0, end - start)
+}
+function formatDuration(run: ExecGovRun): string {
+  const seconds = Math.round(elapsedMs(run) / 1000)
+  if (seconds < 60) return `${seconds} ${t('execgovOverview.seconds')}`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) {
+    const rest = seconds % 60
+    return rest ? `${minutes} ${t('execgovOverview.minutes')} ${rest} ${t('execgovOverview.seconds')}` : `${minutes} ${t('execgovOverview.minutes')}`
+  }
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest ? `${hours} ${t('execgovOverview.hours')} ${rest} ${t('execgovOverview.minutes')}` : `${hours} ${t('execgovOverview.hours')}`
+}
 
 function format(v: string | null): string {
   if (!v) return '-'

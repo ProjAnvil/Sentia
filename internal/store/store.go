@@ -696,7 +696,9 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		{Key: "defects", Label: "Defects", Group: "main.test", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		// main.ops: app_flow_releases
 		{Key: "releases", Label: "Releases", Group: "main.ops", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		{Key: "execgov-runs", Label: "Execution Overview", Group: "main.ops", Scope: "global", RequiredAction: "execgov:read", Sort: 2, Enabled: true},
+		// Execution Overview is a standalone Sentia capability that sits directly
+		// below Kanban in the flagship zone, not inside the operations module.
+		{Key: "execgov-runs", Label: "Execution Overview", Group: "main.flagship", Scope: "global", RequiredAction: "execgov:read", Sort: 4, Enabled: true},
 		// main.meta — the design block: apis → redis-keys → database-designs → enum-designs.
 		{Key: "apis", Label: "APIs", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "redis-keys", Label: "Cache Design", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},
