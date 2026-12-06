@@ -1067,7 +1067,6 @@ func TestLinkAutoDefectsFailureNoSummaryEvent(t *testing.T) {
 	}
 }
 
-
 // TestSnapshotFilesEmitsOnChange: the heartbeat's workbench snapshot — a changed live
 // change-set count emits exactly one system "files" event; an unchanged count emits
 // nothing; a missing worktree reports -1 (keeps the last known count).
@@ -1128,9 +1127,9 @@ func TestSweepWorktrees(t *testing.T) {
 			t.Fatalf("AddWorktree %d: %v", id, err)
 		}
 	}
-	mk(1, "success", &old)    // past retention → swept
-	mk(2, "failed", &recent)  // inside retention → kept
-	mk(3, "coding", nil)      // live → never touched
+	mk(1, "success", &old)   // past retention → swept
+	mk(2, "failed", &recent) // inside retention → kept
+	mk(3, "coding", nil)     // live → never touched
 	env.r.sweepWorktrees()
 
 	assertDir := func(id int64, want bool) {

@@ -42,8 +42,8 @@ func TestScanWorktreesClassification(t *testing.T) {
 	mkDir("1")
 	mkDir("2")
 	mkDir("3")
-	mkDir("4")        // no row → orphan
-	mkDir("manual")   // foreign
+	mkDir("4")      // no row → orphan
+	mkDir("manual") // foreign
 
 	kindOf := func(rows []WorktreeScanRow, id string) string {
 		for _, r := range rows {
