@@ -76,6 +76,11 @@ func ResolverFor(root func(string) string) KBSResolver {
 // ChatModel. It never sorts the outcome and never refuses a changed-material
 // index — kbcli owns ranking and continued search.
 func (s *Service) Search(ctx context.Context, projectID, sessionID int64, query, languageCode string) (result agenttools.KBSearchResult, retErr error) {
+	// A governed kbcli.query must always carry its owning project. Opening the run
+	// first with project_id=0 produced orphan rows that the overview showed as "-".
+	if projectID <= 0 {
+		return agenttools.KBSearchResult{}, errors.New("kbcli search requires a selected project")
+	}
 	gov, govCtx, err := beginExecGovRun(ctx, s.st, execgov.KindKBQuery, strconv.FormatInt(projectID, 10), projectID)
 	if err != nil {
 		return agenttools.KBSearchResult{}, err

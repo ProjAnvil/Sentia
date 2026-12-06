@@ -23,12 +23,14 @@ import (
 )
 
 type searchFakeEngine struct {
+	calls   int
 	req     engine.SearchRequest
 	outcome engine.SearchOutcome
 	err     error
 }
 
 func (f *searchFakeEngine) Search(_ context.Context, req engine.SearchRequest) (engine.SearchOutcome, error) {
+	f.calls++
 	f.req = req
 	return f.outcome, f.err
 }
@@ -87,6 +89,26 @@ func newServiceFixture(t *testing.T) (*store.Store, int64, func(string) string, 
 	eng := &searchFakeEngine{}
 	svc := NewService(st, eng, root, func() (language.ChatModel, error) { return &stubChatModel{}, nil })
 	return st, proj.ID, root, eng, svc
+}
+
+func TestServiceSearchRequiresProjectBeforeOpeningGovRun(t *testing.T) {
+	st, projectID, _, eng, svc := newServiceFixture(t)
+	_ = projectID
+
+	_, err := svc.Search(context.Background(), 0, 0, "question", "zh")
+	if err == nil || !strings.Contains(err.Error(), "project") {
+		t.Fatalf("projectless search error = %v, want an actionable project error", err)
+	}
+	if eng.calls != 0 {
+		t.Fatalf("projectless search reached kbcli engine %d times, want zero", eng.calls)
+	}
+	var runs int64
+	if err := st.DB().Model(&model.ExecGovRun{}).Where("kind = ?", "kbcli.query").Count(&runs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 {
+		t.Fatalf("projectless search created %d governed runs with project_id=0, want zero", runs)
+	}
 }
 
 func TestServiceSearchBuildsStrictDeepRAGRequest(t *testing.T) {
