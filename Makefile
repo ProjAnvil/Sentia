@@ -59,7 +59,7 @@ start: build ## 构建并后台启动（PID 与状态写入 ~/.sentia）
 	$(BINARY) start --addr $(ADDR) --data $(DATA_DIR)
 
 stop: ## 停止后台进程（PID 从 ~/.sentia 读取）
-	@if [ -x $(BINARY) ]; then $(BINARY) stop; else echo "not running"; fi
+	@if [ -x $(BINARY) ]; then $(BINARY) stop; else echo "Sentia is not running. Nothing to stop."; fi
 
 restart: stop start ## 重启（stop + start）
 
