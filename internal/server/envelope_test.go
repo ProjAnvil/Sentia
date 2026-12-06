@@ -381,3 +381,58 @@ func dataContains(needle string) func(t *testing.T, data json.RawMessage) {
 		}
 	}
 }
+
+func getSPA(t *testing.T, app *fiber.App, path string) (int, string, string, string) {
+	t.Helper()
+	resp, err := app.Test(httptest.NewRequest(fiber.MethodGet, path, nil), 5000)
+	if err != nil {
+		t.Fatalf("app.Test(GET %s): %v", path, err)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"), string(raw)
+}
+
+// TestSPAAssetFallback guards the stale-chunk reload loop. A missing hashed asset
+// must return 404, not index.html served as JavaScript. The shell itself must be
+// revalidated, while hashed assets stay immutable.
+func TestSPAAssetFallback(t *testing.T) {
+	_, _, app, _ := designTestApp(t)
+
+	status, contentType, cache, html := getSPA(t, app, "/")
+	if status != fiber.StatusOK || !strings.Contains(contentType, "text/html") {
+		t.Fatalf("SPA shell: status=%d type=%q body=%s", status, contentType, html)
+	}
+	if cache != "no-cache" {
+		t.Fatalf("SPA shell cache: got %q, want no-cache", cache)
+	}
+
+	start := strings.Index(html, `src="/assets/`)
+	if start < 0 {
+		t.Fatalf("SPA shell has no hashed entry asset: %s", html)
+	}
+	start += len(`src="`)
+	end := strings.Index(html[start:], `"`)
+	if end < 0 {
+		t.Fatalf("SPA shell entry asset is unterminated: %s", html)
+	}
+	asset := html[start : start+end]
+
+	status, contentType, cache, body := getSPA(t, app, asset)
+	if status != fiber.StatusOK || !strings.Contains(contentType, "javascript") {
+		t.Fatalf("entry asset %s: status=%d type=%q body=%s", asset, status, contentType, body)
+	}
+	if cache != "public, max-age=31536000, immutable" {
+		t.Fatalf("entry asset cache: got %q, want immutable", cache)
+	}
+
+	status, contentType, _, body = getSPA(t, app, "/assets/missing-stale-chunk.js")
+	if status != fiber.StatusNotFound {
+		t.Fatalf("missing asset status: got %d, want 404", status)
+	}
+	if strings.Contains(body, "<!doctype html>") || strings.Contains(contentType, "text/html") {
+		t.Fatalf("missing asset fell back to SPA shell: type=%q body=%s", contentType, body)
+	}
+}

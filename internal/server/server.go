@@ -769,9 +769,13 @@ func (s *Server) Handler() *fiber.App {
 		if p == "" {
 			p = "index.html"
 		}
+		isAsset := strings.HasPrefix(p, "assets/")
 		f, err := dist.Open(p)
 		if err != nil {
-			// SPA fallback
+			if isAsset {
+				return c.Status(fiber.StatusNotFound).SendString("not found")
+			}
+			// SPA fallback for navigation routes only.
 			p = "index.html"
 			f, err = dist.Open(p)
 			if err != nil {
@@ -781,6 +785,9 @@ func (s *Server) Handler() *fiber.App {
 		st, err := f.Stat()
 		if err != nil || st.IsDir() {
 			f.Close()
+			if isAsset {
+				return c.Status(fiber.StatusNotFound).SendString("not found")
+			}
 			p = "index.html"
 			f, err = dist.Open(p)
 			if err != nil {
@@ -795,12 +802,25 @@ func (s *Server) Handler() *fiber.App {
 		switch strings.ToLower(filepath.Ext(p)) {
 		case ".html":
 			c.Set("Content-Type", "text/html; charset=utf-8")
+			c.Set("Cache-Control", "no-cache")
 		case ".js":
 			c.Set("Content-Type", "application/javascript; charset=utf-8")
+			if isAsset {
+				c.Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 		case ".css":
 			c.Set("Content-Type", "text/css; charset=utf-8")
+			if isAsset {
+				c.Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 		case ".svg":
 			c.Set("Content-Type", "image/svg+xml")
+		case ".json":
+			c.Set("Content-Type", "application/json")
+		case ".wasm":
+			c.Set("Content-Type", "application/wasm")
+		case ".woff2":
+			c.Set("Content-Type", "font/woff2")
 		default:
 			c.Set("Content-Type", "application/octet-stream")
 		}

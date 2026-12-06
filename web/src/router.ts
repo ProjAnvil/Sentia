@@ -119,16 +119,24 @@ const router = createRouter({ history: createWebHistory(), routes })
 // full reload picks up the new asset set and re-lands on the intended route. Detection lives
 // in routerNav.ts (unit-tested); vite:preloadError covers the __vitePreload wrapper path that
 // fires BEFORE the router ever sees an error (CSS preload failures).
+// One page load can report the same stale asset through both hooks. A shared
+// guard prevents a double reload, which can re-raise the browser window twice.
+let staleReloadInFlight = false
+function reloadForStaleChunk(path: string) {
+  if (staleReloadInFlight) return
+  if (bumpStaleReloadCount(sessionStorage) > STALE_RELOAD_LIMIT) return
+  staleReloadInFlight = true
+  window.location.assign(path)
+}
+
 router.onError((error, to) => {
-  if (to && isStaleChunkError(String(error?.message || '')) && bumpStaleReloadCount(sessionStorage) <= STALE_RELOAD_LIMIT) {
-    window.location.assign(to.fullPath)
+  if (to && isStaleChunkError(String(error?.message || ''))) {
+    reloadForStaleChunk(to.fullPath)
   }
 })
 window.addEventListener('vite:preloadError', (e) => {
   e.preventDefault()
-  if (bumpStaleReloadCount(sessionStorage) <= STALE_RELOAD_LIMIT) {
-    window.location.assign(router.currentRoute.value.fullPath)
-  }
+  reloadForStaleChunk(router.currentRoute.value.fullPath)
 })
 
 // Onboarding guard (spec UI §1): decision table lives in routerNav.ts (unit-tested
