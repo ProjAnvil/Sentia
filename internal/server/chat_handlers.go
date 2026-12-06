@@ -390,18 +390,17 @@ func (s *Server) handleChatNotificationRead(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// ---------- Agent tool policies (spec §12: the chat page's permission config) ----------
+// ---------- Agent tool policies (Settings → Chat Settings, admin-owned) ----------
 
-// handleToolPolicies lists every configurable manifest entry with default /
-// override / effective policy for the caller. sentia_request_write itself is
-// infrastructure, not configurable — it is excluded.
+// handleToolPolicies lists every configurable manifest entry with the admin
+// baseline. Any chat:use member may read the effective policy; only a system
+// administrator can change it through handlePutToolPolicy.
 func (s *Server) handleToolPolicies(c *fiber.Ctx) error {
 	if _, err := s.require(c, "chat:use"); err != nil {
 		return err
 	}
-	u := userOf(c)
 	overrides := map[string]string{}
-	if o, err := s.St.ToolPolicyOverrides(u.ID); err == nil {
+	if o, err := s.St.GlobalToolPolicyOverrides(); err == nil {
 		overrides = o
 	}
 	out := []agenttools.PolicyEntry{}
@@ -423,12 +422,18 @@ func (s *Server) handleToolPolicies(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"policies": out})
 }
 
-// handlePutToolPolicy upserts (or clears, policy "") one override.
+// handlePutToolPolicy upserts (or clears, policy "") one org-wide baseline.
 func (s *Server) handlePutToolPolicy(c *fiber.Ctx) error {
-	if _, err := s.require(c, "chat:use"); err != nil {
+	// Tool policy is an organization-wide governance setting: matrix:write plus
+	// an explicit system-administrator identity. Keep this check self-contained
+	// so the chat surface does not depend on another feature's helper.
+	u, err := s.require(c, "matrix:write")
+	if err != nil {
 		return err
 	}
-	u := userOf(c)
+	if u == nil || (!u.IsAdmin && !s.St.IsSysAdmin(u)) {
+		return errcode.Fail(c, errcode.PERM_DENIED, "system administrator only")
+	}
 	var body struct {
 		Tool   string `json:"tool"`
 		Policy string `json:"policy"` // ask | allow | deny | "" (reset to default)
@@ -451,7 +456,7 @@ func (s *Server) handlePutToolPolicy(c *fiber.Ctx) error {
 	if !known {
 		return bodyErr(c, errors.New("unknown tool"))
 	}
-	if err := s.St.SetToolPolicy(u.ID, body.Tool, body.Policy); err != nil {
+	if err := s.St.SetGlobalToolPolicy(body.Tool, body.Policy); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.AuditVia(u.ID, u.Name, "chat.policy.update", "agent_tool", 0,

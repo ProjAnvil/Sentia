@@ -3,20 +3,20 @@
        DOM order is left → main → right so screen readers meet the navigation and
        the conversation before the addressable right panel. No daisyUI drawer hack. -->
   <div class="chat-shell" data-testid="chat-shell" :data-panel="rightPanel">
-    <!-- ① Left: sessions + the only policy entry point -->
+    <!-- ① Left: sessions. Tool permissions are admin-owned in Settings → Chat Settings. -->
     <aside class="chat-sidebar" :aria-label="t('chat.sessionSelect')">
       <div class="chat-sidebar-header">
         <button type="button" class="btn btn-primary btn-sm" @click="newSession">{{ t('chat.newSession') }}</button>
         <button
           type="button"
           class="btn btn-ghost btn-sm btn-square"
-          :aria-label="t('chat.policyTitle')"
-          :title="t('chat.policyTitle')"
-          :aria-expanded="rightPanel === 'policy'"
+          :aria-label="t('chat.retrievalTitle')"
+          :title="t('chat.retrievalTitle')"
+          :aria-expanded="rightPanel !== 'none'"
           aria-controls="chat-right-panel"
-          data-testid="chat-policy-btn"
-          @click="openPolicy"
-        ><Icon name="shield" :size="16" /><span class="sr-only">{{ t('chat.policyTitle') }}</span></button>
+          data-testid="chat-retrieval-btn"
+          @click="openRetrieval"
+        ><Icon name="book-open" :size="16" /><span class="sr-only">{{ t('chat.retrievalTitle') }}</span></button>
         <!-- <1024: the sidebar collapses into this top toolbar (same openSession handler) -->
         <select
           v-model.number="currentSession"
@@ -206,8 +206,7 @@
       @close="closePanel"
       @toggle-evidence="toggleEvidence"
     >
-      <AgentPolicyPanel v-if="rightPanel === 'policy'" :open="true" @close="closePanel" />
-      <div v-else-if="evidenceOn" data-testid="chat-evidence-ledger" class="flex-1 min-h-0 overflow-y-auto">
+      <div v-if="evidenceOn" data-testid="chat-evidence-ledger" class="flex-1 min-h-0 overflow-y-auto">
         <ChatCitationList
           :citations="allCitations"
           :loading="citationsLoading"
@@ -294,7 +293,8 @@
 <script setup lang="ts">
 // Chat (/chat): modern AI-chat rewrite. The previous daisyUI drawer checkbox and
 // the two independent policyOpen/drawerOpen flags are gone: rightPanel is the
-// single source of truth for the one right-hand panel slot.
+// single source of truth for the one right-hand panel slot. Tool permissions are
+// configured by system administrators in Settings → Chat Settings, not here.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -309,7 +309,6 @@ import { useChatStream, staleIndexOf, mergeCitations, citationKey, type StreamCi
 import ToolTimeline from '../ui/chat/ToolTimeline.vue'
 import ConfirmCard from '../ui/chat/ConfirmCard.vue'
 import Cards from '../ui/chat/Cards.vue'
-import AgentPolicyPanel from '../ui/chat/AgentPolicyPanel.vue'
 import ChatRightPanel from '../ui/chat/ChatRightPanel.vue'
 import ChatCitationList from '../ui/chat/ChatCitationList.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
@@ -336,7 +335,7 @@ const placeholderActive = computed(() => currentSession.value === 0)
 const lastUserQuestion = ref('')
 
 // ---------- single right panel state machine ----------
-type RightPanel = 'none' | 'evidence' | 'policy'
+type RightPanel = 'none' | 'evidence'
 const rightPanel = ref<RightPanel>('none')
 const evidenceOn = ref(false)
 const highlightedCitation = ref<number | null>(null)
@@ -355,18 +354,18 @@ function closePanel() {
   rightPanel.value = 'none'
   highlightedCitation.value = null
 }
-function openPolicy() {
-  // One slot: opening policy always closes the evidence panel (and vice versa).
-  rightPanel.value = rightPanel.value === 'policy' ? 'none' : 'policy'
+function openRetrieval() {
+  if (rightPanel.value === 'none') {
+    rightPanel.value = 'evidence'
+    evidenceOn.value = false
+    drawerTab.value = 'citations'
+  } else {
+    closePanel()
+  }
   highlightedCitation.value = null
 }
 function toggleEvidence() {
-  if (rightPanel.value === 'policy') {
-    rightPanel.value = 'evidence'
-    evidenceOn.value = true
-  } else {
-    evidenceOn.value = !evidenceOn.value
-  }
+  evidenceOn.value = !evidenceOn.value
   highlightedCitation.value = null
   drawerTab.value = 'citations'
 }
@@ -393,14 +392,9 @@ function cycleTab(delta: number) {
   drawerTab.value = order[(at + delta + order.length) % order.length]
 }
 const panelTitle = computed(() =>
-  rightPanel.value === 'policy'
-    ? t('chat.policyTitle')
-    : evidenceOn.value
-      ? t('chat.kb.evidenceTitle')
-      : t('chat.retrievalTitle'),
+  evidenceOn.value ? t('chat.kb.evidenceTitle') : t('chat.retrievalTitle'),
 )
 const panelCount = computed(() => {
-  if (rightPanel.value === 'policy') return undefined
   return evidenceOn.value
     ? allCitations.value.length
     : drawerTab.value === 'impacts'

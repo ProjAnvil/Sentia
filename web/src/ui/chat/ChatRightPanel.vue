@@ -1,7 +1,6 @@
 <script setup lang="ts">
-// ChatRightPanel: the chat's ONE addressable right-hand panel (evidence ledger or
-// policy sub-page — mutually exclusive by Chat.vue's state machine). Replaces the
-// daisyUI drawer checkbox hack. Owns the sticky header, the evidence toggle, and
+// ChatRightPanel: the chat's ONE addressable right-hand panel (evidence ledger
+// or retrieval tabs). Replaces the daisyUI drawer checkbox hack. Owns the sticky header, the evidence toggle, and
 // the focus trap; content arrives through the default slot and inherits the chat
 // tokens because the panel lives inside .chat-shell (no body teleport).
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -64,7 +63,7 @@ watch(
       document.addEventListener('keydown', onKey, true)
     } else {
       document.removeEventListener('keydown', onKey, true)
-      // Closing returns focus to whatever opened the panel (badge, shield, toggle).
+      // Closing returns focus to whatever opened the panel (citation badge or toggle).
       if (trigger?.isConnected) trigger.focus()
       trigger = null
     }

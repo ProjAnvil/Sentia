@@ -9,8 +9,9 @@
 // by construction (the v1 fork-HITL+checkpointer design hit an unsolvable resume
 // interaction and was replaced wholesale — see the spec's §11 note).
 //
-// Driving uses InvokeWithStateOptions (synchronous) with the AfterModel hook emitting
-// one delta per model call and the tool wrapper emitting live tool events.
+// Driving uses Agent.StreamEvents: per-token model_delta frames go straight to
+// the SSE surface, while the tool wrapper emits live tool events and the
+// terminal StreamEnd state yields the final persisted answer.
 package chatbot
 
 import (
@@ -26,7 +27,6 @@ import (
 	"github.com/projanvil/langchain-golang/core/messages"
 	coretools "github.com/projanvil/langchain-golang/core/tools"
 	"github.com/projanvil/langchain-golang/langchain/agents"
-	"github.com/projanvil/langchain-golang/langgraph/graph"
 	"log/slog"
 
 	"sentia/internal/agenttools"
@@ -169,31 +169,11 @@ func (b *Bot) buildRunner(ev *AgentEvents, u *model.User, sessionID int64, reque
 	agent, err := agents.CreateAgent(chatModel, toolList,
 		agents.WithAgentSystemPrompt(b.agentSystemPrompt(u)),
 		agents.WithAgentRecursionLimit(agentRecursionLimit),
-		agents.WithAgentMiddleware(afterModelTap{ev: ev}),
 	)
 	if err != nil {
 		return nil, err
 	}
 	return &agentRunner{agent: agent, deps: deps, rec: rec}, nil
-}
-
-// afterModelTap emits the assembled text of each model call as one delta chunk.
-type afterModelTap struct{ ev *AgentEvents }
-
-func (t afterModelTap) AfterModel(ctx context.Context, state map[string]any) (map[string]any, error) {
-	if t.ev == nil || t.ev.OnDelta == nil {
-		return nil, nil
-	}
-	msgs, _ := state["messages"].([]messages.Message)
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == messages.RoleAI {
-			if text := aiText(msgs[i]); text != "" {
-				t.ev.OnDelta(text)
-			}
-			break
-		}
-	}
-	return nil, nil
 }
 
 func aiText(m messages.Message) string {
@@ -207,6 +187,43 @@ func aiText(m messages.Message) string {
 		}
 	}
 	return sb.String()
+}
+
+// streamAgent drains CreateAgent's event stream: model_delta chunks are the
+// real SSE payload, tool lifecycle comes from the tool wrapper (already wired
+// into rec), and StreamEnd carries the final graph state used for persistence.
+func streamAgent(ctx context.Context, a *agents.Agent, msgs []messages.Message, ev *AgentEvents) (map[string]any, error) {
+	s, err := a.StreamEvents(ctx, msgs)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+
+	var values map[string]any
+	for {
+		event, ok, err := s.Next(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			break
+		}
+		switch event.Type {
+		case agents.StreamModelDelta:
+			if event.Text != "" && ev != nil && ev.OnDelta != nil {
+				ev.OnDelta(event.Text)
+			}
+		case agents.StreamEnd:
+			if event.Err != nil {
+				return values, event.Err
+			}
+			values = event.State
+		}
+	}
+	if values == nil {
+		return nil, fmt.Errorf("agent stream ended without a final state")
+	}
+	return values, nil
 }
 
 // agentSystemPrompt: the group persona + tool conduct rules.
@@ -255,8 +272,7 @@ func (b *Bot) RunAgentTurn(ctx context.Context, u *model.User, sessionID int64, 
 		return nil, nil, err
 	}
 	prompt := b.agentUserPrompt(ctx, u, sessionID, question)
-	values, _, err := r.agent.InvokeWithStateOptions(ctx,
-		[]messages.Message{messages.Human(prompt)}, graph.Options{})
+	values, err := streamAgent(ctx, r.agent, []messages.Message{messages.Human(prompt)}, ev)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -356,7 +372,7 @@ func (b *Bot) ResumeAgentTurn(ctx context.Context, u *model.User, sessionID int6
 	body := fmt.Sprintf("The user %s the pending operations. Results:\n%s\n\nWrap up for the user now: report what happened (use the entity keys from the results) and suggest the next step. Do not call sentia_request_write again for these operations.",
 		verdict, strings.Join(seed, "\n"))
 	seedMsgs = append(seedMsgs, messages.Human(body))
-	values, _, err := r.agent.InvokeWithStateOptions(ctx, seedMsgs, graph.Options{})
+	values, err := streamAgent(ctx, r.agent, seedMsgs, ev)
 	if err != nil {
 		// The wrap-up model call failed; the executed results must not be lost.
 		return &Answer{Degraded: false, Intent: "agent"}, log, nil //nolint:nilerr

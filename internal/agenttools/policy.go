@@ -1,9 +1,9 @@
-// policy.go: the chat agent's permission-policy layer (agent-tools spec §12) —
-// the single decision point every agent surface consults. Effective policy per
-// (user, tool): the user's override if set, else the manifest risk-tier default
-// (readonly → allow, write → ask). Semantics follow the industry approval-policy
-// shape: ask = ConfirmCard, allow = execute inline (audited, budgeted, live tool
-// events), deny = the tool leaves the model's surface entirely.
+// policy.go: the chat agent's permission-policy layer — the single decision
+// point every agent surface consults. Effective policy per tool is the admin
+// baseline from Settings → Chat Settings if set, else the manifest risk-tier
+// default (readonly → allow, write → ask). Semantics: ask = ConfirmCard,
+// allow = execute inline (audited, budgeted, live tool events), deny = hidden
+// from the model surface.
 package agenttools
 
 // Policy values.
@@ -13,10 +13,10 @@ const (
 	PolicyDeny  = "deny"  // hidden from the agent; direct calls are refused
 )
 
-// PolicyFor resolves the effective policy of one entry for the acting user.
+// PolicyFor resolves the effective policy of one entry from the org baseline.
 func PolicyFor(d *Deps, e Entry) string {
-	if d != nil && d.St != nil && d.User != nil && e.Name != "" {
-		if overrides, err := d.St.ToolPolicyOverrides(d.User.ID); err == nil {
+	if d != nil && d.St != nil && e.Name != "" {
+		if overrides, err := d.St.GlobalToolPolicyOverrides(); err == nil {
 			if p, ok := overrides[e.Name]; ok {
 				switch p {
 				case PolicyAsk, PolicyAllow, PolicyDeny:

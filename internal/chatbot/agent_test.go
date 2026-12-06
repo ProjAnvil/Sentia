@@ -70,10 +70,49 @@ func (m *scriptedModel) Capabilities() language.ChatModelCapabilities {
 	return language.ChatModelCapabilities{ToolCalling: true}
 }
 
+// chunkedModel streams one answer as several model chunks so the SSE path is
+// exercised with real incremental deltas instead of one assembled Invoke text.
+type chunkedModel struct{ scriptedModel }
+
+func (m *chunkedModel) Stream(ctx context.Context, input []messages.Message, opts ...runnables.Option) (runnables.Stream[messages.Message], error) {
+	return runnables.NewSliceStream([]messages.Message{
+		messages.AI("stream-"),
+		messages.AI("ed answer"),
+	}), nil
+}
+
+func (m *chunkedModel) Capabilities() language.ChatModelCapabilities {
+	return language.ChatModelCapabilities{ToolCalling: true, Streaming: true}
+}
+
+func (m *chunkedModel) BindTools(boundTools []coretools.Tool) (language.ChatModel, error) {
+	return m, nil
+}
+
+func TestRunAgentTurnStreamsModelDeltas(t *testing.T) {
+	b, _, u := agentFixture(t, &chunkedModel{})
+	var deltas []string
+	ev := &AgentEvents{OnDelta: func(text string) { deltas = append(deltas, text) }}
+
+	ans, _, err := b.RunAgentTurn(context.Background(), u, 1, "stream an answer", "req-stream", ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deltas) < 2 {
+		t.Fatalf("expected incremental SSE deltas, got %v", deltas)
+	}
+	if got := strings.Join(deltas, ""); !strings.Contains(got, "stream-ed answer") {
+		t.Fatalf("streamed text = %q, want the chunked answer", got)
+	}
+	if ans.Text != "stream-ed answer" {
+		t.Fatalf("assembled answer = %q, want stream-ed answer", ans.Text)
+	}
+}
+
 // agentFixture builds a bot with a scripted model injected (bypassing the settings
 // construction), a product-group user (feature:write granted by Seed), and a project
 // the write tools can target (its human key is P0001 — first project in a fresh DB).
-func agentFixture(t *testing.T, m *scriptedModel) (*Bot, *store.Store, *model.User) {
+func agentFixture(t *testing.T, m language.ChatModel) (*Bot, *store.Store, *model.User) {
 	t.Helper()
 	b, st := botFixture(t)
 	st.SetEmbedder(embed.NewLocal(64)) // prepare()'s vector retrieval needs an embedder
@@ -316,7 +355,7 @@ func TestAgentPolicyAllowExecutesInline(t *testing.T) {
 		messages.AI("created"),
 	}}
 	b, st, u := agentFixture(t, m)
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", agenttools.PolicyAllow); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", agenttools.PolicyAllow); err != nil {
 		t.Fatal(err)
 	}
 	var toolEnds int
@@ -353,7 +392,7 @@ func TestAgentPolicyDenyHidesWrite(t *testing.T) {
 		messages.AI("not allowed"),
 	}}
 	b, st, u := agentFixture(t, m)
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", agenttools.PolicyDeny); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", agenttools.PolicyDeny); err != nil {
 		t.Fatal(err)
 	}
 	ans, _, err := b.RunAgentTurn(context.Background(), u, 1, "create a feature", "req-6", nil)

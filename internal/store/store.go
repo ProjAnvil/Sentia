@@ -725,6 +725,10 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// Document parsing policy (2026-12-05): per-format parser, image reading and
 		// vision model selection. Write gate is llm:write (admin-only in the seed).
 		{Key: "document-parsing", Label: "Document Parsing", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 5, Enabled: true},
+		// Chat tool policy baseline (2026-12-06): ask/allow/deny for every chat
+		// tool, admin-owned in Settings → Chat Settings and effective for all
+		// chat:use members. matrix:write is the seed's admin action.
+		{Key: "chat-settings", Label: "Chat Settings", Group: "settings.ai", Scope: "global", RequiredAction: "matrix:write", Sort: 6, Enabled: true},
 		// sys_core_settings.env — environment & audit: app_material_probes → permissions → audit. The org
 		// tree moved to main.meta (2026-11-21); what stays here is the platform governance
 		// pair (role×action matrix + menu visibility) under the new `permissions` key —

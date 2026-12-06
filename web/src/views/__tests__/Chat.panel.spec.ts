@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Phase 3 chat shell contract: one right-panel state machine (none/evidence/policy),
-// one merged citation ledger, and keyboard-safe focus handling. These tests drive
-// the real Chat.vue with a stubbed SSE stream so they fail if the old independent
-// drawer/policy flags creep back in.
+// Phase 3 chat shell contract: one right-panel state machine (none/evidence),
+// one merged citation ledger, and keyboard-safe focus handling. Tool permissions
+// are admin-owned in Settings → Chat Settings, so the chat must not render a
+// policy entry or fetch the tool-policy API at all.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -76,24 +76,20 @@ afterEach(() => {
 })
 
 describe('Chat.vue right-panel state machine', () => {
-  it('shield opens the inline policy panel and closes an already-open evidence drawer', async () => {
+  it('has no in-chat policy entry and never fetches tool policies', async () => {
     const wrapper = await mountChat()
-    const shell = wrapper.get('[data-testid="chat-shell"]')
-    const shield = wrapper.get('[data-testid="chat-policy-btn"]')
+    expect(wrapper.find('[data-testid="chat-policy-btn"]').exists(), 'shield entry is gone').toBe(false)
+    expect(wrapper.find('[data-testid="policy-row"]').exists(), 'policy rows are gone').toBe(false)
+    expect(wrapper.get('[data-testid="chat-retrieval-btn"]').attributes('aria-expanded')).toBe('false')
+    expect(
+      apiGet.mock.calls.some(([u]: any[]) => String(u).includes('/chat/tool-policies')),
+      'tool policies belong to settings only',
+    ).toBe(false)
 
     await wrapper.get('[data-testid^="chat-cite-badge-"]').trigger('click')
     await flushPromises()
-    expect(shell.attributes('data-panel')).toBe('evidence')
+    expect(wrapper.get('[data-testid="chat-shell"]').attributes('data-panel')).toBe('evidence')
     expect(wrapper.find('[data-testid="chat-evidence-ledger"]').exists()).toBe(true)
-    expect(shield.attributes('aria-expanded')).toBe('false')
-
-    await shield.trigger('click')
-    await flushPromises()
-    expect(shell.attributes('data-panel')).toBe('policy')
-    expect(shield.attributes('aria-expanded')).toBe('true')
-    expect(wrapper.find('[data-testid="chat-evidence-ledger"]').exists(), 'evidence is mutually exclusive').toBe(false)
-    expect(wrapper.get('[data-testid="chat-policy-round-hint"]').text()).toContain('当前轮次不受影响')
-    expect(wrapper.get('[data-testid="chat-retrieval-drawer"]').text()).toContain('Agent 权限')
     wrapper.unmount()
   })
 
@@ -104,18 +100,11 @@ describe('Chat.vue right-panel state machine', () => {
     }))
     const wrapper = await mountChat(sessions)
     const shell = wrapper.get('[data-testid="chat-shell"]')
-    const shield = wrapper.get('[data-testid="chat-policy-btn"]')
 
-    await shield.trigger('click')
+    await wrapper.get('[data-testid^="chat-cite-badge-"]').trigger('click')
     await flushPromises()
     const toggle = wrapper.get('[data-testid="chat-evidence-toggle"]')
-    expect(toggle.attributes('aria-pressed')).toBe('false')
-    await toggle.trigger('click')
-    await flushPromises()
-    expect(shell.attributes('data-panel')).toBe('evidence')
     expect(toggle.attributes('aria-pressed')).toBe('true')
-    expect(wrapper.find('[data-testid="chat-evidence-ledger"]').exists()).toBe(true)
-    expect(wrapper.findAll('[role="tab"]')).toHaveLength(0)
 
     await toggle.trigger('click')
     await flushPromises()
@@ -129,7 +118,6 @@ describe('Chat.vue right-panel state machine', () => {
     await wrapper.findAll('.chat-session-item')[0].trigger('click')
     await flushPromises()
     expect(shell.attributes('data-panel')).toBe('none')
-    expect(shield.attributes('aria-expanded')).toBe('false')
     expect(wrapper.find('[data-testid="chat-retrieval-drawer"]').exists()).toBe(false)
     expect(wrapper.find('[aria-current="true"][data-testid^="chat-evidence-row-"]').exists()).toBe(false)
     wrapper.unmount()
@@ -169,25 +157,35 @@ describe('Chat.vue right-panel state machine', () => {
 
   it('traps Tab focus inside the right panel and closes it on Escape', async () => {
     const wrapper = await mountChat()
-    await wrapper.get('[data-testid="chat-policy-btn"]').trigger('click')
+    const trigger = wrapper.get('[data-testid="chat-retrieval-btn"]')
+    ;(trigger.element as HTMLElement).focus()
+    await trigger.trigger('click')
     await flushPromises()
     const drawer = wrapper.get('[data-testid="chat-retrieval-drawer"]')
     const toggle = drawer.get('[data-testid="chat-evidence-toggle"]').element as HTMLElement
     const close = drawer.get('[data-testid="detail-panel-close"]').element as HTMLElement
+    const focusables = drawer
+      .findAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])')
+      .map((el) => el.element as HTMLElement)
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
     expect(document.activeElement).toBe(close)
 
     toggle.focus()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
-    expect(document.activeElement, 'Shift+Tab wraps to the last panel control').toBe(close)
+    expect(document.activeElement, 'Shift+Tab wraps to the last panel control').toBe(last)
 
-    close.focus()
+    last.focus()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
-    expect(document.activeElement, 'Tab wraps to the first panel control').toBe(toggle)
+    expect(document.activeElement, 'Tab wraps to the first panel control').toBe(first)
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await flushPromises()
     expect(wrapper.find('[data-testid="chat-retrieval-drawer"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="chat-shell"]').attributes('data-panel')).toBe('none')
+    expect(document.activeElement?.getAttribute('data-testid'), 'focus returns to the stable panel trigger').toBe(
+      trigger.attributes('data-testid'),
+    )
     wrapper.unmount()
   })
 })

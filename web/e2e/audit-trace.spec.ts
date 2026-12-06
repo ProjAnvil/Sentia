@@ -1,8 +1,8 @@
 // P0 audit trace (docs/product/security-and-limits.md: "audit records must exist"):
 // a denied mutation and a successful mutation in the same product area must both
 // leave auditable rows with actor, action, target and timestamp. A companion
-// chat.policy.update row proves the non-empty request-id contract (renewed store
-// audit rows intentionally carry request_id='').
+// admin-authored chat.policy.update row proves the non-empty request-id contract
+// (renewed store audit rows intentionally carry request_id='').
 // Rows are identified by this test's own fixture / by ids minted after a baseline
 // snapshot — never by volatile total counts. Cleanup goes through the API.
 import { expect, test, type Page } from '@playwright/test'
@@ -94,10 +94,13 @@ test.describe('audit trace', () => {
       expect(createdId, 'the created feature has an id').toBeGreaterThan(0)
 
       // A policy update carries the HTTP request id into its audit row, unlike
-      // the renewed feature store path. Use ask (the default) so this proof
-      // never relaxes a policy; the override is reset in finally.
+      // the renewed feature store path. Tool policy is admin-owned (Settings →
+      // Chat Settings); use ask (the default) so this proof never relaxes a
+      // policy. The override is reset in finally.
+      await login(page, ADMIN)
+      adminH = await authHeaders(page)
       const policyUpdate = await page.request.put('/api/chat/tool-policies', {
-        headers: pmH!,
+        headers: adminH!,
         data: { tool: POLICY_TOOL, policy: 'ask' },
       })
       expect(policyUpdate.ok(), 'chat policy update succeeds').toBe(true)
@@ -124,7 +127,7 @@ test.describe('audit trace', () => {
       const policyRows = after.filter(
         (r) =>
           r.action === 'chat.policy.update' &&
-          r.user_name === PM.name &&
+          r.user_name === ADMIN.name &&
           r.request_id === requestId,
       )
       expect(policyRows.length, 'the policy update left exactly one request-linked audit row').toBe(1)

@@ -1,28 +1,31 @@
-// toolpolicy.go: the override CRUD behind the chat agent's permission config
-// (agent-tools spec §12). Pure storage — effective-policy resolution (risk-tier
-// defaults) lives in internal/agenttools next to the manifest.
+// toolpolicy.go: the org-wide chat tool policy stored by administrators in
+// Settings → Chat Settings. A single row per tool (user_id=0) is the baseline
+// for every chat:use member; absent rows fall back to the manifest risk tier.
 package store
 
 import (
 	"sentia/internal/model"
 )
 
-// SetToolPolicy upserts one user override; policy "" removes the override (the
-// manifest default applies again).
-func (s *Store) SetToolPolicy(userID int64, tool, policy string) error {
+// GlobalToolPolicyUserID is the sentinel owner of the organization baseline.
+const GlobalToolPolicyUserID int64 = 0
+
+// SetGlobalToolPolicy upserts one baseline policy; policy "" removes it so the
+// manifest default applies again.
+func (s *Store) SetGlobalToolPolicy(tool, policy string) error {
 	if policy == "" {
-		return s.db.Where("user_id = ? AND tool = ?", userID, tool).
+		return s.db.Where("user_id = ? AND tool = ?", GlobalToolPolicyUserID, tool).
 			Delete(&model.AgentToolPolicy{}).Error
 	}
-	row := model.AgentToolPolicy{UserID: userID, Tool: tool, Policy: policy, UpdatedAt: Now()}
-	return s.db.Where(model.AgentToolPolicy{UserID: userID, Tool: tool}).
+	row := model.AgentToolPolicy{UserID: GlobalToolPolicyUserID, Tool: tool, Policy: policy, UpdatedAt: Now()}
+	return s.db.Where(model.AgentToolPolicy{UserID: GlobalToolPolicyUserID, Tool: tool}).
 		Assign(row).FirstOrCreate(&row).Error
 }
 
-// ToolPolicyOverrides lists the user's overrides (tool → policy).
-func (s *Store) ToolPolicyOverrides(userID int64) (map[string]string, error) {
+// GlobalToolPolicyOverrides lists the baseline overrides (tool → policy).
+func (s *Store) GlobalToolPolicyOverrides() (map[string]string, error) {
 	var rows []model.AgentToolPolicy
-	if err := s.db.Where("user_id = ?", userID).Find(&rows).Error; err != nil {
+	if err := s.db.Where("user_id = ?", GlobalToolPolicyUserID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make(map[string]string, len(rows))

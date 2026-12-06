@@ -62,6 +62,7 @@ var iaMenuWant = map[string]wantMenuRow{
 	"templates":        {"settings.ai", "project", "template:write", 3, true},
 	"kb-config":        {"settings.ai", "global", "feature:read", 4, true},
 	"document-parsing": {"settings.ai", "global", "llm:write", 5, true},
+	"chat-settings":    {"settings.ai", "global", "matrix:write", 6, true},
 	// settings.env 环境与审计: probes → permissions → audit. The role matrix + menu
 	// visibility pair stayed in Settings under the `permissions` key (matrix:write, admin-only).
 	"probes":      {"settings.env", "project", "entity:write", 1, true},

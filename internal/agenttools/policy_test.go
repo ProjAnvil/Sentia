@@ -24,32 +24,32 @@ func TestPolicyDefaultsAndOverrides(t *testing.T) {
 		t.Fatal("readonly defaults to allow")
 	}
 
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", PolicyAllow); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyAllow); err != nil {
 		t.Fatal(err)
 	}
 	if got := PolicyFor(d, write); got != PolicyAllow {
 		t.Fatalf("override allow must win, got %s", got)
 	}
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", PolicyDeny); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyDeny); err != nil {
 		t.Fatal(err)
 	}
 	if got := PolicyFor(d, write); got != PolicyDeny {
 		t.Fatalf("override deny must win, got %s", got)
 	}
-	// Per-user isolation: another user keeps the default.
+	// Org baseline: the admin policy applies to every chat user.
 	other, _ := st.CreateUser("p2@example.com", "P2", "pw", false, []string{"product"}, "")
-	if got := PolicyFor(&Deps{St: st, User: other}, write); got != PolicyAsk {
-		t.Fatalf("other user must keep the default, got %s", got)
+	if got := PolicyFor(&Deps{St: st, User: other}, write); got != PolicyDeny {
+		t.Fatalf("baseline must apply to every user, got %s", got)
 	}
 	// Reset: the override row disappears, default applies again.
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", ""); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := PolicyFor(d, write); got != PolicyAsk {
 		t.Fatalf("empty override resets to default, got %s", got)
 	}
 	// Garbage overrides fall back to the default.
-	_ = st.SetToolPolicy(u.ID, "sentia_create_feature", "yolo")
+	_ = st.SetGlobalToolPolicy("sentia_create_feature", "yolo")
 	if got := PolicyFor(d, write); got != PolicyAsk {
 		t.Fatalf("garbage override must fall back, got %s", got)
 	}
@@ -78,7 +78,7 @@ func TestBuildToolsDenyFilter(t *testing.T) {
 	if !has(names(), "sentia_search_entities") {
 		t.Fatal("readonly present by default")
 	}
-	if err := st.SetToolPolicy(u.ID, "sentia_search_entities", PolicyDeny); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_search_entities", PolicyDeny); err != nil {
 		t.Fatal(err)
 	}
 	if has(names(), "sentia_search_entities") {
@@ -105,7 +105,7 @@ func TestRequestWriteThreeStates(t *testing.T) {
 	}
 
 	// ask (default): confirmation card, nothing executed.
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", PolicyAsk); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyAsk); err != nil {
 		t.Fatal(err)
 	}
 	res := req()
@@ -119,7 +119,7 @@ func TestRequestWriteThreeStates(t *testing.T) {
 	}
 
 	// allow: inline execution, result content, audited — no card.
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", PolicyAllow); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyAllow); err != nil {
 		t.Fatal(err)
 	}
 	res = req()
@@ -140,7 +140,7 @@ func TestRequestWriteThreeStates(t *testing.T) {
 	}
 
 	// deny: refusal text, no card, nothing executed.
-	if err := st.SetToolPolicy(u.ID, "sentia_create_feature", PolicyDeny); err != nil {
+	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyDeny); err != nil {
 		t.Fatal(err)
 	}
 	res = req()
