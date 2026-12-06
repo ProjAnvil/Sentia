@@ -7,11 +7,20 @@ export default {
     chat: 'Chat', general: 'General', llm: 'Model Settings', repos: 'Services & Repos', databases: 'Databases',
     probes: 'Probes', templates: 'Templates', plugins: 'Plugins', 'document-parsing': 'Document Parsing', org: 'Organization', permissions: 'Roles & Permissions',
     execgov: 'Execution Governance', 'chat-settings': 'Chat Settings', 'execgov-runs': 'Execution Overview',
+    'index-maintenance': 'Index Maintenance',
     projects: 'Projects', audit: 'Audit Log',
     // sidebar IA (2026-11-12) new visible copy: logo aria-label, group labels, accordion parents
     home: 'Sentia Home',
     design: 'Design', materials: 'Materials',
-    group: { flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment', flagship: 'Flagship', product: 'Product', dev: 'Development', test: 'Testing', ops: 'Operations', meta: 'Metadata' },
+    group: {
+      flow: 'Flow', design: 'Design', materials: 'Materials', env: 'Org & Environment', flagship: 'Flagship',
+      product: 'Product', dev: 'Development', test: 'Testing', ops: 'Operations', meta: 'Metadata',
+      settingsGeneral: 'General', settingsAi: 'AI Settings', settingsFeature: 'Feature Settings', settingsSystem: 'System',
+      aiModel: 'Models', aiPlugin: 'Plugins', featureTemplate: 'Templates', featureKnowledge: 'Knowledge Base',
+      featureDocument: 'Document Parsing', featureChat: 'Chat', systemEnvironment: 'Environment Probes',
+      systemAccess: 'Roles & Permissions', systemAudit: 'Audit', systemGovernance: 'Execution Governance',
+      systemMaintenance: 'Self Maintenance',
+    },
     // Pre-landed for S6-S10 pages: routes arrive in their own tasks (Layout filters by MENU_PATHS, so keyless routes never dead-link)
     'system-requirements': 'System Requirements', 'knowledge-base': 'Knowledge Base', 'kb-config': 'KB Settings', defects: 'Defects',
     // Workflows page (2026-11-15): the global B1-B8 run list
@@ -50,7 +59,7 @@ export default {
     repo: {
       cloneTimeoutSeconds: 'Repo clone timeout (seconds)',
       // design-auto-perception D9: periodic sense loop cadence (minutes, 0 = off)
-      senseIntervalMinutes: 'Repo sense interval (minutes)',
+      senseIntervalMinutes: 'Index maintenance interval (minutes)',
     },
     // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
     storage: { dataDir: 'Storage data directory' },
@@ -662,6 +671,11 @@ export default {
       flow: 'Flow', design: 'Design', kb: 'Knowledge Base', materials: 'Materials',
       ai: 'AI Settings', env: 'Environment & Audit', general: 'General', home: 'Home', settings: 'Settings',
       flagship: 'Flagship', product: 'Product', dev: 'Development', test: 'Testing', ops: 'Operations', meta: 'Metadata',
+      settingsGeneral: 'General', settingsAi: 'AI Settings', settingsFeature: 'Feature Settings', settingsSystem: 'System',
+      aiModel: 'Models', aiPlugin: 'Plugins', featureTemplate: 'Templates', featureKnowledge: 'Knowledge Base',
+      featureDocument: 'Document Parsing', featureChat: 'Chat', systemEnvironment: 'Environment Probes',
+      systemAccess: 'Roles & Permissions', systemAudit: 'Audit', systemGovernance: 'Execution Governance',
+      systemMaintenance: 'Self Maintenance',
     },
     mvAdminTitle: 'admin always sees every menu (exempt from hiding)',
     mvDerivedHidden: 'Derived invisible: requires "{action}" — grant it in Role Permissions',
@@ -1347,6 +1361,15 @@ export default {
     updatedToast: 'Updated {name} → {version}',
     installedToast: 'Installed {name}',
   },
+  // Settings sidebar IA (2026-12-06): four product categories with indented sub-blocks.
+  settingsNav: {
+    category: { general: 'General', ai: 'AI Settings', feature: 'Feature Settings', system: 'System' },
+    sub: {
+      general: 'General', models: 'Models', plugins: 'Plugins', templates: 'Templates', knowledge: 'Knowledge Base',
+      document: 'Document Parsing', chat: 'Chat', environment: 'Environment Probes', access: 'Roles & Permissions',
+      audit: 'Audit', governance: 'Execution Governance', maintenance: 'Self Maintenance',
+    },
+  },
   // Settings → General (spec 2026-11-13 §C): interface language radio rows (instant apply, no save button)
   settings: {
     general: {
@@ -1362,12 +1385,17 @@ export default {
       providerLocal: 'Local',
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
-      // Periodic perception card (design-auto-perception D9): sense-loop cadence, 0 = off
-      senseLegend: 'Periodic Perception',
-      senseHint: 'Automatically re-scan all services at a fixed interval to keep their indexes fresh',
-      senseHotHint: 'Minutes between scans; 0 disables the periodic scan. Changes apply on the next loop round without a restart',
-      senseSave: 'Save',
-      senseSavedToast: 'Saved',
+    },
+    // Settings → System → Self Maintenance → Index Maintenance: the sense loop keeps
+    // repo indexes fresh; the key stays repo.senseIntervalMinutes for compatibility.
+    indexMaintenance: {
+      title: 'Index Maintenance',
+      subtitle: 'Configure how Sentia maintains indexes for connected services in the background.',
+      legend: 'Index Maintenance',
+      hint: 'Automatically re-scan all services at a fixed interval to keep their indexes fresh',
+      hotHint: 'Minutes between scans; 0 disables the periodic scan. Changes apply on the next loop round without a restart',
+      save: 'Save',
+      savedToast: 'Saved',
     },
     // Embed model download slot (design-auto-perception D9, modeldownload.go): progress and
     // outcome copy for the background rembed fetch polled via GET /settings/embed-model

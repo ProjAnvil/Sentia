@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// General.embedModel.spec.ts: Settings → General Embedding card download slot (design-auto-
+// EmbeddingCard.download.spec.ts: Settings → Knowledge Base Embedding card download slot (design-auto-
 // perception D9, Task 9) — the background rembed model fetch is polled via GET
 // /settings/embed-model (modeldownload.go: ALWAYS 200, idle synthesized): mount adopts a
 // running download and keeps polling (a page revisit must show it); a save of the embed keys
@@ -36,7 +36,7 @@ vi.mock('../../../api/http', async () => {
   }
 })
 
-import General from '../General.vue'
+import EmbeddingCard from '../EmbeddingCard.vue'
 import { api } from '../../../api/http'
 import { toasts } from '../../../ui/feedback'
 
@@ -53,7 +53,7 @@ const SETTINGS_ROWS = [
 let slot: Record<string, any>
 
 function mountGeneral() {
-  return mount(General, { global: { plugins: [i18n] } })
+  return mount(EmbeddingCard, { global: { plugins: [i18n] } })
 }
 
 function apiGetMock() {
@@ -75,7 +75,7 @@ beforeEach(() => {
   ;(api.put as ReturnType<typeof vi.fn>).mockResolvedValue({ data: {} })
 })
 
-describe('General.vue embed model download slot (D9)', () => {
+describe('EmbeddingCard embed model download slot (D9)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })

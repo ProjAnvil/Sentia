@@ -185,6 +185,8 @@ describe('S4.4 KB configuration page', () => {
     expect(w.find('[data-testid="kb-model-panel"]').exists(), 'model provisioning stays visible').toBe(true)
     expect(w.text(), 'model profile setting is visible').toContain('配置档位')
     expect(w.text(), 'embedding model setting is visible').toContain('嵌入模型')
+    expect(w.find('[data-testid="kb-embedding-card"]').exists(), 'Sentia embedder runtime moved here from General').toBe(true)
+    expect(w.find('[data-testid="embed-provider"]').exists(), 'provider control is editable in KB settings').toBe(true)
     w.unmount()
   })
 

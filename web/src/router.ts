@@ -81,6 +81,9 @@ const routes: RouteRecordRaw[] = [
           // Chat Settings (2026-12): admin-owned org-wide agent tool baseline.
           { path: 'chat', component: () => import('./views/settings/ChatSettings.vue') },
           { path: 'execgov', component: () => import('./views/settings/ExecutionGovernance.vue') },
+          // Index Maintenance (2026-12-06): product-facing name for the sense loop; lives under
+          // System → Self Maintenance and keeps the repo.senseIntervalMinutes setting key.
+          { path: 'index-maintenance', component: () => import('./views/settings/IndexMaintenance.vue') },
           { path: 'integrations', component: () => import('./views/settings/Integrations.vue') },
           // the three material sections moved to /materials/* — old deep links keep working via redirect
           { path: 'repos', redirect: '/materials/repos' },

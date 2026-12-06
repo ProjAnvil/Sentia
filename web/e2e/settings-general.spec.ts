@@ -25,13 +25,20 @@ test.describe('设置 · 通用（settings/general）', () => {
     await expect(page.getByText('界面语言')).toBeVisible()
   })
 
-  test('同页 Embedding 卡与设置子导航在位（分组结构契约）', async ({ page }) => {
+  test('通用分区只保留语言与数据目录，Embedding/索引维护已迁出（IA 契约）', async ({ page }) => {
     await login(page, ADMIN)
     await page.goto('/settings/general')
 
-    // Embedding 卡与语言卡同在 general 页（settings.general 分组归并后的结构契约）。
-    await expect(page.getByTestId('embed-provider')).toBeVisible()
-    // 设置子导航：通用项在位（其余子页的角色显隐由 navigation.spec 断言，不重复）。
-    await expect(page.getByRole('link', { name: '通用' }).first()).toBeVisible()
+    await expect(page.getByText('界面语言')).toBeVisible()
+    await expect(page.getByText('数据目录', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('embed-provider')).toHaveCount(0)
+    await expect(page.getByTestId('sense-interval')).toHaveCount(0)
+
+    // 设置子导航：四大分区与缩进后的自我维护子块均在位。
+    const nav = page.getByRole('navigation', { name: '设置分区' })
+    for (const label of ['AI 设置', '功能设置', '系统', '自我维护']) {
+      await expect(nav.getByText(label, { exact: true })).toBeVisible()
+    }
+    await expect(nav.getByRole('link', { name: '索引维护' })).toBeVisible()
   })
 })

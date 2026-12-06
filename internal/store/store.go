@@ -664,7 +664,8 @@ func (s *Store) SeedGroupsOnly() error {
 }
 
 // SeedMenuRegistryOnly: menu registry only (lightweight test entry).
-// Sidebar IA (2026-11-19 ruling) — value domain main.flagship|main.product|main.dev|main.test|main.ops|main.meta|sys_core_settings.general|sys_core_settings.ai|sys_core_settings.env.
+// Sidebar IA (2026-12-06 ruling) — settings rows use the four product categories:
+// settings.general | settings.ai.* | settings.feature.* | settings.system.*.
 // Flagship: chat + workflows float ABOVE the five modules, no category of their own.
 // Five modules: product(app_flow_sprints/app_flow_features) dev(system-app_flow_requirements/specs/plans) test(test-cases/app_quality_defects) ops(app_flow_releases)
 // meta(design children + materials children incl. knowledge-base). Materials rows drop to feature:read
@@ -715,34 +716,34 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// admin + project_admin (seed matrix) — the product ruling for menu visibility;
 		// the page itself stays read-only without org:write and tree writes stay org:write.
 		{Key: "org", Label: "Organization", Group: "main.meta", Scope: "global", RequiredAction: "material:write", Sort: 9, Enabled: true},
-		// sys_core_settings.general — general sys_core_settings (sys_core_settings general tab spec 2026-11-13 §3): language preference
-		// page, feature:read so every signed-in member sees it; bucket order precedes sys_core_settings.ai/sys_core_settings.env.
+		// settings.general: interface language and storage root. feature:read so every
+		// signed-in member sees the section; writes remain page-gated to admins.
 		{Key: "general", Label: "General", Group: "settings.general", Scope: "global", RequiredAction: "feature:read", Sort: 1, Enabled: true},
-		// sys_core_settings.ai: llm → plugins → sys_flow_templates.
-		{Key: "llm", Label: "Model Settings", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 1, Enabled: true},
-		{Key: "plugins", Label: "Plugins", Group: "settings.ai", Scope: "global", RequiredAction: "plugin:write", Sort: 2, Enabled: true},
+		// settings.ai — model provider registry and plugins.
+		{Key: "llm", Label: "Model Settings", Group: "settings.ai.model", Scope: "global", RequiredAction: "llm:write", Sort: 1, Enabled: true},
+		{Key: "plugins", Label: "Plugins", Group: "settings.ai.plugins", Scope: "global", RequiredAction: "plugin:write", Sort: 2, Enabled: true},
+		// settings.feature — user-facing product capabilities.
 		// Templates menu (template-mgmt spec 2026-11-20 §D2): management gated to the lead
 		// groups' template:write (deny-only visibility; entity:write previously held it).
-		{Key: "templates", Label: "Templates", Group: "settings.ai", Scope: "project", RequiredAction: "template:write", Sort: 3, Enabled: true},
-		// KB settings (S4.4): read-only catalog view of the kbcli engine settings.
-		{Key: "kb-config", Label: "Knowledge Base Settings", Group: "settings.ai", Scope: "global", RequiredAction: "feature:read", Sort: 4, Enabled: true},
+		{Key: "templates", Label: "Templates", Group: "settings.feature.templates", Scope: "project", RequiredAction: "template:write", Sort: 1, Enabled: true},
+		// KB settings (S4.4): catalog view plus the Sentia embedder runtime.
+		{Key: "kb-config", Label: "Knowledge Base Settings", Group: "settings.feature.knowledge", Scope: "global", RequiredAction: "feature:read", Sort: 2, Enabled: true},
 		// Document parsing policy (2026-12-05): per-format parser, image reading and
 		// vision model selection. Write gate is llm:write (admin-only in the seed).
-		{Key: "document-parsing", Label: "Document Parsing", Group: "settings.ai", Scope: "global", RequiredAction: "llm:write", Sort: 5, Enabled: true},
+		{Key: "document-parsing", Label: "Document Parsing", Group: "settings.feature.document", Scope: "global", RequiredAction: "llm:write", Sort: 3, Enabled: true},
 		// Chat tool policy baseline (2026-12-06): ask/allow/deny for every chat
 		// tool, admin-owned in Settings → Chat Settings and effective for all
 		// chat:use members. matrix:write is the seed's admin action.
-		{Key: "chat-settings", Label: "Chat Settings", Group: "settings.ai", Scope: "global", RequiredAction: "matrix:write", Sort: 6, Enabled: true},
-		// sys_core_settings.env — environment & audit: app_material_probes → permissions → audit. The org
-		// tree moved to main.meta (2026-11-21); what stays here is the platform governance
-		// pair (role×action matrix + menu visibility) under the new `permissions` key —
-		// a separate key, not `org`, so a menu-visibility deny row addresses exactly one entry.
-		{Key: "probes", Label: "Probes", Group: "settings.env", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
-		{Key: "permissions", Label: "Roles & Permissions", Group: "settings.env", Scope: "global", RequiredAction: "matrix:write", Sort: 2, Enabled: true},
-		{Key: "audit", Label: "Audit Log", Group: "settings.env", Scope: "global", RequiredAction: "audit:read", Sort: 3, Enabled: true},
+		{Key: "chat-settings", Label: "Chat Settings", Group: "settings.feature.chat", Scope: "global", RequiredAction: "matrix:write", Sort: 4, Enabled: true},
+		// settings.system — platform governance and self-maintenance.
+		{Key: "probes", Label: "Probes", Group: "settings.system.environment", Scope: "project", RequiredAction: "entity:write", Sort: 1, Enabled: true},
+		{Key: "permissions", Label: "Roles & Permissions", Group: "settings.system.access", Scope: "global", RequiredAction: "matrix:write", Sort: 2, Enabled: true},
+		{Key: "audit", Label: "Audit Log", Group: "settings.system.audit", Scope: "global", RequiredAction: "audit:read", Sort: 3, Enabled: true},
 		// Execution governance (2026-12-06): frozen run policies and the live
 		// run/event inspection surface. Admin-only through the matrix:write gate.
-		{Key: "execgov", Label: "Execution Governance", Group: "settings.env", Scope: "global", RequiredAction: "matrix:write", Sort: 4, Enabled: true},
+		{Key: "execgov", Label: "Execution Governance", Group: "settings.system.governance", Scope: "global", RequiredAction: "matrix:write", Sort: 4, Enabled: true},
+		// Index maintenance (2026-12-06): product-facing name for the sense loop.
+		{Key: "index-maintenance", Label: "Index Maintenance", Group: "settings.system.maintenance", Scope: "global", RequiredAction: "matrix:write", Sort: 5, Enabled: true},
 		// dashboard disabled (spec D2): / stays as the home page, just no nav entry. Row kept (legacy main group)
 		// so an upgrade rollback is a flip back to enabled.
 		{Key: "dashboard", Label: "Dashboard", Group: "main", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: false},

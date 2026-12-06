@@ -1,7 +1,7 @@
 // menu_seed_ia_test.go: sidebar IA spec (2026-11-12) §2/§3 seed convergence tests.
 // (a) SeedMenuRegistryOnly is idempotent and lands the regrouped value domain
 //
-//	(main.flow|main.design|main.kb|main.materials|settings.general|settings.ai|settings.env, dashboard disabled);
+//	(main.* for the sidebar, settings.general|settings.ai.*|settings.feature.*|settings.system.*, dashboard disabled);
 //
 // (b) an existing database holding legacy main/settings-shaped rows converges on restart.
 package store
@@ -55,21 +55,22 @@ var iaMenuWant = map[string]wantMenuRow{
 	"databases":        {"main.meta", "global", "feature:read", 7, true},
 	"knowledge-base":   {"main.meta", "project", "feature:read", 8, true},
 	"org":              {"main.meta", "global", "material:write", 9, true},
-	// settings.general (settings general tab spec 2026-11-13 §3): language preference, feature:read for everyone
+	// settings.general: language preference + storage root, feature:read for everyone.
 	"general": {"settings.general", "global", "feature:read", 1, true},
-	// settings.ai: llm → plugins → templates
-	"llm":              {"settings.ai", "global", "llm:write", 1, true},
-	"plugins":          {"settings.ai", "global", "plugin:write", 2, true},
-	"templates":        {"settings.ai", "project", "template:write", 3, true},
-	"kb-config":        {"settings.ai", "global", "feature:read", 4, true},
-	"document-parsing": {"settings.ai", "global", "llm:write", 5, true},
-	"chat-settings":    {"settings.ai", "global", "matrix:write", 6, true},
-	// settings.env 环境与审计: probes → permissions → audit. The role matrix + menu
-	// visibility pair stayed in Settings under the `permissions` key (matrix:write, admin-only).
-	"probes":      {"settings.env", "project", "entity:write", 1, true},
-	"permissions": {"settings.env", "global", "matrix:write", 2, true},
-	"audit":       {"settings.env", "global", "audit:read", 3, true},
-	"execgov":     {"settings.env", "global", "matrix:write", 4, true},
+	// settings.ai: model settings → plugins.
+	"llm":     {"settings.ai.model", "global", "llm:write", 1, true},
+	"plugins": {"settings.ai.plugins", "global", "plugin:write", 2, true},
+	// settings.feature: templates → knowledge base → document parsing → chat.
+	"templates":        {"settings.feature.templates", "project", "template:write", 1, true},
+	"kb-config":        {"settings.feature.knowledge", "global", "feature:read", 2, true},
+	"document-parsing": {"settings.feature.document", "global", "llm:write", 3, true},
+	"chat-settings":    {"settings.feature.chat", "global", "matrix:write", 4, true},
+	// settings.system: environment probes → roles → audit → execution governance → self maintenance.
+	"probes":            {"settings.system.environment", "project", "entity:write", 1, true},
+	"permissions":       {"settings.system.access", "global", "matrix:write", 2, true},
+	"audit":             {"settings.system.audit", "global", "audit:read", 3, true},
+	"execgov":           {"settings.system.governance", "global", "matrix:write", 4, true},
+	"index-maintenance": {"settings.system.maintenance", "global", "matrix:write", 5, true},
 	// dashboard disabled (spec D2): home page stays, nav entry goes
 	"dashboard": {"main", "project", "feature:read", 1, false},
 }

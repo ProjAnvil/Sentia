@@ -196,6 +196,16 @@ const MENU_GROUP_KEYS: Record<string, string> = {
   'main.kb': 'org.menuGroup.kb', 'main.materials': 'org.menuGroup.materials',
   'settings.ai': 'org.menuGroup.ai', 'settings.env': 'org.menuGroup.env',
   'settings.general': 'org.menuGroup.general',
+  'settings.ai.model': 'org.menuGroup.aiModel', 'settings.ai.plugins': 'org.menuGroup.aiPlugin',
+  'settings.feature.templates': 'org.menuGroup.featureTemplate',
+  'settings.feature.knowledge': 'org.menuGroup.featureKnowledge',
+  'settings.feature.document': 'org.menuGroup.featureDocument',
+  'settings.feature.chat': 'org.menuGroup.featureChat',
+  'settings.system.environment': 'org.menuGroup.systemEnvironment',
+  'settings.system.access': 'org.menuGroup.systemAccess',
+  'settings.system.audit': 'org.menuGroup.systemAudit',
+  'settings.system.governance': 'org.menuGroup.systemGovernance',
+  'settings.system.maintenance': 'org.menuGroup.systemMaintenance',
   main: 'org.menuGroup.home', settings: 'org.menuGroup.settings',
 }
 

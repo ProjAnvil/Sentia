@@ -7,11 +7,19 @@ export default {
     chat: '聊天', general: '通用', llm: '大模型设置', repos: '服务与代码库', databases: '数据库',
     probes: '环境探测', templates: '模板', plugins: '插件中心', 'document-parsing': '文档解析', org: '组织架构', permissions: '角色与权限',
     execgov: '执行治理', 'chat-settings': '聊天设置', 'execgov-runs': '执行总览',
+    'index-maintenance': '索引维护',
     projects: '项目管理', audit: '审计日志',
     // sidebar IA (2026-11-12) new visible strings: logo aria-label, group labels, accordion parents
     home: 'Sentia 首页',
     design: '设计管理', materials: '物料管理',
-    group: { flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境', flagship: '拳头功能', product: '产品', dev: '研发', test: '测试', ops: '运维', meta: '元数据' },
+    group: {
+      flow: '研发流程', design: '设计管理', materials: '物料管理', env: '组织与环境', flagship: '拳头功能',
+      product: '产品', dev: '研发', test: '测试', ops: '运维', meta: '元数据',
+      settingsGeneral: '通用', settingsAi: 'AI 设置', settingsFeature: '功能设置', settingsSystem: '系统',
+      aiModel: '大模型', aiPlugin: '插件', featureTemplate: '模板', featureKnowledge: '知识库',
+      featureDocument: '文档解析', featureChat: '聊天', systemEnvironment: '环境探测',
+      systemAccess: '角色与权限', systemAudit: '审计', systemGovernance: '执行治理', systemMaintenance: '自我维护',
+    },
     // S6-S10 page strings pre-landed: routes wire up in their own tasks (Layout filters via MENU_PATHS; keys without routes never dead-link)
     'system-requirements': '系统需求', 'knowledge-base': '知识库', 'kb-config': '知识库设置', defects: '缺陷管理',
     // Workflows page (2026-11-15): the global B1-B8 run list
@@ -51,7 +59,7 @@ export default {
     repo: {
       cloneTimeoutSeconds: '注册克隆超时（秒）',
       // design-auto-perception D9: periodic sense loop cadence (minutes, 0 = off)
-      senseIntervalMinutes: '周期感知间隔（分钟）',
+      senseIntervalMinutes: '索引维护间隔（分钟）',
     },
     // design-auto-perception D7: storage root override (absolute path; empty = startup dir)
     storage: { dataDir: '存储数据目录' },
@@ -663,6 +671,10 @@ export default {
       flow: '研发流程', design: '设计管理', kb: '知识库', materials: '物料管理',
       ai: 'AI 设置', env: '环境与审计', general: '通用', home: '主页', settings: '设置',
       flagship: '拳头功能', product: '产品', dev: '研发', test: '测试', ops: '运维', meta: '元数据',
+      settingsGeneral: '通用', settingsAi: 'AI 设置', settingsFeature: '功能设置', settingsSystem: '系统',
+      aiModel: '大模型', aiPlugin: '插件', featureTemplate: '模板', featureKnowledge: '知识库',
+      featureDocument: '文档解析', featureChat: '聊天', systemEnvironment: '环境探测',
+      systemAccess: '角色与权限', systemAudit: '审计', systemGovernance: '执行治理', systemMaintenance: '自我维护',
     },
     mvAdminTitle: 'admin 始终可见全部菜单（豁免隐藏）',
     mvDerivedHidden: '派生不可见：需「{action}」权限，请到「角色权限」授权',
@@ -1348,6 +1360,15 @@ export default {
     updatedToast: '已更新 {name} → {version}',
     installedToast: '已安装 {name}',
   },
+  // Settings sidebar IA (2026-12-06): four product categories with indented sub-blocks.
+  settingsNav: {
+    category: { general: '通用', ai: 'AI 设置', feature: '功能设置', system: '系统' },
+    sub: {
+      general: '通用', models: '大模型', plugins: '插件', templates: '模板', knowledge: '知识库',
+      document: '文档解析', chat: '聊天', environment: '环境探测', access: '角色与权限',
+      audit: '审计', governance: '执行治理', maintenance: '自我维护',
+    },
+  },
   // Settings → General (spec 2026-11-13 §C): interface language radio rows (instant apply, no save button)
   settings: {
     general: {
@@ -1363,12 +1384,17 @@ export default {
       providerLocal: '本地（local）',
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
-      // Periodic perception card (design-auto-perception D9): sense-loop cadence, 0 = off
-      senseLegend: '周期感知',
-      senseHint: '按固定间隔自动重新感知全部服务，保持索引新鲜',
-      senseHotHint: '间隔单位为分钟，0 表示关闭；修改后下一轮循环即生效，无需重启',
-      senseSave: '保存',
-      senseSavedToast: '已保存',
+    },
+    // Settings → System → Self Maintenance → Index Maintenance: the sense loop keeps
+    // repo indexes fresh; the key stays repo.senseIntervalMinutes for compatibility.
+    indexMaintenance: {
+      title: '索引维护',
+      subtitle: '配置 Sentia 对已接入服务的后台索引维护策略。',
+      legend: '索引维护',
+      hint: '按固定间隔自动重新感知全部服务，保持索引新鲜',
+      hotHint: '间隔单位为分钟，0 表示关闭；修改后下一轮循环即生效，无需重启',
+      save: '保存',
+      savedToast: '已保存',
     },
     // Embed model download slot (design-auto-perception D9, modeldownload.go): progress and
     // outcome copy for the background rembed fetch polled via GET /settings/embed-model

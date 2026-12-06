@@ -128,6 +128,10 @@
               <p v-else class="text-sm text-base-content/50" data-testid="kb-rerank-idle">{{ t('kb.config.modelsIdle') }}</p>
             </div>
           </div>
+
+          <!-- Product IA 2026-12-06: the legacy Sentia embedder runtime moved here from
+               Settings → General because it is a knowledge-base setting, not a user preference. -->
+          <EmbeddingCard />
         </section>
 
         <template v-if="!project.projectId">
@@ -258,6 +262,7 @@ import { toast } from '../../ui/feedback'
 import PageSkeleton from '../../ui/PageSkeleton.vue'
 import ErrorState from '../../ui/ErrorState.vue'
 import DeniedButton from '../../ui/DeniedButton.vue'
+import EmbeddingCard from '../../ui/settings/EmbeddingCard.vue'
 
 const { t } = useI18n()
 const project = useProject()

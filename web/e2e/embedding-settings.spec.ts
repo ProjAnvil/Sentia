@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { login, ADMIN, PM, authHeaders, expectToast, unwrap } from './helpers'
 
 // Embedding settings card (rembed spec §9 #7-#12 / §10.3 phase-2 E7-E12).
-// The card lives on /settings/general under the "Embedding" fieldset. Selector red line:
+// The card lives on /settings/kb-config under the Models task "Embedding" fieldset. Selector red line:
 // role / label / data-testid only — no daisyUI class names. All copy is asserted via the
 // zh-CN i18n values (spec-pinned), not hardcoded English.
 //
@@ -17,10 +17,17 @@ async function getSetting(page: import('@playwright/test').Page, key: string) {
   return rows.find((s: { key: string }) => s.key === key) as { key: string; value?: string; set: boolean } | undefined
 }
 
+// Product IA 2026-12-06: the embedder runtime moved from General to Knowledge Base settings.
+async function openEmbedding(page: import('@playwright/test').Page) {
+  await page.goto('/settings/kb-config')
+  await page.getByRole('button', { name: /模型.*嵌入与重排/ }).click()
+  await expect(page.getByRole('group', { name: 'Embedding' })).toBeVisible()
+}
+
 test.describe('Embedding 设置卡', () => {
   test('E7 Embedding 分组渲染 + 常驻重启 hint（§9 #7/#11）', async ({ page }) => {
     await login(page, ADMIN)
-    await page.goto('/settings/general')
+    await openEmbedding(page)
 
     // Fieldset legend "Embedding"; provider select labelled via label[for] (§9 #7)
     const card = page.getByRole('group', { name: 'Embedding' })
@@ -36,7 +43,7 @@ test.describe('Embedding 设置卡', () => {
 
   test('E8 rembed 网络提醒条件显隐（§9 #12）', async ({ page }) => {
     await login(page, ADMIN)
-    await page.goto('/settings/general')
+    await openEmbedding(page)
 
     const provider = page.getByLabel('Embedding 提供方')
     // local (default): no network reminder
@@ -55,7 +62,7 @@ test.describe('Embedding 设置卡', () => {
 
   test('E9 保存合法值：成功 toast 含重启文案 + GET 回读（§9 #9）', async ({ page }) => {
     await login(page, ADMIN)
-    await page.goto('/settings/general')
+    await openEmbedding(page)
     const h = await authHeaders(page)
     const model = 'intfloat/multilingual-e5-small'
     try {
@@ -77,7 +84,7 @@ test.describe('Embedding 设置卡', () => {
       expect(modelRow?.set).toBe(true)
 
       // Reload the page: the card maps the persisted values back into the controls
-      await page.goto('/settings/general')
+      await openEmbedding(page)
       await expect(page.getByLabel('Embedding 提供方')).toHaveValue('local')
       await expect(page.getByLabel('Embedding 模型')).toHaveValue(model)
     } finally {
@@ -104,7 +111,7 @@ test.describe('Embedding 设置卡', () => {
 
   test('E11 非 admin 保存 → PERM_DENIED toast', async ({ page }) => {
     await login(page, PM) // pm has feature:read → settings.general visible, but is not admin
-    await page.goto('/settings/general')
+    await openEmbedding(page)
     await expect(page.getByRole('group', { name: 'Embedding' })).toBeVisible()
 
     await page.getByRole('group', { name: 'Embedding' }).getByRole('button', { name: '保存' }).click()

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// General.sense.spec.ts: Settings → General periodic-perception card (design-auto-
-// perception D9) — renders legend + hot-key hint + numeric input with a label[for]
+// IndexMaintenance.spec.ts: Settings → System → Self Maintenance → Index Maintenance
+// (design-auto-perception D9) — renders legend + hot-key hint + numeric input with a label[for]
 // accessible name; the stored repo.senseIntervalMinutes value maps on load (unset
 // renders 0); the save button PUTs the key with a normalized non-negative integer
 // (empty/invalid collapses to "0" = disabled, the same guard the server-side parser
@@ -28,14 +28,14 @@ vi.mock('../../../api/http', async () => {
   }
 })
 
-import General from '../General.vue'
+import IndexMaintenance from '../IndexMaintenance.vue'
 import { api } from '../../../api/http'
 import { toasts } from '../../../ui/feedback'
 
 const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zh } })
 
 function mountGeneral() {
-  return mount(General, { global: { plugins: [i18n] } })
+  return mount(IndexMaintenance, { global: { plugins: [i18n] } })
 }
 
 beforeEach(() => {
@@ -47,14 +47,14 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-describe('General.vue periodic perception card', () => {
+describe('IndexMaintenance.vue card', () => {
   it('renders legend, hint, numeric input with label[for] name and 0 default when unset', async () => {
     const w = mountGeneral()
     await flushPromises()
 
-    expect(w.text()).toContain(zh.settings.general.senseLegend)
-    expect(w.text()).toContain(zh.settings.general.senseHint)
-    expect(w.text()).toContain(zh.settings.general.senseHotHint)
+    expect(w.text()).toContain(zh.settings.indexMaintenance.legend)
+    expect(w.text()).toContain(zh.settings.indexMaintenance.hint)
+    expect(w.text()).toContain(zh.settings.indexMaintenance.hotHint)
 
     const label = w.find('label[for="sense-interval"]')
     expect(label.text()).toBe(zh.setting.repo.senseIntervalMinutes)
@@ -83,7 +83,7 @@ describe('General.vue periodic perception card', () => {
     await flushPromises()
 
     expect(api.put).toHaveBeenCalledWith('/settings', { key: 'repo.senseIntervalMinutes', value: '15' })
-    expect(toasts.some((x) => x.type === 'success' && x.msg === zh.settings.general.senseSavedToast)).toBe(true)
+    expect(toasts.some((x) => x.type === 'success' && x.msg === zh.settings.indexMaintenance.savedToast)).toBe(true)
   })
 
   it('empty or invalid input collapses to "0" (disabled) on save', async () => {

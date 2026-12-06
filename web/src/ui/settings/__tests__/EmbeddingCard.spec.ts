@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// General.embedding.spec.ts: Settings → General Embedding card (rembed spec §8 + merge rulings
+// EmbeddingCard.spec.ts: Settings → Feature Settings → Knowledge Base Embedding card (rembed spec §8 + merge rulings
 // M2/M3) — the second card renders legend + always-on restart hint + provider select (two
 // options, label[for] accessible names) + model placeholder; the rembed network alert is
 // conditional on the select value; the explicit save button issues the two per-key PUTs in
@@ -32,7 +32,7 @@ vi.mock('../../../api/http', async () => {
   }
 })
 
-import General from '../General.vue'
+import EmbeddingCard from '../EmbeddingCard.vue'
 import { api } from '../../../api/http'
 import { toasts } from '../../../ui/feedback'
 
@@ -46,7 +46,7 @@ const SETTINGS_ROWS = [
 ]
 
 function mountGeneral() {
-  return mount(General, { global: { plugins: [i18n] } })
+  return mount(EmbeddingCard, { global: { plugins: [i18n] } })
 }
 
 beforeEach(() => {
@@ -57,7 +57,7 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-describe('General.vue Embedding card', () => {
+describe('EmbeddingCard (Knowledge Base settings)', () => {
   it('renders legend, always-on restart hint, two provider options with label[for] names, model placeholder; unset provider defaults to local', async () => {
     const w = mountGeneral()
     await flushPromises()
@@ -192,18 +192,5 @@ describe('General.vue Embedding card', () => {
     expect(api.put).toHaveBeenNthCalledWith(1, '/settings', { key: 'llm.embed_provider', value: 'local' })
     expect(api.put).toHaveBeenNthCalledWith(2, '/settings', { key: 'llm.embed_model', value: '' })
     expect(toasts.some((x) => x.type === 'success' && x.msg === zh.settings.general.embeddingSavedToast)).toBe(true)
-  })
-
-  it('language card keeps its instant-apply behavior after the root gained a second card', async () => {
-    const w = mountGeneral()
-    await flushPromises()
-
-    await w.find('input[name="ui-locale"][value="en-US"]').trigger('change')
-    expect(localStorage.getItem('sentia_lang')).toBe('en-US')
-    expect(document.documentElement.lang).toBe('en')
-
-    await w.find('input[name="ui-locale"][value="zh-CN"]').trigger('change')
-    expect(localStorage.getItem('sentia_lang')).toBe('zh-CN')
-    expect(document.documentElement.lang).toBe('zh-CN')
   })
 })
