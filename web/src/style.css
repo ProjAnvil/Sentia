@@ -392,6 +392,19 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .chat-opacity-70 { opacity: .7; }
 .chat-session-select { display: none; }
 .chat-composer { border-top: 1px solid var(--chat-border); padding: var(--chat-space-3); }
+/* Evidence lives at the composer's top-right corner. The chips stay on the same
+ * row and the trigger keeps a fixed square footprint so it never shifts while
+ * attachments are added or removed. */
+.chat-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--chat-space-2);
+  min-height: 32px;
+  margin-bottom: var(--chat-space-2);
+}
+.chat-composer-chips { margin-inline-end: auto; min-width: 0; }
+.chat-retrieval-trigger { flex: 0 0 32px; margin-inline-start: auto; }
 .chat-empty { text-align: center; color: var(--chat-text-secondary); }
 .chat-panel-title { font-size: 14px; font-weight: 600; }
 /* daisyUI .chat is an avatar grid (auto 1fr / 1fr auto). Without an avatar the

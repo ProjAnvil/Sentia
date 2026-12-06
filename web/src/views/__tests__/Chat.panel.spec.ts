@@ -93,6 +93,17 @@ describe('Chat.vue right-panel state machine', () => {
     wrapper.unmount()
   })
 
+  it('keeps the evidence trigger at the composer top-right and centers the attachment control', async () => {
+    const wrapper = await mountChat()
+    const retrieval = wrapper.get('[data-testid="chat-retrieval-btn"]')
+    expect(retrieval.element.closest('.chat-composer'), 'evidence trigger lives in the composer').not.toBeNull()
+    expect(retrieval.element.closest('[data-testid="chat-composer-toolbar"]'), 'evidence trigger sits in the composer toolbar').not.toBeNull()
+
+    const attach = wrapper.get('[data-testid="chat-attach-btn"]')
+    expect(attach.element.parentElement?.className, 'attachment control is vertically centered').toContain('items-center')
+    wrapper.unmount()
+  })
+
   it('evidence toggle swaps ledger and three tabs; switching sessions resets the panel', async () => {
     const sessions = [{ id: 1, title: 'Earlier session' }]
     apiGet.mockImplementation((url: string) => Promise.resolve({

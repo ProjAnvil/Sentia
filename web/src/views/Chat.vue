@@ -7,16 +7,6 @@
     <aside class="chat-sidebar" :aria-label="t('chat.sessionSelect')">
       <div class="chat-sidebar-header">
         <button type="button" class="btn btn-primary btn-sm" @click="newSession">{{ t('chat.newSession') }}</button>
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm btn-square"
-          :aria-label="t('chat.retrievalTitle')"
-          :title="t('chat.retrievalTitle')"
-          :aria-expanded="rightPanel !== 'none'"
-          aria-controls="chat-right-panel"
-          data-testid="chat-retrieval-btn"
-          @click="openRetrieval"
-        ><Icon name="book-open" :size="16" /><span class="sr-only">{{ t('chat.retrievalTitle') }}</span></button>
         <!-- <1024: the sidebar collapses into this top toolbar (same openSession handler) -->
         <select
           v-model.number="currentSession"
@@ -143,15 +133,27 @@
         ><Icon name="arrow-down" :size="16" /></button>
       </div>
       <div class="chat-composer">
-        <div v-if="pendingAttachments.length" class="flex flex-wrap gap-1 mb-2">
-          <span v-for="a in pendingAttachments" :key="a.id" class="badge badge-sm gap-1" data-testid="chat-attach-chip">
-            <Icon name="paperclip" :size="12" />{{ a.name }}
-            <button type="button" class="btn btn-ghost btn-xs" :aria-label="t('chat.attachRemove')" @click="pendingAttachments = pendingAttachments.filter((x) => x.id !== a.id)">
-              <Icon name="x" :size="12" />
-            </button>
-          </span>
+        <div class="chat-composer-toolbar" data-testid="chat-composer-toolbar">
+          <div v-if="pendingAttachments.length" class="flex flex-wrap gap-1 chat-composer-chips">
+            <span v-for="a in pendingAttachments" :key="a.id" class="badge badge-sm gap-1" data-testid="chat-attach-chip">
+              <Icon name="paperclip" :size="12" />{{ a.name }}
+              <button type="button" class="btn btn-ghost btn-xs" :aria-label="t('chat.attachRemove')" @click="pendingAttachments = pendingAttachments.filter((x) => x.id !== a.id)">
+                <Icon name="x" :size="12" />
+              </button>
+            </span>
+          </div>
+          <button
+            type="button"
+            class="chat-icon-btn chat-retrieval-trigger"
+            :aria-label="t('chat.retrievalTitle')"
+            :title="t('chat.retrievalTitle')"
+            :aria-expanded="rightPanel !== 'none'"
+            aria-controls="chat-right-panel"
+            data-testid="chat-retrieval-btn"
+            @click="openRetrieval"
+          ><Icon name="book-open" :size="16" /><span class="sr-only">{{ t('chat.retrievalTitle') }}</span></button>
         </div>
-        <div class="flex gap-2 items-end">
+        <div class="flex gap-2 items-center">
           <button
             type="button"
             class="btn btn-ghost btn-square btn-sm"

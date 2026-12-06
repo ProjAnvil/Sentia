@@ -15,8 +15,10 @@ test.describe('侧栏 collapse rail（≥lg，spec §6）', () => {
   test('收起→图标态→reload 持久→Ctrl+B 展开（旗舰区置顶）', async ({ page }) => {
     // Playwright 默认视口 1280×720 ≥ lg(64rem)，rail 生效；<lg 走抽屉另一套机制（§13）
     await login(page, PM)
-    const aside = page.locator('aside')
     const nav = page.getByRole('navigation', { name: '主导航' })
+    // The chat page adds its own <aside>; scope the rail assertion to the layout
+    // sidebar that actually owns the main navigation.
+    const aside = nav.locator('xpath=ancestor::aside').first()
     await expect(aside).toHaveClass(/\bw-56\b/)
 
     // Collapse to the icon rail: link text becomes sr-only and data-tip supplies the hover name.
