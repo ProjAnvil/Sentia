@@ -1,12 +1,16 @@
 // Unified entity → route-target mapping (P1-7 §A6, human-key cutover). Absorbs FeatureDetail.jumpItem and
-// Chat.jump/jumpItem, the two duplicate implementations. Target pages consume focus/keyword queries to locate
-// (keyword prefills search + DataTable highlightId row highlight); group is consumed only by APIs.
+// Chat.jump/jumpItem, the two duplicate implementations. List targets consume ?focus/keyword queries to
+// locate (keyword seeds search + DataTable highlightId row highlight); group is consumed only by APIs.
+//
+// Repo references are the exception: they land on the dedicated detail page
+// /materials/repos/:key. A keyword-based locate used to prefill the Repos search box on
+// every entry, so repo jumps carry no keyword at all.
 //
 // Human-key cutover: every URL this module produces carries entity KEYS — feature-like targets go to the
 // nested /projects/:pkey/features/:fkey routes and list targets put the KEY into ?focus=. Numeric ids in,
 // keys out: the id→key bridges live in entityKeys.ts (cached list fetches; async, so jumpEntity is async —
 // callers fire-and-forget as before). When a key cannot be resolved (network failure / deleted row) the
-// list targets degrade to keyword-only navigation (the page still lands, the row highlight is skipped).
+// list targets degrade to focus-only navigation (the page still lands, no search prefill).
 import type { Router } from 'vue-router'
 import { featureUrl, keyOf, projectKeyOf } from './entityKeys'
 
@@ -43,8 +47,17 @@ export async function jumpEntity(
       break
     }
     case 'repo': {
+      // Repo references land on the dedicated detail page, not on a filtered list.
+      // A keyword-based locate used to prefill the list search box on every entry;
+      // the detail route removes both the prefill and the cross-page locate problem.
       const key = await keyOf('repo', numericId)
-      pushFocus('/materials/repos', key, kwOf(key))
+      if (key) {
+        router.push(`/materials/repos/${encodeURIComponent(key)}`)
+        break
+      }
+      // Degraded: the key could not be resolved (network failure / deleted row).
+      // Land on the list with focus only — never seed a search keyword.
+      router.push({ path: '/materials/repos', query: { focus: String(id) } })
       break
     }
     case 'api':

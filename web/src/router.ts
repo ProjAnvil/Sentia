@@ -62,6 +62,10 @@ const routes: RouteRecordRaw[] = [
       // area and become top-level /materials/* pages reusing the same view components.
       { path: 'materials/projects', component: () => import('./views/Projects.vue') },
       { path: 'materials/repos', component: () => import('./views/Repos.vue') },
+      // Repository detail (repo-jump convergence): human-key addressed, two tabs
+      // (repository knowledge / browse code). Shares the /materials/repos prefix
+      // so the sidebar keeps the Repos entry active on the detail page.
+      { path: 'materials/repos/:key', component: () => import('./views/RepoDetail.vue') },
       { path: 'materials/databases', component: () => import('./views/Databases.vue') },
       // Org chart (2026-11-21 ruling): leaves Settings for its own sidebar entry under
       // the metadata group — admin + project_admin see it (menu RequiredAction

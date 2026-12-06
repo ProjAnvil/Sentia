@@ -165,6 +165,22 @@ describe('entityKeys — caches and fallbacks', () => {
     expect(m.cachedRunKeyOf(11)).toBe('WR0011')
   })
 
+  it('repoByKey resolves a human key against the cached bare /repos rows; unknown keys are 404 semantics', async () => {
+    const m = await fresh()
+    serve({
+      '/repos': [
+        { id: 42, key: 'RP0042', name: 'core', url: '/tmp/core' },
+        { id: 43, key: 'RP0043', name: 'edge', url: '/tmp/edge' },
+      ],
+    })
+    expect(await m.repoByKey('RP0042')).toMatchObject({ id: 42, key: 'RP0042', name: 'core' })
+    expect(await m.repoByKey('RP0043')).toMatchObject({ id: 43 })
+    expect(await m.repoByKey('RP9999')).toBeNull()
+    // one list fetch backs all three lookups, and the fetch bypasses project scoping
+    expect(apiGet.mock.calls.filter(([u]: any[]) => u === '/repos')).toHaveLength(1)
+    expect(apiGet.mock.calls.find(([u]: any[]) => u === '/repos')?.[1]).toMatchObject({ _skipProject: true, _silent: true })
+  })
+
   it('featureRefOf memoizes; entityKeyOf maps jump types (feature-like/project/kind), cache-only variant never fetches', async () => {
     const m = await fresh()
     serve({

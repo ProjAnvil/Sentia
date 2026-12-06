@@ -53,9 +53,8 @@ describe('jumpEntity', () => {
     expect(push).toHaveBeenCalledWith('/projects/P0002/features/F0007?tab=spec&sr=SR0012')
   })
 
-  it('repo/database/testcase/release/sprint carry ?focus=<key> + keyword', async () => {
+  it('database/testcase/release/sprint carry ?focus=<key> + keyword', async () => {
     const cases: Array<[string, string]> = [
-      ['repo', '/materials/repos'],
       ['database', '/materials/databases'],
       ['testcase', '/test-cases'],
       ['release', '/releases'],
@@ -69,6 +68,12 @@ describe('jumpEntity', () => {
     }
   })
 
+  it('repo jumps to the detail page by human key, with no keyword', async () => {
+    keyOfMock.mockResolvedValue('RP0042')
+    await jumpEntity(router, 'repo', 42, 'named')
+    expect(push).toHaveBeenCalledWith('/materials/repos/RP0042')
+  })
+
   it('project focuses /materials/projects by key', async () => {
     projectKeyOfMock.mockResolvedValue('P0009')
     await jumpEntity(router, 'project', 9, 'proj')
@@ -80,12 +85,12 @@ describe('jumpEntity', () => {
     expect(push).toHaveBeenCalledWith({ path: '/design/cache', query: { focus: '42', keyword: 'sess:user' } })
   })
 
-  it('unresolved key degrades to keyword-only navigation (page lands, highlight skipped)', async () => {
+  it('unresolved repo key degrades to focus-only list navigation (no keyword prefill)', async () => {
     await jumpEntity(router, 'repo', 42, 'named')
-    expect(push).toHaveBeenCalledWith({ path: '/materials/repos', query: { keyword: 'named' } })
+    expect(push).toHaveBeenCalledWith({ path: '/materials/repos', query: { focus: '42' } })
     push.mockClear()
     await jumpEntity(router, 'repo', 42)
-    expect(push).toHaveBeenCalledWith({ path: '/materials/repos', query: { keyword: '42' } })
+    expect(push).toHaveBeenCalledWith({ path: '/materials/repos', query: { focus: '42' } })
   })
 
   it('api jumps to /apis with keyword only (no focus)', async () => {

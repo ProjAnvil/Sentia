@@ -50,6 +50,7 @@
     <p v-else-if="state.phase === 'skipped'" class="text-xs text-base-content/60 mt-0.5">
       <span class="badge badge-ghost badge-xs mr-1">{{ t('scv.badgeSkipped') }}</span>{{ t('scv.resultSkipped') }}
       <button
+        v-if="actions"
         class="btn btn-xs btn-ghost text-primary px-1 h-auto min-h-0"
         :data-testid="`repo-scan-retry-force-${repoId}`"
         @click="emit('retry', true)"
@@ -76,7 +77,7 @@
           {{ codeLabel(state.errorCode) }}<span v-if="state.errorMessage" :title="state.errorMessage">：{{ state.errorMessage }}</span>
         </p>
         <p class="text-xs text-base-content/50">{{ t('scv.partialNote') }}</p>
-        <div class="flex flex-wrap gap-2 mt-1">
+        <div v-if="actions" class="flex flex-wrap gap-2 mt-1">
           <button
             v-if="m.env"
             class="btn btn-xs btn-primary"
@@ -111,6 +112,7 @@
         {{ state.errorCode ? codeLabel(state.errorCode) : t('scv.netUnknown') }}<span v-if="state.errorMessage">：{{ state.errorMessage }}</span>
       </p>
       <button
+        v-if="actions"
         class="btn btn-xs btn-ghost text-primary mt-0.5"
         :data-testid="`repo-scan-retry-${repoId}`"
         @click="emit('retry', false)"
@@ -124,13 +126,15 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { canonicalStage, stagePills, type RepoScanState } from './useRepoScan'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   repoId: number
   state: RepoScanState | null
   // useLongTask outlets from the parent (single-flight: only the row the parent is scanning gets them)
   hint?: string
   elapsed?: number
-}>()
+  // Read-only mode: the list page drives retries from the bulk toolbar, not from a row.
+  actions?: boolean
+}>(), { actions: true })
 const emit = defineEmits<{
   (e: 'retry', force: boolean): void
   (e: 'goEnv'): void

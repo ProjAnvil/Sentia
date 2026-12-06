@@ -190,6 +190,20 @@ export async function projectByKey(pkey: string): Promise<ProjectRow | null> {
   return (await projectRows()).find((p) => p.key === pkey) ?? null
 }
 
+// ---------- repo detail route: `/materials/repos/:key` → list row ----------
+// The bare /repos response is an array of full repo rows (name/url/counts/key),
+// fetched with _skipProject so a repo outside the selected project still resolves.
+export interface RepoRef { id: number; key: string; [field: string]: any }
+
+/** Resolve a repo human key to its list row. null = unresolvable (404 semantics). */
+export async function repoByKey(key: string): Promise<RepoRef | null> {
+  const rows = await ensureRows('repo')
+  for (const row of rows.values()) {
+    if (String(row?.key || '') === key) return row as RepoRef
+  }
+  return null
+}
+
 // ---------- route-param resolution: (pkey, entityKey) → numeric ref ----------
 const featureByKeys = new Map<string, FeatureRef>()
 

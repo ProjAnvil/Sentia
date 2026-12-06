@@ -2,14 +2,18 @@
   <!-- Code-browsing drawer (Task 4A): daisyUI modal-end right drawer — left file tree (built from the
        flat repo_files listing, collapsible directories), right CodeViewer with highlighted code.
        open/close reuses AppModal's "single source of truth" pattern: @cancel blocks the native close and emits instead. -->
+  <!-- inline=true renders the same tree + viewer as a page panel (no modal, no backdrop). -->
   <dialog
     ref="dlg"
-    class="modal modal-end"
+    :open="inline || undefined"
+    :class="inline
+      ? 'relative w-full h-full max-w-none m-0 p-0 flex flex-col overflow-hidden rounded-box border border-base-200 bg-base-100 text-base-content'
+      : 'modal modal-end'"
     :aria-label="t('repoBrowser.browse')"
     @cancel.prevent="emit('close')"
   >
-    <div class="modal-box w-[min(72rem,94vw)] p-0 flex flex-col overflow-hidden">
-      <header class="h-12 px-4 flex items-center justify-between border-b border-base-200 shrink-0">
+    <div :class="inline ? 'w-full h-full p-0 flex flex-col overflow-hidden' : 'modal-box w-[min(72rem,94vw)] p-0 flex flex-col overflow-hidden'">
+      <header v-if="!inline" class="h-12 px-4 flex items-center justify-between border-b border-base-200 shrink-0">
         <h3 class="font-bold truncate">{{ repoName }} · {{ t('repoBrowser.browse') }}</h3>
         <button class="btn btn-ghost btn-sm shrink-0" @click="emit('close')">{{ t('repoBrowser.close') }}</button>
       </header>
@@ -30,6 +34,8 @@
                   :class="{ active: !n.dir && n.path === file?.path }"
                   :style="{ paddingLeft: n.depth * 12 + 8 + 'px' }"
                   :title="n.path"
+                  :aria-expanded="n.dir ? (expanded.has(n.path) ? 'true' : 'false') : undefined"
+                  :aria-current="!n.dir && n.path === file?.path ? 'true' : undefined"
                   @click="n.dir ? toggle(n.path) : openFile(n.path)"
                 >
                   <span v-if="n.dir" class="text-xs opacity-60" aria-hidden="true">{{ expanded.has(n.path) ? '▾' : '▸' }}</span>
@@ -69,7 +75,7 @@
         </section>
       </div>
     </div>
-    <form method="dialog" class="modal-backdrop" @click="emit('close')"><button>close</button></form>
+    <form v-if="!inline" method="dialog" class="modal-backdrop" @click="emit('close')"><button>close</button></form>
   </dialog>
 </template>
 
@@ -85,8 +91,10 @@ const props = withDefaults(
     open: boolean
     repoId: number
     repoName?: string
+    /** Render inline inside a page instead of a modal drawer. */
+    inline?: boolean
   }>(),
-  { repoName: '' },
+  { repoName: '', inline: false },
 )
 
 const emit = defineEmits<{ close: [] }>()
@@ -97,6 +105,7 @@ const dlg = ref<HTMLDialogElement>()
 watch(
   () => props.open,
   async (open) => {
+    if (props.inline) return // inline panels stay open; showModal() would turn them modal
     await nextTick()
     if (open && dlg.value && !dlg.value.open) dlg.value.showModal()
     if (!open && dlg.value?.open) dlg.value.close()

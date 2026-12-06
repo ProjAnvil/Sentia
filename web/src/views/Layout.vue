@@ -384,7 +384,7 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'chat', label: 'Chat', group: 'main.flagship', sort: 1 },
   { key: 'workflows', label: 'Workflows', group: 'main.flagship', sort: 2 },
   { key: 'kanban', label: 'Kanban', group: 'main.flagship', sort: 3 },
-  // Execution Overview is a standalone Sentia feature directly under Kanban (看板),
+  // Execution Overview is a standalone Sentia feature directly under Kanban,
   // not an operations sub-page.
   { key: 'execgov-runs', label: 'Execution Overview', group: 'main.flagship', sort: 4 },
   { key: 'sprints', label: 'Sprints', group: 'main.product', sort: 1 },

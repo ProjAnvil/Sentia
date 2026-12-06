@@ -158,3 +158,34 @@ describe('running / locked inline (C1 presentation side)', () => {
     expect(w.find('[data-testid="repo-scan-error-${ID}"]').exists()).toBe(false)
   })
 })
+
+// Unified interaction: the Repos list rows are read-only. Retries and force rebuild
+// move to the bulk toolbar, so the list passes :actions="false".
+describe('read-only mode (actions=false)', () => {
+  function mountReadOnly(state: RepoScanState) {
+    return mount(ScanStatusInline, {
+      props: { repoId: ID, state, actions: false },
+      global: { plugins: [i18n] },
+    })
+  }
+
+  it('hides every retry / go-env / force button but keeps the status text', () => {
+    const cases = [
+      mk({ phase: 'skipped' }),
+      mk({ phase: 'done', errorCode: 'SCV_ENV_INCOMPLETE' }),
+      mk({ phase: 'failed', errorCode: 'SCV_RUN_FAILED' }),
+    ]
+    for (const state of cases) {
+      const w = mountReadOnly(state)
+      expect(w.find(`[data-testid="repo-scan-status-${ID}"]`).exists(), 'status still renders').toBe(true)
+      expect(w.find(`[data-testid="repo-scan-retry-${ID}"]`).exists()).toBe(false)
+      expect(w.find(`[data-testid="repo-scan-retry-force-${ID}"]`).exists()).toBe(false)
+      expect(w.find(`[data-testid="repo-scan-retry-env-${ID}"]`).exists()).toBe(false)
+    }
+  })
+
+  it('default actions=true keeps the retry affordances (other consumers unchanged)', () => {
+    const w = mountWith(mk({ phase: 'failed', errorCode: 'SCV_RUN_FAILED' }))
+    expect(w.find(`[data-testid="repo-scan-retry-${ID}"]`).exists()).toBe(true)
+  })
+})

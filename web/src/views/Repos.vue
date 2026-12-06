@@ -60,47 +60,117 @@
       </div>
     </div>
 
+    <!-- Bulk action bar: every write action opens from a selection. Rows carry no action buttons. -->
+    <div
+      v-if="selectedCount > 0"
+      class="flex flex-wrap items-center gap-2 mb-3 rounded-box border border-primary/30 bg-primary/5 px-3 py-2"
+      role="region"
+      :aria-label="t('repo.bulkAria')"
+    >
+      <span class="badge badge-primary badge-sm" aria-live="polite" aria-atomic="true">{{ t('repo.selectedN', { n: selectedCount }) }}</span>
+      <button class="btn btn-ghost btn-xs" @click="clearSelection">{{ t('repo.clearSelection') }}</button>
+      <span class="text-xs text-base-content/50 hidden sm:inline">{{ t('repo.selectionScopeHint') }}</span>
+      <span v-if="bulkBusy" class="text-xs text-base-content/60">{{ t('repo.bulkProgress', { done: bulkDone, total: bulkTotal }) }}</span>
+      <div class="ml-auto flex items-center gap-2">
+        <DeniedButton
+          class="btn btn-primary btn-sm"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          :disabled="bulkBusy || !!scanningId"
+          @click="bulkScan(false)"
+        >
+          <span v-if="bulkBusy" class="loading loading-spinner loading-xs"></span>{{ t('repo.bulkIndex') }}
+        </DeniedButton>
+        <DeniedButton
+          class="btn btn-sm"
+          :denied="!canPerceive"
+          :denied-reason="perceiveDeniedText"
+          :disabled="bulkBusy"
+          @click="bulkDesign"
+        >{{ t('repo.bulkDesign') }}</DeniedButton>
+        <DeniedButton
+          class="btn btn-ghost btn-sm text-error"
+          :denied="!canWrite"
+          :denied-reason="deniedText"
+          :disabled="bulkBusy || !!scanningId"
+          @click="bulkForce"
+        >{{ t('repo.bulkForce') }}</DeniedButton>
+      </div>
+    </div>
+
     <DataTable
       v-model:page="page"
       mode="server"
+      :region-label="t('repo.tableRegionAria')"
       :rows="list"
       :total="total"
       :page-size="pageSize"
       :loading="initialLoading"
       :server-loading="serverLoading"
       :error="error"
-      :columns="8"
+      :columns="9"
       :highlight-id="highlightId"
       @request-change="onRequestChange"
       @page-rows-change="handlePageRows"
       @retry="load"
     >
       <template #columns>
-        <th>{{ t('repo.colName') }}</th><th>{{ t('repo.colProject') }}</th><th>{{ t('repo.colUrl') }}</th><th>{{ t('repo.colFiles') }}</th><th>{{ t('repo.colApiGroups') }}</th><th>{{ t('repo.colApis') }}</th><th>{{ t('repo.colDatabases') }}</th><th></th>
+        <th scope="col" class="w-10">
+          <input
+            type="checkbox"
+            class="checkbox checkbox-sm align-middle"
+            :aria-label="t('repo.selectAllAria')"
+            :aria-checked="allPageSelected ? 'true' : somePageSelected ? 'mixed' : 'false'"
+            :checked="allPageSelected"
+            :indeterminate.prop="somePageSelected"
+            :disabled="!pageRows.length"
+            @change="toggleSelectPage"
+          />
+        </th>
+        <th scope="col">{{ t('repo.colName') }}</th><th scope="col">{{ t('repo.colProject') }}</th><th scope="col">{{ t('repo.colUrl') }}</th><th scope="col">{{ t('repo.colFiles') }}</th><th scope="col">{{ t('repo.colApiGroups') }}</th><th scope="col">{{ t('repo.colApis') }}</th><th scope="col">{{ t('repo.colDatabases') }}</th><th scope="col">{{ t('repo.colStatus') }}</th>
       </template>
       <template #row="{ row, highlighted }">
-        <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
-          <td>{{ row.name }}</td>
+        <tr
+          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', selectedIds.has(row.id) ? 'bg-primary/5 border-l-2 border-primary' : '']"
+          :data-highlight="highlighted || undefined"
+          :data-selected="selectedIds.has(row.id) || undefined"
+        >
+          <td class="w-10 align-top">
+            <input
+              type="checkbox"
+              class="checkbox checkbox-sm align-middle"
+              :aria-label="t('repo.selectRowAria', { name: row.name })"
+              :checked="selectedIds.has(row.id)"
+              @change="toggleRow(row)"
+            />
+          </td>
+          <td>
+            <router-link
+              v-if="row.key"
+              class="link link-hover font-medium"
+              :aria-label="t('repo.openDetail', { name: row.name })"
+              :to="`/materials/repos/${row.key}`"
+            >{{ row.name }}</router-link>
+            <span v-else>{{ row.name }}</span>
+          </td>
           <td>
             <template v-if="row.project_id">{{ row.project_name }}</template>
-            <!-- Project-unlinked badge (§4.1/§4.2): shown only in the "all projects" view; click to attach -->
+            <!-- Unlinked badge links to the detail page, where project attachment is edited. -->
             <template v-else>
-              <DeniedButton
-                v-if="isAllProjects"
+              <router-link
+                v-if="isAllProjects && row.key"
                 class="badge badge-ghost badge-sm text-base-content/50 hover:badge-warning"
-                :denied="!canWrite"
-                :denied-reason="deniedText"
-                :title="canWrite ? t('repo.unlinkedTitle') : deniedText"
-                @click="openAttachProject(row)"
-              >{{ t('label.unlinkedProject') }}</DeniedButton>
+                :title="t('repo.unlinkedTitle')"
+                :to="`/materials/repos/${row.key}`"
+              >{{ t('label.unlinkedProject') }}</router-link>
               <span v-else class="text-xs text-base-content/40">—</span>
             </template>
           </td>
-          <td class="max-w-56">
-            <!-- Truncated column: daisyUI tooltip shows the full value on hover (the former :title converged into data-tip) -->
-            <div class="tooltip tooltip-left" :data-tip="row.url"><span class="block truncate">{{ row.url }}</span></div>
+          <!-- Long paths must wrap inside the cell; truncate made this column push into the Files column. -->
+          <td class="align-top min-w-0">
+            <div class="w-40 sm:w-56 max-w-full break-all whitespace-normal font-mono text-xs leading-snug" :title="row.url">{{ row.url }}</div>
           </td>
-          <td>{{ row.file_count }}</td>
+          <td class="whitespace-nowrap">{{ row.file_count }}</td>
           <td class="max-w-64">
             <!-- P1-2: attach editing converges on the APIs page; read-only badges + jump here (P1-7 targeting) -->
             <div class="flex flex-wrap gap-1">
@@ -114,73 +184,14 @@
               <span v-if="!groupsOf(row.id).length" class="text-xs text-base-content/30">—</span>
             </div>
           </td>
-          <td>{{ row.api_count }}</td>
-          <td>{{ row.db_count }}</td>
-          <td class="text-right whitespace-nowrap">
-            <!-- P2-8: always-on top actions + more▾; A5: row-level long-task disable guards re-entry -->
-            <DeniedButton
-              class="btn btn-xs btn-ghost text-primary"
-              :denied="!canWrite"
-              :denied-reason="deniedText"
-              :aria-label="t('repo.scanAria', { name: row.name })"
-              :disabled="scanningId === row.id"
-              @click="scan(row)"
-            >
-              <span v-if="scanningId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('repo.perceptionIndex') }}
-            </DeniedButton>
-            <div class="dropdown dropdown-end inline-block" :class="{ 'opacity-50': scanningId === row.id }">
-              <button class="btn btn-xs btn-ghost" tabindex="0" :disabled="scanningId === row.id" :aria-label="t('repo.moreAria')">{{ t('repo.more') }}</button>
-              <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
-                <!-- Force rebuild (SCV P1a Task 4): skips the incremental check; danger confirm dialog before the full rescan.
-                     Disabled while ANY scan is in flight: scan() no-ops on the scanningId lock, and a confirmed
-                     destructive action must never silently do nothing (delete-item convention: plain :disabled,
-                     daisyUI menu dims it). -->
-                <li>
-                  <button
-                    style="min-height: 36px"
-                    class="text-error"
-                    :aria-label="t('scv.forceActionAria', { name: row.name })"
-                    :disabled="!canWrite || !!scanningId"
-                    @click="scanForce(row)"
-                  >{{ t('scv.forceAction') }}</button>
-                </li>
-                <!-- AI perception design (Task 10): entity:write gate (its own canPerceive — the page's
-                     material:write canWrite must not widen/narrow this dispatch); done turns the item into "view draft" -->
-                <li>
-                  <button
-                    style="min-height: 36px"
-                    :class="{ 'text-primary': canPerceive }"
-                    :disabled="!canPerceive || perceivePhase(row.id) === 'running'"
-                    @click="perceive(row)"
-                  >
-                    <span v-if="perceivePhase(row.id) === 'running'" class="loading loading-spinner loading-xs"></span>
-                    {{ perceivePhase(row.id) === 'done' ? t('perceive.viewDrafts') : t('perceive.action') }}
-                  </button>
-                </li>
-                <!-- Browse-code drawer (Task 4A): read-only action, no canWrite gate (same as "file/KB") -->
-                <li><button style="min-height: 36px" @click="openCodeBrowser(row)">{{ t('repoBrowser.browse') }}</button></li>
-                <!-- UIUX-H busy: file/KB fetch their payload before the modal opens — the
-                     clicked item disables and spins until it lands (busyMenuId single-flight) -->
-                <li>
-                  <button style="min-height: 36px" :disabled="busyMenuId === row.id" @click="showFiles(row)">
-                    <span v-if="busyMenuId === row.id" class="loading loading-spinner loading-xs"></span>{{ t('repo.filesBtn') }}
-                  </button>
-                </li>
-                <li>
-                  <button style="min-height: 36px" :disabled="busyMenuId === row.id" @click="showKB(row)">
-                    <span v-if="busyMenuId === row.id" class="loading loading-spinner loading-xs"></span>KB
-                  </button>
-                </li>
-                <li><button style="min-height: 36px" :class="{ 'text-primary': canWrite }" :disabled="!canWrite" @click="openEdit(row)">{{ t('repo.edit') }}</button></li>
-                <li class="border-t border-base-200"><button class="text-error" style="min-height: 36px" :disabled="!canWrite" @click="del(row)">{{ t('repo.del') }}</button></li>
-              </ul>
-            </div>
-            <!-- D-2 structure badge (SCV P1a Task 5): fresh/stale only — none/unavailable render nothing;
-                 the fresh tooltip (nodes/edges counts) is deferred until the read side feeds it.
-                 Accessible name reuses the structure-status vocabulary (graph.state*) -->
+          <td class="whitespace-nowrap">{{ row.api_count }}</td>
+          <td class="whitespace-nowrap">{{ row.db_count }}</td>
+          <!-- Status column is read-only: retries and dispatch live in the bulk toolbar. -->
+          <td class="min-w-48">
+            <!-- D-2 structure badge: fresh/stale only; none/unavailable render nothing. -->
             <span
               v-if="row.structure_status === 'fresh' || row.structure_status === 'stale'"
-              class="badge badge-xs ml-1"
+              class="badge badge-xs"
               :class="[
                 row.structure_status === 'fresh' ? 'badge-success badge-soft' : 'badge-warning',
                 row.structure_status === 'stale' ? 'tooltip tooltip-left' : '',
@@ -188,16 +199,14 @@
               :data-tip="row.structure_status === 'stale' ? t('graph.stateStale') : undefined"
               :aria-label="row.structure_status === 'stale' ? t('graph.stateStale') : t('graph.stateFresh')"
             >{{ t('scv.badgeGraph') }}</span>
-            <!-- A5/SCV P1a Task 5: inline scan status (StagePills + terminal summary + retry matrix) -->
             <ScanStatusInline
               :repo-id="row.id"
               :state="scanStateOf(row.id)"
               :hint="scanningId === row.id ? scanHint : ''"
               :elapsed="scanningId === row.id ? scanElapsed : 0"
-              @retry="(force) => onScanRetry(row, force)"
-              @go-env="router.push('/settings/probes')"
+              :actions="false"
             />
-            <!-- AI perception status (Task 10): running=indeterminate while polling; failed=backend Result copy visible inline -->
+            <!-- AI perception status: running=indeterminate while polling; failed=backend Result copy visible inline -->
             <div v-if="perceiveState(row.id)" class="w-full">
               <p v-if="perceiveState(row.id).phase === 'running'" class="text-xs text-base-content/50 mt-0.5">{{ t('perceive.running') }}</p>
               <p v-else-if="perceiveState(row.id).phase === 'failed'" class="text-xs text-error mt-0.5" role="alert">{{ t('perceive.failed') }}：{{ perceiveState(row.id).message }}</p>
@@ -255,7 +264,7 @@
             <tr v-for="repo in scvRepos" :key="repo.path">
               <td>{{ repo.name }}</td>
               <td class="font-mono text-xs">{{ repo.head }}</td>
-              <td class="text-xs max-w-52 truncate" :title="repo.path">{{ repo.path }}</td>
+              <td class="text-xs"><div class="w-40 sm:w-52 max-w-full break-all whitespace-normal font-mono" :title="repo.path">{{ repo.path }}</div></td>
               <td>
                 <span v-if="repo.added" class="badge badge-ghost badge-sm">{{ t('repo.scv.added') }}</span>
                 <DeniedButton
@@ -322,54 +331,6 @@
       <FolderPicker :open="browseDlg" :initial="form.url" @close="browseDlg = false" @pick="form.url = $event" />
     </AppModal>
 
-    <!-- Attach project (§4.2 inline quick entry: the convergence point for unlinked repos) -->
-    <AppModal :open="attachDlg" :title="t('repo.attachProjectTitle')" @close="attachDlg = false">
-      <p class="text-xs text-base-content/50 mb-3">{{ t('repo.attachProjectHint', { name: attachRepo?.name }) }}</p>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">{{ t('repo.colProject') }}<span class="text-error" aria-hidden="true">*</span></legend>
-        <select
-          v-model="attachProjectId"
-          class="select select-bordered w-full"
-          :class="{ 'select-error': attachErr }"
-          :aria-invalid="!!attachErr"
-          :aria-describedby="attachErr ? 'err-attach-project' : undefined"
-        >
-          <option disabled :value="0">{{ t('repo.pickProject') }}</option>
-          <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
-        </select>
-        <p v-if="attachErr" id="err-attach-project" class="text-xs text-error mt-1" role="alert">{{ t('repo.errPickProject') }}</p>
-      </fieldset>
-      <div class="modal-action">
-        <button class="btn" @click="attachDlg = false">{{ t('common.cancel') }}</button>
-        <button class="btn btn-primary" :disabled="attaching" @click="saveAttachProject">
-          <span v-if="attaching" class="loading loading-spinner loading-sm"></span>{{ t('repo.save') }}
-        </button>
-      </div>
-    </AppModal>
-
-    <AppModal :open="fileDlg" :title="t('repo.filesTitle', { name: current?.name || '' })" max-w="max-w-2xl" @close="fileDlg = false">
-      <div class="max-h-[60vh] overflow-y-auto">
-        <table class="table table-zebra table-sm">
-          <thead><tr><th>{{ t('repo.colPath') }}</th><th>{{ t('repo.colSize') }}</th><th>{{ t('repo.colHash') }}</th></tr></thead>
-          <tbody>
-            <tr v-for="f in files" :key="f.path"><td class="text-xs">{{ f.path }}</td><td>{{ f.size }}</td><td class="text-xs">{{ f.content_hash }}</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="modal-action"><button class="btn" @click="fileDlg = false">{{ t('repo.close') }}</button></div>
-    </AppModal>
-
-    <AppModal :open="kbDlg" :title="t('repo.kbTitle', { name: current?.name || '' })" max-w="max-w-3xl" @close="kbDlg = false">
-      <div v-if="!kbDocs.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('repo.kbEmpty') }}</div>
-      <div v-else>
-        <div class="tabs tabs-bordered mb-2">
-          <button v-for="k in kbDocs" :key="k.kind" class="tab" :class="{ 'tab-active': kbTab === k.kind }" @click="kbTab = k.kind">{{ k.kind }}</button>
-        </div>
-        <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3 max-h-[55vh] overflow-auto">{{ kbDocs.find((k) => k.kind === kbTab)?.content }}</pre>
-      </div>
-      <div class="modal-action"><button class="btn" @click="kbDlg = false">{{ t('repo.close') }}</button></div>
-    </AppModal>
-
     <!-- Scan import (RepoScan P0): directory probe → preview checkboxes → batch registration -->
     <ScanImportDialog
       :open="scanDlg"
@@ -379,19 +340,11 @@
       @imported="load"
     />
 
-    <!-- Code-browsing drawer (Task 4A): async component + v-if — shiki and language chunks load only on first open -->
-    <RepoBrowser
-      v-if="codeDlg"
-      :open="codeDlg"
-      :repo-id="codeRepo?.id || 0"
-      :repo-name="codeRepo?.name || ''"
-      @close="codeDlg = false"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
@@ -413,8 +366,6 @@ import { useAuth } from '../stores/auth'
 import { useProject } from '../stores/project'
 import { rbacDeniedText } from '../ui/labels'
 
-// Code-browsing drawer (Task 4A): defineAsyncComponent code-splitting — shiki only enters that async chunk
-const RepoBrowser = defineAsyncComponent(() => import('../ui/RepoBrowser.vue'))
 const { t } = useI18n()
 
 const auth = useAuth()
@@ -429,6 +380,7 @@ const canCreate = computed(() => auth.can('material:write') || auth.can('kb:add'
 const createDeniedText = rbacDeniedText(['material:write', 'kb:add'])
 // AI perception dispatch keeps its own entity:write gate (backend /perceive guard unchanged).
 const canPerceive = computed(() => auth.can('entity:write'))
+const perceiveDeniedText = rbacDeniedText(['entity:write'])
 const project = useProject()
 // The unlinked badge shows only in the "all projects" view (with a specific project selected the backend filters strictly; unlinked rows don't appear)
 const isAllProjects = computed(() => project.projectId === 0)
@@ -436,7 +388,8 @@ const isAllProjects = computed(() => project.projectId === 0)
 const route = useRoute()
 const router = useRouter()
 // ---------- Server pagination (D3): orchestration in useServerPage, page owns vocabulary ----------
-// P1-7 jump context (repo entity target page) — declared early: the URL seed below sets it
+// P1-7 row highlight target (one-shot ?focus); declared early because the list watcher
+// resolves it against the first fetched page.
 const highlightId = ref<number | null>(null)
 // Filter-bar refs stay page-owned (v-model targets + the page's clear button); everything
 // the three list pages duplicated (fetch seq, initialLoading vs serverLoading, filter→
@@ -475,35 +428,70 @@ const {
   // :key remounts the page), but keeping it as an explicit source makes the fetch
   // contract complete and survives any future change to that remount.
   extraWatchSources: [() => project.projectId],
-  // ?keyword (P1-7 one-shot jump) seeds the SAME pipeline as ?q: it locates the target
-  // server-side (q=name surfaces the focused row) but, unlike ?q, is consumed-once and
-  // never mirrored — the strip lives in onMounted below.
-  seedQ: (query) => (typeof query.q === 'string' && query.q) || (typeof query.keyword === 'string' ? query.keyword : ''),
+  // No seedQ override: ?q belongs to the user's own search only. Legacy ?keyword
+  // deep links must never prefill the box (repo jumps land on the detail page now).
 })
-// ?focus (P1-7): the row highlight target stays page-owned (DataTable flash + scroll).
-// Human-key cutover: the value is the repo KEY — rows land server-paginated, so resolution
-// waits for the current page (a focused row outside it relies on the ?keyword → q seed).
-const focusKey = ref('')
-{
-  const f = route.query.focus
-  focusKey.value = String(Array.isArray(f) ? f[0] : f || '')
-}
-watch(list, (rows) => {
-  if (!focusKey.value || !rows?.length) return
-  const row = rows.find((r) => String(r.key || '') === focusKey.value)
-  if (!row) return
-  focusKey.value = ''
-  highlightId.value = row.id
-}, { immediate: true })
-
-const fileDlg = ref(false)
-const kbDlg = ref(false)
 const scanDlg = ref(false)
 const browseDlg = ref(false)
-const files = ref<any[]>([])
-const kbDocs = ref<any[]>([])
-const kbTab = ref('')
-const current = ref<any>(null)
+
+// ---------- Bulk selection: current page only ----------
+// Server pagination renders one page at a time. Hidden selections must not survive a
+// page/filter/scope change, otherwise a bulk write would target off-screen rows.
+const selectedIds = reactive(new Set<number>())
+const pageRows = ref<any[]>([])
+const bulkBusy = ref(false)
+const bulkDone = ref(0)
+const bulkTotal = ref(0)
+const selectedCount = computed(() => selectedIds.size)
+const selectedRows = computed(() => pageRows.value.filter((r) => selectedIds.has(r.id)))
+const pageIds = computed(() => pageRows.value.map((r) => r.id))
+const allPageSelected = computed(() => pageIds.value.length > 0 && pageIds.value.every((id) => selectedIds.has(id)))
+const somePageSelected = computed(() => !allPageSelected.value && pageIds.value.some((id) => selectedIds.has(id)))
+
+function clearSelection() {
+  selectedIds.clear()
+}
+function toggleRow(row: any) {
+  if (selectedIds.has(row.id)) selectedIds.delete(row.id)
+  else selectedIds.add(row.id)
+}
+function toggleSelectPage() {
+  if (allPageSelected.value) pageIds.value.forEach((id) => selectedIds.delete(id))
+  else pageIds.value.forEach((id) => selectedIds.add(id))
+}
+watch([page, pageSize, q, statusFilter, () => project.projectId], clearSelection)
+
+// One-shot jump params, consumed once the current page lands (server pagination only
+// renders one page, so a target off-page is simply skipped — no hidden q filter).
+// ?focus → row highlight; ?select → preselect a row so the user can act from the bulk
+// bar. Both accept a repo human key OR a numeric id (the degraded jump uses the id).
+const focusKey = ref('')
+const selectKey = ref('')
+{
+  const query = route.query
+  const first = (v: unknown) => String(Array.isArray(v) ? v[0] : v || '')
+  focusKey.value = first(query.focus)
+  selectKey.value = first(query.select)
+}
+function rowByLocator(rows: any[], locator: string) {
+  return rows.find((r) => String(r.key || '') === locator || String(r.id) === locator)
+}
+watch(list, (rows) => {
+  if (!rows?.length) return
+  if (selectKey.value) {
+    const row = rowByLocator(rows, selectKey.value)
+    if (row) {
+      selectedIds.add(row.id)
+      selectKey.value = ''
+    }
+  }
+  if (focusKey.value) {
+    const row = rowByLocator(rows, focusKey.value)
+    if (!row) return
+    focusKey.value = ''
+    highlightId.value = row.id
+  }
+}, { immediate: true })
 
 // ---------- API group badge data source (read-only; editing converges on the APIs page, P1-2) ----------
 const knotGroups = ref<any[]>([]) // GET /knot/groups (Knot envelope {data:[{id,name}]})
@@ -529,6 +517,7 @@ const projects = ref<any[]>([])
 function clearFilters() {
   keyword.value = ''
   statusFilter.value = ''
+  clearSelection()
 }
 
 // Project scope select (KB precedent): strip ?page first (a deep page from another scope
@@ -595,11 +584,6 @@ function openCreate() {
   void loadSCV()
   dlg.value = true
 }
-function openEdit(row: any) {
-  reset({ ...row, token: '' })
-  dlg.value = true
-}
-
 async function save() {
   // The dialog's create entries are gated by canCreate; the edit form stays
   // material:write. Keep the handler safe even if a stale dialog is submitted.
@@ -669,7 +653,7 @@ function presentScan(row: any, st: RepoScanState) {
   toast(
     r.head ? t('repo.scannedToastHead', { n: r.files, head: r.head.slice(0, 8) }) : t('repo.scannedToast', { n: r.files }),
     'success',
-    r.scv?.graph ? { action: { label: t('scv.viewGraph'), onClick: () => openCodeBrowser(row) } } : undefined,
+    r.scv?.graph && row.key ? { action: { label: t('scv.viewGraph'), onClick: () => router.push(`/materials/repos/${row.key}?tab=code`) } } : undefined,
   )
   if (degraded.length) toast(`${t('scv.degradedPartialToast')}：${degraded.join('；')}`, 'warning')
 }
@@ -686,23 +670,80 @@ async function scan(row: any, force = false) {
   }
 }
 
-// Inline retry events from ScanStatusInline: force rebuild keeps the T4 danger confirm
-// (destructive: overwrites kb:write manual edits); a plain retry goes straight through.
-async function onScanRetry(row: any, force: boolean) {
-  if (force) return scanForce(row)
-  scan(row, false)
+// ---------- Bulk actions: one serial scan at a time (scanningId single-flight) ----------
+// The backend has no batch scan endpoint and rejects concurrent runs (SCV_RUN_LOCKED),
+// so a bulk dispatch is a queue over the existing single-repo scan path. A failed,
+// skipped or locked row never stops the queue.
+async function bulkScan(force: boolean) {
+  if (!canWrite.value || bulkBusy.value || scanningId.value) return
+  const rows = selectedRows.value.slice()
+  if (!rows.length) return
+  bulkBusy.value = true
+  bulkDone.value = 0
+  bulkTotal.value = rows.length
+  let done = 0
+  let skipped = 0
+  let failed = 0
+  try {
+    for (const row of rows) {
+      await scan(row, force)
+      bulkDone.value++
+      const phase = scanStateOf(row.id)?.phase
+      if (phase === 'done') done++
+      else if (phase === 'failed') failed++
+      else skipped++
+    }
+    toast(t('repo.bulkIndexDone', { done, skipped, failed }), 'info')
+  } finally {
+    bulkBusy.value = false
+    bulkDone.value = 0
+    bulkTotal.value = 0
+  }
 }
 
-// Force rebuild (SCV P1a Task 4): kb.regenConfirm precedent — danger confirm with the action as
-// the confirm button copy, then the regular scan path with force:true (shares the scanningId lock).
-async function scanForce(row: any) {
-  if (!canWrite.value) return
-  const ok = await confirmDialog(t('scv.forceConfirm', { name: row.name }), t('scv.forceConfirmTitle'), {
-    confirmText: t('scv.forceAction'),
+async function bulkForce() {
+  if (!canWrite.value || bulkBusy.value || scanningId.value) return
+  const n = selectedRows.value.length
+  if (!n) return
+  const ok = await confirmDialog(t('repo.bulkForceConfirm', { n }), t('repo.bulkForceTitle'), {
+    confirmText: t('repo.bulkForce'),
     tone: 'danger',
   })
   if (!ok) return
-  scan(row, true)
+  await bulkScan(true)
+}
+
+async function bulkDesign() {
+  if (!canPerceive.value || bulkBusy.value) return
+  const rows = selectedRows.value.slice()
+  if (!rows.length) return
+  bulkBusy.value = true
+  bulkDone.value = 0
+  bulkTotal.value = rows.length
+  let dispatched = 0
+  try {
+    for (const row of rows) {
+      const phase = perceivePhase(row.id)
+      if (phase === 'running') {
+        bulkDone.value++
+        continue
+      }
+      if (phase === 'done') {
+        // A single finished row keeps the old "view drafts" jump; a batch only counts it.
+        if (rows.length === 1 && perceiveState(row.id)?.path) await router.push(perceiveState(row.id)!.path!)
+        bulkDone.value++
+        continue
+      }
+      await perceive(row)
+      dispatched++
+      bulkDone.value++
+    }
+    if (dispatched) toast(t('repo.bulkDesignDone', { n: dispatched }), 'success')
+  } finally {
+    bulkBusy.value = false
+    bulkDone.value = 0
+    bulkTotal.value = 0
+  }
 }
 
 // ---------- AI perception design (Task 10): inline dispatch → 2s latest polling → done jumps to the design page ----------
@@ -826,6 +867,10 @@ onUnmounted(() => {
 // parity). Rows that were idle and later START running elsewhere are picked up on the next
 // remount — same trade the perceive memo already makes.
 function handlePageRows(rows: any[]) {
+  pageRows.value = rows
+  // Prune ids that left the visible page (delete/reload/scope change).
+  const visible = new Set(rows.map((row: any) => row.id))
+  selectedIds.forEach((id) => { if (!visible.has(id)) selectedIds.delete(id) })
   if (!rows.length) return
   const freshScans = rows.filter((row: any) => !scanChecked.has(row.id))
   if (freshScans.length) {
@@ -852,100 +897,23 @@ const runningScans = computed(
   () => Object.values(scanStates.value).filter((s) => s.phase === 'running' || s.phase === 'locked').length,
 )
 
-// ---------- Attaching unlinked projects (§4.2: dropdown changes project_id, PUT /repos/:id) ----------
-const attachDlg = ref(false)
-const attachRepo = ref<any>(null)
-const attachProjectId = ref(0)
-const attachErr = ref('')
-const attaching = ref(false)
-
-function openAttachProject(row: any) {
-  attachRepo.value = row
-  attachProjectId.value = 0
-  attachErr.value = ''
-  attachDlg.value = true
-}
-
-async function saveAttachProject() {
-  if (!attachProjectId.value) {
-    attachErr.value = 'project' // truthy marker; display copy via t('repo.errPickProject') in the template
-    return
-  }
-  attaching.value = true
-  try {
-    // Full body (same path as the edit form): an empty token keeps the original ciphertext
-    await api.put(`/repos/${attachRepo.value.id}`, { ...attachRepo.value, project_id: attachProjectId.value })
-    attachDlg.value = false
-    toast(t('repo.attachedToast', { name: projects.value.find((p) => p.id === attachProjectId.value)?.name || '' }), 'success')
-    load()
-  } catch (e) {
-    toast(errMsg(e), 'error')
-  } finally {
-    attaching.value = false
-  }
-}
-
-// UIUX-H busy: the More menu's file/KB entries await their payload before the modal
-// opens — this single-flight lock disables the clicked item (with a spinner) so a slow
-// GET reads as busy instead of a dead click (same shape as scanningId above).
-const busyMenuId = ref<number | null>(null)
-async function showFiles(row: any) {
-  if (busyMenuId.value !== null) return
-  busyMenuId.value = row.id
-  try {
-    current.value = row
-    const { data } = await api.get(`/repos/${row.id}/files`)
-    files.value = data
-    fileDlg.value = true
-  } finally {
-    busyMenuId.value = null
-  }
-}
-
-// ---------- Code-browsing drawer (Task 4A): open/close controlled by this component; RepoBrowser only takes repoId ----------
-const codeDlg = ref(false)
-const codeRepo = ref<any>(null)
-
-function openCodeBrowser(row: any) {
-  codeRepo.value = row
-  codeDlg.value = true
-}
-async function showKB(row: any) {
-  if (busyMenuId.value !== null) return
-  busyMenuId.value = row.id
-  try {
-    current.value = row
-    const { data } = await api.get(`/repos/${row.id}/kb`)
-    kbDocs.value = data
-    kbTab.value = data[0]?.kind || ''
-    kbDlg.value = true
-  } finally {
-    busyMenuId.value = null
-  }
-}
-async function del(row: any) {
-  if (!canWrite.value) return
-  if (!(await confirmDialog(t('repo.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
-  try {
-    await api.delete(`/repos/${row.id}`)
-    load()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-
 onMounted(() => {
-  // P1-7 one-shot consume: ?keyword seeded the q filter in setup (server-side locate) and
-  // ?focus the row highlight — strip both WITHOUT touching page/q/status/project (q is the
-  // persistent mirror; the seeded value itself never echoes back into the URL).
-  const kw = route.query.keyword
-  if (focusKey.value || kw) {
-    router.replace({ query: { ...route.query, keyword: undefined, focus: undefined } })
+  // One-shot consume of legacy jump params. ?keyword is IGNORED (it used to seed q and
+  // prefill the box); ?focus only highlights a row on the current page; ?select (detail
+  // page empty-state CTA) preselects one row so the bulk bar opens without a per-row
+  // action. Strip all three without touching page/q/status/project (q stays owned by
+  // the user's own search; no jump-derived q is ever mirrored into the URL).
+  const legacy = ['keyword', 'focus', 'select'].some((k) => route.query[k] !== undefined)
+  if (legacy) {
+    router.replace({
+      query: { ...route.query, keyword: undefined, focus: undefined, select: undefined },
+    })
   }
   // The first page fetch rides useServerPage's own onMounted; the projects option list
-  // (register/attach modals share it) and the badge data source load alongside it.
+  // and the badge data source load alongside it.
   api.get('/projects', { _silent: true }).then(({ data }: any) => {
     projects.value = data || []
   }).catch(() => { /* select degrades to the all-projects option only */ })
-  // Badge data source (attach editing lives on the APIs page; read-only display here)
   loadGroupRefs()
 })
 </script>
