@@ -60,43 +60,44 @@
       </div>
     </div>
 
-    <!-- Bulk action bar: every write action opens from a selection. Rows carry no action buttons. -->
-    <div
-      v-if="selectedCount > 0"
-      class="flex flex-wrap items-center gap-2 mb-3 rounded-box border border-primary/30 bg-primary/5 px-3 py-2"
-      role="region"
-      :aria-label="t('repo.bulkAria')"
+    <!-- Bulk action bar: every write action opens from a selection. Rows carry no action buttons.
+         Shared BulkActionBar keeps the count/scope/progress copy identical across pages. -->
+    <BulkActionBar
+      :count="selection.count.value"
+      :region-label="t('repo.bulkAria')"
+      :selected-text="t('repo.selectedN', { n: selection.count.value })"
+      :clear-text="t('repo.clearSelection')"
+      :scope-text="t('repo.selectionScopeHint')"
+      :progress-text="t('repo.bulkProgress', { done: bulkDone, total: bulkTotal })"
+      :busy="bulkBusy"
+      :done="bulkDone"
+      :total="bulkTotal"
+      @clear="selection.clear()"
     >
-      <span class="badge badge-primary badge-sm" aria-live="polite" aria-atomic="true">{{ t('repo.selectedN', { n: selectedCount }) }}</span>
-      <button class="btn btn-ghost btn-xs" @click="clearSelection">{{ t('repo.clearSelection') }}</button>
-      <span class="text-xs text-base-content/50 hidden sm:inline">{{ t('repo.selectionScopeHint') }}</span>
-      <span v-if="bulkBusy" class="text-xs text-base-content/60">{{ t('repo.bulkProgress', { done: bulkDone, total: bulkTotal }) }}</span>
-      <div class="ml-auto flex items-center gap-2">
-        <DeniedButton
-          class="btn btn-primary btn-sm"
-          :denied="!canWrite"
-          :denied-reason="deniedText"
-          :disabled="bulkBusy || !!scanningId"
-          @click="bulkScan(false)"
-        >
-          <span v-if="bulkBusy" class="loading loading-spinner loading-xs"></span>{{ t('repo.bulkIndex') }}
-        </DeniedButton>
-        <DeniedButton
-          class="btn btn-sm"
-          :denied="!canPerceive"
-          :denied-reason="perceiveDeniedText"
-          :disabled="bulkBusy"
-          @click="bulkDesign"
-        >{{ t('repo.bulkDesign') }}</DeniedButton>
-        <DeniedButton
-          class="btn btn-ghost btn-sm text-error"
-          :denied="!canWrite"
-          :denied-reason="deniedText"
-          :disabled="bulkBusy || !!scanningId"
-          @click="bulkForce"
-        >{{ t('repo.bulkForce') }}</DeniedButton>
-      </div>
-    </div>
+      <DeniedButton
+        class="btn btn-primary btn-sm"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy || !!scanningId"
+        @click="bulkScan(false)"
+      >
+        <span v-if="bulkBusy" class="loading loading-spinner loading-xs"></span>{{ t('repo.bulkIndex') }}
+      </DeniedButton>
+      <DeniedButton
+        class="btn btn-sm"
+        :denied="!canPerceive"
+        :denied-reason="perceiveDeniedText"
+        :disabled="bulkBusy"
+        @click="bulkDesign"
+      >{{ t('repo.bulkDesign') }}</DeniedButton>
+      <DeniedButton
+        class="btn btn-ghost btn-sm text-error"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy || !!scanningId"
+        @click="bulkForce"
+      >{{ t('repo.bulkForce') }}</DeniedButton>
+    </BulkActionBar>
 
     <DataTable
       v-model:page="page"
@@ -116,32 +117,27 @@
     >
       <template #columns>
         <th scope="col" class="w-10">
-          <input
-            type="checkbox"
-            class="checkbox checkbox-sm align-middle"
-            :aria-label="t('repo.selectAllAria')"
-            :aria-checked="allPageSelected ? 'true' : somePageSelected ? 'mixed' : 'false'"
-            :checked="allPageSelected"
-            :indeterminate.prop="somePageSelected"
+          <SelectionCheckbox
+            :checked="selection.allSelected.value"
+            :indeterminate="selection.someSelected.value"
+            :label="t('repo.selectAllAria')"
             :disabled="!pageRows.length"
-            @change="toggleSelectPage"
+            @toggle="selection.toggleAll()"
           />
         </th>
         <th scope="col">{{ t('repo.colName') }}</th><th scope="col">{{ t('repo.colProject') }}</th><th scope="col">{{ t('repo.colUrl') }}</th><th scope="col">{{ t('repo.colFiles') }}</th><th scope="col">{{ t('repo.colApiGroups') }}</th><th scope="col">{{ t('repo.colApis') }}</th><th scope="col">{{ t('repo.colDatabases') }}</th><th scope="col">{{ t('repo.colStatus') }}</th>
       </template>
       <template #row="{ row, highlighted }">
         <tr
-          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', selectedIds.has(row.id) ? 'bg-primary/5 border-l-2 border-primary' : '']"
+          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', selection.isSelected(row) ? 'bg-primary/5 border-l-2 border-primary' : '']"
           :data-highlight="highlighted || undefined"
-          :data-selected="selectedIds.has(row.id) || undefined"
+          :data-selected="selection.isSelected(row) || undefined"
         >
           <td class="w-10 align-top">
-            <input
-              type="checkbox"
-              class="checkbox checkbox-sm align-middle"
-              :aria-label="t('repo.selectRowAria', { name: row.name })"
-              :checked="selectedIds.has(row.id)"
-              @change="toggleRow(row)"
+            <SelectionCheckbox
+              :checked="selection.isSelected(row)"
+              :label="t('repo.selectRowAria', { name: row.name })"
+              @toggle="(shift) => selection.toggle(row, shift)"
             />
           </td>
           <td>
@@ -344,7 +340,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
@@ -357,6 +353,9 @@ import { useLongTask } from '../ui/useLongTask'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import BulkActionBar from '../ui/BulkActionBar.vue'
+import SelectionCheckbox from '../ui/SelectionCheckbox.vue'
+import { useBulkSelection } from '../ui/useBulkSelection'
 import ScanImportDialog from '../ui/ScanImportDialog.vue'
 import ScanStatusInline from '../ui/ScanStatusInline.vue'
 import FolderPicker from '../ui/FolderPicker.vue'
@@ -435,31 +434,17 @@ const scanDlg = ref(false)
 const browseDlg = ref(false)
 
 // ---------- Bulk selection: current page only ----------
-// Server pagination renders one page at a time. Hidden selections must not survive a
-// page/filter/scope change, otherwise a bulk write would target off-screen rows.
-const selectedIds = reactive(new Set<number>())
+// Shared useBulkSelection owns the selection set, tri-state header, Shift range,
+// Escape clear and the reset-on-change contract. Server pagination renders one
+// page at a time; hidden selections must never survive a page/filter/scope change.
 const pageRows = ref<any[]>([])
+const selection = useBulkSelection<any>({
+  rows: pageRows,
+  resetOn: [page, pageSize, q, statusFilter, () => project.projectId],
+})
 const bulkBusy = ref(false)
 const bulkDone = ref(0)
 const bulkTotal = ref(0)
-const selectedCount = computed(() => selectedIds.size)
-const selectedRows = computed(() => pageRows.value.filter((r) => selectedIds.has(r.id)))
-const pageIds = computed(() => pageRows.value.map((r) => r.id))
-const allPageSelected = computed(() => pageIds.value.length > 0 && pageIds.value.every((id) => selectedIds.has(id)))
-const somePageSelected = computed(() => !allPageSelected.value && pageIds.value.some((id) => selectedIds.has(id)))
-
-function clearSelection() {
-  selectedIds.clear()
-}
-function toggleRow(row: any) {
-  if (selectedIds.has(row.id)) selectedIds.delete(row.id)
-  else selectedIds.add(row.id)
-}
-function toggleSelectPage() {
-  if (allPageSelected.value) pageIds.value.forEach((id) => selectedIds.delete(id))
-  else pageIds.value.forEach((id) => selectedIds.add(id))
-}
-watch([page, pageSize, q, statusFilter, () => project.projectId], clearSelection)
 
 // One-shot jump params, consumed once the current page lands (server pagination only
 // renders one page, so a target off-page is simply skipped — no hidden q filter).
@@ -481,7 +466,7 @@ watch(list, (rows) => {
   if (selectKey.value) {
     const row = rowByLocator(rows, selectKey.value)
     if (row) {
-      selectedIds.add(row.id)
+      selection.selectedKeys.add(row.id)
       selectKey.value = ''
     }
   }
@@ -517,7 +502,7 @@ const projects = ref<any[]>([])
 function clearFilters() {
   keyword.value = ''
   statusFilter.value = ''
-  clearSelection()
+  selection.clear()
 }
 
 // Project scope select (KB precedent): strip ?page first (a deep page from another scope
@@ -676,7 +661,7 @@ async function scan(row: any, force = false) {
 // skipped or locked row never stops the queue.
 async function bulkScan(force: boolean) {
   if (!canWrite.value || bulkBusy.value || scanningId.value) return
-  const rows = selectedRows.value.slice()
+  const rows = selection.selectedRows.value.slice()
   if (!rows.length) return
   bulkBusy.value = true
   bulkDone.value = 0
@@ -703,7 +688,7 @@ async function bulkScan(force: boolean) {
 
 async function bulkForce() {
   if (!canWrite.value || bulkBusy.value || scanningId.value) return
-  const n = selectedRows.value.length
+  const n = selection.selectedRows.value.length
   if (!n) return
   const ok = await confirmDialog(t('repo.bulkForceConfirm', { n }), t('repo.bulkForceTitle'), {
     confirmText: t('repo.bulkForce'),
@@ -715,7 +700,7 @@ async function bulkForce() {
 
 async function bulkDesign() {
   if (!canPerceive.value || bulkBusy.value) return
-  const rows = selectedRows.value.slice()
+  const rows = selection.selectedRows.value.slice()
   if (!rows.length) return
   bulkBusy.value = true
   bulkDone.value = 0
@@ -869,8 +854,7 @@ onUnmounted(() => {
 function handlePageRows(rows: any[]) {
   pageRows.value = rows
   // Prune ids that left the visible page (delete/reload/scope change).
-  const visible = new Set(rows.map((row: any) => row.id))
-  selectedIds.forEach((id) => { if (!visible.has(id)) selectedIds.delete(id) })
+  selection.clipToVisible()
   if (!rows.length) return
   const freshScans = rows.filter((row: any) => !scanChecked.has(row.id))
   if (freshScans.length) {

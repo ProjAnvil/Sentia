@@ -11,7 +11,18 @@
       <thead>
         <tr>
           <th class="w-8">
-            <input type="checkbox" class="checkbox checkbox-xs" :aria-label="t('apis.selectAll')" :checked="allChecked" :disabled="!rows.length" @change="toggleAll" />
+            <!-- Tri-state header (2026-12-07): mixed announces a partial selection;
+                 clicking mixed selects the whole current page. -->
+            <input
+              type="checkbox"
+              class="checkbox checkbox-xs"
+              :aria-label="t('apis.selectAll')"
+              :aria-checked="allChecked ? 'true' : someChecked ? 'mixed' : 'false'"
+              :checked="allChecked"
+              :indeterminate.prop="someChecked"
+              :disabled="!rows.length"
+              @change="toggleAll"
+            />
           </th>
           <th>{{ t('apis.colName') }}</th><th>{{ t('apis.colType') }}</th><th>{{ t('apis.colMethodPath') }}</th><th v-if="searchMode">{{ t('apis.groups') }}</th><th>{{ t('apis.colNote') }}</th><th></th>
         </tr>
@@ -92,6 +103,11 @@ const checkedIds = defineModel<number[]>({ required: true })
 const { t } = useI18n()
 
 const allChecked = computed(() => props.rows.length > 0 && props.rows.every((a) => checkedIds.value.includes(a.id)))
+const someChecked = computed(
+  () => !allChecked.value && props.rows.some((a) => checkedIds.value.includes(a.id)),
+)
+// Mixed → select all on the current page; all → clear. Never keeps off-page ids:
+// useApisData already clips checkedIds to the visible rows on group/search change.
 function toggleAll() {
   checkedIds.value = allChecked.value ? [] : props.rows.map((a) => a.id)
 }

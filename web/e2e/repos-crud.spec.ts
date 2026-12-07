@@ -1,18 +1,23 @@
-// Repos 页 UI 本体（注册弹窗表单）：此前 repo-scan.spec 只经 page.request API 造数，
-// 注册表单的字段级校验与创建落行从未在 UI 层被断言过（2026-11-15 覆盖盘点缺口 G1）。
+// Repos page UI (registration form). repo-scan.spec only seeded data through
+// page.request, so field validation and row creation were never asserted in the UI.
 //
-// 造数沿 repo-scan.spec 的既定手法：非 git 本地目录（head 恒 ""，auto-perception
-// 每轮都真跑 native 链但必到 terminal），注册后用 progress 端点等 terminal，末尾
-// DELETE /repos 清理，不污染共享 server 的后续用例。
+// Fixtures follow repo-scan.spec: a non-git local directory (HEAD is always empty,
+// auto-perception runs the native chain and reaches a terminal state). Wait for the
+// progress endpoint to reach terminal, then DELETE /repos to clean up the shared server.
+//
+// 2026-12-07: f20b13b replaced the per-row More menu with selection -> bulk bar.
+// Edit/delete row buttons no longer exist; write permission is expressed by the
+// bulk bar DeniedButton; a new row needs the server-pagination search box to be
+// located because the new repo id is the highest and is not on page 1.
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import { login, ADMIN, DEV, PM, QA, QA2, authHeaders, unwrap } from './helpers'
 
 const FIXTURE_ROOT = '/tmp/sentia-repos-crud-e2e'
 
-// registerViaUi 在 Repos 页打开注册弹窗、填表并保存，返回创建的 repo JSON。
-// 名称/地址输入无 label 绑定，按「legend 文本 → 所在 fieldset 的 input」结构定位
-// （daisyUI 红线：不用样式 class）。
+// registerViaUi opens the registration dialog, fills it and saves, returning the
+// created repo JSON. Inputs have no label binding; locate them by legend text ->
+// the fieldset input (daisyUI rule: no style classes).
 async function registerViaUi(page: Page, name: string, url: string) {
   await page.getByRole('button', { name: '接入代码库' }).click()
   const dlg = page.getByRole('dialog')
@@ -28,7 +33,8 @@ async function registerViaUi(page: Page, name: string, url: string) {
   return unwrap(resp)
 }
 
-// waitAutoPerception 等注册触发的后台 auto-perception 到 terminal（done/skipped）。
+// Wait for the background auto-perception triggered by registration to reach a
+// terminal state (done/skipped).
 async function waitAutoPerception(page: Page, headers: Record<string, string>, repoId: number) {
   await expect
     .poll(async () => {
@@ -39,7 +45,7 @@ async function waitAutoPerception(page: Page, headers: Record<string, string>, r
 }
 
 test.describe('代码库注册（Repos 页本体）', () => {
-  test('project roles can create by kb:add while edit/delete stay material:write', async ({ page }) => {
+  test('project roles can create by kb:add; write actions live in the selection bar', async ({ page }) => {
     const roles = [
       { user: PM, label: 'owner' },
       { user: DEV, label: 'maintainer' },
@@ -52,11 +58,21 @@ test.describe('代码库注册（Repos 页本体）', () => {
       const add = page.locator('.ml-auto').getByRole('button', { name: '接入代码库' })
       if (label === 'viewer') await expect(add, `${label} cannot create`).toHaveAttribute('aria-disabled', 'true')
       else await expect(add, `${label} can create`).not.toHaveAttribute('aria-disabled', 'true')
-      // The More dropdown hides its items from the accessibility tree until opened.
-      await page.getByRole('button', { name: '更多操作' }).first().click()
-      await expect(page.getByRole('button', { name: '编辑', exact: true }).first(), `${label} cannot edit`).toBeDisabled()
-      await expect(page.getByRole('button', { name: '删除', exact: true }).first(), `${label} cannot delete`).toBeDisabled()
+
+      // No per-row WRITE buttons. Read-only group badges are buttons that jump
+      // to /apis, so assert by action name instead of counting every button.
+      const row = page.getByRole('row', { name: /core-banking/ })
+      await expect(row).toBeVisible()
+      expect(await row.getByRole('button', { name: /编辑|删除|更多操作|文件|KB/ }).count()).toBe(0)
+
+      // Selecting opens the bulk bar; material:write is still denied for these roles.
+      await page.locator('thead input[type="checkbox"]').click()
+      const bar = page.getByTestId('bulk-action-bar')
+      await expect(bar).toBeVisible()
+      await expect(bar.getByRole('button', { name: '感知索引' })).toHaveAttribute('aria-disabled', 'true')
+      await expect(bar.getByRole('button', { name: '强制重建' })).toHaveAttribute('aria-disabled', 'true')
       await page.keyboard.press('Escape')
+      await expect(bar).toHaveCount(0)
 
       if (label !== 'viewer') {
         await add.click()
@@ -85,7 +101,7 @@ test.describe('代码库注册（Repos 页本体）', () => {
     expect(posted, '校验失败不得发出 POST /api/repos').toBe(false)
   })
 
-  test('填写名称+本地路径保存：行出现并可见地址', async ({ page }) => {
+  test('填写名称+本地路径保存：搜索后行出现并可见地址', async ({ page }) => {
     await login(page, ADMIN)
     await page.goto('/repos')
     const headers = await authHeaders(page)
@@ -100,8 +116,13 @@ test.describe('代码库注册（Repos 页本体）', () => {
     try {
       const repo = await registerViaUi(page, name, dir)
       repoId = repo.id
-      await expect(page.getByRole('cell', { name, exact: true })).toBeVisible()
-      await expect(page.getByRole('cell', { name: dir })).toBeVisible()
+      // Server pagination: the new row is not on page 1. Search by name (q) to land on it.
+      await page.getByRole('searchbox', { name: '搜索代码库' }).fill(name)
+      // The name cell accessible name comes from the detail link aria-label,
+      // not from raw text. Assert on the row and its visible path instead.
+      const row = page.getByRole('row', { name: new RegExp(name) })
+      await expect(row).toBeVisible()
+      await expect(row).toContainText(dir)
       await waitAutoPerception(page, headers, repo.id)
       passed = true
     } finally {
@@ -113,35 +134,29 @@ test.describe('代码库注册（Repos 页本体）', () => {
     }
   })
 
-  // UIUX-H busy 态：More 菜单「文件 / KB」await 拉数据后才开弹窗——慢响应下此前点击无
-  // 任何反馈。busyMenuId 单飞锁：点击后该菜单项 disabled + spinner，弹窗打开即释放。
-  test('More 菜单 KB 项 busy 态：慢 GET 下 disabled + spinner，完成后 KB 弹窗打开', async ({ page }) => {
+  // Replaces the retired "More menu KB busy state" test: that menu no longer
+  // exists. The new interaction contract is selection -> bulk bar -> clear.
+  test('批量选择：行内无按钮，选中出现批量栏，Esc 清选后可再次全选', async ({ page }) => {
     await login(page, ADMIN)
     await page.goto('/repos')
-
-    // 延迟 500ms 后 fulfill 转交真实响应（route.fetch 必须转交——裸 fetch 会让请求永久挂起）
-    await page.route(/\/api\/repos\/\d+\/kb$/, async (route) => {
-      if (route.request().method() !== 'GET') {
-        await route.continue()
-        return
-      }
-      const resp = await route.fetch()
-      await page.waitForTimeout(500)
-      await route.fulfill({ response: resp })
-    })
-
     const row = page.getByRole('row', { name: /core-banking/ })
-    await row.getByRole('button', { name: '更多操作' }).click()
-    const kbItem = page.getByRole('button', { name: 'KB', exact: true })
-    await kbItem.click()
+    await expect(row).toBeVisible()
+    expect(await row.getByRole('button', { name: /编辑|删除|更多操作|文件|KB/ }).count()).toBe(0)
 
-    // busy 窗口内：菜单项真 disabled + spinner 可见（连点被锁死）
-    await expect(kbItem).toBeDisabled()
-    await expect(kbItem.locator('.loading')).toBeVisible()
+    const bar = page.getByTestId('bulk-action-bar')
+    const selectAll = page.locator('thead input[type="checkbox"]')
+    await expect(bar).toHaveCount(0)
+    await selectAll.click()
+    await expect(bar).toBeVisible()
+    await expect(bar).toContainText('选择仅对当前页有效')
+    await expect(selectAll).toHaveAttribute('aria-checked', 'true')
 
-    // GET 落地：KB 弹窗打开（感知 KB 标题）。弹窗夺焦后 dropdown 菜单收起，
-    // 菜单项脱离可达树——busy 释放态由 apis.spec 的编辑按钮用例覆盖（表内按钮不收起）。
-    const dlg = page.locator('dialog[open]')
-    await expect(dlg).toContainText('感知 KB · core-banking')
+    await page.keyboard.press('Escape')
+    await expect(bar).toHaveCount(0)
+    await expect(selectAll).toHaveAttribute('aria-checked', 'false')
+
+    await selectAll.click()
+    await expect(bar).toBeVisible()
+    await expect(selectAll).toHaveAttribute('aria-checked', 'true')
   })
 })

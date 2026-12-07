@@ -873,6 +873,21 @@ export default {
     summary: '第 {first}–{last} 条 / 共 {total} 条',
     sizeAria: '每页条数', perPage: '{n} 条/页',
   },
+  // Shared bulk-selection copy (2026-12-07 interaction ruling): every list page
+  // uses the same selection model, the same scope hint and the same progress line.
+  bulk: {
+    aria: '批量操作',
+    selectedN: '已选 {n}',
+    clear: '清除选择',
+    scopeHint: '选择仅对当前页有效',
+    escapeHint: '按 Esc 清除选择',
+    progress: '处理中 {done}/{total}',
+    selectAllAria: '全选本页',
+    selectRowAria: '选择 {name}',
+    singleOnlyHint: '该操作仅支持选择 1 项',
+    partialDone: '完成 {ok} 项，失败 {fail} 项',
+    allDone: '已完成 {n} 项',
+  },
   // Data table tri-state defaults (i18n P1 Task 1): error/not-found/empty/search
   table: {
     loadFailed: '列表加载失败',
@@ -975,6 +990,18 @@ export default {
     emptyGuide: '还没有测试用例——workflow B6 会自动生成，也可',
     emptyFiltered: '没有匹配的用例，可能已被删除', clearSearch: '清除搜索',
     deleteConfirm: '删除用例 {title}？',
+    // Bulk selection (2026-12-07): pass / fail / delete act on a selection,
+    // never on a per-row button. Edit stays a single-row action.
+    selectAllAria: '全选本页测试用例', selectRowAria: '选择用例 {name}',
+    bulkAria: '测试用例批量操作',
+    bulkEdit: '编辑', bulkPass: '标记通过', bulkFail: '标记失败', bulkDel: '删除',
+    bulkEditOnlyOne: '编辑仅支持选择 1 个用例',
+    bulkDeleteTitle: '批量删除测试用例',
+    bulkDeleteConfirm: '删除选中的 {n} 个测试用例？删除后不可恢复。',
+    bulkResultDone: '已将 {n} 个用例标记为{result}',
+    bulkResultPartial: '标记{result}完成 {ok} 个，失败 {fail} 个',
+    bulkDeleteDone: '已删除 {n} 个用例',
+    bulkDeletePartial: '已删除 {ok} 个，失败 {fail} 个',
   },
   // Audit log page: keyset progressive loading + client-side filters (i18n P1 Task 2)
   audit: {

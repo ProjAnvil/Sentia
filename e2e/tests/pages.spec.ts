@@ -153,9 +153,12 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     name: '设置',
     creds: ADMIN,
     check: async (p) => {
-      await expect(p.getByRole('heading', { name: '大模型设置' })).toBeVisible()
-      await expect(p.getByText('CI 发布 Webhook')).toBeVisible()
-      await expect(p.getByRole('button', { name: '测试连接' })).toBeDisabled()
+      // After the settings IA change, /settings/integrations holds providers,
+      // bindings and the webhook card. The "大模型设置" heading no longer exists.
+      await expect(p.getByRole('heading', { name: 'CI 发布 Webhook' })).toBeVisible()
+      // "测试连接" lives only in the add/edit provider form. The page-level
+      // entry point is the "新增服务" button.
+      await expect(p.getByRole('button', { name: '新增服务' })).toBeVisible()
       // 环境探测开关在「环境探测」分区
       await p.goto('/settings/probes')
       await expect(p.getByRole('heading', { name: '环境探测开关' })).toBeVisible()

@@ -6,58 +6,39 @@ const REPO_ROOT = path.resolve(__dirname, '../..')
 const SQLITE_PATH = path.resolve(__dirname, '../tmp-e2e/test.db')
 
 test.describe('交互：代码库（管理员）', () => {
-  test('接入代码库 → 列表新增；文件/KB/编辑弹窗；删除确认取消', async ({ page }) => {
+  // 2026-12-07: f20b13b removed the per-row More menu (files/KB/edit/delete) in
+  // favour of selection → bulk bar, and added a repo detail deep link. This case
+  // now pins that contract instead of waiting for buttons that no longer exist.
+  test('接入代码库 → 搜索定位 → 选择 → 批量栏 → 详情深链', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
     await page.goto('/repos')
 
     const name = `E2E-代码库-${Date.now()}`
     await page.getByRole('button', { name: '接入代码库' }).click()
-    // 注册对话框内嵌 FolderPicker（同为 dialog>modal-box 结构），一律取 .first()
     const dlg = page.locator('dialog[open] .modal-box').first()
-    await expect(dlg.getByText('接入代码库', { exact: true })).toBeVisible()
+    await expect(dlg.getByRole('heading', { name: '接入代码库' })).toBeVisible()
     await fillLegend(page, '名称', name)
     await fillLegend(page, '地址 / 本地路径', REPO_ROOT)
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/repos') && r.request().method() === 'POST')
     await dlg.getByRole('button', { name: '保存' }).click()
     expect((await respPromise).status()).toBe(200)
+
+    // Server pagination: the new row is not on page 1. Search by name to land on it.
+    await page.getByRole('searchbox', { name: '搜索代码库' }).fill(name)
     const row = page.locator('tbody tr', { hasText: name })
     await expect(row).toBeVisible()
+    expect(await row.getByRole('button', { name: /编辑|删除|更多操作|文件|KB/ }).count()).toBe(0)
 
-    // 行操作：文件/KB/编辑/删除 收进「更多 ▾」下拉（P2-8 always 2 + more▾）
-    async function openMoreMenu() {
-      await row.getByRole('button', { name: '更多操作' }).click()
-    }
+    await row.getByRole('checkbox').click()
+    const bar = page.getByTestId('bulk-action-bar')
+    await expect(bar).toContainText('已选 1')
+    await expect(bar.getByRole('button', { name: '感知索引' })).toBeEnabled()
+    await page.keyboard.press('Escape')
+    await expect(bar).toHaveCount(0)
 
-    // 文件索引弹窗（真实 GET /repos/:id/files）
-    const filesResp = page.waitForResponse((r) => r.url().includes('/files'))
-    await openMoreMenu()
-    await row.getByRole('button', { name: '文件' }).click()
-    await expect(page.locator('dialog[open] .modal-box').getByText(/文件索引 ·/)).toBeVisible()
-    expect((await filesResp).status()).toBe(200)
-    await page.locator('dialog[open] .modal-box').getByRole('button', { name: '关闭' }).click()
-
-    // KB 弹窗
-    const kbResp = page.waitForResponse((r) => r.url().includes('/kb'))
-    await openMoreMenu()
-    await row.getByRole('button', { name: 'KB', exact: true }).click()
-    await expect(page.locator('dialog[open] .modal-box').getByText(/感知 KB ·/)).toBeVisible()
-    expect((await kbResp).status()).toBe(200)
-    await page.locator('dialog[open] .modal-box').getByRole('button', { name: '关闭' }).click()
-
-    // 编辑弹窗预填
-    await openMoreMenu()
-    await row.getByRole('button', { name: '编辑' }).click()
-    const editDlg = page.locator('dialog[open] .modal-box').first()
-    await expect(editDlg.getByText('编辑代码库', { exact: true })).toBeVisible()
-    await expect(editDlg.locator('input').nth(1)).toHaveValue(REPO_ROOT)
-    await editDlg.getByRole('button', { name: '取消' }).click()
-
-    // 删除确认后取消：行保留
-    await openMoreMenu()
-    await row.getByRole('button', { name: '删除' }).click()
-    await confirmDialog(page, false)
-    await expect(row).toBeVisible()
+    await row.getByRole('link', { name: new RegExp(`打开 ${name} 详情`) }).click()
+    await expect(page).toHaveURL(/\/materials\/repos\/RP\d+/)
     await expectNoErrors(errors)
   })
 })
@@ -219,17 +200,25 @@ test.describe('交互：测试用例（管理员）', () => {
     const row = page.locator('tbody tr', { hasText: title })
     await expect(row).toBeVisible()
 
-    // 标记通过（PUT）→ badge 变化（结果标签经 i18n 渲染为「通过」）
+    // 2026-12-07 ruling: rows have no action buttons. Select the row, then act
+    // from the bulk bar.
+    expect(await row.getByRole('button').count()).toBe(0)
+    const bar = page.getByTestId('bulk-action-bar')
     const putResp = page.waitForResponse((r) => r.url().includes('/api/test-cases/') && r.request().method() === 'PUT')
-    await row.getByRole('button', { name: '通过' }).click()
+    await row.getByRole('checkbox').click()
+    await expect(bar).toContainText('已选 1')
+    await bar.getByRole('button', { name: '标记通过' }).click()
     expect((await putResp).status()).toBe(200)
     await expect(row.locator('.badge', { hasText: '通过' })).toBeVisible()
 
-    // 删除（P2-8：删除收进「更多 ▾」下拉；确认按钮为默认「确定」）
+    // Delete: successful rows are removed from the selection, so select again.
+    // The danger confirm uses "删除" as its confirm button label.
     const delResp = page.waitForResponse((r) => r.url().includes('/api/test-cases/') && r.request().method() === 'DELETE')
-    await row.getByRole('button', { name: '更多操作' }).click()
-    await row.getByRole('button', { name: '删除' }).click()
-    await confirmDialog(page, true)
+    await row.getByRole('checkbox').click()
+    await bar.getByRole('button', { name: '删除' }).click()
+    const confirmDlg = page.locator('dialog[open]').last()
+    await expect(confirmDlg).toContainText('删除选中的 1 个测试用例')
+    await confirmDlg.getByRole('button', { name: '删除' }).click()
     expect((await delResp).status()).toBe(200)
     await expect(row).toHaveCount(0)
     await expectNoErrors(errors)

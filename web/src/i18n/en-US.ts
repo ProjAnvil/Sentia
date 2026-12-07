@@ -874,6 +874,21 @@ export default {
     summary: '{first}–{last} of {total}',
     sizeAria: 'Page size', perPage: '{n} / page',
   },
+  // Shared bulk-selection copy (2026-12-07 interaction ruling): every list page
+  // uses the same selection model, the same scope hint and the same progress line.
+  bulk: {
+    aria: 'Bulk actions',
+    selectedN: '{n} selected',
+    clear: 'Clear selection',
+    scopeHint: 'Selection applies to the current page only',
+    escapeHint: 'Press Esc to clear selection',
+    progress: 'Processing {done}/{total}',
+    selectAllAria: 'Select all on this page',
+    selectRowAria: 'Select {name}',
+    singleOnlyHint: 'This action requires exactly one selected item',
+    partialDone: '{ok} done, {fail} failed',
+    allDone: '{n} done',
+  },
   // Data table tri-state defaults (i18n P1 Task 1): error/not-found/empty/search
   table: {
     loadFailed: 'Failed to load the list',
@@ -976,6 +991,18 @@ export default {
     emptyGuide: 'No test cases yet — workflow B6 generates them automatically, or',
     emptyFiltered: 'No matching test cases — they may have been deleted', clearSearch: 'Clear search',
     deleteConfirm: 'Delete test case {title}?',
+    // Bulk selection (2026-12-07): pass / fail / delete act on a selection,
+    // never on a per-row button. Edit stays a single-row action.
+    selectAllAria: 'Select all test cases on this page', selectRowAria: 'Select case {name}',
+    bulkAria: 'Test case bulk actions',
+    bulkEdit: 'Edit', bulkPass: 'Mark passed', bulkFail: 'Mark failed', bulkDel: 'Delete',
+    bulkEditOnlyOne: 'Edit requires exactly one selected case',
+    bulkDeleteTitle: 'Delete selected test cases',
+    bulkDeleteConfirm: 'Delete the {n} selected test cases? This cannot be undone.',
+    bulkResultDone: 'Marked {n} cases as {result}',
+    bulkResultPartial: 'Marked {ok} as {result}, {fail} failed',
+    bulkDeleteDone: 'Deleted {n} cases',
+    bulkDeletePartial: 'Deleted {ok}, failed {fail}',
   },
   // Audit log page: keyset progressive loading + client-side filters (i18n P1 Task 2)
   audit: {

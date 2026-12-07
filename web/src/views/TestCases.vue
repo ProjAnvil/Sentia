@@ -9,6 +9,55 @@
       >{{ t('tc.create') }}</DeniedButton>
     </div>
 
+    <!-- Every write action opens from a selection. Rows carry no action buttons:
+         pass / fail / delete are batch operations, and a per-row delete button
+         sitting next to a per-row pass button is a mis-click hazard. -->
+    <BulkActionBar
+      :count="selection.count.value"
+      :region-label="t('tc.bulkAria')"
+      :busy="bulkBusy"
+      :done="bulkDone"
+      :total="bulkTotal"
+      @clear="selection.clear()"
+    >
+      <template #hint>
+        <span v-if="selection.count.value > 1" class="text-xs text-base-content/50">{{ t('tc.bulkEditOnlyOne') }}</span>
+      </template>
+      <DeniedButton
+        class="btn btn-sm"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy || selection.count.value !== 1"
+        :title="selection.count.value !== 1 ? t('tc.bulkEditOnlyOne') : undefined"
+        data-testid="tc-bulk-edit"
+        @click="bulkEdit"
+      >{{ t('tc.bulkEdit') }}</DeniedButton>
+      <DeniedButton
+        class="btn btn-sm btn-outline btn-success"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy"
+        data-testid="tc-bulk-pass"
+        @click="bulkSetResult('pass')"
+      >{{ t('tc.bulkPass') }}</DeniedButton>
+      <DeniedButton
+        class="btn btn-sm btn-outline btn-error"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy"
+        data-testid="tc-bulk-fail"
+        @click="bulkSetResult('fail')"
+      >{{ t('tc.bulkFail') }}</DeniedButton>
+      <DeniedButton
+        class="btn btn-ghost btn-sm text-error"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy"
+        data-testid="tc-bulk-delete"
+        @click="bulkDelete"
+      >{{ t('tc.bulkDel') }}</DeniedButton>
+    </BulkActionBar>
+
     <DataTable
       v-model:page="page"
       v-model:keyword="keyword"
@@ -18,37 +67,44 @@
       :columns="5"
       :highlight-id="highlightId"
       :searchable="{ placeholder: t('tc.searchPh'), predicate: matchCase }"
+      @page-rows-change="onPageRows"
       @retry="reload"
     >
       <template #columns>
-        <th>{{ t('tc.colTitle') }}</th><th>{{ t('tc.colRequirement') }}</th><th>{{ t('tc.colResult') }}</th><th>{{ t('tc.colEnv') }}</th><th></th>
+        <th scope="col" class="w-10">
+          <SelectionCheckbox
+            :checked="selection.allSelected.value"
+            :indeterminate="selection.someSelected.value"
+            :label="t('tc.selectAllAria')"
+            :disabled="!pageRows.length"
+            data-testid="tc-select-all"
+            @toggle="selection.toggleAll()"
+          />
+        </th>
+        <th>{{ t('tc.colTitle') }}</th><th>{{ t('tc.colRequirement') }}</th><th>{{ t('tc.colResult') }}</th><th>{{ t('tc.colEnv') }}</th>
       </template>
       <template #row="{ row, highlighted }">
         <tr
-          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', 'hover cursor-pointer']"
+          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', selection.isSelected(row) ? 'bg-primary/5 border-l-2 border-primary' : '', 'hover cursor-pointer']"
           :data-highlight="highlighted || undefined"
+          :data-selected="selection.isSelected(row) || undefined"
           tabindex="0"
           :aria-label="t('tc.viewCase', { key: row.key, title: row.title })"
           @click="onRowClick($event, row)"
           @keydown.enter="onRowClick($event, row)"
         >
+          <td class="w-10" @click.stop>
+            <SelectionCheckbox
+              :checked="selection.isSelected(row)"
+              :label="t('tc.selectRowAria', { name: row.title })"
+              :data-testid="`tc-select-${row.id}`"
+              @toggle="(shift) => selection.toggle(row, shift)"
+            />
+          </td>
           <td>{{ row.title }}</td>
           <td class="max-w-44 truncate">{{ row.requirement_title }}</td>
           <td><StatusBadge size="sm" :name="testResultName(row.result)" :cls="testResultBadgeClass(row.result)" /></td>
           <td class="max-w-56 truncate text-xs" :title="row.env_runtime">{{ row.env_runtime }}</td>
-          <td class="text-right whitespace-nowrap">
-            <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openEdit(row)">{{ t('tc.edit') }}</DeniedButton>
-            <DeniedButton class="btn btn-xs btn-ghost text-success" :denied="!canWrite" :denied-reason="deniedText" @click="setResult(row, 'pass')">{{ t('tc.pass') }}</DeniedButton>
-            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="setResult(row, 'fail')">{{ t('tc.fail') }}</DeniedButton>
-            <!-- Inline actions "always 2 + more▾" (P2-8): delete goes into the dropdown -->
-            <div v-if="canWrite" class="dropdown dropdown-end inline-block">
-              <button class="btn btn-xs btn-ghost" tabindex="0" :aria-label="t('tc.moreAria')">{{ t('tc.more') }}</button>
-              <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 p-1 shadow border border-base-200 min-w-28">
-                <li class="menu-title text-xs">{{ t('tc.actions') }}</li>
-                <li><button class="text-error" style="min-height: 36px" @click="del(row)">{{ t('tc.del') }}</button></li>
-              </ul>
-            </div>
-          </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
@@ -82,6 +138,9 @@ import TestCaseDialog from '../ui/TestCaseDialog.vue'
 import TestCaseDetailPanel from './TestCaseDetailPanel.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
+import BulkActionBar from '../ui/BulkActionBar.vue'
+import SelectionCheckbox from '../ui/SelectionCheckbox.vue'
+import { useBulkSelection } from '../ui/useBulkSelection'
 import { testResultName, testResultBadgeClass, rbacDeniedText } from '../ui/labels'
 import { useAuth } from '../stores/auth'
 
@@ -140,6 +199,22 @@ watch(list, (rows) => {
 const matchCase = (row: any, kw: string) =>
   `${row.title} ${row.requirement_title || ''}`.toLowerCase().includes(kw.toLowerCase())
 
+// ---------- Bulk selection ----------
+// DataTable owns client-side pagination and search, so the visible page arrives
+// through @page-rows-change. Selection never outlives that page: a page turn,
+// a keyword change or a reload clears / clips it before any write can run.
+const pageRows = ref<any[]>([])
+function onPageRows(rows: unknown[]) {
+  pageRows.value = rows as any[]
+}
+const selection = useBulkSelection<any>({
+  rows: pageRows,
+  resetOn: [page, keyword],
+})
+const bulkBusy = ref(false)
+const bulkDone = ref(0)
+const bulkTotal = ref(0)
+
 // No permission guards: every write entry is a DeniedButton, which intercepts a denied
 // click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
@@ -153,6 +228,71 @@ function openEdit(row: any) {
 function onSaved() {
   dlg.value = false
   reload()
+}
+
+function bulkEdit() {
+  if (bulkBusy.value || selection.count.value !== 1) return
+  const row = selection.selectedRows.value[0]
+  if (row) openEdit(row)
+}
+
+// Serial queue: the backend has no batch endpoint. One failure never stops the
+// queue; failed rows stay selected so the user can retry without re-finding them.
+async function runBulk(task: (row: any) => Promise<void>) {
+  const rows = selection.selectedRows.value.slice()
+  if (!rows.length) return { ok: 0, fail: 0, firstError: '' }
+  bulkBusy.value = true
+  bulkDone.value = 0
+  bulkTotal.value = rows.length
+  let ok = 0
+  let fail = 0
+  let firstError = ''
+  try {
+    for (const row of rows) {
+      try {
+        await task(row)
+        ok++
+        selection.selectedKeys.delete(row.id)
+      } catch (e) {
+        fail++
+        if (!firstError) firstError = errMsg(e)
+      }
+      bulkDone.value++
+    }
+  } finally {
+    bulkBusy.value = false
+    bulkDone.value = 0
+    bulkTotal.value = 0
+    reload()
+  }
+  return { ok, fail, firstError }
+}
+
+async function bulkSetResult(result: 'pass' | 'fail') {
+  if (!canWrite.value || bulkBusy.value) return
+  const label = result === 'pass' ? t('tc.pass') : t('tc.fail')
+  const { ok, fail, firstError } = await runBulk((row) => api.put(`/test-cases/${row.id}`, { ...row, result }))
+  if (!ok && !fail) return
+  if (firstError) toast(firstError, 'error')
+  if (fail) toast(t('tc.bulkResultPartial', { ok, fail, result: label }), 'warning')
+  else toast(t('tc.bulkResultDone', { n: ok, result: label }), 'success')
+}
+
+async function bulkDelete() {
+  if (!canWrite.value || bulkBusy.value) return
+  const rows = selection.selectedRows.value.slice()
+  if (!rows.length) return
+  const confirmed = await confirmDialog(
+    t('tc.bulkDeleteConfirm', { n: rows.length }),
+    t('tc.bulkDeleteTitle'),
+    { confirmText: t('tc.bulkDel'), tone: 'danger' },
+  )
+  if (!confirmed) return
+  const { ok, fail, firstError } = await runBulk((row) => api.delete(`/test-cases/${row.id}`))
+  if (!ok && !fail) return
+  if (firstError) toast(firstError, 'error')
+  if (fail) toast(t('tc.bulkDeletePartial', { ok, fail }), 'warning')
+  else toast(t('tc.bulkDeleteDone', { n: ok }), 'success')
 }
 
 // ---------- Case detail panel + URL sync (?case=<key|id>, Releases pattern) ----------
@@ -177,24 +317,10 @@ function closeDetail() {
   detailOpen.value = false
   syncCaseQuery('')
 }
-// Row click opens the panel; interactive cells (buttons/dropdowns) never trigger it —
-// DeniedButton re-emits the native click, so a .stop modifier on the handler would not
-// stop the real bubbling (declared-emits fallthrough), hence the closest() guard here.
+// Row click opens the panel; the selection cell and its checkbox stop the click,
+// and the closest() guard covers any other interactive descendant.
 function onRowClick(e: MouseEvent | KeyboardEvent, row: any) {
   if ((e.target as HTMLElement).closest('button, a, input, select, textarea, label, .dropdown')) return
   openDetail(row)
-}
-async function setResult(row: any, result: string) {
-  try {
-    await api.put(`/test-cases/${row.id}`, { ...row, result })
-    reload()
-  } catch (e) { toast(errMsg(e), 'error') }
-}
-async function del(row: any) {
-  if (!(await confirmDialog(t('tc.deleteConfirm', { title: row.title }), undefined, { tone: 'danger' }))) return
-  try {
-    await api.delete(`/test-cases/${row.id}`)
-    reload()
-  } catch (e) { toast(errMsg(e), 'error') }
 }
 </script>
