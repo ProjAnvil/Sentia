@@ -86,8 +86,8 @@ func TestGoModPinsPublishedEngine(t *testing.T) {
 		t.Errorf("%s is %q, want %q", engineModule, got, "v0.7.0")
 	}
 	const langchainModule = "github.com/projanvil/langchain-golang"
-	if got := versions[langchainModule]; got != "v0.15.0" {
-		t.Errorf("%s is %q, want %q", langchainModule, got, "v0.15.0")
+	if got := versions[langchainModule]; got != "v0.16.0" {
+		t.Errorf("%s is %q, want %q", langchainModule, got, "v0.16.0")
 	}
 	if replaces != 0 {
 		t.Errorf("go.mod has %d replace directive(s), want 0", replaces)

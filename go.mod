@@ -17,7 +17,7 @@ require (
 	github.com/ncruces/go-sqlite3 v0.23.1
 	github.com/ncruces/go-sqlite3/gormlite v0.23.1
 	github.com/pdfcpu/pdfcpu v0.16.4
-	github.com/projanvil/langchain-golang v0.15.0
+	github.com/projanvil/langchain-golang v0.16.0
 	github.com/projanvil/scv/engine v0.14.4
 	github.com/projanvil/vectra v0.14.4
 	github.com/rostamlabs/rembed v0.3.1-0.20260826212454-19d673b357bd
