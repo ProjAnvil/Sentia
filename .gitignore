@@ -22,3 +22,5 @@ coverage-logx.out
 .env
 .it-home/
 .examples/
+# Local restore points; the daily memory logs are tracked.
+.workbuddy/backup-*/
