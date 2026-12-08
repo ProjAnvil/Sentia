@@ -19,6 +19,7 @@ import (
 	"sentia/internal/graph"
 	"sentia/internal/kb"
 	"sentia/internal/kbengine"
+	"sentia/internal/kbremote"
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
 	"sentia/internal/logx"
@@ -168,13 +169,18 @@ func serve(addr, dataDir string) {
 	// KB engine (S3): one engine and one service per process. The service is the
 	// status/sync/rebuild surface for HTTP and the retrieval seam for chat/MCP;
 	// its scheduler follows the process lifetime and never rebuilds on its own.
-	engineSvc, err := kbengine.Open("", 0)
+	// kbcli v0.7.0 remote descriptors are read hot at boot and on every
+	// settings write, which swaps the engine behind the Service.
+	engineSvc, err := kbengine.OpenWithRemote("", 0, func() (kbremote.Config, kbremote.Secrets) {
+		cfg, sec := kbremote.Load(st)
+		return cfg, sec
+	})
 	if err != nil {
 		logx.ComponentFatal(logx.ComponentCLI, "KB engine init failed: ", err)
 	}
 	defer engineSvc.Close()
 	kbRoot := func(projectKey string) string { return server.KBRootFor(st, dataDir, projectKey) }
-	kbSvc := kb.NewService(st, engineSvc.Engine, kbRoot,
+	kbSvc := kb.NewService(st, engineSvc, kbRoot,
 		func() (language.ChatModel, error) { return perception.NewChatModelForFeature(st, llm.FeatureKB) })
 	rootByProject := func(projectID int64) (string, error) {
 		project, err := st.GetProject(projectID)
@@ -183,7 +189,7 @@ func serve(addr, dataDir string) {
 		}
 		return kbRoot(project.Key), nil
 	}
-	sched := kb.NewScheduler(st, engineSvc.Engine, rootByProject, kb.OptionsForProject, kb.ResolverFor(kbRoot))
+	sched := kb.NewScheduler(st, engineSvc, rootByProject, kb.OptionsForProject, kb.ResolverFor(kbRoot))
 	kbSvc.SetScheduler(sched)
 	processCtx, cancelProcess := context.WithCancel(context.Background())
 	defer cancelProcess()
@@ -194,6 +200,7 @@ func serve(addr, dataDir string) {
 	startKBPostCommitObserver(st, sched, processCtx, rootByProject)
 	srv.KB = kbSvc
 	srv.KBModels = engineSvc
+	srv.KBRemote = engineSvc
 	srv.KBSearch = kbSvc
 	bot.KB = kbSvc
 	// Rebuild the graph after Knot table creation and legacy API migration (at first startup graph.New precedes engine table creation/migration).

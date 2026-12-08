@@ -4,6 +4,7 @@ import (
 	"github.com/ProjAnvil/kbcli/engine"
 
 	"sentia/internal/errcode"
+	"sentia/internal/kbremote"
 	"sentia/internal/store"
 )
 
@@ -31,8 +32,10 @@ func SettingsForProject(st *store.Store, projectID int64) (engine.Settings, []en
 }
 
 // OptionsForProject is the typed form of SettingsForProject for index and
-// query calls. It never adds session memory: v0.5.0 carries no session option
+// query calls. It never adds session memory: kbcli carries no session option
 // in QueryOptions, and Sentia does not pass conversation state to the engine.
+// A configured remote rerank endpoint is injected here: its base URL and key
+// are host-owned transport values that live outside the settings catalog.
 func OptionsForProject(st *store.Store, projectID int64) (engine.IndexOptions, engine.QueryOptions, []engine.Issue, error) {
 	settings, issues, err := SettingsForProject(st, projectID)
 	if err != nil {
@@ -43,5 +46,7 @@ func OptionsForProject(st *store.Store, projectID int64) (engine.IndexOptions, e
 	if len(issues) > 0 {
 		return indexOpts, queryOpts, issues, errcode.New(errcode.KB_SETTINGS_INVALID)
 	}
+	cfg, sec := kbremote.Load(st)
+	cfg.ApplyToQuery(&queryOpts, sec)
 	return indexOpts, queryOpts, nil, nil
 }

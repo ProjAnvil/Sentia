@@ -218,6 +218,34 @@ describe('useDesignsCrud — apiBase parameterization', () => {
   })
 })
 
+describe('useDesignsCrud — onMutated hook (unified design registry)', () => {
+  it('fires after submit/confirm/reject/delete so DS keys and statuses refresh', async () => {
+    const onMutated = vi.fn()
+    const { crud } = makeCrud({ onMutated })
+    const run = vi.fn(async (fn: () => Promise<void>) => { await fn() })
+    await crud.submit(run, { name: 'x' })
+    expect(onMutated).toHaveBeenCalledTimes(1)
+    await crud.confirmRow(ROW)
+    expect(onMutated).toHaveBeenCalledTimes(2)
+    confirmMock.mockResolvedValue(true)
+    await crud.rejectRow(ROW)
+    expect(onMutated).toHaveBeenCalledTimes(3)
+    await crud.del(ROW)
+    expect(onMutated).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not fire on a cancelled dialog or a failed mutation', async () => {
+    const onMutated = vi.fn()
+    const { crud } = makeCrud({ onMutated })
+    confirmMock.mockResolvedValue(false)
+    await crud.rejectRow(ROW)
+    await crud.del(ROW)
+    apiPost.mockRejectedValueOnce({ response: { data: { error: 'boom' } } })
+    await crud.confirmRow(ROW)
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+})
+
 // ---------- page-mounted slice: the e2e-blind PUT echo bodies ----------
 // designs.spec e2e never edits a design (no PUT at all), yet a wrong echo body is the
 // biggest risk of this refactor: the server answers 400 "repo change not allowed" the

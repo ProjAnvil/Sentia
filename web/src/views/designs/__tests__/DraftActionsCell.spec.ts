@@ -78,3 +78,20 @@ describe('DraftActionsCell — confirmed branch (DeniedButton semantics survive)
     expect(toasts.map((x) => `${x.type}:${x.msg}`)).toContain('warning:需要「管理物料配置」权限，可联系管理员')
   })
 })
+
+describe('DraftActionsCell — bulk review mode (DatabaseDesigns)', () => {
+  const mountBulk = (status: string) =>
+    mount(DraftActionsCell, {
+      props: { status, canWrite: true, deniedText: '需要权限', bulk: true },
+      global: { plugins: [i18n] },
+    })
+
+  it('hides the per-row confirm/reject on draft rows', () => {
+    expect(mountBulk('draft').findAll('button')).toHaveLength(0)
+    expect(mountBulk('in_review').findAll('button')).toHaveLength(0)
+  })
+
+  it('keeps edit/delete on confirmed rows', () => {
+    expect(mountBulk('confirmed').findAll('button').map((b) => b.text())).toEqual(['编辑', '删除'])
+  })
+})

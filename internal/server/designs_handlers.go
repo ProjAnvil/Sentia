@@ -205,6 +205,20 @@ func (s *Server) handleUpdateRedisKey(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
+// handleGetRedisKey: single cache design (detail page). The cache family is the only one that
+// lacked a GET-by-id; enum/database have one through mountDesignRoutes. Missing -> DESIGN_NOT_FOUND.
+func (s *Server) handleGetRedisKey(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	row := s.getDesignOr404(c, store.DesignKindRedisKey, id)
+	if row == nil {
+		return nil
+	}
+	return c.JSON(row)
+}
+
 // handleConfirmRedisKey finalizes a redis key draft (same shape as handleConfirmDesign, redis kind):
 // status draft -> confirmed and the DEFINES(repo->redis_key) edge lands via the rebuild. Confirming
 // an already-confirmed row rewrites the same status — an idempotent success, not an error.
@@ -224,6 +238,9 @@ func (s *Server) handleConfirmRedisKey(c *fiber.Ctx) error {
 		}
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	// Mirror the transition into the unified status registry (best effort: the row is already
+	// committed; a failed mirror is reconciled on the next registry write).
+	_ = s.St.SyncDesignRegistryStatuses("cache", []int64{id}, store.DesignStatusHumanConfirmed)
 	name, _ := redisKeyRowRef(cur)
 	s.St.Audit(u.ID, u.Name, "design.confirm", "redis_key", id, name)
 	s.touchGraph()
@@ -243,6 +260,9 @@ func (s *Server) handleRejectRedisKey(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Register the tombstone BEFORE deleting the source row: the mirror issues the DS key from
+	// the still-existing row, then marks it rejected. Rejection keeps the design's identity.
+	_ = s.St.SyncDesignRegistryStatuses("cache", []int64{id}, store.DesignStatusRejected)
 	if err := s.St.DeleteDesign(store.DesignKindRedisKey, id); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -285,6 +305,7 @@ func (s *Server) handleDeleteRedisKey(c *fiber.Ctx) error {
 // no redirect — direct cutover).
 func (s *Server) mountCacheRoutes(api fiber.Router, prefix string) {
 	api.Get(prefix, s.handleRedisKeys)
+	api.Get(prefix+"/:id", s.handleGetRedisKey)
 	api.Post(prefix, s.handleCreateRedisKey)
 	api.Put(prefix+"/:id", s.handleUpdateRedisKey)
 	api.Delete(prefix+"/:id", s.handleDeleteRedisKey)
@@ -512,6 +533,7 @@ func (s *Server) handleConfirmDesign(kind store.DesignKind) fiber.Handler {
 			}
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
+		_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), []int64{id}, store.DesignStatusHumanConfirmed)
 		name, _ := designRowRef(cur)
 		s.St.Audit(u.ID, u.Name, "design.confirm", designEntityType(kind), id, name)
 		s.touchGraph()
@@ -532,6 +554,8 @@ func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
 		if err != nil {
 			return err
 		}
+		// Register the tombstone BEFORE deleting the source row (see handleRejectRedisKey).
+		_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), []int64{id}, store.DesignStatusRejected)
 		if err := s.St.DeleteDesign(kind, id); err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
@@ -675,6 +699,12 @@ func (s *Server) handleConfirmDesignBatch(c *fiber.Ctx) error {
 	confirmedSets, err := s.St.ConfirmDesignBatch(allowed)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	// Mirror each confirmed id into the unified status registry (one call per kind).
+	for kind, ids := range confirmedSets {
+		if len(ids) > 0 {
+			_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), ids, store.DesignStatusHumanConfirmed)
+		}
 	}
 	// skipped covers every requested id that is not confirmed: already-confirmed, nonexistent,
 	// and forbidden alike (the forbidden breakdown lists the denied subset).

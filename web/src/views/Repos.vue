@@ -6,13 +6,23 @@
          fit-content div, so a left filter group cannot span the row from inside it. -->
     <div class="flex flex-wrap items-center gap-2 mb-3">
       <div class="join">
-        <!-- Keyword → q: 300ms debounce (useDebouncedSearch contract); the server owns filtering -->
+        <!-- Keyword → q: 300ms debounce (useDebouncedSearch contract); the server owns filtering.
+             Password managers used to mistake the first text input on this page for a login
+             username and silently prefill admin@sentia.local. An explicit non-login `name`
+             plus autocomplete/PM-ignore hints keep this a pure search field. -->
         <input
           v-model.trim="keyword"
           class="input input-bordered input-sm join-item w-56"
           :placeholder="t('repo.searchPh')"
           :aria-label="t('repo.searchAria')"
           type="search"
+          name="repo-search-q"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          data-lpignore="true"
+          data-1p-ignore
+          data-form-type="other"
         />
         <span v-if="searching" class="btn btn-sm btn-ghost pointer-events-none join-item">
           <span class="loading loading-spinner loading-xs"></span>
@@ -116,7 +126,7 @@
       @retry="load"
     >
       <template #columns>
-        <th scope="col" class="w-10">
+        <th scope="col" class="w-10 selection-cell">
           <SelectionCheckbox
             :checked="selection.allSelected.value"
             :indeterminate="selection.someSelected.value"
@@ -133,7 +143,7 @@
           :data-highlight="highlighted || undefined"
           :data-selected="selection.isSelected(row) || undefined"
         >
-          <td class="w-10 align-top">
+          <td class="w-10 selection-cell">
             <SelectionCheckbox
               :checked="selection.isSelected(row)"
               :label="t('repo.selectRowAria', { name: row.name })"

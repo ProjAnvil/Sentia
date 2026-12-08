@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	kbmodel "github.com/ProjAnvil/kbcli/engine/model"
+
+	"sentia/internal/kbremote"
 )
 
 func TestOpenEmptyCacheDirAndClose(t *testing.T) {
@@ -132,5 +134,43 @@ func TestKBUsesHostPaths(t *testing.T) {
 	}
 	if kb.IndexPath != "/data/kb/root/.kbvec" {
 		t.Errorf("KB.IndexPath = %q, want %q", kb.IndexPath, "/data/kb/root/.kbvec")
+	}
+}
+
+// TestReconfigureSwapsRemoteEngine proves a remote config write replaces the
+// engine behind the Service. kbcli fixes engine.Options at Open, so the only
+// way to change RemoteEmbedders without a process restart is a fresh engine.
+func TestReconfigureSwapsRemoteEngine(t *testing.T) {
+	enabled := false
+	remote := func() (kbremote.Config, kbremote.Secrets) {
+		cfg := kbremote.DefaultConfig()
+		cfg.Embed.Enabled = enabled
+		cfg.Embed.BaseURL = "https://embed.example.com"
+		cfg.Embed.Model = "remote-e5"
+		cfg.Embed.Dim = 8
+		return cfg, kbremote.Secrets{EmbedAPIKey: "k"}
+	}
+	svc, err := OpenWithRemote(t.TempDir(), 1, remote)
+	if err != nil {
+		t.Fatalf("OpenWithRemote: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+	first := svc.Engine
+	if first == nil {
+		t.Fatal("no engine after OpenWithRemote")
+	}
+
+	enabled = true
+	if err := svc.Reconfigure(); err != nil {
+		t.Fatalf("Reconfigure: %v", err)
+	}
+	if svc.Engine == nil || svc.Engine == first {
+		t.Fatal("Reconfigure did not install a fresh engine")
+	}
+	if svc.opts.CurrentEmbedder.Provider != "remote" {
+		t.Fatalf("CurrentEmbedder not registered: %+v", svc.opts.CurrentEmbedder)
+	}
+	if len(svc.opts.RemoteEmbedders) != 2 {
+		t.Fatalf("RemoteEmbedders = %+v, want ref and domain keys", svc.opts.RemoteEmbedders)
 	}
 }

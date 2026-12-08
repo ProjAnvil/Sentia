@@ -117,7 +117,12 @@
               <tbody>
                 <tr v-for="run in visibleRuns" :key="run.id" data-testid="execgov-run-row">
                   <td class="font-mono text-xs">{{ run.id }}</td>
-                  <td>{{ run.kind }}</td>
+                  <td>
+                    <div>{{ run.kind }}</div>
+                    <div v-if="runDetail(run)" class="text-[11px] text-base-content/50 font-mono" data-testid="execgov-run-detail">
+                      {{ runDetail(run) }}
+                    </div>
+                  </td>
                   <td>{{ run.project_id > 0 ? run.project_id : t('execgovOverview.systemProject') }}</td>
                   <td>
                     <span class="badge badge-xs" :class="badgeClass(run)">{{ displayStatus(run) }}</span>
@@ -223,7 +228,7 @@ import { useAuth } from '../../stores/auth'
 
 const { t } = useI18n()
 const auth = useAuth()
-const KINDS = ['agent.run', 'scv.subprocess', 'scv.embed', 'kbcli.query', 'kbcli.index', 'kbcli.rebuild', 'tool.command', 'tool.test']
+const KINDS = ['agent.run', 'perception.run', 'scv.subprocess', 'scv.embed', 'kbcli.query', 'kbcli.index', 'kbcli.rebuild', 'tool.command', 'tool.test']
 const STATUSES = ['running', 'success', 'failed']
 const ROLES = ['product', 'development', 'testing', 'operations', 'architect', 'project_admin']
 
@@ -289,6 +294,29 @@ function format(v: string | null): string {
   if (!v) return '-'
   const d = new Date(v)
   return Number.isNaN(d.getTime()) ? v : d.toLocaleString()
+}
+// AI perception runs carry the dispatch context in metadata_json: the repo and
+// the requested design kinds (enum/database/redis_key), plus the draft count
+// once the run has finished. Show it inline so the overview tells what was probed.
+function runDetail(run: ExecGovRun): string {
+  if (run.kind !== 'perception.run' || !run.metadata_json) return ''
+  try {
+    const meta = JSON.parse(run.metadata_json) as Record<string, unknown>
+    const parts: string[] = []
+    if (typeof meta.repo_name === 'string' && meta.repo_name) {
+      parts.push(meta.repo_name)
+    } else if (meta.repo_id) {
+      parts.push(`${t('execgovOverview.repo')} #${String(meta.repo_id)}`)
+    }
+    if (typeof meta.kinds === 'string' && meta.kinds) parts.push(meta.kinds)
+    if (typeof meta.drafts === 'number') parts.push(`${meta.drafts} ${t('execgovOverview.drafts')}`)
+    if (typeof meta.batch_id === 'number' && meta.batch_id > 0) {
+      parts.push(`${t('execgovOverview.batch')} #${meta.batch_id}`)
+    }
+    return parts.join(' · ')
+  } catch {
+    return ''
+  }
 }
 function isStale(run: ExecGovRun): boolean {
   if (run.status !== 'running' || !run.last_progress_at) return false

@@ -82,8 +82,8 @@ func TestGoModPinsPublishedEngine(t *testing.T) {
 		t.Errorf("go directive is %q, want %q", goDirective, "1.27.4")
 	}
 	const engineModule = "github.com/ProjAnvil/kbcli/engine"
-	if got := versions[engineModule]; got != "v0.6.0" {
-		t.Errorf("%s is %q, want %q", engineModule, got, "v0.6.0")
+	if got := versions[engineModule]; got != "v0.7.0" {
+		t.Errorf("%s is %q, want %q", engineModule, got, "v0.7.0")
 	}
 	const langchainModule = "github.com/projanvil/langchain-golang"
 	if got := versions[langchainModule]; got != "v0.15.0" {

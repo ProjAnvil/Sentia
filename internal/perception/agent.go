@@ -49,6 +49,11 @@ type Deps struct {
 	// NewModel builds the ChatModel (called fresh per task — settings-page changes take effect immediately);
 	// an error -> task failed (missing function-calling support also surfaces here, no degradation).
 	NewModel func() (language.ChatModel, error)
+	// OnEvent optionally streams model/tool-call progress to the governed run that
+	// supervises this perception task (Execution Overview). It doubles as the
+	// idle-timeout heartbeat: every model/tool call refreshes last_progress_at.
+	// Nil is the zero-configuration default for unit tests and unwired callers.
+	OnEvent func(channel, message string, data map[string]any)
 	// RecursionLimit <=0 takes defaultRecursionLimit.
 	RecursionLimit int
 }
@@ -142,6 +147,7 @@ func RunPerception(ctx context.Context, task *model.PerceptionTask, deps Deps) (
 	}
 
 	rec := newEventRecorder(deps.St, task.ID)
+	rec.onEvent = deps.OnEvent
 	limit := deps.RecursionLimit
 	if limit <= 0 {
 		limit = defaultRecursionLimit

@@ -6,11 +6,15 @@
      `change`; a second `change` listener would toggle the parent state twice and
      cancel the selection. `click` also carries the Shift range intent, which
      `change` does not. The parent owns `checked`, so the native state is a pure
-     projection of the selection model. -->
+     projection of the selection model.
+
+     Vertical centering is a shared contract: the parent cell uses the
+     `.selection-cell` class (see style.css), and `block mx-auto` keeps the
+     checkbox centered inside it even when the row grows taller than the input. -->
 <template>
   <input
     type="checkbox"
-    class="checkbox checkbox-sm align-middle"
+    class="checkbox checkbox-sm block mx-auto align-middle"
     :aria-label="label"
     :aria-checked="indeterminate ? 'mixed' : checked ? 'true' : 'false'"
     :checked="checked"

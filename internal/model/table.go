@@ -19,6 +19,7 @@ const (
 	TableAppChatVecChunks           = "app_chat_vec_chunks"
 	TableAppDesignEnums             = "app_design_enums"
 	TableAppDesignRedisKeys         = "app_design_redis_keys"
+	TableAppDesignRegistry          = "app_design_registry"
 	TableAppDesignTables            = "app_design_tables"
 	TableAppFlowFeatureRepos        = "app_flow_feature_repos"
 	TableAppFlowFeatures            = "app_flow_features"

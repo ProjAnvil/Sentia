@@ -49,6 +49,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'design/cache', component: () => import('./views/RedisKeys.vue') },
       { path: 'design/enum', component: () => import('./views/EnumDesigns.vue') },
       { path: 'design/db', component: () => import('./views/DatabaseDesigns.vue') },
+      // One detail page for all four design kinds, addressed by its own DS design id. Static
+      // list paths above win the match; isActive() keeps the owning design menu highlighted.
+      { path: 'design/:kind/:designId', component: () => import('./views/designs/DesignDetail.vue'), props: true },
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
       // Defects (sidebar IA §11): list + detail; menu sits between test-cases and releases
       { path: 'defects', component: () => import('./views/Defects.vue') },

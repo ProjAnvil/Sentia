@@ -14,14 +14,23 @@ import (
 	kbmodel "github.com/ProjAnvil/kbcli/engine/model"
 
 	"sentia/internal/embed"
+	"sentia/internal/kbremote"
 )
+
+// RemoteConfigFunc reads the host-owned remote model configuration on demand.
+// A nil function means the process has no remote models.
+type RemoteConfigFunc func() (kbremote.Config, kbremote.Secrets)
 
 // Service owns the kbcli engine used by Sentia's knowledge base features.
 // The model cache and the progress state file are host-owned values; no
-// process environment is written.
+// process environment is written. The engine pointer is guarded so a remote
+// configuration change can replace it without restarting the process.
 type Service struct {
 	Engine    *engine.Engine
+	mu        sync.RWMutex
 	opts      engine.Options
+	baseOpts  engine.Options
+	remote    RemoteConfigFunc
 	cacheDir  string
 	stateFile string
 	stateMu   sync.Mutex
@@ -36,6 +45,13 @@ type Service struct {
 // pinned files, and reports byte progress. The host wraps that fetch to write
 // kbcli's cross-process state file.
 func Open(cacheDir string, workers int) (*Service, error) {
+	return OpenWithRemote(cacheDir, workers, nil)
+}
+
+// OpenWithRemote creates a Service that reads remote model configuration from
+// remote. kbcli fixes engine.Options at Open, so Reconfigure replaces the whole
+// engine when the host changes an embeddings endpoint or its credentials.
+func OpenWithRemote(cacheDir string, workers int, remote RemoteConfigFunc) (*Service, error) {
 	if workers < 0 {
 		workers = 0
 	}
@@ -53,11 +69,12 @@ func Open(cacheDir string, workers int) (*Service, error) {
 	s := &Service{
 		cacheDir:  cacheDir,
 		stateFile: filepath.Join(cacheDir, "download-state.json"),
+		remote:    remote,
 	}
 	s.fetch = func(ctx context.Context, spec kbmodel.Spec, progress func(kbmodel.Progress)) error {
 		return kbmodel.Fetch(ctx, spec, progress)
 	}
-	opts := engine.Options{
+	s.baseOpts = engine.Options{
 		CacheDir:       cacheDir,
 		Workers:        workers,
 		AllowDownload:  true,
@@ -78,6 +95,7 @@ func Open(cacheDir string, workers int) (*Service, error) {
 			return nil
 		},
 	}
+	opts := s.options()
 	e, err := engine.Open(opts)
 	if err != nil {
 		return nil, err
@@ -85,6 +103,62 @@ func Open(cacheDir string, workers int) (*Service, error) {
 	s.Engine = e
 	s.opts = opts
 	return s, nil
+}
+
+// options overlays the current remote configuration on the base options.
+func (s *Service) options() engine.Options {
+	opts := s.baseOpts
+	if s.remote != nil {
+		cfg, sec := s.remote()
+		cfg.ApplyToOptions(&opts, sec)
+	}
+	return opts
+}
+
+// Reconfigure opens a fresh engine over the current remote configuration and
+// swaps it in. The write lock waits for in-flight searches and index jobs to
+// finish, then releases the old engine's loaded models.
+func (s *Service) Reconfigure() error {
+	opts := s.options()
+	next, err := engine.Open(opts)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	old := s.Engine
+	s.Engine = next
+	s.opts = opts
+	if old != nil {
+		_ = old.Close()
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+// Status, Update, Index and Search delegate to the current engine, so the
+// scheduler and the retrieval seam hold one stable Service for the process.
+func (s *Service) Status(ctx context.Context, kbs []engine.KB, req engine.StatusRequest) ([]engine.KBStatus, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Engine.Status(ctx, kbs, req)
+}
+
+func (s *Service) Update(ctx context.Context, kb engine.KB, target, sourceTag string, progress func(engine.Progress)) (engine.IndexInfo, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Engine.Update(ctx, kb, target, sourceTag, progress)
+}
+
+func (s *Service) Index(ctx context.Context, kb engine.KB, opts engine.IndexOptions, progress func(engine.Progress)) (engine.IndexInfo, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Engine.Index(ctx, kb, opts, progress)
+}
+
+func (s *Service) Search(ctx context.Context, req engine.SearchRequest) (engine.SearchOutcome, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Engine.Search(ctx, req)
 }
 
 // ModelSpec resolves one download target. Embedder refs may name a local
@@ -161,6 +235,8 @@ func validHubRef(ref string, maxParts int) bool {
 // EnsureModel provisions one model through the engine and writes progress to
 // the shared state file. It never loads the model into memory.
 func (s *Service) EnsureModel(ctx context.Context, spec kbmodel.Spec, progress func(kbmodel.Progress)) ([]kbmodel.Status, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return engine.EnsureModels(ctx, s.opts, []kbmodel.Spec{spec}, progress)
 }
 
@@ -168,6 +244,8 @@ func (s *Service) EnsureModel(ctx context.Context, spec kbmodel.Spec, progress f
 // state file written by another process turns a missing model into
 // downloading or incomplete.
 func (s *Service) ModelStatus(spec kbmodel.Spec) ([]kbmodel.Status, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	statuses := s.Engine.ModelStatus([]kbmodel.Spec{spec})
 	if statuses == nil {
 		return nil, errors.New("kbengine: engine is closed")
@@ -223,6 +301,11 @@ func (w *downloadStateWriter) state(state string, p kbmodel.Progress) kbmodel.St
 
 // Close releases the engine and every model it has loaded.
 func (s *Service) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Engine == nil {
+		return nil
+	}
 	return s.Engine.Close()
 }
 

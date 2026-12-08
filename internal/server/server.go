@@ -51,6 +51,7 @@ type Server struct {
 	St            *store.Store
 	KB            kb.StatusService      // KB status/sync/rebuild service; nil in tests that do not use KB endpoints
 	KBModels      KBModelService        // kbcli model provisioning; nil in tests that do not download models
+	KBRemote      KBRemoteReconfigurer  // kbcli v0.7.0 remote model reconfiguration; nil in tests
 	KBSearch      agenttools.KBSearcher // retrieval seam shared by MCP and chat turns; nil when no engine is wired
 	Vault         *secrets.Vault
 	Engine        *workflow.Engine
@@ -458,6 +459,11 @@ func (s *Server) Handler() *fiber.App {
 	// always-200 poll, POST starts one download behind kb:write.
 	api.Get("/kb/models", s.handleKBModelProgress)
 	api.Post("/kb/models", s.handleKBModelEnsure)
+	// kbcli v0.7.0 remote embedding and rerank endpoints. GET is the
+	// secret-free view; PUT and the connectivity probe are admin-only.
+	api.Get("/kb/remote/models", s.handleKBRemoteModels)
+	api.Put("/kb/remote/models", s.handleKBRemoteModels)
+	api.Post("/kb/remote/probe", s.handleKBRemoteProbe)
 	api.Get("/kb/config/schema", s.handleKBConfigSchema)
 	// KB configuration writes live on their own gated surfaces: system kb.*
 	// defaults are admin-only, project overrides require kb:write. The generic
@@ -546,6 +552,9 @@ func (s *Server) Handler() *fiber.App {
 	// One handler set dispatches to two tables via the kind parameter.
 	s.mountDesignRoutes(api, "/design/enum", store.DesignKindEnum)
 	s.mountDesignRoutes(api, "/design/db", store.DesignKindDatabase)
+	// Unified design identity + lifecycle status (all four kinds). Read plane is additive: the
+	// DS key and status live in app_design_registry, content stays on the per-kind endpoints.
+	s.mountDesignRegistryRoutes(api)
 	// Batch design confirmation (spec D2, Task 13): explicit id list grouped by kind, one
 	// transaction across the three design tables, idempotent draft->confirmed transitions.
 	api.Post("/designs/confirm-batch", s.handleConfirmDesignBatch)
@@ -889,24 +898,26 @@ func (s *Server) Run() error {
 	} else if n > 0 {
 		logx.Component(logx.ComponentPerception).Warn(fmt.Sprintf("startup sweep marked %d stale crashed tasks as failed (interrupted by process restart)", n))
 	}
-	// Task 9: wire up the perception consumer — run = RunPerception (InProcess shares the same MCP
-	// instance; LLM unconfigured/constructor failure -> the task fails immediately, no degraded fallback). ctx follows the
-	// process lifetime; the model is constructed per task so settings-page changes take effect immediately. Principal is the
-	// system principal: write tools (entity:write, spec §5.1) are authorized accordingly in the tool ctx.
-	// Task 11 run contract: run returns (resultJSON, error); the consumer persists the summary JSON
-	// (incl. attributed draft ids) into app_material_perception_tasks.result.
+	// Governed counterparts of those crashed tasks have no supervisor after a
+	// restart; close them so the Execution Overview never shows a permanent
+	// "running" perception run for a task that is already failed.
+	if n, err := s.St.FailStaleExecGovRuns(string(execgov.KindPerceptionRun), "interrupted",
+		"interrupted by process restart"); err != nil {
+		logx.Component(logx.ComponentPerception).Error(fmt.Sprintf("execgov startup sweep failed: %v", err))
+	} else if n > 0 {
+		logx.Component(logx.ComponentPerception).Warn(fmt.Sprintf("execgov startup sweep closed %d stale perception runs", n))
+	}
+	// Task 9: wire up the perception consumer. Each claimed task is wrapped as
+	// one governed run (perception.run) by runPerceptionGoverned, so AI design
+	// perception is a first-class runtime execution in the Execution Overview.
+	// ctx follows the process lifetime; the model is constructed per task so
+	// settings-page changes take effect immediately. Principal is the system
+	// principal: write tools (entity:write, spec §5.1) are authorized accordingly.
+	// Task 11 run contract: run returns (resultJSON, error); the consumer persists
+	// the summary JSON (incl. attributed draft ids) into perception_tasks.result.
 	consumerCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	perception.StartConsumer(consumerCtx, s.St, func(ctx context.Context, task *model.PerceptionTask) (string, error) {
-		return perception.RunPerception(ctx, task, perception.Deps{
-			St:        s.St,
-			MCPServer: s.MCPServer(),
-			Principal: store.SystemPrincipal(),
-			NewModel: func() (language.ChatModel, error) {
-				return perception.NewChatModelForFeature(s.St, llm.FeaturePerception)
-			},
-		})
-	})
+	perception.StartConsumer(consumerCtx, s.St, s.runPerceptionGoverned)
 	// Periodic repo sense loop (design-auto-perception D9): re-scans every repo at the
 	// repo.senseIntervalMinutes cadence (0 = parked at the re-check cadence, disabled).
 	// Shares the consumer's process-lifetime ctx; the interval is hot-read each round,

@@ -41,8 +41,11 @@ test.describe('项目管理（物料域 /materials/projects）', () => {
     try {
       await expect(page.getByRole('cell', { name, exact: true })).toBeVisible()
       // 成员弹窗：创建者即项目负责人（2026-11-20 裁决：creator auto-owner）——ADMIN 造的项目
-      // 成员表里可见系统管理员（项目负责人），添加成员区存在。
-      await page.getByRole('row', { name }).getByRole('button', { name: '成员' }).click()
+      // 成员表里可见系统管理员（项目负责人），添加成员区存在。行内不再有按钮，
+      // 先勾选该行再从批量操作栏打开成员弹窗（2026-12-07 多选交互裁决）。
+      const row = page.getByRole('row', { name })
+      await row.getByRole('checkbox').click()
+      await page.getByTestId('proj-bulk-members').click()
       const dlg = page.getByRole('dialog')
       await expect(dlg).toBeVisible()
       const adminRow = dlg.getByRole('row', { name: /系统管理员/ })

@@ -228,6 +228,15 @@ export default {
     rejectTitle: '拒绝设计', rejectText: '拒绝后将删除该设计：{name}',
     deleteTitle: '删除设计', deleteTextEnum: '删除枚举设计 {name}？', deleteTextDatabase: '删除数据库设计 {name}？',
     deleteTextRedis: '删除缓存设计 {name}？',
+    designId: '设计 ID',
+    // Multi-select review: one Confirm / one Reject for the whole page selection.
+    bulkAria: '数据库设计批量操作',
+    bulkSelectAllAria: '全选本页数据库设计',
+    bulkSelectRowAria: '选择数据库设计 {name}',
+    bulkDraftHint: '已选 {total} 条，其中 {n} 条草稿可批量操作',
+    bulkRejectTitle: '批量拒绝设计',
+    bulkRejectText: '拒绝后将删除选中的 {n} 条设计，此操作不可撤销。',
+    bulkRejected: '已拒绝 {n} 条设计',
     // AI batch perception toolbar/status strip (design-auto-perception §5.1-5.5, Task 15);
     // keys mirror spec §5.5 (actionAllProject/draftsBadge/skippedBadge/failedBadge are the
     // shape additions the wireframes need on top of that list)
@@ -249,6 +258,51 @@ export default {
       allFailed: '全部仓库探查失败', retryAll: '重试全部',
       pollSlowdown: '耗时较长，后台继续，完成后自动刷新',
     },
+  },
+  // Unified design detail: DS design id, lifecycle status and the SQL DDL editor (all four kinds).
+  designDetail: {
+    loadFailed: '设计详情加载失败',
+    notFoundTitle: '设计不存在',
+    notFoundDesc: '设计 ID {id} 不存在，或属于其他设计类型',
+    backToList: '返回列表',
+    copyId: '复制设计 ID',
+    kind: '设计类型',
+    source: '来源', sourceManual: '人工录入', sourceAi: 'AI 感知',
+    createdAt: '创建时间', updatedAt: '更新时间',
+    statusTitle: '设计状态',
+    statusConfirmTitle: '变更设计状态？',
+    statusConfirmText: '将状态变更为「{status}」，并同步更新底层设计记录。',
+    statusChanged: '状态已更新为「{status}」',
+    metaTitle: '基本信息',
+    repo: '代码库', database: '关联数据库', code: '代码标识', keyPattern: 'Key 模式',
+    endpoint: '接口路径', description: '说明', noDescription: '暂无说明',
+    tombstone: '底层设计记录已被删除，此处仅保留设计 ID 与状态。',
+    sqlTitle: 'SQL DDL',
+    sqlHint: '语法高亮、可编辑；保存后写入该设计的 ddl_sql 字段。',
+    sqlSeed: '当前 DDL 由 tables_json 自动生成，尚未保存。',
+    editorFallback: '编辑器加载失败，已降级为纯文本。',
+    rawJsonTitle: '原始表结构 JSON（只读）',
+    enumTitle: '枚举取值', enumKey: '键', enumValue: '值', enumEmpty: '暂无枚举取值',
+    cacheTitle: '缓存设计字段',
+    valueStruct: '值结构', serialization: '序列化', scenario: '使用场景',
+    apiTitle: '接口参数与示例',
+    save: '保存', saved: '已保存',
+    status: {
+      draft: '草稿', in_review: '待确认', human_confirmed: '人工已确认',
+      rejected: '已驳回', deprecated: '已废弃',
+    },
+    statusHint: {
+      draft: 'AI 感知生成或人工录入的草稿，尚未经过人工确认。',
+      in_review: '已提交人工复核，等待确认或驳回。',
+      human_confirmed: '人工确认生效，参与图谱关联与下游生成。',
+      rejected: '已驳回，保留设计 ID 与记录，不参与后续生成。',
+      deprecated: '已废弃，曾生效但现已停用，可退回草稿重新编辑。',
+    },
+    action: {
+      draft: '退回草稿', in_review: '提交评审', human_confirmed: '人工确认',
+      rejected: '驳回', deprecated: '废弃',
+    },
+    kindLabel: { api: 'API 设计', cache: '缓存设计', enum: '枚举设计', db: '数据库设计' },
   },
   // AI perception design (Task 10): Repos inline dispatch + latest polling + draft jump
   perceive: {
@@ -543,6 +597,26 @@ export default {
       modelsButton: '下载模型', modelsDownloading: '正在下载 {model}…',
       modelsDone: '{model} 已就绪', modelsFailed: '下载失败：{msg}', modelsRetry: '重试', modelsIdle: '尚未下载模型。',
       modelsUnknownTotal: '已下载 {bytes}', modelsPercent: '已下载 {percent}%',
+      remote: {
+        title: '远程模型（kbcli v0.7.0）', globalScope: '全局',
+        subtitle: '配置远程 embedding 与 rerank 服务。地址和密钥全局生效；项目设置在下方表格选择具体模型。',
+        embedTitle: '远程 Embedding', rerankTitle: '远程 Rerank',
+        baseUrl: '服务地址', baseUrlPlaceholder: 'https://api.example.com',
+        baseUrlHint: '只填服务根地址，引擎自动追加 /v1/embeddings。',
+        rerankBaseUrlHint: '只填服务根地址，引擎按协议追加 /rerank 或 /v2/rerank。',
+        apiKey: 'API 密钥', apiKeyKeep: '留空保持已配置密钥', apiKeyPlaceholder: '输入密钥',
+        apiKeySet: '已配置', apiKeyUnset: '未配置', apiKeyClear: '清除',
+        model: '模型 ID', dim: '向量维度', domain: '检索域标签', dialect: '协议',
+        queryPrefix: '查询前缀', documentPrefix: '文档前缀', maxTokens: '最大输入 token', timeout: '超时（秒）',
+        probe: '测试连通性', probing: '测试中…',
+        probeEmbedOk: '连接正常：维度 {dim}，耗时 {ms} ms',
+        probeRerankOk: '连接正常：{samples} 个样本，耗时 {ms} ms',
+        probeFailed: '连接失败',
+        adminOnly: '仅管理员可修改远程模型配置',
+        save: '保存远程配置', saving: '保存中…', saved: '远程配置已保存',
+        apply: '应用到当前项目', applied: '项目设置已更新', unsaved: '远程配置有未保存的修改',
+        activationHint: '启用后，需在下方表格为项目设置 embedder=remote、embed_model=<模型 ID>，或 rerank_enabled=on、rerank_type=cross_encoder；切换 embedder 后需重建索引。',
+      },
       locked: '已锁定', lockedIntent: '深度 RAG 意图由引擎管理',
       lockedMemory: '会话记忆由 Sentia 管理',
       poweredBy: 'powered by kbcli', save: '保存', saving: '保存中…', saved: '设置已保存',
@@ -887,6 +961,7 @@ export default {
     singleOnlyHint: '该操作仅支持选择 1 项',
     partialDone: '完成 {ok} 项，失败 {fail} 项',
     allDone: '已完成 {n} 项',
+    deleteConfirmN: '删除选中的 {n} 项？',
   },
   // Data table tri-state defaults (i18n P1 Task 1): error/not-found/empty/search
   table: {
@@ -1446,14 +1521,9 @@ export default {
     updatedToast: '已更新 {name} → {version}',
     installedToast: '已安装 {name}',
   },
-  // Settings sidebar IA (2026-12-06): four product categories with indented sub-blocks.
+  // Settings sidebar IA (2026-12-07): four product categories with flat link lists.
   settingsNav: {
     category: { general: '通用', ai: 'AI 设置', feature: '功能设置', system: '系统' },
-    sub: {
-      general: '通用', models: '大模型', plugins: '插件', templates: '模板', knowledge: '知识库',
-      document: '文档解析', chat: '聊天', environment: '环境探测', access: '角色与权限',
-      audit: '审计', governance: '执行治理', maintenance: '自我维护',
-    },
   },
   // Settings → General (spec 2026-11-13 §C): interface language radio rows (instant apply, no save button)
   settings: {
@@ -2087,12 +2157,13 @@ export default {
   },
   execgovOverview: {
     title: '执行总览',
-    subtitle: '查看所有受治理的执行，按执行类型、状态和项目筛选；停止操作会立即取消运行中的上下文。',
+    subtitle: '查看所有受治理的执行，按执行类型、状态和项目筛选；AI 设计探查（枚举 / 数据库 / 缓存）也作为一次执行记录体现，停止操作会立即取消运行中的上下文。',
     running: '运行中', finished: '24h 完成', failed: '24h 失败', timeout: '24h 超时',
     allKinds: '全部执行类型', allStatus: '全部状态', allProjects: '全部项目', projectId: '项目 ID',
     id: '运行 ID', kind: '类型', project: '项目', status: '状态', started: '开始时间',
     deadline: '截止时间', progress: '最后更新时间', duration: '耗时', reason: '结束原因', actions: '操作',
     systemProject: '系统级', seconds: '秒', minutes: '分钟', hours: '小时',
+    repo: '代码库', drafts: '草稿', batch: '批次',
     dashboard: '运行健康度（近 7 天）', success: '成功', avgDuration: '平均耗时', p95Duration: 'P95 耗时',
     events: '事件', stop: '停止运行', stopping: '停止中…', stopped: '已发送停止请求',
     stale: '疑似失联（服务重启后无心跳）', noRuns: '当前范围内没有执行记录',

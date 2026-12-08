@@ -75,7 +75,7 @@ test.describe('元数据模块可见性（2026-11-19 只读可见裁决）', () 
     // 读门 OR 分支放行 /api/groups 后 padmin 页面照常渲染（无 ErrorState/错误 toast，项目行可见）
     await nav.locator('a[href="/materials/projects"]').click()
     await expect(page).toHaveURL(/\/materials\/projects$/)
-    await expect(page.getByRole('cell', { name: 'Jiade 银行微缩系统' })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'Jiade 银行微缩系统', exact: true })).toBeVisible()
     await expect(page.locator('[role="alert"]')).toHaveCount(0)
     // padmin 持 material:write → 无只读提示条
     await expect(page.locator('[data-testid="readonly-banner"]')).toHaveCount(0)

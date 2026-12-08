@@ -17,6 +17,42 @@
       @retry-failed="retryFailed()"
     />
 
+    <!-- Multi-select review (2026-12-07 ruling): one Confirm and one Reject for the whole
+         selection. Rows no longer carry their own confirm/reject buttons. -->
+    <BulkActionBar
+      :count="selection.count.value"
+      :region-label="t('designs.bulkAria')"
+      :selected-text="t('bulk.selectedN', { n: selection.count.value })"
+      :clear-text="t('bulk.clear')"
+      :busy="bulkBusy"
+      :done="bulkDone"
+      :total="bulkTotal"
+      :progress-text="t('bulk.progress', { done: bulkDone, total: bulkTotal })"
+      @clear="selection.clear()"
+    >
+      <template #hint>
+        <span v-if="selection.count.value > reviewableRows.length" class="text-xs text-base-content/50">
+          {{ t('designs.bulkDraftHint', { n: reviewableRows.length, total: selection.count.value }) }}
+        </span>
+      </template>
+      <DeniedButton
+        class="btn btn-primary btn-sm"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy || reviewableRows.length === 0"
+        data-testid="db-bulk-confirm"
+        @click="bulkConfirm"
+      >{{ t('designs.confirmBtn') }}</DeniedButton>
+      <DeniedButton
+        class="btn btn-ghost btn-sm text-error"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy || reviewableRows.length === 0"
+        data-testid="db-bulk-reject"
+        @click="bulkReject"
+      >{{ t('designs.rejectBtn') }}</DeniedButton>
+    </BulkActionBar>
+
     <DataTable
       v-model:page="page"
       v-model:keyword="keyword"
@@ -25,6 +61,7 @@
       :error="error"
       :columns="7"
       :searchable="{ placeholder: t('designs.searchDatabase'), predicate: matchRow }"
+      @page-rows-change="onPageRows"
       @retry="reload"
     >
       <template #toolbar>
@@ -47,23 +84,43 @@
         >{{ t('designs.createDatabase') }}</DeniedButton>
       </template>
       <template #columns>
-        <th>{{ t('designs.name') }}</th><th>{{ t('designs.description') }}</th><th>{{ t('designs.tables') }}</th><th>{{ t('designs.database') }}</th><th>{{ t('designs.repo') }}</th><th>{{ t('designs.status') }}</th><th></th>
+        <th scope="col" class="w-10 selection-cell">
+          <SelectionCheckbox
+            :checked="selection.allSelected.value"
+            :indeterminate="selection.someSelected.value"
+            :label="t('designs.bulkSelectAllAria')"
+            :disabled="!pageRows.length"
+            data-testid="db-select-all"
+            @toggle="selection.toggleAll()"
+          />
+        </th>
+        <th>{{ t('designs.designId') }}</th><th>{{ t('designs.name') }}</th><th>{{ t('designs.database') }}</th><th>{{ t('designs.repo') }}</th><th>{{ t('designs.status') }}</th><th></th>
       </template>
       <template #row="{ row }">
-        <tr>
+        <tr
+          class="cursor-pointer hover:bg-base-200/60"
+          data-testid="design-row"
+          @click="openDetail(row, $event)"
+        >
+          <td class="w-10 selection-cell" @click.stop>
+            <SelectionCheckbox
+              :checked="selection.isSelected(row)"
+              :label="t('designs.bulkSelectRowAria', { name: row.name })"
+              :data-testid="`db-select-${row.id}`"
+              @toggle="(shift) => selection.toggle(row, shift)"
+            />
+          </td>
+          <td><DesignIdCell :design-id="registry.metaOf(row.id)?.design_id" /></td>
           <td>{{ row.name }}</td>
-          <td class="max-w-48 truncate" :title="row.description">{{ row.description || '—' }}</td>
-          <td class="max-w-48 truncate" :title="row.tables_json"><code class="text-xs">{{ row.tables_json || '—' }}</code></td>
           <td>{{ dbName(row.database_id) }}</td>
           <td>{{ repoName(row.repo_id) }}</td>
-          <td><DesignStatusCell :status="row.status" :source="row.source" /></td>
-          <td class="text-right whitespace-nowrap">
+          <td><DesignStatusCell :status="registry.statusOf(row.id, row.status)" :source="row.source" /></td>
+          <td class="text-right whitespace-nowrap" @click.stop>
             <DraftActionsCell
-              :status="row.status"
+              :status="registry.statusOf(row.id, row.status)"
               :can-write="canWrite"
               :denied-text="deniedText"
-              @confirm="confirmRow(row)"
-              @reject="rejectRow(row)"
+              bulk
               @edit="openEdit(row)"
               @delete="del(row)"
             />
@@ -148,11 +205,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api } from '../api/http'
+import { api, errMsg } from '../api/http'
 import { toast, confirmDialog } from '../ui/feedback'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import BulkActionBar from '../ui/BulkActionBar.vue'
+import SelectionCheckbox from '../ui/SelectionCheckbox.vue'
+import { useBulkSelection } from '../ui/useBulkSelection'
 import { useForm } from '../ui/useForm'
 import { useDesignsCrud } from './designs/useDesignsCrud'
 import { useDesignPerceive } from './designs/useDesignPerceive'
@@ -160,8 +220,16 @@ import PerceiveToolbar from './designs/PerceiveToolbar.vue'
 import PerceiveStatusStrip from './designs/PerceiveStatusStrip.vue'
 import DesignStatusCell from './designs/DesignStatusCell.vue'
 import DraftActionsCell from './designs/DraftActionsCell.vue'
+import DesignIdCell from './designs/DesignIdCell.vue'
+import { useDesignRegistry } from './designs/useDesignRegistry'
+import { isDraftLike } from './designs/status'
+import { useDesignRowNav } from './designs/useDesignRowNav'
 
 const { t } = useI18n()
+
+// Unified identity: the DS key and lifecycle status live in app_design_registry, not in the
+// per-kind table. Merge them into each row so every design owns an id and a status.
+const registry = useDesignRegistry('db')
 
 const page = ref(1)
 const keyword = ref('')
@@ -227,8 +295,9 @@ const crud = useDesignsCrud<DbDesignRow>({
   reset,
   createForm: () => ({ repo_id: repos.value[0]?.id ?? null }),
   editForm: (row) => ({ repo_id: row.repo_id, name: row.name, database_id: row.database_id || 0, description: row.description, tables_json: row.tables_json || '' }),
+  onMutated: registry.reload,
 })
-const { data, loading, error, reload, list, canWrite, deniedText, dlg, saving, editing, openCreate, openEdit, submit, confirmRow, rejectRow, del } = crud
+const { data, loading, error, reload, list, canWrite, deniedText, dlg, saving, editing, openCreate, openEdit, submit, del } = crud
 const save = () => submit(run, form)
 
 const repos = computed(() => data.value?.repos || [])
@@ -249,6 +318,92 @@ const {
 } = useDesignPerceive('database')
 
 const draftOnly = ref(false)
+
+// ---------- Multi-select review (bulk confirm / reject) ----------
+// DataTable's page-rows hook feeds the shared selection model: only rendered rows
+// can be selected, and a page turn / search / filter change clears them.
+const pageRows = ref<DbDesignRow[]>([])
+const selection = useBulkSelection<DbDesignRow>({
+  rows: pageRows,
+  resetOn: [page, keyword, draftOnly],
+})
+function onPageRows(rows: unknown[]) {
+  pageRows.value = rows as DbDesignRow[]
+}
+const bulkBusy = ref(false)
+const bulkDone = ref(0)
+const bulkTotal = ref(0)
+// Only draft-like designs are actionable. A selection that also holds confirmed
+// rows still counts in the bar, but the two buttons act on the draft subset.
+const reviewableRows = computed(() =>
+  selection.selectedRows.value.filter((r) => isDraftLike(registry.statusOf(r.id, r.status))))
+// The whole row is the navigation target; the DS key comes from the registry.
+const openDetail = useDesignRowNav<DbDesignRow>('db', (r) => registry.metaOf(r.id)?.design_id)
+
+// Confirm rides the transactional batch endpoint (one graph rebuild, one registry
+// sync); reject has no batch endpoint, so it is a serial queue over the per-id path.
+async function bulkConfirm() {
+  if (!canWrite.value || bulkBusy.value) return
+  const rows = reviewableRows.value.slice()
+  if (!rows.length) return
+  bulkBusy.value = true
+  bulkDone.value = 0
+  bulkTotal.value = rows.length
+  try {
+    const { data: res } = await api.post('/designs/confirm-batch', {
+      items: [{ kind: 'database', ids: rows.map((r) => r.id) }],
+    })
+    bulkDone.value = rows.length
+    toast(t('designs.perceive.confirmedAll', {
+      confirmed: res?.confirmed ?? rows.length, skipped: res?.skipped ?? 0,
+    }), 'success')
+    selection.clear()
+    reload()
+    registry.reload()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  } finally {
+    bulkBusy.value = false
+    bulkDone.value = 0
+    bulkTotal.value = 0
+  }
+}
+
+async function bulkReject() {
+  if (!canWrite.value || bulkBusy.value) return
+  const rows = reviewableRows.value.slice()
+  if (!rows.length) return
+  const ok = await confirmDialog(
+    t('designs.bulkRejectText', { n: rows.length }),
+    t('designs.bulkRejectTitle'),
+    { tone: 'danger', confirmText: t('designs.rejectBtn'), cancelText: t('designs.cancel') },
+  )
+  if (!ok) return
+  bulkBusy.value = true
+  bulkDone.value = 0
+  bulkTotal.value = rows.length
+  let done = 0
+  try {
+    for (const row of rows) {
+      try {
+        await api.post(`/design/db/${row.id}/reject`)
+        done++
+      } catch (e) {
+        toast(errMsg(e), 'error')
+      }
+      bulkDone.value++
+    }
+    if (done) toast(t('designs.bulkRejected', { n: done }), 'success')
+    selection.clear()
+    reload()
+    registry.reload()
+  } finally {
+    bulkBusy.value = false
+    bulkDone.value = 0
+    bulkTotal.value = 0
+  }
+}
+
 // Client-side status filter bound to the strip chip/badge (spec §5.3) — the list itself
 // never reloads mid-poll; only the visible slice narrows.
 const rows = computed(() => (draftOnly.value ? list.value.filter((r) => r.status === 'draft') : list.value))

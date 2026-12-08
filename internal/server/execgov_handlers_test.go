@@ -114,6 +114,9 @@ func TestExecGovPoliciesGetReturnsConfigAndDefaults(t *testing.T) {
 	if got := body.Defaults.Policies[execgov.KindKBQuery].WallClockSeconds; got != 600 {
 		t.Fatalf("kbcli.query default wall_clock_seconds = %d, want 600", got)
 	}
+	if got := body.Defaults.Policies[execgov.KindPerceptionRun].WallClockSeconds; got != 4*3600 {
+		t.Fatalf("perception.run default wall_clock_seconds = %d, want %d", got, 4*3600)
+	}
 }
 
 func TestExecGovPoliciesPutValidatesPersistsAndAudits(t *testing.T) {

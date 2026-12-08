@@ -27,8 +27,8 @@
 
     <!-- Section sub-nav: items from GET /menus (RBAC v2 DR8 — invisible sections are not rendered);
          static fallback when /menus is unavailable (show all; missing write permissions grayed out).
-         IA 2026-12-06: four product categories with gray titles and indented sub-blocks,
-         matching the metadata block in the main sidebar. -->
+         IA 2026-12-07: four product categories with gray titles; links sit directly
+         under each category with no nested subgroup labels or indent. -->
     <aside
       v-if="menu.length"
       data-testid="settings-nav"
@@ -41,24 +41,15 @@
             class="menu-title text-xs font-medium text-base-content/50 pt-2"
             :data-testid="`settings-group-${section.key}`"
           >{{ section.label }}</li>
-          <template v-for="sub in section.subgroups" :key="sub.key">
-            <li
-              v-if="sub.label"
-              class="text-[11px] font-normal text-base-content/40 px-3 pt-1"
-              :data-testid="`settings-sub-${section.key}-${sub.key}`"
-            >{{ sub.label }}</li>
-            <ul class="pl-3 border-l border-base-200 ms-3 my-0.5">
-              <li v-for="item in sub.items" :key="item.path">
-                <router-link
-                  :to="item.path"
-                  :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
-                  :aria-disabled="item.denied ? 'true' : undefined"
-                  :title="item.denied || undefined"
-                  :data-testid="`settings-link-${item.key}`"
-                >{{ item.name }}</router-link>
-              </li>
-            </ul>
-          </template>
+          <li v-for="item in section.items" :key="item.path">
+            <router-link
+              :to="item.path"
+              :class="{ active: isActive(item.path), 'opacity-50': item.denied, 'rounded-lg': true }"
+              :aria-disabled="item.denied ? 'true' : undefined"
+              :title="item.denied || undefined"
+              :data-testid="`settings-link-${item.key}`"
+            >{{ item.name }}</router-link>
+          </li>
         </template>
       </nav>
     </aside>
@@ -124,21 +115,6 @@ const CATEGORIES = [
   { key: 'feature', label: 'settingsNav.category.feature', subkeys: ['templates', 'knowledge', 'document', 'chat'] },
   { key: 'system', label: 'settingsNav.category.system', subkeys: ['environment', 'access', 'audit', 'governance', 'maintenance'] },
 ] as const
-
-const SUBGROUP_LABELS: Record<string, string> = {
-  general: 'settingsNav.sub.general',
-  models: 'settingsNav.sub.models',
-  plugins: 'settingsNav.sub.plugins',
-  templates: 'settingsNav.sub.templates',
-  knowledge: 'settingsNav.sub.knowledge',
-  document: 'settingsNav.sub.document',
-  chat: 'settingsNav.sub.chat',
-  environment: 'settingsNav.sub.environment',
-  access: 'settingsNav.sub.access',
-  audit: 'settingsNav.sub.audit',
-  governance: 'settingsNav.sub.governance',
-  maintenance: 'settingsNav.sub.maintenance',
-}
 
 const FALLBACK = [
   // General (interface language) has no permission gate — language is a signed-in-user preference
@@ -206,16 +182,9 @@ const sections = computed(() =>
   CATEGORIES.map((cat) => ({
     key: cat.key as string,
     label: t(cat.label),
+    // Menu is already sorted by category then subgroup; keep that order without labels.
     items: menu.value.filter((item) => item.category === cat.key),
-    subgroups: cat.subkeys
-      .map((subKey) => ({
-        key: subKey as string,
-        // General is a single flat section; a nested title would repeat "通用" twice.
-        label: subKey === 'general' ? '' : t(SUBGROUP_LABELS[subKey]),
-        items: menu.value.filter((item) => item.category === cat.key && item.subgroup === subKey),
-      }))
-      .filter((sub) => sub.items.length),
-  })).filter((section) => section.subgroups.length),
+  })).filter((section) => section.items.length),
 )
 
 const isActive = (path: string) => route.path.startsWith(path)

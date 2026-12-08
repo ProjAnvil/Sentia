@@ -197,6 +197,24 @@ func (s *Store) FinishExecGovRun(id, status, reason, errMsg string, metadata map
 	}).Error
 }
 
+// FailStaleExecGovRuns closes governed runs left in "running" by a hard-crashed
+// previous process. Handles live only in-process, so after a restart no
+// supervisor can finalize them; without this sweep the Execution Overview
+// would show them as permanently running. kind narrows the sweep to one
+// execution family (perception tasks are swept alongside their queue rows at
+// startup). Returns affected rows; idempotent.
+func (s *Store) FailStaleExecGovRuns(kind, reason, errMsg string) (int64, error) {
+	res := s.db.Model(&model.ExecGovRun{}).
+		Where("kind = ? AND status = ?", kind, "running").
+		Updates(map[string]any{
+			"status":             "failed",
+			"termination_reason": reason,
+			"error":              errMsg,
+			"finished_at":        Now(),
+		})
+	return res.RowsAffected, res.Error
+}
+
 // AppendExecGovEvent appends one event with seq = max(seq)+1 within the run.
 // The write is transactional and the composite unique index rejects duplicates.
 func (s *Store) AppendExecGovEvent(runID string, event execgov.Event) (int64, error) {

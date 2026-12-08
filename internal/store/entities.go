@@ -1677,6 +1677,13 @@ var KnownSettings = map[string]struct {
 	// llm.embed_model is free text (a Hugging Face repo id, e.g. intfloat/multilingual-e5-small).
 	"llm.embed_provider": {false, "Embedding Provider"},
 	"llm.embed_model":    {false, "Embedding Model"},
+	// kbcli v0.7.0 remote models (2026-12-08): one JSON view plus two encrypted
+	// keys. The kb.* prefix already blocks the generic settings PUT, so these
+	// can only be written through /api/kb/remote/models with cross-field
+	// validation.
+	"kb.remote.config":         {false, "KB Remote Model Config"},
+	"kb.remote.embed.api_key":  {true, "KB Remote Embedding API Key"},
+	"kb.remote.rerank.api_key": {true, "KB Remote Rerank API Key"},
 	// Document parsing policy (2026-12-05): JSON blob owned by /api/parser-config;
 	// direct PUT /settings writes are rejected there so validation is not bypassed.
 	"parser.config": {false, "Document Parsing Config"},

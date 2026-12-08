@@ -102,7 +102,7 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 			r.ID = draftID
 			return draftID, UpsertActionReplaced, s.db.Model(&model.DatabaseDesign{}).Where("id = ?", draftID).Updates(map[string]any{
 				"database_id": r.DatabaseID, "description": r.Description,
-				"tables_json": r.TablesJSON, "source": r.Source, "updated_at": Now(),
+				"tables_json": r.TablesJSON, "ddl_sql": r.DDLSQL, "source": r.Source, "updated_at": Now(),
 			}).Error
 		}
 		r.Status = designStatusDraft
@@ -146,7 +146,11 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 // query-based decision still holds (duplicates were backfilled to confirmed; no same-key draft is written).
 func (s *Store) probeDesignDraft(table string, key map[string]any) (confirmed bool, draftID int64, err error) {
 	var ids []int64
-	if err = s.db.Table(table).Where(key).Where("status = ?", designStatusConfirmed).
+	// Any same-key row that is NOT a draft blocks a new draft: this covers the legacy
+	// 'confirmed' literal AND the newer rejected/deprecated projections written by the design
+	// registry. Without this, a rejected design would let perception insert a second row with
+	// the same natural key and hit the unique index.
+	if err = s.db.Table(table).Where(key).Where("status <> ?", designStatusDraft).
 		Pluck("id", &ids).Error; err != nil {
 		return false, 0, err
 	}
@@ -285,7 +289,7 @@ func (s *Store) UpdateDesign(kind DesignKind, row any) error {
 		}
 		return s.updateDesignRow(kind, r.ID, map[string]any{
 			"database_id": r.DatabaseID, "description": r.Description,
-			"tables_json": r.TablesJSON, "updated_at": Now(),
+			"tables_json": r.TablesJSON, "ddl_sql": r.DDLSQL, "updated_at": Now(),
 		})
 	case DesignKindRedisKey:
 		r, ok := row.(*model.RedisKeyDesign)

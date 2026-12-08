@@ -24,13 +24,19 @@
               @change="toggleAll"
             />
           </th>
-          <th>{{ t('apis.colName') }}</th><th>{{ t('apis.colType') }}</th><th>{{ t('apis.colMethodPath') }}</th><th v-if="searchMode">{{ t('apis.groups') }}</th><th>{{ t('apis.colNote') }}</th><th></th>
+          <th>{{ t('apis.colName') }}</th><th>{{ t('designs.designId') }}</th><th>{{ t('apis.colType') }}</th><th>{{ t('apis.colMethodPath') }}</th><th v-if="searchMode">{{ t('apis.groups') }}</th><th>{{ t('apis.colNote') }}</th><th></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="row.id">
+        <tr v-for="row in rows" :key="row.id" class="cursor-pointer hover:bg-base-200/60" @click="onRowClick(row, $event)">
           <td><input v-model="checkedIds" type="checkbox" class="checkbox checkbox-xs" :value="row.id" :aria-label="row.name" /></td>
           <td><button class="link link-hover" :title="t('apis.openDetailTitle')" data-testid="api-open" @click="$emit('open', row)">{{ row.name }}</button></td>
+          <td>
+            <div class="flex flex-col items-start gap-1">
+              <DesignIdCell :design-id="designOf(row.id)?.design_id" />
+              <DesignStatusCell :status="designStatusOf(row.id)" />
+            </div>
+          </td>
           <td><span class="badge badge-xs badge-ghost">{{ row.type }}</span></td>
           <td><code class="text-xs">{{ row.method ? row.method + ' ' : '' }}{{ row.endpoint }}</code></td>
           <td v-if="searchMode">
@@ -59,7 +65,7 @@
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="searchMode ? 7 : 6" class="text-center text-sm text-base-content/40 py-8">
+          <td :colspan="searchMode ? 8 : 7" class="text-center text-sm text-base-content/40 py-8">
             {{ keyword ? t('apis.emptyFiltered') : t('apis.emptyGroup') }}
           </td>
         </tr>
@@ -74,9 +80,13 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DeniedButton from '../../ui/DeniedButton.vue'
+import DesignIdCell from '../designs/DesignIdCell.vue'
+import DesignStatusCell from '../designs/DesignStatusCell.vue'
+import { normalizeDesignStatus, type DesignRegistryRow } from '../designs/status'
+import { isRowInteractiveClick } from '../designs/useDesignRowNav'
 import type { ApiItem } from './types'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   rows: ApiItem[]
   searchMode: boolean
   keyword: string
@@ -89,18 +99,44 @@ const props = defineProps<{
   editingId: number | null
   /** row with a dup mutation in flight — its action button disables (double-click lock) */
   actingId: number | null
-}>()
+  /** app_design_registry rows for api designs (DS key + product-level status) */
+  designRows?: DesignRegistryRow[]
+}>(), { designRows: () => [] })
 
-defineEmits<{
+const emit = defineEmits<{
   'jump-group': [id: number]
   open: [row: ApiItem]
   edit: [row: ApiItem]
   dup: [row: ApiItem]
+  /** Row click on any non-interactive cell opens the unified design detail page. */
+  'open-design': [designId: string]
 }>()
 
 const checkedIds = defineModel<number[]>({ required: true })
 
 const { t } = useI18n()
+
+// The registry is keyed by the source API id. A missing row degrades to a dash and the
+// human_confirmed default (API designs are seeded as active); it never hides a table row.
+const designByRef = computed(() => {
+  const m = new Map<number, DesignRegistryRow>()
+  for (const r of props.designRows) m.set(r.ref_id, r)
+  return m
+})
+function designOf(id: number): DesignRegistryRow | undefined {
+  return designByRef.value.get(id)
+}
+function designStatusOf(id: number): string {
+  return normalizeDesignStatus(designOf(id)?.status)
+}
+
+// The row is the navigation target for the unified design detail page. Checkboxes,
+// the name button (slide-over), group jump and edit/copy own their own clicks.
+function onRowClick(row: ApiItem, e: MouseEvent) {
+  if (isRowInteractiveClick(e)) return
+  const designId = designOf(row.id)?.design_id
+  if (designId) emit('open-design', designId)
+}
 
 const allChecked = computed(() => props.rows.length > 0 && props.rows.every((a) => checkedIds.value.includes(a.id)))
 const someChecked = computed(

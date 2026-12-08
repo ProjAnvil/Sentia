@@ -1,5 +1,6 @@
 // 设计物料 v2（Task 7）：枚举/数据库设计页——中文创建 + JSON 校验 + 切英文文案变化；
-// AI 草稿（API seed）→ 确认 → 草稿 badge 消失/状态变 confirmed。
+// 数据库设计改为「多选 + 一组确认/拒绝」：草稿行不再有逐条按钮，批量确认走
+// /designs/confirm-batch，批量拒绝串行走逐条 reject。
 // 既有坑：page.request 不共享 localStorage 的 Bearer token，须 authHeaders 手工附加。
 import { test, expect } from '@playwright/test'
 import { login, DEV, authHeaders, unwrap } from './helpers'
@@ -46,7 +47,7 @@ test.describe('设计页（枚举/库表）', () => {
     await expect(row.locator('.badge', { hasText: 'Confirmed' })).toBeVisible()
   })
 
-  test('库表设计：AI 草稿（API seed）→ 确认 → 草稿 badge 消失/状态变 confirmed', async ({ page }) => {
+  test('库表设计：AI 草稿 → 勾选 → 批量确认 → 状态变已确认', async ({ page }) => {
     await login(page, DEV)
     const headers = await authHeaders(page)
 
@@ -71,20 +72,70 @@ test.describe('设计页（枚举/库表）', () => {
     await page.goto('/design/db')
     const row = page.locator('table tbody tr', { hasText: `e2e-库表草稿-${stamp}` })
     await expect(row).toBeVisible()
-    // 草稿 badge + AI 生成来源 badge + 确认/拒绝操作组
+    // Overview drops the two low-value columns; status keeps both badges on one line.
+    await expect(page.getByRole('columnheader', { name: '说明', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('columnheader', { name: '表结构', exact: true })).toHaveCount(0)
     await expect(row.locator('.badge', { hasText: '草稿' })).toBeVisible()
     await expect(row.locator('.badge', { hasText: 'AI 生成' })).toBeVisible()
-    await expect(row.getByRole('button', { name: '确认', exact: true })).toBeVisible()
-
-    await row.getByRole('button', { name: '确认', exact: true }).click()
-
-    // 草稿 badge 消失、状态变已确认、确认/拒绝操作组消失（DEFINES 图谱边无可视 UI，以行 status 为准）
-    await expect(row.locator('.badge', { hasText: '已确认' })).toBeVisible()
-    await expect(row.locator('.badge', { hasText: '草稿' })).toHaveCount(0)
+    const badgeTops = await row.locator('td').nth(5).locator('.badge').evaluateAll(
+      (els) => els.map((el) => Math.round(el.getBoundingClientRect().top)),
+    )
+    expect(new Set(badgeTops).size).toBe(1)
+    // 逐条确认/拒绝已移除，两个动作收敛到批量操作栏
     await expect(row.getByRole('button', { name: '确认', exact: true })).toHaveCount(0)
     await expect(row.getByRole('button', { name: '拒绝', exact: true })).toHaveCount(0)
 
+    await row.locator('input[type="checkbox"]').check()
+    const bar = page.locator('[data-testid="bulk-action-bar"]')
+    await expect(bar).toBeVisible()
+    await expect(bar).toContainText('已选 1')
+    await bar.locator('[data-testid="db-bulk-confirm"]').click()
+
+    // 草稿 badge 消失、状态变已确认（DEFINES 图谱边无可视 UI，以行 status 为准）
+    await expect(row.locator('.badge', { hasText: '已确认' })).toBeVisible()
+    await expect(row.locator('.badge', { hasText: '草稿' })).toHaveCount(0)
+    const confirmedTops = await row.locator('td').nth(5).locator('.badge').evaluateAll(
+      (els) => els.map((el) => Math.round(el.getBoundingClientRect().top)),
+    )
+    expect(new Set(confirmedTops).size).toBe(1)
     const after = await page.request.get('/api/design/db', { headers }).then(unwrap)
     expect(after.find((d: any) => d.id === created.id)?.status).toBe('confirmed')
+  })
+
+  test('库表设计：勾选草稿 → 批量拒绝（危险确认）→ 行与底层记录消失', async ({ page }) => {
+    await login(page, DEV)
+    const headers = await authHeaders(page)
+    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
+    const stamp = Date.now()
+    const name = `e2e-库表拒绝-${stamp}`
+    const resp = await page.request.post('/api/design/db', {
+      headers,
+      data: {
+        repo_id: repos[0].id,
+        name,
+        description: 'e2e seeded ai draft',
+        tables_json: '{}',
+        status: 'draft',
+        source: 'ai',
+      },
+    })
+    expect(resp.ok()).toBeTruthy()
+    const created = await unwrap(resp)
+
+    await page.goto('/design/db')
+    const row = page.locator('table tbody tr', { hasText: name })
+    await expect(row).toBeVisible()
+    await row.locator('input[type="checkbox"]').check()
+    const bar = page.locator('[data-testid="bulk-action-bar"]')
+    await bar.locator('[data-testid="db-bulk-reject"]').click()
+
+    const dlg = page.locator('dialog.modal[open]')
+    await expect(dlg).toBeVisible()
+    await expect(dlg).toContainText('批量拒绝设计')
+    await dlg.getByRole('button', { name: '拒绝', exact: true }).click()
+
+    await expect(row).toHaveCount(0)
+    const after = await page.request.get('/api/design/db', { headers }).then(unwrap)
+    expect(after.find((d: any) => d.id === created.id)).toBeUndefined()
   })
 })

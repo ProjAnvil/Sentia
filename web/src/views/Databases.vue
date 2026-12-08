@@ -20,6 +20,49 @@
       >{{ t('db.register') }}</DeniedButton>
     </div>
 
+    <!-- Multi-select review (2026-12-07 ruling): rows carry no action buttons.
+         Snapshot and delete run on the whole selection; diff / snapshot history
+         are single-selection dialogs. -->
+    <BulkActionBar
+      :count="selection.count.value"
+      :busy="bulkBusy"
+      :done="bulkDone"
+      :total="bulkTotal"
+      @clear="selection.clear()"
+    >
+      <template #hint>
+        <span v-if="selection.count.value > 1" class="text-xs text-base-content/50">{{ t('bulk.singleOnlyHint') }}</span>
+      </template>
+      <DeniedButton
+        class="btn btn-sm"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy"
+        data-testid="db-bulk-snapshot"
+        @click="bulkSnapshot"
+      >{{ t('db.snapshotBtn') }}</DeniedButton>
+      <button
+        class="btn btn-sm"
+        :disabled="bulkBusy || selection.count.value !== 1"
+        data-testid="db-bulk-diffs"
+        @click="bulkDiffs"
+      >{{ t('db.diffHistory') }}</button>
+      <button
+        class="btn btn-sm"
+        :disabled="bulkBusy || selection.count.value !== 1"
+        data-testid="db-bulk-snaps"
+        @click="bulkSnaps"
+      >{{ t('db.snapshotHistory') }}</button>
+      <DeniedButton
+        class="btn btn-ghost btn-sm text-error"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy"
+        data-testid="db-bulk-delete"
+        @click="bulkDelete"
+      >{{ t('db.del') }}</DeniedButton>
+    </BulkActionBar>
+
     <DataTable
       v-model:page="page"
       v-model:keyword="keyword"
@@ -29,23 +72,40 @@
       :columns="5"
       :highlight-id="highlightId"
       :searchable="{ placeholder: t('db.searchPh'), predicate: matchDb }"
+      @page-rows-change="onPageRows"
       @retry="reload"
     >
       <template #columns>
-        <th>{{ t('db.colName') }}</th><th>{{ t('db.colRepo') }}</th><th>{{ t('db.colType') }}</th><th>{{ t('db.colSnapshot') }}</th><th></th>
+        <th scope="col" class="w-10 selection-cell">
+          <SelectionCheckbox
+            :checked="selection.allSelected.value"
+            :indeterminate="selection.someSelected.value"
+            :label="t('bulk.selectAllAria')"
+            :disabled="!pageRows.length"
+            data-testid="db-select-all"
+            @toggle="selection.toggleAll()"
+          />
+        </th>
+        <th>{{ t('db.colName') }}</th><th>{{ t('db.colRepo') }}</th><th>{{ t('db.colType') }}</th><th>{{ t('db.colSnapshot') }}</th>
       </template>
       <template #row="{ row, highlighted }">
-        <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
+        <tr
+          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', selection.isSelected(row) ? 'bg-primary/5' : '']"
+          :data-highlight="highlighted || undefined"
+          :data-selected="selection.isSelected(row) || undefined"
+        >
+          <td class="w-10 selection-cell">
+            <SelectionCheckbox
+              :checked="selection.isSelected(row)"
+              :label="t('bulk.selectRowAria', { name: row.name })"
+              :data-testid="`db-select-${row.id}`"
+              @toggle="(shift) => selection.toggle(row, shift)"
+            />
+          </td>
           <td>{{ row.name }}</td>
           <td>{{ row.repo_name }}</td>
           <td><span class="badge badge-xs badge-ghost">{{ row.db_type }}</span></td>
           <td>v{{ row.latest_snapshot }}</td>
-          <td class="text-right whitespace-nowrap">
-            <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="snapshot(row)">{{ t('db.snapshotBtn') }}</DeniedButton>
-            <button class="btn btn-xs btn-ghost" @click="showDiffs(row)">{{ t('db.diffHistory') }}</button>
-            <button class="btn btn-xs btn-ghost" @click="showSnaps(row)">{{ t('db.snapshotHistory') }}</button>
-            <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('db.del') }}</DeniedButton>
-          </td>
         </tr>
       </template>
       <template #empty="{ sourceTotal }">
@@ -161,6 +221,9 @@ import { useAsyncPage } from '../ui/useAsyncPage'
 import DataTable from '../ui/DataTable.vue'
 import AppModal from '../ui/AppModal.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import BulkActionBar from '../ui/BulkActionBar.vue'
+import SelectionCheckbox from '../ui/SelectionCheckbox.vue'
+import { useBulkSelection } from '../ui/useBulkSelection'
 import DiffView from '../ui/DiffView.vue'
 import { lineDiff } from '../ui/diff'
 import { useForm } from '../ui/useForm'
@@ -219,6 +282,22 @@ const list = computed(() => data.value?.list || [])
 const repoFilter = ref(0)
 const rows = computed(() => list.value.filter((r: any) => !repoFilter.value || r.repo_id === repoFilter.value))
 const repos = computed(() => data.value?.repos || [])
+
+// Multi-select review (2026-12-07 ruling): DataTable owns client-side
+// pagination, search and the repo filter, so the visible page arrives via
+// @page-rows-change. A page turn, keyword or filter change clears the selection.
+const pageRows = ref<any[]>([])
+function onPageRows(rows: unknown[]) { pageRows.value = rows as any[] }
+const selection = useBulkSelection<any>({
+  rows: pageRows,
+  resetOn: [page, keyword, repoFilter],
+})
+const bulkBusy = ref(false)
+const bulkDone = ref(0)
+const bulkTotal = ref(0)
+// Diff / snapshot history are single-selection dialogs; snapshot and delete act
+// on the whole selection.
+const singleRow = computed(() => (selection.count.value === 1 ? selection.selectedRows.value[0] : null))
 watch(list, (rows) => {
   if (!focusKey.value || !rows?.length) return
   const row = rows.find((r) => String(r.key || '') === focusKey.value)
@@ -251,12 +330,65 @@ async function save() {
   })
 }
 
-async function snapshot(row: any) {
+// Selection-driven writes (2026-12-07 ruling). History dialogs open the single
+// selected row; snapshot / delete run a serial queue with progress. A failure
+// never stops the queue, and failed rows stay selected for a retry.
+function bulkDiffs() {
+  if (bulkBusy.value || selection.count.value !== 1) return
+  const row = singleRow.value
+  if (row) showDiffs(row)
+}
+function bulkSnaps() {
+  if (bulkBusy.value || selection.count.value !== 1) return
+  const row = singleRow.value
+  if (row) showSnaps(row)
+}
+async function runBulk(task: (row: any) => Promise<void>) {
+  const rows = selection.selectedRows.value.slice()
+  if (!rows.length) return { ok: 0, fail: 0 }
+  bulkBusy.value = true
+  bulkDone.value = 0
+  bulkTotal.value = rows.length
+  let ok = 0
+  let fail = 0
   try {
-    const { data } = await api.post(`/databases/${row.id}/snapshot`)
-    toast(t('db.snapshotToast', { v: data.version }), 'success')
+    for (const row of rows) {
+      try {
+        await task(row)
+        ok++
+        selection.selectedKeys.delete(row.id)
+      } catch { fail++ /* errors already toasted uniformly by the http interceptor */ }
+      bulkDone.value++
+    }
+  } finally {
+    bulkBusy.value = false
+    bulkDone.value = 0
+    bulkTotal.value = 0
     reload()
-  } catch (e) { toast(errMsg(e), 'error') }
+  }
+  return { ok, fail }
+}
+async function bulkSnapshot() {
+  if (!canWrite.value || bulkBusy.value) return
+  const { ok, fail } = await runBulk((row) => api.post(`/databases/${row.id}/snapshot`))
+  if (!ok && !fail) return
+  if (fail) toast(t('bulk.partialDone', { ok, fail }), 'warning')
+  else toast(t('bulk.allDone', { n: ok }), 'success')
+}
+async function bulkDelete() {
+  if (!canWrite.value || bulkBusy.value) return
+  const rows = selection.selectedRows.value.slice()
+  if (!rows.length) return
+  const confirmed = await confirmDialog(
+    t('bulk.deleteConfirmN', { n: rows.length }),
+    undefined,
+    { confirmText: t('db.del'), tone: 'danger' },
+  )
+  if (!confirmed) return
+  const { ok, fail } = await runBulk((row) => api.delete(`/databases/${row.id}`))
+  if (!ok && !fail) return
+  if (fail) toast(t('bulk.partialDone', { ok, fail }), 'warning')
+  else toast(t('bulk.allDone', { n: ok }), 'success')
 }
 
 // ---------- Diff history (A2: structured first, falling back to line-level diff) ----------
@@ -323,10 +455,5 @@ async function showSnaps(row: any) {
   const { data } = await api.get(`/databases/${row.id}/snapshots`)
   snaps.value = data
   snapDlg.value = true
-}
-async function del(row: any) {
-  if (!(await confirmDialog(t('db.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
-  await api.delete(`/databases/${row.id}`)
-  reload()
 }
 </script>

@@ -40,6 +40,8 @@ export interface DesignsCrudConfig<T extends { id: number }> {
   createForm: () => Record<string, any>
   /** reset payload echoing the row for the edit dialog */
   editForm: (row: T) => Record<string, any>
+  /** side load to refresh after a mutation (e.g. the unified design registry) */
+  onMutated?: () => void
 }
 
 export function useDesignsCrud<T extends { id: number }>(cfg: DesignsCrudConfig<T>) {
@@ -80,6 +82,7 @@ export function useDesignsCrud<T extends { id: number }>(cfg: DesignsCrudConfig<
         }
         dlg.value = false
         reload()
+        cfg.onMutated?.()
       } catch (e) { toast(errMsg(e), 'error') }
       finally { saving.value = false }
     })
@@ -91,6 +94,7 @@ export function useDesignsCrud<T extends { id: number }>(cfg: DesignsCrudConfig<
     try {
       await api.post(`${cfg.apiBase}/${row.id}/confirm`)
       reload()
+      cfg.onMutated?.()
     } catch (e) { toast(errMsg(e), 'error') }
   }
   // Reject = delete the row (draft discarded)
@@ -105,6 +109,7 @@ export function useDesignsCrud<T extends { id: number }>(cfg: DesignsCrudConfig<
     try {
       await api.post(`${cfg.apiBase}/${row.id}/reject`)
       reload()
+      cfg.onMutated?.()
     } catch (e) { toast(errMsg(e), 'error') }
   }
   async function del(row: T) {
@@ -117,6 +122,7 @@ export function useDesignsCrud<T extends { id: number }>(cfg: DesignsCrudConfig<
     try {
       await api.delete(`${cfg.apiBase}/${row.id}`)
       reload()
+      cfg.onMutated?.()
     } catch (e) { toast(errMsg(e), 'error') }
   }
 

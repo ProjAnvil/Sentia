@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176
-	github.com/ProjAnvil/kbcli/engine v0.6.0
+	github.com/ProjAnvil/kbcli/engine v0.7.0
 	github.com/ProjAnvil/knot/backend v0.1.1
 	github.com/ProjAnvil/knot/models v1.1.1
 	github.com/asg017/sqlite-vec-go-bindings v0.1.6

@@ -18,7 +18,9 @@ import (
 	"sentia/internal/model"
 )
 
-// Prefixes of the 12 key-bearing entities (human-key spec registry).
+// Prefixes of the 12 key-bearing entities (human-key spec registry). PrefixDesign is the 13th
+// allocator: the design registry issues DS keys manually in the store (its model has no Key field),
+// so it is NOT part of registry below and the create hook never touches it.
 const (
 	PrefixProject           = "P"  // projects
 	PrefixFeature           = "F"  // features
@@ -32,6 +34,7 @@ const (
 	PrefixRepo              = "RP" // app_material_repos
 	PrefixDatabase          = "DB" // app_material_databases
 	PrefixPipeline          = "PL" // app_agent_pipelines
+	PrefixDesign            = "DS" // app_design_registry (issued manually by the store, not via the create hook)
 )
 
 // Entry is one model→prefix registration row. Table is carried alongside so the store

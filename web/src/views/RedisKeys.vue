@@ -23,7 +23,7 @@
       :rows="rows"
       :loading="loading"
       :error="error"
-      :columns="9"
+      :columns="10"
       :highlight-id="highlightId"
       :searchable="{ placeholder: t('rk.searchPh'), predicate: matchKey }"
       @retry="reload"
@@ -57,10 +57,16 @@
         >{{ t('rk.create') }}</DeniedButton>
       </template>
       <template #columns>
-        <th>{{ t('rk.colKey') }}</th><th>TTL</th><th>{{ t('rk.colValueStruct') }}</th><th>{{ t('rk.colSerialization') }}</th><th>{{ t('rk.colScenario') }}</th><th>{{ t('rk.colRepo') }}</th><th>{{ t('rk.colFeature') }}</th><th>{{ t('designs.status') }}</th><th></th>
+        <th>{{ t('designs.designId') }}</th><th>{{ t('rk.colKey') }}</th><th>TTL</th><th>{{ t('rk.colValueStruct') }}</th><th>{{ t('rk.colSerialization') }}</th><th>{{ t('rk.colScenario') }}</th><th>{{ t('rk.colRepo') }}</th><th>{{ t('rk.colFeature') }}</th><th>{{ t('designs.status') }}</th><th></th>
       </template>
       <template #row="{ row, highlighted }">
-        <tr :class="highlighted ? 'ring-1 ring-primary bg-primary/10' : ''" :data-highlight="highlighted || undefined">
+        <tr
+          :class="[highlighted ? 'ring-1 ring-primary bg-primary/10' : '', 'cursor-pointer hover:bg-base-200/60']"
+          :data-highlight="highlighted || undefined"
+          data-testid="design-row"
+          @click="openDetail(row, $event)"
+        >
+          <td><DesignIdCell :design-id="registry.metaOf(row.id)?.design_id" /></td>
           <td><code class="text-xs">{{ row.key_pattern }}</code></td>
           <td>{{ row.ttl }}</td>
           <td>{{ row.value_struct }}</td>
@@ -68,10 +74,10 @@
           <td class="max-w-64 truncate" :title="row.scenario">{{ row.scenario }}</td>
           <td>{{ row.repo_name }}</td>
           <td>{{ features.find(f => f.id === row.feature_id)?.title || '—' }}</td>
-          <td><DesignStatusCell :status="row.status" :source="row.source" /></td>
-          <td class="text-right whitespace-nowrap">
+          <td><DesignStatusCell :status="registry.statusOf(row.id, row.status)" :source="row.source" /></td>
+          <td class="text-right whitespace-nowrap" @click.stop>
             <DraftActionsCell
-              :status="row.status"
+              :status="registry.statusOf(row.id, row.status)"
               :can-write="canWrite"
               :denied-text="deniedText"
               @confirm="confirmRow(row)"
@@ -168,8 +174,17 @@ import PerceiveToolbar from './designs/PerceiveToolbar.vue'
 import PerceiveStatusStrip from './designs/PerceiveStatusStrip.vue'
 import DesignStatusCell from './designs/DesignStatusCell.vue'
 import DraftActionsCell from './designs/DraftActionsCell.vue'
+import DesignIdCell from './designs/DesignIdCell.vue'
+import { useDesignRegistry } from './designs/useDesignRegistry'
+import { useDesignRowNav } from './designs/useDesignRowNav'
 
 const { t } = useI18n()
+
+// Unified identity: the DS key and lifecycle status live in app_design_registry, not in the
+// per-kind table. Merge them into each row so every design owns an id and a status.
+const registry = useDesignRegistry('cache')
+// The whole row is the navigation target; no dedicated detail button.
+const openDetail = useDesignRowNav<RedisKeyRow>('cache', (r) => registry.metaOf(r.id)?.design_id)
 
 const route = useRoute()
 const router = useRouter()
@@ -246,6 +261,7 @@ const crud = useDesignsCrud<RedisKeyRow>({
   reset,
   createForm: () => ({ repo_id: repos.value[0]?.id ?? null }),
   editForm: (row) => ({ repo_id: row.repo_id, feature_id: row.feature_id || 0, key_pattern: row.key_pattern, ttl: row.ttl || '', value_struct: row.value_struct || '', serialization: row.serialization || '', scenario: row.scenario || '' }),
+  onMutated: registry.reload,
 })
 const { data, loading, error, reload, list, canWrite, deniedText, dlg, saving, editing, openCreate, openEdit, submit, confirmRow, rejectRow, del } = crud
 const save = () => submit(run, form)

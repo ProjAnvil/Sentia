@@ -220,3 +220,60 @@ export const ensureKBModel = ({ kind, model, dir, projectId }: KBModelEnsureInpu
     dir,
     project_id: projectId || undefined,
   })
+
+// kbcli v0.7.0 remote models: the settings catalog has no base URL or API key
+// fields, so the host stores them and injects them into engine.Options and
+// QueryOptions. The GET view never carries a key, only api_key_set.
+export interface KBRemoteEmbedConfig {
+  enabled: boolean
+  base_url: string
+  model: string
+  dim: number
+  domain: string
+  dialect: string
+  query_prefix: string
+  document_prefix: string
+  max_tokens: number
+  timeout_seconds: number
+  api_key_set: boolean
+}
+
+export interface KBRemoteRerankConfig {
+  enabled: boolean
+  base_url: string
+  model: string
+  dialect: string
+  timeout_seconds: number
+  api_key_set: boolean
+}
+
+export interface KBRemoteModelsView {
+  embed: KBRemoteEmbedConfig
+  rerank: KBRemoteRerankConfig
+  embed_dialects: string[]
+  rerank_dialects: string[]
+}
+
+export interface KBRemoteModelsInput {
+  embed: KBRemoteEmbedConfig
+  rerank: KBRemoteRerankConfig
+  embed_api_key?: string
+  rerank_api_key?: string
+}
+
+export interface KBRemoteProbeResult {
+  ok: boolean
+  kind: 'embed' | 'rerank'
+  dim: number
+  samples: number
+  latency_ms: number
+}
+
+export const getKBRemoteModels = () =>
+  api.get<KBRemoteModelsView>('/kb/remote/models')
+
+export const putKBRemoteModels = (input: KBRemoteModelsInput) =>
+  api.put<KBRemoteModelsView>('/kb/remote/models', input)
+
+export const probeKBRemoteModel = (kind: 'embed' | 'rerank') =>
+  api.post<KBRemoteProbeResult>('/kb/remote/probe', { kind })

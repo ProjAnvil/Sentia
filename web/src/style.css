@@ -583,3 +583,11 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Shared table cell for a row-selection checkbox (DataTable and plain tables).
+   `align-top` on a page cell used to pin the checkbox to the top of tall rows;
+   this keeps the shared SelectionCheckbox vertically + horizontally centered. */
+.selection-cell {
+  vertical-align: middle;
+  text-align: center;
+}

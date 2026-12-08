@@ -23,7 +23,7 @@
       :rows="rows"
       :loading="loading"
       :error="error"
-      :columns="7"
+      :columns="8"
       :searchable="{ placeholder: t('designs.searchEnum'), predicate: matchRow }"
       @retry="reload"
     >
@@ -56,19 +56,20 @@
         >{{ t('designs.createEnum') }}</DeniedButton>
       </template>
       <template #columns>
-        <th>{{ t('designs.name') }}</th><th>{{ t('designs.code') }}</th><th>{{ t('designs.description') }}</th><th>{{ t('designs.values') }}</th><th>{{ t('designs.repo') }}</th><th>{{ t('designs.status') }}</th><th></th>
+        <th>{{ t('designs.designId') }}</th><th>{{ t('designs.name') }}</th><th>{{ t('designs.code') }}</th><th>{{ t('designs.description') }}</th><th>{{ t('designs.values') }}</th><th>{{ t('designs.repo') }}</th><th>{{ t('designs.status') }}</th><th></th>
       </template>
       <template #row="{ row }">
-        <tr>
+        <tr class="cursor-pointer hover:bg-base-200/60" data-testid="design-row" @click="openDetail(row, $event)">
+          <td><DesignIdCell :design-id="registry.metaOf(row.id)?.design_id" /></td>
           <td>{{ row.name }}</td>
           <td><code class="text-xs">{{ row.code }}</code></td>
           <td class="max-w-48 truncate" :title="row.description">{{ row.description || '—' }}</td>
           <td class="max-w-48 truncate" :title="row.values_json"><code class="text-xs">{{ row.values_json || '—' }}</code></td>
           <td>{{ repoName(row.repo_id) }}</td>
-          <td><DesignStatusCell :status="row.status" :source="row.source" /></td>
-          <td class="text-right whitespace-nowrap">
+          <td><DesignStatusCell :status="registry.statusOf(row.id, row.status)" :source="row.source" /></td>
+          <td class="text-right whitespace-nowrap" @click.stop>
             <DraftActionsCell
-              :status="row.status"
+              :status="registry.statusOf(row.id, row.status)"
               :can-write="canWrite"
               :denied-text="deniedText"
               @confirm="confirmRow(row)"
@@ -173,8 +174,17 @@ import PerceiveToolbar from './designs/PerceiveToolbar.vue'
 import PerceiveStatusStrip from './designs/PerceiveStatusStrip.vue'
 import DesignStatusCell from './designs/DesignStatusCell.vue'
 import DraftActionsCell from './designs/DraftActionsCell.vue'
+import DesignIdCell from './designs/DesignIdCell.vue'
+import { useDesignRegistry } from './designs/useDesignRegistry'
+import { useDesignRowNav } from './designs/useDesignRowNav'
 
 const { t } = useI18n()
+
+// Unified identity: the DS key and lifecycle status live in app_design_registry, not in the
+// per-kind table. Merge them into each row so every design owns an id and a status.
+const registry = useDesignRegistry('enum')
+// The whole row is the navigation target; no dedicated detail button.
+const openDetail = useDesignRowNav<EnumDesignRow>('enum', (r) => registry.metaOf(r.id)?.design_id)
 
 const page = ref(1)
 const keyword = ref('')
@@ -244,6 +254,7 @@ const crud = useDesignsCrud<EnumDesignRow>({
   reset,
   createForm: () => ({ repo_id: repos.value[0]?.id ?? null }),
   editForm: (row) => ({ repo_id: row.repo_id, name: row.name, code: row.code, description: row.description, values_json: row.values_json || '' }),
+  onMutated: registry.reload,
 })
 const { data, loading, error, reload, list, canWrite, deniedText, dlg, saving, editing, openCreate, openEdit, submit, confirmRow, rejectRow, del } = crud
 const save = () => submit(run, form)

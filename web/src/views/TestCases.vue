@@ -71,7 +71,7 @@
       @retry="reload"
     >
       <template #columns>
-        <th scope="col" class="w-10">
+        <th scope="col" class="w-10 selection-cell">
           <SelectionCheckbox
             :checked="selection.allSelected.value"
             :indeterminate="selection.someSelected.value"
@@ -93,7 +93,7 @@
           @click="onRowClick($event, row)"
           @keydown.enter="onRowClick($event, row)"
         >
-          <td class="w-10" @click.stop>
+          <td class="w-10 selection-cell" @click.stop>
             <SelectionCheckbox
               :checked="selection.isSelected(row)"
               :label="t('tc.selectRowAria', { name: row.title })"

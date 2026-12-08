@@ -228,6 +228,15 @@ export default {
     rejectTitle: 'Reject design', rejectText: 'Rejecting deletes this design: {name}',
     deleteTitle: 'Delete design', deleteTextEnum: 'Delete enum design {name}?', deleteTextDatabase: 'Delete database design {name}?',
     deleteTextRedis: 'Delete redis key design {name}?',
+    designId: 'Design ID',
+    // Multi-select review: one Confirm / one Reject for the whole page selection.
+    bulkAria: 'Database design bulk actions',
+    bulkSelectAllAria: 'Select all database designs on this page',
+    bulkSelectRowAria: 'Select database design {name}',
+    bulkDraftHint: '{total} selected, {n} draft designs can be actioned',
+    bulkRejectTitle: 'Reject selected designs',
+    bulkRejectText: 'Rejecting deletes the {n} selected designs. This cannot be undone.',
+    bulkRejected: 'Rejected {n} designs',
     // AI batch perception toolbar/status strip (design-auto-perception §5.1-5.5, Task 15);
     // keys mirror spec §5.5 (actionAllProject/draftsBadge/skippedBadge/failedBadge are the
     // shape additions the wireframes need on top of that list)
@@ -249,6 +258,51 @@ export default {
       allFailed: 'Every repository failed', retryAll: 'Retry all',
       pollSlowdown: 'This is taking a while; it keeps running in the background and the page refreshes when done',
     },
+  },
+  // Unified design detail: DS design id + lifecycle status + SQL DDL editor (all four kinds)
+  designDetail: {
+    loadFailed: 'Failed to load design detail',
+    notFoundTitle: 'Design not found',
+    notFoundDesc: 'Design ID {id} does not exist or belongs to another design kind',
+    backToList: 'Back to list',
+    copyId: 'Copy design ID',
+    kind: 'Design kind',
+    source: 'Source', sourceManual: 'Manual', sourceAi: 'AI perception',
+    createdAt: 'Created', updatedAt: 'Updated',
+    statusTitle: 'Design status',
+    statusConfirmTitle: 'Change design status?',
+    statusConfirmText: 'Change the status to "{status}" and sync the underlying design row.',
+    statusChanged: 'Status changed to "{status}"',
+    metaTitle: 'Basic information',
+    repo: 'Repo', database: 'Database', code: 'Code', keyPattern: 'Key pattern',
+    endpoint: 'Endpoint', description: 'Description', noDescription: 'No description',
+    tombstone: 'The underlying design row was deleted; only the design ID and status remain here.',
+    sqlTitle: 'SQL DDL',
+    sqlHint: 'Highlighted and editable; saving writes the design ddl_sql field.',
+    sqlSeed: 'This DDL was generated from tables_json and is not saved yet.',
+    editorFallback: 'The editor failed to load; plain text is shown instead.',
+    rawJsonTitle: 'Raw table schema JSON (read only)',
+    enumTitle: 'Enum values', enumKey: 'Key', enumValue: 'Value', enumEmpty: 'No enum values',
+    cacheTitle: 'Cache design fields',
+    valueStruct: 'Value structure', serialization: 'Serialization', scenario: 'Scenario',
+    apiTitle: 'Parameters and samples',
+    save: 'Save', saved: 'Saved',
+    status: {
+      draft: 'Draft', in_review: 'In review', human_confirmed: 'Human confirmed',
+      rejected: 'Rejected', deprecated: 'Deprecated',
+    },
+    statusHint: {
+      draft: 'An AI-perceived or manual draft that no human has confirmed yet.',
+      in_review: 'Submitted for human review, waiting for confirmation or rejection.',
+      human_confirmed: 'Approved by a human; takes part in graph links and downstream generation.',
+      rejected: 'Rejected; the design ID and record are kept but excluded from generation.',
+      deprecated: 'Retired after being live; can be reopened as a draft.',
+    },
+    action: {
+      draft: 'Back to draft', in_review: 'Submit for review', human_confirmed: 'Human confirm',
+      rejected: 'Reject', deprecated: 'Deprecate',
+    },
+    kindLabel: { api: 'API Design', cache: 'Cache Design', enum: 'Enum Design', db: 'Database Design' },
   },
   // AI perception entry (Task 10): Repos row dispatch + latest polling + draft jump
   perceive: {
@@ -542,6 +596,26 @@ export default {
       modelsButton: 'Download model', modelsDownloading: 'Downloading {model}…',
       modelsDone: '{model} is ready', modelsFailed: 'Download failed: {msg}', modelsRetry: 'Retry', modelsIdle: 'No model downloaded yet.',
       modelsUnknownTotal: 'Downloaded {bytes}', modelsPercent: 'Downloaded {percent}%',
+      remote: {
+        title: 'Remote models (kbcli v0.7.0)', globalScope: 'Global',
+        subtitle: 'Configure remote embedding and rerank services. Endpoints are global; the table below selects the model per project.',
+        embedTitle: 'Remote embedding', rerankTitle: 'Remote rerank',
+        baseUrl: 'Base URL', baseUrlPlaceholder: 'https://api.example.com',
+        baseUrlHint: 'Enter the service root only. The engine appends /v1/embeddings.',
+        rerankBaseUrlHint: 'Enter the service root only. The engine appends /rerank or /v2/rerank.',
+        apiKey: 'API key', apiKeyKeep: 'Leave blank to keep the stored key', apiKeyPlaceholder: 'Enter a key',
+        apiKeySet: 'Configured', apiKeyUnset: 'Not configured', apiKeyClear: 'Clear',
+        model: 'Model ID', dim: 'Vector dimension', domain: 'Retrieval domain tag', dialect: 'Dialect',
+        queryPrefix: 'Query prefix', documentPrefix: 'Document prefix', maxTokens: 'Max input tokens', timeout: 'Timeout (seconds)',
+        probe: 'Test connection', probing: 'Testing…',
+        probeEmbedOk: 'Connected: dimension {dim}, {ms} ms',
+        probeRerankOk: 'Connected: {samples} samples, {ms} ms',
+        probeFailed: 'Connection failed',
+        adminOnly: 'Only administrators can change remote model configuration',
+        save: 'Save remote config', saving: 'Saving…', saved: 'Remote config saved',
+        apply: 'Apply to this project', applied: 'Project settings updated', unsaved: 'Remote config has unsaved changes',
+        activationHint: 'After enabling, set embedder=remote and embed_model=<model ID>, or rerank_enabled=on and rerank_type=cross_encoder for the project in the table below. Changing the embedder requires an index rebuild.',
+      },
       locked: 'Locked', lockedIntent: 'Deep RAG intent is owned by the engine',
       lockedMemory: 'Session memory is owned by Sentia',
       poweredBy: 'powered by kbcli', save: 'Save', saving: 'Saving…', saved: 'Settings saved',
@@ -888,6 +962,7 @@ export default {
     singleOnlyHint: 'This action requires exactly one selected item',
     partialDone: '{ok} done, {fail} failed',
     allDone: '{n} done',
+    deleteConfirmN: 'Delete the {n} selected items?',
   },
   // Data table tri-state defaults (i18n P1 Task 1): error/not-found/empty/search
   table: {
@@ -1447,14 +1522,9 @@ export default {
     updatedToast: 'Updated {name} → {version}',
     installedToast: 'Installed {name}',
   },
-  // Settings sidebar IA (2026-12-06): four product categories with indented sub-blocks.
+  // Settings sidebar IA (2026-12-07): four product categories with flat link lists.
   settingsNav: {
     category: { general: 'General', ai: 'AI Settings', feature: 'Feature Settings', system: 'System' },
-    sub: {
-      general: 'General', models: 'Models', plugins: 'Plugins', templates: 'Templates', knowledge: 'Knowledge Base',
-      document: 'Document Parsing', chat: 'Chat', environment: 'Environment Probes', access: 'Roles & Permissions',
-      audit: 'Audit', governance: 'Execution Governance', maintenance: 'Self Maintenance',
-    },
   },
   // Settings → General (spec 2026-11-13 §C): interface language radio rows (instant apply, no save button)
   settings: {
@@ -2087,12 +2157,13 @@ export default {
   },
   execgovOverview: {
     title: 'Execution Overview',
-    subtitle: 'Inspect governed executions by kind, status and project. Stop cancels the active context immediately.',
+    subtitle: 'Inspect governed executions by kind, status and project. AI design perception (enum / database / cache) is recorded as a run too. Stop cancels the active context immediately.',
     running: 'Running', finished: 'Finished 24h', failed: 'Failed 24h', timeout: 'Timeout 24h',
     allKinds: 'All kinds', allStatus: 'All statuses', allProjects: 'All projects', projectId: 'Project ID',
     id: 'Run ID', kind: 'Kind', project: 'Project', status: 'Status', started: 'Started',
     deadline: 'Deadline', progress: 'Last updated', duration: 'Duration', reason: 'Termination reason', actions: 'Actions',
     systemProject: 'System', seconds: 's', minutes: 'min', hours: 'h',
+    repo: 'Repo', drafts: 'drafts', batch: 'Batch',
     dashboard: 'Run health (last 7 days)', success: 'Success', avgDuration: 'Avg duration', p95Duration: 'P95 duration',
     events: 'Events', stop: 'Stop run', stopping: 'Stopping...', stopped: 'Stop requested',
     stale: 'Likely lost (no heartbeat after restart)', noRuns: 'No executions in this scope',

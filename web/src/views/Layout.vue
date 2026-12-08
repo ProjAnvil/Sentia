@@ -453,7 +453,17 @@ const nav = computed(() => {
 // Settings entry: visible if any settings section is (sections render inside the Settings page)
 const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.length)
 
-const isActive = (path: string) => (path === '/' ? route.path === '/' : route.path.startsWith(path))
+// Unified design detail pages (/design/:kind/:designId) belong to their owning list's menu
+// item. API designs live under /apis; the other three already share their list path prefix.
+// Normalizing here keeps menu-active, the page title and the rail flyout in agreement.
+const DETAIL_MENU_PATHS: Record<string, string> = {
+  api: '/apis', cache: '/design/cache', enum: '/design/enum', db: '/design/db',
+}
+const activePath = computed(() => {
+  const m = /^\/design\/([^/]+)\/[^/]+/.exec(route.path)
+  return (m && DETAIL_MENU_PATHS[m[1]]) || route.path
+})
+const isActive = (path: string) => (path === '/' ? activePath.value === '/' : activePath.value.startsWith(path))
 // Page title derives from the active nav item — flat scan covers accordion children (/materials/*, design items) too.
 // '/' keeps its Dashboard title (D2 removed the menu item, not the home page), so the post-login header stays on the Dashboard title.
 const title = computed(() => {

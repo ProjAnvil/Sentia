@@ -34,8 +34,11 @@ test.describe('项目 owner 与职能负责人', () => {
     expect(putOk.status()).toBe(200)
 
     // 2) 成员弹窗：负责人列存在；把 QA2（member、无 designation）指派为 测试负责人。
+    // 行内按钮已移除：勾选项目行 → 批量栏「成员」（2026-12-07 多选交互裁决）。
     await page.goto('/materials/projects')
-    await page.getByRole('row', { name: proj.name }).getByRole('button', { name: '成员' }).click()
+    const row = page.getByRole('row', { name: proj.name })
+    await row.getByRole('checkbox').click()
+    await page.getByTestId('proj-bulk-members').click()
     const dlg = page.getByRole('dialog')
     await expect(dlg).toBeVisible()
     await expect(dlg.getByRole('columnheader', { name: '负责人' })).toBeVisible() // 表头新列
@@ -52,7 +55,8 @@ test.describe('项目 owner 与职能负责人', () => {
     // 4) 恢复：owner 清空 designation → QA2 菜单收回 templates。
     await login(page, PM)
     await page.goto('/materials/projects')
-    await page.getByRole('row', { name: proj.name }).getByRole('button', { name: '成员' }).click()
+    await row.getByRole('checkbox').click()
+    await page.getByTestId('proj-bulk-members').click()
     await dlg.getByTestId(`proj-member-lead-${await qa2ID(page, proj.id)}`).selectOption('')
     await login(page, QA2)
     const h3 = await authHeaders(page)
@@ -67,7 +71,9 @@ test.describe('项目 owner 与职能负责人', () => {
 
     await page.goto('/materials/projects')
     const row = page.getByRole('row', { name: proj.name })
-    await expect(row.getByRole('button', { name: '编辑' })).toHaveClass(/btn-disabled/)
+    await row.getByRole('checkbox').click()
+    // 非 owner：批量栏的「编辑」保持 btn-disabled（DeniedButton denied 语义）。
+    await expect(page.getByTestId('proj-bulk-edit')).toHaveClass(/btn-disabled/)
 
     const put = await page.request.put(`/api/projects/${proj.id}`, {
       headers: h, data: { name: proj.name, description: proj.description, group_name: proj.group_name },

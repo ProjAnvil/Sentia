@@ -9,6 +9,43 @@
         @click="openCreate"
       >{{ t('proj.create') }}</DeniedButton>
     </div>
+
+    <!-- Multi-select review (2026-12-07 ruling): rows carry no action buttons.
+         Edit / members are single-selection actions; delete runs on the whole
+         selection through one danger confirm. -->
+    <BulkActionBar
+      :count="selection.count.value"
+      :busy="bulkBusy"
+      :done="bulkDone"
+      :total="bulkTotal"
+      @clear="selection.clear()"
+    >
+      <template #hint>
+        <span v-if="selection.count.value > 1" class="text-xs text-base-content/50">{{ t('bulk.singleOnlyHint') }}</span>
+      </template>
+      <DeniedButton
+        class="btn btn-sm"
+        :denied="!canEditSelection"
+        :denied-reason="ownerDeniedText"
+        :disabled="bulkBusy || selection.count.value !== 1"
+        data-testid="proj-bulk-edit"
+        @click="bulkEdit"
+      >{{ t('proj.edit') }}</DeniedButton>
+      <button
+        class="btn btn-sm"
+        :disabled="bulkBusy || selection.count.value !== 1"
+        data-testid="proj-bulk-members"
+        @click="bulkMembers"
+      >{{ t('proj.members') }}</button>
+      <DeniedButton
+        class="btn btn-ghost btn-sm text-error"
+        :denied="!canWrite"
+        :denied-reason="deniedText"
+        :disabled="bulkBusy"
+        data-testid="proj-bulk-delete"
+        @click="bulkDelete"
+      >{{ t('proj.del') }}</DeniedButton>
+    </BulkActionBar>
     <!-- Four-state contract (review #2): failure previously rendered as the empty-guide row,
          misleading an outage for "no data". Skeleton/error wrap the table; empty guide only
          renders when a successful load returned zero rows. -->
@@ -16,15 +53,36 @@
     <ErrorState v-else-if="error" :error="error" @retry="reload" />
     <div v-else class="card bg-base-100 shadow-sm overflow-x-auto">
       <table class="table table-zebra">
-        <thead><tr><th>{{ t('common.colKey') }}</th><th>{{ t('proj.colName') }}</th><th>{{ t('proj.colGroup') }}</th><th>{{ t('proj.colFeatureCount') }}</th><th>{{ t('proj.colRepoCount') }}</th><th></th></tr></thead>
+        <thead><tr>
+          <th scope="col" class="w-10 selection-cell">
+            <SelectionCheckbox
+              :checked="selection.allSelected.value"
+              :indeterminate="selection.someSelected.value"
+              :label="t('bulk.selectAllAria')"
+              :disabled="!pageRows.length"
+              data-testid="proj-select-all"
+              @toggle="selection.toggleAll()"
+            />
+          </th>
+          <th>{{ t('common.colKey') }}</th><th>{{ t('proj.colName') }}</th><th>{{ t('proj.colGroup') }}</th><th>{{ t('proj.colFeatureCount') }}</th><th>{{ t('proj.colRepoCount') }}</th>
+        </tr></thead>
         <tbody>
           <tr v-if="!list.length"><td colspan="6" class="text-center text-base-content/40 py-8">{{ t('proj.emptyGuide') }}<DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!canWrite" :denied-reason="deniedText" @click="openCreate">{{ t('proj.create') }}</DeniedButton></td></tr>
           <tr
             v-for="row in list"
             :key="row.id"
-            :class="row.id === highlightId ? 'ring-1 ring-primary bg-primary/10' : ''"
+            :class="[row.id === highlightId ? 'ring-1 ring-primary bg-primary/10' : '', selection.isSelected(row) ? 'bg-primary/5' : '']"
             :data-highlight="row.id === highlightId || undefined"
+            :data-selected="selection.isSelected(row) || undefined"
           >
+            <td class="w-10 selection-cell">
+              <SelectionCheckbox
+                :checked="selection.isSelected(row)"
+                :label="t('bulk.selectRowAria', { name: row.name })"
+                :data-testid="`proj-select-${row.id}`"
+                @toggle="(shift) => selection.toggle(row, shift)"
+              />
+            </td>
             <td>
               <!-- key badge: click copies (also the jumpEntity project target locator) -->
               <button
@@ -44,12 +102,6 @@
             <td>
               <!-- Repo count is clickable: jumps to Repos with ?project= (the Layout syncer adopts it as the global scope, §4.2) -->
               <button class="link link-hover" :title="t('proj.viewRepos', { name: row.name })" @click="goRepos(row)">{{ row.repo_count }}</button>
-            </td>
-            <td class="text-right whitespace-nowrap">
-              <!-- Project content edit: owner-only (2026-11-20 ruling) — material:write keeps create/delete -->
-              <DeniedButton class="btn btn-xs btn-ghost text-primary" :denied="!isOwner(row)" :denied-reason="ownerDeniedText" @click="openEdit(row)">{{ t('proj.edit') }}</DeniedButton>
-              <button class="btn btn-xs btn-ghost text-primary" @click="openMembers(row)">{{ t('proj.members') }}</button>
-              <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('proj.del') }}</DeniedButton>
             </td>
           </tr>
         </tbody>
@@ -180,6 +232,9 @@ import { copyText } from '../ui/clipboard'
 import AppModal from '../ui/AppModal.vue'
 import PageSkeleton from '../ui/PageSkeleton.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
+import BulkActionBar from '../ui/BulkActionBar.vue'
+import SelectionCheckbox from '../ui/SelectionCheckbox.vue'
+import { useBulkSelection } from '../ui/useBulkSelection'
 import ErrorState from '../ui/ErrorState.vue'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { useForm } from '../ui/useForm'
@@ -246,6 +301,19 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
 })
 const list = computed(() => data.value?.list || [])
 const groups = computed(() => data.value?.groups || [])
+
+// Multi-select review (2026-12-07 ruling): Projects renders the whole list (no
+// pagination), so the selection model watches a plain mirror of `list`. A reload
+// swaps the array and clips ids that left the visible set.
+const pageRows = ref<any[]>([])
+watch(list, (rows) => { pageRows.value = rows as any[] }, { immediate: true })
+const selection = useBulkSelection<any>({ rows: pageRows })
+const bulkBusy = ref(false)
+const bulkDone = ref(0)
+const bulkTotal = ref(0)
+// Edit and members are single-selection dialogs; delete acts on the whole set.
+const singleRow = computed(() => (selection.count.value === 1 ? selection.selectedRows.value[0] : null))
+const canEditSelection = computed(() => !!singleRow.value && isOwner(singleRow.value))
 // ?focus=<key> → row highlight (declared after list: the watcher needs it live; immediate
 // covers the data-already-landed race, one-shot after a successful resolution)
 watch(list, (rows) => {
@@ -324,12 +392,58 @@ async function save() {
     finally { saving.value = false }
   })
 }
-async function del(row: any) {
-  if (!(await confirmDialog(t('proj.deleteConfirm', { name: row.name }), undefined, { tone: 'danger' }))) return
+// Selection-driven writes. Edit / members open the single selected project;
+// delete runs a serial queue so one failure never stops the rest, and failed
+// rows stay selected for a retry.
+function bulkEdit() {
+  if (bulkBusy.value || selection.count.value !== 1) return
+  const row = singleRow.value
+  if (row) openEdit(row)
+}
+function bulkMembers() {
+  if (bulkBusy.value || selection.count.value !== 1) return
+  const row = singleRow.value
+  if (row) openMembers(row)
+}
+async function runBulk(task: (row: any) => Promise<void>) {
+  const rows = selection.selectedRows.value.slice()
+  if (!rows.length) return { ok: 0, fail: 0 }
+  bulkBusy.value = true
+  bulkDone.value = 0
+  bulkTotal.value = rows.length
+  let ok = 0
+  let fail = 0
   try {
-    await api.delete(`/projects/${row.id}`)
-  } catch { /* errors already toasted uniformly by the http interceptor (e.g. 403) */ }
-  reload()
+    for (const row of rows) {
+      try {
+        await task(row)
+        ok++
+        selection.selectedKeys.delete(row.id)
+      } catch { fail++ /* errors already toasted uniformly by the http interceptor */ }
+      bulkDone.value++
+    }
+  } finally {
+    bulkBusy.value = false
+    bulkDone.value = 0
+    bulkTotal.value = 0
+    reload()
+  }
+  return { ok, fail }
+}
+async function bulkDelete() {
+  if (!canWrite.value || bulkBusy.value) return
+  const rows = selection.selectedRows.value.slice()
+  if (!rows.length) return
+  const confirmed = await confirmDialog(
+    t('bulk.deleteConfirmN', { n: rows.length }),
+    undefined,
+    { confirmText: t('proj.del'), tone: 'danger' },
+  )
+  if (!confirmed) return
+  const { ok, fail } = await runBulk((row) => api.delete(`/projects/${row.id}`))
+  if (!ok && !fail) return
+  if (fail) toast(t('bulk.partialDone', { ok, fail }), 'warning')
+  else toast(t('bulk.allDone', { n: ok }), 'success')
 }
 
 async function openMembers(row: any) {

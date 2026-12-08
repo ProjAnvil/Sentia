@@ -354,7 +354,8 @@ type EnumDesign struct {
 func (EnumDesign) TableName() string { return TableAppDesignEnums }
 
 // DatabaseDesign: table-design material (design materials v2), TablesJSON holds the schema snapshot;
-// natural key (repo_id, name).
+// natural key (repo_id, name). DDLSQL is the human-authored SQL DDL shown/edited on the detail page
+// (empty until a human writes it; the UI seeds it from TablesJSON on first open).
 type DatabaseDesign struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	RepoID      int64     `json:"repo_id" gorm:"uniqueIndex:idx_database_designs_repo_name"`
@@ -362,13 +363,31 @@ type DatabaseDesign struct {
 	Name        string    `json:"name" gorm:"size:255;uniqueIndex:idx_database_designs_repo_name"`
 	Description string    `json:"description" gorm:"type:text"`
 	TablesJSON  string    `json:"tables_json" gorm:"type:text"`
-	Status      string    `json:"status" gorm:"size:16"` // draft | confirmed
+	DDLSQL      string    `json:"ddl_sql" gorm:"column:ddl_sql;type:text"`
+	Status      string    `json:"status" gorm:"size:16"` // draft | confirmed | rejected | deprecated (legacy projection)
 	Source      string    `json:"source" gorm:"size:16"` // manual | ai
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 func (DatabaseDesign) TableName() string { return TableAppDesignTables }
+
+// DesignRegistry: one row per design across all four kinds (api / cache / enum / db). It owns the
+// stable human-facing DesignID (DS0001...) and the product-level lifecycle status, so even designs
+// stored in third-party Knot tables get their own identity and status. Status is the source of
+// truth; the three legacy design tables keep a projected literal for graph/perception semantics.
+type DesignRegistry struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	DesignID  string    `json:"design_id" gorm:"size:16;uniqueIndex"`
+	Kind      string    `json:"kind" gorm:"size:16;uniqueIndex:idx_design_registry_kind_ref"`
+	RefID     int64     `json:"ref_id" gorm:"uniqueIndex:idx_design_registry_kind_ref"`
+	Status    string    `json:"status" gorm:"size:24"`
+	Source    string    `json:"source" gorm:"size:16"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (DesignRegistry) TableName() string { return TableAppDesignRegistry }
 
 type TestCase struct {
 	ID            int64  `json:"id" gorm:"primaryKey;autoIncrement"`

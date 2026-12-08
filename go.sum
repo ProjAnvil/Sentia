@@ -9,6 +9,8 @@ github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176 h1:9d8BnfVOiuljmsIwWPNlVOj
 github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176/go.mod h1:D5oNGUcNsDKdTX+9Js0bCANmdqmlPsEOOK+V8sDVOTs=
 github.com/ProjAnvil/kbcli/engine v0.6.0 h1:xAfyq27S2wp5wj2n98ZA+0tHxrDCrY/zg55IlFRlIC8=
 github.com/ProjAnvil/kbcli/engine v0.6.0/go.mod h1:lAkUWC3Va8WC0fRSRAKfeXkrUV0KRBDUIVbn+9BNn68=
+github.com/ProjAnvil/kbcli/engine v0.7.0 h1:INbj1EVtI8ICAmTmDNN64wQaGwUsifyPNW7nzYTmx84=
+github.com/ProjAnvil/kbcli/engine v0.7.0/go.mod h1:lAkUWC3Va8WC0fRSRAKfeXkrUV0KRBDUIVbn+9BNn68=
 github.com/ProjAnvil/knot/backend v0.1.1 h1:VrJQTVK9ex1h3JK3nuQ30Mq7/XiGd9puvlfA2LaqFLo=
 github.com/ProjAnvil/knot/backend v0.1.1/go.mod h1:xRROwRJj1b/VELiIKsEH45t/oux/w1Z6elqxVPZUd4w=
 github.com/ProjAnvil/knot/models v1.1.1 h1:thEdaQvgvvFaz8USI4S5ezIcvwzNiia+JHIbNZP2IVA=

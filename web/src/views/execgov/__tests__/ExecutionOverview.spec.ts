@@ -91,13 +91,15 @@ interface MountOptions {
   grantedActions?: string[]
   isAdmin?: boolean
   runsError?: string
+  runs?: any[]
 }
 
 function mountPage(options: MountOptions = {}) {
   apiGet.mockImplementation((url: string) => {
     if (url === '/execgov/runs') {
       if (options.runsError) return Promise.reject(new Error(options.runsError))
-      return Promise.resolve({ data: { runs, total: runs.length, stats } })
+      const payloadRuns = options.runs || runs
+      return Promise.resolve({ data: { runs: payloadRuns, total: payloadRuns.length, stats } })
     }
     if (url.startsWith('/execgov/runs/') && url.endsWith('/events')) {
       return Promise.resolve({ data: events })
@@ -239,6 +241,28 @@ describe('execution overview', () => {
     await flushPromises()
     expect(apiPut).toHaveBeenLastCalledWith('/execgov/grants', expect.objectContaining({ allowed: false }))
     admin.unmount()
+  })
+
+  it('shows AI perception runs as governed executions with dispatch context', async () => {
+    const perceptionRun = run('run-perceive', {
+      kind: 'perception.run',
+      ref_id: '91',
+      status: 'success',
+      metadata_json: JSON.stringify({
+        repo_id: 7, repo_name: 'order-service', kinds: 'enum,database,redis_key',
+        drafts: 3, batch_id: 2, model_calls: 4, tool_calls: 6,
+      }),
+    })
+    const w = mountPage({ runs: [perceptionRun] })
+    await flushPromises()
+    expect(w.get('[data-testid="execgov-filter-kind"]').text()).toContain('perception.run')
+    expect(w.text()).toContain('perception.run')
+    const detail = w.get('[data-testid="execgov-run-detail"]').text()
+    expect(detail).toContain('order-service')
+    expect(detail).toContain('enum,database,redis_key')
+    expect(detail).toContain('3 草稿')
+    expect(detail).toContain('批次 #2')
+    w.unmount()
   })
 
   it('shows a load error when the run list fails', async () => {

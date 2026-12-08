@@ -43,6 +43,9 @@ func isDesignUpsertTool(name string) bool {
 type eventRecorder struct {
 	st     *store.Store
 	taskID int64
+	// onEvent mirrors the audit events to the governed run's event stream. Nil
+	// when RunPerception is called without an execgov supervisor (unit tests).
+	onEvent func(channel, message string, data map[string]any)
 
 	mu         sync.Mutex
 	modelCalls int
@@ -52,6 +55,14 @@ type eventRecorder struct {
 
 func newEventRecorder(st *store.Store, taskID int64) *eventRecorder {
 	return &eventRecorder{st: st, taskID: taskID, drafts: map[string][]int64{}}
+}
+
+// emit fans one perception event out to the governed run (progress heartbeat +
+// event stream). Kept as a no-op when the caller did not wire a supervisor.
+func (r *eventRecorder) emit(channel, message string, data map[string]any) {
+	if r.onEvent != nil {
+		r.onEvent(channel, message, data)
+	}
 }
 
 // AfterModel records one event per model call: tool_calls count of the last AI message plus a content digest.
@@ -67,6 +78,7 @@ func (r *eventRecorder) AfterModel(_ context.Context, state map[string]any) (map
 			turn, len(last.ToolCalls), textutil.Truncate(messages.Text(last), 120))
 	}
 	r.st.Audit(0, "perception", EventModelCall, "perception", r.taskID, detail)
+	r.emit("model", detail, map[string]any{"turn": turn})
 	return nil, nil
 }
 
@@ -77,6 +89,8 @@ func (r *eventRecorder) WrapToolCall(ctx context.Context, request middleware.Too
 	args, _ := json.Marshal(request.ToolCall.Args)
 	r.st.Audit(0, "perception", EventToolCall, "perception", r.taskID,
 		fmt.Sprintf("tool=%s args=%s", request.ToolCall.Name, textutil.Truncate(string(args), 200)))
+	r.emit("tool", "tool="+request.ToolCall.Name,
+		map[string]any{"tool": request.ToolCall.Name, "args": textutil.Truncate(string(args), 200)})
 	r.mu.Lock()
 	r.toolCalls++
 	r.mu.Unlock()

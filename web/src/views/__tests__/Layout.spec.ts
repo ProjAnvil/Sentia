@@ -124,4 +124,23 @@ describe('Layout app shell', () => {
     await w.find('button[title="展开侧栏"]').trigger('click')
     expect(aside().classes()).toContain('w-56')
   })
+
+  it('design detail routes activate their owning list menu item', async () => {
+    const w = mountLayout()
+    Object.assign(routeRef.value, {
+      fullPath: '/design/api/DS0001', path: '/design/api/DS0001', query: {}, params: {},
+    })
+    await nextTick()
+    let active = w.findAll('aside nav.menu a.menu-active')
+    expect(active).toHaveLength(1)
+    expect(active[0].text()).toContain('API 接口')
+
+    Object.assign(routeRef.value, {
+      fullPath: '/design/cache/DS0002', path: '/design/cache/DS0002', query: {}, params: {},
+    })
+    await nextTick()
+    active = w.findAll('aside nav.menu a.menu-active')
+    expect(active).toHaveLength(1)
+    expect(active[0].text()).toContain('缓存设计')
+  })
 })

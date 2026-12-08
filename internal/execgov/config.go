@@ -14,6 +14,7 @@ type Kind string
 
 const (
 	KindAgentRun      Kind = "agent.run"
+	KindPerceptionRun Kind = "perception.run"
 	KindSCVSubprocess Kind = "scv.subprocess"
 	KindSCVEmbed      Kind = "scv.embed"
 	KindKBQuery       Kind = "kbcli.query"
@@ -26,7 +27,7 @@ const (
 // AllKinds returns every governed execution kind.
 func AllKinds() []Kind {
 	return []Kind{
-		KindAgentRun, KindSCVSubprocess, KindSCVEmbed,
+		KindAgentRun, KindPerceptionRun, KindSCVSubprocess, KindSCVEmbed,
 		KindKBQuery, KindKBIndex, KindKBRebuild,
 		KindCommand, KindToolTest,
 	}
@@ -67,6 +68,7 @@ func DefaultConfig() Config {
 		Version: 1,
 		Policies: map[Kind]PolicyDTO{
 			KindAgentRun:      {WallClockSeconds: 4 * 3600, IdleTimeoutSeconds: 15 * 60, GracePeriodSeconds: 30},
+			KindPerceptionRun: {WallClockSeconds: 4 * 3600, IdleTimeoutSeconds: 15 * 60, GracePeriodSeconds: 30},
 			KindSCVSubprocess: {WallClockSeconds: 12 * 3600, IdleTimeoutSeconds: 60 * 60, GracePeriodSeconds: 30},
 			KindSCVEmbed:      {WallClockSeconds: 12 * 3600, IdleTimeoutSeconds: 60 * 60, GracePeriodSeconds: 30},
 			KindKBQuery:       {WallClockSeconds: 600, IdleTimeoutSeconds: 0, GracePeriodSeconds: 5},

@@ -9,11 +9,20 @@
       <!-- Search row (rendered when searchable is on; right side is a toolbar extension slot) -->
       <div v-if="searchable || $slots.toolbar" class="flex flex-wrap items-center gap-2 mb-3">
         <div v-if="searchable" class="join">
+          <!-- A non-login name + autocomplete/PM-ignore hints stop password managers from
+               prefilling a saved username into the shared search box. -->
           <input
             v-model.trim="kw"
             class="input input-bordered input-sm join-item w-64"
             :placeholder="searchPlaceholder"
             type="search"
+            name="table-search"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            data-lpignore="true"
+            data-1p-ignore
+            data-form-type="other"
           />
           <span v-if="searching" class="btn btn-sm btn-ghost pointer-events-none join-item">
             <span class="loading loading-spinner loading-xs"></span>

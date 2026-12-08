@@ -183,6 +183,7 @@ func (s *Store) migrateBase() error {
 		&model.KBDoc{}, &model.RepoCall{}, &Setting{},
 		&model.SchemaSnapshot{}, &model.SchemaDiff{}, &model.RedisKeyDesign{},
 		&model.EnumDesign{}, &model.DatabaseDesign{}, // design materials v2 (Task 5)
+		&model.DesignRegistry{}, // design ID + lifecycle status (all four kinds)
 		&model.TestCase{}, &model.Template{}, &model.Feature{}, &model.Sprint{},
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // material linkage v2 (spec §9.2/§9.3)

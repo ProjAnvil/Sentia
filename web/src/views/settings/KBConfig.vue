@@ -129,6 +129,10 @@
             </div>
           </div>
 
+          <!-- kbcli v0.7.0 remote models: endpoints and keys live outside the
+               settings catalog, so the host owns this card and injects them
+               into engine.Options / QueryOptions. -->
+          <KBRemoteModelsCard />
           <!-- Product IA 2026-12-06: the legacy Sentia embedder runtime moved here from
                Settings → General because it is a knowledge-base setting, not a user preference. -->
           <EmbeddingCard />
@@ -263,6 +267,7 @@ import PageSkeleton from '../../ui/PageSkeleton.vue'
 import ErrorState from '../../ui/ErrorState.vue'
 import DeniedButton from '../../ui/DeniedButton.vue'
 import EmbeddingCard from '../../ui/settings/EmbeddingCard.vue'
+import KBRemoteModelsCard from '../../ui/settings/KBRemoteModelsCard.vue'
 
 const { t } = useI18n()
 const project = useProject()

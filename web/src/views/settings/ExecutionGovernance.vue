@@ -106,6 +106,7 @@ const error = ref('')
 
 const KINDS = [
   'agent.run',
+  'perception.run',
   'scv.subprocess',
   'scv.embed',
   'kbcli.query',

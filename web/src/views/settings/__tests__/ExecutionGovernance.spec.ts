@@ -22,7 +22,7 @@ const apiGet = api.get as unknown as ReturnType<typeof vi.fn>
 const apiPut = api.put as unknown as ReturnType<typeof vi.fn>
 
 const KINDS = [
-  'agent.run', 'scv.subprocess', 'scv.embed', 'kbcli.query',
+  'agent.run', 'perception.run', 'scv.subprocess', 'scv.embed', 'kbcli.query',
   'kbcli.index', 'kbcli.rebuild', 'tool.command', 'tool.test',
 ]
 
@@ -66,7 +66,7 @@ describe('execution governance settings', () => {
     expect(router.getRoutes().some((r) => r.path === '/settings/execgov')).toBe(true)
   })
 
-  it('renders editable fields with defaults for all eight execution kinds', async () => {
+  it('renders editable fields with defaults for all nine execution kinds', async () => {
     const w = mountPage()
     await flushPromises()
     for (const kind of KINDS) expect(w.text()).toContain(kind)

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Settings sidebar IA (2026-12-06): four product categories (General, AI Settings,
-// Feature Settings, System), indented sub-blocks, and permission-denied affordances in
-// the fallback path. The menu registry owns visibility; this page owns the display tree.
+// Settings sidebar IA (2026-12-07): four product categories (General, AI Settings,
+// Feature Settings, System), flat link lists, and permission-denied affordances in the
+// fallback path. The menu registry owns visibility; this page owns the display tree.
 import { describe, expect, it, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -54,7 +54,7 @@ beforeEach(() => {
 })
 
 describe('Settings.vue sidebar IA', () => {
-  it('groups sections into four gray categories with indented sub-blocks in product order', async () => {
+  it('groups sections into four gray categories with flat links in product order', async () => {
     const w = await mountSettings((auth) => {
       auth.user = { is_admin: true }
       auth.menus = MENUS as any
@@ -70,14 +70,7 @@ describe('Settings.vue sidebar IA', () => {
       expect(title.classes(), 'category title is muted').toContain('text-base-content/50')
     }
 
-    for (const [id, label] of [
-      ['settings-sub-ai-models', '大模型'],
-      ['settings-sub-ai-plugins', '插件'],
-      ['settings-sub-feature-knowledge', '知识库'],
-      ['settings-sub-system-maintenance', '自我维护'],
-    ] as const) {
-      expect(w.get(`[data-testid="${id}"]`).text(), `sub-block ${id}`).toBe(label)
-    }
+    expect(w.findAll('[data-testid^="settings-sub-"]'), 'no subgroup labels').toHaveLength(0)
 
     const aside = w.get('aside')
     const links = aside.findAll('[data-testid^="settings-link-"]').map((el) =>
@@ -89,22 +82,19 @@ describe('Settings.vue sidebar IA', () => {
       'probes', 'permissions', 'audit', 'execgov', 'index-maintenance',
     ])
 
-    // Indentation: every child list carries the same left hairline as the main sidebar metadata block.
-    const nestedLists = w.findAll('aside ul.pl-3.border-l')
-    expect(nestedLists.length, 'nested lists are indented').toBeGreaterThan(3)
+    expect(w.findAll('aside ul.pl-3.border-l'), 'no indented nested lists').toHaveLength(0)
     w.unmount()
   })
 
-  it('shows the index maintenance section under self maintenance, not under General', async () => {
+  it('places index maintenance directly under the system category', async () => {
     const w = await mountSettings((auth) => {
       auth.user = { is_admin: true }
       auth.menus = MENUS as any
     })
-    const maintenance = w.get('[data-testid="settings-sub-system-maintenance"]')
-    const general = w.get('[data-testid="settings-group-general"]')
-    expect(maintenance.text()).toBe('自我维护')
-    expect(general.text()).toBe('通用')
-    expect(w.get('[data-testid="settings-link-index-maintenance"]').text()).toBe('索引维护')
+    const system = w.get('[data-testid="settings-group-system"]').element
+    const link = w.get('[data-testid="settings-link-index-maintenance"]').element
+    expect(system.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(link.textContent).toBe('索引维护')
     w.unmount()
   })
 

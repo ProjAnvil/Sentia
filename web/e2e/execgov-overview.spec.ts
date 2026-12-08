@@ -35,6 +35,52 @@ test.describe('execution overview', () => {
     await expect(page.getByTestId('execgov-duration-point')).toHaveCount(7)
     await expect(page.getByRole('columnheader', { name: '最后更新时间' })).toBeVisible()
     await expect(page.getByRole('columnheader', { name: '耗时' })).toBeVisible()
+    // AI design perception is a governed runtime execution, filterable by its own kind.
+    await expect(page.locator('[data-testid="execgov-filter-kind"] option[value="perception.run"]')).toHaveCount(1)
     expect(pageErrors, `uncaught page errors: ${pageErrors.join('\n')}`).toEqual([])
+  })
+
+  test('an AI perception dispatch becomes a governed perception.run execution', async ({ page }) => {
+    await login(page, ADMIN)
+    const headers = await authHeaders(page)
+    const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
+    expect(repos.length).toBeGreaterThan(0)
+
+    // Dispatch one real perception task. Other specs may already hold the
+    // re-entry guard on some repos, so try the next one on 409.
+    let taskId = 0
+    for (const repo of repos) {
+      const res = await page.request.post(`/api/repos/${repo.id}/perceive`, {
+        headers,
+        data: { kinds: ['enum'] },
+      })
+      if (res.status() === 202) {
+        taskId = Number((await unwrap(res)).task_id)
+        break
+      }
+    }
+    expect(taskId, 'at least one repo must accept a perception dispatch').toBeGreaterThan(0)
+
+    // The consumer wraps the claimed task into one governed run. No LLM is
+    // configured in the plain e2e instance, so it terminates fast — but a live
+    // run is equally valid here.
+    let run: any = null
+    await expect.poll(async () => {
+      const data = await page.request.get('/api/execgov/runs?kind=perception.run', { headers }).then(unwrap)
+      run = (data.runs || []).find((r: any) => String(r.ref_id) === String(taskId))
+      return Boolean(run)
+    }, { message: 'perception task must appear in the governed run list', timeout: 20_000 }).toBe(true)
+
+    expect(run.kind).toBe('perception.run')
+    expect(['running', 'success', 'failed']).toContain(run.status)
+    const meta = JSON.parse(run.metadata_json)
+    expect(meta.kinds).toContain('enum')
+    expect(meta.repo_id).toBeTruthy()
+
+    // And it is filterable / visible in the overview UI.
+    await page.goto('/execgov/runs')
+    await expect(page.getByTestId('execgov-overview')).toBeVisible()
+    await page.getByTestId('execgov-filter-kind').selectOption('perception.run')
+    await expect(page.getByTestId('execgov-run-row').first()).toContainText('perception.run')
   })
 })

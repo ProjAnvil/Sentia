@@ -32,8 +32,8 @@
           <ApiTable
             v-model="checkedIds" :rows="rows" :search-mode="searchMode" :keyword="keyword" :total="searchTotal"
             :shown="searchRows.length" :truncated="truncated" :can-write="canWrite" :denied-text="deniedText"
-            :editing-id="editingId" :acting-id="actingId"
-            @jump-group="jumpToGroup" @open="openDetail" @edit="openEdit" @dup="dup"
+            :editing-id="editingId" :acting-id="actingId" :design-rows="designRows"
+            @jump-group="jumpToGroup" @open="openDetail" @edit="openEdit" @dup="dup" @open-design="openDesignDetail"
           />
         </div>
       </div>
@@ -74,6 +74,7 @@ import ExportModal from './apis/ExportModal.vue'
 import GroupModal from './apis/GroupModal.vue'
 import AttachModal from './apis/AttachModal.vue'
 import { useApisData } from './apis/useApisData'
+import { useDesignRegistry } from './designs/useDesignRegistry'
 import type { ApiGroup, ApiItem } from './apis/types'
 
 const { t } = useI18n()
@@ -86,8 +87,15 @@ const {
   groups, filteredGroups, repos, repoLinks, currentId, repoFilter,
   keyword, searchRows, searchTotal, searching,
   apis, searchMode, truncated, rows,
-  selectGroup, jumpToGroup, refresh, loading, error, reload,
+  selectGroup, jumpToGroup, refresh: refreshApis, loading, error, reload,
 } = useApisData(checkedIds)
+// Design identity is a separate read plane. Every mutation that reshapes the API list must
+// also re-read the registry so newly created/imported designs pick up their DS key.
+const { rows: designRows, reload: reloadDesigns } = useDesignRegistry('api')
+async function refresh() {
+  await refreshApis()
+  void reloadDesigns()
+}
 // The aside mirrors the microservice-filtered group list (filter lives in the toolbar)
 const asideGroups = filteredGroups
 
@@ -178,6 +186,11 @@ function openDetail(row: ApiItem) {
 function closeDetail() {
   detailOpen.value = false
   syncDetailQuery('')
+}
+// Row click (any non-interactive cell) opens the unified design detail page; the
+// name button keeps the in-page slide-over at ?api=<id>.
+function openDesignDetail(designId: string) {
+  void router.push(`/design/api/${designId}`)
 }
 // Deep link: ?api=<id> opens the panel immediately (the panel fetches by id itself).
 onMounted(() => {

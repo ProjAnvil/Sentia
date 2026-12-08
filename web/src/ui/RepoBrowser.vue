@@ -1,6 +1,7 @@
 <template>
   <!-- Code-browsing drawer (Task 4A): daisyUI modal-end right drawer — left file tree (built from the
-       flat repo_files listing, collapsible directories), right CodeViewer with highlighted code.
+       flat repo_files listing, collapsible directories, per-type file icons), right read-only Monaco
+       editor with syntax highlighting (lazy chunk, Shiki fallback on load failure).
        open/close reuses AppModal's "single source of truth" pattern: @cancel blocks the native close and emits instead. -->
   <!-- inline=true renders the same tree + viewer as a page panel (no modal, no backdrop). -->
   <dialog
@@ -38,8 +39,9 @@
                   :aria-current="!n.dir && n.path === file?.path ? 'true' : undefined"
                   @click="n.dir ? toggle(n.path) : openFile(n.path)"
                 >
-                  <span v-if="n.dir" class="text-xs opacity-60" aria-hidden="true">{{ expanded.has(n.path) ? '▾' : '▸' }}</span>
-                  <span v-else class="text-xs opacity-40" aria-hidden="true">▪</span>
+                  <span v-if="n.dir" class="text-[10px] opacity-60 w-3 shrink-0" aria-hidden="true">{{ expanded.has(n.path) ? '▾' : '▸' }}</span>
+                  <span v-else class="w-3 shrink-0" aria-hidden="true"></span>
+                  <FileIcon :path="n.path" :dir="n.dir" :open="expanded.has(n.path)" :size="15" />
                   <span class="truncate">{{ n.name }}</span>
                 </button>
               </li>
@@ -65,8 +67,19 @@
             <div v-if="file.truncated" class="alert alert-warning text-xs mx-3 mt-3 py-2 shrink-0" role="status">
               {{ t('repoBrowser.truncated') }}
             </div>
-            <div class="flex-1 min-h-0 overflow-auto p-3">
-              <CodeViewer :path="file.path" :content="file.content" :language="file.language" />
+            <div class="flex-1 min-h-0 p-3 flex flex-col">
+              <!-- Monaco is the primary read-only editor (lazy chunk). If the engine chunk fails
+                   to load, fall back to the lightweight Shiki highlighter instead of raw text. -->
+              <CodeEditor
+                v-if="!editorFailed"
+                :model-value="file.content"
+                :language="editorLanguage"
+                :read-only="true"
+                :minimap="true"
+                fill
+                @error="onEditorError"
+              />
+              <CodeViewer v-else :path="file.path" :content="file.content" :language="file.language" />
             </div>
           </template>
           <div v-else class="flex-1 grid place-items-center text-sm text-base-content/40 p-6 text-center">
@@ -80,10 +93,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
-import CodeViewer from './CodeViewer.vue'
+import { monacoLangOf } from './monacoLang'
+import FileIcon from './FileIcon.vue'
+
+// Lazy: neither the Monaco engine (~2-3MB) nor the Shiki fallback enters the page chunk until a
+// file is opened. CodeEditor internally defers the engine further through loadMonaco().
+const CodeEditor = defineAsyncComponent(() => import('./CodeEditor.vue'))
+const CodeViewer = defineAsyncComponent(() => import('./CodeViewer.vue'))
 
 const props = withDefaults(
   defineProps<{
@@ -167,6 +186,18 @@ function toggle(path: string) {
 const file = ref<{ path: string; content: string; language: string; truncated: boolean; total_lines: number } | null>(null)
 const fileLoading = ref(false)
 const fileErr = ref('')
+const editorFailed = ref(false)
+
+// Monaco language id from the path extension, with the server-side DetectLanguage id as fallback.
+const editorLanguage = computed(() => {
+  const byPath = monacoLangOf(file.value?.path || '')
+  if (byPath !== 'plaintext') return byPath
+  return monacoLangOf(`file.${file.value?.language || ''}`)
+})
+
+function onEditorError() {
+  editorFailed.value = true
+}
 
 // ---------- Data loading: fetch the file listing on open (GET /repos/:id/files) ----------
 watch(
@@ -195,6 +226,7 @@ async function openFile(path: string) {
   fileLoading.value = true
   file.value = null
   fileErr.value = ''
+  editorFailed.value = false
   try {
     const { data } = await api.get(`/repos/${props.repoId}/file`, { params: { path }, _silent: true })
     file.value = data
