@@ -5,6 +5,9 @@ web/dist/
 bin/
 e2e/node_modules/
 web/.e2e-data/
+# Playwright creates per-run fixture dirs with a unique hash suffix. The trailing
+# slash keeps this limited to directories, none of which are source code.
+web/.e2e-*/
 web/playwright-report/
 web/test-results/
 .sentia.pid
