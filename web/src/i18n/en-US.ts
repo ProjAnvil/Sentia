@@ -1542,6 +1542,24 @@ export default {
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
     },
+    // Coding executor (woca default / claude fallback): system default in
+    // Settings → General, project override on the project detail page.
+    agentExecutor: {
+      legend: 'Coding Executor',
+      hint: 'Pick the agent engine used for dispatched coding tasks. woca is the default in-process engine; claude is the fallback CLI engine.',
+      engineWoca: 'woca (in-process, default)',
+      engineClaude: 'claude (CLI fallback)',
+      followSystem: 'Follow system default',
+      selectLabel: 'Executor',
+      systemDefault: 'System default',
+      effective: 'Effective',
+      sourceProject: 'Project override',
+      sourceSystem: 'System setting',
+      readonlyHint: 'Only system administrators or project administrators can change this.',
+      needProject: 'Select a project first.',
+      save: 'Save',
+      savedToast: 'Saved',
+    },
     // Settings → System → Self Maintenance → Index Maintenance: the sense loop keeps
     // repo indexes fresh; the key stays repo.senseIntervalMinutes for compatibility.
     indexMaintenance: {

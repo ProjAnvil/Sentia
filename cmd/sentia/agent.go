@@ -12,9 +12,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/projanvil/langchain-golang/core/language"
+
 	"sentia/internal/agent"
 	"sentia/internal/execgov"
+	"sentia/internal/llm"
 	"sentia/internal/logx"
+	"sentia/internal/perception"
 	"sentia/internal/secrets"
 	"sentia/internal/server"
 	"sentia/internal/store"
@@ -63,26 +67,48 @@ func agentCmd(dataDir, interval string, once bool) {
 	}
 	defer st.Close()
 
-	// Executor: register a claude instance reading store settings (agent.cli_path /
-	// agent.model / agent.max_budget_usd configurable in the settings page); FindExecutor retrieves
-	// it. Availability is a runtime state: startup logs one probe line and never exits on a missing
-	// CLI — in resident mode a claimed pipeline takes T7's unavailable->failed path, and recovery needs no restart once the CLI appears.
+	// Executors: woca engine is the default in-process coding engine; the Claude
+	// CLI executor stays registered as the settings-selectable fallback. Each
+	// pipeline row freezes its executor at dispatch time and the Runner resolves
+	// it per pipeline via FindExecutor.
+	agent.RegisterExecutor(agent.NewWocaExecutor(func() (language.ChatModel, error) {
+		return perception.NewChatModelForFeature(st, llm.FeatureChat)
+	}, agent.ExecutorTranscriptDir(dataDir)))
 	agent.RegisterExecutor(agent.NewClaudeExecutor(st.GetSetting))
-	ex, err := agent.FindExecutor("claude")
+
+	// Availability is runtime state: startup logs one probe line per executor
+	// and never exits on a missing CLI. In --once mode exit (code 0) only when
+	// NO executor is available at all; woca needs no external CLI, so a missing
+	// Claude CLI no longer blocks a one-shot run.
+	anyAvailable := false
+	for _, candidate := range agent.Executors() {
+		if ok, reason := candidate.Available(); ok {
+			logx.Component(logx.ComponentAgent).Info(fmt.Sprintf("executor probe: %s available", candidate.Name()))
+			anyAvailable = true
+		} else {
+			logx.Component(logx.ComponentAgent).Warn(fmt.Sprintf("executor probe: %s unavailable: %s", candidate.Name(), reason))
+		}
+	}
+	if once && !anyAvailable {
+		logx.Component(logx.ComponentAgent).Warn("warning: no executor available in --once mode; no pipeline claimed, exiting (code 0)")
+		return
+	}
+
+	// Startup fallback: only legacy pipeline rows with an empty Executor column
+	// use it. Honor the configured system default, degrading to the shipped
+	// default if that name is not registered.
+	defaultName := st.AgentExecutorSystem()
+	ex, err := agent.FindExecutor(defaultName)
+	if err != nil {
+		logx.Component(logx.ComponentAgent).Warn(fmt.Sprintf("configured default executor %q unavailable, falling back to %s: %v", defaultName, store.DefaultAgentExecutor, err))
+		ex, err = agent.FindExecutor(store.DefaultAgentExecutor)
+	}
 	if err != nil {
 		logx.ComponentFatal(logx.ComponentAgent, "executor assembly failed: ", err)
 	}
-	if ok, reason := ex.Available(); ok {
-		logx.Component(logx.ComponentAgent).Info(fmt.Sprintf("executor probe: %s available", ex.Name()))
-	} else {
-		logx.Component(logx.ComponentAgent).Warn(fmt.Sprintf("executor probe: %s unavailable: %s", ex.Name(), reason))
-		if once {
-			logx.Component(logx.ComponentAgent).Warn("warning: no executor available in --once mode; no pipeline claimed, exiting (code 0)")
-			return
-		}
-	}
 
 	r := agent.NewRunner(st, ex, vault, dataDir)
+	r.ResolveExecutor = agent.FindExecutor
 	r.Interval = pollInterval
 	r.Policies = execgov.NewSettingsProvider(st)
 	r.EventSink = &store.ExecGovEventSink{St: st}

@@ -365,6 +365,14 @@ func (s *Server) Handler() *fiber.App {
 			strings.HasPrefix(p, "/api/execgov/") {
 			return c.Next()
 		}
+		// Agent executor settings own their gates: any project member may read
+		// the effective engine, only admins may change it. The generic
+		// feature:read gate must not hide the settings card from a project_admin
+		// that lacks feature:read (the materials-only role).
+		if p == "/api/agent/executor" ||
+			(strings.HasPrefix(p, "/api/projects/") && strings.HasSuffix(p, "/agent-executor")) {
+			return c.Next()
+		}
 		// Paths like /apis accidentally caught by the group prefix match have no user injected; let them through to the SPA.
 		u := userOf(c)
 		if u == nil {
@@ -756,6 +764,12 @@ func (s *Server) Handler() *fiber.App {
 
 	// Audit
 	api.Get("/audit", s.handleAudit)
+
+	// Coding executor settings: system default plus per-project overrides.
+	api.Get("/agent/executor", s.handleGetAgentExecutor)
+	api.Put("/agent/executor", s.handlePutAgentExecutor)
+	api.Get("/projects/:id/agent-executor", s.handleGetProjectAgentExecutor)
+	api.Put("/projects/:id/agent-executor", s.handlePutProjectAgentExecutor)
 
 	// Layer E: agent execution (pipelines/plugins/executors, SPEC-AE T9)
 	s.mountAgentRoutes(api)

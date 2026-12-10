@@ -1541,6 +1541,24 @@ export default {
       providerRembed: 'rembed',
       modelPlaceholder: 'intfloat/multilingual-e5-small',
     },
+    // Coding executor (woca default / claude fallback): system default in
+    // Settings → General, project override on the project detail page.
+    agentExecutor: {
+      legend: '编码执行引擎',
+      hint: '选择派发写代码任务时使用的 agent 引擎。woca 为默认的内嵌引擎，claude 为备选 CLI 引擎。',
+      engineWoca: 'woca（内嵌引擎，默认）',
+      engineClaude: 'claude（CLI 备选）',
+      followSystem: '跟随系统默认',
+      selectLabel: '执行引擎',
+      systemDefault: '系统默认',
+      effective: '当前生效',
+      sourceProject: '项目覆盖',
+      sourceSystem: '系统设置',
+      readonlyHint: '仅系统管理员或项目管理员可修改。',
+      needProject: '请先选择项目。',
+      save: '保存',
+      savedToast: '已保存',
+    },
     // Settings → System → Self Maintenance → Index Maintenance: the sense loop keeps
     // repo indexes fresh; the key stays repo.senseIntervalMinutes for compatibility.
     indexMaintenance: {

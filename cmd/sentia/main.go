@@ -169,7 +169,7 @@ func serve(addr, dataDir string) {
 	// KB engine (S3): one engine and one service per process. The service is the
 	// status/sync/rebuild surface for HTTP and the retrieval seam for chat/MCP;
 	// its scheduler follows the process lifetime and never rebuilds on its own.
-	// kbcli v0.7.0 remote descriptors are read hot at boot and on every
+	// kbcli v0.8.0 remote descriptors are read hot at boot and on every
 	// settings write, which swaps the engine behind the Service.
 	engineSvc, err := kbengine.OpenWithRemote("", 0, func() (kbremote.Config, kbremote.Secrets) {
 		cfg, sec := kbremote.Load(st)

@@ -493,7 +493,7 @@ func TestR8OutboundModelContentIsMasked(t *testing.T) {
 // R9: the engine dependency is pinned to a published remote version.
 func TestR9NoReplaceDirective(t *testing.T) {
 	_, versions, replaces := moduleRequirements(t, repoGoModPath(t))
-	if replaces != 0 || versions["github.com/ProjAnvil/kbcli/engine"] != "v0.7.0" {
+	if replaces != 0 || versions["github.com/ProjAnvil/kbcli/engine"] != "v0.8.0" {
 		t.Fatalf("go.mod versions = %+v, replaces = %d", versions, replaces)
 	}
 }

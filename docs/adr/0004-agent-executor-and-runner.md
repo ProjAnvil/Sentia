@@ -1,6 +1,6 @@
 # ADR 0004：Agent 执行器选型与独立 runner（claude-agent-sdk-go 为主执行器）
 
-- 状态：已接受
+- 状态：已接受（决策 1 于 2026-12-10 由 `docs/adr/0007-woca-default-coding-executor.md` 覆盖；决策 2/3/4 保留）
 - 日期：2026-11-11
 - 关联：SPEC-AE（`docs/specs/2026-11-11-agent-execution-layer-spec.md` §7 决策 1–3）、ADR 0001–0003、PRD v0.7 B5.5、`docs/investigation/2026-11-10-agent-execution-layer-architecture.md`
 

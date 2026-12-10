@@ -64,13 +64,16 @@ var _ RunStore = (*store.Store)(nil)
 // Runner is the execution-layer orchestration core: a v1 single executor consuming queued pipelines serially
 // (plugin materialization of a pipeline also relies on that seriality — see the premise comment in plugins.go).
 type Runner struct {
-	St        RunStore         // pipeline/event/repo persistence dependency
-	Executor  Executor         // v1 single executor
-	Vault     *secrets.Vault   // decrypts repo access tokens; nil = clone/push without auth
-	DataDir   string           // startup data root: <DataDir>/agent/{worktrees,plugins} and the storageRoot() fallback
-	Interval  time.Duration    // poll interval when idle; <=0 takes 5s
-	Policies  execgov.Provider // execution governance provider; nil uses shipped defaults
-	EventSink execgov.EventSink
+	St       RunStore // pipeline/event/repo persistence dependency
+	Executor Executor // startup fallback when no resolver is wired
+	// ResolveExecutor picks the executor named by pipeline.Executor. When
+	// nil, Runner keeps the v1 single-executor behavior.
+	ResolveExecutor func(name string) (Executor, error)
+	Vault           *secrets.Vault   // decrypts repo access tokens; nil = clone/push without auth
+	DataDir         string           // startup data root: <DataDir>/agent/{worktrees,plugins} and the storageRoot() fallback
+	Interval        time.Duration    // poll interval when idle; <=0 takes 5s
+	Policies        execgov.Provider // execution governance provider; nil uses shipped defaults
+	EventSink       execgov.EventSink
 }
 
 // NewRunner builds a Runner (nil vault clones/pushes without auth).
@@ -153,6 +156,23 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
+	// Per-pipeline executor selection: the pipeline row freezes the engine
+	// chosen at dispatch time. Without a resolver, keep the startup executor.
+	// Resolve before the governance/watchdog goroutines launch so they observe
+	// the final executor (no data race on ex). The fail/yield closures are
+	// defined later, so a resolution error persists failed status inline here.
+	ex := r.Executor
+	if r.ResolveExecutor != nil && p.Executor != "" {
+		resolved, err := r.ResolveExecutor(p.Executor)
+		if err != nil {
+			wrapped := fmt.Errorf("executor %s: %w", p.Executor, err)
+			_ = r.St.UpdatePipelineStatus(p.ID, "failed", "dispatching", wrapped.Error())
+			r.emit(p.ID, "system", "执行失败(dispatching): "+wrapped.Error(), nil)
+			return wrapped
+		}
+		ex = resolved
+	}
+
 	stage := "dispatching"
 	govPolicy := execgov.DefaultConfig().Policy(execgov.KindAgentRun)
 	if r.Policies != nil {
@@ -165,7 +185,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 		Policy: govPolicy,
 		Sink:   r.EventSink,
 		OnTerminate: func(reason execgov.Reason, cause error) {
-			r.Executor.Interrupt(p.ID)
+			ex.Interrupt(p.ID)
 			if cause == nil {
 				cause = errors.New(string(reason))
 			}
@@ -310,7 +330,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 					continue
 				}
 				if cur.Status == "paused" || cur.Status == "cancelled" {
-					r.Executor.Interrupt(p.ID)
+					ex.Interrupt(p.ID)
 					cancel(nil)
 					return
 				}
@@ -328,8 +348,8 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 		"feature_id": p.FeatureID, "repo_id": p.RepoID, "branch": p.BranchName,
 	})
 
-	if ok, reason := r.Executor.Available(); !ok {
-		return fail(fmt.Errorf("executor %s unavailable: %s", r.Executor.Name(), reason))
+	if ok, reason := ex.Available(); !ok {
+		return fail(fmt.Errorf("executor %s unavailable: %s", ex.Name(), reason))
 	}
 	if p.BranchName == "" {
 		return fail(fmt.Errorf("pipeline missing branch_name"))
@@ -426,7 +446,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 		emit("plugin", "插件已物化: "+strings.Join(names, ", "), map[string]any{"plugins": names})
 	}
 
-	res, err := r.Executor.Run(ExecInput{
+	res, err := ex.Run(ExecInput{
 		Ctx:             WithPipelineID(ctx, p.ID), // injected before Run, otherwise Interrupt is a no-op
 		Worktree:        wt.Dir,
 		SystemPrompt:    buildSystemPrompt(p),
@@ -584,6 +604,9 @@ func (r *Runner) sweepWorktrees() {
 		return
 	}
 	for _, id := range ids {
+		// Executor transcripts (pause/resume state) are disposable too; they
+		// live outside the git worktrees so removing them never touches a diff.
+		_ = os.Remove(wocaTranscriptPath(ExecutorTranscriptDir(r.DataDir), id))
 		wtDir := WorktreePath(r.storageRoot(), id)
 		if fi, err := os.Stat(wtDir); err != nil || !fi.IsDir() {
 			continue

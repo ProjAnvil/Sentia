@@ -1130,6 +1130,17 @@ func TestSweepWorktrees(t *testing.T) {
 	mk(1, "success", &old)   // past retention → swept
 	mk(2, "failed", &recent) // inside retention → kept
 	mk(3, "coding", nil)     // live → never touched
+
+	// Executor transcripts (woca pause/resume state) share the same retention.
+	transcriptDir := ExecutorTranscriptDir(env.dataDir)
+	if err := os.MkdirAll(transcriptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 2, 3} {
+		if err := os.WriteFile(wocaTranscriptPath(transcriptDir, id), []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	env.r.sweepWorktrees()
 
 	assertDir := func(id int64, want bool) {
@@ -1144,6 +1155,19 @@ func TestSweepWorktrees(t *testing.T) {
 	assertDir(1, false)
 	assertDir(2, true)
 	assertDir(3, true)
+
+	assertTranscript := func(id int64, want bool) {
+		_, err := os.Stat(wocaTranscriptPath(transcriptDir, id))
+		if want && err != nil {
+			t.Fatalf("transcript %d should exist: %v", id, err)
+		}
+		if !want && err == nil {
+			t.Fatalf("transcript %d should be swept", id)
+		}
+	}
+	assertTranscript(1, false)
+	assertTranscript(2, true)
+	assertTranscript(3, true)
 
 	// retention 0 → nothing is ever removed (manual-inspection mode)
 	env.st.settings["agent.worktree_retention_days"] = "0"

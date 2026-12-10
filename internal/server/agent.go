@@ -18,12 +18,15 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/projanvil/langchain-golang/core/language"
 
 	"sentia/internal/agent"
 	"sentia/internal/errcode"
 	"sentia/internal/gitutil"
+	"sentia/internal/llm"
 	"sentia/internal/logx"
 	"sentia/internal/model"
+	"sentia/internal/perception"
 	"sentia/internal/store"
 )
 
@@ -47,6 +50,13 @@ func (s *Server) mountAgentRoutes(api fiber.Router) {
 	// falls back to a default instance on an empty registry (FindExecutor("claude") always hits), so it is not a valid
 	// idempotency witness; a Server-level flag prevents duplicate registration when Handler() repeats.
 	if !s.agentExecutorsMounted {
+		// woca is the default in-process engine. The Claude CLI executor stays
+		// registered as the fallback selectable in settings.
+		// The API server only probes availability; it never runs an engine,
+		// so it needs no transcript directory.
+		agent.RegisterExecutor(agent.NewWocaExecutor(func() (language.ChatModel, error) {
+			return perception.NewChatModelForFeature(s.St, llm.FeatureChat)
+		}, ""))
 		agent.RegisterExecutor(agent.NewClaudeExecutor(s.St.GetSetting))
 		s.agentExecutorsMounted = true
 	}
@@ -382,9 +392,12 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	if body.FeatureID <= 0 || body.RepoID <= 0 {
 		return bodyErr(c, errors.New("feature_id and repo_id are required and must be positive integers"))
 	}
-	executorName := strings.TrimSpace(body.Executor)
-	if executorName == "" {
-		executorName = "claude"
+	executorName, err := s.effectivePipelineExecutor(body.FeatureID, body.Executor)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	if !store.ValidAgentExecutor(executorName) {
+		return bodyErr(c, fmt.Errorf("unknown executor %q", executorName))
 	}
 
 	// (0) System-requirement shard resolution (§9.4 g): shard reference + repo consistency checks.
@@ -548,6 +561,18 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		fmt.Sprintf("feature=%d repo=%d system_requirement=%d executor=%s branch=%s spec=v%d budget=%.2f",
 			body.FeatureID, body.RepoID, p.SystemRequirementID, executorName, p.BranchName, p.SpecVersion, p.BudgetUSD))
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": p.ID, "system_requirement_id": p.SystemRequirementID})
+}
+
+// effectivePipelineExecutor resolves the engine to freeze on a new pipeline.
+// Precedence: explicit request value > project override > system default. The
+// pipeline row stores the result, so a later settings change never rewrites an
+// already-dispatched run.
+func (s *Server) effectivePipelineExecutor(featureID int64, explicit string) (string, error) {
+	if v := strings.TrimSpace(explicit); v != "" {
+		return v, nil
+	}
+	effective, _, err := s.St.AgentExecutorForProject(s.projectOfFeature(featureID))
+	return effective, err
 }
 
 // resolvePipelineSystemRequirement resolves the system-requirement shard a pipeline references (spec §9.4 g):

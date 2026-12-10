@@ -74,6 +74,10 @@
           </ul>
         </div>
       </div>
+
+      <!-- Coding executor: project administrators override the system default for
+           this project. The card reads its own can_edit flag from the server. -->
+      <AgentExecutorCard class="mt-4" scope="project" :project-id="proj.id" />
     </template>
   </div>
 </template>
@@ -95,6 +99,7 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import KeyBadge from '../ui/KeyBadge.vue'
+import AgentExecutorCard from '../ui/settings/AgentExecutorCard.vue'
 
 const route = useRoute()
 const router = useRouter()

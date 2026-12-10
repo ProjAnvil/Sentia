@@ -202,6 +202,7 @@ func (s *Store) migrateBase() error {
 		// the change outbox, the materialized-file manifest and project settings/schedule.
 		&model.KBBase{}, &model.KBIndex{}, &model.KBChange{},
 		&model.KBMaterialized{}, &model.KBSettings{}, &model.KBSchedule{},
+		&model.AgentSetting{}, // coding executor project overrides
 		&model.LLMProvider{}, &model.LLMProviderBinding{},
 		&model.ExecGovRun{}, &model.ExecGovEvent{}, &model.ExecGovGrant{}, // execution governance runs, events and grants
 	)

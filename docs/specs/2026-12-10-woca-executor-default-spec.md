@@ -1,0 +1,118 @@
+# 编码执行器默认引擎切换规格
+
+- 日期：2026-12-10
+- 状态：已实现
+- 依赖：`github.com/projanvil/woca/engine v0.2.4`（标签 `engine/v0.2.4`，提交 `6fe8eed`）
+- 关联：`docs/adr/0004-agent-executor-and-runner.md`、`docs/adr/0007-woca-default-coding-executor.md`、`docs/investigation/2026-12-09-woca-engine-feature-requests.md`
+
+## 1. 范围
+
+改造对象只有 `agent.run`，即 `POST /api/pipelines` 下发到 `sentia-agent` 的编码执行。
+
+不动 `internal/chatbot`、`internal/perception`、`internal/scvembed`、`internal/workflow`。
+
+## 2. 决策
+
+1. 默认执行器改成 `woca`。`claude` 保留为备选。
+2. 系统设置 `agent.executor` 存系统默认值。值域 `woca` / `claude`。未存或非法值按 `woca`。
+3. 项目覆盖存 `app_agent_settings`。项目值优先于系统值。空项目值表示跟随系统。
+4. `POST /api/pipelines` 的 `body.Executor` 显式值优先。空值时按 `feature.ProjectID` 解析有效值。
+5. `sentia-agent` 进程按 pipeline 的 `Executor` 字段逐个解析执行器。Runner 不再绑定单一 executor。
+6. 进程模型不变。`woca engine` 嵌在 `sentia-agent` 子进程内，不进 API server。ADR 0004 决策 3 保留。
+
+## 3. 引擎映射
+
+`WocaExecutor` 实现 `internal/agent.Executor`。
+
+| Executor 契约 | woca engine v0.2.3 |
+|---|---|
+| `Name()` | `"woca"` |
+| `Available()` | 恒 true。纯 Go，无 CLI 探测 |
+| `Run(ExecInput)` | `engine.New` + `Engine.Session` + `Session.Ask` |
+| `Interrupt(pipelineID)` | `Session.CancelTurn()` |
+| `ExecInput.SystemPrompt` | `engine.StaticPrompt(...)` 作为 `AgentSpec.Prompt` |
+| `ExecInput.UserPrompt` | `Session.Ask(ctx, prompt)` |
+| `ExecInput.Worktree` | `AgentSpec.Workdir` + `WithoutHostImports()` |
+| `ExecInput.MaxTurns` | `LimitsSpec.MaxTurns` |
+| `ExecInput.ResumeSessionID` | `WithThreadID` + `WithTranscript`（见第 3.1 节） |
+| `ExecInput.OnEvent` | 事件流映射：`EventModelDelta` / `EventReasoningDelta` / `EventAssistant` / `EventUser` / `EventToolStart` / `EventToolEnd` / `EventCustom` / `EventInterrupt` |
+| `ExecInput.OnSession` | `Session.ID()` 首轮通知 |
+| `ExecResult` | `EventResult` 的 `Text` / `CostUSD` / `NumTurns` / `Usage` |
+| `ExecInput.Plugins` | `plugins.LoadPlugin(p.Path).MCPSpecs` 汇入 `AgentSpec.MCPServers` |
+
+工具面用 `engine.UseBuiltin()`。编码任务需要 Bash、Read、Write、Edit。`PermissionSpec.Mode` 用 `acceptEdits`。Bash 守卫复用 `canUseToolPolicy` 的判定逻辑，经 `ToolGuard` 实现。
+
+`WithStreamDeltas()` 打开逐 token 事件。`WithEventSink` 把宿主事件桥到 `OnEvent`。`WithoutHostImports()` 关闭 `~/.woca` 与 `~/.claude` 导入，避免 runner 读宿主状态。它只丢弃宿主层；显式传入的 `Plugins`、`MCPServers`、`Prompt` 照常生效。
+
+### 3.1 暂停续跑的 transcript 持久化
+
+`WithThreadID` 只重设会话 ID，不恢复 `Session.history`。v0.2.3 的 engine 核心也不含文件 saver：`CheckpointDir` 单独使用仍是进程内 `MemorySaver`。因此续跑必须用 `WithTranscript`。
+
+实现：每次 `Run` 结束前导出 `Session.Transcript()`，按 pipeline ID 写到 `<dataDir>/agent/transcripts/<id>.json`。下一轮带 `ResumeSessionID` 时读回，经 `WithTranscript` 播种历史。空 transcript 不覆盖已有文件，避免早期失败毁掉续跑状态。文件不在 worktree 内，不进 git diff。`sweepWorktrees` 随 worktree 保留期一起清理。
+
+## 4. 设置与权限
+
+| 端点 | 方法 | 权限 | 作用 |
+|---|---|---|---|
+| `/api/agent/executor` | GET | 登录用户 | 返回系统值、默认值、可选值、`can_edit` |
+| `/api/agent/executor` | PUT | 系统管理员 | 写 `agent.executor` |
+| `/api/projects/:id/agent-executor` | GET | 项目成员或管理员 | 返回系统值、项目值、有效值、来源、`can_edit` |
+| `/api/projects/:id/agent-executor` | PUT | 系统管理员或项目管理员 | 写项目覆盖，空值清除 |
+
+系统管理员判定：`u.IsAdmin || s.St.IsSysAdmin(u)`。
+项目管理员判定：系统管理员或 `s.St.IsProjectAdmin(u, projectID)`。
+
+写操作校验值域。非法值返回 400。审计键 `agent.executor.update`。
+
+两个 GET 端点从通用 `feature:read` 读闸白名单放行，各自执行独立的读权限检查：系统端点要求登录，项目端点要求项目成员或管理员。GET 响应带 `can_edit`，前端不重复实现 RBAC。
+
+## 5. 前端
+
+- 系统级：`web/src/views/settings/General.vue` 新增卡片。下拉 `woca` / `claude`。仅系统管理员可编辑。
+- 项目级：`web/src/views/ProjectDetail.vue` 新增卡片。下拉三值：跟随系统、`woca`、`claude`。仅项目管理员可编辑。
+- 共用组件 `web/src/ui/settings/AgentExecutorCard.vue`。卡片读服务端的 `can_edit` 决定只读或可编辑。
+- API client：`web/src/api/agentExecutor.ts`。
+- i18n：`zh-CN.ts` 与 `en-US.ts` 新增 `settings.agentExecutor.*`；`parity.spec.ts` 加必需键断言。
+
+## 6. 兼容性
+
+- `langchain-golang` 从 v0.16.0 抬到 v0.16.2。`go build ./...` 已通过。
+- `github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176` 保留。
+- `claude` 执行器行为不变。现有 `agent.cli_path` / `agent.model` / `agent.max_budget_usd` 保留。
+- `Executors()` 空注册表时的 fallback 保留 `claude`，避免破坏未注入模型的测试路径。
+
+## 7. 已知限制
+
+- 续跑靠 `<dataDir>/agent/transcripts/<id>.json` 的 transcript 文件。数据目录被清空或迁移未带上该目录时，续跑退化为全新会话。`engine` 核心没有持久 checkpoint saver，interrupt 卡（HITL 暂停）跨进程恢复仍未接。
+- `LimitsSpec` 没有成本上限。`ExecInput.BudgetUSD` 由 `execgov` 在 runner 外层治理，不传给 engine。不计划接入 `WithOutputTokenBudget`：当前无该需求（2026-12-10 决策）。
+- 每任务临时 HOME 与网络白名单仍未实现。ADR 0004 的 P1 安全基线不受本次改造影响。
+- 系统管理员可在设置里把默认改成 `claude`；此时 runner 侧仍需安装 Claude Code CLI。
+
+## 8. 实施顺序
+
+1. `go.mod` 引入 `woca/engine v0.2.3`，bump `langchain-golang v0.16.2`。已验证构建。
+2. RED：`internal/agent/woca_test.go` 覆盖 `Name`、`Available`、事件映射、`Interrupt`。
+3. GREEN：`internal/agent/woca.go`。
+4. RED：设置存储与 API 测试。
+5. GREEN：`model.AgentSetting`、`store/agent_executor_settings.go`、`server/agent_executor_handlers.go`。
+6. 改派发解析与 runner 按 pipeline 解析执行器。`cmd/sentia/agent.go` 注册两个执行器并挂 `ResolveExecutor`。
+7. transcript 持久化，保证暂停续跑恢复会话历史。
+8. 前端组件、API client、i18n、测试。
+9. 全量 `go test ./...`、`go vet ./...`、前端 `vitest` / `vue-tsc` / `vite build`。
+
+## 9. v0.2.3 升级（2026-12-10）
+
+- 依赖抬到 `v0.2.3`（标签 `engine/v0.2.3`，提交 `d1ac291`）。`engine/go.mod` 与 v0.2.2 一致，`langchain-golang v0.16.2` 不变。
+- v0.2.3 修复 `WithoutHostImports()` 下的宿主插件泄漏。v0.2.2 的插件层仍从 `plugins.DefaultRoot()`，即 OS home，加载。v0.2.3 用 `resolveHostEnv(&opts).pluginsRoot()` 取根。无 home 时根为空，插件列表为空。Sentia 的隔离承诺自此成立。
+- 显式输入不受影响。`opts.Plugins` 只喂 `eventObservers`。`opts.MCPServers` 是 `MergeMCPSpecsFrom` 的显式参数。两者都不走 `env.home`。
+- 新增 `WithoutBuiltinTools()` 与 `NoBuiltinTools`：本执行器不启用。`Tools` 显式声明 `engine.UseBuiltin()`，两者互斥。编码任务需要 Bash、Read、Write、Edit。
+- 新增 `MCPServerSpec.Optional`：本执行器不启用。插件 MCP 走 `MCPServers []string` 到 `ConnectMCP`。该路径对连接失败已是告警跳过，不阻断装配。`Optional` 只作用于 `ConnectMCPStructured`。
+- `config.Normalize()` 移除 provider 白名单。宿主注入 `ChatModel` 时 provider 只作标签。校验移到 `BuildModel`。Sentia 无需改代码。
+
+## 10. v0.2.4 与 kbcli v0.8.0 升级（2026-12-11）
+
+- `woca/engine` v0.2.3 → v0.2.4（标签 `engine/v0.2.4`，提交 `6fe8eed`）。顶层 API 无变化。新增 SSE MCP transport：`mcp.NewSSE`、`NewSSEAuth`、`NewSSEAuthHeaders`、`agentbuild.MCPSSE`。`MCPServerSpec` 接受 `sse`。Sentia 走 `MCPServers []string`，无需改代码。
+- `kbcli/engine` v0.7.0 → v0.8.0（标签 `engine/v0.8.0`，提交 `a5493bd`）。该版 `go.mod` 要求 `woca/engine v0.2.3` 与 `langchain-golang v0.16.2`。MVS 取 `v0.2.4`。`langchain-golang` 版本不变。
+- kbcli v0.8.0 新增 `agent/woca.go` 的 `wocaBackend`。装配用 `woca.RunWithMessages`、`WithoutBuiltinTools()`、`HostTool(t, wtools.CatRead)`。`settings.go` 的 `agent` 枚举加 `woca`。`QueryOptions.Agent` 接受 `engine.AgentWoca`。
+- **默认仍是 `react`**：`settings.go` 中 `agent` 的 Default 为 `"react"`。`answer.go` 注释写明 `""` 走 legacy react 路径。Sentia 的 `internal/kb/settings.go` 未覆盖 `agent`，KB 问答仍走 react。切到 woca 需显式设 `settings["agent"] = engine.AgentWoca`。
+- pin 断言同步：`dependency_test.go`（kbcli v0.8.0、woca v0.2.4）、`redlines_test.go` 的 R9（kbcli v0.8.0）。

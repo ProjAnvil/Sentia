@@ -151,7 +151,7 @@ sentia stop
 | 向量 | sqlite-vec，本地哈希 embedder 或配置的 embedding provider |
 | 图谱 | projanvil/vectra |
 | Git | go-git v5 |
-| 知识库 | kbcli engine v0.5.0，作为 Go 库内嵌 |
+| 知识库 | kbcli engine v0.8.0，作为 Go 库内嵌 |
 | LLM | OpenAI 兼容 provider；未配置时规则降级 |
 | 日志 | 中央日志与按组件滚动日志，目录为 `<dataDir>/logs/components/` |
 

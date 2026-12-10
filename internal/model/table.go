@@ -38,6 +38,7 @@ const (
 	TableAppKBMaterialized          = "app_kb_materialized"
 	TableAppKBSchedules             = "app_kb_schedules"
 	TableAppKBSettings              = "app_kb_settings"
+	TableAppAgentSettings           = "app_agent_settings"
 	TableAppKbArchives              = "app_kb_archives"
 	TableAppKbDocs                  = "app_kb_docs"
 	TableAppMaterialDatabases       = "app_material_databases"

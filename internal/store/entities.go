@@ -1665,6 +1665,7 @@ var KnownSettings = map[string]struct {
 	// Execution-layer settings keys (SPEC-AE T10): the constants live in internal/agent/claude.go
 	// (agent.SettingAgentCLIPath etc.). The agent package imports this one; a reverse reference would create
 	// an import cycle, so the same literals are repeated here — rename in both places together.
+	"agent.executor":       {false, "Default Coding Executor"},
 	"agent.cli_path":       {false, "Claude CLI Path"},
 	"agent.model":          {false, "Agent Model"},
 	"agent.max_budget_usd": {false, "Budget per Run (USD)"},

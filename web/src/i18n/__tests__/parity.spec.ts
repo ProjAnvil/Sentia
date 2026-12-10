@@ -53,6 +53,19 @@ const REQUIRED_S4_KEYS = [
   'repo.scv.reposDirLabel', 'repo.scv.errAdd',
 ]
 
+// Coding executor settings card (woca default / claude fallback): both the
+// system card in Settings → General and the project card on ProjectDetail
+// consume these keys; parity alone cannot catch a key missing from both.
+const REQUIRED_AGENT_EXECUTOR_KEYS = [
+  'settings.agentExecutor.legend', 'settings.agentExecutor.hint',
+  'settings.agentExecutor.engineWoca', 'settings.agentExecutor.engineClaude',
+  'settings.agentExecutor.followSystem', 'settings.agentExecutor.selectLabel',
+  'settings.agentExecutor.systemDefault', 'settings.agentExecutor.effective',
+  'settings.agentExecutor.sourceProject', 'settings.agentExecutor.sourceSystem',
+  'settings.agentExecutor.readonlyHint', 'settings.agentExecutor.needProject',
+  'settings.agentExecutor.save', 'settings.agentExecutor.savedToast',
+]
+
 const REQUIRED_PERMISSION_KEYS = [
   'org.permissionsTab', 'org.roleSelectLabel', 'org.roleSelectAria',
   'org.searchPermissionsPlaceholder', 'org.searchPermissionsAria',
@@ -99,6 +112,13 @@ describe('i18n dictionary parity', () => {
 
   it('both dictionaries define every product permission UI key', () => {
     for (const key of REQUIRED_PERMISSION_KEYS) {
+      expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
+      expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
+    }
+  })
+
+  it('both dictionaries define every coding executor settings key', () => {
+    for (const key of REQUIRED_AGENT_EXECUTOR_KEYS) {
       expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
       expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
     }

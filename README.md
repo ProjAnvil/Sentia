@@ -153,7 +153,7 @@ Product terms follow the [docs unification spec](docs/specs/2026-11-20-docs-unif
 | Vectors | sqlite-vec plus a local hash embedder or configured embedding provider |
 | Graph | projanvil/vectra |
 | Git | go-git v5 |
-| KB | kbcli engine v0.5.0 as an embedded Go library |
+| KB | kbcli engine v0.8.0 as an embedded Go library |
 | LLM | OpenAI-compatible provider; rules provide a fallback when absent |
 | Logs | Central log plus per-component rotating logs under `<dataDir>/logs/components/` |
 

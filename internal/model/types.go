@@ -937,7 +937,7 @@ type AgentPipeline struct {
 	PluginSnapshot      string    `json:"plugin_snapshot" gorm:"type:text"` // JSON:[{name,rev,path}]
 	BaseBranch          string    `json:"base_branch"`
 	BranchName          string    `json:"branch_name"` // sentia/feature-{fid}-{ts}
-	Executor            string    `json:"executor"`    // "claude"
+	Executor            string    `json:"executor"`    // frozen at dispatch: "woca" (default) | "claude"
 	RepoHead            string    `json:"repo_head"`   // HEAD at dispatch time
 	SessionID           string    `json:"session_id"`  // CLI session, for pause/resume
 	Status              string    `json:"status"`      // queued|dispatching|coding|testing|reporting|waiting_review|success|failed|paused|cancelled|rejected
@@ -1201,6 +1201,18 @@ type KBSettings struct {
 }
 
 func (KBSettings) TableName() string { return TableAppKBSettings }
+
+// AgentSetting is one project's coding-executor override. An empty Value
+// means the project follows the system default.
+type AgentSetting struct {
+	ProjectID int64     `json:"project_id" gorm:"primaryKey;not null"`
+	Key       string    `json:"key" gorm:"primaryKey;size:128;not null"`
+	Value     string    `json:"value" gorm:"type:text"`
+	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedBy int64     `json:"updated_by"`
+}
+
+func (AgentSetting) TableName() string { return TableAppAgentSettings }
 
 // KBSchedule is one project's directory-index check interval.
 type KBSchedule struct {

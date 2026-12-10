@@ -34,6 +34,10 @@
       </div>
     </div>
 
+    <!-- Coding executor (woca default / claude fallback): system administrators set
+         the org-wide default here. Project administrators override it per project. -->
+    <AgentExecutorCard scope="system" />
+
     <!-- Data directory (D7): the current path is read-only; modification goes only through the
          migration wizard, which moves the subtree before repointing the setting -->
     <div class="card bg-base-100 shadow-sm">
@@ -142,6 +146,7 @@ import { api, errMsg } from '../../api/http'
 import { toast } from '../../ui/feedback'
 import { setLocale } from '../../i18n'
 import AppModal from '../../ui/AppModal.vue'
+import AgentExecutorCard from '../../ui/settings/AgentExecutorCard.vue'
 
 const { t, locale } = useI18n()
 
