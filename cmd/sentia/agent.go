@@ -85,6 +85,10 @@ func agentCmd(dataDir, interval string, once bool) {
 		}
 		return engine.ModelSpec{Provider: "openai", Name: rec.Model}
 	}
+	// Expose defect registration as a host tool inside the coding engine. The
+	// sink writes on behalf of the dispatch; the chat-layer HITL write flow
+	// does not apply to an unattended pipeline.
+	wocaEx.DefectSink = agent.NewDefectSink(st)
 	agent.RegisterExecutor(wocaEx)
 	agent.RegisterExecutor(agent.NewClaudeExecutor(st.GetSetting))
 

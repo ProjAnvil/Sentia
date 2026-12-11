@@ -50,3 +50,5 @@ ADR 0004 决策 1 定 `claude-agent-sdk-golang` 为主执行器。理由有三�
 2026-12-11：依赖抬到 `v0.2.4`（标签 `engine/v0.2.4`，提交 `6fe8eed`），同时接入 `kbcli/engine v0.8.0`。顶层 API 无变化。kbcli 该版内置 woca 后端选项，默认仍为 `react`。详见规格第 10 节。
 
 2026-12-11：依赖抬到 `v0.3.0`（标签 `engine/v0.3.0`，提交 `cdbee4d`）。模型改为显式指定；host 注入 ChatModel 的路径不受校验影响。删除 GLM/DeepSeek provider。`RecursionLimit` 默认改为 200。详见规格第 11 节。
+
+2026-12-11：新增缺陷登记 host tool。`sentia_report_defect` 只对有 sink 与 pipeline 身份的 woca run 开放。`store.CreateAgentDefect` 以 `Source=agent` 落库，按 `(pipeline, title)` 幂等。`UpsertAutoDefect` 加来源过滤，隔离两个自动来源。claude 执行器不受影响。详见规格第 12 节。

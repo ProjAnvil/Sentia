@@ -422,7 +422,7 @@ type Defect struct {
 	Title         string    `json:"title" gorm:"size:255"`
 	Severity      string    `json:"severity" gorm:"size:16"`            // blocker | major | minor
 	Status        string    `json:"status" gorm:"size:16;default:open"` // open | in_progress | fixed | verified | wont_fix
-	Source        string    `json:"source" gorm:"size:16"`              // manual (P1 adds pipeline)
+	Source        string    `json:"source" gorm:"size:16"`              // manual | pipeline (test failure) | agent (coding-agent report)
 	FeatureID     int64     `json:"feature_id" gorm:"index"`
 	RepoID        int64     `json:"repo_id"`                      // optional anchor, 0 = none
 	Description   string    `json:"description" gorm:"type:text"` // fields aligned with TestCase (spec §11 MVP)

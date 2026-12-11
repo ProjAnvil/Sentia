@@ -19,6 +19,7 @@ import (
 	"github.com/projanvil/woca/engine"
 	"github.com/projanvil/woca/engine/config"
 	wocaplugins "github.com/projanvil/woca/engine/plugins"
+	wocatools "github.com/projanvil/woca/engine/tools"
 )
 
 // wocaSession is the narrow surface Run needs. It keeps the executor
@@ -49,6 +50,10 @@ type WocaExecutor struct {
 	// TranscriptDir persists one transcript per pipeline so a paused/resumed
 	// run can seed a fresh engine with WithTranscript. Empty disables it.
 	TranscriptDir string
+	// DefectSink registers the defect-report host tool when non-nil. The
+	// executor omits the tool unless both a sink and a pipeline identity
+	// exist, so every report is anchored to one dispatch.
+	DefectSink DefectSink
 
 	mu     sync.Mutex
 	active map[int64]wocaSession
@@ -211,15 +216,26 @@ func (e *WocaExecutor) Run(in ExecInput) (ExecResult, error) {
 		return ExecResult{}, fmt.Errorf("failed to resolve worktree current branch: %w", err)
 	}
 
+	// Resolve the dispatch identity before assembling the spec: the defect
+	// host tool binds it into its sink at assembly time.
+	pipelineID, hasPipeline := PipelineIDFromContext(in.Ctx)
+
 	maxTurns := in.MaxTurns
 	if maxTurns <= 0 {
 		maxTurns = defaultAgentMaxTurns
+	}
+	toolDecls := []engine.ToolDecl{engine.UseBuiltin()}
+	// CatWrite declares a side-effecting tool; ModeAcceptEdits auto-allows it,
+	// which is what an unattended coding run needs. Without a sink or a
+	// pipeline identity the tool is omitted entirely.
+	if e.DefectSink != nil && hasPipeline {
+		toolDecls = append(toolDecls, engine.HostTool(buildDefectTool(e.DefectSink, pipelineID), wocatools.CatWrite))
 	}
 	spec := engine.AgentSpec{
 		Name:   "sentia-agent",
 		Model:  modelSpec,
 		Prompt: engine.StaticPrompt(in.SystemPrompt),
-		Tools:  []engine.ToolDecl{engine.UseBuiltin()},
+		Tools:  toolDecls,
 		Permission: engine.PermissionSpec{
 			Mode: config.ModeAcceptEdits,
 		},
@@ -230,7 +246,6 @@ func (e *WocaExecutor) Run(in ExecInput) (ExecResult, error) {
 		Plugins:    []engine.Plugin{wocaBashGuard{task: normalizeBranch(taskBranch)}},
 	}
 
-	pipelineID, hasPipeline := PipelineIDFromContext(in.Ctx)
 	var extra []engine.Option
 	if in.ResumeSessionID != "" {
 		extra = append(extra, engine.WithThreadID(in.ResumeSessionID))

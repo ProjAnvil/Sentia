@@ -9,7 +9,7 @@ export interface Defect {
   title: string
   severity: string // blocker | major | minor
   status: string // open | in_progress | fixed | verified | wont_fix
-  source: string // manual (pipeline lands in P1)
+  source: string // manual | pipeline (test failure) | agent (coding-agent report)
   feature_id: number // required > 0 on create/update (§14.5); legacy rows may still read 0
   repo_id: number // 0 = none
   description: string

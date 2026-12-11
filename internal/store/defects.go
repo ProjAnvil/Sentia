@@ -1,11 +1,13 @@
 // defects.go: defect entities (sidebar IA spec §11) — manual CRUD plus the state machine with
-// a per-transition event log, and the P1 pipeline-failure auto-linkage (dedup upsert keyed on
-// pipeline_run_id + test_case_id, see UpsertAutoDefect).
+// a per-transition event log, the P1 pipeline-failure auto-linkage (dedup upsert keyed on
+// pipeline_run_id + test_case_id, see UpsertAutoDefect), and coding-agent reports
+// (see CreateAgentDefect). The three sources never share a dedup key space.
 package store
 
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -20,8 +22,9 @@ var ErrDefectStateInvalid = errors.New("illegal defect state transition")
 // (the uname=system audit precedent) — the auto linkage has no human operator.
 const systemActor = "system"
 
-// CreateDefect inserts a manually filed defect: status starts at open and source is manual
-// (the only MVP source; P1 pipelines will create their own rows with source=pipeline).
+// CreateDefect inserts a manually filed defect: status starts at open and source is manual.
+// Automatic sources (pipeline test failures, coding-agent reports) use their own store
+// methods so they never enter this manual path.
 func (s *Store) CreateDefect(d *model.Defect) error {
 	d.Status = "open"
 	d.Source = "manual"
@@ -242,7 +245,9 @@ func (s *Store) ListDefectEvents(defectID int64) ([]model.DefectEvent, error) {
 // while the row is verified reopens it (one extra event); the replay right after that finds open and
 // no-ops. Errors are returned to the caller (the runner logs them best-effort; linkage never fails a run).
 func (s *Store) UpsertAutoDefect(runID, caseID int64, title, description, preconditions, steps, expected string) error {
-	q := s.db.Model(&model.Defect{}).Where("pipeline_run_id = ?", runID)
+	// Scope the lookup to this source: agent-reported defects share the
+	// pipeline_run_id column but must never absorb a test-failure upsert.
+	q := s.db.Model(&model.Defect{}).Where("pipeline_run_id = ? AND source = ?", runID, "pipeline")
 	if caseID > 0 {
 		q = q.Where("test_case_id = ?", caseID)
 	} else {
@@ -289,6 +294,66 @@ func (s *Store) UpsertAutoDefect(runID, caseID int64, title, description, precon
 	default:
 		return fmt.Errorf("auto defect lookup run %d case %d: %w", runID, caseID, err)
 	}
+}
+
+// agentActor is the actor stamped on defects reported by the coding agent. It
+// is distinct from systemActor (test-failure auto-linkage) and from human
+// usernames, so the defect timeline shows who raised the finding.
+const agentActor = "sentia-agent"
+
+// CreateAgentDefect registers a defect reported by the coding agent through
+// its host tool. The dispatch identity anchors the row to the pipeline's
+// feature and repo. Source=agent keeps it out of the manual and pipeline
+// (test-failure) lanes. Reports are idempotent per (pipeline, title): an
+// agent loop calling the tool twice for one finding must not spam the
+// backlog. Returns the human key (DF0001-style).
+func (s *Store) CreateAgentDefect(pipelineID int64, title, severity, description, steps, expected, preconditions string) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", fmt.Errorf("agent defect: title must not be empty")
+	}
+	switch severity {
+	case "blocker", "major", "minor":
+	case "":
+		severity = "major"
+	default:
+		return "", fmt.Errorf("agent defect: severity %q must be blocker | major | minor", severity)
+	}
+	p, err := s.GetPipeline(pipelineID)
+	if err != nil {
+		return "", fmt.Errorf("agent defect: pipeline %d: %w", pipelineID, err)
+	}
+
+	// Idempotency: one report per (dispatch, title).
+	var existing model.Defect
+	err = s.db.Model(&model.Defect{}).
+		Where("pipeline_run_id = ? AND source = ? AND title = ?", pipelineID, "agent", title).
+		First(&existing).Error
+	if err == nil {
+		return existing.Key, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", fmt.Errorf("agent defect: lookup: %w", err)
+	}
+
+	d := &model.Defect{
+		Title: title, Severity: severity, Status: "open", Source: "agent",
+		FeatureID: p.FeatureID, RepoID: p.RepoID,
+		Description: description, Preconditions: preconditions, Steps: steps, Expected: expected,
+		PipelineRunID: pipelineID, TestCaseID: 0, CreatedBy: agentActor,
+		CreatedAt: Now(), UpdatedAt: Now(),
+	}
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(d).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.DefectEvent{
+			DefectID: d.ID, FromStatus: "", ToStatus: "open", Actor: agentActor, At: Now(),
+		}).Error
+	}); err != nil {
+		return "", fmt.Errorf("agent defect: create: %w", err)
+	}
+	return d.Key, nil
 }
 
 // ---------- 2026-11-19 lifecycle: assignment, rejection, collaboration comments ----------

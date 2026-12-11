@@ -654,7 +654,7 @@ export default {
   defect: {
     severity: { blocker: '阻塞', major: '严重', minor: '一般' },
     status: { open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复', rejected: '已拒绝' },
-    source: { manual: '手动', pipeline: '流水线' },
+    source: { manual: '手动', pipeline: '流水线', agent: '智能体' },
     flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wont_fix: '不予修复' },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
     // Scale-readiness D5: q is now a server param matching the title only (the former

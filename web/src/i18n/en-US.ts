@@ -654,7 +654,7 @@ export default {
   defect: {
     severity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },
     status: { open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix", rejected: 'Rejected' },
-    source: { manual: 'Manual', pipeline: 'Pipeline' },
+    source: { manual: 'Manual', pipeline: 'Pipeline', agent: 'Agent' },
     flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wont_fix: "Won't Fix" },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
     // Scale-readiness D5: q is now a server param matching the title only (the former

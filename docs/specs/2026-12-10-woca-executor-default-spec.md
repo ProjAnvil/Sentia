@@ -129,3 +129,28 @@
   - `agent/stream.go` 合并 reasoning 的 `additional_kwargs`（`reasoning_content` / `reasoning`）。
 - **model profile 已补齐**。`WocaExecutor` 新增 `ModelProfile func() engine.ModelSpec`。`cmd/sentia/agent.go` 用 `llm.ResolveProviderRecord(st, llm.FeatureChat)` 取 `Model`，设 `Provider: "openai"` 与 `Name: rec.Model`。`Run` 把 profile 的字符串字段合并进 `ModelSpec`，保留 host ChatModel 实例。不传 `APIKey`。registry 解析失败返回空 profile，不阻断派发。
 - 验证：`go mod tidy`、`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。`woca_test.go` 新增 `TestWocaExecutorAppliesModelProfile`。
+
+## 12. 缺陷登记 host tool（2026-12-11）
+
+- 目标：把「缺陷登记」开放给 coding agent。chat 层的 `sentia_create_defect` 不适用。无人值守 pipeline 没有 chat user，没有 HITL 确认面，也没有每轮写预算。
+- 新增 `internal/agent/defect_tool.go`：
+  - `DefectDraft` 六个字段：Title、Severity、Description、Steps、Expected、Preconditions。
+  - `DefectSink func(ctx, pipelineID, draft) (key, error)`。`DefectStore` 是窄接口，由 `*store.Store` 隐式满足。`NewDefectSink` 做适配。
+  - `buildDefectTool(sink, pipelineID)` 用 `coretools.NewFunc` 造 `sentia_report_defect`。schema 全字符串，required 为 `title`。
+  - tool 从不返回 error。缺 title、sink 为 nil、sink 失败都转成可操作文本。一次坏报告不中断编码轮次。
+  - pipelineID 在装配时绑进闭包。不依赖 engine 内部的 ctx 传播。
+- `WocaExecutor` 新增 `DefectSink`。`Run` 提前取 `PipelineIDFromContext`，`Tools` 从单个 `UseBuiltin()` 改为 decls 列表：
+  - 有 sink 且有 pipelineID 时追加 `engine.HostTool(..., tools.CatWrite)`。
+  - 否则不注册。缺陷必须锚定到一次派发。
+  - `CatWrite` 在 `ModeAcceptEdits` 下自动放行（v0.3.0 `agent/approval.go:654-661`）。`UseBuiltin()` 与 `HostTool()` 可共存（`spec.go` 的 `toolPlanFor` 分两个 case）。
+- `store.CreateAgentDefect`：
+  - 从 `GetPipeline` 取 FeatureID 与 RepoID。`Source=agent`、`Status=open`、`CreatedBy=sentia-agent`。
+  - severity 默认 `major`，非法值报错。空 title 报错。pipeline 不存在报错。
+  - 按 `(pipeline_run_id, source='agent', title)` 幂等。重复报告返回已有 Key。
+  - 事务里建 `Defect` 与一条 `"" -> open` 的 `DefectEvent`。Key 由 `keys.Register` 的 BeforeCreate 钩子发。
+- `UpsertAutoDefect` 的查询加 `AND source = 'pipeline'`。两个自动来源共享 `pipeline_run_id`。同 title 时不能互相吸收。新增 `TestUpsertAutoDefectIsolatedFromAgentSource`。
+- 前端 i18n 双语加 `defect.source.agent`。`web/src/api/defects.ts` 与 `model.Defect.Source` 注释同步。
+- `cmd/sentia/agent.go` 用 `agent.NewDefectSink(st)` 装配。`internal/server/agent.go` 的实例只做 `Available()` 探测，不设 sink。
+- 真实装配探针 `TestWocaDefectToolRealEngineAssembly` 验证 `UseBuiltin()` + `HostTool()` 在 v0.3.0 下能编译。fake session 不触发 `spec.Compile()`，该测试补上生产路径。
+- 不在 `runnerPreamble` 加使用指引。preamble 会同时发给 claude 执行器，而 claude 没有该 tool。tool 的 description 是模型唯一的使用说明。专用审查 run 会在自己的 prompt 里显式要求登记。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。前端 `vitest` 124 files / 947 tests、`vue-tsc --noEmit` 通过。
