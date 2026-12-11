@@ -142,8 +142,8 @@ github.com/projanvil/scv/engine v0.14.4 h1:Rl3Sd9cu94jyghS8Y5K7xmILKaia6NE9QuRQT
 github.com/projanvil/scv/engine v0.14.4/go.mod h1:tuzag0D8ZGArMcr0kEK+tuRRI4YcbgVF7cjraNfh9w4=
 github.com/projanvil/vectra v0.14.4 h1:M7HL4xwkUFE75yu6J/rAQVnpPkCdz6znXLOnQW5CguE=
 github.com/projanvil/vectra v0.14.4/go.mod h1:brpbmy7yEXGnhzG0yhu2CNBQl9Sc3VTBP9ZagU6zSFM=
-github.com/projanvil/woca/engine v0.2.4 h1:Zxm+vw5SO3nHqHXB61ZhaQ6kW7kXxVINsjp5SSWrS6I=
-github.com/projanvil/woca/engine v0.2.4/go.mod h1:fjJLuOd/7O/Ff1787XtcsDqYrFB4HPeSabujHeG+Z00=
+github.com/projanvil/woca/engine v0.3.0 h1:1/AqBrz2E6umoywAXk9/QeufNd+Q7enMnjZSHF/e3q0=
+github.com/projanvil/woca/engine v0.3.0/go.mod h1:fjJLuOd/7O/Ff1787XtcsDqYrFB4HPeSabujHeG+Z00=
 github.com/redis/go-redis/v9 v9.22.0 h1:laDvpYXTJtZLloinw1fA5Kqd6HAEH2XKxOkG/PDq2F0=
 github.com/redis/go-redis/v9 v9.22.0/go.mod h1:y2g0Wj8rQvuK0ELM+oxSudcLtC09JScs98I/X9gRWY4=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=

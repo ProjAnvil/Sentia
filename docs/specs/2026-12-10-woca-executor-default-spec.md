@@ -2,7 +2,7 @@
 
 - 日期：2026-12-10
 - 状态：已实现
-- 依赖：`github.com/projanvil/woca/engine v0.2.4`（标签 `engine/v0.2.4`，提交 `6fe8eed`）
+- 依赖：`github.com/projanvil/woca/engine v0.3.0`（标签 `engine/v0.3.0`，提交 `cdbee4d`）
 - 关联：`docs/adr/0004-agent-executor-and-runner.md`、`docs/adr/0007-woca-default-coding-executor.md`、`docs/investigation/2026-12-09-woca-engine-feature-requests.md`
 
 ## 1. 范围
@@ -116,3 +116,16 @@
 - kbcli v0.8.0 新增 `agent/woca.go` 的 `wocaBackend`。装配用 `woca.RunWithMessages`、`WithoutBuiltinTools()`、`HostTool(t, wtools.CatRead)`。`settings.go` 的 `agent` 枚举加 `woca`。`QueryOptions.Agent` 接受 `engine.AgentWoca`。
 - **默认仍是 `react`**：`settings.go` 中 `agent` 的 Default 为 `"react"`。`answer.go` 注释写明 `""` 走 legacy react 路径。Sentia 的 `internal/kb/settings.go` 未覆盖 `agent`，KB 问答仍走 react。切到 woca 需显式设 `settings["agent"] = engine.AgentWoca`。
 - pin 断言同步：`dependency_test.go`（kbcli v0.8.0、woca v0.2.4）、`redlines_test.go` 的 R9（kbcli v0.8.0）。
+
+## 11. v0.3.0 升级（2026-12-11）
+
+- `woca/engine` v0.2.4 → v0.3.0（标签 `engine/v0.3.0`，提交 `cdbee4d`）。`engine/go.mod` 与 v0.2.4 一致，`langchain-golang v0.16.2` 不变。
+- **无阻塞性适配**。`Options.buildOptions` 新增校验：未注入 ChatModel 时要求 Provider 与 Name 非空。Sentia 的 `ModelSpec{Model: model}` 带 host-owned ChatModel，校验跳过。`resolveChatConfig` 从 `settings.None{}` 取默认 provider `anthropic`，Model 兜底 `claude-sonnet-4-5`，`config.Normalize()` 通过。
+- 删除 provider：`config.ProviderGLM` / `ProviderDeepSeek`，以及 `settings` 的 GLM/DeepSeek key 与 secret。Sentia 全仓无引用。网关改用标准 provider 加 `--base-url`。
+- 新增 `WithModelSpec`、`DefaultAnthropic`、`DefaultOpenAI`。Sentia 不使用。host 注入模型，provider 字符串只作标签。
+- 行为变化：
+  - `agent.New` 的 `RecursionLimit` 默认 100 → 200。`MaxTurns > 0` 时按下限 `MaxTurns*4+8` 推导。`LimitsSpec.MaxTurns` 成为权威上限。
+  - Max-output-tokens escalator 现在对 `opts.ChatModel != nil` 禁用。v0.2.4 会为 host model 装配 escalator，截断恢复时可能换成 `DefaultAnthropic` 姿态。v0.3.0 修复。
+  - `agent/stream.go` 合并 reasoning 的 `additional_kwargs`（`reasoning_content` / `reasoning`）。
+- **model profile 已补齐**。`WocaExecutor` 新增 `ModelProfile func() engine.ModelSpec`。`cmd/sentia/agent.go` 用 `llm.ResolveProviderRecord(st, llm.FeatureChat)` 取 `Model`，设 `Provider: "openai"` 与 `Name: rec.Model`。`Run` 把 profile 的字符串字段合并进 `ModelSpec`，保留 host ChatModel 实例。不传 `APIKey`。registry 解析失败返回空 profile，不阻断派发。
+- 验证：`go mod tidy`、`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。`woca_test.go` 新增 `TestWocaExecutorAppliesModelProfile`。

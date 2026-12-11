@@ -9,6 +9,10 @@ import (
 	"time"
 
 	"github.com/projanvil/langchain-golang/core/language"
+	"github.com/projanvil/langchain-golang/core/messages"
+	"github.com/projanvil/langchain-golang/core/runnables"
+	"github.com/projanvil/langchain-golang/core/schema"
+	coretools "github.com/projanvil/langchain-golang/core/tools"
 	"github.com/projanvil/woca/engine"
 )
 
@@ -310,5 +314,75 @@ func TestWocaTranscriptFileIsIgnoredWhenNoDirConfigured(t *testing.T) {
 	}
 	if _, err := os.Stat(wocaTranscriptPath("/nonexistent/dir", 1)); !os.IsNotExist(err) {
 		t.Errorf("unexpected transcript file: %v", err)
+	}
+}
+
+// wocaModelProfileStub is a host-owned ChatModel. It verifies that the
+// profile seam labels the model without replacing the instance.
+type wocaModelProfileStub struct{}
+
+var _ language.ChatModel = (*wocaModelProfileStub)(nil)
+
+func (m *wocaModelProfileStub) Invoke(context.Context, []messages.Message, ...runnables.Option) (messages.Message, error) {
+	return messages.AI("ok"), nil
+}
+func (m *wocaModelProfileStub) Batch(context.Context, [][]messages.Message, ...runnables.Option) ([]messages.Message, error) {
+	return []messages.Message{messages.AI("ok")}, nil
+}
+func (m *wocaModelProfileStub) Stream(context.Context, []messages.Message, ...runnables.Option) (runnables.Stream[messages.Message], error) {
+	return runnables.NewSliceStream([]messages.Message{messages.AI("ok")}), nil
+}
+func (m *wocaModelProfileStub) InputSchema() schema.Schema  { return nil }
+func (m *wocaModelProfileStub) OutputSchema() schema.Schema { return nil }
+func (m *wocaModelProfileStub) BindTools([]coretools.Tool) (language.ChatModel, error) {
+	return m, nil
+}
+func (m *wocaModelProfileStub) Capabilities() language.ChatModelCapabilities {
+	return language.ChatModelCapabilities{ToolCalling: true}
+}
+
+func TestWocaExecutorAppliesModelProfile(t *testing.T) {
+	model := &wocaModelProfileStub{}
+	var captured engine.AgentSpec
+	ex := &WocaExecutor{
+		NewModel: func() (language.ChatModel, error) { return model, nil },
+		ModelProfile: func() engine.ModelSpec {
+			return engine.ModelSpec{
+				Provider:      "openai",
+				Name:          "glm-4.6",
+				BaseURL:       "https://gw.example/v1",
+				FallbackModel: "backup",
+				APIKey:        "must-not-leak",
+			}
+		},
+		branchOf: func(string) (string, error) { return "feature/F0001", nil },
+		newSession: func(_ context.Context, spec engine.AgentSpec, _ ...engine.Option) (wocaSession, error) {
+			captured = spec
+			return &fakeWocaSession{id: "p1", events: []engine.Event{
+				{Type: engine.EventResult, Result: &engine.Result{Subtype: "success"}},
+			}}, nil
+		},
+	}
+
+	if _, err := ex.Run(ExecInput{Ctx: context.Background(), Worktree: "/tmp/wt"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if captured.Model.Provider != "openai" {
+		t.Errorf("Provider = %q, want openai", captured.Model.Provider)
+	}
+	if captured.Model.Name != "glm-4.6" {
+		t.Errorf("Name = %q, want glm-4.6", captured.Model.Name)
+	}
+	if captured.Model.BaseURL != "https://gw.example/v1" {
+		t.Errorf("BaseURL = %q, want gateway URL", captured.Model.BaseURL)
+	}
+	if captured.Model.FallbackModel != "backup" {
+		t.Errorf("FallbackModel = %q, want backup", captured.Model.FallbackModel)
+	}
+	if captured.Model.APIKey != "" {
+		t.Error("APIKey must not be forwarded from the profile")
+	}
+	if captured.Model.Model != model {
+		t.Error("host ChatModel instance was replaced")
 	}
 }

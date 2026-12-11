@@ -31,11 +31,16 @@ type wocaSession interface {
 	Close() error
 }
 
-// WocaExecutor drives one coding task through engine v0.2.3.
+// WocaExecutor drives one coding task through engine v0.3.0.
 type WocaExecutor struct {
 	// NewModel builds the host ChatModel per run. The provider registry
 	// stays the single source of model credentials.
 	NewModel func() (language.ChatModel, error)
+	// ModelProfile labels that model for the engine's explicit-model
+	// contract (v0.3.0). The strings are informational: the host owns the
+	// instance. An empty profile keeps the engine's defaults and never
+	// blocks a run. Never populate APIKey here.
+	ModelProfile func() engine.ModelSpec
 	// newSession is the assembly seam. Tests inject a fake session.
 	newSession func(ctx context.Context, spec engine.AgentSpec, extra ...engine.Option) (wocaSession, error)
 	// branchOf resolves the task branch for the Bash guard. Tests inject
@@ -188,6 +193,14 @@ func (e *WocaExecutor) Run(in ExecInput) (ExecResult, error) {
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("woca model assembly failed: %w", err)
 	}
+	modelSpec := engine.ModelSpec{Model: model}
+	if e.ModelProfile != nil {
+		profile := e.ModelProfile()
+		modelSpec.Name = profile.Name
+		modelSpec.Provider = profile.Provider
+		modelSpec.BaseURL = profile.BaseURL
+		modelSpec.FallbackModel = profile.FallbackModel
+	}
 
 	branchOf := e.branchOf
 	if branchOf == nil {
@@ -204,7 +217,7 @@ func (e *WocaExecutor) Run(in ExecInput) (ExecResult, error) {
 	}
 	spec := engine.AgentSpec{
 		Name:   "sentia-agent",
-		Model:  engine.ModelSpec{Model: model},
+		Model:  modelSpec,
 		Prompt: engine.StaticPrompt(in.SystemPrompt),
 		Tools:  []engine.ToolDecl{engine.UseBuiltin()},
 		Permission: engine.PermissionSpec{

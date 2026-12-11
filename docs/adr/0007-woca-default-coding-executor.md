@@ -48,3 +48,5 @@ ADR 0004 决策 1 定 `claude-agent-sdk-golang` 为主执行器。理由有三�
 2026-12-10：依赖抬到 `v0.2.3`（标签 `engine/v0.2.3`，提交 `d1ac291`）。决策不变。v0.2.3 修复 `WithoutHostImports()` 下的宿主插件泄漏。新增的 `WithoutBuiltinTools()` 与 `MCPServerSpec.Optional` 不适用于本执行器。详见规格第 9 节。
 
 2026-12-11：依赖抬到 `v0.2.4`（标签 `engine/v0.2.4`，提交 `6fe8eed`），同时接入 `kbcli/engine v0.8.0`。顶层 API 无变化。kbcli 该版内置 woca 后端选项，默认仍为 `react`。详见规格第 10 节。
+
+2026-12-11：依赖抬到 `v0.3.0`（标签 `engine/v0.3.0`，提交 `cdbee4d`）。模型改为显式指定；host 注入 ChatModel 的路径不受校验影响。删除 GLM/DeepSeek provider。`RecursionLimit` 默认改为 200。详见规格第 11 节。

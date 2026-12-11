@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/projanvil/langchain-golang/core/language"
+	"github.com/projanvil/woca/engine"
 
 	"sentia/internal/agent"
 	"sentia/internal/execgov"
@@ -71,9 +72,20 @@ func agentCmd(dataDir, interval string, once bool) {
 	// CLI executor stays registered as the settings-selectable fallback. Each
 	// pipeline row freezes its executor at dispatch time and the Runner resolves
 	// it per pipeline via FindExecutor.
-	agent.RegisterExecutor(agent.NewWocaExecutor(func() (language.ChatModel, error) {
+	wocaEx := agent.NewWocaExecutor(func() (language.ChatModel, error) {
 		return perception.NewChatModelForFeature(st, llm.FeatureChat)
-	}, agent.ExecutorTranscriptDir(dataDir)))
+	}, agent.ExecutorTranscriptDir(dataDir))
+	// v0.3.0 requires an explicit provider/model. Label the host-owned
+	// instance with the registry's OpenAI-compatible descriptor so prompt
+	// labels and thinking detection use the real model name. Never pass Key.
+	wocaEx.ModelProfile = func() engine.ModelSpec {
+		rec, err := llm.ResolveProviderRecord(st, llm.FeatureChat)
+		if err != nil {
+			return engine.ModelSpec{}
+		}
+		return engine.ModelSpec{Provider: "openai", Name: rec.Model}
+	}
+	agent.RegisterExecutor(wocaEx)
 	agent.RegisterExecutor(agent.NewClaudeExecutor(st.GetSetting))
 
 	// Availability is runtime state: startup logs one probe line per executor
