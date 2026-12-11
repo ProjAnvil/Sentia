@@ -2,6 +2,8 @@ data/*.db*
 data/
 web/node_modules/
 web/dist/
+# Never commit a nested copy of the embedded SPA bundle (overlay-build residue).
+internal/webui/dist/dist/
 bin/
 e2e/node_modules/
 web/.e2e-data/
