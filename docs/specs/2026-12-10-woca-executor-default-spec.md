@@ -182,3 +182,13 @@
 - `CodeEditor.vue`：新增 `revealLine`。`revealLineInCenter` + `setPosition`，并用 `createDecorationsCollection` 加 `.code-jump-line` 整行高亮。只读模式没有 cursor 行高亮，装饰是唯一标记。
 - 已知限制：浏览器读本地副本 **HEAD**，不按 `head_sha` 取证。草稿卡展示 `base_sha` / `head_sha` 并注明这一点。按 `head_sha` 读取需要给 file API 加 `rev` 参数（`git show <sha>:<path>`），属后端改动，本期不做。
 - 验证：`vitest` 128 files / 973 tests、`vue-tsc --noEmit`、`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。刷新 `internal/webui/dist`（overlay，不删旧 hash 资产）。
+
+## 15. 代码缺陷自动审查开关（2026-12-11）
+
+- 位置：Settings → General，紧跟 `AgentExecutorCard`。该页已有 org-wide 派发执行器设置，同一 RBAC 面，无需新增 menu_registry 项。系统级，不做项目覆盖。
+- 键 `agent.auto_review`，存 `sys_core_settings`，值域 `1` / `0`，默认 `0`（关）。`store.AgentAutoReviewEnabled()` 只认 `1`，未知值读为关。
+- `GET/PUT /api/agent/auto-review` 返回 `{enabled, default, can_edit}`。PUT 要 `is_admin` 或 `IsSysAdmin`。GET 只要登录，已加入通用 `feature:read` 闸白名单。
+- 通用 `PUT /api/settings` 加值域校验，防止绕过专用端点写非法值。
+- `handlePipelineReview` 的 approve 分支读开关，开启时记 `pipeline.review.auto_review.requested` 审计。Phase 0 无 run 派发器，审计是唯一读取点与未来接线锚点。findings 仍按 D1 进草稿，人工确认后才成为正式缺陷。
+- 前端 `AgentAutoReviewCard.vue` 即时生效：toggle 触发 PUT，失败回滚，成功 toast。`can_edit` 由服务端下发。i18n 双语加 `settings.agentAutoReview.*` 与 parity 必填键。
+- 验证：Go build/vet/test 全绿；`vitest` 129 files / 978 tests；`vue-tsc --noEmit` 通过。刷新 `internal/webui/dist`（overlay 排除嵌套 `dist/`）。

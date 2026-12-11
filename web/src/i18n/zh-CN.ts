@@ -1591,6 +1591,17 @@ export default {
       save: '保存',
       savedToast: '已保存',
     },
+    // Automatic code defect review switch on Settings → General.
+    agentAutoReview: {
+      legend: '代码缺陷自动审查',
+      hint: '人工审核通过后，由审查 agent 自动检索代码缺陷。结果先进草稿，人工确认后才成为正式缺陷。',
+      toggleAria: '代码缺陷自动审查开关',
+      on: '已开启',
+      off: '已关闭',
+      readonlyHint: '仅系统管理员可修改。',
+      scopeHint: '开关为系统级设置，作用于全部项目。当前审查 run 的派发尚未接线。',
+      savedToast: '已保存',
+    },
     // Settings → System → Self Maintenance → Index Maintenance: the sense loop keeps
     // repo indexes fresh; the key stays repo.senseIntervalMinutes for compatibility.
     indexMaintenance: {

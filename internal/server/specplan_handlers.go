@@ -304,6 +304,12 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
 			"agent.executor must be one of "+strings.Join(store.AgentExecutorOptions(), ", "))
 	}
+	// Auto-review switch guard: the generic settings PUT must not bypass the
+	// owned endpoint's 0/1 value domain.
+	if body.Key == store.SettingAgentAutoReview && !store.ValidAutoReviewValue(body.Value) {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"agent.auto_review must be 0 or 1")
+	}
 	// Embedding provider enum guard (rembed spec §7): llm.embed_provider accepts
 	// only {local, rembed}; anything else is rejected before it reaches the store.
 	// Empty stays legal (clears the key, downstream wiring falls back to local).

@@ -38,6 +38,9 @@
          the org-wide default here. Project administrators override it per project. -->
     <AgentExecutorCard scope="system" />
 
+    <!-- Org-wide switch for agent-driven code defect review after human approval. -->
+    <AgentAutoReviewCard />
+
     <!-- Data directory (D7): the current path is read-only; modification goes only through the
          migration wizard, which moves the subtree before repointing the setting -->
     <div class="card bg-base-100 shadow-sm">
@@ -147,6 +150,7 @@ import { toast } from '../../ui/feedback'
 import { setLocale } from '../../i18n'
 import AppModal from '../../ui/AppModal.vue'
 import AgentExecutorCard from '../../ui/settings/AgentExecutorCard.vue'
+import AgentAutoReviewCard from '../../ui/settings/AgentAutoReviewCard.vue'
 
 const { t, locale } = useI18n()
 

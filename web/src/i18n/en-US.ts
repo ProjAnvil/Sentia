@@ -1592,6 +1592,17 @@ export default {
       save: 'Save',
       savedToast: 'Saved',
     },
+    // Automatic code defect review switch on Settings → General.
+    agentAutoReview: {
+      legend: 'Automatic Code Defect Review',
+      hint: 'After a human approves the code, a review agent scans for code defects. Findings enter drafts first and become formal defects only after human confirmation.',
+      toggleAria: 'Automatic code defect review switch',
+      on: 'On',
+      off: 'Off',
+      readonlyHint: 'Only system administrators can change this.',
+      scopeHint: 'This is a system-wide switch for all projects. Review-run dispatch is not wired yet.',
+      savedToast: 'Saved',
+    },
     // Settings → System → Self Maintenance → Index Maintenance: the sense loop keeps
     // repo indexes fresh; the key stays repo.senseIntervalMinutes for compatibility.
     indexMaintenance: {

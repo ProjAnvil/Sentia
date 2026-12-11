@@ -369,7 +369,7 @@ func (s *Server) Handler() *fiber.App {
 		// the effective engine, only admins may change it. The generic
 		// feature:read gate must not hide the settings card from a project_admin
 		// that lacks feature:read (the materials-only role).
-		if p == "/api/agent/executor" ||
+		if p == "/api/agent/executor" || p == "/api/agent/auto-review" ||
 			(strings.HasPrefix(p, "/api/projects/") && strings.HasSuffix(p, "/agent-executor")) {
 			return c.Next()
 		}
@@ -770,6 +770,8 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/audit", s.handleAudit)
 
 	// Coding executor settings: system default plus per-project overrides.
+	api.Get("/agent/auto-review", s.handleGetAgentAutoReview)
+	api.Put("/agent/auto-review", s.handlePutAgentAutoReview)
 	api.Get("/agent/executor", s.handleGetAgentExecutor)
 	api.Put("/agent/executor", s.handlePutAgentExecutor)
 	api.Get("/projects/:id/agent-executor", s.handleGetProjectAgentExecutor)

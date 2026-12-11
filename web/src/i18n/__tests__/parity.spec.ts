@@ -84,6 +84,14 @@ const REQUIRED_DEFECT_DRAFT_KEYS = [
   'defectDrafts.repoId', 'defectDrafts.headSha', 'defectDrafts.baseSha',
 ]
 
+// Automatic code defect review switch on Settings → General.
+const REQUIRED_AGENT_AUTO_REVIEW_KEYS = [
+  'settings.agentAutoReview.legend', 'settings.agentAutoReview.hint',
+  'settings.agentAutoReview.toggleAria', 'settings.agentAutoReview.on',
+  'settings.agentAutoReview.off', 'settings.agentAutoReview.readonlyHint',
+  'settings.agentAutoReview.scopeHint', 'settings.agentAutoReview.savedToast',
+]
+
 const REQUIRED_PERMISSION_KEYS = [
   'org.permissionsTab', 'org.roleSelectLabel', 'org.roleSelectAria',
   'org.searchPermissionsPlaceholder', 'org.searchPermissionsAria',
@@ -137,6 +145,13 @@ describe('i18n dictionary parity', () => {
 
   it('both dictionaries define every coding executor settings key', () => {
     for (const key of REQUIRED_AGENT_EXECUTOR_KEYS) {
+      expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
+      expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
+    }
+  })
+
+  it('both dictionaries define every automatic review switch key', () => {
+    for (const key of REQUIRED_AGENT_AUTO_REVIEW_KEYS) {
       expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
       expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
     }

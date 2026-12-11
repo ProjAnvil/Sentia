@@ -774,6 +774,13 @@ func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 		return s.conflictErr(c, err)
 	}
 	if body.Approve {
+		// Org-wide auto-review switch lives in sys_core_settings. Phase 0 has no
+		// run dispatcher yet: the approval gate records the request so dispatch,
+		// when wired, has exactly one place to hook in. Findings still enter
+		// drafts and need human confirmation (review decision D1).
+		if s.St.AgentAutoReviewEnabled() {
+			s.St.Audit(u.ID, u.Name, "pipeline.review.auto_review.requested", "pipeline", id, "")
+		}
 		if err := s.St.AdvanceFeature(p.FeatureID, "in_test", u.Name, u.ID); err != nil {
 			// Coded exit: compound success — the review verdict is committed, only
 			// the feature advance failed: 500 PIPELINE_STAGE_ADVANCE_FAILED per
