@@ -23,12 +23,12 @@ test.describe('功能详情', () => {
     // human-key cutover: nested key route; an unresolvable fkey is the same 404 contract
     await page.goto('/projects/P0001/features/F999999')
 
-    // 后端 404 → useAsyncPage notFound → NotFoundState（role=alert）
+    // backend 404 -> useAsyncPage notFound -> NotFoundState (role=alert)
     const notFound = page.getByRole('alert').filter({ hasText: '找不到该业务需求' })
     await expect(notFound).toBeVisible()
     await expect(notFound).toContainText('该业务需求可能已被删除，或链接不正确。')
 
-    // 返回列表：跳转 /features（冷开嵌套路由已采纳 project，列表 URL 随行携带），列表页展示 demo 功能
+    // back to list: jump to /features (cold-open nested route already adopted project, so the list URL carries it), list page shows the demo feature
     await notFound.getByRole('link', { name: '返回业务需求列表' }).click()
     await expect(page).toHaveURL(/\/features\?project=P\d+$/)
     await expect(page.locator('header span.font-semibold')).toHaveText('业务需求')
@@ -37,18 +37,18 @@ test.describe('功能详情', () => {
 
   test('面包屑：功能链接可见、当前项 aria-current，点击回功能列表', async ({ page }) => {
     await login(page, PM)
-    // 从功能列表进入 demo 功能详情（不硬编码 id，与 confirm-dialog.spec 同路径）
+    // enter the demo feature detail from the feature list (no hardcoded id, same path as confirm-dialog.spec)
     await page.goto('/features')
     await page.getByRole('row', { name: /查看业务需求 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
 
-    // daisyUI breadcrumbs：首项「功能」链接 + 当前项 li（#id 标题）aria-current="page"
+    // daisyUI breadcrumbs: first item is the feature link + current item li (#id title) with aria-current="page"
     const crumbs = page.locator('.breadcrumbs')
     await expect(crumbs.getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
     await expect(crumbs.locator('li[aria-current="page"]')).toContainText(/对公账户余额查询/)
 
     await crumbs.getByRole('link', { name: '业务需求', exact: true }).click()
-    // 列表页 URL 同步 ?project=<key>（百仓规模化 P0：URL 记忆当前项目）
+    // the list page URL syncs ?project=<key> (hundred-repo scale P0: URL remembers the current project)
     await expect(page).toHaveURL(/\/features\?project=P\d+$/)
   })
 
@@ -60,13 +60,13 @@ test.describe('功能详情', () => {
     await page.getByRole('row', { name: /查看业务需求 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
 
-    // spec tab（默认）：唯一分片组即默认组（spec 只挂系统需求分片），编辑入口直接可见
-    // 进入编辑并改动草稿（tablist 工具条上的编辑按钮，区别于需求行的编辑）
+    // spec tab (default): the only shard group is the default group (spec attaches only to system requirement shards), edit entry visible directly
+    // enter edit and change the draft (edit button on the tablist toolbar, distinct from the requirement row edit)
     const toolbar = page.getByRole('tablist').locator('../..') // tablist → overflow 盒 → 工具条
     await toolbar.getByRole('button', { name: '编辑', exact: true }).click()
     await fillMd(page, '# e2e-fd-dirty-route-leave-marker', 'md-editor-spec')
 
-    // 侧栏离开 → confirmDialog；取消后留在功能详情且草稿原样
+    // leaving via the sidebar -> confirmDialog; cancel stays on the feature detail with the draft intact
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '业务需求', exact: true }).click()
     const dlg = page.locator('dialog.modal[open]')
     await expect(dlg).toContainText('未保存')
@@ -83,7 +83,7 @@ test.describe('功能详情', () => {
     const h = await authHeaders(page)
     const title = `${SPEC_E2E_PREFIX} ${Date.now()}`
 
-    // demo: feature「对公账户余额查询」+ repo core-banking (system-requirements.spec seeding pattern)
+    // demo: feature "corporate account balance query" + repo core-banking (system-requirements.spec seeding pattern)
     const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     const feature = feats.find((f: any) => f.title === '对公账户余额查询')
     expect(feature).toBeTruthy()
@@ -125,7 +125,7 @@ test.describe('功能详情', () => {
 
       // exit compare first (compareMode also hides the edit entry): specs hang on shards
       // only, so the shard group is directly editable (no read-only whole-doc group)
-      // (scope to the tab toolbar — the requirements table carries its own 编辑 buttons)
+      // (scope to the tab toolbar; the requirements table has its own edit buttons)
       await page.getByRole('button', { name: '退出对比', exact: true }).click()
       const toolbar = page.getByRole('tablist').locator('../..') // tablist → overflow box → toolbar
       await expect(toolbar.getByRole('button', { name: '编辑', exact: true })).toBeVisible()

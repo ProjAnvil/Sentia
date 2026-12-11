@@ -1,7 +1,7 @@
-// 项目 owner 裁决（2026-11-20）：项目内容/配置仅 owner(+sysadmin) 可改；职能负责人
-// （product/development/testing/operations）是成员行上的 designation，走项目 overlay 授
-// template:write。PM=demo 项目 owner；DEV2=无 designation 的 member 对照。负责人指派后
-// 恢复清空，避免污染后续 spec（workers=1 串行）。
+// project owner ruling (2026-11-20): only owner (+sysadmin) can change project content/config; functional leads
+// (product/development/testing/operations) are designations on member rows and go through the project overlay grant
+// template:write. PM = demo project owner; DEV2 = member control with no designation. After lead assignment
+// restore by clearing, to avoid polluting later specs (workers=1 serial).
 import { test, expect } from '@playwright/test'
 import { login, authHeaders, unwrap, PM, QA2, DEV2 } from './helpers'
 
@@ -13,7 +13,7 @@ async function demoProject(page: any): Promise<any> {
   return proj
 }
 
-// qa2 的成员行 id 走项目成员表（owner 可读；不依赖 /users 的权限面）。
+// qa2 member row id comes from the project member table (owner can read; no dependency on the /users permission surface).
 async function qa2ID(page: any, projectID: number): Promise<number> {
   const h = await authHeaders(page)
   const members = await page.request.get(`/api/projects/${projectID}/members`, { headers: h }).then(unwrap)
@@ -28,13 +28,13 @@ test.describe('项目 owner 与职能负责人', () => {
     const proj = await demoProject(page)
     const h = await authHeaders(page)
 
-    // 1) 项目内容 PUT：owner 200（同值幂等写，不改演示世界）；member 403。
+    // 1) Project content PUT: owner 200 (idempotent same-value write, leaves the demo world unchanged); member 403.
     const same = { name: proj.name, description: proj.description, group_name: proj.group_name }
     const putOk = await page.request.put(`/api/projects/${proj.id}`, { headers: h, data: same })
     expect(putOk.status()).toBe(200)
 
-    // 2) 成员弹窗：负责人列存在；把 QA2（member、无 designation）指派为 测试负责人。
-    // 行内按钮已移除：勾选项目行 → 批量栏「成员」（2026-12-07 多选交互裁决）。
+    // 2) Member dialog: the owner column exists; assign QA2 (member, no designation) as test lead.
+    // inline buttons removed: select the project row -> "Members" in the bulk bar (2026-12-07 multi-select ruling).
     await page.goto('/materials/projects')
     const row = page.getByRole('row', { name: proj.name })
     await row.getByRole('checkbox').click()
@@ -46,13 +46,13 @@ test.describe('项目 owner 与职能负责人', () => {
     await qa2Lead.selectOption('testing')
     await expect(dlg.getByText('已将 陈思远 设为 测试负责人')).toBeVisible()
 
-    // 3) 指派即时生效：QA2 的菜单出现 templates（implicit lead overlay）。
+    // 3) Assignment takes effect immediately: QA2 menu gains templates (implicit lead overlay).
     await login(page, QA2)
     const h2 = await authHeaders(page)
     const keys = await page.request.get('/api/menus', { headers: h2 }).then(unwrap).then((ms: any[]) => ms.map((m) => m.key))
     expect(keys).toContain('templates')
 
-    // 4) 恢复：owner 清空 designation → QA2 菜单收回 templates。
+    // 4) Restore: owner clears designation -> QA2 menu loses templates.
     await login(page, PM)
     await page.goto('/materials/projects')
     await row.getByRole('checkbox').click()
@@ -72,14 +72,14 @@ test.describe('项目 owner 与职能负责人', () => {
     await page.goto('/materials/projects')
     const row = page.getByRole('row', { name: proj.name })
     await row.getByRole('checkbox').click()
-    // 非 owner：批量栏的「编辑」保持 btn-disabled（DeniedButton denied 语义）。
+    // non-owner: the "Edit" in the bulk bar stays btn-disabled (DeniedButton denied semantics).
     await expect(page.getByTestId('proj-bulk-edit')).toHaveClass(/btn-disabled/)
 
     const put = await page.request.put(`/api/projects/${proj.id}`, {
       headers: h, data: { name: proj.name, description: proj.description, group_name: proj.group_name },
     })
     expect(put.status()).toBe(403)
-    // 指派接口同样 owner-only：member（无 designation）403。
+    // interface assignment is also owner-only: member (no designation) gets 403.
     const lead = await page.request.put(`/api/projects/${proj.id}/members/1/lead`, {
       headers: h, data: { lead_group: 'development' },
     })

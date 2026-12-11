@@ -56,3 +56,5 @@ ADR 0004 决策 1 定 `claude-agent-sdk-golang` 为主执行器。理由有三�
 2026-12-11：落地审核通过后审查的 Phase 0。新增 `sentia_draft_defect` host tool 与 `DefectDraft` 草稿表，findings 先进草稿由人工确认。`WocaExecutor.ReviewMode` 用 `ModeReadOnly` + 显式 allow 放行草稿 tool，仓库保持只读。新增 `ReviewRun` 与 `ResultHead`。未派发 run，未接扫描器。详见规格第 13 节。
 
 2026-12-11：草稿证据卡片可跳转代码库。前端新增 `/defects/drafts` 人工确认页与 `?path=&line=` 深链；`RepoBrowser` 自动打开文件，`CodeEditor` 高亮目标行。证据地址是代码库相对路径，读 `repoRoot(id)` 的本地副本 HEAD，不按 `head_sha` 取证。ADR 0005 的主分支只读约束不变。详见规格第 14 节。
+
+2026-12-11：依赖抬到 `v0.4.0`（标签 `engine/v0.4.0`，提交 `16f48e0`）。顶层 API 不变，Sentia 无功能性适配。v0.4.0 让 `Use("Skill")` 选择 skills 入口点，并让 `Complete` 拒绝 session-plane 选项；本执行器只用 `UseBuiltin()` + `HostTool()`，不调用 `Complete`。默认工具层逐字节不变。决策不变。详见规格第 16 节。

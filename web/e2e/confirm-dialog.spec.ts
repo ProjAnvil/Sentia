@@ -4,7 +4,7 @@ import { login, PM } from './helpers'
 test.describe('危险确认弹窗（状态推进）', () => {
   test.beforeEach(async ({ page }) => {
     await login(page, PM)
-    // 从功能列表进入 demo 功能详情（不硬编码 id）
+    // enter the demo feature detail from the feature list (no hardcoded id)
     await page.goto('/features')
     await page.getByRole('row', { name: /查看业务需求 F\d+ 对公账户余额查询/ }).click()
     await expect(page.getByRole('heading', { name: /对公账户余额查询/ })).toBeVisible()
@@ -13,7 +13,7 @@ test.describe('危险确认弹窗（状态推进）', () => {
   async function openAdvanceDialog(page: import('@playwright/test').Page) {
     const select = page.locator('select.select-sm.w-44')
     const optionCount = await select.locator('option').count()
-    // 状态机走完（released）后无目标状态可选：跳过（demo 数据为 draft，正常总有下一步）
+    // state machine finished (released), so no target state is selectable: skip (demo data is draft, normally there is always a next step)
     test.skip(optionCount <= 1, '功能状态已达终点，无可推进目标')
     await select.selectOption({ index: 1 }) // 第一个非占位选项
     await page.getByRole('button', { name: /推进到「/ }).click()
@@ -24,16 +24,16 @@ test.describe('危险确认弹窗（状态推进）', () => {
   }
 
   test('打开后焦点在取消键，Esc 关闭且不执行动作', async ({ page }) => {
-    // 监听推进请求（Esc/取消路径均不得发出）
+    // watch advance requests (Esc / cancel paths must not send any)
     const posts: string[] = []
     page.on('request', (r) => {
       if (r.url().includes('/advance')) posts.push(r.url())
     })
 
     const dialog = await openAdvanceDialog(page)
-    // 焦点默认落在「取消」（安全默认，回车不会误确认危险操作）
+    // focus defaults to Cancel (safe default; Enter does not accidentally confirm a dangerous action)
     await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused()
-    // 确认键是危险色
+    // the confirm key uses the danger tone
     await expect(dialog.getByRole('button', { name: '确认推进' })).toHaveClass(/btn-error/)
 
     await page.keyboard.press('Escape')
@@ -47,13 +47,13 @@ test.describe('危险确认弹窗（状态推进）', () => {
       if (r.url().includes('/advance')) posts.push(r.url())
     })
 
-    // 取消路径
+    // cancel path
     let dialog = await openAdvanceDialog(page)
     await dialog.getByRole('button', { name: '取消' }).click()
     await expect(dialog).toHaveCount(0)
     expect(posts).toEqual([])
 
-    // 确认路径：POST /features/:id/advance 发出 + 成功 toast
+    // confirm path: POST /features/:id/advance is sent + success toast
     dialog = await openAdvanceDialog(page)
     await dialog.getByRole('button', { name: '确认推进' }).click()
     await expect

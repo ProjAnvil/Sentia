@@ -7,7 +7,7 @@ This document is informational, is not legal advice, and is not a complete compl
 | Component | Version / source in repository | License family | Basis |
 | --- | --- | --- | --- |
 | Claude Agent SDK for Go (`github.com/ProjAnvil/claude-agent-sdk-golang`) | v0.2.176 | MIT | Go module cache `LICENSE` |
-| woca engine (`github.com/projanvil/woca/engine`) | v0.3.0 | MIT | Go module cache `LICENSE` |
+| woca engine (`github.com/projanvil/woca/engine`) | v0.4.0 | MIT | Go module cache `LICENSE` |
 | kbcli engine (`github.com/ProjAnvil/kbcli/engine`) | v0.8.0 | MIT | Go module cache `LICENSE` |
 | Knot (`github.com/ProjAnvil/knot/backend`, `github.com/ProjAnvil/knot/models`) | v0.1.1, v1.1.1 | MIT | Go module cache `LICENSE` in each module |
 | langchain-golang (`github.com/projanvil/langchain-golang`) | v0.16.2 | MIT | Go module cache `LICENSE` |

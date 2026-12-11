@@ -235,12 +235,12 @@ func TestPushBranchNoTokenLeak(t *testing.T) {
 				t.Errorf("PushBranch error leaks raw token: %s", msg)
 			}
 			if pushURL, ok := withTokenAuth(remoteURL, tc.token); ok && strings.Contains(msg, pushURL) {
-				t.Errorf("PushBranch error leaks pushURL (含百分号编码 token): %s", msg)
+				t.Errorf("PushBranch error leaks pushURL (contains percent-encoded token): %s", msg)
 			}
 			// Fallback: the x-access-token credential segment must be masked wholesale as ****.
 			for _, m := range regexp.MustCompile(`x-access-token:[^@]*@`).FindAllString(msg, -1) {
 				if m != "x-access-token:****@" {
-					t.Errorf("PushBranch error 未脱敏凭证段 %q: %s", m, msg)
+					t.Errorf("PushBranch error did not redact credential segment %q: %s", m, msg)
 				}
 			}
 			if !strings.Contains(msg, branch) {
@@ -342,7 +342,7 @@ func TestScrubToken(t *testing.T) {
 				t.Errorf("scrubToken leaks raw token: %s", got)
 			}
 			if strings.Contains(got, pushURL) {
-				t.Errorf("scrubToken leaks pushURL (含百分号编码 token): %s", got)
+				t.Errorf("scrubToken leaks pushURL (contains percent-encoded token): %s", got)
 			}
 			for _, m := range regexp.MustCompile(`x-access-token:[^@]*@`).FindAllString(got, -1) {
 				if m != "x-access-token:****@" {

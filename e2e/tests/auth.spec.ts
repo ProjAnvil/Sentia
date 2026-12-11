@@ -37,14 +37,14 @@ test.describe('登录流程', () => {
     const resp = await respPromise
     expect(resp.status()).toBe(200)
     await expect(page).toHaveURL(/\/$/)
-    // 侧边栏导航与用户区（sidebar IA 批次：用户区/退出移入侧栏 footer，菜单项 功能（Feature）→业务需求）
+    // sidebar nav and user area (sidebar IA batch: user area / logout moved into sidebar footer; menu item Feature -> Business requirement)
     await expect(page.locator('aside nav.menu')).toBeVisible()
     await expect(page.locator('aside nav.menu a', { hasText: '业务需求' })).toBeVisible()
     await expect(page.locator('header span.font-semibold')).toHaveText('仪表盘')
     await expect(page.locator('aside').getByText('退出')).toBeVisible()
-    // 用户区显示当前用户名（PM demo 用户为林晓岚，zhcn 实名花名册批次）
+    // the user area shows the current user name (PM demo user is Lin Xiaolan, zhcn real-name roster batch)
     await expect(page.locator('aside').getByText('林晓岚')).toBeVisible()
-    // LLM 徽标仅对可配置角色（llm:write，如 admin）显示，PM 无此徽标——admin 侧断言移至「退出登录」用例
+    // The LLM badge is shown only to configurable roles (llm:write, e.g. admin); PM has no badge; the admin-side assertion moves to the logout case
     await expect(page.locator('header button', { hasText: 'LLM' })).toHaveCount(0)
     await expectNoErrors(errors)
   })
@@ -52,9 +52,9 @@ test.describe('登录流程', () => {
   test('退出登录：回到登录页且 token 清除', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
-    // admin（llm:write）在 header 可见 LLM 状态徽标（降级容忍：success 或 warning 均可）
+    // admin (llm:write) sees the LLM status badge in the header (degradation tolerant: success or warning both pass)
     await expect(page.locator('header button', { hasText: 'LLM' })).toBeVisible()
-    // sidebar IA 批次：退出按钮从 header 移入侧栏 footer
+    // sidebar IA batch: the logout button moved from the header into the sidebar footer
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/auth/logout'))
     await page.getByRole('button', { name: '退出', exact: true }).click()
     await respPromise

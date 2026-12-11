@@ -62,17 +62,17 @@ func TestDiscoverSubRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 2 {
-		t.Fatalf("期望发现 2 个仓库（alpha/gamma），实际 %d: %+v", len(got), got)
+		t.Fatalf("want to discover 2 repos (alpha/gamma), got %d: %+v", len(got), got)
 	}
 	a, g := got[0], got[1]
 	if a.Name != "alpha" || a.RemoteURL != "https://github.com/acme/alpha" || a.IsRoot {
-		t.Fatalf("alpha 字段不符: %+v", a)
+		t.Fatalf("alpha fields mismatch: %+v", a)
 	}
 	if a.Branch == "" || a.Head == "" || a.LastCommit == "" {
-		t.Fatalf("有提交的仓库应带 branch/head/last_commit: %+v", a)
+		t.Fatalf("a repo with commits should carry branch/head/last_commit: %+v", a)
 	}
 	if g.Name != "gamma" || g.RemoteURL != "" || g.Branch != "" || g.Head != "" {
-		t.Fatalf("空仓库应字段留空仍列出: %+v", g)
+		t.Fatalf("an empty repo should still be listed with empty fields: %+v", g)
 	}
 }
 
@@ -84,10 +84,10 @@ func TestDiscoverRootRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || !got[0].IsRoot || got[0].Name != filepath.Base(root) {
-		t.Fatalf("根目录仓库应返回单条 IsRoot: %+v", got)
+		t.Fatalf("root repo should return a single IsRoot row: %+v", got)
 	}
 	if got[0].RemoteURL != "git@github.com:acme/mono.git" {
-		t.Fatalf("remote 不符: %+v", got[0])
+		t.Fatalf("remote mismatch: %+v", got[0])
 	}
 }
 
@@ -98,7 +98,7 @@ func TestDiscoverNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 0 {
-		t.Fatalf("无 git 仓库应返回空: %+v", got)
+		t.Fatalf("no git repos should return empty: %+v", got)
 	}
 }
 
@@ -118,7 +118,7 @@ func TestDiscoverFallbackRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].RemoteURL != "https://github.com/acme/up" {
-		t.Fatalf("无 origin 应回退第一个 remote: %+v", got)
+		t.Fatalf("no origin should fall back to the first remote: %+v", got)
 	}
 }
 
@@ -128,17 +128,17 @@ func TestExpandPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, err := ExpandPath("~/proj"); err != nil || got != filepath.Join(home, "proj") {
-		t.Fatalf("~ 展开: %q %v", got, err)
+		t.Fatalf("~ expansion: %q %v", got, err)
 	}
 	if got, err := ExpandPath("~"); err != nil || got != home {
-		t.Fatalf("~ 单独: %q %v", got, err)
+		t.Fatalf("~ alone: %q %v", got, err)
 	}
 	if _, err := ExpandPath("  "); err == nil {
-		t.Fatal("空路径应报错")
+		t.Fatal("an empty path should fail")
 	}
 	abs, err := ExpandPath("rel/dir")
 	if err != nil || !filepath.IsAbs(abs) {
-		t.Fatalf("相对路径应转绝对: %q %v", abs, err)
+		t.Fatalf("a relative path should become absolute: %q %v", abs, err)
 	}
 }
 
@@ -156,10 +156,10 @@ func TestNormalize(t *testing.T) {
 	root := t.TempDir()
 	got := NormalizeLocalPath(root + "/")
 	if got != root && !strings.HasPrefix(got, "/private") {
-		t.Fatalf("NormalizeLocalPath 尾斜杠应归一: %q vs %q", got, root)
+		t.Fatalf("NormalizeLocalPath should normalize a trailing slash: %q vs %q", got, root)
 	}
 	if NormalizeLocalPath("") == "" {
-		t.Fatal("空路径不应归一为空串")
+		t.Fatal("an empty path should not normalize to an empty string")
 	}
 }
 
@@ -187,16 +187,16 @@ func TestDiscoverMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 2 {
-		t.Fatalf("构建标志目录应被识别，实际 %d: %+v", len(got), got)
+		t.Fatalf("build-marker directories should be recognized, got %d: %+v", len(got), got)
 	}
 	if got[0].Name != "gopkg" || got[0].Stack != "Go" || got[0].HasGit {
-		t.Fatalf("gopkg 字段不符: %+v", got[0])
+		t.Fatalf("gopkg fields mismatch: %+v", got[0])
 	}
 	if got[0].Head != "" || got[0].Branch != "" {
-		t.Fatalf("非 git 目录不应有 HEAD: %+v", got[0])
+		t.Fatalf("a non-git directory should not have HEAD: %+v", got[0])
 	}
 	if got[1].Stack != "Node" {
-		t.Fatalf("nodepkg 应标 Node: %+v", got[1])
+		t.Fatalf("nodepkg should be marked Node: %+v", got[1])
 	}
 }
 
@@ -209,7 +209,7 @@ func TestDiscoverMarkerRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || !got[0].IsRoot || got[0].Stack != "Maven" || got[0].HasGit {
-		t.Fatalf("标志根目录识别不符: %+v", got)
+		t.Fatalf("marker root detection mismatch: %+v", got)
 	}
 }
 
@@ -223,7 +223,7 @@ func TestDiscoverStackPriority(t *testing.T) {
 	touch(t, filepath.Join(d, "uv.lock"))
 	got, _ := DiscoverRepos(root, 1)
 	if got[0].Stack != "uv" {
-		t.Fatalf("uv.lock 应优先于 package.json: %+v", got[0])
+		t.Fatalf("uv.lock should win over package.json: %+v", got[0])
 	}
 }
 
@@ -233,11 +233,11 @@ func TestDiscoverRecursive(t *testing.T) {
 	initRepo(t, deep, true, "") // second-level depth
 	got, err := DiscoverRepos(root, 1)
 	if err != nil || len(got) != 0 {
-		t.Fatalf("depth=1 不应发现二级仓库: %+v %v", got, err)
+		t.Fatalf("depth=1 should not discover second-level repos: %+v %v", got, err)
 	}
 	got, err = DiscoverRepos(root, 2)
 	if err != nil || len(got) != 1 || got[0].Name != "y" {
-		t.Fatalf("depth=2 应发现二级仓库: %+v %v", got, err)
+		t.Fatalf("depth=2 should discover second-level repos: %+v %v", got, err)
 	}
 }
 
@@ -250,7 +250,7 @@ func TestDiscoverNoDescendIntoProject(t *testing.T) {
 	touch(t, filepath.Join(repo, "cmd", "go.mod"))
 	got, err := DiscoverRepos(root, 3)
 	if err != nil || len(got) != 1 || got[0].Name != "mono" {
-		t.Fatalf("项目目录内部不应下钻: %+v %v", got, err)
+		t.Fatalf("should not drill into a project directory: %+v %v", got, err)
 	}
 }
 
@@ -265,7 +265,7 @@ func TestDiscoverSkipsVendored(t *testing.T) {
 	touch(t, filepath.Join(pkg, "node_modules", "lib", "package.json"))
 	got, err := DiscoverRepos(root, 3)
 	if err != nil || len(got) != 1 || got[0].Name != "app" {
-		t.Fatalf("依赖目录应跳过: %+v %v", got, err)
+		t.Fatalf("dependency directories should be skipped: %+v %v", got, err)
 	}
 }
 
@@ -297,16 +297,16 @@ func TestProjectIdentityCoexistence(t *testing.T) {
 			t.Fatalf("depth=%d: %v", depth, err)
 		}
 		if len(got) != 3 {
-			t.Fatalf("depth=%d: 多标志共存应各目录恰一条（共 3），实际 %d: %+v", depth, len(got), got)
+			t.Fatalf("depth=%d: multiple markers should give exactly one row per directory (3 total), got %d: %+v", depth, len(got), got)
 		}
 		seen := map[string]bool{}
 		for _, it := range got {
 			if seen[it.Path] {
-				t.Fatalf("depth=%d: 路径重复登记 %s", depth, it.Path)
+				t.Fatalf("depth=%d: duplicate path registration %s", depth, it.Path)
 			}
 			seen[it.Path] = true
 			if strings.Contains(it.Path, filepath.Join(c, "sub")) {
-				t.Fatalf("depth=%d: 标志项目内部嵌套标志不应单列: %s", depth, it.Path)
+				t.Fatalf("depth=%d: nested markers inside a marker project should not be listed separately: %s", depth, it.Path)
 			}
 		}
 		byName := map[string]DiscoveredRepo{}
@@ -315,17 +315,17 @@ func TestProjectIdentityCoexistence(t *testing.T) {
 		}
 		fa := byName["fullstack"]
 		if !fa.HasGit || fa.Stack != "Go" || fa.RemoteURL != "https://example.com/acme/fullstack.git" {
-			t.Fatalf("depth=%d: fullstack 应为 git+Go（go.mod 优先于 gradle/node）: %+v", depth, fa)
+			t.Fatalf("depth=%d: fullstack should be git+Go (go.mod wins over gradle/node): %+v", depth, fa)
 		}
 		if fa.Head == "" || fa.Branch == "" {
-			t.Fatalf("depth=%d: git 元数据缺失: %+v", depth, fa)
+			t.Fatalf("depth=%d: git metadata missing: %+v", depth, fa)
 		}
 		jb := byName["jvm"]
 		if jb.HasGit || jb.Stack != "Maven" || jb.Head != "" {
-			t.Fatalf("depth=%d: jvm 应为非 git+Maven（pom 优先于 gradle.kts）: %+v", depth, jb)
+			t.Fatalf("depth=%d: jvm should be non-git+Maven (pom wins over gradle.kts): %+v", depth, jb)
 		}
 		if ne := byName["nest"]; ne.HasGit || ne.Stack != "Go" {
-			t.Fatalf("depth=%d: nest 应为非 git+Go: %+v", depth, ne)
+			t.Fatalf("depth=%d: nest should be non-git+Go: %+v", depth, ne)
 		}
 	}
 }
@@ -363,7 +363,7 @@ func TestStackPriorityMatrix(t *testing.T) {
 	}
 	for _, c := range cases {
 		if byName[c.dir] != c.want {
-			t.Fatalf("%s: 期望 stack=%s 实际=%s", c.dir, c.want, byName[c.dir])
+			t.Fatalf("%s: want stack=%s got=%s", c.dir, c.want, byName[c.dir])
 		}
 	}
 }

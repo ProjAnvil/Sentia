@@ -60,7 +60,7 @@ func TestResolvePluginRevPinsHead(t *testing.T) {
 	src := t.TempDir()
 	head := mustMarketplaceRepo(t, src)
 	if len(head) != 40 {
-		t.Fatalf("测试前置：源仓 HEAD 应为 40 位 hash, got %q", head)
+		t.Fatalf("test precondition: source repo HEAD should be a 40-char hash, got %q", head)
 	}
 	s := &Server{DataDir: t.TempDir()}
 	reg := &model.PluginRegistry{ID: 7, Name: "local-market", GitURL: src}
@@ -71,7 +71,7 @@ func TestResolvePluginRevPinsHead(t *testing.T) {
 			t.Fatalf("resolvePluginRev(%q): %v", rev, err)
 		}
 		if got != head {
-			t.Fatalf("resolvePluginRev(%q) = %q, want 源仓 HEAD hash %q", rev, got, head)
+			t.Fatalf("resolvePluginRev(%q) = %q, want the source repo HEAD hash %q", rev, got, head)
 		}
 	}
 	hash40 := strings.Repeat("a", 40)
@@ -81,7 +81,7 @@ func TestResolvePluginRevPinsHead(t *testing.T) {
 			t.Fatalf("resolvePluginRev(%q): %v", rev, err)
 		}
 		if got != rev {
-			t.Fatalf("显式 rev（hash/tag）应原样落库: got %q want %q", got, rev)
+			t.Fatalf("an explicit rev (hash/tag) should be stored verbatim: got %q want %q", got, rev)
 		}
 	}
 }
@@ -96,10 +96,10 @@ func TestResolvePluginRevCloneFailure(t *testing.T) {
 	}
 	_, err := s.resolvePluginRev(reg, "HEAD")
 	if err == nil {
-		t.Fatal("克隆不存在的源应报错")
+		t.Fatal("cloning a missing source should fail")
 	}
 	if !strings.Contains(err.Error(), "failed to clone registry source") {
-		t.Fatalf("错误应带克隆失败原因, got %v", err)
+		t.Fatalf("error should carry the clone failure reason, got %v", err)
 	}
 }
 
@@ -120,7 +120,7 @@ func TestCloneRegistryTempUniqueDirs(t *testing.T) {
 			defer wg.Done()
 			d, err := s.cloneRegistryTemp(reg)
 			if err != nil {
-				t.Errorf("并发 clone #%d: %v", i, err)
+				t.Errorf("concurrent clone #%d: %v", i, err)
 				return
 			}
 			dirs[i] = d
@@ -131,14 +131,14 @@ func TestCloneRegistryTempUniqueDirs(t *testing.T) {
 	seen := map[string]bool{}
 	for i, d := range dirs {
 		if d == "" {
-			t.Fatalf("并发 clone #%d 未返回目录", i)
+			t.Fatalf("concurrent clone #%d did not return a directory", i)
 		}
 		defer os.RemoveAll(d)
 		if !strings.HasPrefix(filepath.Base(d), "registry-3-") {
-			t.Fatalf("临时目录名应带 registry id 前缀: %q", filepath.Base(d))
+			t.Fatalf("temp directory name should carry the registry id prefix: %q", filepath.Base(d))
 		}
 		if seen[d] {
-			t.Fatalf("临时目录应唯一, 重复: %s", d)
+			t.Fatalf("temp directory should be unique, duplicate: %s", d)
 		}
 		seen[d] = true
 	}

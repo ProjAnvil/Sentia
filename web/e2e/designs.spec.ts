@@ -1,7 +1,7 @@
-// 设计物料 v2（Task 7）：枚举/数据库设计页——中文创建 + JSON 校验 + 切英文文案变化；
-// 数据库设计改为「多选 + 一组确认/拒绝」：草稿行不再有逐条按钮，批量确认走
-// /designs/confirm-batch，批量拒绝串行走逐条 reject。
-// 既有坑：page.request 不共享 localStorage 的 Bearer token，须 authHeaders 手工附加。
+// design material v2 (Task 7): enum/database design pages; Chinese create + JSON validation + English copy change on switch;
+// database design changed to "multi-select + one confirm/reject": draft rows no longer have per-row buttons; bulk confirm uses
+// /designs/confirm-batch; batch reject runs serial per-item reject.
+// known pitfall: page.request does not share the localStorage Bearer token, so authHeaders must be attached manually.
 import { test, expect } from '@playwright/test'
 import { login, DEV, authHeaders, unwrap } from './helpers'
 
@@ -10,7 +10,7 @@ test.describe('设计页（枚举/库表）', () => {
     await login(page, DEV)
     await page.goto('/design/enum')
 
-    // 侧栏菜单出现（menu_registry seed + 前端 MENU_PATHS 映射）
+    // sidebar menu appears (menu_registry seed + frontend MENU_PATHS mapping)
     await expect(page.locator('nav a', { hasText: '枚举设计' })).toBeVisible()
 
     const stamp = Date.now()
@@ -19,7 +19,7 @@ test.describe('设计页（枚举/库表）', () => {
     const dlg = page.locator('dialog[open]')
     await expect(dlg).toBeVisible()
 
-    // 必填 + 非法 JSON：保存被拦（JSON.parse 校验），弹窗不关
+    // required + invalid JSON: save is blocked (JSON.parse validation), dialog stays open
     await dlg.locator('input.input').first().fill(`账户状态-${stamp}`)
     await dlg.locator('input.input').nth(1).fill(code)
     await dlg.locator('textarea').nth(1).fill('{"ACTIVE": 1')
@@ -27,7 +27,7 @@ test.describe('设计页（枚举/库表）', () => {
     await expect(dlg.getByText('JSON 格式不正确')).toBeVisible()
     await expect(dlg).toBeVisible()
 
-    // 改为合法 JSON → 保存成功 → 行可见，人工录入默认已确认
+    // change to valid JSON -> save succeeds -> row visible; manual entry is confirmed by default
     await dlg.locator('textarea').nth(1).fill('{"ACTIVE": 1, "FROZEN": 2}')
     await dlg.getByRole('button', { name: '保存' }).click()
     await expect(dlg).toHaveCount(0)
@@ -36,8 +36,8 @@ test.describe('设计页（枚举/库表）', () => {
     await expect(row).toBeVisible()
     await expect(row.locator('.badge', { hasText: '已确认' })).toBeVisible()
 
-    // 切英文：菜单 + 页面文案即时变化（i18n 字典 zh/en 同键集）。
-    // 语言选择迁入设置·通用分区（2026-11-13 §C）：radio 行 endonym 文案稳定，选中即生效；切完回到本页断言。
+    // switch to English: menus + page copy change instantly (i18n dictionary zh/en share the same key set).
+    // language selection moved into settings / general (2026-11-13 section C): radio row endonym copy is stable and takes effect on selection; return to this page to assert.
     await page.goto('/settings/general')
     await page.getByRole('radio', { name: 'English' }).check()
     await page.goto('/design/enum')
@@ -51,7 +51,7 @@ test.describe('设计页（枚举/库表）', () => {
     await login(page, DEV)
     const headers = await authHeaders(page)
 
-    // API 造草稿：POST 显式带 status=draft / source=ai（人工创建默认 confirmed/manual）
+    // API creates a draft: POST explicitly carries status=draft / source=ai (manual creation defaults to confirmed/manual)
     const repos = await page.request.get('/api/repos', { headers }).then(unwrap)
     expect(repos.length).toBeGreaterThan(0)
     const stamp = Date.now()
@@ -81,7 +81,7 @@ test.describe('设计页（枚举/库表）', () => {
       (els) => els.map((el) => Math.round(el.getBoundingClientRect().top)),
     )
     expect(new Set(badgeTops).size).toBe(1)
-    // 逐条确认/拒绝已移除，两个动作收敛到批量操作栏
+    // per-row confirm/reject removed; both actions moved to the bulk action bar
     await expect(row.getByRole('button', { name: '确认', exact: true })).toHaveCount(0)
     await expect(row.getByRole('button', { name: '拒绝', exact: true })).toHaveCount(0)
 
@@ -91,7 +91,7 @@ test.describe('设计页（枚举/库表）', () => {
     await expect(bar).toContainText('已选 1')
     await bar.locator('[data-testid="db-bulk-confirm"]').click()
 
-    // 草稿 badge 消失、状态变已确认（DEFINES 图谱边无可视 UI，以行 status 为准）
+    // the draft badge disappears and state becomes confirmed (DEFINES graph edges have no visible UI, so use the row status)
     await expect(row.locator('.badge', { hasText: '已确认' })).toBeVisible()
     await expect(row.locator('.badge', { hasText: '草稿' })).toHaveCount(0)
     const confirmedTops = await row.locator('td').nth(5).locator('.badge').evaluateAll(

@@ -63,7 +63,7 @@ func firstDefect(t *testing.T, s *Store) model.Defect {
 		t.Fatal(err)
 	}
 	if len(got) != 1 {
-		t.Fatalf("缺陷数 = %d, want 1", len(got))
+		t.Fatalf("defect count = %d, want 1", len(got))
 	}
 	return got[0]
 }
@@ -95,27 +95,27 @@ func TestUpsertAutoDefectCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 1 {
-		t.Fatalf("应建 1 条缺陷, got %d", len(got))
+		t.Fatalf("should create 1 defect, got %d", len(got))
 	}
 	d := got[0]
 	if d.Source != "pipeline" || d.Severity != "major" || d.Status != "open" {
-		t.Fatalf("默认字段 source/severity/status = %s/%s/%s, want pipeline/major/open", d.Source, d.Severity, d.Status)
+		t.Fatalf("default fields source/severity/status = %s/%s/%s, want pipeline/major/open", d.Source, d.Severity, d.Status)
 	}
 	if d.FeatureID != p.FeatureID || d.RepoID != p.RepoID {
-		t.Fatalf("feature/repo 应取自 pipeline 行, got %d/%d want %d/%d", d.FeatureID, d.RepoID, p.FeatureID, p.RepoID)
+		t.Fatalf("feature/repo should come from the pipeline row, got %d/%d want %d/%d", d.FeatureID, d.RepoID, p.FeatureID, p.RepoID)
 	}
 	if d.PipelineRunID != p.ID || d.TestCaseID != 0 {
-		t.Fatalf("去重键列 pipeline_run_id/test_case_id = %d/%d, want %d/0", d.PipelineRunID, d.TestCaseID, p.ID)
+		t.Fatalf("dedup key columns pipeline_run_id/test_case_id = %d/%d, want %d/0", d.PipelineRunID, d.TestCaseID, p.ID)
 	}
 	if d.CreatedBy != "system" {
 		t.Fatalf("created_by = %q, want system", d.CreatedBy)
 	}
 	if d.Title != title || d.Description != "流水线 #1 测试阶段用例失败" {
-		t.Fatalf("title/description 透传失败: %q / %q", d.Title, d.Description)
+		t.Fatalf("title/description pass-through failed: %q / %q", d.Title, d.Description)
 	}
 	evs := defectEventTuples(t, s, d.ID)
 	if len(evs) != 1 || evs[0] != [3]string{"", "open", "system"} {
-		t.Fatalf("建缺陷事件应为 1 条 (\"\" -> open, system), got %v", evs)
+		t.Fatalf("defect-created event should be 1 row (\"\" -> open, system), got %v", evs)
 	}
 }
 
@@ -136,13 +136,13 @@ func TestUpsertAutoDefectDedup(t *testing.T) {
 				t.Fatal(err)
 			}
 			if n := countDefects(t, s); n != 1 {
-				t.Fatalf("去重失败: 缺陷数 = %d, want 1", n)
+				t.Fatalf("dedup failed: defect count = %d, want 1", n)
 			}
 			if got := firstDefect(t, s).Status; got != status {
-				t.Fatalf("status 被改动: %q, want %q", got, status)
+				t.Fatalf("status was changed: %q, want %q", got, status)
 			}
 			if evs := defectEventTuples(t, s, d.ID); len(evs) != 1 {
-				t.Fatalf("不应新增事件, got %v", evs)
+				t.Fatalf("should not add events, got %v", evs)
 			}
 		})
 	}
@@ -164,13 +164,13 @@ func TestUpsertAutoDefectReopenVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := firstDefect(t, s).Status; got != "open" {
-		t.Fatalf("verified 重开失败: status = %q, want open", got)
+		t.Fatalf("verified reopen failed: status = %q, want open", got)
 	}
 	want := [][3]string{{"", "open", "system"}, {"verified", "open", "system"}}
 	if evs := defectEventTuples(t, s, d.ID); len(evs) != 2 {
-		t.Fatalf("重开应有 2 条事件, got %v", evs)
+		t.Fatalf("reopen should have 2 events, got %v", evs)
 	} else if evs[1] != want[1] {
-		t.Fatalf("重开事件 = %v, want %v", evs[1], want[1])
+		t.Fatalf("reopen event = %v, want %v", evs[1], want[1])
 	}
 
 	// Replay right after the reopen: status is open -> dedup no-op, still two events.
@@ -178,10 +178,10 @@ func TestUpsertAutoDefectReopenVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 	if evs := defectEventTuples(t, s, d.ID); len(evs) != 2 {
-		t.Fatalf("重开后的同 run 重放应 no-op, got %v", evs)
+		t.Fatalf("after reopen, replaying the same run should be a no-op, got %v", evs)
 	}
 	if n := countDefects(t, s); n != 1 {
-		t.Fatalf("重放不应新建缺陷, got %d", n)
+		t.Fatalf("replay should not create a new defect, got %d", n)
 	}
 }
 
@@ -200,10 +200,10 @@ func TestUpsertAutoDefectWontFixUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := firstDefect(t, s).Status; got != "wont_fix" {
-		t.Fatalf("wont_fix 被自动改动: %q", got)
+		t.Fatalf("wont_fix was changed automatically: %q", got)
 	}
 	if evs := defectEventTuples(t, s, d.ID); len(evs) != 1 {
-		t.Fatalf("wont_fix 不应新增事件, got %v", evs)
+		t.Fatalf("wont_fix should not add events, got %v", evs)
 	}
 }
 
@@ -218,11 +218,11 @@ func TestUpsertAutoDefectReplayIdempotent(t *testing.T) {
 		}
 	}
 	if n := countDefects(t, s); n != 1 {
-		t.Fatalf("同 run 重放 3 次应只有 1 条缺陷, got %d", n)
+		t.Fatalf("replaying the same run 3 times should yield only 1 defect, got %d", n)
 	}
 	d := firstDefect(t, s)
 	if evs := defectEventTuples(t, s, d.ID); len(evs) != 1 {
-		t.Fatalf("同 run 重放不应重复事件, got %v", evs)
+		t.Fatalf("replaying the same run should not duplicate events, got %v", evs)
 	}
 }
 
@@ -248,7 +248,7 @@ func TestUpsertAutoDefectPerCaseDiscrimination(t *testing.T) {
 		}
 	}
 	if n := countDefects(t, s); n != 3 {
-		t.Fatalf("3 个失败用例应各建 1 条缺陷, got %d", n)
+		t.Fatalf("3 failed cases should create 1 defect each, got %d", n)
 	}
 	all, err := s.ListDefects("", "", 0, 0)
 	if err != nil {
@@ -256,7 +256,7 @@ func TestUpsertAutoDefectPerCaseDiscrimination(t *testing.T) {
 	}
 	for _, d := range all {
 		if evs := defectEventTuples(t, s, d.ID); len(evs) != 1 {
-			t.Fatalf("缺陷 %d 事件数 = %d, want 1", d.ID, len(evs))
+			t.Fatalf("defect %d event count = %d, want 1", d.ID, len(evs))
 		}
 	}
 }
@@ -266,10 +266,10 @@ func TestUpsertAutoDefectPerCaseDiscrimination(t *testing.T) {
 func TestUpsertAutoDefectMissingRun(t *testing.T) {
 	s := openDefectStore(t)
 	if err := s.UpsertAutoDefect(9999, 0, "[自动] 用例 TestA 失败", "d", "", "", ""); err == nil {
-		t.Fatal("pipeline 不存在应报错")
+		t.Fatal("missing pipeline should fail")
 	}
 	if n := countDefects(t, s); n != 0 {
-		t.Fatalf("不应落任何缺陷, got %d", n)
+		t.Fatalf("should not create any defect, got %d", n)
 	}
 }
 
@@ -284,7 +284,7 @@ func TestUpsertAutoDefectReproductionPassthrough(t *testing.T) {
 	}
 	d := firstDefect(t, s)
 	if d.Preconditions != "pre-cond" || d.Steps != "step-1" || d.Expected != "expected-x" {
-		t.Fatalf("复现三段透传失败: %+v", d)
+		t.Fatalf("reproducing the three-stage pass-through failed: %+v", d)
 	}
 	if d.TestCaseID != 3 {
 		t.Fatalf("test_case_id = %d, want 3", d.TestCaseID)

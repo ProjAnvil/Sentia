@@ -12,7 +12,7 @@ test.describe('移动端 375px 冒烟', () => {
     await login(page, ADMIN)
     await page.goto('/settings/general')
 
-    // <md 子导航：同一 settingsSections aria-label，横向滚动条（overflow-x-auto）而非左栏
+    // <md subnav: same settingsSections aria-label, horizontal scrolling (overflow-x-auto) instead of a left column
     const subNav = page.getByRole('navigation', { name: '设置分区' })
     await expect(subNav).toBeVisible()
     await expect(subNav).toHaveClass(/overflow-x-auto/)
@@ -20,45 +20,45 @@ test.describe('移动端 375px 冒烟', () => {
     await expect.poll(() => links.count(), { message: '子导航应渲染 ≥3 个分区链接' }).toBeGreaterThanOrEqual(3)
     for (let i = 0; i < 3; i++) await expect(links.nth(i)).toBeVisible()
 
-    // 左栏 aside 在 <md 折叠（display:none → 不进入可达树）
+    // the left aside collapses at <md (display:none -> not in the accessibility tree)
     await expect(page.getByRole('navigation', { name: '设置分区' })).toHaveCount(1)
 
-    // 页面不出现横向滚动（内容收敛在 375px 内）
+    // the page has no horizontal scrolling (content fits within 375px)
     const scrollWidth = await page.evaluate(() => document.body.scrollWidth)
     expect(scrollWidth).toBeLessThanOrEqual(377)
   })
 
   test('Chat：<lg 会话栏折叠为顶部 select，切换会话消息区跟随', async ({ page }) => {
-    // 造两个会话需要「新会话」入口——先在 lg 视口造数，再缩到 375 验证折叠态
+    // creating two sessions needs the "New session" entry; create fixtures at the lg viewport first, then shrink to 375 to check the collapsed state
     await page.setViewportSize({ width: 1284, height: 900 })
     await login(page, PM)
     await page.goto('/chat')
 
     const box = page.locator('textarea[placeholder*="问点什么"]')
     const send = page.getByRole('button', { name: '发送', exact: true })
-    // 会话一（标题=首条消息截断 20 字）
+    // session one (title = first message truncated to 20 chars)
     await box.fill('移动端冒烟第一条余额查询')
     await send.click()
     await expect(page.locator('.chat-end .chat-bubble').filter({ hasText: '移动端冒烟第一条余额查询' })).toBeVisible()
     await page.getByRole('button', { name: '新会话' }).click()
-    // 会话二
+    // session two
     await box.fill('移动端冒烟第二条支付回调')
     await send.click()
     await expect(page.locator('.chat-end .chat-bubble').filter({ hasText: '移动端冒烟第二条支付回调' })).toBeVisible()
 
-    // 缩到 375：侧栏折叠（新会话入口隐藏），顶部 select 出现且含两个会话
+    // shrink to 375: sidebar collapses (new-session entry hidden), a top select appears with two sessions
     await page.setViewportSize({ width: 375, height: 667 })
     await expect(page.getByRole('button', { name: '新会话' })).toBeHidden()
     const sel = page.getByRole('combobox', { name: '切换会话' })
     await expect(sel).toBeVisible()
     await expect.poll(() => sel.locator('option').count(), { message: 'select 应列出全部会话' }).toBeGreaterThanOrEqual(2)
 
-    // 切回会话一：消息区跟随（用户气泡出现/对端消失）
+    // switch back to session one: the message area follows (user bubble appears / peer disappears)
     await sel.selectOption({ label: '移动端冒烟第一条余额查询' })
     await expect(page.locator('.chat-end .chat-bubble').filter({ hasText: '移动端冒烟第一条余额查询' })).toBeVisible()
     await expect(page.locator('.chat-end .chat-bubble').filter({ hasText: '移动端冒烟第二条支付回调' })).toHaveCount(0)
 
-    // 再切会话二：反向同样成立
+    // switch to session two again: the inverse also holds
     await sel.selectOption({ label: '移动端冒烟第二条支付回调' })
     await expect(page.locator('.chat-end .chat-bubble').filter({ hasText: '移动端冒烟第二条支付回调' })).toBeVisible()
     await expect(page.locator('.chat-end .chat-bubble').filter({ hasText: '移动端冒烟第一条余额查询' })).toHaveCount(0)

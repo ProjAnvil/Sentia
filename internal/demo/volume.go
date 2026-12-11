@@ -569,7 +569,7 @@ func seedVolumeMeta(st *store.Store, projectID int64, repoIDs, dbIDs map[string]
 // seedVolumePerception backfills one done perception task per demo repo. The seed writes
 // design materials (confirmed enum/database rows) directly, bypassing the perception
 // pipeline — without a task row the repos page's latest-perception probe 404s on every
-// visit (expected-state noise in the log) and the 探查 status stays blank even though the
+// visit (expected-state noise in the log) and the probe status stays blank even though the
 // designs exist. The Result mirrors RunPerception's summary shape (agent.go:126-131):
 // drafts maps kind → the seeded design ids.
 func seedVolumePerception(st *store.Store, repoIDs map[string]int64) error {

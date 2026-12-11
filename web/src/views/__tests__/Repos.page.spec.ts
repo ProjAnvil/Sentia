@@ -492,7 +492,7 @@ describe('Repos — adopt convergence: only the visible page is probed (Review F
   })
 })
 
-describe('Repos — 「扫描中 n」 aggregate badge', () => {
+describe('Repos: the scanning (n) aggregate badge', () => {
   it('appears only while a visible scan is in flight', async () => {
     const quiet = await mountPage()
     await flushPromises()

@@ -64,10 +64,10 @@ func TestRepoGroupSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListRepoGroups(r1.ID); len(got) != 2 || got[0] != g1 || got[1] != g3 {
-		t.Fatalf("去重+排序不符: %v", got)
+		t.Fatalf("dedup + sort mismatch: %v", got)
 	}
 	if got := s.GroupRepos(g1); len(got) != 1 || got[0] != r1.ID {
-		t.Fatalf("GroupRepos(g1) 不符: %v", got)
+		t.Fatalf("GroupRepos(g1) mismatch: %v", got)
 	}
 
 	// Full replace: g1/g3 out, g2 in
@@ -75,10 +75,10 @@ func TestRepoGroupSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListRepoGroups(r1.ID); len(got) != 1 || got[0] != g2 {
-		t.Fatalf("替换后关联不符: %v", got)
+		t.Fatalf("after replacement, link mismatch: %v", got)
 	}
 	if got := s.GroupRepos(g1); len(got) != 0 {
-		t.Fatalf("旧关联应被删除: %v", got)
+		t.Fatalf("old links should be deleted: %v", got)
 	}
 
 	// Empty list = clearing
@@ -86,7 +86,7 @@ func TestRepoGroupSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListRepoGroups(r1.ID); len(got) != 0 {
-		t.Fatalf("空列表应清空关联: %v", got)
+		t.Fatalf("an empty list should clear links: %v", got)
 	}
 }
 
@@ -141,7 +141,7 @@ func TestCountAPIsByRepoWithoutKnotTables(t *testing.T) {
 	}
 	s := &Store{db: db}
 	if got := s.CountAPIsByRepo(1); got != 0 {
-		t.Fatalf("knot 表缺失时应返回 0，got %d", got)
+		t.Fatalf("when the knot table is missing, should return 0, got %d", got)
 	}
 }
 
@@ -163,16 +163,16 @@ func TestDeleteRepoCascadesRepoGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListRepoGroups(r1.ID); len(got) != 0 {
-		t.Fatalf("删 repo 后关联应清空: %v", got)
+		t.Fatalf("after deleting a repo, links should be empty: %v", got)
 	}
 	if got := s.GroupRepos(g1); len(got) != 0 {
-		t.Fatalf("分组侧不应残留 repo: %v", got)
+		t.Fatalf("no repo should remain on the group side: %v", got)
 	}
 	var apiN, grpN int64
 	db.Table("knot_apis").Count(&apiN)
 	db.Table("knot_groups").Count(&grpN)
 	if apiN != 1 || grpN != 1 {
-		t.Fatalf("Knot 数据不应被删: apis=%d groups=%d", apiN, grpN)
+		t.Fatalf("Knot data should not be deleted: apis=%d groups=%d", apiN, grpN)
 	}
 }
 
@@ -182,7 +182,7 @@ func TestListRepoGroupLinks(t *testing.T) {
 
 	// An empty DB returns a non-nil slice of length 0 (JSON serializes as [] rather than null)
 	if got := s.ListRepoGroupLinks(); got == nil || len(got) != 0 {
-		t.Fatalf("空库应返回非 nil 空切片: %v", got)
+		t.Fatalf("an empty DB should return a non-nil empty slice: %v", got)
 	}
 
 	db := s.db
@@ -205,7 +205,7 @@ func TestListRepoGroupLinks(t *testing.T) {
 
 	got := s.ListRepoGroupLinks()
 	if len(got) != 3 {
-		t.Fatalf("应返回 3 条关联, got %d: %+v", len(got), got)
+		t.Fatalf("should return 3 links, got %d: %+v", len(got), got)
 	}
 	// Sorted by repo_id, group_id; the result is stable
 	want := []model.RepoGroup{
@@ -215,7 +215,7 @@ func TestListRepoGroupLinks(t *testing.T) {
 	}
 	for i, w := range want {
 		if got[i] != w {
-			t.Fatalf("第 %d 条不符: got %+v, want %+v", i, got[i], w)
+			t.Fatalf("entry %d mismatch: got %+v, want %+v", i, got[i], w)
 		}
 	}
 }
@@ -240,11 +240,11 @@ func TestRepoGroupsFilterDeadLinks(t *testing.T) {
 	}
 
 	if got := s.ListRepoGroups(r1.ID); len(got) != 1 || got[0] != g2 {
-		t.Fatalf("ListRepoGroups 应只返回存活分组: %v", got)
+		t.Fatalf("ListRepoGroups should return only live groups: %v", got)
 	}
 	for _, l := range s.ListRepoGroupLinks() {
 		if l.GroupID == g1 {
-			t.Fatalf("ListRepoGroupLinks 不应含死行: %+v", l)
+			t.Fatalf("ListRepoGroupLinks should not contain dead rows: %+v", l)
 		}
 	}
 
@@ -255,7 +255,7 @@ func TestRepoGroupsFilterDeadLinks(t *testing.T) {
 	var dead int64
 	db.Model(&model.RepoGroup{}).Where("group_id = ?", g1).Count(&dead)
 	if dead != 0 {
-		t.Fatalf("PUT 后死行应被清除, 残留 %d 行", dead)
+		t.Fatalf("after PUT, dead rows should be gone, %d rows remain", dead)
 	}
 }
 
@@ -275,10 +275,10 @@ func TestRepoGroupsWithoutKnotGroupsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListRepoGroups(1); len(got) != 1 || got[0] != 42 {
-		t.Fatalf("knot_groups 缺失时 ListRepoGroups 不应过滤: %v", got)
+		t.Fatalf("when knot_groups is missing, ListRepoGroups should not filter: %v", got)
 	}
 	if got := s.ListRepoGroupLinks(); len(got) != 1 || got[0].GroupID != 42 {
-		t.Fatalf("knot_groups 缺失时 ListRepoGroupLinks 不应过滤: %+v", got)
+		t.Fatalf("when knot_groups is missing, ListRepoGroupLinks should not filter: %+v", got)
 	}
 }
 
@@ -324,15 +324,15 @@ func TestListReposComputedColumns(t *testing.T) {
 	}
 	got := byName["repo-1"]
 	if got.ProjectName != "proj" {
-		t.Fatalf("project_name 未回填: %q", got.ProjectName)
+		t.Fatalf("project_name not filled: %q", got.ProjectName)
 	}
 	if got.FileCount != 2 || got.DBCount != 1 {
-		t.Fatalf("file_count/db_count 未回填: %d/%d", got.FileCount, got.DBCount)
+		t.Fatalf("file_count/db_count not filled: %d/%d", got.FileCount, got.DBCount)
 	}
 	if got.APICount != 2 {
-		t.Fatalf("api_count 经关联表应为 2, got %d", got.APICount)
+		t.Fatalf("api_count through the link table should be 2, got %d", got.APICount)
 	}
 	if got := byName["repo-2"]; got.APICount != 0 {
-		t.Fatalf("未关联 repo 的 api_count 应为 0, got %d", got.APICount)
+		t.Fatalf("api_count of an unlinked repo should be 0, got %d", got.APICount)
 	}
 }

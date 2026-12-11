@@ -1,7 +1,7 @@
 // woca_assembly_test.go: real-engine smoke test. The fake sessions used by
 // the executor tests never call AgentSpec.Compile, so this test proves the
 // production tool plan (builtin layer + a CatWrite host tool) actually
-// assembles under engine v0.3.0.
+// assembles under engine v0.4.0.
 package agent
 
 import (

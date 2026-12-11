@@ -1,6 +1,6 @@
-// Docs pages (2026-11-20 concept unification): 系统需求 page = the spec documents of every
-// system requirement; 任务 page = the plan documents. One shared DocsView (DataTable +
-// DetailPanel). Statuses are 评审中/定稿 only — humans flip reviewing→final via the 定稿
+// Docs pages (2026-11-20 concept unification): the system requirements page = the spec documents of every
+// system requirement; the tasks page = the plan documents. One shared DocsView (DataTable +
+// DetailPanel). Statuses are only in-review/final; humans flip reviewing->final via the finalize
 // action. Demo world: showcase shards are final-v1 + reviewing-v2 (revision cycle), volume
 // "done" features carry single final docs, the extension feature is mid-revision (spec
 // reviewing, plan final after B5).
@@ -15,7 +15,7 @@ test.describe('系统需求 / 任务 文档页（统一表格）', () => {
     await expect(page).toHaveURL(/\/system-requirements$/)
     await expect(page.locator('header span.font-semibold')).toHaveText('系统需求')
 
-    // Column contract (2026-11-20 ruling): 标题/业务需求/所属微服务/状态/更新时间 —
+    // Column contract (2026-11-20 ruling): title/business requirement/service/status/updated -
     // no version-count, no running-count, no freeze column.
     for (const col of ['标题', '业务需求', '所属微服务', '状态', '更新时间']) {
       await expect(page.getByRole('columnheader', { name: col, exact: true })).toBeVisible()
@@ -24,17 +24,17 @@ test.describe('系统需求 / 任务 文档页（统一表格）', () => {
     await expect(page.getByRole('columnheader', { name: '分片版本数' })).toHaveCount(0)
     await expect(page.getByRole('columnheader', { name: '在跑数' })).toHaveCount(0)
 
-    // Showcase shard: reviewing draft v2 rides the finalized v1 → 评审中
+    // Showcase shard: the reviewing draft v2 rides the finalized v1 -> in review
     const showRow = page.locator('table tbody tr', { hasText: '转账限额校验' }).first()
     await expect(showRow).toBeVisible()
     await expect(showRow).toContainText('行内转账限额管理')
     await expect(showRow.locator('.badge', { hasText: '评审中' })).toBeVisible()
 
-    // Volume "done" feature: single finalized doc → 定稿
+    // Volume "done" feature: a single finalized doc -> final
     const doneRow = page.locator('table tbody tr', { hasText: '支付前置人工复核拦截' }).first()
     await expect(doneRow.locator('.badge', { hasText: '定稿' })).toBeVisible()
 
-    // 业务需求 is a new-tab link into the feature page (2026-11-20 ruling #2)
+    // business requirement is a new-tab link into the feature page (2026-11-20 ruling #2)
     const popup = page.waitForEvent('popup')
     await showRow.getByRole('link', { name: /查看业务需求「行内转账限额管理」/ }).click()
     const featureTab = await popup
@@ -109,7 +109,7 @@ test.describe('系统需求 / 任务 文档页（统一表格）', () => {
       })
       .then(unwrap)
 
-    // Row starts 评审中; the panel offers the human-only 定稿 action
+    // Row starts in review; the panel offers the human-only finalize action
     await page.goto('/system-requirements')
     const row = page.locator('table tbody tr', { hasText: title })
     await expect(row.locator('.badge', { hasText: '评审中' })).toBeVisible()
@@ -143,12 +143,12 @@ test.describe('系统需求 / 任务 文档页（统一表格）', () => {
       await expect(page.getByRole('columnheader', { name: col, exact: true })).toBeVisible()
     }
 
-    // Showcase plans were finalized at B5 → 定稿
+    // Showcase plans were finalized at B5 -> final
     const payRow = page.locator('table tbody tr', { hasText: '转账限额校验' })
       .filter({ hasText: 'payment' }).first()
     await expect(payRow.locator('.badge', { hasText: '定稿' })).toBeVisible()
 
-    // 系统需求 cell links back to the spec page's panel (?sr=)
+    // system requirement cell links back to the spec page panel (?sr=)
     const srPopup = page.waitForEvent('popup')
     await payRow.getByRole('link', { name: /^在系统需求页打开 SR\d+/ }).click()
     const specTab = await srPopup

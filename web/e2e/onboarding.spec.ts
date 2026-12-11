@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { unwrap } from './helpers'
 
-// Member onboarding mainline (spec §9 e2e 主线) against the COLD empty-db
+// Member onboarding mainline (spec section 9 e2e mainline) against the COLD empty-db
 // instance (webServer #2): wizard appears on first login → skip → provision by
 // role → plaintext rows → member forced through /first-login → status flips.
 // Selectors: data-testid + getByRole only (e2e red line).

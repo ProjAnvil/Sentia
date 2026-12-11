@@ -37,29 +37,29 @@ func TestEnqueueDuplicate409(t *testing.T) {
 	s := openQueueStore(t)
 	id1, err := s.EnqueuePerception(1, []string{"enum", "database"})
 	if err != nil {
-		t.Fatalf("首次入队: %v", err)
+		t.Fatalf("first enqueue: %v", err)
 	}
 	if id1 == 0 {
-		t.Fatal("首次入队应返回非零 task id")
+		t.Fatal("first enqueue should return a nonzero task id")
 	}
 	if _, err := s.EnqueuePerception(1, []string{"enum"}); !errors.Is(err, store.ErrPerceptionRunning) {
-		t.Fatalf("同 repo queued 态二次入队 = %v, want ErrPerceptionRunning", err)
+		t.Fatalf("second enqueue for the same repo in queued = %v, want ErrPerceptionRunning", err)
 	}
 	task, err := s.ClaimNextPerception()
 	if err != nil || task == nil {
-		t.Fatalf("认领: task=%v err=%v", task, err)
+		t.Fatalf("claim: task=%v err=%v", task, err)
 	}
 	if _, err := s.EnqueuePerception(1, []string{"enum"}); !errors.Is(err, store.ErrPerceptionRunning) {
-		t.Fatalf("同 repo running 态二次入队 = %v, want ErrPerceptionRunning", err)
+		t.Fatalf("second enqueue for the same repo in running = %v, want ErrPerceptionRunning", err)
 	}
 	if _, err := s.EnqueuePerception(2, []string{"redis_key"}); err != nil {
-		t.Fatalf("不同 repo 入队应放行: %v", err)
+		t.Fatalf("enqueue for a different repo should be allowed: %v", err)
 	}
 	if _, err := s.EnqueuePerception(3, nil); err == nil {
-		t.Fatal("空 kinds 应报错")
+		t.Fatal("empty kinds should fail")
 	}
 	if _, err := s.EnqueuePerception(3, []string{"enum", "bogus"}); err == nil {
-		t.Fatal("非法 kind 应报错")
+		t.Fatal("an illegal kind should fail")
 	}
 }
 
@@ -71,28 +71,28 @@ func TestEnqueueAfterTerminal(t *testing.T) {
 		repo := int64(10 + i)
 		id, err := s.EnqueuePerception(repo, []string{"enum"})
 		if err != nil {
-			t.Fatalf("#%d 入队: %v", i, err)
+			t.Fatalf("#%d enqueue: %v", i, err)
 		}
 		task, err := s.ClaimNextPerception()
 		if err != nil || task == nil {
-			t.Fatalf("#%d 认领: task=%v err=%v", i, task, err)
+			t.Fatalf("#%d claim: task=%v err=%v", i, task, err)
 		}
 		if task.ID != id {
-			t.Fatalf("#%d 认领了 id=%d, want 本轮入队 id=%d（上轮残留泄漏）", i, task.ID, id)
+			t.Fatalf("#%d claimed id=%d, want id enqueued this round=%d (leftover leak from previous round)", i, task.ID, id)
 		}
 		if err := s.FinishPerception(task.ID, "result", failed); err != nil {
-			t.Fatalf("#%d 收尾: %v", i, err)
+			t.Fatalf("#%d finalize: %v", i, err)
 		}
 		if _, err := s.EnqueuePerception(repo, []string{"enum"}); err != nil {
-			t.Fatalf("终态(failed=%v)后同 repo 重新入队应放行: %v", failed, err)
+			t.Fatalf("after a terminal state (failed=%v), re-enqueue of the same repo should be allowed: %v", failed, err)
 		}
 		// Drain the tasks enqueued this round so the next round starts from an empty queue.
 		left, err := s.ClaimNextPerception()
 		if err != nil || left == nil {
-			t.Fatalf("#%d 排空: task=%v err=%v", i, left, err)
+			t.Fatalf("#%d drain: task=%v err=%v", i, left, err)
 		}
 		if err := s.FinishPerception(left.ID, "result", true); err != nil {
-			t.Fatalf("#%d 排空收尾: %v", i, err)
+			t.Fatalf("#%d drain finalize: %v", i, err)
 		}
 	}
 }
@@ -105,7 +105,7 @@ func TestClaimExclusive(t *testing.T) {
 	for _, repo := range []int64{1, 2} {
 		id, err := s.EnqueuePerception(repo, []string{"enum"})
 		if err != nil {
-			t.Fatalf("入队 repo %d: %v", repo, err)
+			t.Fatalf("enqueue repo %d: %v", repo, err)
 		}
 		enqueued = append(enqueued, id)
 	}
@@ -120,7 +120,7 @@ func TestClaimExclusive(t *testing.T) {
 			defer wg.Done()
 			task, err := s.ClaimNextPerception()
 			if err != nil {
-				t.Errorf("并发认领: %v", err)
+				t.Errorf("concurrent claim: %v", err)
 				return
 			}
 			if task == nil {
@@ -133,17 +133,17 @@ func TestClaimExclusive(t *testing.T) {
 	}
 	wg.Wait()
 	if len(claimed) != 2 {
-		t.Fatalf("并发认领到 %d 条, want 2（互斥失败或遗漏）: %v", len(claimed), claimed)
+		t.Fatalf("concurrent claims got %d rows, want 2 (mutex failure or loss): %v", len(claimed), claimed)
 	}
 	sort.Slice(enqueued, func(i, j int) bool { return enqueued[i] < enqueued[j] })
 	sort.Slice(claimed, func(i, j int) bool { return claimed[i] < claimed[j] })
 	for i := range claimed {
 		if claimed[i] != enqueued[i] {
-			t.Fatalf("认领结果 %v 与入队 %v 不一致（重复认领同一行）", claimed, enqueued)
+			t.Fatalf("claim result %v differs from enqueued %v (same row claimed twice)", claimed, enqueued)
 		}
 	}
 	if task, err := s.ClaimNextPerception(); err != nil || task != nil {
-		t.Fatalf("空队列认领 = (%v, %v), want (nil, nil)", task, err)
+		t.Fatalf("claim on an empty queue = (%v, %v), want (nil, nil)", task, err)
 	}
 }
 
@@ -156,13 +156,13 @@ func TestFinish(t *testing.T) {
 	}
 	task, err := s.ClaimNextPerception()
 	if err != nil || task == nil {
-		t.Fatalf("认领: task=%v err=%v", task, err)
+		t.Fatalf("claim: task=%v err=%v", task, err)
 	}
 	if task.Status != "running" {
-		t.Fatalf("认领后 status = %q, want running", task.Status)
+		t.Fatalf("after claim, status = %q, want running", task.Status)
 	}
 	if task.StartedAt.IsZero() {
-		t.Fatal("认领后 started_at 应置位")
+		t.Fatal("started_at should be set after claim")
 	}
 	if err := s.FinishPerception(task.ID, `{"enums":2}`, false); err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestFinish(t *testing.T) {
 		t.Fatalf("LatestPerception: %v", err)
 	}
 	if got.Status != "done" || got.Result != `{"enums":2}` || got.FinishedAt.IsZero() {
-		t.Fatalf("done 落库错误: status=%q result=%q finished_at=%v", got.Status, got.Result, got.FinishedAt)
+		t.Fatalf("done persist failure: status=%q result=%q finished_at=%v", got.Status, got.Result, got.FinishedAt)
 	}
 	// failed: the error message goes into Result.
 	if _, err := s.EnqueuePerception(2, []string{"database"}); err != nil {
@@ -180,7 +180,7 @@ func TestFinish(t *testing.T) {
 	}
 	t2, err := s.ClaimNextPerception()
 	if err != nil || t2 == nil {
-		t.Fatalf("认领 #2: task=%v err=%v", t2, err)
+		t.Fatalf("claim #2: task=%v err=%v", t2, err)
 	}
 	if err := s.FinishPerception(t2.ID, "agent exploded", true); err != nil {
 		t.Fatal(err)
@@ -190,19 +190,19 @@ func TestFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got2.Status != "failed" || got2.Result != "agent exploded" || got2.FinishedAt.IsZero() {
-		t.Fatalf("failed 落库错误: status=%q result=%q", got2.Status, got2.Result)
+		t.Fatalf("failed persist failure: status=%q result=%q", got2.Status, got2.Result)
 	}
 	// After done, re-enqueue the same repo → LatestPerception returns the newer one.
 	newID, err := s.EnqueuePerception(1, []string{"enum"})
 	if err != nil {
-		t.Fatalf("done 后重新入队: %v", err)
+		t.Fatalf("re-enqueue after done: %v", err)
 	}
 	got3, err := s.LatestPerception(1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got3.ID != newID || got3.Status != "queued" {
-		t.Fatalf("LatestPerception 应取最新: id=%d status=%q, want id=%d status=queued",
+		t.Fatalf("LatestPerception should pick the newest: id=%d status=%q, want id=%d status=queued",
 			got3.ID, got3.Status, newID)
 	}
 }
@@ -218,7 +218,7 @@ func TestFailStalePerceptions(t *testing.T) {
 	}
 	first, err := s.ClaimNextPerception()
 	if err != nil || first == nil {
-		t.Fatalf("认领 #1: task=%v err=%v", first, err)
+		t.Fatalf("claim #1: task=%v err=%v", first, err)
 	}
 	if err := s.FinishPerception(first.ID, "ok", false); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestFailStalePerceptions(t *testing.T) {
 	}
 	claimed, err := s.ClaimNextPerception() // queue head is repo2 → running
 	if err != nil || claimed == nil || claimed.RepoID != 2 {
-		t.Fatalf("认领 #2: task=%v err=%v（应认领 repo2）", claimed, err)
+		t.Fatalf("claim #2: task=%v err=%v (should claim repo2)", claimed, err)
 	}
 
 	n, err := s.FailStalePerceptions()
@@ -240,7 +240,7 @@ func TestFailStalePerceptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 2 {
-		t.Fatalf("清扫应影响 2 行（running+queued）, got %d", n)
+		t.Fatalf("sweep should affect 2 rows (running+queued), got %d", n)
 	}
 	for _, repo := range []int64{2, 3} {
 		got, err := s.LatestPerception(repo)
@@ -248,7 +248,7 @@ func TestFailStalePerceptions(t *testing.T) {
 			t.Fatalf("LatestPerception(%d): %v", repo, err)
 		}
 		if got.Status != "failed" || got.Result != "进程重启中断" || got.FinishedAt.IsZero() {
-			t.Fatalf("repo %d 残留应置 failed（进程重启中断）: status=%q result=%q finished_at=%v",
+			t.Fatalf("repo %d leftover should be set to failed (interrupted by process restart): status=%q result=%q finished_at=%v",
 				repo, got.Status, got.Result, got.FinishedAt)
 		}
 	}
@@ -257,15 +257,15 @@ func TestFailStalePerceptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if done.Status != "done" || done.Result != "ok" {
-		t.Fatalf("done 行不应被清扫: status=%q result=%q", done.Status, done.Result)
+		t.Fatalf("done rows should not be swept: status=%q result=%q", done.Status, done.Result)
 	}
 	// Idempotent: 0 rows when nothing is stale.
 	if n, err := s.FailStalePerceptions(); err != nil || n != 0 {
-		t.Fatalf("二次清扫应 0 行, got n=%d err=%v", n, err)
+		t.Fatalf("a second sweep should touch 0 rows, got n=%d err=%v", n, err)
 	}
 	// After the sweep the same repo can enqueue again (the 409 lock is lifted).
 	if _, err := s.EnqueuePerception(2, []string{"enum"}); err != nil {
-		t.Fatalf("清扫后 repo2 重新入队应放行: %v", err)
+		t.Fatalf("after sweep, re-enqueue of repo2 should be allowed: %v", err)
 	}
 }
 
@@ -276,7 +276,7 @@ func TestStartConsumer(t *testing.T) {
 	s := openQueueStore(t)
 	for _, repo := range []int64{1, 2, 3} {
 		if _, err := s.EnqueuePerception(repo, []string{"enum"}); err != nil {
-			t.Fatalf("入队 repo %d: %v", repo, err)
+			t.Fatalf("enqueue repo %d: %v", repo, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -292,7 +292,7 @@ func TestStartConsumer(t *testing.T) {
 		select {
 		case <-processed:
 		case <-time.After(5 * time.Second):
-			t.Fatal("消费超时：任务未被 run 处理")
+			t.Fatal("consume timed out: task was not handled by run")
 		}
 	}
 	// Terminal state persisted (the consumer finalizes asynchronously; poll and wait).
@@ -304,7 +304,7 @@ func TestStartConsumer(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("终态落库超时: done=%d failed=%d, want 2/1", doneCnt, failedCnt)
+			t.Fatalf("terminal-state persist timeout: done=%d failed=%d, want 2/1", doneCnt, failedCnt)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -313,7 +313,7 @@ func TestStartConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "failed" || got.Result != "agent exploded" {
-		t.Fatalf("失败任务落库: status=%q result=%q", got.Status, got.Result)
+		t.Fatalf("failed task persisted: status=%q result=%q", got.Status, got.Result)
 	}
 	// Success path: the run's returned result JSON is persisted verbatim (Task 11).
 	for _, repo := range []int64{1, 2} {
@@ -323,7 +323,7 @@ func TestStartConsumer(t *testing.T) {
 		}
 		want := fmt.Sprintf(`{"task_id":%d,"drafts":{"enum":[%d]}}`, okTask.ID, 100+okTask.ID)
 		if okTask.Status != "done" || okTask.Result != want {
-			t.Fatalf("成功任务应落 run 返回的 result JSON: repo=%d status=%q result=%q want=%q",
+			t.Fatalf("a successful task should persist the result JSON returned by run: repo=%d status=%q result=%q want=%q",
 				repo, okTask.Status, okTask.Result, want)
 		}
 	}
@@ -331,7 +331,7 @@ func TestStartConsumer(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("consumer 未随 ctx 取消退出")
+		t.Fatal("consumer did not exit with ctx cancellation")
 	}
 }
 
@@ -341,7 +341,7 @@ func TestStartConsumerNilRun(t *testing.T) {
 	select {
 	case <-StartConsumer(context.Background(), s, nil):
 	case <-time.After(time.Second):
-		t.Fatal("run == nil 应立即退出")
+		t.Fatal("run == nil should exit immediately")
 	}
 }
 
@@ -378,7 +378,7 @@ func TestStartConsumerRecoversPanic(t *testing.T) {
 		select {
 		case <-processed:
 		case <-time.After(5 * time.Second):
-			t.Fatal("消费超时")
+			t.Fatal("consume timed out")
 		}
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -386,22 +386,22 @@ func TestStartConsumerRecoversPanic(t *testing.T) {
 		got, err := s.LatestPerception(1)
 		if err == nil && got.Status == "failed" {
 			if !strings.Contains(got.Result, "panic") || !strings.Contains(got.Result, "exploded") {
-				t.Fatalf("failed result 应含 panic 信息, got %q", got.Result)
+				t.Fatalf("failed result should contain panic info, got %q", got.Result)
 			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("panic 任务未落 failed: %+v (err=%v)", got, err)
+			t.Fatalf("panic task did not land as failed: %+v (err=%v)", got, err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if got, _ := s.LatestPerception(2); got == nil || got.Status != "done" {
-		t.Fatalf("panic 后队列应继续消费 repo 2: %+v", got)
+		t.Fatalf("after panic the queue should keep consuming repo 2: %+v", got)
 	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("consumer 未随 ctx 取消退出")
+		t.Fatal("consumer did not exit with ctx cancellation")
 	}
 }

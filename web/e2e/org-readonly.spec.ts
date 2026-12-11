@@ -1,9 +1,9 @@
-// 组织架构独立菜单（2026-11-21 裁决）：/org 离开设置成为 sidebar 元数据组第三子块，
-// 菜单行 RequiredAction=material:write —— 恰好命中 admin + project_admin（seed 矩阵）。
-// 本套件钉 padmin（material:write、无 feature:read、无 org:write）的只读体验：
-//   菜单可见、页面树可读、无成员左栏/无写控件/只读徽标、写 API 403；
-//   并对照 dev（两组皆无）菜单不可见、admin 菜单可见且可写。
-// 契约提醒：page.request 不共享 localStorage 的 Bearer token —— authHeaders 手工附加。
+// org structure as a standalone menu (2026-11-21 ruling): /org left Settings and became the third sub-block of the sidebar metadata group,
+// the menu row RequiredAction=material:write hits exactly admin + project_admin (seed matrix).
+// this suite pins the read-only experience of padmin (material:write, no feature:read, no org:write):
+//    menu visible, page tree readable, no member left column / no write controls / read-only badge, write API 403;
+//    and compare with dev (neither group) whose menu is hidden, and admin whose menu is visible and writable.
+// contract reminder: page.request does not share the localStorage Bearer token; attach authHeaders manually.
 import { test, expect } from '@playwright/test'
 import { login, PADMIN, DEV, ADMIN, authHeaders } from './helpers'
 
@@ -12,7 +12,7 @@ test.describe('组织架构独立菜单：可见性与只读态', () => {
     await login(page, PADMIN)
     const nav = page.getByRole('navigation', { name: '主导航' })
 
-    // the org entry sits in its own indented list beside 设计管理/物料管理 (nav-sub-org),
+    // the org entry sits in its own indented list beside design management / material management (nav-sub-org),
     // NOT inside either block's list
     const orgBlock = nav.getByTestId('nav-sub-org')
     await expect(orgBlock).toBeVisible()

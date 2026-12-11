@@ -105,7 +105,7 @@ describe('PerceiveStatusStrip — terminal done', () => {
     expect(w.emitted('update:draftFilterOn')).toEqual([[true]])
   })
 
-  it('仅看草稿 chip reflects aria-pressed; 全部确认 carries the dynamic count and emits confirmAll', async () => {
+  it('draft-only chip reflects aria-pressed; confirm-all carries the dynamic count and emits confirmAll', async () => {
     const w = mountStrip({ ...DONE, draftFilterOn: true })
     const chip = w.findAll('button').find((b) => b.text().includes('仅看草稿'))!
     expect(chip.attributes('aria-pressed')).toBe('true')
@@ -116,7 +116,7 @@ describe('PerceiveStatusStrip — terminal done', () => {
     expect(w.emitted('confirmAll')).toHaveLength(1)
   })
 
-  it('confirming=true disables 全部确认 (the page owns the double-click guard while the POST is in flight)', () => {
+  it('confirming=true disables confirm-all (the page owns the double-click guard while the POST is in flight)', () => {
     const w = mountStrip({ ...DONE, confirming: true })
     const confirmBtn = w.findAll('button').find((b) => b.text() === '全部确认 (3)')!
     expect(confirmBtn.attributes('disabled')).toBeDefined()
@@ -156,7 +156,7 @@ describe('PerceiveStatusStrip — terminal partial_failed / all-failed', () => {
     ],
   }
 
-  it('alert-warning with the failedPartial count; failed repo badge tooltip = backend error; 重试失败仓库 emits retryFailed', async () => {
+  it('alert-warning with the failedPartial count; failed repo badge tooltip = backend error; retry-failed emits retryFailed', async () => {
     const w = mountStrip(PARTIAL)
     expect(w.find('.alert-warning').exists()).toBe(true)
     expect(w.text()).toContain('1 个仓库探查失败')
@@ -174,7 +174,7 @@ describe('PerceiveStatusStrip — terminal partial_failed / all-failed', () => {
     expect(skipped.attributes('title')).toBe('repo-x: 该仓库已有探查任务在进行; repo-y: 无权限')
   })
 
-  it('every repo failed: alert-error + allFailed copy + the 重试全部 label on the same retry action', async () => {
+  it('every repo failed: alert-error + allFailed copy + the retry-all label on the same retry action', async () => {
     const w = mountStrip({
       phase: 'partial_failed',
       summary: { accepted: 1, skipped: [], drafts: 0, failed: 1 },

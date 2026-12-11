@@ -203,7 +203,7 @@ describe('archive record types / indexed badges', () => {
     expect(recordTypeBadgeClass('bogus')).toBe('badge-soft')
   })
 
-  it('indexedBadge: null/undefined → warning 待索引, timestamp → ghost 已入索引, both locales', () => {
+  it('indexedBadge: null/undefined is a warning (pending index), timestamp is ghost (indexed), in both locales', () => {
     expect(indexedBadge(null)).toEqual({ cls: 'badge-warning badge-xs', name: '待索引' })
     expect(indexedBadge(undefined)).toEqual({ cls: 'badge-warning badge-xs', name: '待索引' })
     expect(indexedBadge('')).toEqual({ cls: 'badge-warning badge-xs', name: '待索引' })

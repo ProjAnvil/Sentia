@@ -28,8 +28,8 @@ export default defineConfig({
         },
       },
     },
-    // daisyUI 5 的 @scope 嵌套选择器（如 .join 内裸 > :where(...)）esbuild 不认识，
-    // 压缩报 "Invalid empty selector" 且可能丢规则；lightningcss 原生支持 @scope。
+    // daisyUI 5 @scope nested selectors (e.g. bare > :where(...) inside .join) are unknown to esbuild,
+    // minification reports "Invalid empty selector" and may drop rules; lightningcss supports @scope natively.
     cssMinify: 'lightningcss',
   },
   server: {

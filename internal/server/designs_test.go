@@ -144,16 +144,16 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	draft := &model.EnumDesign{RepoID: repoID, Code: "OrderStatus", Name: "订单状态", ValuesJSON: `["PAID","REFUNDED"]`}
 	_, action, err := st.UpsertDesignDraft(store.DesignKindEnum, draft)
 	if err != nil || action != store.UpsertActionCreated {
-		t.Fatalf("UpsertDesignDraft = %q, %v（期望 created）", action, err)
+		t.Fatalf("UpsertDesignDraft = %q, %v (want created)", action, err)
 	}
 	code, raw := designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum?repo_id=%d", repoID), nil)
 	if code != fiber.StatusOK || !strings.Contains(raw, "OrderStatus") || !strings.Contains(raw, "draft") {
-		t.Fatalf("GET 列表 code=%d raw=%s", code, raw)
+		t.Fatalf("GET list code=%d raw=%s", code, raw)
 	}
 	// Drafts do not enter the graph: DEFINES edges only for the confirmed state
 	s.G.Refresh()
 	if graphHasDesign(s, repoID, draft.ID, "enum_design") {
-		t.Fatal("draft 阶段不应有 DEFINES 边")
+		t.Fatal("at draft stage there should be no DEFINES edges")
 	}
 
 	code, raw = designReq(t, app, token, "PUT", fmt.Sprintf("/api/design/enum/%d", draft.ID), map[string]any{
@@ -161,11 +161,11 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 		"description": "订单生命周期", "values_json": `["PAID"]`,
 	})
 	if code != fiber.StatusOK {
-		t.Fatalf("PUT 更新 code=%d raw=%s", code, raw)
+		t.Fatalf("PUT update code=%d raw=%s", code, raw)
 	}
 	code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum/%d", draft.ID), nil)
 	if code != fiber.StatusOK || !strings.Contains(raw, "订单生命周期") {
-		t.Fatalf("GET 更新后 code=%d raw=%s", code, raw)
+		t.Fatalf("GET after update code=%d raw=%s", code, raw)
 	}
 
 	code, raw = designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/confirm", draft.ID), nil)
@@ -174,11 +174,11 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	}
 	code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum/%d", draft.ID), nil)
 	if code != fiber.StatusOK || !strings.Contains(raw, "confirmed") {
-		t.Fatalf("GET 确认态 code=%d raw=%s", code, raw)
+		t.Fatalf("GET confirmed state code=%d raw=%s", code, raw)
 	}
 	s.G.Refresh()
 	if !graphHasDesign(s, repoID, draft.ID, "enum_design") {
-		t.Fatal("confirm 后应存在 DEFINES(repo→enum_design) 边")
+		t.Fatal("after confirm, a DEFINES(repo->enum_design) edge should exist")
 	}
 
 	// Natural key (repo_id, code) conflict → 409
@@ -186,7 +186,7 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 		"repo_id": repoID, "code": "OrderStatus", "name": "重复枚举",
 	})
 	if code != fiber.StatusConflict {
-		t.Fatalf("重复自然键 code=%d raw=%s（期望 409）", code, raw)
+		t.Fatalf("duplicate natural key code=%d raw=%s (want 409)", code, raw)
 	}
 
 	// database-designs isomorphic: manual creation defaults to confirmed → enters the graph directly
@@ -202,17 +202,17 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 	}
 	s.G.Refresh()
 	if !graphHasDesign(s, repoID, dbDesign.ID, "database_design") {
-		t.Fatal("人工创建（默认 confirmed）的 database_design 应有 DEFINES 边")
+		t.Fatal("a manually created (default confirmed) database_design should have a DEFINES edge")
 	}
 
 	actions := designAuditActions(t, st, "enum_design")
 	for _, want := range []string{"design.update", "design.confirm"} {
 		if !actions[want] {
-			t.Errorf("审计缺 %s（got %v）", want, actions)
+			t.Errorf("audit missing %s (got %v)", want, actions)
 		}
 	}
 	if actions := designAuditActions(t, st, "database_design"); !actions["design.create"] {
-		t.Errorf("审计缺 design.create（got %v）", actions)
+		t.Errorf("audit missing design.create (got %v)", actions)
 	}
 
 	// DELETE a confirmed design: row deleted (GET 404) + DEFINES edge removed via rebuild + design.delete audit
@@ -220,14 +220,14 @@ func TestDesignCRUDAndConfirm(t *testing.T) {
 		t.Fatalf("DELETE code=%d raw=%s", code, raw)
 	}
 	if code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/db/%d", dbDesign.ID), nil); code != fiber.StatusNotFound {
-		t.Fatalf("DELETE 后 GET code=%d raw=%s（期望 404）", code, raw)
+		t.Fatalf("after DELETE, GET code=%d raw=%s (want 404)", code, raw)
 	}
 	s.G.Refresh()
 	if graphHasDesign(s, repoID, dbDesign.ID, "database_design") {
-		t.Fatal("DELETE 后 DEFINES 边应随重建移除")
+		t.Fatal("DEFINES edges should be removed on rebuild after DELETE")
 	}
 	if actions = designAuditActions(t, st, "database_design"); !actions["design.delete"] {
-		t.Errorf("审计缺 design.delete（got %v）", actions)
+		t.Errorf("audit missing design.delete (got %v)", actions)
 	}
 }
 
@@ -242,11 +242,11 @@ func TestDesignRejectDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/confirm", draft.ID), nil); code != fiber.StatusOK {
-		t.Fatalf("前置 confirm code=%d raw=%s", code, raw)
+		t.Fatalf("precondition confirm code=%d raw=%s", code, raw)
 	}
 	s.G.Refresh()
 	if !graphHasDesign(s, repoID, draft.ID, "enum_design") {
-		t.Fatal("前置：确认后应有 DEFINES 边")
+		t.Fatal("precondition: after confirm, a DEFINES edge should exist")
 	}
 
 	code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/reject", draft.ID), nil)
@@ -254,20 +254,20 @@ func TestDesignRejectDeletes(t *testing.T) {
 		t.Fatalf("reject code=%d raw=%s", code, raw)
 	}
 	if code, raw = designReq(t, app, token, "GET", fmt.Sprintf("/api/design/enum/%d", draft.ID), nil); code != fiber.StatusNotFound {
-		t.Fatalf("reject 后 GET code=%d raw=%s（期望 404）", code, raw)
+		t.Fatalf("after reject, GET code=%d raw=%s (want 404)", code, raw)
 	}
 	if _, err := st.GetDesign(store.DesignKindEnum, draft.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("reject 后行应删除，GetDesign err=%v", err)
+		t.Fatalf("after reject, the row should be deleted, GetDesign err=%v", err)
 	}
 	if code, _ = designReq(t, app, token, "POST", fmt.Sprintf("/api/design/enum/%d/reject", draft.ID), nil); code != fiber.StatusNotFound {
-		t.Fatalf("重复 reject code=%d（期望 404）", code)
+		t.Fatalf("duplicate reject code=%d (want 404)", code)
 	}
 	s.G.Refresh()
 	if graphHasDesign(s, repoID, draft.ID, "enum_design") {
-		t.Fatal("reject 后 DEFINES 边应随重建移除")
+		t.Fatal("after reject, DEFINES edges should be removed on rebuild")
 	}
 	if actions := designAuditActions(t, st, "enum_design"); !actions["design.reject"] {
-		t.Errorf("审计缺 design.reject（got %v）", actions)
+		t.Errorf("audit missing design.reject (got %v)", actions)
 	}
 }
 
@@ -292,7 +292,7 @@ func TestDesignWriteRequiresPermission(t *testing.T) {
 		"repo_id": repoID, "code": "NoPerm", "name": "越权枚举",
 	})
 	if code != fiber.StatusForbidden {
-		t.Fatalf("无 entity:write POST code=%d raw=%s（期望 403）", code, raw)
+		t.Fatalf("without entity:write, POST code=%d raw=%s (want 403)", code, raw)
 	}
 	denied := false
 	logs, err := st.ListAudit(store.AuditFilter{EntityType: "action"})
@@ -305,7 +305,7 @@ func TestDesignWriteRequiresPermission(t *testing.T) {
 		}
 	}
 	if !denied {
-		t.Error("403 拒绝应留 rbac.denied 审计")
+		t.Error("403 rejection should leave an rbac.denied audit entry")
 	}
 }
 
@@ -355,21 +355,21 @@ func TestDesignPutRejectsRepoMove(t *testing.T) {
 		"repo_id": repoA.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
 	})
 	if code != fiber.StatusOK {
-		t.Fatalf("叠加写手同 repo PUT code=%d raw=%s（期望 200）", code, raw)
+		t.Fatalf("overlay writer, same repo PUT code=%d raw=%s (want 200)", code, raw)
 	}
 	// Moving the repo to unprivileged project B → 400 (repo ownership change rejected), the row stays in repo A
 	code, raw = designReq(t, app, wt, "PUT", fmt.Sprintf("/api/design/enum/%d", draft.ID), map[string]any{
 		"repo_id": repoB.ID, "code": "ShipMode", "name": "配送方式", "values_json": `["SEA"]`,
 	})
 	if code != fiber.StatusBadRequest {
-		t.Fatalf("改 repo_id 到项目 B repo code=%d raw=%s（期望 400 拒绝搬库）", code, raw)
+		t.Fatalf("changing repo_id to a project B repo code=%d raw=%s (want 400, move rejected)", code, raw)
 	}
 	got, err := st.GetDesign(store.DesignKindEnum, draft.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ed, ok := got.(*model.EnumDesign); !ok || ed.RepoID != repoA.ID {
-		t.Fatalf("设计行 repo 应保持 %d，got %+v", repoA.ID, got)
+		t.Fatalf("design row repo should stay %d, got %+v", repoA.ID, got)
 	}
 }
 
@@ -383,11 +383,11 @@ func TestGraphRedisKeyConfirmedEdges(t *testing.T) {
 	draft := &model.RedisKeyDesign{RepoID: repoID, KeyPattern: "order:{id}:status", Source: "ai"}
 	_, action, err := st.UpsertDesignDraft(store.DesignKindRedisKey, draft)
 	if err != nil || action != store.UpsertActionCreated {
-		t.Fatalf("UpsertDesignDraft = %q, %v（期望 created）", action, err)
+		t.Fatalf("UpsertDesignDraft = %q, %v (want created)", action, err)
 	}
 	s.G.Refresh()
 	if graphHasDesign(s, repoID, draft.ID, "redis_key") {
-		t.Fatal("draft 阶段 redis_key 不应入图（无任何边）")
+		t.Fatal("at draft stage redis_key should not enter the graph (no edges)")
 	}
 
 	if err := st.ConfirmDesign(store.DesignKindRedisKey, draft.ID); err != nil {
@@ -395,13 +395,13 @@ func TestGraphRedisKeyConfirmedEdges(t *testing.T) {
 	}
 	s.G.Refresh()
 	if !graphHasDesign(s, repoID, draft.ID, "redis_key") {
-		t.Fatal("confirm 后 redis_key 应入图")
+		t.Fatal("after confirm, redis_key should enter the graph")
 	}
 	if !s.G.HasEdge(graph.Key("repo", repoID), graph.Key("redis_key", draft.ID), graph.LDefines) {
-		t.Fatal("confirm 后应有 DEFINES(repo→redis_key) 边（规格 §5.3）")
+		t.Fatal("after confirm, a DEFINES(repo->redis_key) edge should exist (spec section 5.3)")
 	}
 	if !s.G.HasEdge(graph.Key("repo", repoID), graph.Key("redis_key", draft.ID), graph.LUses) {
-		t.Fatal("legacy USES(repo→redis_key) 边应保留")
+		t.Fatal("legacy USES(repo->redis_key) edge should be kept")
 	}
 }
 
@@ -439,12 +439,12 @@ func TestDesignMenusSeeded(t *testing.T) {
 	}
 	for key, w := range want {
 		if counts[key] != 1 {
-			t.Errorf("菜单 %s 出现 %d 次（Seed 应幂等）", key, counts[key])
+			t.Errorf("menu %s appears %d times (Seed should be idempotent)", key, counts[key])
 			continue
 		}
 		r := rows[key]
 		if r.Label != w.Label || r.Group != w.Group || !r.Enabled {
-			t.Errorf("菜单 %s = {Label:%s Group:%s Enabled:%v}, want {%s %s true}",
+			t.Errorf("menu %s = {Label:%s Group:%s Enabled:%v}, want {%s %s true}",
 				key, r.Label, r.Group, r.Enabled, w.Label, w.Group)
 		}
 	}
@@ -466,7 +466,7 @@ func TestDesignMenusSeeded(t *testing.T) {
 		{"testing|entity:write", false},
 	} {
 		if got, ok := have[c.key]; !ok || got != c.want {
-			t.Errorf("矩阵 %s = %v(ok=%v), want %v", c.key, got, ok, c.want)
+			t.Errorf("matrix %s = %v(ok=%v), want %v", c.key, got, ok, c.want)
 		}
 	}
 }

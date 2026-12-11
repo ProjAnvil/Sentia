@@ -219,7 +219,7 @@ describe('RepoPicker — load-more', () => {
 })
 
 describe('RepoPicker — chips (multi)', () => {
-  it('selection survives load-more and q changes; × removes with 移除 aria-label', async () => {
+  it('selection survives load-more and q changes; x removes with the remove aria-label', async () => {
     const w = mountPicker({ modelValue: [1] }) // seeded from the parent (AttachModal prefill shape)
     await w.setProps({ open: true })
     await flushPromises()
@@ -271,7 +271,7 @@ describe('RepoPicker — chips (multi)', () => {
   })
 })
 
-describe('RepoPicker — tri-state select-all (T5 ruling: 全选已加载)', () => {
+describe('RepoPicker tri-state select-all (T5 ruling: select all loaded)', () => {
   it('none → some (indeterminate) → all → back to none, over the loaded ids', async () => {
     pool = [row(1), row(2), row(3)]
     const w = mountPicker()
@@ -317,7 +317,7 @@ describe('RepoPicker — single mode', () => {
     expect(w.emitted('confirm')!.at(-1)).toEqual([1]) // single-mode confirm passes the single id
   })
 
-  it('取消 emits close (parent flips open)', async () => {
+  it('cancel emits close (parent flips open)', async () => {
     pool = [row(1)]
     const w = mountPicker({ mode: 'single', modelValue: 0 })
     await w.setProps({ open: true })
@@ -328,7 +328,7 @@ describe('RepoPicker — single mode', () => {
 })
 
 describe('RepoPicker — project facet', () => {
-  it('hidden with no/one project; >1 renders 全部项目 + options and drives project_id', async () => {
+  it('hidden with no/one project; >1 renders the all-projects option + options and drives project_id', async () => {
     const bare = mountPicker()
     await bare.setProps({ open: true })
     await flushPromises()

@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import { login, PM, DEV, QA2, tableRows, expectToast } from './helpers'
 
-// 顶部导航到 /apis（sidebar IA 2026-11-19：API 接口为「元数据 · 设计管理」子块子项，平铺直链）
+// top nav to /apis (sidebar IA 2026-11-19: API interface is a flat direct-link child of "metadata / design management")
 async function gotoApis(page: Page) {
   await page.getByRole('link', { name: 'API 接口' }).click()
   await expect(page).toHaveURL(/\/apis$/)
@@ -13,21 +13,21 @@ test.describe('API 接口页', () => {
     await login(page, PM)
     await gotoApis(page)
 
-    // 分组视图基线：demo 首分组（core-banking）3 条接口
+    // group view baseline: the demo first group (core-banking) has 3 interfaces
     const rows = tableRows(page)
     await expect(rows.first()).toBeVisible()
     const baseline = await rows.count()
     expect(baseline).toBeGreaterThanOrEqual(2)
 
-    // 输入关键词 → 服务端跨分组搜索（300ms 防抖 + 请求），断言结果收敛到唯一匹配行
+    // type a keyword -> server-side cross-group search (300ms debounce + request), assert the result converges to the single matching row
     await page.getByPlaceholder('搜索名称 / 路径（全部分组）').fill('网关')
     await expect(page.getByText(/搜索「网关」共 \d+ 条/)).toBeVisible()
     await expect(rows).toHaveCount(1)
     await expect(rows.first()).toContainText('网关路由转发')
-    // 搜索模式多出「分组」列，可跳回分组视图
+    // search mode has an extra group column and can jump back to the group view
     await expect(rows.first()).toContainText('payment')
 
-    // 清空关键词 → 立即回到当前分组视图（不发请求、行数恢复基线）
+    // clear the keyword -> return to the current group view immediately (no request, row count back to baseline)
     await page.getByPlaceholder('搜索名称 / 路径（全部分组）').fill('')
     await expect(page.getByText(/搜索「网关」共 \d+ 条/)).toHaveCount(0)
     await expect(rows).toHaveCount(baseline)
@@ -66,7 +66,7 @@ test.describe('APIs page · microservice filter / detail / bulk delete', () => {
     await login(page, PM)
     await gotoApis(page)
 
-    // search pins 查询余额 (core-banking · 账户): request=currency, response=balance+currency
+    // search pins query balance (core-banking / account): request=currency, response=balance+currency
     await page.getByPlaceholder('搜索名称 / 路径（全部分组）').fill('查询余额')
     const target = tableRows(page).filter({ hasText: '/api/v1/accounts/{id}/balance' })
     await expect(target).toHaveCount(1)
@@ -139,7 +139,7 @@ test.describe('APIs page · microservice filter / detail / bulk delete', () => {
     await expect(repoSel).toHaveValue('0')
     await expect(box).toContainText(/将导出该范围内 \d+ 个接口/)
     // picking core-banking narrows the count to that repo's attached-group APIs
-    // (demo 13 + 2026-11-19 加厚批次 +1 → core-banking 组 4 条)
+    // (demo 13 + 2026-11-19 volume batch +1 -> core-banking group has 4 rows)
     await repoSel.selectOption({ label: 'core-banking' })
     await expect(box).toContainText('将导出该范围内 4 个接口')
     await box.getByRole('button', { name: '取消' }).click()
@@ -147,10 +147,10 @@ test.describe('APIs page · microservice filter / detail / bulk delete', () => {
   })
 })
 
-// 入口重组（apis-entry）：新建接口 / 新建分组 / 导入三入口 + 分组显式选择 + 导入格式徽标
+// entry restructure (apis-entry): create interface / create group / import three entries + explicit group selection + import format badge
 test.describe('API 接口页 · 入口重组', () => {
   test('顶部三入口可见（无权成员只读态照常渲染且保留 btn-disabled 守卫）', async ({ page }) => {
-    // 2026-11-20 项目owner裁决后 PM=demo 项目 owner（overlay 授 entity:write）——只读对照换成 QA2（member、无 designation）
+    // After the 2026-11-20 project-owner ruling PM = demo project owner (overlay grants entity:write); the read-only control switches to QA2 (member, no designation)
     await login(page, QA2)
     await gotoApis(page)
 
@@ -160,7 +160,7 @@ test.describe('API 接口页 · 入口重组', () => {
     await expect(create).toBeVisible()
     await expect(createGroup).toBeVisible()
     await expect(importBtn).toBeVisible()
-    // canWrite 守卫语义保留：PM（无 entity:write）三入口 btn-disabled；导出仍随后顺排
+    // canWrite guard semantics kept: PM (no entity:write) has three disabled buttons; export still follows in order
     await expect(create).toHaveClass(/btn-disabled/)
     await expect(createGroup).toHaveClass(/btn-disabled/)
     await expect(importBtn).toHaveClass(/btn-disabled/)
@@ -171,18 +171,18 @@ test.describe('API 接口页 · 入口重组', () => {
     await login(page, DEV)
     await gotoApis(page)
 
-    // 新建接口按钮无选中组也可点（不再 :disabled），modal 内显式选择分组
+    // the create-interface button is clickable with no group selected (no longer :disabled); choose a group explicitly in the modal
     await page.getByRole('button', { name: '新建接口' }).click()
     const box = page.locator('dialog[open] .modal-box')
     await expect(box).toBeVisible()
     const groupSelect = box.locator('select').first() // 三个 select 中的第一个即「分组」
     await expect(groupSelect).toBeVisible()
-    // 占位 disabled option 存在（同缺陷 feature 模式），且 demo 分组在候选中
+    // the placeholder disabled option exists (same pattern as the defect feature), and the demo group is among the candidates
     const placeholder = groupSelect.locator('option', { hasText: '选择分组…' })
     await expect(placeholder).toBeDisabled()
     await expect(groupSelect.locator('option', { hasText: 'core-banking' })).toHaveCount(1)
 
-    // 校验失败不得发出任何写请求：把分组停回占位（用户无法点禁用项，程序置空模拟）后直接保存
+    // validation failure must not send any write request: put the group back to the placeholder (users cannot click a disabled item, so clear it programmatically) and save directly
     const mutations: string[] = []
     page.on('request', (r) => {
       if (r.method() !== 'GET' && r.url().includes('/api/')) mutations.push(`${r.method()} ${r.url()}`)
@@ -193,7 +193,7 @@ test.describe('API 接口页 · 入口重组', () => {
     })
     await box.getByRole('button', { name: '保存' }).click()
 
-    // 字段级错误：role=alert 行内提示 + select-error 样式（useForm required 规则），模态留在原位
+    // field-level error: role=alert inline hint + select-error styling (useForm required rule), modal stays in place
     await expect(box.locator('#err-groupId')).toBeVisible()
     await expect(box.locator('#err-groupId')).toHaveText('请选择分组')
     await expect(groupSelect).toHaveClass(/select-error/)
@@ -206,14 +206,14 @@ test.describe('API 接口页 · 入口重组', () => {
     await login(page, DEV)
     await gotoApis(page)
 
-    // 与新建接口平级的顶部「新建分组」直达 groupDlg（左栏小「新建」保留双入口）
+    // a top-level "New group" alongside the create API opens groupDlg directly (the small "New" in the left column keeps two entries)
     await page.getByRole('button', { name: '新建分组' }).click()
     const box = page.locator('dialog[open] .modal-box')
     await expect(box).toContainText('新建分组')
     await box.getByPlaceholder('如：订单服务').fill('入口重组验证组')
     await box.getByRole('button', { name: '创建', exact: true }).click()
 
-    // 创建成功：左栏出现新分组并成为选中态（bg-primary/10），空分组引导文案指向右上角入口
+    // on create success: the new group appears in the left column and becomes selected (bg-primary/10); the empty-group guide points to the top-right entry
     const li = page.locator('aside ul li', { hasText: '入口重组验证组' })
     await expect(li).toBeVisible()
     await expect(li).toHaveClass(/bg-primary\/10/)
@@ -227,23 +227,23 @@ test.describe('API 接口页 · 入口重组', () => {
     await page.getByRole('button', { name: '导入' }).click()
     const box = page.locator('dialog[open] .modal-box')
     await expect(box).toBeVisible()
-    // 格式徽标化（badge badge-ghost badge-sm）+ 短说明
+    // format rendered as badges (badge badge-ghost badge-sm) + short note
     await expect(box.getByText('OpenAPI 3.x', { exact: true })).toBeVisible()
     await expect(box.getByText('Postman v2.x', { exact: true })).toBeVisible()
     await expect(box.getByText('Knot JSON', { exact: true })).toBeVisible()
     await expect(box.getByText('上传 JSON 文件，格式自动识别')).toBeVisible()
-    // 预览/导入双按钮仍在（预览= dryRun）
+    // the preview/import pair of buttons remains (preview = dryRun)
     await expect(box.getByRole('button', { name: '预览' })).toBeVisible()
     await expect(box.getByRole('button', { name: '导入', exact: true })).toBeVisible()
   })
 })
 
-// 导入向导 + 零分组空态（apis-redesign 2026-11-13 §A）：AC-B1/B2/B3。
-// 三个用例按序串行：B2 先在 demo 数据上走 dryRun 预览确认流；B1 删光分组进入零分组空态
-// 验证双入口可达；B3 从空态直接导入全量 demo 备份（13 接口/7 分组）——既验证「导入自动建组」，
-// 又把数据还原到 dashboard.spec 断言的 API 接口：1[0-9] 基线（apis.spec 按字母序最先跑，全 run 共享后端）。
+// import wizard + zero-group empty state (apis-redesign 2026-11-13 section A): AC-B1/B2/B3.
+// three cases run serially in order: B2 first runs the dryRun preview/confirm flow on demo data; B1 deletes all groups into the zero-group empty state
+// verify both entries are reachable; B3 imports the full demo backup from the empty state (13 interfaces / 7 groups), which also verifies "import creates groups",
+// and restores data to the API interface baseline 1[0-9] asserted by dashboard.spec (apis.spec runs first alphabetically; the whole run shares one backend).
 test.describe('API 接口页 · 导入向导与空态', () => {
-  // knot-json v1 导出格式（knot/backend/internal/services/import_knot.go：format=knot + version=1）
+  // knot-json v1 export format (knot/backend/internal/services/import_knot.go: format=knot + version=1)
   const knotDoc = (groups: { name: string; apis: { name: string; method: string; endpoint: string }[] }[]) => ({
     format: 'knot', version: 1, exportedAt: '2026-11-13T00:00:00Z',
     groups: groups.map((g, gi) => ({
@@ -255,9 +255,9 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     })),
   })
 
-  // B2 预览用例：1 个新分组 / 3 个接口 / 1 个请求参数（CountNodes = request+response 节点数）。
-  // 第三个接口带未知 type，后端会产出一条 warnings 原文（unknown type … normalized to "HTTP"），
-  // 用于正向断言 Step2 的 alert-warning 警告列表按服务端原文渲染（不翻译）。
+  // B2 preview case: 1 new group / 3 interfaces / 1 request param (CountNodes = request+response node count).
+  // the third interface has an unknown type, so the backend emits a warnings line (unknown type ... normalized to "HTTP"),
+  // used for a positive assertion that the Step 2 alert-warning list renders server text verbatim (untranslated).
   const previewFixture = {
     format: 'knot', version: 1, exportedAt: '2026-11-13T00:00:00Z',
     groups: [{
@@ -273,7 +273,7 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     }],
   }
 
-  // B3 还原用例：复刻 internal/demo/demo.go 的 7 分组 13 接口（顺序/名称/方法/路径一致）
+  // B3 restore case: replicates the 7 groups / 13 interfaces of internal/demo/demo.go (same order/name/method/path)
   const fullDemoFixture = knotDoc([
     {
       name: 'payment', apis: [
@@ -319,7 +319,7 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     const box = page.locator('dialog[open] .modal-box')
     await expect(box).toBeVisible()
 
-    // Step1（选择文件）：两步指示 + 三格式徽标 + 双按钮（预览=dryRun / 导入=直提快捷路径）
+    // Step 1 (select file): two-step indicator + three format badges + two buttons (preview=dryRun / import=direct shortcut)
     await expect(box.getByText('选择文件')).toBeVisible()
     await expect(box.getByText('预览确认')).toBeVisible()
     await expect(box.getByRole('button', { name: '预览' })).toBeVisible()
@@ -329,7 +329,7 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     fs.writeFileSync(fixture, JSON.stringify(previewFixture))
     await box.locator('input[type="file"]').setInputFiles(fixture)
 
-    // 预览 → Step2：识别格式徽标 knot-json + stats 四联计数（新建分组/合并分组/导入接口/导入参数）
+    // preview -> Step 2: format badge knot-json + four stat counters (new groups / merged groups / imported interfaces / imported params)
     await box.getByRole('button', { name: '预览' }).click()
     await expect(box.locator('.badge', { hasText: 'knot-json' })).toBeVisible()
     const stat = (title: string) => box.locator('.stat', { hasText: title }).locator('.stat-value')
@@ -337,13 +337,13 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     await expect(stat('合并分组')).toHaveText('0')
     await expect(stat('导入接口')).toHaveText('3')
     await expect(stat('导入参数')).toHaveText('1')
-    // warnings 非空：alert-warning 列表按服务端原文渲染（不翻译），「不影响导入」说明在标题行
+    // warnings is non-empty: the alert-warning list renders server text verbatim (not translated); the "does not block import" note is in the title row
     const warn = box.locator('.alert-warning')
     await expect(warn).toBeVisible()
     await expect(warn).toContainText('1 条警告')
     await expect(warn).toContainText('unknown type')
 
-    // 确认导入 → toast + modal 关闭 + 左栏新分组出现（列表刷新）
+    // confirm import -> toast + modal closes + new group appears in the left column (list refresh)
     await box.getByRole('button', { name: '确认导入' }).click()
     await expectToast(page, '已导入 3 个接口')
     await expect(page.locator('dialog[open]')).toHaveCount(0)
@@ -354,8 +354,8 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     await login(page, DEV)
     await gotoApis(page)
 
-    // 删光全部分组（行内删除 → confirmDialog 确定；每删一个列表刷新）。定位收敛到内容区
-    // 分组栏（main aside），避免命中 Layout 主导航的 aside ul li。
+    // delete all groups (inline delete -> confirmDialog OK; list refreshes after each deletion). Scope to the content area
+    // group bar (main aside), to avoid hitting the Layout main nav aside ul li.
     const lis = page.locator('main aside ul li')
     while ((await lis.count()) > 0) {
       const before = await lis.count()
@@ -366,13 +366,13 @@ test.describe('API 接口页 · 导入向导与空态', () => {
       await expect.poll(() => lis.count(), { message: '分组删除后左栏应少一行' }).toBe(before - 1)
     }
 
-    // 空态卡（线框 A-1）：工具栏/aside 不渲染；导入会自动建组的说明文案；双入口平级
+    // empty-state card (wireframe A-1): toolbar/aside not rendered; a note that import creates groups automatically; two equal entries
     await expect(page.getByText('还没有 API 分组')).toBeVisible()
     await expect(page.getByText(/导入会按文件内容自动创建分组/)).toBeVisible()
     await expect(page.locator('main aside')).toHaveCount(0)
     await expect(page.getByPlaceholder('搜索名称 / 路径（全部分组）')).toHaveCount(0)
 
-    // 入口一：新建分组 → 建组弹窗可达
+    // entry one: New group -> the create-group dialog is reachable
     await page.getByRole('button', { name: '新建分组' }).click()
     const groupBox = page.locator('dialog[open] .modal-box')
     await expect(groupBox).toContainText('新建分组')
@@ -380,7 +380,7 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     await groupBox.getByRole('button', { name: '取消' }).click()
     await expect(page.locator('dialog[open]')).toHaveCount(0)
 
-    // 入口二：导入文件（空态专用名，不与工具栏「导入」歧义）→ 导入向导可达
+    // entry two: Import file (empty-state specific name, no ambiguity with the toolbar "Import") -> the import wizard is reachable
     await page.getByRole('button', { name: '导入文件' }).click()
     const importBox = page.locator('dialog[open] .modal-box')
     await expect(importBox).toBeVisible()
@@ -388,7 +388,7 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     await importBox.getByRole('button', { name: '取消' }).click()
     await expect(page.locator('dialog[open]')).toHaveCount(0)
 
-    // 无权成员（无 entity:write）空态双入口照常渲染且 btn-disabled（写守卫与常态一致）
+    // a member without permission (no entity:write) still gets both empty-state entries, disabled (write guard matches normal state)
     await login(page, QA2)
     await gotoApis(page)
     const create = page.getByRole('button', { name: '新建分组' })
@@ -398,12 +398,12 @@ test.describe('API 接口页 · 导入向导与空态', () => {
   })
 
   test('AC-B3 分组非强制：零分组直接导入自动建组落库', async ({ page }, testInfo) => {
-    // 承接上一用例：当前仍是零分组空态（同一后端串行）
+    // continues from the previous case: still in the zero-group empty state (same backend, serial)
     await login(page, DEV)
     await gotoApis(page)
     await expect(page.getByText('还没有 API 分组')).toBeVisible()
 
-    // 不被「先建分组」阻断：空态导入文件 → 直提导入（快捷路径，不经预览步）
+    // not blocked by "create a group first": importing a file in the empty state uses the direct shortcut (no preview step)
     await page.getByRole('button', { name: '导入文件' }).click()
     const box = page.locator('dialog[open] .modal-box')
     const fixture = testInfo.outputPath('e2e-import-full-demo.json')
@@ -411,33 +411,33 @@ test.describe('API 接口页 · 导入向导与空态', () => {
     await box.locator('input[type="file"]').setInputFiles(fixture)
     await box.getByRole('button', { name: '导入', exact: true }).click()
 
-    // 落库：toast + modal 关闭 + 分组由导入自动创建（groupsCreated>0 的页面可见证据）
+    // persistence: toast + modal closes + the group is auto-created by import (page-visible evidence of groupsCreated>0)
     await expectToast(page, '已导入 13 个接口')
     await expect(page.locator('dialog[open]')).toHaveCount(0)
     const aside = page.locator('main aside ul li')
     await expect(aside.filter({ hasText: 'core-banking' })).toBeVisible()
     await expect(aside.filter({ hasText: 'payment' })).toBeVisible()
     await expect(aside.filter({ hasText: 'customer' })).toBeVisible()
-    // 还原后续 spec 的数据基线：13 接口 / 7 分组（dashboard 断言 API 接口：1[0-9]）
+    // restore the data baseline for later specs: 13 interfaces / 7 groups (dashboard asserts API interfaces: 1[0-9])
     await expect(aside).toHaveCount(7)
     await expect(tableRows(page)).toHaveCount(3) // 首选分组 payment：网关路由转发 + 创建支付单 + 支付回调
   })
 })
 
-// 全选 checkbox 可访问名（review #16）：表头 checkbox 此前对读屏器是无名复选框。
+// select-all checkbox accessible name (review #16): the header checkbox was previously an unnamed checkbox for screen readers.
 test('表头全选 checkbox 有可访问名', async ({ page }) => {
   await login(page, PM)
   await page.goto('/apis')
   await expect(page.getByRole('checkbox', { name: '全选' }).first()).toBeVisible()
 })
 
-// UIUX-H busy 态：编辑入口先 GET /knot/apis/:id 拉参数树再开弹窗——慢响应下此前无任何
-// 反馈（可连点重复发请求）。单飞锁：点击后该行按钮 disabled + spinner，弹窗打开即释放。
+// UIUX-H busy state: the edit entry first GET /knot/apis/:id for the param tree, then opens the dialog; previously there was no
+// feedback (repeat clicks can send duplicate requests). Single-flight lock: after click the row button is disabled + spinner, released when the dialog opens.
 test('编辑按钮 busy 态：慢 GET 下 disabled + spinner，完成后编辑弹窗打开', async ({ page }) => {
   await login(page, DEV)
   await gotoApis(page)
 
-  // 延迟 500ms 后 fulfill 转交真实响应（route.fetch 必须转交——裸 fetch 会让请求永久挂起）
+  // fulfill after a 500ms delay by forwarding the real response (route.fetch must forward; a bare fetch leaves the request hanging)
   await page.route(/\/api\/knot\/apis\/\d+$/, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue()
@@ -451,11 +451,11 @@ test('编辑按钮 busy 态：慢 GET 下 disabled + spinner，完成后编辑�
   const editBtn = tableRows(page).first().getByRole('button', { name: '编辑', exact: true })
   await editBtn.click()
 
-  // busy 窗口内：按钮真 disabled + spinner 可见（连点被锁死）
+  // inside the busy window: the button is truly disabled + spinner visible (double click locked)
   await expect(editBtn).toBeDisabled()
   await expect(editBtn.locator('.loading')).toBeVisible()
 
-  // GET 落地：编辑弹窗打开（编辑接口标题）
+  // GET lands: the edit dialog opens (edit interface title)
   const box = page.locator('dialog[open] .modal-box')
   await expect(box).toContainText('编辑接口')
   await expect(editBtn).toBeEnabled()

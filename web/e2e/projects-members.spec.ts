@@ -1,10 +1,10 @@
-// 物料域本体（/materials/projects 项目与成员管理）：sidebar.spec 只断言了物料组可见性
-// 与旧深链重定向，Projects 页（列表/新建校验/成员弹窗）从未被 e2e 覆盖（缺口 G2）。
-// 造数走 API 建项目（ADMIN 持 material:write），末尾 DELETE 清理。
+// material domain body (/materials/projects project and member management): sidebar.spec only asserted material group visibility
+// and legacy deep-link redirects; the Projects page (list / create validation / member dialog) was never covered by e2e (gap G2).
+// fixtures are created via API (ADMIN holds material:write); DELETE cleanup at the end.
 import { test, expect, type Page } from '@playwright/test'
 import { login, ADMIN, authHeaders, unwrap, wrappedErr } from './helpers'
 
-// createProjectViaApi 建一个项目并返回 JSON（清理用 id）。
+// createProjectViaApi creates a project and returns JSON (id kept for cleanup).
 async function createProjectViaApi(page: Page, headers: Record<string, string>, name: string) {
   const resp = await page.request.post('/api/projects', { headers, data: { name, description: 'projects-members e2e fixture' } })
   expect(resp.status(), 'POST /projects 应为 200').toBe(200)
@@ -33,16 +33,16 @@ test.describe('项目管理（物料域 /materials/projects）', () => {
     await login(page, ADMIN)
     const headers = await authHeaders(page)
     const name = `proj-members-e2e-${Date.now() % 100000}`
-    // 先造数再进页：列表在挂载时拉取，API 建完再 goto 才能断言行。
+    // create fixtures before entering the page: the list fetches on mount, so create via API before goto to assert rows.
     const proj = await createProjectViaApi(page, headers, name)
     await page.goto('/materials/projects')
 
     let passed = false
     try {
       await expect(page.getByRole('cell', { name, exact: true })).toBeVisible()
-      // 成员弹窗：创建者即项目负责人（2026-11-20 裁决：creator auto-owner）——ADMIN 造的项目
-      // 成员表里可见系统管理员（项目负责人），添加成员区存在。行内不再有按钮，
-      // 先勾选该行再从批量操作栏打开成员弹窗（2026-12-07 多选交互裁决）。
+      // Member dialog: the creator is the project owner (2026-11-20 ruling: creator auto-owner); the ADMIN-created project
+      // shows the system administrator (project owner) in the member table, plus the add-member area. No inline buttons;
+      // Select the row first, then open the member dialog from the bulk action bar (2026-12-07 multi-select interaction ruling).
       const row = page.getByRole('row', { name })
       await row.getByRole('checkbox').click()
       await page.getByTestId('proj-bulk-members').click()
@@ -50,7 +50,7 @@ test.describe('项目管理（物料域 /materials/projects）', () => {
       await expect(dlg).toBeVisible()
       const adminRow = dlg.getByRole('row', { name: /系统管理员/ })
       await expect(adminRow).toBeVisible()
-      // creator auto-owner（2026-11-20 裁决）：ADMIN 造的项目首行成员角色 = owner
+      // creator auto-owner (2026-11-20 ruling): the first member row of an ADMIN-created project has role = owner
       await expect(adminRow.locator('select').first()).toHaveValue('owner')
       await expect(dlg.getByText('添加成员')).toBeVisible()
       await dlg.getByRole('button', { name: '关闭' }).click()
@@ -62,8 +62,8 @@ test.describe('项目管理（物料域 /materials/projects）', () => {
   })
 })
 
-// 四态契约（review #2 2026-11-15）：列表 GET 失败此前被渲染成「还没有项目」空态引导——
-// 把错误误导为空数据。现在失败必须走 ErrorState（可重试），空态引导只在数据态出现。
+// four-state contract (review #2 2026-11-15): a failed list GET was previously rendered as the "no projects yet" empty-state guide;
+// misleads errors into empty data. Now failures must go to ErrorState (retryable); the empty-state guide appears only in the data state.
 test.describe('项目列表四态', () => {
   test('列表加载失败显示错误态而非空态引导', async ({ page }) => {
     await login(page, ADMIN)

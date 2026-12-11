@@ -149,7 +149,7 @@ describe('GroupModal — RepoPicker adoption (multi, launcher + committed summar
 })
 
 describe('GroupModal — create flow payload byte-equal (attachNewGroup batch transport)', () => {
-  it('创建: POST {name} then ONE mapping fetch + ONE batch PUT (append new gid); saved emits [gid, count]', async () => {
+  it('create: POST {name} then ONE mapping fetch + ONE batch PUT (append new gid); saved emits [gid, count]', async () => {
     const w = mountModal()
     openModal(w)
     await flushPromises()
@@ -178,7 +178,7 @@ describe('GroupModal — create flow payload byte-equal (attachNewGroup batch tr
 })
 
 describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetric difference, batch transport)', () => {
-  it('重命名 保存: PATCH {name} then mapping fetch + ONE batch PUT (detach change before attach change); other groups untouched', async () => {
+  it('rename save: PATCH {name} then mapping fetch + ONE batch PUT (detach change before attach change); other groups untouched', async () => {
     const w = mountModal()
     openModal(w, { id: 7, name: '支付' }) // rename: prefilled name + attaches [2,3]
     await flushPromises()
@@ -210,7 +210,7 @@ describe('GroupModal — rename flow payload byte-equal (saveGroupAttach symmetr
 })
 
 describe('GroupModal — picker cancel restores the committed selection', () => {
-  it('取消 discards in-picker edits: summary unchanged, and the later save posts the committed ids only', async () => {
+  it('cancel discards in-picker edits: summary unchanged, and the later save posts the committed ids only', async () => {
     const w = mountModal()
     openModal(w)
     await flushPromises()
@@ -245,7 +245,7 @@ describe('GroupModal — picker cancel restores the committed selection', () => 
 })
 
 describe('GroupModal — picker project facet wired (final review I3)', () => {
-  it('>1 projects renders 全部项目 + options; a project refetches with project_id; 全部项目 omits it', async () => {
+  it('>1 projects renders the all-projects option + options; a project refetches with project_id; all-projects omits it', async () => {
     // 2 P1 rows + 2 P2 rows (repoRow hardcodes P1; P2 rows override project fields)
     pool = [
       repoRow(1, 'alpha-core'), repoRow(2, 'beta-pay'),

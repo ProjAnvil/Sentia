@@ -9,14 +9,14 @@ test.describe('交互：发布记录（管理员）', () => {
     await expect(page.locator('thead')).toContainText('版本')
     const rows = page.locator('tbody tr')
     if ((await rows.count()) > 0) {
-      // 查看详情：右侧子页面（DetailPanel，?release=<key> 同步 URL，2026-11-20 可分享链接批次）
+      // View detail: right-side subpage (DetailPanel, ?release=<key> syncs the URL, 2026-11-20 shareable-link batch)
       await rows.first().getByRole('button', { name: '查看' }).click()
       await expect(page.getByText('发布单详情')).toBeVisible()
       await expect(page.getByText('回滚说明')).toBeVisible()
       await expect(page).toHaveURL(/release=/)
       await page.locator('[data-testid="detail-panel-close"]').click()
-      // 重发 Webhook：先过 DOM 确认框（「确认重发」），再发请求；
-      // 未配置 CI 地址时预期错误提示，已配置时为成功提示——两者都是有效反馈
+      // Resend webhook: pass the DOM confirm dialog first, then send the request;
+      // No CI URL configured expects an error hint; a configured one expects a success hint; both are valid feedback
       const respPromise = page.waitForResponse((r) => r.url().includes('/resend-webhook'))
       await rows.first().getByRole('button', { name: '重发 Webhook' }).click()
       await expect(page.locator('dialog[open]').last()).toContainText('重发部署通知')
@@ -25,7 +25,7 @@ test.describe('交互：发布记录（管理员）', () => {
       expect([200, 400, 500]).toContain(resp.status())
       await expectToast(page)
     } else {
-      // 演示数据无发布单：表格头渲染即页面正常
+      // Demo data has no release records: rendering the table header is enough for a healthy page
       await expect(page.locator('tbody')).toBeEmpty()
     }
     await expectNoErrors(errors)
@@ -52,8 +52,8 @@ test.describe('交互：组织与权限（管理员）', () => {
     await login(page, ADMIN)
     await page.goto('/org')
 
-    // 邀请人员（onboarding 批次：默认自动生成初始密码，无密码输入框；
-    // 创建成功后弹窗内一次性展示凭据，点「确定」关闭）
+    // invite people (onboarding batch: an initial password is generated automatically, no password input;
+    // after creation the dialog shows credentials once; clicking OK closes it)
     const email = `e2e-${Date.now()}@test.local`
     await page.getByRole('button', { name: '邀请人员' }).click()
     const dlg = page.locator('dialog[open] .modal-box')
@@ -62,14 +62,14 @@ test.describe('交互：组织与权限（管理员）', () => {
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/users') && r.request().method() === 'POST')
     await dlg.locator('[data-testid="org-invite-create"]').click()
     expect((await respPromise).status()).toBe(200)
-    // 凭据一次性展示（邮箱 + 初始密码词组），确定关闭后成员列表出现行
+    // credentials shown once (email + initial password phrase); after confirming close, the member list shows a row
     await expect(dlg.getByText('初始密码')).toBeVisible()
     await dlg.getByRole('button', { name: '确定', exact: true }).click()
-    // 2026-11-21 组织页重做：成员列表为卡片行（无表格）
+    // 2026-11-21 org page rework: the member list is card rows (no table)
     const row = page.locator('[data-testid="org-members-pane"] div.group', { hasText: email }).first()
     await expect(row).toBeVisible()
 
-    // 重置初始密码：行内 ⋮ 菜单（成员操作）→ 确认框「确定」→ POST /users/:id/password
+    // reset initial password: inline menu (member actions) -> confirm dialog OK -> POST /users/:id/password
     await row.getByRole('button', { name: /成员操作/ }).click()
     await row.locator('[data-testid^="org-user-resetpw-"]').click()
     await expect(page.locator('dialog[open]').last()).toContainText('重新发放初始密码')
@@ -78,7 +78,7 @@ test.describe('交互：组织与权限（管理员）', () => {
     expect((await pwdResp).status()).toBe(200)
     await expectToast(page, /已重新发放初始密码/)
 
-    // 删除用户（同一行内菜单）
+    // delete user (same inline row menu)
     await row.getByRole('button', { name: /成员操作/ }).click()
     const delResp = page.waitForResponse((r) => r.url().includes(`/api/users/`) && r.request().method() === 'DELETE')
     await row.locator('[data-testid^="org-user-del-"]').click()
@@ -86,8 +86,8 @@ test.describe('交互：组织与权限（管理员）', () => {
     expect((await delResp).status()).toBe(200)
     await expect(row).toHaveCount(0)
 
-    // 权限矩阵随组织页拆分迁至 /settings/permissions（2026-11-21）：
-    // 页签切换后开关出现，切换一次再还原（页签为 role=tab）
+    // the permission matrix moved to /settings/permissions with the org page split (2026-11-21):
+    // the switch appears after a tab change; toggle once then restore (tabs use role=tab)
     await page.goto('/settings/permissions')
     await page.getByRole('tab', { name: '角色 × 动作矩阵' }).click()
     const toggle = page.locator('input.toggle').first()
@@ -96,7 +96,7 @@ test.describe('交互：组织与权限（管理员）', () => {
     const putResp = page.waitForResponse((r) => r.url().includes('/api/matrix') && r.request().method() === 'PUT')
     await toggle.click()
     expect((await putResp).status()).toBe(200)
-    // 还原
+    // restore
     const restoreResp = page.waitForResponse((r) => r.url().includes('/api/matrix') && r.request().method() === 'PUT')
     await page.locator('input.toggle').first().click()
     expect((await restoreResp).status()).toBe(200)
@@ -108,9 +108,9 @@ test.describe('交互：组织与权限（管理员）', () => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/org')
-    // 页面本身可读
+    // the page itself is readable
     await expect(page.getByRole('button', { name: '邀请人员' })).toBeVisible()
-    // 直接调用 API 验证 RBAC（UI 层产品角色也能点按钮，但后端必须拒绝）
+    // call the API directly to verify RBAC (the product role can click the button in the UI, but the backend must reject)
     const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
     const resp = await page.request.delete('http://localhost:8321/api/users/2', {
       headers: { Authorization: `Bearer ${token}` },
@@ -124,16 +124,16 @@ test.describe('交互：设置（管理员）', () => {
   test('探测开关保存、测试连接按钮未配端点时禁用', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
-    // 设置页拆分为分区（/settings→general）；LLM 配置在 大模型设置 分区
+    // settings page split into sections (/settings -> general); LLM config is in the LLM settings section
     await page.goto('/settings/integrations')
     await expect(page.getByRole('heading', { name: '大模型设置' })).toBeVisible()
     await expect(page.getByText('CI 发布 Webhook')).toBeVisible()
 
-    // 未填端点时测试连接按钮禁用
+    // the test-connection button is disabled when the endpoint is empty
     const testBtn = page.getByRole('button', { name: '测试连接' })
     await expect(testBtn).toBeDisabled()
 
-    // 环境探测开关在 环境探测 分区：保存探测开关（勾选 uv=关闭 uv 探测后保存）
+    // the environment probe switch is in the environment probe section: save the probe switch (uncheck uv = disable uv probe, then save)
     await page.goto('/settings/probes')
     const uvLabel = page.locator('label', { hasText: 'uv' })
     await uvLabel.locator('input').check()
@@ -142,7 +142,7 @@ test.describe('交互：设置（管理员）', () => {
     expect((await putResp).status()).toBe(200)
     await expectToast(page, /探测开关已保存/)
 
-    // 还原：取消勾选 uv 再保存
+    // restore: uncheck uv and save again
     await uvLabel.locator('input').uncheck()
     await page.locator('.card', { hasText: '环境探测开关' }).getByRole('button', { name: '保存' }).click()
     await expectToast(page, /探测开关已保存/)
@@ -165,9 +165,9 @@ test.describe('交互：Chatbot（产品角色，LLM 降级容忍）', () => {
     expect(resp.status()).toBe(200)
     await resp.finished()
 
-    // 用户消息气泡
+    // user message bubble
     await expect(page.locator('.chat-end .chat-bubble', { hasText: question })).toBeVisible()
-    // 降级容忍：LLM 未配置时返回检索片段（assistant 气泡）并弹出警告；配置后则为正常回复
+    // degradation tolerant: with no LLM configured it returns retrieved fragments (assistant bubble) and a warning; configured gives a normal reply
     const assistantBubble = page.locator('.chat-start .chat-bubble')
     const warningToast = page.locator('.toast .alert', { hasText: 'LLM 未配置' })
     await expect(assistantBubble.or(warningToast).first()).toBeVisible({ timeout: 30_000 })
@@ -183,7 +183,7 @@ test.describe('交互：仪表盘（产品角色）', () => {
     await expect(page.getByText('业务需求总数')).toBeVisible()
     await expect(page.getByText('gate 一次通过率')).toBeVisible()
     await expect(page.getByText('chatbot 周活跃会话')).toBeVisible()
-    // 业务需求总数统计卡有数值（演示数据 ≥1；stat 卡片批次：.stat > .stat-value）
+    // the business requirement total stat card has a value (demo data >=1; stat card batch: .stat > .stat-value)
     await expect(page.locator('.stat', { hasText: '业务需求总数' }).locator('.stat-value')).not.toHaveText('0')
     await expectNoErrors(errors)
   })

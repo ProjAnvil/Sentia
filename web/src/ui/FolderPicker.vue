@@ -83,7 +83,7 @@ interface Node {
   loaded: boolean
 }
 
-// '主目录' matches the root Name returned by GET /fs/browse (server data, not display copy) — keep verbatim
+// The root name matches the value returned by GET /fs/browse (server data, not display copy); keep verbatim
 const ROOT_ICONS: Record<string, string> = { 主目录: '🏠', Desktop: '🖥', Documents: '📄', Downloads: '⬇' }
 const rootIcon = (name: string) => ROOT_ICONS[name] || '📁'
 

@@ -14,9 +14,9 @@ cleanStaleFixtureDirs()
 const RUN_TOKEN = randomUUID()
 const RUN_ENV = { SENTIA_E2E_RUN_TOKEN: RUN_TOKEN }
 
-// Sentia 端到端测试：对 Go 单二进制内嵌的真实 UI（vite build → internal/webui/dist → embed）
-// 跑全链路。webServer 命令链：前端构建 → go build → 独立临时数据目录 demo 预置 → serve。
-// 端口选 8399，避开默认 8321（开发常驻）与 5173（vite dev）。
+// Sentia end-to-end tests: against the real UI embedded in the single Go binary (vite build -> internal/webui/dist -> embed)
+// runs the whole chain. webServer command chain: frontend build -> go build -> isolated temp data dir demo seed -> serve.
+// port 8399 avoids the default 8321 (resident dev) and 5173 (vite dev).
 const PORT = Number(process.env.SENTIA_E2E_PORT || 8399)
 const BASE = `http://127.0.0.1:${PORT}`
 // Unique data roots per run. The webServer commands create them fresh, so no
@@ -41,7 +41,7 @@ export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  // 共享同一个后端（同一份 demo 数据），串行执行避免用例间状态互踩
+  // share one backend (one demo data set); run serially to avoid cases stepping on each other state
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -72,7 +72,7 @@ export default defineConfig({
         `SENTIA_NO_BOOT_SWEEP=1 exec ${BIN} serve --addr 127.0.0.1:${PORT} --data ${DATA_DIR}`,
       ].join(' && '),
       url: `${BASE}/`,
-      // 首次运行包含 vite build + go build，放宽启动超时
+      // The first run includes vite build + go build, so relax the startup timeout
       // Must stay above prepare-binary's 300s lock and ready budgets so the
       // webServer itself does not time out before the build helper reports why.
       timeout: 360_000,

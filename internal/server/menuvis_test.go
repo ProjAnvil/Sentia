@@ -1,5 +1,5 @@
 // menuvis_test.go: HTTP-surface tests for the menu-visibility overlay endpoints (sidebar IA spec §12):
-// matrix:write guard (403 + rbac.denied audit), 防呆 rejections (role=admin, unknown menu key), the
+// matrix:write guard (403 + rbac.denied audit), guard-rail rejections (role=admin, unknown menu key), the
 // PUT/DELETE/reset round trip, and the menuvis.* audit trail.
 package server
 
@@ -27,22 +27,22 @@ func TestMenuVisibilityGuards(t *testing.T) {
 	} {
 		code, _ := designReq(t, app, dev, tc.method, tc.path, map[string]any{"role": "development", "menu_key": "features", "hidden": true})
 		if code != fiber.StatusForbidden {
-			t.Errorf("dev %s %s = %d（期望 403, matrix:write）", tc.method, tc.path, code)
+			t.Errorf("dev %s %s = %d (want 403, matrix:write)", tc.method, tc.path, code)
 		}
 	}
 
-	// 防呆: admin role is exempt from hiding (dead data + anti-lockout) → 400, nothing written.
+	// Guard rail: admin role is exempt from hiding (dead data + anti-lockout) -> 400, nothing written.
 	code, _ := designReq(t, app, admin, "PUT", "/api/menu-visibility",
 		map[string]any{"role": "admin", "menu_key": "org", "hidden": true})
 	if code != fiber.StatusBadRequest {
-		t.Errorf("role=admin 应 400, got %d", code)
+		t.Errorf("role=admin should be 400, got %d", code)
 	}
-	// 防呆 (S11 review main): unknown role — not a builtin group, no groups_ row, no matrix rows → 400, nothing written.
+	// Guard rail (S11 review main): unknown role; not a builtin group, no groups_ row, no matrix rows -> 400, nothing written.
 	for _, r := range []string{"no-such-role", ""} {
 		code, _ = designReq(t, app, admin, "PUT", "/api/menu-visibility",
 			map[string]any{"role": r, "menu_key": "features", "hidden": true})
 		if code != fiber.StatusBadRequest {
-			t.Errorf("未知 role %q 应 400, got %d", r, code)
+			t.Errorf("unknown role %q should be 400, got %d", r, code)
 		}
 	}
 	// RoleExists accepts every universe member: builtin group, groups_ custom group, matrix-only role ('admin').
@@ -51,16 +51,16 @@ func TestMenuVisibilityGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !st.RoleExists("development") || !st.RoleExists("admin") || !st.RoleExists("menuvis-custom") {
-		t.Error("RoleExists 应认 builtin/groups_/matrix 角色")
+		t.Error("RoleExists should recognize builtin/groups_/matrix roles")
 	}
-	// 防呆: unknown menu key → 404, nothing written.
+	// Guard rail: unknown menu key -> 404, nothing written.
 	code, _ = designReq(t, app, admin, "PUT", "/api/menu-visibility",
 		map[string]any{"role": "development", "menu_key": "no-such-menu", "hidden": true})
 	if code != fiber.StatusNotFound {
-		t.Errorf("未知 menu_key 应 404, got %d", code)
+		t.Errorf("unknown menu_key should be 404, got %d", code)
 	}
 	if rows, _ := st.ListMenuVisibility(); len(rows) != 0 {
-		t.Fatalf("被拒请求不得落库: %v", rows)
+		t.Fatalf("a rejected request must not be persisted: %v", rows)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestMenuVisibilityRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(snap.Menus) == 0 || len(snap.Roles) == 0 || len(snap.Overrides) != 0 || len(snap.Derived) == 0 {
-		t.Fatalf("快照结构不完整: %+v", snap)
+		t.Fatalf("snapshot structure incomplete: %+v", snap)
 	}
 
 	// PUT hide → the dev user's VisibleMenus loses exactly that item.
@@ -98,11 +98,11 @@ func TestMenuVisibilityRoundTrip(t *testing.T) {
 	}
 	for _, m := range devMenus {
 		if m.Key == "features" {
-			t.Fatal("PUT 后 dev 不应再见 features")
+			t.Fatal("after PUT, dev should no longer see features")
 		}
 	}
 	if !st.IsMenuHidden("development", "features") {
-		t.Fatal("覆盖行应已落库")
+		t.Fatal("overlay rows should be persisted")
 	}
 
 	// DELETE (path params, the PUT /matrix per-cell style counterpart) → derived state restored.
@@ -110,7 +110,7 @@ func TestMenuVisibilityRoundTrip(t *testing.T) {
 		t.Fatalf("DELETE = %d %s", code, raw)
 	}
 	if st.IsMenuHidden("development", "features") {
-		t.Fatal("DELETE 后应恢复默认")
+		t.Fatal("DELETE should restore the default")
 	}
 
 	// PUT two rows → reset wipes all.
@@ -126,7 +126,7 @@ func TestMenuVisibilityRoundTrip(t *testing.T) {
 		t.Fatalf("reset = %d %s", code, raw)
 	}
 	if rows, _ := st.ListMenuVisibility(); len(rows) != 0 {
-		t.Fatalf("reset 后应无覆盖行: %v", rows)
+		t.Fatalf("after reset there should be no overlay rows: %v", rows)
 	}
 
 	// Audit trail: menuvis.update per write + one menuvis.reset.
@@ -144,7 +144,7 @@ func TestMenuVisibilityRoundTrip(t *testing.T) {
 		}
 	}
 	if updates < 3 || resets != 1 {
-		t.Fatalf("审计缺失: updates=%d resets=%d logs=%+v", updates, resets, logs)
+		t.Fatalf("audit missing: updates=%d resets=%d logs=%+v", updates, resets, logs)
 	}
 }
 
@@ -164,7 +164,7 @@ func TestMenuVisibilitySnapshotFullCrossProduct(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(snap.Derived) != len(snap.Roles)*len(snap.Menus) {
-		t.Fatalf("derived 应为 roles×menus 全积: %d×%d≠%d", len(snap.Roles), len(snap.Menus), len(snap.Derived))
+		t.Fatalf("derived should be the roles x menus full product: %d x %d != %d", len(snap.Roles), len(snap.Menus), len(snap.Derived))
 	}
 }
 

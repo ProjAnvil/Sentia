@@ -20,7 +20,7 @@ require (
 	github.com/projanvil/langchain-golang v0.16.2
 	github.com/projanvil/scv/engine v0.14.4
 	github.com/projanvil/vectra v0.14.4
-	github.com/projanvil/woca/engine v0.3.0
+	github.com/projanvil/woca/engine v0.4.0
 	github.com/rostamlabs/rembed v0.3.1-0.20260826212454-19d673b357bd
 	github.com/smallnest/langgraphgo v0.8.5
 	github.com/spf13/cobra v1.10.2

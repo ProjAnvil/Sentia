@@ -90,7 +90,7 @@ func TestNewProviderForBindingWinsAndDecrypts(t *testing.T) {
 	if boundGot.Auth != "Bearer bound-key" || boundGot.Model != "bound-model" {
 		t.Fatalf("bound provider request = %+v", boundGot)
 	}
-	if boundGot.User != "user [已脱敏] tail" {
+	if boundGot.User != "user [REDACTED] tail" {
 		t.Fatalf("masked user = %q", boundGot.User)
 	}
 }

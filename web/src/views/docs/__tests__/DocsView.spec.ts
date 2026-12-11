@@ -97,7 +97,7 @@ async function mountView(kind: 'spec' | 'plan', admin = true): Promise<VueWrappe
 }
 
 describe('DocsView — unified table (both kinds)', () => {
-  it('spec kind: exactly 5 columns 标题/业务需求/所属微服务/状态/更新时间; plan kind adds 系统需求 (6)', async () => {
+  it('spec kind: exactly 5 columns (title/business requirement/service/status/updated); plan kind adds system requirement (6)', async () => {
     const spec = await mountView('spec')
     let ths = spec.findAll('thead th')
     expect(ths.map((h) => h.text())).toEqual(['标题', '业务需求', '所属微服务', '状态', '更新时间'])
@@ -118,7 +118,7 @@ describe('DocsView — unified table (both kinds)', () => {
     expect(api.get).toHaveBeenCalledWith('/tasks', { _silent: true })
   })
 
-  it('status column: final → badge-success 定稿, reviewing → badge-warning 评审中, no doc → muted dash titled 未生成', async () => {
+  it('status column: final -> badge-success final copy, reviewing -> badge-warning review copy, no doc -> muted dash titled not-generated', async () => {
     const w = await mountView('spec')
     // locate the status badge by its text (the row also carries the feature-key ghost badge)
     const statusBadge = (id: number) =>

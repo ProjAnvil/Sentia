@@ -39,7 +39,7 @@ test.describe('页面截图', () => {
       await page.waitForTimeout(600)
       await page.screenshot({ path: path.join(SHOTS, `${pg.file}.png`), fullPage: true })
     }
-    // 功能详情页
+    // feature detail page
     await page.goto('/features')
     await page.locator('tbody tr').first().click()
     await expect(page).toHaveURL(/\/features\/F\d+$/)

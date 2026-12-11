@@ -3,7 +3,7 @@ import { login, PM, DEV, authHeaders, unwrap } from './helpers'
 
 test.describe('仪表盘', () => {
   test('首载骨架 → 数据渲染过渡，统计卡展示非零数据', async ({ page }) => {
-    // 放慢 /stats/dashboard 响应，让首载骨架可被确定性观测（断言仍用 expect 自动等待）
+    // slow down the /stats/dashboard response so the initial skeleton is deterministically observable (assertions still use expect auto-wait)
     await page.route('**/api/stats/dashboard', async (route) => {
       await page.waitForTimeout(500)
       await route.continue()
@@ -30,7 +30,7 @@ test.describe('仪表盘', () => {
 
   test('待我确认的审批：demo 的 B1 gate（产品组）对 pm 可见', async ({ page }) => {
     await login(page, PM)
-    // demo feature「对公账户余额查询」的 run 停在 B1 gate，gate_role=产品 → pm 恰好 1 条待办
+    // The demo feature "corporate account balance query" has a run stopped at the B1 gate with gate_role=product, so pm has exactly 1 todo
     const card = page.locator('.card:has-text("待我确认的审批")')
     await expect(card).toBeVisible()
     await expect(card).toContainText('待我确认的审批（1）')

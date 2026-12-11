@@ -354,7 +354,7 @@ const { form, errors, run, reset } = useForm(
       },
     ],
   },
-  // '开发' is the DB group-name seed value (matches GET /groups rows), not display copy — left verbatim like the Org.vue ruling
+  // This is the DB group-name seed value (matches GET /groups rows), not display copy; left verbatim like the Org.vue ruling
   { id: null as number | null, name: '', description: '', group_name: '开发', start_date: '', end_date: '' },
 )
 
@@ -372,7 +372,7 @@ async function copyKey(key?: string) {
 // No permission guards: every write entry is a DeniedButton, which intercepts a denied
 // click with an explaining toast before these handlers can run (disabled-semantics matrix).
 function openCreate() {
-  // '开发' fallback matches the DB group-name seed (see the useForm initial-state ruling)
+  // The fallback matches the DB group-name seed (see the useForm initial-state ruling)
   reset({ group_name: groups.value[0]?.name || '开发' })
   dlg.value = true
 }

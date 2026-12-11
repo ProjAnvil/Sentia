@@ -32,21 +32,21 @@ const taskBranchForPolicy = "sentia/feature-7-1700000000"
 func TestFindExecutor(t *testing.T) {
 	ex, err := FindExecutor("claude")
 	if err != nil {
-		t.Fatalf("FindExecutor(claude) 不应报错: %v", err)
+		t.Fatalf("FindExecutor(claude) should not fail: %v", err)
 	}
 	if ex.Name() != "claude" {
 		t.Errorf("Name() = %q, want %q", ex.Name(), "claude")
 	}
 
 	if _, err := FindExecutor("no-such-executor"); err == nil {
-		t.Fatal("FindExecutor(未知名) 应报错,得到 nil")
+		t.Fatal("FindExecutor(unknown) should fail and return nil")
 	} else if !strings.Contains(err.Error(), "no-such-executor") {
-		t.Errorf("错误应含执行器名,得到: %v", err)
+		t.Errorf("error should contain the executor name, got: %v", err)
 	}
 
 	names := Executors()
 	if len(names) == 0 {
-		t.Fatal("Executors() 至少含 claude")
+		t.Fatal("Executors() should contain at least claude")
 	}
 }
 
@@ -57,10 +57,10 @@ func TestClaudeExecutorUnavailable(t *testing.T) {
 		}))
 		ok, reason := ex.Available()
 		if ok {
-			t.Fatal("cli_path 不存在时 Available 应为 false")
+			t.Fatal("when cli_path is missing, Available should be false")
 		}
 		if !strings.Contains(reason, "claude") {
-			t.Errorf("原因应含 \"claude\",得到: %q", reason)
+			t.Errorf("reason should contain \"claude\", got: %q", reason)
 		}
 	})
 
@@ -71,10 +71,10 @@ func TestClaudeExecutorUnavailable(t *testing.T) {
 		}))
 		ok, reason := ex.Available()
 		if ok {
-			t.Fatalf("%s --version 非零退出,Available 应为 false", falseBin)
+			t.Fatalf("%s --version exits nonzero, Available should be false", falseBin)
 		}
 		if reason == "" {
-			t.Error("失败原因不应为空")
+			t.Error("failure reason should not be empty")
 		}
 	})
 
@@ -85,7 +85,7 @@ func TestClaudeExecutorUnavailable(t *testing.T) {
 		}))
 		ok, reason := ex.Available()
 		if !ok {
-			t.Fatalf("可用探测失败: %s", reason)
+			t.Fatalf("availability probe failed: %s", reason)
 		}
 	})
 }
@@ -109,7 +109,7 @@ func TestOptionAssembly(t *testing.T) {
 		t.Errorf("SystemPrompt = %q, want %q", opts.SystemPrompt, in.SystemPrompt)
 	}
 	if len(opts.Plugins) != 2 {
-		t.Fatalf("Plugins 数 = %d, want 2", len(opts.Plugins))
+		t.Fatalf("Plugins count = %d, want 2", len(opts.Plugins))
 	}
 	for i, want := range []string{"/plugins/p1@v1", "/plugins/local/p2"} {
 		if opts.Plugins[i].Type != "local" {
@@ -123,10 +123,10 @@ func TestOptionAssembly(t *testing.T) {
 		t.Errorf("Skills = %v, want \"all\"", opts.Skills)
 	}
 	if !opts.StrictMCPConfig {
-		t.Error("StrictMCPConfig 应为 true")
+		t.Error("StrictMCPConfig should be true")
 	}
 	if !opts.VerbatimPrompts {
-		t.Error("VerbatimPrompts 应为 true")
+		t.Error("VerbatimPrompts should be true")
 	}
 	// 2026-11-22 ruling: headless pipelines run acceptEdits (deterministic edit
 	// auto-accept); never "auto" (classifier may stall a run) nor bypassPermissions
@@ -150,13 +150,13 @@ func TestOptionAssembly(t *testing.T) {
 	// Defaults: MaxTurns falls back to 200, no plugins, no resume.
 	def := buildClaudeOptions(ExecInput{})
 	if def.MaxTurns != 200 {
-		t.Errorf("默认 MaxTurns = %d, want 200", def.MaxTurns)
+		t.Errorf("default MaxTurns = %d, want 200", def.MaxTurns)
 	}
 	if len(def.Plugins) != 0 {
-		t.Errorf("默认 Plugins = %v, want 空", def.Plugins)
+		t.Errorf("default Plugins = %v, want empty", def.Plugins)
 	}
 	if def.Resume != "" {
-		t.Errorf("默认 Resume = %q, want 空", def.Resume)
+		t.Errorf("default Resume = %q, want empty", def.Resume)
 	}
 }
 
@@ -167,10 +167,10 @@ func TestSettingsFallback(t *testing.T) {
 		SettingAgentMaxBudgetUSD: "9.5",
 	}))
 	if got := ex.cliPath(); got != "/usr/local/bin/claude" {
-		t.Errorf("cliPath = %q, want 设置值", got)
+		t.Errorf("cliPath = %q, want the configured value", got)
 	}
 	if got := ex.modelName(); got != "claude-sonnet-5" {
-		t.Errorf("modelName = %q, want 设置值", got)
+		t.Errorf("modelName = %q, want the configured value", got)
 	}
 	if got := ex.maxBudgetUSD(5); got != 9.5 {
 		t.Errorf("maxBudgetUSD = %v, want 9.5", got)
@@ -179,17 +179,17 @@ func TestSettingsFallback(t *testing.T) {
 	// Empty/invalid falls back.
 	def := NewClaudeExecutor(nil)
 	if got := def.cliPath(); got != "claude" {
-		t.Errorf("默认 cliPath = %q, want \"claude\"", got)
+		t.Errorf("default cliPath = %q, want \"claude\"", got)
 	}
 	if got := def.modelName(); got != "" {
-		t.Errorf("默认 modelName = %q, want 空", got)
+		t.Errorf("default modelName = %q, want empty", got)
 	}
 	if got := def.maxBudgetUSD(5); got != 5 {
-		t.Errorf("默认 maxBudgetUSD = %v, want 5", got)
+		t.Errorf("default maxBudgetUSD = %v, want 5", got)
 	}
 	bad := NewClaudeExecutor(settingsMap(map[string]string{SettingAgentMaxBudgetUSD: "abc"}))
 	if got := bad.maxBudgetUSD(5); got != 5 {
-		t.Errorf("非法预算 %q 应回退 5,得到 %v", "abc", got)
+		t.Errorf("an illegal budget %q should fall back to 5, got %v", "abc", got)
 	}
 }
 
@@ -238,19 +238,19 @@ func TestCanUseToolPolicy(t *testing.T) {
 			}
 			res, err := policy(tt.tool, input, claude.ToolPermissionContext{})
 			if err != nil {
-				t.Fatalf("policy 报错: %v", err)
+				t.Fatalf("policy failed: %v", err)
 			}
 			if tt.allow {
 				if _, ok := res.(*claude.PermissionResultAllow); !ok {
-					t.Errorf("应放行,得到 %#v", res)
+					t.Errorf("should allow, got %#v", res)
 				}
 			} else {
 				deny, ok := res.(*claude.PermissionResultDeny)
 				if !ok {
-					t.Fatalf("应拒绝,得到 %#v", res)
+					t.Fatalf("should reject, got %#v", res)
 				}
 				if deny.Message == "" {
-					t.Error("拒绝原因不应为空")
+					t.Error("rejection reason should not be empty")
 				}
 			}
 		})
@@ -276,39 +276,39 @@ func TestFakeExecutor(t *testing.T) {
 	}
 	res, err := fk.Run(in)
 	if err != nil {
-		t.Fatalf("Run 报错: %v", err)
+		t.Fatalf("Run failed: %v", err)
 	}
 	if res.SessionID != "s-1" || res.FinalText != "完成" {
-		t.Errorf("Run 结果 = %+v, want 脚本配置值", res)
+		t.Errorf("Run result = %+v, want the script-configured values", res)
 	}
 	if len(got) != 3 {
-		t.Fatalf("OnEvent 次数 = %d, want 3", len(got))
+		t.Fatalf("OnEvent calls = %d, want 3", len(got))
 	}
 	if got[0][0] != "system" || got[0][1] != "init" {
-		t.Errorf("首事件 = %v, want system/init", got[0])
+		t.Errorf("first event = %v, want system/init", got[0])
 	}
 	if got[2][1] != "Bash" || got[2][2].(map[string]any)["id"] != "tu-1" {
-		t.Errorf("工具调用事件 = %v, want 透传 data", got[2])
+		t.Errorf("tool call event = %v, want passed-through data", got[2])
 	}
 	if len(fk.Inputs) != 1 || fk.Inputs[0].UserPrompt != "按 plan 实施" {
-		t.Errorf("Inputs 记录 = %+v, want 1 条且含 UserPrompt", fk.Inputs)
+		t.Errorf("Inputs record = %+v, want 1 row containing UserPrompt", fk.Inputs)
 	}
 	if fk.Name() != "fake" {
-		t.Errorf("默认 Name = %q, want \"fake\"", fk.Name())
+		t.Errorf("default Name = %q, want \"fake\"", fk.Name())
 	}
 	if ok, _ := fk.Available(); !ok {
-		t.Error("FakeExecutor 默认应可用")
+		t.Error("FakeExecutor should be available by default")
 	}
 
 	// Configurable error and unavailable (coded assertions §6.3: errors.Is instead of err.Error() text equality).
 	boom := errors.New("boom")
 	fkErr := &FakeExecutor{Err: boom}
 	if _, err := fkErr.Run(ExecInput{Ctx: context.Background()}); err == nil || !errors.Is(err, boom) {
-		t.Errorf("配置错误应透传,得到 %v", err)
+		t.Errorf("a config error should be passed through, got %v", err)
 	}
 	fkUn := &FakeExecutor{UnavailReason: "CLI 不在位"}
 	if ok, reason := fkUn.Available(); ok || reason != "CLI 不在位" {
-		t.Errorf("不可用配置 = (%v, %q), want (false, 原因透传)", ok, reason)
+		t.Errorf("unavailable config = (%v, %q), want (false, reason passed through)", ok, reason)
 	}
 }
 
@@ -319,16 +319,16 @@ func TestInterruptRegistry(t *testing.T) {
 
 	ex.Interrupt(7)
 	if called != 1 {
-		t.Fatalf("Interrupt(7) 后 called = %d, want 1", called)
+		t.Fatalf("Interrupt(7): called = %d, want 1", called)
 	}
 	ex.Interrupt(999) // Not registered: no panic, no impact
 	if called != 1 {
-		t.Errorf("未注册的 Interrupt 不应触发 cancel,called = %d", called)
+		t.Errorf("an unregistered Interrupt should not trigger cancel, called = %d", called)
 	}
 	ex.unregisterCancel(7, tok)
 	ex.Interrupt(7)
 	if called != 1 {
-		t.Errorf("注销后 Interrupt 不应触发 cancel,called = %d", called)
+		t.Errorf("after deregistration, Interrupt should not trigger cancel, called = %d", called)
 	}
 }
 
@@ -341,25 +341,25 @@ func TestInterruptRegistrySameID(t *testing.T) {
 	// Same-ID concurrent/resumed run: Interrupt hits the latest registration.
 	ex.Interrupt(7)
 	if called2 != 1 || called1 != 0 {
-		t.Fatalf("Interrupt(7) 应触发最新注册,called1=%d called2=%d, want 0/1", called1, called2)
+		t.Fatalf("Interrupt(7) should trigger the latest registration, called1=%d called2=%d, want 0/1", called1, called2)
 	}
 	// The Run(tok1) that finished first deregisters: the entry now belongs to tok2 and must not be deleted by mistake.
 	ex.unregisterCancel(7, tok1)
 	ex.Interrupt(7)
 	if called2 != 2 {
-		t.Fatalf("tok1 注销不应影响 tok2 在途注册,第二次 Interrupt 后 called2 = %d, want 2", called2)
+		t.Fatalf("tok1 deregistration should not affect tok2 in-flight registration; after the second Interrupt called2 = %d, want 2", called2)
 	}
 	// Cleared after tok2 itself deregisters.
 	ex.unregisterCancel(7, tok2)
 	ex.Interrupt(7)
 	if called2 != 2 || called1 != 0 {
-		t.Fatalf("tok2 注销后 Interrupt 应 no-op,called1=%d called2=%d, want 0/2", called1, called2)
+		t.Fatalf("after tok2 deregistration, Interrupt should be a no-op, called1=%d called2=%d, want 0/2", called1, called2)
 	}
 }
 
 func TestPipelineIDContext(t *testing.T) {
 	if _, ok := PipelineIDFromContext(context.Background()); ok {
-		t.Fatal("空 ctx 不应含 pipeline ID")
+		t.Fatal("an empty ctx should not contain the pipeline ID")
 	}
 	ctx := WithPipelineID(context.Background(), 42)
 	id, ok := PipelineIDFromContext(ctx)

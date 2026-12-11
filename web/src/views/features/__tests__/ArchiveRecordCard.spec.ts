@@ -50,7 +50,7 @@ describe('ArchiveRecordCard', () => {
     expect(w.find('[data-testid="archive-record-12"]').text()).toContain('发布包 v1.2')
   })
 
-  it('pending index: badge-warning 待索引, no hover time title', () => {
+  it('pending index: badge-warning pending-index copy, no hover time title', () => {
     const w = mountCard(record({ indexed_at: null }))
     const indexed = w.findAll('.badge')[1]
     expect(indexed.classes()).toContain('badge-warning')
@@ -58,7 +58,7 @@ describe('ArchiveRecordCard', () => {
     expect(indexed.attributes('title')).toBeUndefined()
   })
 
-  it('indexed: badge-ghost 已入索引 with the indexed_at time as hover title', () => {
+  it('indexed: badge-ghost indexed copy with the indexed_at time as hover title', () => {
     const w = mountCard(record({ indexed_at: '2026-11-12 14:35' }))
     const indexed = w.findAll('.badge')[1]
     expect(indexed.classes()).toContain('badge-ghost')

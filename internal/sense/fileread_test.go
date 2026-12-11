@@ -28,7 +28,7 @@ func TestReadRepoFileTraversal(t *testing.T) {
 	writeFixture(t, root, "ok.txt", "fine")
 	for _, p := range []string{"../escape", "/etc/passwd", "sub/../../out"} {
 		if _, err := ReadRepoFile(root, p, LineWindow{}); !errors.Is(err, ErrTraversal) {
-			t.Errorf("ReadRepoFile(%q) 错误 = %v，期望 ErrTraversal", p, err)
+			t.Errorf("ReadRepoFile(%q) error = %v, want ErrTraversal", p, err)
 		}
 	}
 }
@@ -37,7 +37,7 @@ func TestReadRepoFileBinary(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "blob.dat", "text\x00binary")
 	if _, err := ReadRepoFile(root, "blob.dat", LineWindow{}); !errors.Is(err, ErrBinary) {
-		t.Errorf("ReadRepoFile 二进制文件错误 = %v，期望 ErrBinary", err)
+		t.Errorf("ReadRepoFile binary-file error = %v, want ErrBinary", err)
 	}
 }
 
@@ -50,22 +50,22 @@ func TestReadRepoFileFullMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fc.Content != src {
-		t.Errorf("Content = %q，期望全量 %q", fc.Content, src)
+		t.Errorf("Content = %q, want full content %q", fc.Content, src)
 	}
 	if fc.Language != "go" {
-		t.Errorf("Language = %q，期望 \"go\"", fc.Language)
+		t.Errorf("Language = %q, want \"go\"", fc.Language)
 	}
 	if fc.Truncated {
-		t.Error("Truncated = true，期望 false")
+		t.Error("Truncated = true, want false")
 	}
 	if fc.Path != "main.go" {
-		t.Errorf("Path = %q，期望 \"main.go\"", fc.Path)
+		t.Errorf("Path = %q, want \"main.go\"", fc.Path)
 	}
 	if fc.Size != int64(len(src)) {
-		t.Errorf("Size = %d，期望 %d", fc.Size, len(src))
+		t.Errorf("Size = %d, want %d", fc.Size, len(src))
 	}
 	if fc.TotalLines != 3 {
-		t.Errorf("TotalLines = %d，期望 3", fc.TotalLines)
+		t.Errorf("TotalLines = %d, want 3", fc.TotalLines)
 	}
 }
 
@@ -78,16 +78,16 @@ func TestReadRepoFileTruncate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !fc.Truncated {
-		t.Error("Truncated = false，期望 true")
+		t.Error("Truncated = false, want true")
 	}
 	if len(fc.Content) > 1<<20 {
-		t.Errorf("len(Content) = %d，期望 ≤ 1MB", len(fc.Content))
+		t.Errorf("len(Content) = %d, want <= 1MB", len(fc.Content))
 	}
 	if fc.Content != src[:1<<20] {
-		t.Error("Content 未按 1MB 边界截断")
+		t.Error("Content was not truncated at the 1MB boundary")
 	}
 	if fc.Size != int64(len(src)) {
-		t.Errorf("Size = %d，期望真实文件大小 %d", fc.Size, len(src))
+		t.Errorf("Size = %d, want the real file size %d", fc.Size, len(src))
 	}
 }
 
@@ -103,16 +103,16 @@ func TestReadRepoFileWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fc.TotalLines != 60 {
-		t.Errorf("TotalLines = %d，期望 60", fc.TotalLines)
+		t.Errorf("TotalLines = %d, want 60", fc.TotalLines)
 	}
 	if want := strings.Join(lines[10:30], "\n"); fc.Content != want { // lines 11–30
-		t.Errorf("Content = %q，期望第 11–30 行 %q", fc.Content, want)
+		t.Errorf("Content = %q, want lines 11-30 %q", fc.Content, want)
 	}
 	if fc.Offset != 10 || fc.Limit != 20 {
-		t.Errorf("Offset/Limit = %d/%d，期望回显 10/20", fc.Offset, fc.Limit)
+		t.Errorf("Offset/Limit = %d/%d, want echoed 10/20", fc.Offset, fc.Limit)
 	}
 	if fc.Truncated {
-		t.Error("Truncated = true，期望 false")
+		t.Error("Truncated = true, want false")
 	}
 }
 
@@ -127,7 +127,7 @@ func TestReadRepoFileSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := ReadRepoFile(root, "leak.txt", LineWindow{}); !errors.Is(err, ErrTraversal) {
-		t.Errorf("符号链接逃逸错误 = %v，期望 ErrTraversal", err)
+		t.Errorf("symlink escape error = %v, want ErrTraversal", err)
 	}
 }
 
@@ -160,7 +160,7 @@ func TestDetectLanguage(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := DetectLanguage(c.ext); got != c.want {
-			t.Errorf("DetectLanguage(%q) = %q，期望 %q", c.ext, got, c.want)
+			t.Errorf("DetectLanguage(%q) = %q, want %q", c.ext, got, c.want)
 		}
 	}
 }

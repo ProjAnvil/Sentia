@@ -47,8 +47,13 @@ The B1-B8 workflow implements this group. Human gates sit at each step. Each ste
 | Job | Features | Notes |
 | --- | --- | --- |
 | Dispatch isolated work | Send a frozen spec to an isolated git worktree branch | Branch pattern: `sentia/feature-*`. |
-| Execute coding tasks | A separate `sentia agent` runner claims tasks and runs the coding executor | Requires Claude Code CLI on the host. Not bundled. |
+| Execute coding tasks | A separate `sentia agent` runner claims tasks and runs the coding executor | `woca/engine v0.4.0` is the default; `claude` is the fallback and needs the Claude Code CLI on the host. |
 | Review results | Pipeline view with logs, diff, and test report; approve or reject | Approval advances state. Rejection keeps a record for a rerun. |
+| Report defects during coding | `sentia_report_defect` host tool writes an open defect with source `agent` | Idempotent per pipeline run and title. |
+| Draft review findings | Read-only review mode plus `sentia_draft_defect`; a human confirms each draft | A draft is a topic with an evidence array. Evidence cards deep-link into the code browser. |
+| Choose an executor | System default `agent.executor` with a project override | System and project administrators change it in Settings. |
+| Govern execution | Execution governance for agent runs, perception runs, and tool commands; per-user chat tool policies | Policies, grants, and runs are auditable. |
+| Serve MCP | Embedded `/mcp` StreamableHTTP server with token auth | Each tool call writes an `mcp.tool` audit entry. |
 
 ## Current limitations
 
@@ -56,10 +61,11 @@ The B1-B8 workflow implements this group. Human gates sit at each step. Each ste
 | --- | --- |
 | Project scope | Project switching is view filtering. It is not a security boundary. |
 | Credentials | Member credentials may be stored in plaintext in the database. |
-| Agent runtime | Claude Code CLI must be installed separately. |
-| Knowledge bases | kbcli engine v0.5.0 is embedded as a Go library. There is no external CLI. Model downloads are disabled for the engine. |
+| Agent runtime | The `claude` fallback executor needs the Claude Code CLI on the host. The default `woca` engine is embedded. |
+| Knowledge bases | kbcli engine v0.8.0 is embedded as a Go library. There is no external CLI. Model downloads are disabled for the engine. |
 | Visibility | No project-level permission isolation for knowledge-base search. |
 | Chat | `kbcli_search` is read-only. After user confirmation, chat can create Sentia features, defects, and workflow runs under RBAC. Chat has no delete tool. |
+| Automatic review | The org-wide switch records a request at the approval gate. Phase 0 does not dispatch review runs. |
 | Out of scope | Multi-tenancy, OIDC, chatbot deletion, direct kbcli index management, natural-language query, and a Jira replacement are not in this version. |
 
 ## Related documents

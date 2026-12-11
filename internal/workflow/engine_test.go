@@ -73,7 +73,7 @@ func wfFixture(t *testing.T, st *store.Store, title string, attach bool) (*model
 		}
 		reqs, err := st.ListRequirements(f.ID)
 		if err != nil || len(reqs) != 1 {
-			t.Fatalf("前置: 条目化应产 1 条, got %d %v", len(reqs), err)
+			t.Fatalf("precondition: itemization should produce 1 row, got %d %v", len(reqs), err)
 		}
 		if err := st.SetRequirementRepos(reqs[0].ID, []model.RequirementRepo{
 			{RepoID: r1.ID, Reason: "test"}, {RepoID: r2.ID, Reason: "test"},
@@ -107,29 +107,29 @@ func TestB4ShardedSpecGenerationLazyMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sharded, _ := out["sharded"].(bool); !sharded {
-		t.Fatalf("有挂靠的 feature 应走分片路径: %+v", out)
+		t.Fatalf("a feature with attachments should take the shard path: %+v", out)
 	}
 	specs, _ := out["specs"].([]map[string]any)
 	if len(specs) != 2 {
-		t.Fatalf("两个 repo 的默认拆分应产 2 个分片, got %d (%+v)", len(specs), out)
+		t.Fatalf("the default split for two repos should produce 2 shards, got %d (%+v)", len(specs), out)
 	}
 	for _, sp := range specs {
 		if sp["system_requirement_id"].(int64) <= 0 || sp["repo_id"].(int64) <= 0 {
-			t.Fatalf("分片清单应带 system_requirement_id/repo_id: %+v", sp)
+			t.Fatalf("shard list should carry system_requirement_id/repo_id: %+v", sp)
 		}
 		if sp["spec_version"].(int) != 1 {
-			t.Fatalf("首版分片应为 v1: %+v", sp)
+			t.Fatalf("first-version shard should be v1: %+v", sp)
 		}
 	}
 
 	// DB check: 2 shard spec rows, each attached to a system requirement; the content contains the shard title (template rendering).
 	list, err := st.ListSpecs(f.ID, 0)
 	if err != nil || len(list) != 2 {
-		t.Fatalf("specs 表应有 2 行分片, got %d %v", len(list), err)
+		t.Fatalf("specs table should have 2 shard rows, got %d %v", len(list), err)
 	}
 	for _, row := range list {
 		if row.SystemRequirementID <= 0 || !strings.Contains(row.Content, row.Title) {
-			t.Fatalf("分片行应挂系统需求且渲染分片标题: %+v", row)
+			t.Fatalf("shard rows should attach to a system requirement and render the shard title: %+v", row)
 		}
 	}
 
@@ -140,13 +140,13 @@ func TestB4ShardedSpecGenerationLazyMigration(t *testing.T) {
 	}
 	for _, sp := range out["specs"].([]map[string]any) {
 		if sp["spec_version"].(int) != 2 {
-			t.Fatalf("重跑后分片应在系统需求内递增为 v2: %+v", sp)
+			t.Fatalf("after rerun, shards should increment to v2 within the system requirement: %+v", sp)
 		}
 	}
 	// System requirements are not re-created (idempotent).
 	srs, _ := st.ListSystemRequirements(f.ID)
 	if len(srs) != 2 {
-		t.Fatalf("惰性迁移应幂等，系统需求仍 2 条, got %d", len(srs))
+		t.Fatalf("lazy migration should be idempotent, system requirements still 2 rows, got %d", len(srs))
 	}
 }
 
@@ -168,20 +168,20 @@ func TestB4FocusShardRerun(t *testing.T) {
 	}
 	specs := out["specs"].([]map[string]any)
 	if len(specs) != 1 || specs[0]["system_requirement_id"].(int64) != sr1 {
-		t.Fatalf("焦点重跑应只产 sr1 分片: %+v", specs)
+		t.Fatalf("a focus rerun should produce only the sr1 shard: %+v", specs)
 	}
 	l1, _ := st.ListSpecs(f.ID, sr1)
 	l2, _ := st.ListSpecs(f.ID, sr2)
 	if len(l1) != 2 || l1[0].Version != 2 {
-		t.Fatalf("sr1 应重生到 v2: %+v", l1)
+		t.Fatalf("sr1 should be reborn as v2: %+v", l1)
 	}
 	if len(l2) != 1 || l2[0].Version != 1 {
-		t.Fatalf("sr2 应保持 v1 不动: %+v", l2)
+		t.Fatalf("sr2 should stay at v1 unchanged: %+v", l2)
 	}
 
 	// Focus not belonging to the feature → error.
 	if _, err := e.b4Spec(context.Background(), f.ID, run.ID, 9999); err == nil {
-		t.Fatal("非本 feature 的分片焦点应报错")
+		t.Fatal("a focus shard not belonging to this feature should fail")
 	}
 }
 
@@ -201,7 +201,7 @@ func TestB4NoShardHardErrors(t *testing.T) {
 	}
 	run := mustRun(t, st, fEmpty.ID)
 	if _, err := e.b4Spec(ctx, fEmpty.ID, run.ID, 0); err == nil {
-		t.Fatal("空挂靠 feature 的 B4 应硬错误（无整档回退）")
+		t.Fatal("B4 of a feature with no attachments should hard-fail (no whole-document fallback)")
 	}
 
 	// With attachments the auto-split produces shards even for an already-released feature
@@ -209,7 +209,7 @@ func TestB4NoShardHardErrors(t *testing.T) {
 	fDone, _, _ := wfFixture(t, st, "历史 feature", true)
 	for _, to := range []string{"specified", "planned", "in_test", "accepted", "released"} {
 		if err := st.AdvanceFeature(fDone.ID, to, "tester", 1); err != nil {
-			t.Fatalf("推进 %s: %v", to, err)
+			t.Fatalf("advance %s: %v", to, err)
 		}
 	}
 	run2 := mustRun(t, st, fDone.ID)
@@ -218,15 +218,15 @@ func TestB4NoShardHardErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sharded, _ := out["sharded"].(bool); !sharded {
-		t.Fatalf("有挂靠 feature 的 B4 应分片: %+v", out)
+		t.Fatalf("B4 of a feature with attachments should shard: %+v", out)
 	}
 	list, _ := st.ListSpecs(fDone.ID, 0)
 	if len(list) != 2 {
-		t.Fatalf("B4 应产 2 个分片, got %d", len(list))
+		t.Fatalf("B4 should produce 2 shards, got %d", len(list))
 	}
 	for _, row := range list {
 		if row.SystemRequirementID == 0 {
-			t.Fatalf("不应存在整档行: %+v", row)
+			t.Fatalf("no whole-document row should exist: %+v", row)
 		}
 	}
 }
@@ -256,17 +256,17 @@ func TestB6ShardedDualFill(t *testing.T) {
 	}
 	cases, err := st.ListTestCases(f.ID, 0)
 	if err != nil || len(cases) == 0 {
-		t.Fatalf("分片 feature 应产出用例, got %d %v", len(cases), err)
+		t.Fatalf("a shard feature should produce cases, got %d %v", len(cases), err)
 	}
 	bySR := map[int64][]model.TestCase{}
 	for _, c := range cases {
 		if c.SystemRequirementID == 0 {
-			t.Fatalf("分片用例必须挂 system_requirement_id: %+v", c)
+			t.Fatalf("shard cases must attach to system_requirement_id: %+v", c)
 		}
 		bySR[c.SystemRequirementID] = append(bySR[c.SystemRequirementID], c)
 	}
 	if len(bySR) != 3 {
-		t.Fatalf("应覆盖 3 个分片, got %d", len(bySR))
+		t.Fatalf("should cover 3 shards, got %d", len(bySR))
 	}
 	// Dual-fill traceability: default-split shards have req=entry; the no-origin shard has req=0.
 	srsAll, _ := st.ListSystemRequirements(f.ID)
@@ -277,18 +277,18 @@ func TestB6ShardedDualFill(t *testing.T) {
 		}
 	}
 	if manualSR == 0 {
-		t.Fatal("前置: 应有一条无溯源的手工分片")
+		t.Fatal("precondition: there should be one manual shard without provenance")
 	}
 	for _, sr := range srs {
 		for _, c := range bySR[sr.ID] {
 			if c.RequirementID != reqs[0].ID {
-				t.Fatalf("有溯源分片的用例应双填 requirement_id: %+v", c)
+				t.Fatalf("a case from a shard with provenance should fill requirement_id twice: %+v", c)
 			}
 		}
 	}
 	for _, c := range bySR[manualSR] {
 		if c.RequirementID != 0 {
-			t.Fatalf("无溯源分片的用例 requirement_id 应为 0: %+v", c)
+			t.Fatalf("a case from a shard without provenance should have requirement_id = 0: %+v", c)
 		}
 	}
 
@@ -296,7 +296,7 @@ func TestB6ShardedDualFill(t *testing.T) {
 	f2, _, _ := wfFixture(t, st, "老 feature", true)
 	run2 := mustRun(t, st, f2.ID)
 	if _, err := e.b6TestCases(ctx, f2.ID, run2.ID); err == nil {
-		t.Fatal("无系统需求 feature 的 B6 应硬错误")
+		t.Fatal("B6 of a feature without system requirements should hard-fail")
 	}
 }
 
@@ -341,10 +341,10 @@ func TestB7BySysReqAggregation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out["uncovered"].(int) != 1 {
-		t.Fatalf("无用例分片应计未覆盖, got %+v", out)
+		t.Fatalf("a shard without cases should count as uncovered, got %+v", out)
 	}
 	if out["system_requirement_count"].(int) != 3 {
-		t.Fatalf("应统计 3 个系统需求, got %+v", out)
+		t.Fatalf("should count 3 system requirements, got %+v", out)
 	}
 	report, err := st.LatestAcceptanceReport(f.ID)
 	if err != nil {
@@ -352,14 +352,14 @@ func TestB7BySysReqAggregation(t *testing.T) {
 	}
 	for _, want := range []string{"微服务 order-svc", "微服务 pay-svc", "对账任务", "需求条目汇总", "未覆盖系统需求数：1"} {
 		if !strings.Contains(report, want) {
-			t.Fatalf("分片矩阵应含 %q:\n%s", want, report)
+			t.Fatalf("shard matrix should contain %q:\n%s", want, report)
 		}
 	}
 
 	// Feature without system requirements: hard error (acceptance hangs on shards only).
 	f2, _, _ := wfFixture(t, st, "老 feature", true)
 	if _, err := e.b7Acceptance(ctx, f2.ID); err == nil {
-		t.Fatal("无系统需求 feature 的 B7 应硬错误")
+		t.Fatal("B7 of a feature without system requirements should hard-fail")
 	}
 }
 
@@ -380,17 +380,17 @@ func TestB5ShardedPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sharded, _ := out["sharded"].(bool); !sharded {
-		t.Fatalf("分片 feature 的 plan 应分片: %+v", out)
+		t.Fatalf("the plan of a shard feature should be sharded: %+v", out)
 	}
 	plans := out["plans"].([]map[string]any)
 	if len(plans) != 2 {
-		t.Fatalf("应产 2 份分片 plan, got %d", len(plans))
+		t.Fatalf("should produce 2 shard plans, got %d", len(plans))
 	}
 	srs, _ := st.ListSystemRequirements(f.ID)
 	for _, sr := range srs {
 		p, err := st.LatestPlan(f.ID, sr.ID)
 		if err != nil || p == "" {
-			t.Fatalf("分片 plan 应可按系统需求取回: %+v %v", sr, err)
+			t.Fatalf("shard plan should be retrievable by system requirement: %+v %v", sr, err)
 		}
 	}
 
@@ -398,7 +398,7 @@ func TestB5ShardedPlans(t *testing.T) {
 	f2, _, _ := wfFixture(t, st, "老 feature", false)
 	run2 := mustRun(t, st, f2.ID)
 	if _, err := e.b5Plan(ctx, f2.ID, run2.ID); err == nil {
-		t.Fatal("无系统需求 feature 的 B5 应硬错误")
+		t.Fatal("B5 of a feature without system requirements should hard-fail")
 	}
 }
 
@@ -465,23 +465,23 @@ func TestGateFlowFinalizesShards(t *testing.T) {
 	}
 	for _, nodeID := range []string{"B1", "B2", "B3"} {
 		if node, err := st.GetNode(run.ID, nodeID); err != nil || node.Status != "waiting_gate" {
-			t.Fatalf("run 应依次挂起，%s 状态异常: %+v %v", nodeID, node, err)
+			t.Fatalf("run should suspend in order, %s state abnormal: %+v %v", nodeID, node, err)
 		}
 		if err := e.ConfirmGate(ctx, run.ID, nodeID, "通过", "tester", 1); err != nil {
-			t.Fatalf("确认 %s: %v", nodeID, err)
+			t.Fatalf("confirm %s: %v", nodeID, err)
 		}
 	}
 	node, err := st.GetNode(run.ID, "B4")
 	if err != nil || node.Status != "waiting_gate" {
-		t.Fatalf("run 应挂起在 B4 gate: %+v %v", node, err)
+		t.Fatalf("run should suspend at the B4 gate: %+v %v", node, err)
 	}
 	list, _ := st.ListSpecs(f.ID, 0)
 	if len(list) != 2 {
-		t.Fatalf("B4 应产 2 个分片, got %d", len(list))
+		t.Fatalf("B4 should produce 2 shards, got %d", len(list))
 	}
 	for _, row := range list {
 		if row.Status != "reviewing" {
-			t.Fatalf("gate 通过前分片应保持 reviewing: %+v", row)
+			t.Fatalf("before gate pass, shard should stay reviewing: %+v", row)
 		}
 	}
 
@@ -492,17 +492,17 @@ func TestGateFlowFinalizesShards(t *testing.T) {
 	list, _ = st.ListSpecs(f.ID, 0)
 	for _, row := range list {
 		if row.Status != "final" {
-			t.Fatalf("gate 通过后分片最新版应为 final: %+v", row)
+			t.Fatalf("after gate pass, the latest shard version should be final: %+v", row)
 		}
 	}
 	// Resume continues inside ConfirmGate → B5 shard plans produced, suspended at the B5 gate.
 	if node, _ := st.GetNode(run.ID, "B5"); node.Status != "waiting_gate" {
-		t.Fatalf("B4 通过后应继续到 B5 gate: %+v", node)
+		t.Fatalf("after B4 pass, run should continue to the B5 gate: %+v", node)
 	}
 	srs, _ := st.ListSystemRequirements(f.ID)
 	for _, sr := range srs {
 		if p, err := st.LatestPlan(f.ID, sr.ID); err != nil || p == "" {
-			t.Fatalf("B5 应产分片 plan: sr=%d %v", sr.ID, err)
+			t.Fatalf("B5 should produce a shard plan: sr=%d %v", sr.ID, err)
 		}
 	}
 
@@ -521,7 +521,7 @@ func TestGateFlowFinalizesShards(t *testing.T) {
 	// After the jump-back, B4 re-runs (regenerating only the focused shard → that shard v2, the other stays v1) and
 	// suspends at the B4 gate again; after confirmation B5 re-runs and suspends at the B5 gate again.
 	if node, _ := st.GetNode(run.ID, "B4"); node.Status != "waiting_gate" {
-		t.Fatalf("回跳后应先挂起 B4 gate: %+v", node)
+		t.Fatalf("after a jump back, run should first suspend at the B4 gate: %+v", node)
 	}
 	list, _ = st.ListSpecs(f.ID, 0)
 	bySR := map[int64][]store.SpecVersion{}
@@ -529,24 +529,24 @@ func TestGateFlowFinalizesShards(t *testing.T) {
 		bySR[row.SystemRequirementID] = append(bySR[row.SystemRequirementID], row)
 	}
 	if len(bySR[focusSR]) != 2 {
-		t.Fatalf("焦点分片应重生到 v2: %+v", bySR[focusSR])
+		t.Fatalf("the focus shard should be reborn as v2: %+v", bySR[focusSR])
 	}
 	for srID, rows := range bySR {
 		if srID != focusSR && len(rows) != 1 {
-			t.Fatalf("非焦点分片应保持 v1: %+v", rows)
+			t.Fatalf("a non-focus shard should stay at v1: %+v", rows)
 		}
 	}
 	if err := e.ConfirmGate(ctx, run.ID, "B4", "复审通过", "架构师", 1); err != nil {
 		t.Fatal(err)
 	}
 	if node, _ := st.GetNode(run.ID, "B5"); node.Status != "waiting_gate" {
-		t.Fatalf("复审通过后 B5 应重跑并挂起: %+v", node)
+		t.Fatalf("after a re-review pass, B5 should rerun and suspend: %+v", node)
 	}
 	// The regenerated reviewing v2 flips to final on the second approval.
 	list, _ = st.ListSpecs(f.ID, 0)
 	for _, row := range list {
 		if row.Status != "final" {
-			t.Fatalf("复审通过后分片最新版应再次 final: %+v", row)
+			t.Fatalf("after a re-review pass, the latest shard version should be final again: %+v", row)
 		}
 	}
 }

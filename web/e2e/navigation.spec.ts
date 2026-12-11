@@ -1,5 +1,5 @@
-// 侧栏导航（sidebar IA 2026-11-19：旗舰区 + 产品/研发/测试/运维/元数据 五模块平铺，元数据双子块）。
-// 保形断言：nav aria-label 主导航 / header span.font-semibold 标题 / <lg 抽屉（开合+路由收起+同路由收起）/ label[for=nav-drawer]。
+// sidebar navigation (sidebar IA 2026-11-19: flagship area + product/dev/test/ops/metadata five flat modules, metadata has two sub-blocks).
+// shape assertions: nav aria-label main nav / header span.font-semibold title / <lg drawer (open+close+route collapse+same-route collapse) / label[for=nav-drawer].
 import { test, expect } from '@playwright/test'
 import { login, PM, DEV, collectPageErrors } from './helpers'
 
@@ -8,7 +8,7 @@ test.describe('侧栏导航', () => {
     await login(page, PM)
     const nav = page.getByRole('navigation', { name: '主导航' })
 
-    // S4 更名（menu_registry seed + 前端 menuLabel 字典）：迭代→版本规划、功能→业务需求
+    // S4 rename (menu_registry seed + frontend menuLabel dictionary): sprint -> version planning, feature -> business requirement
     await expect(nav.getByRole('link', { name: '版本规划', exact: true })).toBeVisible()
     await expect(nav.getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
     await expect(nav.getByRole('link', { name: '迭代', exact: true })).toHaveCount(0)
@@ -20,13 +20,13 @@ test.describe('侧栏导航', () => {
     for (const want of ['版本规划', '业务需求', '系统需求', '任务', '测试用例', '缺陷管理', '发布记录', 'API 接口', '服务与代码库', '知识库']) {
       expect(texts).toContain(want)
     }
-    // 分组标签 li.menu-title（非链接）：五模块 + 元数据（rail 无 sr-only 的可见态）
+    // group labels li.menu-title (not links): five modules + metadata (visible state of rail without sr-only)
     const titles = await nav.locator('li.menu-title').allInnerTexts()
     for (const want of ['产品', '研发', '测试', '运维', '元数据']) expect(titles.join('\n')).toContain(want)
-    // 元数据双子块头（设计管理/物料管理，非 summary 手风琴——2026-11-19 平铺）
+    // metadata two-block headers (design management / material management, not a summary accordion; 2026-11-19 flat layout)
     await expect(nav.locator('[data-testid="nav-sub-design"]')).toBeVisible()
     await expect(nav.locator('[data-testid="nav-sub-materials"]')).toBeVisible()
-    // D2：dashboard 菜单下线——主导航不再有「仪表盘」链接（'/' 页面与标题保留）
+    // D2: dashboard menu retired; the main nav no longer has a dashboard link (the / page and title remain)
     await expect(nav.getByRole('link', { name: '仪表盘' })).toHaveCount(0)
   })
 
@@ -36,29 +36,29 @@ test.describe('侧栏导航', () => {
     const headerTitle = page.locator('header span.font-semibold')
     const nav = page.getByRole('navigation', { name: '主导航' })
 
-    // "Sprint" is now labeled "version planning"; the demo seed names the row "版本规划 1".
+    // "Sprint" is now labeled "version planning"; the demo seed names the row "version planning 1".
     await nav.getByRole('link', { name: '版本规划', exact: true }).click()
     await expect(page).toHaveURL(/\/sprints$/)
     await expect(headerTitle).toHaveText('版本规划')
     await expect(page.getByText('版本规划 1')).toBeVisible()
 
-    // 业务需求（原「功能」更名）
+    // business requirements (renamed from "features")
     await nav.getByRole('link', { name: '业务需求', exact: true }).click()
     await expect(page).toHaveURL(/\/features$/)
     await expect(headerTitle).toHaveText('业务需求')
 
-    // 元数据·设计管理子块：平铺直链（无手风琴开合）→ API 接口子页
+    // metadata / design management sub-block: flat direct links (no accordion) -> API interface subpage
     await nav.getByRole('link', { name: 'API 接口', exact: true }).click()
     await expect(page).toHaveURL(/\/apis$/)
     await expect(headerTitle).toHaveText('API 接口')
     await expect(page.getByPlaceholder('搜索名称 / 路径（全部分组）')).toBeVisible()
 
-    // D2：dashboard 菜单删除后主页入口=logo（aria-label「Sentia 首页」）——点击回 '/'
+    // D2: after removing the dashboard menu, the home entry is the logo (aria-label "Sentia home"); clicking returns to /
     await page.getByRole('link', { name: 'Sentia 首页' }).click()
     await expect(page).toHaveURL(/\/$/)
     await expect(headerTitle).toHaveText('仪表盘')
 
-    // 设置入口在侧栏底部区（D6）：默认落点=通用分区（2026-11-13 §C：general 无权限门槛恒为第一项）
+    // settings entry is in the sidebar footer area (D6): default landing is the general section (2026-11-13 section C: general has no permission gate and is always first)
     await page.getByRole('link', { name: '设置', exact: true }).click()
     await expect(page).toHaveURL(/\/settings\/general$/)
     await expect(headerTitle).toHaveText('设置')
@@ -69,7 +69,7 @@ test.describe('侧栏导航', () => {
   test('设置子导航按角色显隐（RBAC v2）', async ({ page }) => {
     const pageErrors = collectPageErrors(page)
     await login(page, DEV)
-    // dev：项目实体页可见（模板），系统级页（大模型）深链被重定向
+    // dev: project entity pages are visible (templates), system-level pages (LLM) deep links are redirected
     await page.goto('/settings/templates')
     await expect(page.getByRole('button', { name: '新建模板' })).toBeVisible()
     await expect(page.getByRole('cell', { name: 'Spec Default' }).first()).toBeVisible()
@@ -88,23 +88,23 @@ test.describe('侧栏导航', () => {
   test('移动端（375×812）抽屉导航开合与路由自动收起', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 })
     await login(page, PM)
-    // 离开首页：使点击首个菜单链接（版本规划）成为一次真实路由跳转
+    // leave the home page: make clicking the first menu link (version planning) a real route transition
     await page.goto('/features')
     await expect(page).toHaveURL(/\/features/)
 
     const nav = page.getByRole('navigation', { name: '主导航' })
-    // <lg 抽屉收起：主导航不可见
+    // <lg drawer collapses: the main nav is hidden
     await expect(nav).toBeHidden()
-    // 点顶栏 ☰ 打开抽屉 → 主导航可见
+    // click the top bar hamburger to open the drawer -> main nav visible
     await page.locator('header label[for="nav-drawer"]').click()
     await expect(nav).toBeVisible()
-    // 点首个菜单链接（版本规划，dashboard 菜单已下线）→ 抽屉自动收起（导航回不可见）且路由已切换
+    // click the first menu link (version planning; dashboard menu retired) -> drawer auto-collapses (nav hidden again) and the route changed
     await nav.getByRole('link', { name: '版本规划', exact: true }).click()
     await expect(nav).toBeHidden()
     await expect(page).toHaveURL(/\/sprints$/)
 
-    // 同路由点击也收起：已在 /sprints 再点「版本规划」，route.fullPath 不变、watch 不触发，
-    // 收起只能来自 router-link 上的 @click="drawerOpen = false"（daisyUI 改造修复波新增）
+    // clicking the same route also collapses: on /sprints, click "version planning" again; route.fullPath is unchanged so watch does not fire,
+    // collapsing can only come from @click="drawerOpen = false" on the router-link (added by the daisyUI fix wave)
     await page.locator('header label[for="nav-drawer"]').click()
     await expect(nav).toBeVisible()
     await nav.getByRole('link', { name: '版本规划', exact: true }).click()
@@ -113,13 +113,13 @@ test.describe('侧栏导航', () => {
   })
 })
 
-// 路由 404 兜底（review P1 2026-11-15）：未知地址此前白屏（router 无 catch-all）。
+// route 404 fallback (review P1 2026-11-15): unknown addresses previously showed a blank screen (router had no catch-all).
 test.describe('路由 404 兜底', () => {
   test('已登录：未知地址渲染 404 页并保留侧栏导航', async ({ page }) => {
     await login(page, PM)
     await page.goto('/no-such-page')
     await expect(page.getByText('页面不存在')).toBeVisible()
-    // 渲染在 Layout 内：主导航仍在
+    // rendered inside Layout: the main nav is still present
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
   })
 

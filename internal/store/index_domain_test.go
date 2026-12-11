@@ -180,7 +180,7 @@ func TestMigrateBackfillsVecChunkEmbedderVer(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !got.Valid || got.String != LocalEmbedderVersion {
-			t.Fatalf("升级开库后旧行应回填为 %q, got %v", LocalEmbedderVersion, got)
+			t.Fatalf("after an upgrade open, old rows should be filled with %q, got %v", LocalEmbedderVersion, got)
 		}
 	}
 	// Post-upgrade rows: an in-app zero-value write ('', writer omitting EmbedderVer) converges on
@@ -269,7 +269,7 @@ func TestDomainFilter(t *testing.T) {
 	// The version is embedder-defined, not user input, but a quote must never break out of the
 	// literal (the migration invariant relies on well-formed values).
 	if got, want := domainFilter("x' OR 1=1--"), "c.embedder_ver = 'x OR 1=1--'"; got != want {
-		t.Fatalf("domainFilter 应剥离引号: got %q, want %q", got, want)
+		t.Fatalf("domainFilter should strip quotes: got %q, want %q", got, want)
 	}
 }
 
@@ -300,13 +300,13 @@ func countDomainRows(t *testing.T, s *Store, ver string) int {
 // preserves the original embed input (title + chunk_text) plus the metadata a verbatim copy needs.
 func TestCollectDomainChunks(t *testing.T) {
 	s := openDomainStore(t, &stubEmbedder{dim: 384})
-	// from 域三行：同实体两个 chunk + 一个带角色限制的 api chunk
+	// from domain has three rows: two chunks of the same entity + one api chunk with a role restriction
 	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-one", "[]", LocalEmbedderVersion)
 	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-two", "[]", LocalEmbedderVersion)
 	insertDomainChunk(t, s, "api", 7, "创建用户", "POST /users", `["admin"]`, LocalEmbedderVersion)
-	// from 域的 chat 行：会话记忆不进物料重建，必须跳过
+	// chat row in the from domain: session memory is not part of material rebuild and must be skipped
 	insertDomainChunk(t, s, "chat", 99, "会话消息", "in-session memory", "[]", LocalEmbedderVersion)
-	// to 域一行：目标域已有数据，不属于 from 候选
+	// one row in the to domain: the target already has data, so it is not a from candidate
 	insertDomainChunk(t, s, "feature", 2, "别的域", "already migrated", "[]", "rembed:target")
 
 	got, err := s.collectDomainChunks(LocalEmbedderVersion)
@@ -314,7 +314,7 @@ func TestCollectDomainChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 3 {
-		t.Fatalf("collectDomainChunks 返回 %d 行, want 3 (chat 跳过、to 域不含)", len(got))
+		t.Fatalf("collectDomainChunks returned %d rows, want 3 (chat skipped, to domain excluded)", len(got))
 	}
 	want := []domainChunk{
 		{EntityType: "feature", EntityID: 1, Title: "登录功能", ChunkText: "chunk-one", AllowedRoles: "[]"},
@@ -324,7 +324,7 @@ func TestCollectDomainChunks(t *testing.T) {
 	for i, w := range want {
 		if got[i].EntityType != w.EntityType || got[i].EntityID != w.EntityID || got[i].Title != w.Title ||
 			got[i].ChunkText != w.ChunkText || got[i].AllowedRoles != w.AllowedRoles {
-			t.Fatalf("第 %d 行 = %+v, want %+v (原串与元数据需逐字段保留)", i, got[i], w)
+			t.Fatalf("row %d = %+v, want %+v (original string and metadata must be preserved field by field)", i, got[i], w)
 		}
 	}
 }
@@ -373,16 +373,16 @@ func TestReindexDomainFailsOnPlainDB(t *testing.T) {
 	}
 }
 
-// TestReindexDomainGuards: 防呆 — no embedder injected (nothing to embed with) and from == to
+// TestReindexDomainGuards: guard rails; no embedder injected (nothing to embed with) and from == to
 // (a self-copy would duplicate every row) are both rejected before any work starts.
 func TestReindexDomainGuards(t *testing.T) {
 	sNil := openDomainStore(t, nil)
 	if err := sNil.ReindexDomain(LocalEmbedderVersion, "rembed:x"); err == nil {
-		t.Fatal("无 embedder 时应报错而非空指针或静默跳过")
+		t.Fatal("without an embedder, should fail instead of a nil pointer or silent skip")
 	}
 	s := openDomainStore(t, &stubEmbedder{dim: 384})
 	if err := s.ReindexDomain("same-domain", "same-domain"); err == nil {
-		t.Fatal("from == to 的自拷贝应报错")
+		t.Fatal("self-copy with from == to should fail")
 	}
 }
 
@@ -397,9 +397,9 @@ func TestReindexDomainEmbedErrorBubbles(t *testing.T) {
 	insertDomainChunk(t, s, "feature", 1, "登录功能", "chunk-one", "[]", LocalEmbedderVersion)
 	err := s.ReindexDomain(LocalEmbedderVersion, "rembed:x")
 	if err == nil || !strings.Contains(err.Error(), "embed down") {
-		t.Fatalf("Embed 错误应冒泡, got %v", err)
+		t.Fatalf("Embed error should bubble up, got %v", err)
 	}
 	if n := countDomainRows(t, s, "rembed:x"); n != 0 {
-		t.Fatalf("Embed 失败后 to 域应零行, got %d", n)
+		t.Fatalf("after an Embed failure the to domain should have zero rows, got %d", n)
 	}
 }

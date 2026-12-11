@@ -22,7 +22,7 @@ func TestSystemRequirementCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sr1.ID == 0 {
-		t.Fatal("创建后应回填 ID")
+		t.Fatal("ID should be filled after creation")
 	}
 	// Second row: a technical requirement with no entry origin (RequirementID=0)
 	sr2 := &model.SystemRequirement{FeatureID: f1.ID, RepoID: r2.ID, Title: "幂等消费"}
@@ -35,13 +35,13 @@ func TestSystemRequirementCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(list) != 2 {
-		t.Fatalf("应列出 2 条, got %d", len(list))
+		t.Fatalf("should list 2 rows, got %d", len(list))
 	}
 	if list[0].RepoName != "order-svc" || list[0].RequirementTitle != "创建订单" {
-		t.Fatalf("投影不符: %+v", list[0])
+		t.Fatalf("projection mismatch: %+v", list[0])
 	}
 	if list[1].RepoName != "stock-svc" || list[1].RequirementTitle != "" {
-		t.Fatalf("无溯源条目标题应为空: %+v", list[1])
+		t.Fatalf("an entry without provenance should have an empty title: %+v", list[1])
 	}
 
 	// Re-attach r1 → r2: the repo projection follows
@@ -52,7 +52,7 @@ func TestSystemRequirementCRUD(t *testing.T) {
 	}
 	list, _ = s.ListSystemRequirements(f1.ID)
 	if len(list) != 2 || list[0].RepoName != "stock-svc" || list[0].Title != "创建订单(改挂)" {
-		t.Fatalf("改挂后不符: %+v", list[0])
+		t.Fatalf("after changing attachment, mismatch: %+v", list[0])
 	}
 
 	// Delete one: 1 row left; GetSystemRequirement finds nothing
@@ -61,10 +61,10 @@ func TestSystemRequirementCRUD(t *testing.T) {
 	}
 	list, _ = s.ListSystemRequirements(f1.ID)
 	if len(list) != 1 {
-		t.Fatalf("删除后应剩 1 条, got %d", len(list))
+		t.Fatalf("after delete, 1 row should remain, got %d", len(list))
 	}
 	if _, err := s.GetSystemRequirement(sr2.ID); err == nil {
-		t.Fatal("已删除的系统需求应查不到")
+		t.Fatal("a deleted system requirement should not be found")
 	}
 }
 
@@ -83,31 +83,31 @@ func TestGenerateDefaultSystemRequirementsIdempotent(t *testing.T) {
 	// First pass: q1×(r1,r2) + q2×r2 = 3 rows
 	created, err := s.GenerateDefaultSystemRequirements(f1.ID, "tester")
 	if err != nil || created != 3 {
-		t.Fatalf("首次拆分应建 3 条, got %d, err %v", created, err)
+		t.Fatalf("first split should create 3 rows, got %d, err %v", created, err)
 	}
 	list, _ := s.ListSystemRequirements(f1.ID)
 	if len(list) != 3 {
-		t.Fatalf("应列出 3 条, got %d", len(list))
+		t.Fatalf("should list 3 rows, got %d", len(list))
 	}
 	wantTitles := []string{"下单 @ order-svc", "下单 @ pay-svc", "支付 @ pay-svc"}
 	for i, w := range wantTitles {
 		if list[i].Title != w {
-			t.Fatalf("第 %d 条标题不符: got %q want %q", i, list[i].Title, w)
+			t.Fatalf("entry %d title mismatch: got %q want %q", i, list[i].Title, w)
 		}
 		// Description inherited from the entry (non-empty when matRequirement generates it)
 		if list[i].Description == "" {
-			t.Fatalf("第 %d 条描述应继承条目", i)
+			t.Fatalf("entry %d description should inherit the item", i)
 		}
 	}
 
 	// Second pass: all combinations already exist, nothing re-created
 	created, err = s.GenerateDefaultSystemRequirements(f1.ID, "tester")
 	if err != nil || created != 0 {
-		t.Fatalf("重复拆分应建 0 条, got %d, err %v", created, err)
+		t.Fatalf("a repeated split should create 0 rows, got %d, err %v", created, err)
 	}
 	list, _ = s.ListSystemRequirements(f1.ID)
 	if len(list) != 3 {
-		t.Fatalf("重复拆分后仍应 3 条, got %d", len(list))
+		t.Fatalf("after a repeated split there should still be 3 rows, got %d", len(list))
 	}
 
 	// Manually add a split for an existing combination (split (q1,r1) again): default splitting still does not re-create
@@ -117,7 +117,7 @@ func TestGenerateDefaultSystemRequirementsIdempotent(t *testing.T) {
 	}
 	created, err = s.GenerateDefaultSystemRequirements(f1.ID, "tester")
 	if err != nil || created != 0 {
-		t.Fatalf("同组合人工拆分后默认拆分应建 0 条, got %d, err %v", created, err)
+		t.Fatalf("after a manual split for the same combination, the default split should create 0 rows, got %d, err %v", created, err)
 	}
 
 	// A new entry attaches a new combination: only the missing row is added
@@ -125,17 +125,17 @@ func TestGenerateDefaultSystemRequirementsIdempotent(t *testing.T) {
 	matAttach(t, s, q3, r1.ID)
 	created, err = s.GenerateDefaultSystemRequirements(f1.ID, "tester")
 	if err != nil || created != 1 {
-		t.Fatalf("新组合应只补 1 条, got %d, err %v", created, err)
+		t.Fatalf("a new combination should add only 1 row, got %d, err %v", created, err)
 	}
 	list, _ = s.ListSystemRequirements(f1.ID)
 	if len(list) != 5 {
-		t.Fatalf("最终应 5 条（3 默认 + 1 人工 + 1 补建）, got %d", len(list))
+		t.Fatalf("final count should be 5 (3 default + 1 manual + 1 backfilled), got %d", len(list))
 	}
 
 	// Empty-attachment feature: returns 0 without error (spec §9.8: the empty state guides back to B2, no silent backfill)
 	f2 := matFeature(t, s, p, "未挂靠", 0)
 	created, err = s.GenerateDefaultSystemRequirements(f2.ID, "tester")
 	if err != nil || created != 0 {
-		t.Fatalf("空挂靠应建 0 条, got %d, err %v", created, err)
+		t.Fatalf("an empty attachment set should create 0 rows, got %d, err %v", created, err)
 	}
 }

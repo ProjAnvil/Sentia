@@ -69,7 +69,7 @@ test.describe('Embedding 设置卡', () => {
       // Legal values only: provider stays local (rembed would download a model on restart)
       await page.getByLabel('Embedding 提供方').selectOption('local')
       await page.getByLabel('Embedding 模型').fill(model)
-      // Scoped to the Embedding group: the sense-interval card (D9) added a second 保存
+      // Scoped to the Embedding group: the sense-interval card (D9) added a second save
       // button to the same page, so a page-wide name match is now ambiguous.
       await page.getByRole('group', { name: 'Embedding' }).getByRole('button', { name: '保存' }).click()
 

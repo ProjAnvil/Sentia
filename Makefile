@@ -1,10 +1,10 @@
-# Sentia — 常用命令
-# 用法：make            （等同于 make help）
-#       make start     构建并后台启动（PID 记录在 $(PID_FILE)，日志 $(LOG_FILE)）
-#       make stop      停止后台进程
-#       make restart   重启（stop + start）
-#       make demo      生成 Jiade 演示数据并前台启动
-#       make serve     前台直接启动（不重新构建）
+# Sentia - common commands
+# Usage: make            (same as make help)
+#       make start     build and start in the background (PID in $(PID_FILE), log in $(LOG_FILE))
+#       make stop      stop the background process
+#       make restart   restart (stop + start)
+#       make demo      generate Jiade demo data and start in the foreground
+#       make serve     start directly in the foreground (no rebuild)
 
 BINARY   := bin/sentia
 DATA_DIR ?= ./data
@@ -168,16 +168,16 @@ cover-logx: ## logx 门禁：internal/logx 语句覆盖率（>= $(COVER_LOGX_MIN
 	echo "logx: $$total% (floor $(COVER_LOGX_MIN)%)"; \
 	awk -v total="$$total" -v min="$(COVER_LOGX_MIN)" 'BEGIN { if (total+0 < min+0) { printf "FAIL: logx coverage %.1f%% < %.1f%%\n", total, min; exit 1 } printf "PASS: logx coverage %.1f%% >= %.1f%%\n", total, min }'
 
-# ---- 错误码门禁（docs/specs/2026-11-12-error-code-system-spec.md §8/§9） ----
-# 四项检查全部要求零命中，任一命中即非零退出。余量（有意保留、非零白名单）：
-#  [3] *_test.go 中 err.Error() 仅允许：11 处英文子串断言（agent_shard/agent/
-#      plugins/executor_test——错误源无逐项域码，先留英文断言，见 spec §6.3/§11）、
-#      worktree_test.go:233 token 泄漏安全检查、executor/perception_test 各 1 处注释提及。
-#  [4] 注释扫描匹配 [\p{Han}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]（表意文字+全角
-#      标点；曾以表意区间 [\x{4E00}-\x{9FFF}] 放行 ~12 行仅含全角标点的注释，
-#      终审顺修收敛后已收紧回本匹配，见 spec §11.4）。字符串字面量先剥离再判
-#      注释，故 templates_sdd.go 模板体、chatbot intent 清单、CLI banner 等
-#      中文串天然豁免；internal/demo 业务样例数据整体排除。
+# ---- Error code gate (docs/specs/2026-11-12-error-code-system-spec.md sections 8/9) ----
+# All four checks require zero hits; any hit exits nonzero. Allowances (intentional, nonzero allowlist):
+#  [3] *_test.go err.Error() allows only: 11 English substring assertions (agent_shard/agent/
+#      plugins/executor_test; the error source has no per-item domain code, so English assertions stay for now, see spec sections 6.3/11),
+#      worktree_test.go:233 token leak safety check, plus 1 comment mention each in executor/perception_test.
+#  [4] comment scan matches [\p{Han}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}] (ideographs + full-width
+#      punctuation; an earlier ideograph range [\x{4E00}-\x{9FFF}] allowed ~12 lines with only full-width punctuation,
+#      after final review cleanup it was tightened back to this match, see spec section 11.4). String literals are stripped before judging
+#      comments, so the templates_sdd.go template body, chatbot intent list, CLI banner, etc.
+#      Chinese strings are exempt; internal/demo business sample data is excluded entirely.
 lint-error-codes: ## 错误码门禁：裸出口/中文错误串/中文断言/中文注释 四查零容忍
 	@fail=0; \
 	echo "[1/4] exit-raw fiber.Map{\"error\"} sites in internal/ (expect 0; internal/errcode Respond itself exempt)"; \

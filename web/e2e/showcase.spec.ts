@@ -1,4 +1,4 @@
-// Showcase e2e (2026-11-18 ruling): the demo seeds a second feature, 行内转账限额管理, with a
+// Showcase e2e (2026-11-18 ruling): the demo seeds a second feature, intra-bank transfer limit management, with a
 // fully-completed workflow (all eight stages done, gates carrying decisions, every artifact
 // present). Expanding the run: the horizontal stage bar is the navigation — click a dot to
 // select a stage, its content renders in the panel below the bar; the current stage's

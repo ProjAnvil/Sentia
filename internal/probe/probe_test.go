@@ -8,7 +8,7 @@ import "testing"
 func TestDetectCLIToolAbsent(t *testing.T) {
 	got := detectCLITool("sentia-no-such-cli-xyz")()
 	if len(got) != 0 {
-		t.Fatalf("不在位的 CLI 应返回空切片, got %+v", got)
+		t.Fatalf("a CLI that is not in place should return an empty slice, got %+v", got)
 	}
 }
 
@@ -17,7 +17,7 @@ func TestDetectCLIToolAbsent(t *testing.T) {
 func TestCLIDetectorsRegistered(t *testing.T) {
 	for _, name := range []string{"claude", "codex", "uv", "python3", "java"} {
 		if _, ok := registry[name]; !ok {
-			t.Fatalf("探测注册表缺少 %s", name)
+			t.Fatalf("probe registry missing %s", name)
 		}
 	}
 	all := make([]string, 0, len(registry))
@@ -25,6 +25,6 @@ func TestCLIDetectorsRegistered(t *testing.T) {
 		all = append(all, name)
 	}
 	if got := RunAll(all); len(got) != 0 {
-		t.Fatalf("全部探测项禁用后 RunAll 应返回空, got %+v", got)
+		t.Fatalf("with all probes disabled, RunAll should return empty, got %+v", got)
 	}
 }

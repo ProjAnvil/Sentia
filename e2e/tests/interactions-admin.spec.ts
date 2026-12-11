@@ -47,28 +47,28 @@ test.describe('交互：API 接口（管理员）', () => {
   test('建分组 → 新建接口 → 列表新增；编辑弹窗预填；导出 OpenAPI 下载', async ({ page }) => {
     const errors = watchConsole(page)
     await login(page, ADMIN)
-    // 直接 GET /apis 会命中已知服务端缺陷（401 JSON），改走客户端导航。
-    // 元数据组（设计管理子项）自 docs-unification 批次起平铺，直接点击
+    // a direct GET /apis hits a known server defect (401 JSON), so use client-side navigation.
+    // the metadata group (design management items) has been flat since the docs-unification batch, clickable directly
     await page.goto('/')
     await page.locator('aside nav.menu a', { hasText: 'API 接口' }).click()
     await expect(page).toHaveURL(/\/apis$/)
 
-    // e2e 库跨运行共享，Knot 分组名唯一（knot_groups.name UNIQUE），用随机后缀避免重跑冲突
+    // The e2e DB is shared across runs; Knot group names are unique (knot_groups.name UNIQUE), so a random suffix avoids rerun conflicts
     const suffix = Date.now()
     const group = `E2E-分组-${suffix}`
     const name = `E2E-接口-${suffix}`
 
-    // 新建分组（左侧分组列表「新建」→ GroupModal，页脚按钮「创建」）
+    // create group (left group list "New" -> GroupModal, footer button "Create")
     await page.locator('main aside').first().getByRole('button', { name: '新建' }).click()
     await page.locator('dialog[open] .modal-box input').first().fill(group)
     const groupResp = page.waitForResponse((r) => r.url().endsWith('/api/knot/groups') && r.request().method() === 'POST')
     await page.locator('dialog[open] .modal-box').getByRole('button', { name: '创建', exact: true }).click()
     expect((await groupResp).status()).toBe(200)
-    // 建组后自动选中，右侧表格出现空组引导
+    // after creating a group it is auto-selected, and the right table shows the empty-group guide
     await expect(page.locator('main aside').first().getByText(group)).toBeVisible()
     await expect(page.getByText('该分组还没有接口')).toBeVisible()
 
-    // 新建接口（当前分组预选，填名称与路径即可）
+    // create interface (current group preselected, fill name and path only)
     await page.getByRole('button', { name: '新建接口' }).click()
     const dlg = page.locator('dialog[open] .modal-box')
     await fillLegend(page, '名称', name)
@@ -78,7 +78,7 @@ test.describe('交互：API 接口（管理员）', () => {
     expect((await respPromise).status()).toBe(200)
     await expect(page.locator('tbody tr', { hasText: name })).toBeVisible()
 
-    // 编辑弹窗预填（Knot PATCH 不支持改分组，分组为只读展示）
+    // edit dialog prefilled (Knot PATCH cannot change the group, so group is a read-only display)
     const row = page.locator('tbody tr', { hasText: name })
     await row.getByRole('button', { name: '编辑' }).click()
     await expect(page.locator('dialog[open] .modal-box').getByText('编辑接口', { exact: true })).toBeVisible()
@@ -89,8 +89,8 @@ test.describe('交互：API 接口（管理员）', () => {
     await expect(nameField).toHaveValue(name)
     await page.locator('dialog[open] .modal-box').getByRole('button', { name: '取消' }).click()
 
-    // 勾选接口后导出 OpenAPI，blob 下载文件名来自 Content-Disposition
-    // （导出弹窗自 11-18 批起有范围+格式两个 select，按「格式」分组定位）
+    // select interfaces then export OpenAPI; the blob download filename comes from Content-Disposition
+    // (since the 11-18 batch the export dialog has range + format selects; locate by the "format" group)
     await row.locator('input[type=checkbox]').check()
     await expect(page.getByRole('button', { name: '导出', exact: true })).toBeEnabled()
     await page.getByRole('button', { name: '导出', exact: true }).click()
@@ -112,7 +112,7 @@ test.describe('交互：数据库（管理员）', () => {
     const name = `E2E-数据库-${Date.now()}`
     await page.getByRole('button', { name: '注册数据库' }).click()
     const dlg = page.locator('dialog[open] .modal-box')
-    // 显式选择第一个代码库：对话框无预选，repo_id 为空时创建成功但列表不显示（应用缺陷，见报告）
+    // explicitly select the first repo: the dialog has no preselection; with empty repo_id the create succeeds but the list does not show it (application defect, see report)
     await dlg.locator('select').first().selectOption({ index: 0 })
     await fillLegend(page, '名称', name)
     await fillLegend(page, 'DSN', SQLITE_PATH)
@@ -122,16 +122,16 @@ test.describe('交互：数据库（管理员）', () => {
     const row = page.locator('tbody tr', { hasText: name })
     await expect(row).toBeVisible()
 
-    // 生成快照（信封批次：实体在 .data）
+    // generate snapshot (envelope batch: entity under .data)
     const snapResp = page.waitForResponse((r) => r.url().includes('/snapshot') && r.request().method() === 'POST')
     await row.getByRole('button', { name: '生成快照' }).click()
     const snapBody = (await (await snapResp).json()).data
     expect(snapBody.version).toBeGreaterThanOrEqual(1)
     await expectToast(page, new RegExp(`快照 v${snapBody.version} 已生成`))
-    // 列表“最新快照”列随快照更新（原“列不更新”缺陷已在后续批次修复，此处回归断言）
+    // the list "latest snapshot" column follows snapshot updates (the original "column not updated" defect was fixed later; regression assertion here)
     await expect(row).toContainText(`v${snapBody.version}`)
 
-    // 快照历史与 Diff 历史弹窗
+    // snapshot history and diff history dialogs
     const snapsResp = page.waitForResponse((r) => r.url().includes('/snapshots'))
     await row.getByRole('button', { name: '快照历史' }).click()
     await expect(page.locator('dialog[open] .modal-box').getByText('快照历史', { exact: true })).toBeVisible()
@@ -143,7 +143,7 @@ test.describe('交互：数据库（管理员）', () => {
     expect((await diffsResp).status()).toBe(200)
     await page.locator('dialog[open] .modal-box').getByRole('button', { name: '关闭' }).click()
 
-    // 删除确认取消：行保留
+    // delete confirmation cancel: row stays
     await row.getByRole('button', { name: '删除' }).click()
     await confirmDialog(page, false)
     await expect(row).toBeVisible()
@@ -173,7 +173,7 @@ test.describe('交互：缓存设计（管理员）', () => {
 
     const delResp = page.waitForResponse((r) => r.url().includes('/api/design/cache/') && r.request().method() === 'DELETE')
     await row.getByRole('button', { name: '删除' }).click()
-    // designs 批次：删除确认按钮文案为「删除」（tone danger 自定义 confirmText），非默认「确定」
+    // designs batch: the delete confirm button reads "Delete" (custom confirmText with danger tone), not the default "OK"
     await page.locator('dialog[open]').last().getByRole('button', { name: '删除' }).click()
     expect((await delResp).status()).toBe(200)
     await expect(row).toHaveCount(0)
@@ -187,10 +187,10 @@ test.describe('交互：测试用例（管理员）', () => {
     await login(page, ADMIN)
     await page.goto('/test-cases')
     const title = `E2E-用例-${Date.now()}`
-    // 空列表引导里也有一个「新建用例」按钮，取工具栏那个（DOM 首个）
+    // the empty-list guide also has a create-case button; take the toolbar one (first in DOM)
     await page.getByRole('button', { name: '新建用例' }).first().click()
     const dlg = page.locator('dialog[open] .modal-box')
-    // C2 批次：Feature 改为必选下拉（禁用占位「选择 Feature…」在 index 0，取第一个真实功能）
+    // C2 batch: Feature becomes a required dropdown (disabled placeholder "Select feature..." at index 0; take the first real feature)
     await dlg.locator('select').first().selectOption({ index: 1 })
     await fillLegend(page, '标题', title)
     await fillLegend(page, '步骤', '1. 打开页面 2. 断言元素')
@@ -212,7 +212,7 @@ test.describe('交互：测试用例（管理员）', () => {
     await expect(row.locator('.badge', { hasText: '通过' })).toBeVisible()
 
     // Delete: successful rows are removed from the selection, so select again.
-    // The danger confirm uses "删除" as its confirm button label.
+    // The danger confirm uses "Delete" as its confirm button label.
     const delResp = page.waitForResponse((r) => r.url().includes('/api/test-cases/') && r.request().method() === 'DELETE')
     await row.getByRole('checkbox').click()
     await bar.getByRole('button', { name: '删除' }).click()
@@ -247,7 +247,7 @@ test.describe('交互：生成模板（管理员）', () => {
     await row.getByRole('button', { name: '预览' }).click()
     const pvDlg = page.locator('dialog[open] .modal-box')
     await expect(pvDlg.getByText('模板预览', { exact: true })).toBeVisible()
-    // S8 批次：预览为 Markdown 渲染（.md-body），{{feature}} 占位符渲染为行内 code
+    // S8 batch: preview is Markdown rendered (.md-body); {{feature}} placeholders render as inline code
     await expect(pvDlg.locator('.md-body code')).toHaveText('feature')
     await expect(pvDlg.locator('.md-body')).toContainText('变量:')
     await pvDlg.getByRole('button', { name: '关闭' }).click()

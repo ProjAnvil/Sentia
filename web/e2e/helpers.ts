@@ -1,19 +1,19 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-// Jiade 演示数据预置用户（internal/demo/demo.go，密码统一 demo123）
-// pm=产品组（feature:read/write ✓ gate:confirm ✓ entity:write ✗）
-// dev=开发组（额外 entity:write ✓，用于模板/接口写路径）
+// Jiade demo data preset users (internal/demo/demo.go, password demo123 for all)
+// pm = product group (feature:read/write allowed, gate:confirm allowed, entity:write denied)
+// dev = development group (extra entity:write allowed, used for template/interface write paths)
 export const PM = { email: 'pm@jiade.demo', password: 'demo123', name: '林晓岚' }
 export const DEV = { email: 'dev@jiade.demo', password: 'demo123', name: '周明远' }
-// sidebar IA §3/D4：project_admin 组持 material:write——物料管理组唯一非 admin 可见角色（dev 现不可见）
+// sidebar IA section 3/D4: the project_admin group holds material:write; the only non-admin role that can see the material management group (dev no longer sees it)
 export const PADMIN = { email: 'padmin@jiade.demo', password: 'demo123', name: '方雨桐' }
-// sidebar IA §11/S9 seed：testing 组持 defect:write（与 development/admin 并列）——缺陷写路径用户
+// sidebar IA section 11/S9 seed: the testing group holds defect:write (alongside development/admin); user for the defect write path
 export const QA = { email: 'qa@jiade.demo', password: 'demo123', name: '吴倩文' }
-// 系统管理员（cmd/sentia demo/serve 首启创建）：唯一同时见研发/设计/知识库/物料全部分组的用户
+// system administrator (created on first boot by cmd/sentia demo/serve): the only user who sees all dev/design/knowledge/material groups
 export const ADMIN = { email: 'admin@sentia.local', password: 'sentia-admin', name: '系统管理员' }
 
-// 真实 UI 登录流程：/login 表单 → 提交 → 跳转仪表盘（顶栏标题出现即 Layout 挂载完成）。
-// 仪表盘可能携带 ?project=<key>：同页此前采纳过项目时 localStorage 记忆跨登录保留（URL 同步语义）。
+// real UI login flow: /login form -> submit -> jump to dashboard (header title appearing means Layout mounted).
+// the dashboard may carry ?project=<key>: when a project was adopted on the same page, localStorage memory survives login (URL sync semantics).
 export async function login(page: Page, user: { email: string; password: string } = PM) {
   await page.goto('/login')
   await page.getByPlaceholder('邮箱').fill(user.email)
@@ -23,44 +23,44 @@ export async function login(page: Page, user: { email: string; password: string 
   await expect(page).toHaveURL(/\/(\?project=P\d+)?$/)
 }
 
-// 收集页面未捕获错误（pageerror），供「导航无崩溃」类断言使用
+// collect uncaught page errors (pageerror) for navigation-no-crash style assertions
 export function collectPageErrors(page: Page): string[] {
   const errors: string[] = []
   page.on('pageerror', (err) => errors.push(String(err)))
   return errors
 }
 
-// toast 文本断言：error toast 带 role=alert，其余 role=status（web/src/ui/FeedbackHost.vue）。
-// 限定 .toast-item 容器：页面级 role=alert 横幅（如只读提示条）不得满足 toast 断言（否则 strict 双匹配）。
+// toast text assertion: error toasts have role=alert, others role=status (web/src/ui/FeedbackHost.vue).
+// scope to the .toast-item container: a page-level role=alert banner (e.g. the read-only hint bar) must not satisfy a toast assertion (otherwise strict double match).
 export function expectToast(page: Page, text: string | RegExp) {
   return expect(page.locator('.toast-item').filter({ hasText: text })).toBeVisible()
 }
 
-// DataTable 行定位：排除空态行（空态行只有一个跨列 td，无第一列实体数据）
+// DataTable row location: exclude the empty-state row (it has only one colspan td, no first-column entity data)
 export function tableRows(page: Page) {
   return page.locator('table tbody tr:has(td:nth-child(2))')
 }
 
-// RBAC v2：架构师（全局 架构 组 + Jiade 项目 owner，demo seed）
+// RBAC v2: architect (global architecture group + Jiade project owner, demo seed)
 export const ARCH = { email: 'arch@jiade.demo', password: 'demo123', name: '沈立群' }
-// 普通开发成员（项目 member、无负责人 designation）：模板管理（template:write）不可见的对照用户（2026-11-20 项目owner裁决）
+// plain development member (project member, no lead designation): control user for whom template management (template:write) is invisible (2026-11-20 project owner ruling)
 export const DEV2 = { email: 'dev2@jiade.demo', password: 'demo123', name: '王浩然' }
 export const QA2 = { email: 'qa2@jiade.demo', password: 'demo123', name: '陈思远' }
 
-// RBAC v2：page.request 不共享 localStorage（Bearer token），鉴权头手工附加
+// RBAC v2: page.request does not share localStorage (Bearer token), so attach the auth header manually
 export async function authHeaders(page: Page): Promise<Record<string, string>> {
   const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
   return { Authorization: `Bearer ${token}` }
 }
 
-// 统一响应包装（T3，user ruling 2026-11-17）：所有 /api 2xx JSON 体经 server envelope.go
-// 包成 {"code":"OK","message":"ok","data":<原体>,"request_id"}；错误体为
-// {"code","message","data":null}。对 e2e 的三个后果都在 helpers 落地：
-//   wrapped()    — route.fulfill 桩掉真实 /api 端点时必须自带包装（桩绕过 server 中间件，
-//                  SPA 拦截器照常解包；裸体会被 http.ts 的防御直通分支当成未包装遗留体）；
-//   wrappedErr() — 错误桩（fulfill 4xx/5xx JSON）用错误包装形状（code/message/data:null）；
-//   unwrap()     — page.request / waitForResponse 消费的是线上裸体，2xx 载荷需要与 SPA
-//                  http.ts 相同的一次性解包；错误体/遗留形状原样透传（镜像其防御分支）。
+// unified response envelope (T3, user ruling 2026-11-17): every /api 2xx JSON body goes through server envelope.go
+// wrapped as {"code":"OK","message":"ok","data":<original body>,"request_id"}; the error body is
+// {"code","message","data":null}. All three consequences for e2e are handled in helpers:
+//   wrapped()    - route.fulfill stubs of real /api endpoints must carry the envelope themselves (stubs bypass server middleware,
+//                  the SPA interceptor unwraps as usual; a bare body would be treated as an unwrapped legacy body by the http.ts defense pass-through);
+//   wrappedErr() - error stubs (fulfill 4xx/5xx JSON) use the error envelope shape (code/message/data:null);
+//   unwrap()     - page.request / waitForResponse consume the live bare body; 2xx payloads need to match the SPA
+//                  the same one-shot unwrap as http.ts; error bodies / legacy shapes pass through verbatim (mirrors its defensive branch).
 export function wrapped(body: unknown) {
   return { code: 'OK', message: 'ok', data: body, request_id: 'r_e2e' }
 }

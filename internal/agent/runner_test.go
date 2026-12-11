@@ -419,28 +419,28 @@ func TestRunnerHappyPath(t *testing.T) {
 		t.Errorf("SessionID = %q, want sess-1", got.SessionID)
 	}
 	if !got.Pushed {
-		t.Error("Pushed = false, want true（远端 fixture 应推送）")
+		t.Error("Pushed = false, want true (remote fixture should push)")
 	}
 	if strings.TrimSpace(got.DiffStat) == "" {
-		t.Error("DiffStat 为空")
+		t.Error("DiffStat is empty")
 	}
 	var stats []FileStat
 	if err := json.Unmarshal([]byte(got.DiffStat), &stats); err != nil {
-		t.Fatalf("DiffStat 不是合法 JSON: %v", err)
+		t.Fatalf("DiffStat is not valid JSON: %v", err)
 	}
 	byPath := map[string]bool{}
 	for _, s := range stats {
 		byPath[s.Path] = true
 	}
 	if !byPath["sentia/spec-v3.md"] || !byPath["sentia/plan.md"] {
-		t.Errorf("DiffStat 缺快照文件: %+v", stats)
+		t.Errorf("DiffStat lacks the snapshot file: %+v", stats)
 	}
 	var tr TestReport
 	if err := json.Unmarshal([]byte(got.TestReport), &tr); err != nil {
-		t.Fatalf("TestReport 不是合法 JSON: %v", err)
+		t.Fatalf("TestReport is not valid JSON: %v", err)
 	}
 	if tr.Cmd != "" {
-		t.Errorf("TestReport.Cmd = %q, want 空串（无测试命令，跳过）", tr.Cmd)
+		t.Errorf("TestReport.Cmd = %q, want an empty string (no test command, skipped)", tr.Cmd)
 	}
 
 	// The bare remote has received the task branch.
@@ -458,7 +458,7 @@ func TestRunnerHappyPath(t *testing.T) {
 
 	// Executor input: worktree path, prompt content, no plugins, budget passed through, non-resumed session.
 	if len(e.fake.Inputs) != 1 {
-		t.Fatalf("FakeExecutor.Run 调用 %d 次, want 1", len(e.fake.Inputs))
+		t.Fatalf("FakeExecutor.Run called %d times, want 1", len(e.fake.Inputs))
 	}
 	in := e.fake.Inputs[0]
 	wantWt := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
@@ -466,27 +466,27 @@ func TestRunnerHappyPath(t *testing.T) {
 		t.Errorf("ExecInput.Worktree = %q, want %q", in.Worktree, wantWt)
 	}
 	if !strings.Contains(in.SystemPrompt, "Sentia 派出的编码 agent") {
-		t.Errorf("SystemPrompt 缺固定前言: %q", in.SystemPrompt)
+		t.Errorf("SystemPrompt lacks the fixed preamble: %q", in.SystemPrompt)
 	}
 	if !strings.Contains(in.SystemPrompt, p.SpecSnapshot) || !strings.Contains(in.SystemPrompt, p.PlanSnapshot) {
-		t.Errorf("SystemPrompt 缺 spec/plan 全文: %q", in.SystemPrompt)
+		t.Errorf("SystemPrompt lacks the full spec/plan text: %q", in.SystemPrompt)
 	}
 	if !strings.Contains(in.UserPrompt, "按 plan") || !strings.Contains(in.UserPrompt, "当前分支") {
-		t.Errorf("UserPrompt 意外: %q", in.UserPrompt)
+		t.Errorf("UserPrompt unexpected: %q", in.UserPrompt)
 	}
 	if len(in.Plugins) != 0 {
-		t.Errorf("Plugins = %+v, want 空（PluginSnapshot 为 []）", in.Plugins)
+		t.Errorf("Plugins = %+v, want empty (PluginSnapshot is [])", in.Plugins)
 	}
 	if in.BudgetUSD != p.BudgetUSD {
 		t.Errorf("BudgetUSD = %v, want %v", in.BudgetUSD, p.BudgetUSD)
 	}
 	if in.ResumeSessionID != "" {
-		t.Errorf("ResumeSessionID = %q, want 空串（新管道）", in.ResumeSessionID)
+		t.Errorf("ResumeSessionID = %q, want an empty string (new pipeline)", in.ResumeSessionID)
 	}
 	// Snapshot files written into the worktree and committed.
 	for _, f := range []string{"sentia/spec-v3.md", "sentia/plan.md"} {
 		if _, err := os.Stat(filepath.Join(in.Worktree, f)); err != nil {
-			t.Errorf("worktree 缺 %s: %v", f, err)
+			t.Errorf("worktree missing %s: %v", f, err)
 		}
 	}
 
@@ -502,34 +502,34 @@ func TestRunnerHappyPath(t *testing.T) {
 		}
 	}
 	if firstSession < 0 {
-		t.Fatal("SetPipelineSession 未在 Run 期间被调用(OnSession 未接线)")
+		t.Fatal("SetPipelineSession was not called during Run (OnSession is not wired)")
 	}
 	if firstAgentEvent >= 0 && firstSession > firstAgentEvent {
-		t.Errorf("会话落库(op#%d)晚于首个 agent 事件(op#%d),want 早于", firstSession, firstAgentEvent)
+		t.Errorf("session persist (op#%d) is later than the first agent event (op#%d), want earlier", firstSession, firstAgentEvent)
 	}
 
 	// Events: all channels present, seq consecutively increasing from 1 within the pipeline, ordered by stage.
 	evs := e.events(t, p.ID)
 	if len(evs) < 6 {
-		t.Fatalf("事件数 %d, want >= 6: %+v", len(evs), evs)
+		t.Fatalf("event count %d, want >= 6: %+v", len(evs), evs)
 	}
 	for i, ev := range evs {
 		if ev.Seq != int64(i+1) {
-			t.Errorf("事件 %d seq = %d, want %d（管道内连续递增）", i, ev.Seq, i+1)
+			t.Errorf("event %d seq = %d, want %d (monotonic within the pipeline)", i, ev.Seq, i+1)
 		}
 	}
 	if !hasText(eventTexts(evs, "dispatch"), p.BranchName) {
-		t.Errorf("dispatch 通道缺分支信息: %+v", eventTexts(evs, "dispatch"))
+		t.Errorf("dispatch channel lacks branch info: %+v", eventTexts(evs, "dispatch"))
 	}
 	agentTexts := eventTexts(evs, "agent")
 	if !hasText(agentTexts, "开始实施任务 1") || !hasText(agentTexts, "已完成并提交") {
-		t.Errorf("agent 通道缺 Fake 事件文本: %+v", agentTexts)
+		t.Errorf("agent channel lacks the Fake event text: %+v", agentTexts)
 	}
 	if !hasText(eventTexts(evs, "test"), "未探测到测试命令") {
-		t.Errorf("test 通道缺跳过说明: %+v", eventTexts(evs, "test"))
+		t.Errorf("test channel lacks the skip explanation: %+v", eventTexts(evs, "test"))
 	}
 	if !hasText(eventTexts(evs, "system"), "等待人工审核") {
-		t.Errorf("system 通道缺 reporting 收尾: %+v", eventTexts(evs, "system"))
+		t.Errorf("system channel lacks the reporting finalize: %+v", eventTexts(evs, "system"))
 	}
 	// Stage ordering: first dispatch event < first agent event < test event < finalizing system event.
 	var firstDispatch, firstAgent, firstTest, lastSystem int64 = -1, -1, -1, -1
@@ -552,7 +552,7 @@ func TestRunnerHappyPath(t *testing.T) {
 		}
 	}
 	if !(firstDispatch < firstAgent && firstAgent < firstTest && firstTest < lastSystem) {
-		t.Errorf("事件阶段乱序: dispatch=%d agent=%d test=%d system(last)=%d",
+		t.Errorf("event stages out of order: dispatch=%d agent=%d test=%d system(last)=%d",
 			firstDispatch, firstAgent, firstTest, lastSystem)
 	}
 }
@@ -585,28 +585,28 @@ func TestClaimRace(t *testing.T) {
 	claimed := 0
 	for i := range results {
 		if errs[i] != nil {
-			t.Logf("goroutine %d 认领返回错误（并发竞争下允许）: %v", i, errs[i])
+			t.Logf("goroutine %d claim returned an error (allowed under concurrency): %v", i, errs[i])
 			continue
 		}
 		if results[i] != nil {
 			claimed++
 			if results[i].ID != p.ID {
-				t.Errorf("goroutine %d 认领到管道 %d, want %d", i, results[i].ID, p.ID)
+				t.Errorf("goroutine %d claimed pipeline %d, want %d", i, results[i].ID, p.ID)
 			}
 			if results[i].Status != "dispatching" {
-				t.Errorf("认领后状态 = %q, want dispatching", results[i].Status)
+				t.Errorf("after claim, state = %q, want dispatching", results[i].Status)
 			}
 		}
 	}
 	if claimed != 1 {
-		t.Fatalf("并发认领成功 %d 次, want 恰好 1", claimed)
+		t.Fatalf("concurrent claim succeeded %d times, want exactly 1", claimed)
 	}
 	got, err := st.GetPipeline(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "dispatching" {
-		t.Errorf("库内状态 = %q, want dispatching", got.Status)
+		t.Errorf("state in DB = %q, want dispatching", got.Status)
 	}
 }
 
@@ -620,36 +620,36 @@ func TestRunOnce(t *testing.T) {
 
 	// Empty store: no tasks, false.
 	if e.r.RunOnce(ctx) {
-		t.Fatal("空库 RunOnce 应返回 false")
+		t.Fatal("RunOnce on an empty DB should return false")
 	}
 
 	// Two queued: a single round consumes only the first; the second stays queued.
 	p1 := e.mustPipeline(t, repo.ID)
 	p2 := e.mustPipeline(t, repo.ID)
 	if !e.r.RunOnce(ctx) {
-		t.Fatal("有 queued 时 RunOnce 应返回 true")
+		t.Fatal("with a queued row, RunOnce should return true")
 	}
 	got, err := e.st.GetPipeline(p1.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "waiting_review" {
-		t.Fatalf("p1 状态 = %q, want waiting_review", got.Status)
+		t.Fatalf("p1 status = %q, want waiting_review", got.Status)
 	}
 	rest, err := e.st.GetPipeline(p2.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rest.Status != "queued" {
-		t.Fatalf("p2 状态 = %q, want queued（单轮不连续消费）", rest.Status)
+		t.Fatalf("p2 status = %q, want queued (one round does not consume continuously)", rest.Status)
 	}
 
 	// Run one more round each: consumes the second, then idles with false.
 	if !e.r.RunOnce(ctx) {
-		t.Fatal("第二条 queued 应被认领")
+		t.Fatal("the second queued row should be claimed")
 	}
 	if e.r.RunOnce(ctx) {
-		t.Fatal("消费完毕后 RunOnce 应返回 false")
+		t.Fatal("after consuming everything, RunOnce should return false")
 	}
 }
 
@@ -672,20 +672,20 @@ func TestRunnerLocalRepoNoPush(t *testing.T) {
 		t.Errorf("Status = %q, want waiting_review", got.Status)
 	}
 	if got.Pushed {
-		t.Error("Pushed = true, want false（本地 repo 跳过推送）")
+		t.Error("Pushed = true, want false (local repo skips push)")
 	}
 	if strings.TrimSpace(got.DiffStat) == "" {
-		t.Error("DiffStat 为空")
+		t.Error("DiffStat is empty")
 	}
 	repo2, err := e.st.GetRepo(repo.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if repo2.LocalPath != "" {
-		t.Errorf("本地 repo 不应回写 local_path, got %q", repo2.LocalPath)
+		t.Errorf("a local repo should not write back local_path, got %q", repo2.LocalPath)
 	}
 	if !hasText(eventTexts(e.events(t, p.ID), "system"), "等待人工审核") {
-		t.Error("system 通道缺 reporting 收尾事件")
+		t.Error("system channel lacks the reporting finalize event")
 	}
 
 	// The user repo's local git config is not rewritten (T7 review Important-2): identity goes
@@ -693,7 +693,7 @@ func TestRunnerLocalRepoNoPush(t *testing.T) {
 	for _, cfg := range [][2]string{{"user.name", "Sentia Test"}, {"user.email", "test@sentia.local"}} {
 		got := strings.TrimSpace(runTestGit(t, e.fx.work, "config", "--local", cfg[0]))
 		if got != cfg[1] {
-			t.Errorf("用户 repo %s 被改写为 %q, want 保持 %q", cfg[0], got, cfg[1])
+			t.Errorf("user repo %s was rewritten to %q, want to keep %q", cfg[0], got, cfg[1])
 		}
 	}
 	// The snapshot commit's author is exactly the sentia-agent identity injected at the command level.
@@ -701,7 +701,7 @@ func TestRunnerLocalRepoNoPush(t *testing.T) {
 	for _, who := range [][2]string{{"--format=%an", "sentia-agent"}, {"--format=%ae", "agent@sentia.local"}} {
 		got := strings.TrimSpace(runTestGit(t, wtDir, "log", "-1", who[0]))
 		if got != who[1] {
-			t.Errorf("快照提交作者(%s)= %q, want %q", who[0], got, who[1])
+			t.Errorf("snapshot commit author (%s) = %q, want %q", who[0], got, who[1])
 		}
 	}
 }
@@ -718,7 +718,7 @@ func TestRunnerPauseDuringReporting(t *testing.T) {
 	e.st.pauseBeforeStatus = "reporting"
 
 	if err := e.r.runOne(context.Background(), p); err != nil {
-		t.Fatalf("runOne = %v, want nil(paused 退出按 interrupted 语义)", err)
+		t.Fatalf("runOne = %v, want nil (paused exit follows interrupted semantics)", err)
 	}
 
 	got, err := e.st.GetPipeline(p.ID)
@@ -726,16 +726,16 @@ func TestRunnerPauseDuringReporting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "paused" {
-		t.Errorf("Status = %q, want paused(waiting_review 不得覆盖 API 已写的暂停态)", got.Status)
+		t.Errorf("Status = %q, want paused (waiting_review must not overwrite the paused state written by the API)", got.Status)
 	}
 	if !got.Pushed || strings.TrimSpace(got.DiffStat) == "" {
-		t.Errorf("reporting 前段结果丢失: Pushed=%v DiffStat=%q", got.Pushed, got.DiffStat)
+		t.Errorf("early reporting result lost: Pushed=%v DiffStat=%q", got.Pushed, got.DiffStat)
 	}
 	if !hasText(eventTexts(e.events(t, p.ID), "system"), "暂停") {
-		t.Error("system 通道缺中断说明事件")
+		t.Error("system channel lacks the interruption-explanation event")
 	}
 	if hasText(eventTexts(e.events(t, p.ID), "system"), "等待人工审核") {
-		t.Error("paused 退出不应发 reporting 收尾事件")
+		t.Error("paused exit should not emit a reporting finalize event")
 	}
 }
 
@@ -743,12 +743,12 @@ func TestRunnerPauseDuringReporting(t *testing.T) {
 // a system event records the error, and the executor was called exactly once.
 func TestRunnerExecutorError(t *testing.T) {
 	e := newRunnerEnv(t)
-	e.fake.Err = fmt.Errorf("cli 进程崩溃")
+	e.fake.Err = fmt.Errorf("cli process crashed")
 	repo := e.mustRepo(t, e.fx.remote)
 	p := e.mustPipeline(t, repo.ID)
 
 	if err := e.r.runOne(context.Background(), p); err == nil {
-		t.Fatal("runOne = nil error, want 执行错误")
+		t.Fatal("runOne = nil error, want an execution error")
 	}
 
 	got, err := e.st.GetPipeline(p.ID)
@@ -759,16 +759,16 @@ func TestRunnerExecutorError(t *testing.T) {
 		t.Errorf("Status = %q, want failed", got.Status)
 	}
 	if got.Stage != "coding" {
-		t.Errorf("Stage = %q, want coding（错误发生在 coding 阶段）", got.Stage)
+		t.Errorf("Stage = %q, want coding (error happened in the coding stage)", got.Stage)
 	}
-	if !strings.Contains(got.Error, "cli 进程崩溃") {
-		t.Errorf("Error = %q, want 含执行器错误原因", got.Error)
+	if !strings.Contains(got.Error, "cli process crashed") {
+		t.Errorf("Error = %q, want the executor error reason", got.Error)
 	}
 	if len(e.fake.Inputs) != 1 {
-		t.Fatalf("FakeExecutor.Run 调用 %d 次, want 1", len(e.fake.Inputs))
+		t.Fatalf("FakeExecutor.Run called %d times, want 1", len(e.fake.Inputs))
 	}
-	if !hasText(eventTexts(e.events(t, p.ID), "system"), "cli 进程崩溃") {
-		t.Error("system 通道缺错误事件")
+	if !hasText(eventTexts(e.events(t, p.ID), "system"), "cli process crashed") {
+		t.Error("system channel lacks the error event")
 	}
 }
 
@@ -781,7 +781,7 @@ func TestRunnerUnavailableExecutor(t *testing.T) {
 	p := e.mustPipeline(t, repo.ID)
 
 	if err := e.r.runOne(context.Background(), p); err == nil {
-		t.Fatal("runOne = nil error, want 执行器不可用错误")
+		t.Fatal("runOne = nil error, want an executor-unavailable error")
 	}
 
 	got, err := e.st.GetPipeline(p.ID)
@@ -792,17 +792,17 @@ func TestRunnerUnavailableExecutor(t *testing.T) {
 		t.Errorf("Status = %q, want failed", got.Status)
 	}
 	if !strings.Contains(got.Error, "claude CLI 不在 PATH") {
-		t.Errorf("Error = %q, want 含不可用原因", got.Error)
+		t.Errorf("Error = %q, want the unavailable reason", got.Error)
 	}
 	if len(e.fake.Inputs) != 0 {
-		t.Errorf("FakeExecutor.Run 被调用 %d 次, want 0", len(e.fake.Inputs))
+		t.Errorf("FakeExecutor.Run called %d times, want 0", len(e.fake.Inputs))
 	}
 	wtDir := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
 	if _, err := os.Stat(wtDir); !os.IsNotExist(err) {
-		t.Errorf("不可用执行器不应创建 worktree: %v", err)
+		t.Errorf("an unavailable executor should not create a worktree: %v", err)
 	}
 	if !hasText(eventTexts(e.events(t, p.ID), "system"), "claude CLI 不在 PATH") {
-		t.Error("system 通道缺不可用原因事件")
+		t.Error("system channel lacks the unavailable-reason event")
 	}
 }
 
@@ -821,24 +821,24 @@ func TestRunnerResumeReusesWorktree(t *testing.T) {
 	// Round 1: dispatching builds the worktree normally; paused mid-coding; exits with
 	// interrupted semantics (nil error, does not overwrite paused).
 	if err := e.r.runOne(context.Background(), p); err != nil {
-		t.Fatalf("runOne #1 = %v, want nil（paused 退出按 interrupted 语义）", err)
+		t.Fatalf("runOne #1 = %v, want nil (paused exit follows interrupted semantics)", err)
 	}
 	got, err := e.st.GetPipeline(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "paused" {
-		t.Fatalf("第一轮后 Status = %q, want paused", got.Status)
+		t.Fatalf("after first round Status = %q, want paused", got.Status)
 	}
 	wtDir := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
 	if fi, serr := os.Stat(wtDir); serr != nil || !fi.IsDir() {
-		t.Fatalf("paused 后 worktree 应保留: %v", serr)
+		t.Fatalf("worktree should be kept after paused: %v", serr)
 	}
 	if len(e.fake.Inputs) != 1 {
-		t.Fatalf("第一轮 FakeExecutor.Run 调用 %d 次, want 1", len(e.fake.Inputs))
+		t.Fatalf("first round FakeExecutor.Run called %d times, want 1", len(e.fake.Inputs))
 	}
 	if n := dispatchReuseCount(t, e, p.ID); n != 0 {
-		t.Errorf("首轮 dispatch 不应标记复用, got %d", n)
+		t.Errorf("first round dispatch should not mark reuse, got %d", n)
 	}
 
 	// resume: paused→queued (mirroring store.ResumePipelineToQueued, session kept).
@@ -851,35 +851,35 @@ func TestRunnerResumeReusesWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p2 == nil || p2.ID != p.ID {
-		t.Fatalf("resume 后应认领同一条管道, got %+v", p2)
+		t.Fatalf("after resume, the same pipeline should be claimed, got %+v", p2)
 	}
 
 	// Round 2: the worktree directory already exists → reused (no AddWorktree, no baseline checkout),
 	// snapshot rewrite is idempotent, and the full flow completes.
 	if err := e.r.runOne(context.Background(), p2); err != nil {
-		t.Fatalf("runOne #2（resume 复用 worktree）: %v", err)
+		t.Fatalf("runOne #2 (resume reuses worktree): %v", err)
 	}
 	got, err = e.st.GetPipeline(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "waiting_review" {
-		t.Errorf("第二轮后 Status = %q, want waiting_review", got.Status)
+		t.Errorf("after second round Status = %q, want waiting_review", got.Status)
 	}
 	if len(e.fake.Inputs) != 2 {
-		t.Fatalf("FakeExecutor.Run 调用 %d 次, want 2", len(e.fake.Inputs))
+		t.Fatalf("FakeExecutor.Run called %d times, want 2", len(e.fake.Inputs))
 	}
 	for i, in := range e.fake.Inputs {
 		if in.Worktree != wtDir {
-			t.Errorf("第 %d 轮 ExecInput.Worktree = %q, want 复用 %q", i+1, in.Worktree, wtDir)
+			t.Errorf("round %d ExecInput.Worktree = %q, want reuse of %q", i+1, in.Worktree, wtDir)
 		}
 	}
 	// resume session: round 2 carries round 1's recorded session_id.
 	if got.SessionID == "" {
-		t.Error("resume 轮 SessionID 为空（应续跑会话）")
+		t.Error("resume round SessionID is empty (should continue the session)")
 	}
 	if n := dispatchReuseCount(t, e, p.ID); n != 1 {
-		t.Errorf("第二轮 dispatch 应恰有一条 worktree_reused 事件, got %d", n)
+		t.Errorf("second round dispatch should have exactly one worktree_reused event, got %d", n)
 	}
 }
 
@@ -888,24 +888,24 @@ func TestRunnerResumeReusesWorktree(t *testing.T) {
 // worktree directory. Previously AddWorktree errored on an existing directory, so retry always blew up.
 func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 	e := newRunnerEnv(t)
-	e.fake.Err = fmt.Errorf("cli 进程崩溃")
+	e.fake.Err = fmt.Errorf("cli process crashed")
 	repo := e.mustRepo(t, e.fx.remote)
 	p := e.mustPipeline(t, repo.ID)
 
 	// Round 1: the executor errors in the coding stage → failed, worktree kept.
 	if err := e.r.runOne(context.Background(), p); err == nil {
-		t.Fatal("runOne #1 应返回执行错误")
+		t.Fatal("runOne #1 should return an execution error")
 	}
 	got, err := e.st.GetPipeline(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "failed" || got.Stage != "coding" {
-		t.Fatalf("第一轮后 = %s/%s, want failed/coding", got.Status, got.Stage)
+		t.Fatalf("after first round = %s/%s, want failed/coding", got.Status, got.Stage)
 	}
 	wtDir := filepath.Join(e.dataDir, "agent", "worktrees", strconv.FormatInt(p.ID, 10))
 	if fi, serr := os.Stat(wtDir); serr != nil || !fi.IsDir() {
-		t.Fatalf("failed 后 worktree 应保留: %v", serr)
+		t.Fatalf("worktree should be kept after failed: %v", serr)
 	}
 
 	// retry: failed→queued (mirroring store.ResumePipelineToQueued: clears session,
@@ -917,26 +917,26 @@ func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 	}
 	p2, err := e.st.ClaimPipeline("runner-test")
 	if err != nil || p2 == nil || p2.ID != p.ID {
-		t.Fatalf("retry 后应认领同一条管道: %v %+v", err, p2)
+		t.Fatalf("after retry, the same pipeline should be claimed: %v %+v", err, p2)
 	}
 	if err := e.r.runOne(context.Background(), p2); err != nil {
-		t.Fatalf("runOne #2（retry 复用 worktree）: %v", err)
+		t.Fatalf("runOne #2 (retry reuses worktree): %v", err)
 	}
 	got, err = e.st.GetPipeline(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "waiting_review" {
-		t.Errorf("重跑后 Status = %q, want waiting_review", got.Status)
+		t.Errorf("after rerun Status = %q, want waiting_review", got.Status)
 	}
 	if !got.Pushed {
-		t.Error("重跑后 Pushed = false, want true（远端 fixture 应推送）")
+		t.Error("after rerun Pushed = false, want true (remote fixture should push)")
 	}
 	if len(e.fake.Inputs) != 2 || e.fake.Inputs[0].Worktree != wtDir || e.fake.Inputs[1].Worktree != wtDir {
-		t.Errorf("两轮执行的 Worktree 应同为 %q: %+v", wtDir, e.fake.Inputs)
+		t.Errorf("Worktree should be the same %q across both rounds: %+v", wtDir, e.fake.Inputs)
 	}
 	if n := dispatchReuseCount(t, e, p.ID); n != 1 {
-		t.Errorf("retry 轮 dispatch 应恰有一条 worktree_reused 事件, got %d", n)
+		t.Errorf("retry round dispatch should have exactly one worktree_reused event, got %d", n)
 	}
 	// The bare remote has received the task branch (the re-run's push path works).
 	runTestGit(t, e.fx.remote, "rev-parse", "--verify", "refs/heads/"+p.BranchName)
@@ -969,18 +969,18 @@ func TestLinkAutoDefects(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(defects) != 2 {
-		t.Fatalf("2 个失败用例应各建 1 条缺陷, got %d", len(defects))
+		t.Fatalf("2 failed cases should create 1 defect each, got %d", len(defects))
 	}
 	for _, d := range defects {
 		if d.Source != "pipeline" || d.Severity != "major" || d.Status != "open" || d.CreatedBy != "system" {
-			t.Fatalf("自动缺陷默认字段错误: %+v", d)
+			t.Fatalf("auto defect default fields wrong: %+v", d)
 		}
 		if d.FeatureID != 42 || d.RepoID != 7 || d.PipelineRunID != p.ID {
-			t.Fatalf("feature/repo/run 投影错误: %+v", d)
+			t.Fatalf("feature/repo/run projection error: %+v", d)
 		}
 	}
 	if defects[0].Title != "[自动] 用例 TestA 失败" || defects[1].Title != "[自动] 用例 TestD 失败" {
-		t.Fatalf("标题应取自用例名: %q / %q", defects[0].Title, defects[1].Title)
+		t.Fatalf("title should come from the case name: %q / %q", defects[0].Title, defects[1].Title)
 	}
 
 	// Summary event counts only successful upserts: both failing cases linked -> exactly one
@@ -991,7 +991,7 @@ func TestLinkAutoDefects(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(sumEvs) != 1 || !strings.Contains(sumEvs[0].Payload, "已自动联动缺陷 2 条") {
-		t.Fatalf("联动汇总事件应恰一条且计数为成功数: %+v", sumEvs)
+		t.Fatalf("the linkage summary event should be exactly one row with the success count: %+v", sumEvs)
 	}
 
 	// Same-run replay: no new rows, no new events.
@@ -1001,7 +1001,7 @@ func TestLinkAutoDefects(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 2 {
-		t.Fatalf("同 run 重放不应新建缺陷, got %d", n)
+		t.Fatalf("replaying the same run should not create a new defect, got %d", n)
 	}
 
 	// A verified defect of the same case is reopened by the next fail.
@@ -1015,14 +1015,14 @@ func TestLinkAutoDefects(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reopened.Status != "open" {
-		t.Fatalf("verified 重开失败: %q", reopened.Status)
+		t.Fatalf("verified reopen failed: %q", reopened.Status)
 	}
 	evs := []model.DefectEvent{}
 	if err := st.db.Where("defect_id = ?", defects[0].ID).Order("id").Find(&evs).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(evs) != 2 || evs[1].FromStatus != "verified" || evs[1].ToStatus != "open" || evs[1].Actor != "system" {
-		t.Fatalf("重开事件错误: %+v", evs)
+		t.Fatalf("reopen event error: %+v", evs)
 	}
 
 	// Nil report (no test command path handled upstream) must not panic.
@@ -1056,14 +1056,14 @@ func TestLinkAutoDefectsFailureNoSummaryEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 0 {
-		t.Fatalf("联动全部失败不应落数据, got %d", n)
+		t.Fatalf("if all linkage calls fail, no data should be written, got %d", n)
 	}
 	if err := st.db.Model(&model.AgentPipelineEvent{}).
 		Where("pipeline_id = ? AND channel = ?", p.ID, "test").Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
-		t.Fatalf("零成功联动不应发汇总事件, got %d", n)
+		t.Fatalf("zero successful linkage calls should not emit a summary event, got %d", n)
 	}
 }
 

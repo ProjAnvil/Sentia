@@ -20,9 +20,9 @@ Selecting a project filters the view. It does not isolate data between projects.
 
 Knowledge-base search has no project-level permission isolation. Retrieval does not filter material per person inside a project.
 
-## Agent runner and Claude Code CLI
+## Agent runner and coding executors
 
-The agent runner is a separate `sentia agent` process. It requires Claude Code CLI installed on the host. Sentia does not bundle the CLI. Runner tasks fail when the CLI is absent. Plan host setup and CLI access before you enable agent execution.
+The agent runner is a separate `sentia agent` process. The default `woca` engine is embedded and needs no external CLI. The `claude` fallback needs the Claude Code CLI installed on the host. Sentia does not bundle the CLI. Runner tasks fail when the selected executor is unavailable. Check executor settings before you enable agent execution.
 
 ## Rembed model download
 
@@ -36,7 +36,7 @@ Sentia sends prompts and material excerpts to the configured LLM endpoint. That 
 
 ## Knowledge-base limits
 
-- kbcli engine v0.5.0 is embedded as a Go library. No external CLI is installed or required.
+- kbcli engine v0.8.0 is embedded as a Go library. No external CLI is installed or required.
 - Chat uses one read-only `kbcli_search` tool. Sentia reads the evidence and generates the final answer.
 - Index updates follow Sentia-managed material changes. Full rebuilds are manual.
 - There is no project-level permission isolation for knowledge-base retrieval.

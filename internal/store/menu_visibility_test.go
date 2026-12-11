@@ -55,7 +55,7 @@ func contains(list []string, want string) bool {
 	return false
 }
 
-// TestVisibleMenusEmptyOverlayEquivalence is the compat contract (spec §12「表空=现状 100% 兼容」):
+// TestVisibleMenusEmptyOverlayEquivalence is the compat contract (spec section 12 "empty table = 100% current behavior"):
 // with no overlay rows, every fixture user's VisibleMenus matches the legacy permission-only output.
 func TestVisibleMenusEmptyOverlayEquivalence(t *testing.T) {
 	s := openRbacStore(t)
@@ -64,7 +64,7 @@ func TestVisibleMenusEmptyOverlayEquivalence(t *testing.T) {
 		want := legacyVisibleKeys(t, s, u)
 		got := visibleKeys(t, s, u)
 		if !reflect.DeepEqual(want, got) {
-			t.Errorf("%s: 空覆盖表改变 VisibleMenus: want %v got %v", u.Name, want, got)
+			t.Errorf("%s: empty overlay changes VisibleMenus: want %v got %v", u.Name, want, got)
 		}
 	}
 }
@@ -78,25 +78,25 @@ func TestMenuHiddenRemovesItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !s.IsMenuHidden("development", "features") {
-		t.Fatal("IsMenuHidden 应为 true")
+		t.Fatal("IsMenuHidden should be true")
 	}
 	devKeys := visibleKeys(t, s, dev)
 	if contains(devKeys, "features") {
-		t.Fatal("隐藏后 dev 不应再见 features")
+		t.Fatal("after hiding, dev should no longer see features")
 	}
 	if !contains(devKeys, "sprints") {
-		t.Fatal("未隐藏的菜单不受影响")
+		t.Fatal("menus that are not hidden stay unaffected")
 	}
 	archKeys := visibleKeys(t, s, arch)
 	if !contains(archKeys, "features") {
-		t.Fatal("arch 非 development 组，features 不应被隐藏")
+		t.Fatal("arch is not in the development group, features should not be hidden")
 	}
 	// Un-hide restores the derived state exactly.
 	if err := s.ClearMenuHidden("development", "features"); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(visibleKeys(t, s, dev), legacyVisibleKeys(t, s, dev)) {
-		t.Fatal("取消隐藏后应恢复派生可见集")
+		t.Fatal("after removing the hide, the derived visible set should be restored")
 	}
 }
 
@@ -113,14 +113,14 @@ func TestMenuHiddenAdminExempt(t *testing.T) {
 	}
 	got := visibleKeys(t, s, admin)
 	if !contains(got, "features") || !contains(got, "org") {
-		t.Fatalf("admin 豁免：仍应看到全部菜单, got %v", got)
+		t.Fatalf("admin exemption: all menus should still be visible, got %v", got)
 	}
 	if !reflect.DeepEqual(got, legacyVisibleKeys(t, s, admin)) {
-		t.Fatal("admin 的 VisibleMenus 应与派生结果完全一致")
+		t.Fatal("admin VisibleMenus should match the derived result exactly")
 	}
 	// The pure predicate itself stays role-based (no exemption inside).
 	if !s.IsMenuHidden("admin", "features") {
-		t.Fatal("IsMenuHidden 纯谓词：admin 角色行应返回 true")
+		t.Fatal("IsMenuHidden is a pure predicate: the admin role row should return true")
 	}
 }
 
@@ -134,13 +134,13 @@ func TestMenuHiddenMultiGroupDenyWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !contains(visibleKeys(t, s, mixed), "features") {
-		t.Fatal("前置：混合组用户默认可见 features")
+		t.Fatal("precondition: a mixed-group user sees features by default")
 	}
 	if err := s.SetMenuHidden("testing", "features", true); err != nil {
 		t.Fatal(err)
 	}
 	if contains(visibleKeys(t, s, mixed), "features") {
-		t.Fatal("任一所属组隐藏即隐藏（deny wins）")
+		t.Fatal("hidden if any owning group is hidden (deny wins)")
 	}
 }
 
@@ -148,7 +148,7 @@ func TestMenuHiddenMultiGroupDenyWins(t *testing.T) {
 func TestMenuVisibilityCRUD(t *testing.T) {
 	s := openRbacStore(t)
 	if rows, err := s.ListMenuVisibility(); err != nil || len(rows) != 0 {
-		t.Fatalf("初始应无覆盖行: rows=%v err=%v", rows, err)
+		t.Fatalf("initially there should be no overlay rows: rows=%v err=%v", rows, err)
 	}
 	if err := s.SetMenuHidden("development", "features", true); err != nil {
 		t.Fatal(err)
@@ -158,21 +158,21 @@ func TestMenuVisibilityCRUD(t *testing.T) {
 	}
 	rows, err := s.ListMenuVisibility()
 	if err != nil || len(rows) != 2 {
-		t.Fatalf("应有 2 行: rows=%v err=%v", rows, err)
+		t.Fatalf("should have 2 rows: rows=%v err=%v", rows, err)
 	}
 	// Upsert on the composite PK updates in place, no duplicate row.
 	if err := s.SetMenuHidden("development", "features", true); err != nil {
 		t.Fatal(err)
 	}
 	if rows, _ := s.ListMenuVisibility(); len(rows) != 2 {
-		t.Fatalf("重复 Set 应 upsert 而非追加: %v", rows)
+		t.Fatalf("repeated Set should upsert instead of append: %v", rows)
 	}
 	// A hidden=false write is stored (pure store) but VisibleMenus ignores it — rows filter on hidden=1.
 	if err := s.SetMenuHidden("operations", "apis", false); err != nil {
 		t.Fatal(err)
 	}
 	if s.IsMenuHidden("operations", "apis") {
-		t.Fatal("hidden=false 行不算隐藏")
+		t.Fatal("a hidden=false row does not count as hidden")
 	}
 	// Strong-write flip (task-7 fix round): hidden=true -> false on an existing row must persist
 	// (gorm Assign used to skip the zero-value false), leaving exactly one hidden=false row —
@@ -181,7 +181,7 @@ func TestMenuVisibilityCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s.IsMenuHidden("development", "features") {
-		t.Fatal("翻转后 hidden=false 不应再隐藏")
+		t.Fatal("after flipping, hidden=false should no longer hide")
 	}
 	rows, err = s.ListMenuVisibility()
 	if err != nil {
@@ -192,24 +192,24 @@ func TestMenuVisibilityCRUD(t *testing.T) {
 		if r.Role == "development" && r.MenuKey == "features" {
 			flipped++
 			if r.Hidden {
-				t.Fatalf("行应翻转为 hidden=false: %+v", r)
+				t.Fatalf("row should flip to hidden=false: %+v", r)
 			}
 		}
 	}
 	if flipped != 1 {
-		t.Fatalf("翻转应保留单行, got %d (%v)", flipped, rows)
+		t.Fatalf("a flip should keep a single row, got %d (%v)", flipped, rows)
 	}
 	if err := s.ClearMenuHidden("development", "features"); err != nil {
 		t.Fatal(err)
 	}
 	if s.IsMenuHidden("development", "features") {
-		t.Fatal("清除后应恢复默认")
+		t.Fatal("after clearing, the default should be restored")
 	}
 	if err := s.ClearAllMenuVisibility(); err != nil {
 		t.Fatal(err)
 	}
 	if rows, _ := s.ListMenuVisibility(); len(rows) != 0 {
-		t.Fatalf("ClearAll 后应无行: %v", rows)
+		t.Fatalf("ClearAll should leave no rows: %v", rows)
 	}
 }
 
@@ -225,11 +225,11 @@ func TestMenuVisibilityMatrixSnapshot(t *testing.T) {
 	}
 	for _, m := range snap.Menus {
 		if !m.Enabled {
-			t.Errorf("快照不应含 disabled 行: %s", m.Key)
+			t.Errorf("snapshot should not contain disabled rows: %s", m.Key)
 		}
 	}
 	if !contains(snap.Roles, "admin") || !contains(snap.Roles, "project_admin") || !contains(snap.Roles, "development") {
-		t.Fatalf("角色全集应含 builtin 组+admin: %v", snap.Roles)
+		t.Fatalf("role universe should contain builtin groups + admin: %v", snap.Roles)
 	}
 	derived := map[string]bool{}
 	for _, d := range snap.Derived {
@@ -238,15 +238,15 @@ func TestMenuVisibilityMatrixSnapshot(t *testing.T) {
 	// development: features (feature:read=true) visible; repos rides the same feature:read
 	// read-only visibility (2026-11-19 ruling — the materials rows dropped from material:write).
 	if !derived["development\x00features"] {
-		t.Fatal("development×features 应派生可见")
+		t.Fatal("development x features should derive as visible")
 	}
 	if !derived["development\x00repos"] {
-		t.Fatal("development×repos 应派生可见（只读可见, 2026-11-19 裁决）")
+		t.Fatal("development x repos should derive as visible (read-only visible, 2026-11-19 decision)")
 	}
 	// probes is scope=project entity:write=false globally, but the seed owner/maintainer overlay widens
 	// entity:write — mirroring VisibleMenus' AllowedAnyProject branch for a single-group member.
 	if !derived["development\x00probes"] {
-		t.Fatal("development×probes 应经项目叠加派生可见")
+		t.Fatal("development x probes should derive as visible through the project overlay")
 	}
 	// Overrides land verbatim.
 	if err := s.SetMenuHidden("development", "features", true); err != nil {
@@ -257,6 +257,6 @@ func TestMenuVisibilityMatrixSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(snap.Overrides) != 1 || snap.Overrides[0].Role != "development" || snap.Overrides[0].MenuKey != "features" {
-		t.Fatalf("覆盖行应原样返回: %v", snap.Overrides)
+		t.Fatalf("overlay rows should be returned verbatim: %v", snap.Overrides)
 	}
 }

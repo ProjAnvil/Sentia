@@ -1,8 +1,8 @@
-// ChatBot 对话本体（/chat）：此前仅 feature-archive.spec 借 POST /api/chat 断言过检索
-// 路径，对话 UI（会话列表/发送/气泡渲染）无 e2e（缺口 G4）。e2e 环境未配 llm.base，
-// StreamAsk 走 degraded 分支（检索片段 + citations），足够断言用户气泡与回复气泡的
-// 渲染链路（feature-archive.spec 同一前提的先例）。重写批次（2026-11-19 daisyUI 化）追加
-// 引用 badge → 检索 drawer → 记忆 tab 的链路断言。
+// ChatBot conversation body (/chat): previously only feature-archive.spec asserted retrieval via POST /api/chat
+// path; the conversation UI (session list / send / bubble rendering) has no e2e (gap G4). The e2e environment has no llm.base,
+// StreamAsk takes the degraded branch (retrieved fragments + citations), enough to assert the user bubble and reply bubble
+// rendering chain (precedent of the same precondition in feature-archive.spec). The rewrite batch (2026-11-19 daisyUI) added
+// chain assertion: citation badge -> retrieval drawer -> memory tab.
 import { test, expect } from '@playwright/test'
 import { login, PM } from './helpers'
 
@@ -11,19 +11,19 @@ test.describe('AI 助手对话（/chat）', () => {
     await login(page, PM)
     await page.goto('/chat')
 
-    // 会话侧栏与输入区在位。
+    // the session sidebar and input area are present.
     await expect(page.getByRole('button', { name: '新会话' })).toBeVisible()
     const box = page.locator('textarea[placeholder*="问点什么"]')
     await expect(box).toBeVisible()
 
-    // 发送：用户气泡（chat-end + primary）先出现；degraded 检索回复（chat-start）随后落位。
+    // send: the user bubble (chat-end + primary) appears first; the degraded retrieval reply (chat-start) lands afterwards.
     await box.fill('余额查询功能的 spec 是什么？')
     await page.getByRole('button', { name: '发送', exact: true }).click()
 
     const bubbles = page.locator('.chat-bubble')
     await expect(bubbles.filter({ hasText: '余额查询功能的 spec 是什么？' })).toBeVisible()
     await expect(bubbles.first()).not.toHaveClass(/skeleton/, { timeout: 10_000 })
-    // 回复气泡非空：demo 检索路径至少回一段片段或引用。
+    // reply bubble is non-empty: the demo retrieval path returns at least one fragment or citation.
     await expect
       .poll(async () => page.locator('.chat-start .chat-bubble').allInnerTexts().then((ts) => ts.join('').trim().length), {
         timeout: 15_000,
@@ -39,13 +39,13 @@ test.describe('AI 助手对话（/chat）', () => {
     await box.fill('余额查询功能的 spec 是什么？')
     await page.getByRole('button', { name: '发送', exact: true }).click()
 
-    // degraded 回答必带 citations：badge「引用 N」（N≥1）出现在 assistant 气泡下。
+    // degraded answers must carry citations: a "citations N" badge (N>=1) appears under the assistant bubble.
     const badge = page.locator('[data-testid^="chat-cite-badge-"]').last()
     await expect(badge).toBeVisible({ timeout: 15_000 })
     const n = Number((await badge.innerText()).match(/\d+/)?.[0] || 0)
     expect(n).toBeGreaterThanOrEqual(1)
 
-    // badge → 唯一的右面板打开在证据 ledger，且对应行被 aria-current 高亮。
+    // badge -> the only right panel opens on the evidence ledger, and the matching row is highlighted with aria-current.
     await badge.click()
     const drawer = page.getByTestId('chat-retrieval-drawer')
     await expect(drawer).toBeVisible()
@@ -56,7 +56,7 @@ test.describe('AI 助手对话（/chat）', () => {
     await expect(highlighted).toHaveCount(1)
     await expect(highlighted).toBeVisible()
 
-    // 切到 OFF 才出现引用 / 影响面 / 会话记忆三 tab；记忆仍是空态文案。
+    // only when switched to OFF do the citations / impact / session memory tabs appear; memory still shows the empty-state copy.
     await drawer.getByTestId('chat-evidence-toggle').click()
     await expect(drawer.getByTestId('chat-evidence-toggle')).toHaveAttribute('aria-pressed', 'false')
     await expect(page.getByTestId('chat-evidence-ledger')).toHaveCount(0)
@@ -64,7 +64,7 @@ test.describe('AI 助手对话（/chat）', () => {
     await drawer.getByRole('tab', { name: /会话记忆/ }).click()
     await expect(drawer.getByText('会话摘要将在消息超过阈值后生成')).toBeVisible()
 
-    // Esc 关 drawer；消息气泡数不受 drawer 开关影响。
+    // Esc closes the drawer; the message bubble count is unaffected by drawer toggling.
     const bubbleCount = await page.locator('.chat-bubble').count()
     await page.keyboard.press('Escape')
     await expect(drawer).toBeHidden()

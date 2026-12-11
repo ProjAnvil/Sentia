@@ -101,7 +101,7 @@ test.describe('设计页批量 AI 探查（mock 批次端点）', () => {
     await expect(strip).toContainText(repo.name)
 
     // Terminal summary: done + the clickable drafts badge (its accessible name is the
-    // "查看草稿" aria-label override, so the count is matched on the rendered text).
+    // "View draft" aria-label override, so the count is matched on the rendered text).
     await expect(strip).toContainText('探查完成')
     await expect(strip.locator('button', { hasText: '新草稿 1' })).toBeVisible()
 

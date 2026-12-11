@@ -116,7 +116,7 @@ describe('Implementation — runs list (2026-11-22 redesign)', () => {
     w.unmount()
   })
 
-  it('card = entry: click resolves pipelineUrl and navigates; 发起实现 routes to the wizard', async () => {
+  it('card = entry: click resolves pipelineUrl and navigates; start-implementation routes to the wizard', async () => {
     const w = mountPage([doneRun(1)])
     await flushPromises()
     await w.find('.card.cursor-pointer').trigger('click')

@@ -175,25 +175,25 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 	}
 	rows := list.([]model.EnumDesign)
 	if len(rows) != 1 {
-		t.Fatalf("应落 1 条枚举草稿, got %d", len(rows))
+		t.Fatalf("should create 1 enum draft, got %d", len(rows))
 	}
 	r := rows[0]
 	if r.Status != "draft" || r.Source != "ai" {
-		t.Fatalf("草稿应 status=draft source=ai, got %q/%q", r.Status, r.Source)
+		t.Fatalf("draft should be status=draft source=ai, got %q/%q", r.Status, r.Source)
 	}
 	if r.Code != "OrderStatus" || r.Name != "订单状态" || !strings.Contains(r.ValuesJSON, "待支付") {
-		t.Fatalf("草稿内容不符: %+v", r)
+		t.Fatalf("draft content mismatch: %+v", r)
 	}
 
 	// Event table (entity_type=perception): 3 tool calls, ≥3 model calls, 1 finalization.
 	if n := countAuditEvents(t, st, 7, "perception.tool_call"); n != 3 {
-		t.Errorf("工具调用事件应 3 条, got %d", n)
+		t.Errorf("tool call events should be 3, got %d", n)
 	}
 	if n := countAuditEvents(t, st, 7, "perception.model_call"); n < 3 {
-		t.Errorf("模型调用事件应 ≥3 条, got %d", n)
+		t.Errorf("model call events should be >= 3, got %d", n)
 	}
 	if n := countAuditEvents(t, st, 7, "perception.done"); n != 1 {
-		t.Errorf("done 事件应 1 条, got %d", n)
+		t.Errorf("done event should be 1, got %d", n)
 	}
 
 	// One MCP instance, two faces: write-tool calls also leave an mcp.tool audit (same path as the HTTP surface).
@@ -208,7 +208,7 @@ func TestRunPerceptionDraftAndEvents(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Errorf("写工具应经 MCP 实例留下 mcp.tool 审计: %+v", mcpLogs)
+		t.Errorf("write tools should leave an mcp.tool audit through the MCP instance: %+v", mcpLogs)
 	}
 }
 
@@ -232,10 +232,10 @@ func TestRunPerceptionWriteRequiresPrincipal(t *testing.T) {
 	deps := newDeps(t, st, m)
 	deps.Principal = nil
 	if _, err := perception.RunPerception(context.Background(), task, deps); err != nil {
-		t.Fatalf("无主体时任务不应失败（写工具拒绝≠任务失败）: %v", err)
+		t.Fatalf("without a body, the task should not fail (tool rejection is not task failure): %v", err)
 	}
 	if list, err := st.ListDesigns(store.DesignKindEnum, repoID); err == nil && len(list.([]model.EnumDesign)) != 0 {
-		t.Fatalf("无主体时不应落草稿: %+v", list)
+		t.Fatalf("without a body, no draft should be created: %+v", list)
 	}
 }
 
@@ -253,10 +253,10 @@ func TestRunPerceptionRecursionLimit(t *testing.T) {
 
 	_, err := perception.RunPerception(context.Background(), task, deps)
 	if err == nil {
-		t.Fatal("超限序列应报错, got nil")
+		t.Fatal("an over-limit sequence should fail, got nil")
 	}
 	if list, err := st.ListDesigns(store.DesignKindEnum, 42); err == nil && len(list.([]model.EnumDesign)) != 0 {
-		t.Errorf("超限失败不应落草稿: %+v", list)
+		t.Errorf("an over-limit failure should not create a draft: %+v", list)
 	}
 }
 
@@ -276,6 +276,6 @@ func TestRunPerceptionModelUnavailable(t *testing.T) {
 	}
 	_, err := perception.RunPerception(context.Background(), &model.PerceptionTask{ID: 9, RepoID: 42, Kinds: "enum"}, deps)
 	if err == nil || !errors.Is(err, modelErr) {
-		t.Fatalf("模型不可用应报错(包裹模型构造错误), got %v", err)
+		t.Fatalf("an unavailable model should fail (wrap the model construction error), got %v", err)
 	}
 }

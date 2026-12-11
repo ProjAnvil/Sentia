@@ -216,7 +216,7 @@ describe('ImplementationNew step2 — RepoPicker adoption (single)', () => {
 })
 
 describe('ImplementationNew step2 — picker project facet wired (final review I3)', () => {
-  it('>1 projects renders 全部项目 + options; a project refetches with project_id; 全部项目 omits it', async () => {
+  it('>1 projects renders the all-projects option + options; a project refetches with project_id; all-projects omits it', async () => {
     // 1 P1 row + 2 P2 rows (repoFull defaults to P1; P2 rows override project fields)
     reposPool = [
       repoFull(1, 'alpha-core', 'develop'),

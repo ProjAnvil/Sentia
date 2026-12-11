@@ -485,7 +485,7 @@ func TestR8OutboundModelContentIsMasked(t *testing.T) {
 		t.Fatalf("inner calls = %d, want 1", inner.calls)
 	}
 	if len(inner.input) != 1 || strings.Contains(inner.input[0].Content, "sk-123456") ||
-		!strings.Contains(inner.input[0].Content, "[已脱敏]") {
+		!strings.Contains(inner.input[0].Content, "[REDACTED]") {
 		t.Fatalf("inner model input = %+v, want masked text", inner.input)
 	}
 }

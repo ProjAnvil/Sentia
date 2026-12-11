@@ -57,7 +57,7 @@ describe('PerceiveToolbar — dropdown state (idle / terminal / dispatch failure
     expect(w.emitted('dispatch')).toEqual([['all'], [[2]]])
   })
 
-  it('project selected: the label flips to 项目内全部仓库 while the per-repo list stays the unfiltered repos (label-only, spec v1.2)', () => {
+  it('project selected: the label flips to all repos in project while the per-repo list stays unfiltered (label-only, spec v1.2)', () => {
     currentProjectId.value = 7
     const w = mountToolbar()
     const items = w.findAll('.dropdown-content button')

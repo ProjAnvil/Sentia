@@ -122,7 +122,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r3.ID}) {
-		t.Fatalf("去重+排序不符: %v", got)
+		t.Fatalf("dedup + sort mismatch: %v", got)
 	}
 
 	// Full replace: r1/r3 out, r2 in
@@ -130,7 +130,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r2.ID}) {
-		t.Fatalf("替换后关联不符: %v", got)
+		t.Fatalf("after replacement, link mismatch: %v", got)
 	}
 
 	// Attachment idempotency: resubmitting the same set changes nothing
@@ -141,7 +141,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID}) {
-		t.Fatalf("幂等提交后关联不符: %v", got)
+		t.Fatalf("after an idempotent commit, link mismatch: %v", got)
 	}
 
 	// Empty list = clearing the declaration
@@ -149,7 +149,7 @@ func TestFeatureReposSetListReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListFeatureRepos(f1.ID); len(got) != 0 {
-		t.Fatalf("空列表应清空声明: %v", got)
+		t.Fatalf("an empty list should clear declarations: %v", got)
 	}
 }
 
@@ -165,29 +165,29 @@ func TestSetRequirementReposMergesFeatureRepos(t *testing.T) {
 	// B2 attaches q1 → r1/r2: the declaration is merged automatically
 	matAttach(t, s, q1, r1.ID, r2.ID)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID}) {
-		t.Fatalf("B2 挂靠应并入 feature_repos: %v", got)
+		t.Fatalf("B2 attachment should merge into feature_repos: %v", got)
 	}
 
 	// B2 re-attach shrunk (r2 rejected): the declaration only grows, never shrinks
 	matAttach(t, s, q1, r1.ID)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID}) {
-		t.Fatalf("声明只增不减，缩减挂靠不应回删: %v", got)
+		t.Fatalf("declarations only grow; shrinking attachments must not delete them: %v", got)
 	}
 
 	// Another entry attaches the new repo r3: merging continues
 	matAttach(t, s, q2, r3.ID)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID, r3.ID}) {
-		t.Fatalf("新挂靠应继续并入: %v", got)
+		t.Fatalf("new attachments should keep merging: %v", got)
 	}
 
 	// Attachment cleared: the declaration is unchanged; re-attaching the same set creates no duplicate rows (idempotent)
 	matAttach(t, s, q1)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID, r3.ID}) {
-		t.Fatalf("挂靠清空不应动声明: %v", got)
+		t.Fatalf("clearing attachments should not touch declarations: %v", got)
 	}
 	matAttach(t, s, q1, r1.ID, r2.ID)
 	if got := s.ListFeatureRepos(f1.ID); !idsEqual(got, []int64{r1.ID, r2.ID, r3.ID}) {
-		t.Fatalf("重复挂靠应幂等（无重复行）: %v", got)
+		t.Fatalf("repeated attachments should be idempotent (no duplicate rows): %v", got)
 	}
 }
 
@@ -208,11 +208,11 @@ func TestDeleteFeatureAndRepoCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListFeatureRepos(f1.ID); len(got) != 0 {
-		t.Fatalf("删 feature 后声明应清空: %v", got)
+		t.Fatalf("after deleting a feature, declarations should be empty: %v", got)
 	}
 	list, err := s.ListSystemRequirements(f1.ID)
 	if err != nil || len(list) != 0 {
-		t.Fatalf("删 feature 后系统需求应清空: %v %v", list, err)
+		t.Fatalf("after deleting a feature, system requirements should be empty: %v %v", list, err)
 	}
 
 	// Repo cascade: r1's associations and system requirements deleted, the r2 side preserved
@@ -229,11 +229,11 @@ func TestDeleteFeatureAndRepoCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.ListFeatureRepos(f2.ID); !idsEqual(got, []int64{r2.ID}) {
-		t.Fatalf("删 repo 后声明应只留 r2: %v", got)
+		t.Fatalf("after deleting a repo, declarations should keep only r2: %v", got)
 	}
 	list, err = s.ListSystemRequirements(f2.ID)
 	if err != nil || len(list) != 1 || list[0].RepoID != r2.ID {
-		t.Fatalf("删 repo 后系统需求应只留 r2 侧: %+v %v", list, err)
+		t.Fatalf("after deleting a repo, system requirements should keep only the r2 side: %+v %v", list, err)
 	}
 }
 
@@ -277,19 +277,19 @@ func TestDeleteFeatureDefectCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 0 {
-		t.Fatalf("删 feature 后缺陷应级联删除, got %d", n)
+		t.Fatalf("after deleting a feature, defects should cascade-delete, got %d", n)
 	}
 	if err := s.DB().Model(&model.DefectEvent{}).Where("defect_id = ?", d1.ID).Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
-		t.Fatalf("删 feature 后缺陷事件应随缺陷删除, got %d", n)
+		t.Fatalf("after deleting a feature, defect events should be deleted with the defects, got %d", n)
 	}
 	if err := s.DB().Model(&model.Feature{}).Where("id = ?", f1.ID).Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
-		t.Fatalf("feature 本体应删除, got %d", n)
+		t.Fatalf("feature itself should be deleted, got %d", n)
 	}
 
 	// Ledger ruling: the deleted feature's test cases REMAIN.
@@ -297,7 +297,7 @@ func TestDeleteFeatureDefectCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 1 {
-		t.Fatalf("test_cases 不级联(台账裁决), got %d", n)
+		t.Fatalf("test_cases does not cascade (ledger decision), got %d", n)
 	}
 
 	// Isolation: the other feature's defect + event survive.
@@ -305,12 +305,12 @@ func TestDeleteFeatureDefectCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 1 {
-		t.Fatalf("他 feature 的缺陷不应误删, got %d", n)
+		t.Fatalf("defects of another feature should not be deleted by mistake, got %d", n)
 	}
 	if err := s.DB().Model(&model.DefectEvent{}).Where("defect_id = ?", d2.ID).Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
-		t.Fatalf("他 feature 的缺陷事件不应误删, got %d", n)
+		t.Fatalf("defect events of another feature should not be deleted by mistake, got %d", n)
 	}
 }

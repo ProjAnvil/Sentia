@@ -61,28 +61,28 @@ func TestResolvePipelineSystemRequirement(t *testing.T) {
 	// Explicit designation + repo match: hit.
 	got, err := s.resolvePipelineSystemRequirement(f.ID, r1.ID, sr1.ID)
 	if err != nil || got == nil || got.ID != sr1.ID {
-		t.Fatalf("显式指定应命中 sr1: %+v %v", got, err)
+		t.Fatalf("an explicit choice should hit sr1: %+v %v", got, err)
 	}
 	// Explicit designation but repo mismatch: rejected by the repo consistency check.
 	_, err = s.resolvePipelineSystemRequirement(f.ID, r2.ID, sr1.ID)
 	if err == nil || !strings.Contains(err.Error(), "repo consistency check failed") {
-		t.Fatalf("repo 不符应拒绝, got %v", err)
+		t.Fatalf("a mismatched repo should be rejected, got %v", err)
 	}
 	// Explicitly designating a shard that does not belong to the feature: rejected.
 	f2, _, _ := pipelineFixture(t, st)
 	_, err = s.resolvePipelineSystemRequirement(f2.ID, r1.ID, sr1.ID)
 	if err == nil || !strings.Contains(err.Error(), "does not belong to feature") {
-		t.Fatalf("跨 feature 分片应拒绝, got %v", err)
+		t.Fatalf("a cross-feature shard should be rejected, got %v", err)
 	}
 	// Nonexistent shard: rejected.
 	if _, err := s.resolvePipelineSystemRequirement(f.ID, r1.ID, 9999); err == nil {
-		t.Fatal("不存在的分片应拒绝")
+		t.Fatal("a missing shard should be rejected")
 	}
 
 	// Not designated: auto-resolution when the repo has a unique shard.
 	got, err = s.resolvePipelineSystemRequirement(f.ID, r2.ID, 0)
 	if err != nil || got == nil || got.ID != sr2.ID {
-		t.Fatalf("唯一分片应自动解析 sr2: %+v %v", got, err)
+		t.Fatalf("the only shard should auto-resolve sr2: %+v %v", got, err)
 	}
 
 	// Multi-shard ambiguity: two shards on the same repo → explicit designation required.
@@ -92,7 +92,7 @@ func TestResolvePipelineSystemRequirement(t *testing.T) {
 	}
 	_, err = s.resolvePipelineSystemRequirement(f.ID, r1.ID, 0)
 	if err == nil || !strings.Contains(err.Error(), "system_requirement_id") {
-		t.Fatalf("同 repo 多分片应要求显式指定, got %v", err)
+		t.Fatalf("multiple shards for the same repo should require an explicit choice, got %v", err)
 	}
 
 	// Legacy: a feature with no system requirements at all → (nil, nil).
@@ -100,7 +100,7 @@ func TestResolvePipelineSystemRequirement(t *testing.T) {
 	_ = r3
 	got, err = s.resolvePipelineSystemRequirement(f3.ID, r3.ID, 0)
 	if err != nil || got != nil {
-		t.Fatalf("legacy feature 应回退 nil, got %+v %v", got, err)
+		t.Fatalf("legacy feature should fall back to nil, got %+v %v", got, err)
 	}
 }
 
@@ -116,14 +116,14 @@ func TestLatestFinalSpecShardForPipeline(t *testing.T) {
 
 	// No spec: error (nudging the user to finalize or pass the B4 gate first).
 	if _, _, err := st.LatestFinalSpecShard(f.ID, sr1.ID); err == nil {
-		t.Fatal("无分片 spec 应报错")
+		t.Fatal("no shard spec should fail")
 	}
 	// Spec present but still reviewing: still an error (dispatch requires final).
 	if _, err := st.SaveSpec(f.ID, sr1.ID, "draft"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.LatestFinalSpecShard(f.ID, sr1.ID); err == nil {
-		t.Fatal("reviewing 分片应报错")
+		t.Fatal("a reviewing shard should fail")
 	}
 	// After the human finalize: hit (v1).
 	if err := st.FinalizeSpec(f.ID, sr1.ID); err != nil {
@@ -131,7 +131,7 @@ func TestLatestFinalSpecShardForPipeline(t *testing.T) {
 	}
 	content, ver, err := st.LatestFinalSpecShard(f.ID, sr1.ID)
 	if err != nil || content != "draft" || ver != 1 {
-		t.Fatalf("final 分片应命中 v1: (%q,%d,%v)", content, ver, err)
+		t.Fatalf("final shard should hit v1: (%q,%d,%v)", content, ver, err)
 	}
 	// v2 published but reviewing: still takes the latest final version v1 (no drift).
 	if _, err := st.SaveSpec(f.ID, sr1.ID, "draft-v2"); err != nil {
@@ -139,6 +139,6 @@ func TestLatestFinalSpecShardForPipeline(t *testing.T) {
 	}
 	content, _, err = st.LatestFinalSpecShard(f.ID, sr1.ID)
 	if err != nil || content != "draft" {
-		t.Fatalf("最新 final 版应仍为 v1: (%q,%v)", content, err)
+		t.Fatalf("the latest final version should still be v1: (%q,%v)", content, err)
 	}
 }

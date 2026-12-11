@@ -24,27 +24,27 @@ type wantMenuRow struct {
 // iaMenuWant is the authoritative registry (2026-11-19 IA ruling): groups, in-group sorts,
 // scopes and required actions. Labels stay the DB English baseline (zh names live in the frontend dictionary).
 var iaMenuWant = map[string]wantMenuRow{
-	// main.flagship — 问答/工作流/看板 above every group, no category of their own.
+	// main.flagship: Q&A/workflow/board above every group, no category of their own.
 	"chat":      {"main.flagship", "project", "chat:use", 1, true},
 	"workflows": {"main.flagship", "project", "feature:read", 2, true},
 	"kanban":    {"main.flagship", "project", "feature:read", 3, true},
-	// main.product 产品: 版本规划 → 业务需求
+	// main.product (product): release planning -> business requirements
 	"sprints":  {"main.product", "project", "feature:read", 1, true},
 	"features": {"main.product", "project", "feature:read", 2, true},
-	// main.dev 研发 (2026-11-20 concept unification): 系统需求(spec 文档) → tasks(plan 文档) → implementation
+	// main.dev (development) (2026-11-20 concept unification): system requirements (spec docs) -> tasks (plan docs) -> implementation
 	// (pipelines disabled rollback slot)
 	"system-requirements": {"main.dev", "project", "feature:read", 1, true},
 	"tasks":               {"main.dev", "project", "feature:read", 2, true},
 	"implementation":      {"main.dev", "project", "feature:read", 4, true},
 	"pipelines":           {"main.dev", "project", "feature:read", 5, false},
-	// main.test 测试: 测试用例 → 缺陷管理
+	// main.test (test): test cases -> defect management
 	"test-cases": {"main.test", "project", "feature:read", 1, true},
 	"defects":    {"main.test", "project", "feature:read", 2, true},
-	// main.ops 运维: 发布记录
+	// main.ops (operations): release records
 	"releases":     {"main.ops", "project", "feature:read", 1, true},
 	"execgov-runs": {"main.flagship", "global", "execgov:read", 4, true},
-	// main.meta 元数据 — design block (设计管理) sorts 1-4, materials block (物料管理) sorts 5-8,
-	// org block (组织架构) sort 9: standalone /org page visible to exactly admin+project_admin
+	// main.meta (metadata): design block (design management) sorts 1-4, materials block (material management) sorts 5-8,
+	// org block (org structure) sort 9: standalone /org page visible to exactly admin+project_admin
 	// (material:write); writes stay page-gated on org:write (2026-11-21 org-menu ruling).
 	"apis":             {"main.meta", "project", "feature:read", 1, true},
 	"redis-keys":       {"main.meta", "project", "feature:read", 2, true},
@@ -100,7 +100,7 @@ func assertRegistryRows(t *testing.T, s *Store) {
 	}
 }
 
-// TestSeedMenuRegistryIAIdempotent: fresh DB, seed twice — row count and every value stable (spec §13 幂等).
+// TestSeedMenuRegistryIAIdempotent: fresh DB, seed twice; row count and every value stay stable (spec section 13 idempotency).
 func TestSeedMenuRegistryIAIdempotent(t *testing.T) {
 	s := openSeedStore(t)
 	for i := 0; i < 2; i++ {

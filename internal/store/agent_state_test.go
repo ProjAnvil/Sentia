@@ -86,7 +86,7 @@ func TestAdvanceNoop(t *testing.T) {
 	f := mustFeature(t, s, "noop-feature", "planned")
 
 	if err := s.AdvanceFeature(f.ID, "planned", "dev", 1); err != nil {
-		t.Fatalf("AdvanceFeature 同状态应幂等返回 nil, got %v", err)
+		t.Fatalf("AdvanceFeature with the same state should be idempotent and return nil, got %v", err)
 	}
 
 	got, err := s.GetFeature(f.ID)
@@ -103,7 +103,7 @@ func TestAdvanceNoop(t *testing.T) {
 	}
 	for _, l := range logs {
 		if l.Action == "feature.state" {
-			t.Errorf("幂等推进不应写审计, got %+v", l)
+			t.Errorf("an idempotent advance should not write an audit row, got %+v", l)
 		}
 	}
 }
@@ -130,7 +130,7 @@ func TestMigrateAgentTables(t *testing.T) {
 	}
 	if gotPipe.BranchName != pipe.BranchName || gotPipe.SpecVersion != 3 ||
 		gotPipe.SpecSnapshot != "spec-全文" || gotPipe.Executor != "claude" {
-		t.Errorf("agent_pipelines 读回不一致: %+v", gotPipe)
+		t.Errorf("agent_pipelines read-back mismatch: %+v", gotPipe)
 	}
 
 	task := &model.AgentPipelineTask{PipelineID: pipe.ID, RepoID: 2, BranchName: pipe.BranchName, DispatchStatus: "pending"}
@@ -142,7 +142,7 @@ func TestMigrateAgentTables(t *testing.T) {
 		t.Fatalf("read back agent_pipeline_tasks: %v", err)
 	}
 	if gotTask.PipelineID != pipe.ID || gotTask.DispatchStatus != "pending" {
-		t.Errorf("agent_pipeline_tasks 读回不一致: %+v", gotTask)
+		t.Errorf("agent_pipeline_tasks read-back mismatch: %+v", gotTask)
 	}
 
 	evt := &model.AgentPipelineEvent{PipelineID: pipe.ID, Seq: 1, Channel: "system", Payload: `{"text":"hi"}`}
@@ -154,7 +154,7 @@ func TestMigrateAgentTables(t *testing.T) {
 		t.Fatalf("read back agent_pipeline_events: %v", err)
 	}
 	if gotEvt.Seq != 1 || gotEvt.Channel != "system" {
-		t.Errorf("agent_pipeline_events 读回不一致: %+v", gotEvt)
+		t.Errorf("agent_pipeline_events read-back mismatch: %+v", gotEvt)
 	}
 
 	reg := &model.PluginRegistry{Name: "official", GitURL: "https://example.com/regs/official", AddedBy: "admin"}
@@ -166,7 +166,7 @@ func TestMigrateAgentTables(t *testing.T) {
 		t.Fatalf("read back plugin_registries: %v", err)
 	}
 	if gotReg.Name != "official" || gotReg.GitURL == "" {
-		t.Errorf("plugin_registries 读回不一致: %+v", gotReg)
+		t.Errorf("plugin_registries read-back mismatch: %+v", gotReg)
 	}
 
 	item := &model.PluginItem{Name: "p", RegistryID: reg.ID, SourceType: "git", Version: "v1", Rev: "abc",
@@ -179,7 +179,7 @@ func TestMigrateAgentTables(t *testing.T) {
 		t.Fatalf("read back plugin_items: %v", err)
 	}
 	if gotItem.Name != "p" || gotItem.Rev != "abc" || !gotItem.Enabled || gotItem.UpdatedAt.IsZero() {
-		t.Errorf("plugin_items 读回不一致: %+v", gotItem)
+		t.Errorf("plugin_items read-back mismatch: %+v", gotItem)
 	}
 }
 
@@ -202,14 +202,14 @@ func TestAgentPipelineEventSeqPerPipeline(t *testing.T) {
 		if err := db.Create(&model.AgentPipelineEvent{
 			PipelineID: p.ID, Seq: 1, Channel: "system", Payload: "{}",
 		}).Error; err != nil {
-			t.Fatalf("管道 %d 插入 seq=1 应成功: %v", p.ID, err)
+			t.Fatalf("pipeline %d insert seq=1 should succeed: %v", p.ID, err)
 		}
 	}
 
 	if err := db.Create(&model.AgentPipelineEvent{
 		PipelineID: p1.ID, Seq: 1, Channel: "system", Payload: "{}",
 	}).Error; err == nil {
-		t.Fatal("同一管道重复 seq=1 应违反唯一约束")
+		t.Fatal("duplicate seq=1 in one pipeline should violate the unique constraint")
 	}
 }
 
@@ -235,7 +235,7 @@ func TestPipelineRepoNameLiveRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.RepoName != "order-svc" {
-		t.Fatalf("GetPipeline 应回填 repo_name: %+v", got.RepoName)
+		t.Fatalf("GetPipeline should fill repo_name: %+v", got.RepoName)
 	}
 
 	// After the rename (PUT /repos/:id full update goes through UpdateRepo) the list follows immediately
@@ -248,7 +248,7 @@ func TestPipelineRepoNameLiveRename(t *testing.T) {
 		t.Fatalf("ListPipelines: %v %+v", err, list)
 	}
 	if list[0].RepoName != "订单服务" {
-		t.Fatalf("repo 改名后列表应即时跟随: %q", list[0].RepoName)
+		t.Fatalf("list should follow a repo rename immediately: %q", list[0].RepoName)
 	}
 }
 

@@ -2,7 +2,7 @@
 // RepoDetail.spec.ts — /materials/repos/:key detail page. Pins the PM/UIUX contract:
 //   - human-key resolution (hit → content, miss → NotFound + back link);
 //   - the four page states (loading / error / not-found / content);
-//   - exactly two tabs, default "代码库知识", ?tab=code deep link, URL mirroring;
+//   - exactly two tabs, default knowledge tab, ?tab=code deep link, URL mirroring;
 //   - knowledge docs from GET /repos/:id/kb with friendly kind labels and an empty CTA;
 //   - browse-code panel rendered inline (no modal-end drawer), empty-index CTA;
 //   - edit/delete live only in the header, gated by material:write;
@@ -159,7 +159,7 @@ describe('RepoDetail — key resolution and four states', () => {
 })
 
 describe('RepoDetail — two tabs', () => {
-  it('defaults to 代码库知识; docs render with friendly kind labels and content', async () => {
+  it('defaults to the knowledge tab; docs render with friendly kind labels and content', async () => {
     const w = await mountPage()
     await flushPromises()
     expect(w.find('#panel-knowledge').exists()).toBe(true)
@@ -291,7 +291,7 @@ describe('RepoDetail — header edit / delete (material:write only)', () => {
     expect(toastMock.mock.calls.some(([msg]: any[]) => String(msg).includes('代码库已保存'))).toBe(true)
   })
 
-  it('the page exposes no single-repo 感知索引 / 设计生成 trigger', async () => {
+  it('the page exposes no single-repo perception-index / design-generation trigger', async () => {
     const w = await mountPage()
     await flushPromises()
     expect(w.findAll('button').some((b: any) => b.text().trim() === '感知索引')).toBe(false)

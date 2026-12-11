@@ -57,8 +57,8 @@ beforeAll(() => {
 })
 
 // ---------- Identity fixtures: the authorship matrix the backend enforces ----------
-// Author id 2 "张三"; another plain member id 21 "王五"; a DIFFERENT user id 30 who
-// happens to share the display name "张三" (the collision the id-keyed gate must survive);
+// Author id 2 (name A); another plain member id 21 (name B); a DIFFERENT user id 30 who
+// happens to share the same display name (the collision the id-keyed gate must survive);
 // an admin. Comment rows below cover: own / other's / same-name-other's / legacy no-id.
 const USERS = {
   author: { id: 2, name: '张三', role: 'development' }, // has defect:write, authored rows 5/15

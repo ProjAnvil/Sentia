@@ -1,9 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import { watchConsole, login, expectNoErrors, PM, ADMIN } from './helpers'
 
-// 每个页面：URL 加载、关键元素可见、无 console error。
-// creds：默认产品角色；组织与权限/审计日志/设置(LLM) 为管理员分区，产品角色访问会被
-// 设置页守卫重定向到通用分区，故这些页以管理员身份覆盖。
+// for each page: URL loads, key elements visible, no console error.
+// creds: product role by default; org and permissions / audit log / settings (LLM) are admin sections, so product role access is
+// the settings page guard redirects to the general section, so these pages are covered as admin.
 const PAGES: Array<{ path: string; name: string; creds?: { email: string; password: string }; check: (page: Page) => Promise<void> }> = [
   {
     path: '/',
@@ -18,7 +18,7 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     name: '业务需求列表',
     check: async (p) => {
       await expect(p.getByRole('button', { name: '新建业务需求' })).toBeVisible()
-      // 演示数据至少有一条业务需求
+      // Demo data has at least one business requirement
       await expect(p.locator('tbody tr', { hasText: '对公账户余额查询' }).first()).toBeVisible()
     },
   },
@@ -27,7 +27,7 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     name: '项目',
     check: async (p) => {
       await expect(p.getByRole('button', { name: '新建项目' })).toBeVisible()
-      // 页面含两表（项目表 + 项目成员表），取首个 thead
+      // The page has two tables (project table + member table); take the first thead
       await expect(p.locator('thead').first()).toContainText('归属组')
     },
   },
@@ -59,10 +59,10 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     path: '/test-cases',
     name: '测试用例',
     check: async (p) => {
-      // 空列表引导中也有一个「新建用例」，取工具栏首个
+      // The empty-list guide also has a create-case button; take the first one in the toolbar
       await expect(p.getByRole('button', { name: '新建用例' }).first()).toBeVisible()
       await expect(p.locator('thead')).toContainText('关联需求')
-      // 2026-11-22 裁决：点击行 → 右侧详情面板 + ?case= 同步（可分享），不再靠编辑弹窗看内容
+      // 2026-11-22 ruling: clicking a row opens the right-side detail panel and syncs ?case= (shareable); the edit modal is no longer used to view content
       if (await p.locator('tbody tr').count()) {
         await p.locator('tbody tr').first().click()
         const panel = p.locator('[data-testid="case-detail-body"]')
@@ -80,7 +80,7 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     check: async (p) => {
       await expect(p.getByRole('button', { name: '发起实现' })).toBeVisible()
       await expect(p.getByText('所有实现运行')).toBeVisible()
-      // 演示世界若无运行记录则为空态引导；有记录则渲染卡片行
+      // The demo world shows an empty-state guide when it has no run records; otherwise it renders card rows
       const empty = p.getByText('还没有实现记录')
       const cards = p.locator('.card.cursor-pointer')
       await expect(empty.or(cards.first())).toBeVisible()
@@ -91,7 +91,7 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     name: '生成模板',
     check: async (p) => {
       await expect(p.getByRole('button', { name: '新建模板' })).toBeVisible()
-      // 种子默认模板（demo 批次改英文名：Spec Default）
+      // Seed default template (demo batch renamed it to English: Spec Default)
       await expect(p.locator('tbody tr', { hasText: 'Spec Default' }).first()).toBeVisible()
     },
   },
@@ -119,7 +119,7 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     },
   },
   {
-    // sidebar IA §12：组织与权限为管理员设置分区（org:write），产品角色会被重定向，用管理员覆盖
+    // sidebar IA section 12: org and permissions are an admin settings section (org:write); product roles are redirected, so override with an admin
     path: '/org',
     name: '组织与权限',
     creds: ADMIN,
@@ -129,13 +129,13 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     },
   },
   {
-    // 同上：审计日志分区需 audit:read，用管理员覆盖
+    // same as above: the audit log section needs audit:read, so override with an admin
     path: '/audit',
     name: '审计日志',
     creds: ADMIN,
     check: async (p) => {
       await expect(p.getByRole('table').first().locator('thead')).toContainText('操作人')
-      // 演示数据有登录审计
+      // Demo data has login audit rows
       await expect(p.locator('tbody tr').first()).toBeVisible()
     },
   },
@@ -148,18 +148,18 @@ const PAGES: Array<{ path: string; name: string; creds?: { email: string; passwo
     },
   },
   {
-    // 设置拆分区后 LLM 配置在「大模型设置」分区（llm:write，管理员），产品角色只见 通用/模板/环境探测
+    // after the settings split, LLM config is in the LLM settings section (llm:write, admin); the product role sees only general/templates/environment probes
     path: '/settings/integrations',
     name: '设置',
     creds: ADMIN,
     check: async (p) => {
       // After the settings IA change, /settings/integrations holds providers,
-      // bindings and the webhook card. The "大模型设置" heading no longer exists.
+      // bindings and the webhook card. The "LLM settings" heading no longer exists.
       await expect(p.getByRole('heading', { name: 'CI 发布 Webhook' })).toBeVisible()
-      // "测试连接" lives only in the add/edit provider form. The page-level
-      // entry point is the "新增服务" button.
+      // "Test connection" lives only in the add/edit provider form. The page-level
+      // entry point is the "Add service" button.
       await expect(p.getByRole('button', { name: '新增服务' })).toBeVisible()
-      // 环境探测开关在「环境探测」分区
+      // The environment probe switch is in the environment probe section
       await p.goto('/settings/probes')
       await expect(p.getByRole('heading', { name: '环境探测开关' })).toBeVisible()
     },
@@ -192,17 +192,17 @@ test.describe('页面加载', () => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/implementation')
-    // 演示世界带多条 pipeline 记录 → 卡片列表
+    // the demo world has several pipeline records -> card list
     const cards = page.locator('.card.cursor-pointer')
     await expect(cards.first()).toBeVisible()
     await cards.first().click()
-    // 卡片即入口 → 嵌套 key 的工作台路由
+    // card is the entry -> the nested key workbench route
     await expect(page).toHaveURL(/\/projects\/P\d+\/pipelines\/PL\d+$/)
-    // 文件 tab 默认激活；演示世界无真实 worktree → 回退 diff_stat 的空态
+    // file tab active by default; the demo world has no real worktree, so it falls back to the diff_stat empty state
     await expect(page.getByRole('tab', { name: '文件' })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByText('暂无文件变更', { exact: false })).toBeVisible()
     await expect(page.getByRole('tab', { name: '日志' })).toBeVisible()
-    // 发起实现向导
+    // start implementation wizard
     await page.goto('/implementation/new')
     await expect(page.getByRole('heading', { name: '发起实现' })).toBeVisible()
     await expectNoErrors(errors)
@@ -212,7 +212,7 @@ test.describe('页面加载', () => {
     const errors = watchConsole(page)
     await login(page, PM)
     await page.goto('/')
-    // 元数据组（设计管理子项）自 docs-unification 批次起平铺，直接点击
+    // the metadata group (design management items) has been flat since the docs-unification batch, clickable directly
     await page.locator('aside nav.menu a', { hasText: 'API 接口' }).click()
     await expect(page).toHaveURL(/\/apis$/)
     await expect(page.getByRole('button', { name: '新建接口' })).toBeVisible()
@@ -221,7 +221,7 @@ test.describe('页面加载', () => {
     await expectNoErrors(errors)
   })
 
-  // 回归：GET /apis 曾被 /api 认证中间件按前缀匹配拦截返回 401 JSON。
+  // regression: GET /apis was once intercepted by the /api auth middleware prefix match and returned 401 JSON.
   test('直接访问 /apis 返回应用页面而非 401 JSON', async ({ page }) => {
     await page.goto('/apis')
     const anyButton = page.getByRole('button', { name: '登录' }).or(page.getByRole('button', { name: '新建接口' })).first()

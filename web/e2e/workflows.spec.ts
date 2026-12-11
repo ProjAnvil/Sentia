@@ -4,19 +4,19 @@
 // no fork, no reject-target dropdown — gates are approve/reject(back one stage)/retry only, the
 // workflow launch entry lives on this page), the my-group badge (QA in testing hits the B6 gate),
 // and ADMIN assigning to QA → QA sees "assigned to me".
-// testing-gate 场景由 ADMIN API 级联造数（feature + 真实上传的 PRD 文档（multipart md，B1 解析的输入）
-// + run + 逐 gate 审批至 B6 等待），手法与 rbac.spec 的 fd-denied-expression 用例一致；finally 里删除 feature 级联清理。
+// the testing-gate scenario is built by ADMIN API cascade (feature + a real uploaded PRD document (multipart md, input to B1 parsing)
+// + run + approve gate by gate up to B6 waiting), same technique as the fd-denied-expression case in rbac.spec; finally deletes the feature for cascade cleanup.
 import { test, expect } from '@playwright/test'
 import { login, QA, PADMIN, ADMIN, PM, authHeaders, expectToast, unwrap } from './helpers'
 import { approveGatesUntil, deleteFeatureWithRetry } from './support/api'
 
-// Demo seed 的示例 run 停在 B1 gate（product 组）——列表渲染与「非我组」负向断言的数据源
+// The Demo seed example run stops at the B1 gate (product group); data source for list rendering and the "not my group" negative assertion
 const DEMO_FEATURE = '对公账户余额查询'
 
 test.describe('工作流页面', () => {
   test('QA: menu row navigates; list renders the demo waiting run; filter narrows; padmin has no row', async ({ page }) => {
     await login(page, QA)
-    // 菜单行（main.flow，feature:read → 全研发角色可见）点击进入 /workflows
+    // menu row (main.flow, feature:read -> visible to all development roles) clicks into /workflows
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '工作流' }).click()
     await expect(page).toHaveURL(/\/workflows$/)
 

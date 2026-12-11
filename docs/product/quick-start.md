@@ -7,7 +7,7 @@ This document gets a local Sentia instance running with demo data. It also lists
 - Go toolchain, for a source build.
 - Node.js and npm, for the frontend build step that `make build` runs.
 - A release binary, if you do not want to build from source. No Go or Node.js needed.
-- Claude Code CLI, only for `sentia agent`. Sentia does not bundle it.
+- Claude Code CLI, only when you select the `claude` executor. The default `woca` engine is embedded. Sentia does not bundle the CLI.
 
 ## Run the demo
 
@@ -92,7 +92,7 @@ Do not treat a default instance as production-ready.
 - Project switching filters the view. It does not isolate data between projects.
 - Material and prompts sent to a remote LLM endpoint leave the host. Review endpoint settings and outbound masking first.
 - The Rembed embedding model may download weights on first use. The kbcli engine has model downloads disabled.
-- The agent runner needs Claude Code CLI installed on the host.
+- The `claude` fallback executor needs Claude Code CLI installed on the host.
 
 Read [Security and Limits](security-and-limits.md) for details.
 

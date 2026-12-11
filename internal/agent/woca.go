@@ -33,13 +33,13 @@ type wocaSession interface {
 	Close() error
 }
 
-// WocaExecutor drives one coding task through engine v0.3.0.
+// WocaExecutor drives one coding task through engine v0.4.0.
 type WocaExecutor struct {
 	// NewModel builds the host ChatModel per run. The provider registry
 	// stays the single source of model credentials.
 	NewModel func() (language.ChatModel, error)
 	// ModelProfile labels that model for the engine's explicit-model
-	// contract (v0.3.0). The strings are informational: the host owns the
+	// contract (v0.4.0). The strings are informational: the host owns the
 	// instance. An empty profile keeps the engine's defaults and never
 	// blocks a run. Never populate APIKey here.
 	ModelProfile func() engine.ModelSpec
@@ -246,7 +246,7 @@ func (e *WocaExecutor) Run(in ExecInput) (ExecResult, error) {
 	}
 	perm := engine.PermissionSpec{Mode: config.ModeAcceptEdits}
 	if e.ReviewMode {
-		// v0.3.0 lets a declared CatWrite host tool through readOnly when the
+		// v0.4.0 lets a declared CatWrite host tool through readOnly when the
 		// host names it in an explicit allow rule. Builtin Write/Edit stay denied.
 		perm = engine.PermissionSpec{
 			Mode:  config.ModeReadOnly,

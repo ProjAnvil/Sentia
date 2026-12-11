@@ -40,7 +40,7 @@ export function useLongTask<A extends any[]>(
 
   const hint = computed(() => {
     if (!running.value || elapsed.value < 1) return ''
-    // common.longTaskHint ('{label}中… 已 {n} 秒'): label comes from the caller's t() key (scan.taskLabel etc.)
+    // common.longTaskHint ('{label}... {n}s'): label comes from the caller's t() key (scan.taskLabel etc.)
     return i18n.global.t('common.longTaskHint', { label: opts.label, n: elapsed.value })
   })
   const slow = computed(() => running.value && elapsed.value > 10)

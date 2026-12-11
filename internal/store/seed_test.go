@@ -60,7 +60,7 @@ func TestSeedTemplatesIdempotent(t *testing.T) {
 	s := openSeedStore(t)
 	for i := 0; i < 3; i++ { // First start + two restarts
 		if err := s.Seed(); err != nil {
-			t.Fatalf("第 %d 次 Seed 失败: %v", i+1, err)
+			t.Fatalf("Seed attempt %d failed: %v", i+1, err)
 		}
 	}
 	want := map[string]string{
@@ -69,11 +69,11 @@ func TestSeedTemplatesIdempotent(t *testing.T) {
 	}
 	for _, kind := range seedKinds {
 		if n := countTemplates(t, s, kind); n != 1 {
-			t.Errorf("kind %s 反复 Seed 后应有 1 个版本, got %d", kind, n)
+			t.Errorf("kind %s after repeated Seed should have 1 version, got %d", kind, n)
 		}
 		cur := latestDefaultTemplate(t, s, kind)
 		if cur.Version != 1 || cur.Content != want[kind] {
-			t.Errorf("kind %s 应停留在 v1 内置内容, got v%d（内容一致=%v）",
+			t.Errorf("kind %s should stay at the v1 built-in content, got v%d (content matches=%v)",
 				kind, cur.Version, cur.Content == want[kind])
 		}
 	}
@@ -94,21 +94,21 @@ func TestSeedTemplateUpgradesOnContentDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := countTemplates(t, s, "spec"); n != 2 {
-		t.Fatalf("内容不同应升一版（历史保留）, got %d 版", n)
+		t.Fatalf("different content should bump one version (history kept), got %d versions", n)
 	}
 	cur := latestDefaultTemplate(t, s, "spec")
 	if cur.Version != 2 || cur.Content != sddSpecTemplate {
-		t.Fatalf("应升到 v2 且内容为内置, got v%d 内容一致=%v", cur.Version, cur.Content == sddSpecTemplate)
+		t.Fatalf("should rise to v2 with built-in content, got v%d content matches=%v", cur.Version, cur.Content == sddSpecTemplate)
 	}
 
 	// After the upgrade, repeated Seeds: converged, no new versions produced
 	for i := 0; i < 2; i++ {
 		if err := s.Seed(); err != nil {
-			t.Fatalf("第 %d 次重复 Seed 失败: %v", i+1, err)
+			t.Fatalf("repeat Seed attempt %d failed: %v", i+1, err)
 		}
 	}
 	if n := countTemplates(t, s, "spec"); n != 2 {
-		t.Fatalf("升版收敛后重复 Seed 不应新增版本, got %d 版", n)
+		t.Fatalf("after version convergence, repeated Seed should not add a version, got %d versions", n)
 	}
 }
 
@@ -117,17 +117,17 @@ func TestSeedGroupsAndMatrixIdempotent(t *testing.T) {
 	s := openSeedStore(t)
 	for i := 0; i < 2; i++ {
 		if err := s.Seed(); err != nil {
-			t.Fatalf("第 %d 次 Seed 失败: %v", i+1, err)
+			t.Fatalf("Seed attempt %d failed: %v", i+1, err)
 		}
 	}
 	var groups, matrix int64
 	s.DB().Model(&model.Group{}).Count(&groups)
 	s.DB().Model(&model.RoleMatrixEntry{}).Count(&matrix)
 	if groups != int64(len(model.BuiltinGroups)) {
-		t.Errorf("内置组行数不符: got %d, want %d", groups, len(model.BuiltinGroups))
+		t.Errorf("builtin group row count mismatch: got %d, want %d", groups, len(model.BuiltinGroups))
 	}
 	if matrix == 0 {
-		t.Error("角色矩阵应为非空")
+		t.Error("role matrix should be non-empty")
 	}
 	// Row counts still unchanged after the third Seed
 	if err := s.Seed(); err != nil {
@@ -137,7 +137,7 @@ func TestSeedGroupsAndMatrixIdempotent(t *testing.T) {
 	s.DB().Model(&model.Group{}).Count(&groups2)
 	s.DB().Model(&model.RoleMatrixEntry{}).Count(&matrix2)
 	if groups2 != groups || matrix2 != matrix {
-		t.Errorf("组/矩阵 Seed 不幂等: groups %d→%d, matrix %d→%d", groups, groups2, matrix, matrix2)
+		t.Errorf("group/matrix Seed is not idempotent: groups %d->%d, matrix %d->%d", groups, groups2, matrix, matrix2)
 	}
 }
 
@@ -147,21 +147,21 @@ func TestSeedPerceptionTemplate(t *testing.T) {
 	s := openSeedStore(t)
 	for i := 0; i < 2; i++ { // First start + restart
 		if err := s.Seed(); err != nil {
-			t.Fatalf("第 %d 次 Seed 失败: %v", i+1, err)
+			t.Fatalf("Seed attempt %d failed: %v", i+1, err)
 		}
 	}
 	if n := countTemplates(t, s, "perception"); n != 1 {
-		t.Fatalf("perception 模板反复 Seed 后应 1 版, got %d", n)
+		t.Fatalf("perception template after repeated Seed should have 1 version, got %d", n)
 	}
 	name, content, ver, err := s.DefaultTemplate("perception")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if name != "Perception Default" || ver != 1 || content != SDDPerceptionTemplate {
-		t.Fatalf("默认 perception 模板不符: name=%q v%d 内容一致=%v", name, ver, content == SDDPerceptionTemplate)
+		t.Fatalf("default perception template mismatch: name=%q v%d content matches=%v", name, ver, content == SDDPerceptionTemplate)
 	}
 	if !strings.Contains(content, "design_upsert_draft") {
-		t.Fatal("perception 模板应指导调用 design_upsert_draft 工具")
+		t.Fatal("perception template should instruct calling the design_upsert_draft tool")
 	}
 }
 

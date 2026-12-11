@@ -39,7 +39,7 @@ func TestWithTools(t *testing.T) {
 		}
 		// round 2: must carry assistant(tool_calls) + tool messages
 		if len(req.Messages) != 4 || req.Messages[3].Role != "tool" || req.Messages[3].ToolCallID != "call_1" {
-			t.Errorf("第二轮消息不对: %+v", req.Messages)
+			t.Errorf("second-round messages mismatch: %+v", req.Messages)
 		}
 		toolResult = req.Messages[3].Content
 		json.NewEncoder(w).Encode(map[string]any{
@@ -55,7 +55,7 @@ func TestWithTools(t *testing.T) {
 		Parameters:  map[string]any{"type": "object"},
 		Run: func(ctx context.Context, args string) (string, error) {
 			if args != `{"query":"acct"}` {
-				t.Errorf("工具参数不对: %s", args)
+				t.Errorf("tool args mismatch: %s", args)
 			}
 			return "工具结果", nil
 		},
@@ -64,13 +64,13 @@ func TestWithTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ans != "最终回答" {
-		t.Errorf("回答不对: %s", ans)
+		t.Errorf("answer mismatch: %s", ans)
 	}
 	if len(gotTools) != 1 || gotTools[0].Function.Name != "lookup" {
-		t.Errorf("工具声明没传出: %+v", gotTools)
+		t.Errorf("tool declarations were not passed out: %+v", gotTools)
 	}
 	if toolResult != "工具结果" {
-		t.Errorf("工具结果没回灌: %s", toolResult)
+		t.Errorf("tool result was not fed back: %s", toolResult)
 	}
 }
 
@@ -100,10 +100,10 @@ func TestMaskOutbound(t *testing.T) {
 	d := &Dynamic{Src: get}
 	out := d.maskOutbound("手机号 13812345678，密钥 AKIAIOSFODNN7EXAMPLE 完")
 	if strings.Contains(out, "13812345678") || strings.Contains(out, "AKIAIOSFODNN7EXAMPLE") {
-		t.Errorf("脱敏失败: %s", out)
+		t.Errorf("masking failed: %s", out)
 	}
-	if !strings.Contains(out, "[已脱敏]") {
-		t.Errorf("缺少替换标记: %s", out)
+	if !strings.Contains(out, "[REDACTED]") {
+		t.Errorf("missing replacement marker: %s", out)
 	}
 }
 
@@ -122,7 +122,7 @@ func (m mapSrc) GetSetting(key string) string { return m[key] }
 func TestMaskOutboundRules(t *testing.T) {
 	d := &Dynamic{Src: mapSrc{"llm.mask": strings.Join([]string{"sk-[A-Za-z0-9]+", "((broken", `\bPII\w*`}, "\n")}}
 	got := d.maskOutbound("token sk-abc123 and PIIphone here")
-	if strings.Contains(got, "sk-abc123") || !strings.Contains(got, "[已脱敏]") {
+	if strings.Contains(got, "sk-abc123") || !strings.Contains(got, "[REDACTED]") {
 		t.Fatalf("valid rules must redact, got %q", got)
 	}
 	if strings.Contains(got, "PIIphone") {

@@ -314,7 +314,7 @@ func (d *Dynamic) maskOutbound(s string) string {
 		if err != nil {
 			continue
 		}
-		s = re.ReplaceAllString(s, "[已脱敏]")
+		s = re.ReplaceAllString(s, "[REDACTED]")
 	}
 	return s
 }

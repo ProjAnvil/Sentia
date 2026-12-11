@@ -20,22 +20,22 @@ func TestHandlePerceiveRepo(t *testing.T) {
 	code, body := designReq(t, app, token, fiber.MethodPost, path,
 		map[string]any{"kinds": []string{"enum", "database"}})
 	if code != fiber.StatusAccepted {
-		t.Fatalf("首次入队 status = %d, want 202; body=%s", code, body)
+		t.Fatalf("first enqueue status = %d, want 202; body=%s", code, body)
 	}
 	var resp struct {
 		TaskID int64 `json:"task_id"`
 	}
 	if err := json.Unmarshal([]byte(body), &resp); err != nil {
-		t.Fatalf("解析响应: %v; body=%s", err, body)
+		t.Fatalf("parse response: %v; body=%s", err, body)
 	}
 	if resp.TaskID == 0 {
-		t.Fatalf("task_id 应非零; body=%s", body)
+		t.Fatalf("task_id should be nonzero; body=%s", body)
 	}
 
 	// Second enqueue while the same repo is queued → 409.
 	if code, body = designReq(t, app, token, fiber.MethodPost, path,
 		map[string]any{"kinds": []string{"enum"}}); code != fiber.StatusConflict {
-		t.Fatalf("防重入 status = %d, want 409; body=%s", code, body)
+		t.Fatalf("reentry guard status = %d, want 409; body=%s", code, body)
 	}
 
 	// kinds validation → 400.
@@ -52,20 +52,20 @@ func TestHandlePerceiveRepo(t *testing.T) {
 	// After the task reaches a terminal state the same repo can enqueue again → 202.
 	task, err := st.ClaimNextPerception()
 	if err != nil || task == nil {
-		t.Fatalf("认领: task=%v err=%v", task, err)
+		t.Fatalf("claim: task=%v err=%v", task, err)
 	}
 	if err := st.FinishPerception(task.ID, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ = designReq(t, app, token, fiber.MethodPost, path,
 		map[string]any{"kinds": []string{"redis_key"}}); code != fiber.StatusAccepted {
-		t.Fatalf("终态后重新入队 status = %d, want 202", code)
+		t.Fatalf("after a terminal state, re-enqueue status = %d, want 202", code)
 	}
 
 	// No session → 401.
 	if code, _ = designReq(t, app, "", fiber.MethodPost, path,
 		map[string]any{"kinds": []string{"enum"}}); code != fiber.StatusUnauthorized {
-		t.Fatalf("无会话 status = %d, want 401", code)
+		t.Fatalf("no session status = %d, want 401", code)
 	}
 }
 
@@ -79,14 +79,14 @@ func TestHandleLatestPerception(t *testing.T) {
 
 	// No task → 404.
 	if code, body := designReq(t, app, token, fiber.MethodGet, path, nil); code != fiber.StatusNotFound {
-		t.Fatalf("无任务 status = %d, want 404; body=%s", code, body)
+		t.Fatalf("no task status = %d, want 404; body=%s", code, body)
 	}
 
 	// Enqueue (Task 8 route) → the latest task is readable.
 	if code, body := designReq(t, app, token, fiber.MethodPost,
 		fmt.Sprintf("/api/repos/%d/perceive", repoID),
 		map[string]any{"kinds": []string{"enum"}}); code != fiber.StatusAccepted {
-		t.Fatalf("入队 status = %d, body=%s", code, body)
+		t.Fatalf("enqueue status = %d, body=%s", code, body)
 	}
 	code, body := designReq(t, app, token, fiber.MethodGet, path, nil)
 	if code != fiber.StatusOK {
@@ -98,9 +98,9 @@ func TestHandleLatestPerception(t *testing.T) {
 		Kinds  string `json:"kinds"`
 	}
 	if err := json.Unmarshal([]byte(body), &task); err != nil {
-		t.Fatalf("解析响应: %v; body=%s", err, body)
+		t.Fatalf("parse response: %v; body=%s", err, body)
 	}
 	if task.ID == 0 || task.Status != "queued" || task.Kinds != "enum" {
-		t.Fatalf("最近任务不符: %+v; body=%s", task, body)
+		t.Fatalf("latest task mismatch: %+v; body=%s", task, body)
 	}
 }

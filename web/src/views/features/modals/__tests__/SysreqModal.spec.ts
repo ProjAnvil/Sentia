@@ -55,7 +55,7 @@ beforeEach(() => {
 })
 
 describe('SysreqModal', () => {
-  it('open without a row drafts the create form: 新建 title, cleared fields, repo on the disabled placeholder', async () => {
+  it('open without a row drafts the create form: create title, cleared fields, repo on the disabled placeholder', async () => {
     const w = mountModal()
     await w.setProps({ open: true })
     expect(w.find('h3').text()).toBe('新建系统需求')

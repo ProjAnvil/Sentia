@@ -91,7 +91,7 @@ beforeEach(() => {
 })
 
 describe('RedisKeys — draft UI on the shared cells (spec §5.4)', () => {
-  it('draft row: 草稿 + AI 生成 badges and the confirm/reject pair; confirm POSTs /design/cache/:id/confirm and reloads', async () => {
+  it('draft row: draft + AI-generated badges and the confirm/reject pair; confirm POSTs /design/cache/:id/confirm and reloads', async () => {
     const w = mountPage()
     await flushPromises()
     const tr = rowOf(w, 'acct:balance:{uid}')
@@ -243,7 +243,7 @@ describe('RedisKeys — terminal confirm-all via the adopted batch (spec §5.3)'
     return w
   }
 
-  it('summary strip appears; 全部确认 opens the default-tone dialog with per-repo counts, then POSTs /designs/confirm-batch and toasts both numbers', async () => {
+  it('summary strip appears; confirm-all opens the default-tone dialog with per-repo counts, then POSTs /designs/confirm-batch and toasts both numbers', async () => {
     confirmMock.mockResolvedValue(true)
     apiPost.mockResolvedValue({ data: { confirmed: 1, skipped: 0, forbidden: [] } })
     const w = await mountAdopted()
@@ -262,7 +262,7 @@ describe('RedisKeys — terminal confirm-all via the adopted batch (spec §5.3)'
     w.unmount()
   })
 
-  it('仅看草稿 chip narrows the table client-side; dismissing the strip drops the filter with it', async () => {
+  it('draft-only chip narrows the table client-side; dismissing the strip drops the filter with it', async () => {
     const w = await mountAdopted()
     expect(w.findAll('tbody tr')).toHaveLength(2)
     await w.findAll('button').find((b) => b.text().includes('仅看草稿'))!.trigger('click')

@@ -1,10 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
 import { login, PM, authHeaders, tableRows, unwrap } from './helpers'
 
-// 系统需求页（2026-11-20 概念统一）：系统需求即 spec 文档，行点击打开右侧 DetailPanel
-// （版本历史 + 定稿动作，详见 docs.spec.ts）。本文件覆盖：空态引导、行渲染投影、
-// FeatureDetail 执行 tab。造数用例清场与重跑安全沿用旧约定（字母序：本文件在
-// docs/showcase/kanban/implementation 之后运行，清掉种子分片不影响它们）。
+// system requirements page (2026-11-20 concept unification): system requirements are spec documents; clicking a row opens the right-side DetailPanel
+// (version history + finalize action, see docs.spec.ts). This file covers: empty-state guide, row render projection,
+// FeatureDetail execution tab. Fixture cleanup and rerun safety follow the old convention (alphabetical order: this file runs after
+// docs/showcase/kanban/implementation, so clearing seeded shards does not affect them).
 async function cleanupE2eShards(page: Page) {
   const h = await authHeaders(page)
   const list = (await page.request.get('/api/system-requirements', { headers: h }).then(unwrap)) as any[]
@@ -19,7 +19,7 @@ test.describe('系统需求页', () => {
     await cleanupE2eShards(page)
     const nav = page.getByRole('navigation', { name: '主导航' })
 
-    // 研发流程组（2026-11-20）：业务需求之后是 系统需求 → 任务 → 测试用例
+    // development flow group (2026-11-20): after business requirements come system requirements -> tasks -> test cases
     await nav.getByRole('link', { name: '系统需求', exact: true }).click()
     await expect(page).toHaveURL(/\/system-requirements$/)
     await expect(page.locator('header span.font-semibold')).toHaveText('系统需求')
@@ -28,7 +28,7 @@ test.describe('系统需求页', () => {
       ['版本规划', '业务需求', '系统需求', '任务', '测试用例', '发布记录'].includes(t))
     expect(flow).toEqual(['版本规划', '业务需求', '系统需求', '任务', '测试用例', '发布记录'])
 
-    // demo 无系统需求 → 空态引导「在业务需求详情中拆分系统需求」+ 去业务需求入口
+    // demo has no system requirements -> empty-state guide "split system requirements in the business requirement detail" + an entry to business requirements
     await expect(tableRows(page)).toHaveCount(0)
     const empty = page.locator('table tbody td[colspan="5"]')
     await expect(empty).toContainText('还没有系统需求——在业务需求详情中拆分系统需求')
@@ -41,7 +41,7 @@ test.describe('系统需求页', () => {
     const h = await authHeaders(page)
     const title = `e2e 系统需求行 ${Date.now()}`
 
-    // demo：feature「对公账户余额查询」（PM 为项目 owner，prd:write 过项目门）+ repo core-banking
+    // demo: feature "corporate account balance query" (PM is the project owner, prd:write passes the project gate) + repo core-banking
     const feats = await page.request.get('/api/features', { headers: h }).then(unwrap)
     const feature = feats.find((f: any) => f.title === '对公账户余额查询')
     expect(feature).toBeTruthy()
@@ -55,7 +55,7 @@ test.describe('系统需求页', () => {
       .then(unwrap)
     expect(created.id).toBeTruthy()
 
-    // 行渲染：标题 / 业务需求（feature 投影）/ 所属微服务 / 状态（未生成 → —）
+    // row render: title / business requirement (feature projection) / service / status (not generated -> dash)
     await page.goto('/system-requirements')
     const row = page.locator('table tbody tr', { hasText: title })
     await expect(row).toBeVisible()
@@ -63,7 +63,7 @@ test.describe('系统需求页', () => {
     await expect(row).toContainText('core-banking')
     await expect(row).toContainText('—')
 
-    // 行点击 → 右侧 DetailPanel（spec 文档浏览器，不再跳转功能页）
+    // row click -> right-side DetailPanel (spec document browser, no jump to the feature page)
     await row.click()
     const panel = page.locator('[data-testid="detail-panel"]')
     await expect(panel).toBeVisible()

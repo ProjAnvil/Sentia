@@ -60,16 +60,16 @@ func TestPauseRunStateMachine(t *testing.T) {
 
 	// running → paused.
 	if err := s.PauseRun(run.ID); err != nil {
-		t.Fatalf("running 应可暂停: %v", err)
+		t.Fatalf("running should allow pause: %v", err)
 	}
 	got, _ := s.GetRun(run.ID)
 	if got.Status != "paused" {
-		t.Fatalf("暂停后 status = %q, want paused", got.Status)
+		t.Fatalf("after pause, status = %q, want paused", got.Status)
 	}
 
 	// Already paused: pausing again is rejected.
 	if err := s.PauseRun(run.ID); err == nil || !errors.Is(err, ErrRunStateInvalid) {
-		t.Fatalf("已暂停的 run 再暂停应报错, got %v", err)
+		t.Fatalf("pausing an already paused run should fail, got %v", err)
 	}
 
 	// waiting_gate → paused is also reachable.
@@ -77,7 +77,7 @@ func TestPauseRunStateMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.PauseRun(run.ID); err != nil {
-		t.Fatalf("waiting_gate 应可暂停: %v", err)
+		t.Fatalf("waiting_gate should allow pause: %v", err)
 	}
 
 	// Terminal state done: rejected.
@@ -85,12 +85,12 @@ func TestPauseRunStateMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.PauseRun(run.ID); err == nil || !errors.Is(err, ErrRunStateInvalid) {
-		t.Fatalf("终态 run 暂停应报错, got %v", err)
+		t.Fatalf("pausing a terminal run should fail, got %v", err)
 	}
 
 	// Nonexistent: ErrNotFound.
 	if err := s.PauseRun(9999); err == nil {
-		t.Fatal("暂停不存在的 run 应报错")
+		t.Fatal("pausing a missing run should fail")
 	}
 }
 
@@ -107,13 +107,13 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 	}
 	pins := s.RunTemplatePins(run.ID)
 	if got := pins["spec"]; got.Name != "spec-默认" || got.Version != 2 {
-		t.Fatalf("spec pin = %+v, want {spec-默认 2}（当前默认版本）", got)
+		t.Fatalf("spec pin = %+v, want {spec-default 2} (current default version)", got)
 	}
 	if got := pins["plan"]; got.Name != "plan-默认" || got.Version != 1 {
-		t.Fatalf("plan pin = %+v, want {plan-默认 1}", got)
+		t.Fatalf("plan pin = %+v, want {plan-default 1}", got)
 	}
 	if _, ok := pins["testcase"]; ok {
-		t.Fatalf("未建 testcase 模板时不应有该 pin, got %v", pins)
+		t.Fatalf("when no testcase template exists, that pin should not exist, got %v", pins)
 	}
 
 	// Freeze semantics: publishing new template versions afterwards does not drift existing runs' pins.
@@ -121,7 +121,7 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.RunTemplatePins(run.ID)["spec"]; got.Version != 2 {
-		t.Fatalf("run pin 应冻结在创建时版本, got v%d", got.Version)
+		t.Fatalf("run pin should freeze at the creation-time version, got v%d", got.Version)
 	}
 
 	// A branch run inherits the parent pins.
@@ -130,7 +130,7 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.RunTemplatePins(branch.ID)["spec"]; got.Name != "spec-默认" || got.Version != 2 {
-		t.Fatalf("分支 run 应继承父 run pin, got %+v", got)
+		t.Fatalf("a branch run should inherit the parent run pin, got %+v", got)
 	}
 
 	// Explicitly specified versions (the template_versions override path of start run).
@@ -140,12 +140,12 @@ func TestCreateRunRecordsTemplatePins(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.RunTemplatePins(run.ID)["spec"]; got.Version != 1 {
-		t.Fatalf("显式指定后 spec pin = %+v, want v1", got)
+		t.Fatalf("after an explicit choice, spec pin = %+v, want v1", got)
 	}
 	// A specified historical version's original text can be fetched by name+version (immutable replay).
 	tpl, err := s.TemplateByNameVersion("spec-默认", 1)
 	if err != nil || tpl.Content != "spec-v1-内容" {
-		t.Fatalf("TemplateByNameVersion 历史版本回放失败: %+v %v", tpl, err)
+		t.Fatalf("TemplateByNameVersion replay of a historical version failed: %+v %v", tpl, err)
 	}
 }
 
@@ -158,7 +158,7 @@ func TestUpdateTemplateVersioning(t *testing.T) {
 	}
 	list, _ := s.ListTemplates("spec")
 	if len(list) != 1 {
-		t.Fatalf("前置: 应只有 v1, got %d 行", len(list))
+		t.Fatalf("precondition: only v1 should exist, got %d rows", len(list))
 	}
 	v1 := list[0]
 
@@ -168,14 +168,14 @@ func TestUpdateTemplateVersioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	if next.Version != 2 || next.Content != "spec-v2-内容" {
-		t.Fatalf("内容变更应产生新版本: %+v", next)
+		t.Fatalf("a content change should produce a new version: %+v", next)
 	}
 	old, err := s.GetTemplate(v1.ID)
 	if err != nil || old.Content != "spec-v1-内容" || old.Version != 1 {
-		t.Fatalf("历史版本应不可变: %+v %v", old, err)
+		t.Fatalf("historical versions should be immutable: %+v %v", old, err)
 	}
 	if n := len(s.mustCountTemplates()); n != 2 {
-		t.Fatalf("内容变更后应有 2 个版本, got %d", n)
+		t.Fatalf("after a content change there should be 2 versions, got %d", n)
 	}
 
 	// In-place metadata update (nil keeps current values): no new version.
@@ -185,23 +185,23 @@ func TestUpdateTemplateVersioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	if meta.Version != 2 || meta.Name != "spec-改名" || meta.Rollout != 50 {
-		t.Fatalf("元数据更新结果不符: %+v", meta)
+		t.Fatalf("metadata update result mismatch: %+v", meta)
 	}
 	if meta.ID != next.ID {
-		t.Fatalf("内容未变应在原行更新, id %d != %d", meta.ID, next.ID)
+		t.Fatalf("unchanged content should update the same row, id %d != %d", meta.ID, next.ID)
 	}
 	if n := len(s.mustCountTemplates()); n != 2 {
-		t.Fatalf("元数据更新不应新增版本, got %d", n)
+		t.Fatalf("metadata update should not add a version, got %d", n)
 	}
 
 	// Invalid rollout value rejected.
 	bad := 101
 	if _, err := s.UpdateTemplate(next.ID, "", "", nil, &bad); err == nil {
-		t.Fatal("灰度 101 应拒绝")
+		t.Fatal("gray release 101 should be rejected")
 	}
 	// Nonexistent template.
 	if _, err := s.UpdateTemplate(9999, "", "x", nil, nil); err != ErrNotFound {
-		t.Fatalf("更新不存在的模板应报 ErrNotFound, got %v", err)
+		t.Fatalf("updating a missing template should return ErrNotFound, got %v", err)
 	}
 }
 
@@ -226,7 +226,7 @@ func TestListPendingGateNodes(t *testing.T) {
 
 	// Precondition: no waiting_gate nodes → empty.
 	if rows, _ := s.ListPendingGateNodes(); len(rows) != 0 {
-		t.Fatalf("无等待 gate 时应返回空, got %d 行", len(rows))
+		t.Fatalf("with no waiting gate, should return empty, got %d rows", len(rows))
 	}
 
 	// Node B4 enters waiting_gate, run synced → 1 row, fields complete.
@@ -241,12 +241,12 @@ func TestListPendingGateNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 {
-		t.Fatalf("应聚到 1 条待办 gate, got %d", len(rows))
+		t.Fatalf("should aggregate into 1 pending gate, got %d", len(rows))
 	}
 	g := rows[0]
 	if g.RunID != run.ID || g.NodeID != "B4" || g.FeatureID != f.ID ||
 		g.FeatureTitle != "gate-feature" || g.GateRole != "architect" {
-		t.Fatalf("聚合行字段不符: %+v", g)
+		t.Fatalf("aggregate row fields mismatch: %+v", g)
 	}
 
 	// The run is actively paused (B-12) → no longer in the todo list.
@@ -254,7 +254,7 @@ func TestListPendingGateNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rows, _ := s.ListPendingGateNodes(); len(rows) != 0 {
-		t.Fatalf("暂停 run 的 gate 不应进待办, got %d 行", len(rows))
+		t.Fatalf("gates of a paused run should not enter the todo list, got %d rows", len(rows))
 	}
 }
 
@@ -266,21 +266,21 @@ func TestListAuditBeforeID(t *testing.T) {
 	}
 	full, err := s.ListAudit(AuditFilter{Limit: 100})
 	if err != nil || len(full) != 5 {
-		t.Fatalf("前置: 全量 5 条, got %d %v", len(full), err)
+		t.Fatalf("precondition: 5 rows total, got %d %v", len(full), err)
 	}
 	// No BeforeID: latest 3, id descending.
 	b1, _ := s.ListAudit(AuditFilter{Limit: 3})
 	if len(b1) != 3 || b1[0].ID != full[0].ID || b1[2].ID != full[2].ID {
-		t.Fatalf("首屏批次不符: %v", b1)
+		t.Fatalf("first-screen batch mismatch: %v", b1)
 	}
 	// BeforeID = the oldest id of the first page → the earlier 2, no overlap.
 	b2, _ := s.ListAudit(AuditFilter{Limit: 3, BeforeID: b1[2].ID})
 	if len(b2) != 2 || b2[0].ID != full[3].ID || b2[1].ID != full[4].ID {
-		t.Fatalf("翻页批次不符: %v", b2)
+		t.Fatalf("page batch mismatch: %v", b2)
 	}
 	// Paged to the end: nothing further.
 	b3, _ := s.ListAudit(AuditFilter{Limit: 3, BeforeID: full[4].ID})
 	if len(b3) != 0 {
-		t.Fatalf("更早批次应为空, got %d", len(b3))
+		t.Fatalf("earlier batches should be empty, got %d", len(b3))
 	}
 }

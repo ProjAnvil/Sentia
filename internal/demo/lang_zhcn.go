@@ -18,11 +18,11 @@ var zhCN = &seedContent{
 		{Email: "qa@jiade.demo", Name: "吴倩文", Pass: "demo123", Group: "testing"},
 		{Email: "ops@jiade.demo", Name: "郑凯", Pass: "demo123", Group: "operations"},
 		{Email: "arch@jiade.demo", Name: "沈立群", Pass: "demo123", Group: "architect"},
-		// sidebar IA §3/D4：project_admin 组（项目管理）持有 material:write——
-		// 物料管理组（projects/repos/databases 菜单+CRUD）唯一非 admin 可见角色，e2e 物料可见性断言依赖此用户。
+		// sidebar IA section 3/D4: the project_admin group (project management) holds material:write:
+		// It is the only non-admin role that can see the material management group; the e2e material visibility assertions depend on this user.
 		{Email: "padmin@jiade.demo", Name: "方雨桐", Pass: "demo123", Group: "project_admin"},
-		// volume pass 承接账号——新分片指派给王浩然而非周明远（implementation 页/kanban mine=1
-		// 的 dev 视角契约钉死在 showcase 三分片），陈思远承接缺陷注册与评论。
+		// volume pass account assignment: new shards go to Wang Haoran instead of Zhou Mingyuan (implementation page / kanban mine=1
+		// dev-view contract pinned to the three showcase shards); Chen Siyuan takes defect registration and comments.
 		{Email: "dev2@jiade.demo", Name: "王浩然", Pass: "demo123", Group: "development"},
 		{Email: "qa2@jiade.demo", Name: "陈思远", Pass: "demo123", Group: "testing"},
 	},

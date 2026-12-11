@@ -58,30 +58,30 @@ func TestAllowedWithProjectWidenOnly(t *testing.T) {
 
 	// admin passes everything
 	if !s.AllowedWithProject(admin, "anything:write", 0) {
-		t.Fatal("admin 应全通")
+		t.Fatal("admin should pass everything")
 	}
 	// dev's global entity:write=true (seed) → project-independent
 	if !s.AllowedWithProject(dev, "entity:write", otherID) {
-		t.Fatal("全局允许恒放行（DR2 只放宽）")
+		t.Fatal("a global allow always passes (DR2 only widens)")
 	}
 	// dev's global org:write=false; maintainer overlay → allowed on own project, denied on others
 	if !s.AllowedWithProject(dev, "org:write", projID) {
-		t.Fatal("maintainer 叠加应放宽 org:write 到本项目")
+		t.Fatal("maintainer overlay should widen org:write for this project")
 	}
 	if s.AllowedWithProject(dev, "org:write", otherID) {
-		t.Fatal("非成员项目不得放行")
+		t.Fatal("a non-member project must not pass")
 	}
 	// Actions with neither global nor overlay permission: denied for anyone (except admin)
 	if s.AllowedWithProject(dev, "llm:write", projID) {
-		t.Fatal("叠加表无 llm:write，系统级动作不得经项目放宽")
+		t.Fatal("the overlay table has no llm:write; system-level actions must not widen through a project")
 	}
 	// Non-member outsider: the overlay does not apply
 	if s.AllowedWithProject(outsider, "org:write", projID) {
-		t.Fatal("非成员不得借叠加")
+		t.Fatal("a non-member must not borrow the overlay")
 	}
 	// projectID=0: the overlay does not apply (no project context)
 	if s.AllowedWithProject(arch, "org:write", 0) {
-		t.Fatal("无项目上下文时叠加不生效")
+		t.Fatal("overlay has no effect without project context")
 	}
 	_ = arch
 }
@@ -90,20 +90,20 @@ func TestMemberProjectsAndSysAdmin(t *testing.T) {
 	s := openRbacStore(t)
 	admin, dev, arch, outsider, projID, _ := rbacFixture(t, s)
 	if !s.IsSysAdmin(admin) {
-		t.Fatal("admin 应为系统管理员")
+		t.Fatal("admin should be a system administrator")
 	}
 	if s.IsSysAdmin(dev) || s.IsSysAdmin(arch) || s.IsSysAdmin(outsider) {
-		t.Fatal("demo 普通组均非系统管理员")
+		t.Fatal("no demo ordinary group is a system administrator")
 	}
 	if got := s.MemberProjectIDs(dev.ID); len(got) != 1 || got[0] != projID {
-		t.Fatalf("dev 成员项目不符: %v", got)
+		t.Fatalf("dev member projects mismatch: %v", got)
 	}
 	if got := s.MemberProjectIDs(outsider.ID); len(got) != 0 {
-		t.Fatalf("outsider 无成员项目: %v", got)
+		t.Fatalf("outsider has no member projects: %v", got)
 	}
 	// Free-text role normalization (the legacy Chinese architect role key → owner)
 	if role := s.projectRoleOf(arch.ID, projID); role != "owner" {
-		t.Fatalf("自由文本角色应归一为 owner: %q", role)
+		t.Fatalf("a free-text role should normalize to owner: %q", role)
 	}
 }
 
@@ -130,30 +130,30 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 	// projects no longer visible — the maintainer org:write overlay stopped applying when projects/repos/databases
 	// moved to the materials domain (sidebar IA spec §3: scope=global + material:write; dev denied per spec D4).
 	if has(devMenus, "llm") || has(devMenus, "plugins") || has(devMenus, "org") || has(devMenus, "audit") {
-		t.Fatalf("dev 不应见系统级设置页: %+v", devMenus)
+		t.Fatalf("dev should not see the system settings page: %+v", devMenus)
 	}
 	// Read-only visibility ruling (2026-11-19): the materials rows dropped to feature:read — dev
 	// now SEES all three read-only (page writes stay material:write-gated; D4's narrowing concern
 	// moved from menu visibility to the write gates).
 	for _, k := range []string{"projects", "repos", "databases"} {
 		if !has(devMenus, k) {
-			t.Fatalf("dev 应见物料菜单 %s（只读可见, 2026-11-19 裁决）: %+v", k, devMenus)
+			t.Fatalf("dev should see the material menu %s (read-only visible, 2026-11-19 decision): %+v", k, devMenus)
 		}
 	}
 	// sidebar IA spec D2: dashboard disabled in the registry → invisible to everyone.
 	// S6 (spec §4): pipelines joins it — the list page redirects to the tasks page (2026-11-20).
 	if has(devMenus, "dashboard") || has(devMenus, "pipelines") {
-		t.Fatalf("dashboard/pipelines 已下线（enabled=false, spec D2/§4）: %+v", devMenus)
+		t.Fatalf("dashboard/pipelines are retired (enabled=false, spec D2/section 4): %+v", devMenus)
 	}
 	for _, k := range []string{"sprints", "features", "system-requirements", "tasks", "test-cases", "releases", "chat", "workflows", "implementation", "apis", "probes", "knowledge-base"} {
 		if !has(devMenus, k) {
-			t.Fatalf("dev 应见 %s: %+v", k, devMenus)
+			t.Fatalf("dev should see %s: %+v", k, devMenus)
 		}
 	}
 	// Template management (2026-11-20 spec D2): the templates menu now rides
 	// template:write — a plain development member no longer sees it (leads do).
 	if has(devMenus, "templates") {
-		t.Fatalf("dev 不应见 templates（template:write 收口, 2026-11-20）: %+v", devMenus)
+		t.Fatalf("dev should not see templates (template:write tightened, 2026-11-20): %+v", devMenus)
 	}
 	// main.dev in-group ordering (2026-11-20 IA: system-requirements → tasks → implementation)
 	devOrder := []string{"system-requirements", "tasks", "implementation"}
@@ -162,7 +162,7 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 		for _, m := range devMenus {
 			if m.Key == k && m.Group == "main.dev" {
 				if m.Sort <= last {
-					t.Fatalf("main.dev 顺序不符: %s sort=%d (prev=%d)", k, m.Sort, last)
+					t.Fatalf("main.dev order mismatch: %s sort=%d (prev=%d)", k, m.Sort, last)
 				}
 				last = m.Sort
 			}
@@ -173,10 +173,10 @@ func TestVisibleMenusScopeBranch(t *testing.T) {
 	// concern moved from menu visibility to the page-level material:write gates).
 	archMenus, _ := s.VisibleMenus(arch)
 	if !has(archMenus, "audit") || has(archMenus, "llm") || has(archMenus, "plugins") {
-		t.Fatalf("arch 菜单不符（应见审计/不见大模型插件）: %+v", archMenus)
+		t.Fatalf("arch menu mismatch (should see audit, should not see LLM plugins): %+v", archMenus)
 	}
 	if !has(archMenus, "repos") {
-		t.Fatalf("arch 应见 repos（只读可见, 2026-11-19 裁决）: %+v", archMenus)
+		t.Fatalf("arch should see repos (read-only visible, 2026-11-19 decision): %+v", archMenus)
 	}
 }
 
@@ -196,22 +196,22 @@ func TestMaterialWriteDomain(t *testing.T) {
 	admin, _ := s.CreateUser("root@x", "root", "p", true, nil, model.CredentialStateNormal)
 
 	if !s.Allowed(padmin, "material:write") {
-		t.Fatal("project_admin 应允许 material:write")
+		t.Fatal("project_admin should allow material:write")
 	}
 	if s.Allowed(dev, "material:write") {
-		t.Fatal("development 应拒绝 material:write（spec D4 有意收窄）")
+		t.Fatal("development should reject material:write (intentionally narrowed by spec D4)")
 	}
 	if !s.Allowed(admin, "material:write") {
-		t.Fatal("admin bypass 应允许 material:write")
+		t.Fatal("admin bypass should allow material:write")
 	}
 	// project_admin is a plain materials owner: it does not inherit the sysadmin-level actions
 	if s.Allowed(padmin, "org:write") || s.Allowed(padmin, "matrix:write") {
-		t.Fatal("project_admin 不应获得 org/matrix 系统级动作")
+		t.Fatal("project_admin should not get org/matrix system-level actions")
 	}
-	// builtin group seeded (English display baseline; zh name 项目管理 comes from the frontend dictionary, Task S4)
+	// builtin group seeded (English display baseline; the zh name for project management comes from the frontend dictionary, Task S4)
 	var g model.Group
 	if err := s.DB().Where("name = ?", "project_admin").First(&g).Error; err != nil {
-		t.Fatalf("groups_ 缺 project_admin: %v", err)
+		t.Fatalf("groups_ missing project_admin: %v", err)
 	}
 	if g.Display != "Project Admin" {
 		t.Fatalf("project_admin display = %q, want %q", g.Display, "Project Admin")
@@ -226,7 +226,7 @@ func TestMaterialWriteDomain(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("project_admin 应见物料菜单 %s: %+v", k, pMenus)
+			t.Fatalf("project_admin should see the material menu %s: %+v", k, pMenus)
 		}
 	}
 }
@@ -246,44 +246,44 @@ func TestKBWriteDomain(t *testing.T) {
 	} {
 		var e model.RoleMatrixEntry
 		if err := s.DB().Where("role = ? AND action = ?", role, "kb:write").First(&e).Error; err != nil {
-			t.Fatalf("缺行 %s kb:write: %v", role, err)
+			t.Fatalf("missing row %s kb:write: %v", role, err)
 		}
 		if e.Allowed != want {
-			t.Fatalf("%s kb:write 应为 %v（实际 %v）", role, want, e.Allowed)
+			t.Fatalf("%s kb:write should be %v (got %v)", role, want, e.Allowed)
 		}
 	}
 	// Overlay rows (§5.2): owner/maintainer both carry kb:write=true.
 	for _, role := range []string{"owner", "maintainer"} {
 		var m model.ProjectRoleMatrix
 		if err := s.DB().Where("project_role = ? AND action = ?", role, "kb:write").First(&m).Error; err != nil {
-			t.Fatalf("overlay 缺行 %s kb:write: %v", role, err)
+			t.Fatalf("overlay missing row %s kb:write: %v", role, err)
 		}
 		if !m.Allowed {
-			t.Fatalf("overlay %s kb:write 应为 true", role)
+			t.Fatalf("overlay %s kb:write should be true", role)
 		}
 	}
 
 	// Behavior: admin bypasses everything.
 	if !s.AllowedWithProject(admin, "kb:write", 0) {
-		t.Fatal("admin 应允许 kb:write")
+		t.Fatal("admin should allow kb:write")
 	}
 	// rbacFixture puts dev in P1 as maintainer and arch as owner — the overlay widens kb:write
 	// to their own project only (dev keeps global kb:write=false, so projectID=0 stays denied).
 	if !s.AllowedWithProject(dev, "kb:write", projID) {
-		t.Fatal("maintainer 叠加应放宽 kb:write 到本项目")
+		t.Fatal("maintainer overlay should widen kb:write for this project")
 	}
 	if !s.AllowedWithProject(arch, "kb:write", projID) {
-		t.Fatal("owner 叠加应放宽 kb:write 到本项目")
+		t.Fatal("owner overlay should widen kb:write for this project")
 	}
 	if s.AllowedWithProject(dev, "kb:write", otherID) {
-		t.Fatal("非成员项目不得放行 kb:write")
+		t.Fatal("a non-member project must not pass kb:write")
 	}
 	if s.AllowedWithProject(dev, "kb:write", 0) {
-		t.Fatal("无项目上下文时叠加不生效（全局 kb:write=false 应拒绝）")
+		t.Fatal("overlay has no effect without project context (global kb:write=false should reject)")
 	}
 	// Non-member outsider cannot borrow the overlay.
 	if s.AllowedWithProject(outsider, "kb:write", projID) {
-		t.Fatal("非成员不得借叠加 kb:write")
+		t.Fatal("a non-member must not borrow the overlay for kb:write")
 	}
 }
 
@@ -298,10 +298,10 @@ func TestSeedDevReadonlyByDefault(t *testing.T) {
 	for _, action := range []string{"prd:write", "testcase:write", "kb:write"} {
 		var e model.RoleMatrixEntry
 		if err := s.DB().Where("role = ? AND action = ?", "development", action).First(&e).Error; err != nil {
-			t.Fatalf("缺行 %s: %v", action, err)
+			t.Fatalf("missing row %s: %v", action, err)
 		}
 		if e.Allowed {
-			t.Fatalf("development %s 应为 false", action)
+			t.Fatalf("development %s should be false", action)
 		}
 	}
 }

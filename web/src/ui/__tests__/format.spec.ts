@@ -28,29 +28,29 @@ describe('fmtDate', () => {
 })
 
 describe('fmtWaitSeconds (C3 ladder)', () => {
-  it('<10s → 刚刚 (negative input clamps to 0)', () => {
+  it('<10s -> just now (negative input clamps to 0)', () => {
     expect(fmtWaitSeconds(-5)).toBe('刚刚')
     expect(fmtWaitSeconds(0)).toBe('刚刚')
     expect(fmtWaitSeconds(9)).toBe('刚刚')
     expect(fmtWaitSeconds(1.9)).toBe('刚刚') // floors to 1
   })
 
-  it('10..59s → n 秒', () => {
+  it('10..59s -> n seconds', () => {
     expect(fmtWaitSeconds(10)).toBe('10 秒')
     expect(fmtWaitSeconds(59)).toBe('59 秒')
   })
 
-  it('60s..1h → n 分钟', () => {
+  it('60s..1h -> n minutes', () => {
     expect(fmtWaitSeconds(60)).toBe('1 分钟')
     expect(fmtWaitSeconds(3599)).toBe('59 分钟')
   })
 
-  it('1h..24h → n 小时', () => {
+  it('1h..24h -> n hours', () => {
     expect(fmtWaitSeconds(3600)).toBe('1 小时')
     expect(fmtWaitSeconds(86399)).toBe('23 小时')
   })
 
-  it('≥24h → n 天', () => {
+  it('>=24h -> n days', () => {
     expect(fmtWaitSeconds(86400)).toBe('1 天')
     expect(fmtWaitSeconds(90000)).toBe('1 天')
     expect(fmtWaitSeconds(172800)).toBe('2 天')
@@ -67,7 +67,7 @@ describe('waitOverdue (≥24h warning threshold)', () => {
 })
 
 // Bilingual ladder (review #4 2026-11-15): fmtWaitSeconds hardcoded Chinese — en-US
-// Dashboards rendered "Waited 5 分钟". The en mirror follows labels.ts' isEN pattern.
+// Dashboards rendered a localized "Waited 5 minutes". The en mirror follows the isEN pattern in labels.ts.
 import { i18n } from '../../i18n'
 
 describe('fmtWaitSeconds en-US branch', () => {

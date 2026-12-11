@@ -53,7 +53,7 @@ function expectSinceNear(actual: unknown, expectedMs: number) {
 }
 
 describe('Audit — server-side since quick chips (platform hardening T5)', () => {
-  it('renders the four chips (全部/今天/近 7 天/近 30 天); the range select is gone', async () => {
+  it('renders the four chips (all/today/last 7 days/last 30 days); the range select is gone', async () => {
     const w = mountPage()
     await flushPromises()
     for (const text of ['全部', '今天', '近 7 天', '近 30 天']) {
@@ -71,7 +71,7 @@ describe('Audit — server-side since quick chips (platform hardening T5)', () =
     expect(w.text()).toContain('3') // filterScope count over the loaded 3 rows
   })
 
-  it('近 7 天 refetches with since ≈ now-7d; 近 30 天 with since ≈ now-30d; 今天 with since = local midnight', async () => {
+  it('last 7 days refetches with since ~ now-7d; last 30 days with since ~ now-30d; today with since = local midnight', async () => {
     const w = mountPage()
     await flushPromises()
     await chip(w, '近 7 天').trigger('click')
@@ -90,7 +90,7 @@ describe('Audit — server-side since quick chips (platform hardening T5)', () =
     expectSinceNear(lastParams().since, new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime())
   })
 
-  it('switching back to 全部 refetches without since', async () => {
+  it('switching back to all refetches without since', async () => {
     const w = mountPage()
     await flushPromises()
     await chip(w, '近 7 天').trigger('click')

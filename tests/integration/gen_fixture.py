@@ -124,15 +124,15 @@ TINY_PNG = bytes.fromhex(
 
 PRD_MD = """# 集成夹具 PRD — 登录与余额查询(SENTIA-IT-FIXTURE)
 
-## 登录模块
+## Login module
 - 支持手机号验证码登录,验证码 6 位数字,120 秒有效
 - 连续 5 次失败锁定 15 分钟
 
-## 余额查询
+## Balance query
 - 按账户 ID 查询实时余额,P99 < 200ms
 - 多币种:CNY/USD/HKD
 
-## 验收标准
+## Acceptance criteria
 - 缓存命中与回源结果一致
 """
 

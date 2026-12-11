@@ -75,7 +75,7 @@ beforeEach(() => {
 })
 
 describe('PlanTab', () => {
-  it('view mode: pre shows artifacts.plan; empty plan falls back to （暂无）', () => {
+  it('view mode: pre shows artifacts.plan; empty plan falls back to the empty placeholder', () => {
     const has = mountTab()
     expect(has.w.find('pre').text()).toBe('# 既有 plan v1')
     const empty = mountTab({ plan: '' })

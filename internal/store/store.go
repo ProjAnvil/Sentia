@@ -674,7 +674,7 @@ func (s *Store) SeedGroupsOnly() error {
 // meta(design children + materials children incl. knowledge-base). Materials rows drop to feature:read
 // (read-only visibility ruling: menus stay visible without write permission; pages keep their write gates).
 // Rows upsert on the key: an existing database converges to the built-in groups/sorts/enabled on restart
-// (spec §13 "sys_rbac_menus 迁移幂等"); repeated runs change nothing.
+// (spec section 13 "sys_rbac_menus migration idempotency"); repeated runs change nothing.
 // Labels stay the DB English baseline — zh names come from the frontend menuLabel dictionary (Task S4).
 func (s *Store) SeedMenuRegistryOnly() error {
 	menus := []model.MenuRegistry{

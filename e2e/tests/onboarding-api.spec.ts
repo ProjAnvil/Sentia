@@ -32,7 +32,7 @@ test.describe('onboarding credential API', () => {
         data: { email, name: 'API Dev', groups: ['development'], is_admin: false, generate_password: true },
       })
       expect(created.status()).toBe(200)
-      // 信封批次（2026-11-17）：实体载荷在 .data
+      // Envelope batch (2026-11-17): entity payload is under .data
       const body = (await created.json()).data
       expect(body.initial_password).toMatch(MNEMONIC)
       expect(body.credential_state).toBe('init')

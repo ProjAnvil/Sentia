@@ -1,31 +1,31 @@
-// SCV P1a Task 6（e2e 回归）：扫描体验契约 —— 无引擎降级路径、progress 端点 idle 语义、
-// 强制重建确认流、增量跳过中性呈现、门控的 SCV partial-success 呈现（E2E_SCV=1，路由 mock）。
+// SCV P1a Task 6 (e2e regression): scan experience contract; the no-engine degradation path, progress endpoint idle semantics,
+// force-rebuild confirm flow, neutral presentation of incremental skip, gated SCV partial-success presentation (E2E_SCV=1, route mock).
 //
-// 环境事实（task-6 brief + 源码核对）：
-// - e2e webServer（playwright.config.ts）从源码构建、独立数据目录，环境里既无 scv 二进制也无
-//   <scvHome>/perception/perceive.py —— runScvStructure 恒返回 {"available":false}，即每个扫描轮
-//   都是「native 成功 + scv 降级」的 partial-success 形状（server.go runScvStructure / scvrun.Available）。
-// - page.request 不共享浏览器 localStorage 的 Bearer token，鉴权头必须 authHeaders 手工附加（项目既有坑）。
-// - demo 预置仓库（internal/demo initGit）是各带一次提交的真实 git 仓库；但为了让降级/跳过两条路径对
-//   reuseExistingServer（宿主机遗留 8399 实例携带历史扫描状态）免疫，这两条路径都用 POST /repos 现注册的
-//   本地目录仓库造数：注册会触发一次后台 auto-perception，先用 progress 端点等它到 terminal 再发起本用例
-//   自己的扫描，两轮互不重叠；用例末尾 DELETE /repos 清理，不污染后续用例/后续运行的仓库列表。
-//   - 降级路径用非 git 目录（head 恒 ""→ repoSenseSkip 永假，每轮增量都真跑 native 链）；
-//   - 跳过路径复制 demo 的 loan 桩仓库（自带 .git 与一次提交，无需依赖 git 二进制），auto-perception
-//     已写回 LastHead，随后的增量轮 repoSenseSkip 命中 → skipped:true。
+// environment facts (task-6 brief + source check):
+// - the e2e webServer (playwright.config.ts) builds from source with an isolated data dir; the environment has neither the scv binary nor
+//   <scvHome>/perception/perceive.py; runScvStructure always returns {"available":false}, so every scan round
+//    is a "native success + scv degradation" partial-success shape (server.go runScvStructure / scvrun.Available).
+// - page.request does not share the browser localStorage Bearer token, so authHeaders must be attached manually (known project pitfall).
+// - demo seeded repos (internal/demo initGit) are real git repos with one commit each; but to make the degraded/skip paths immune to
+//   reuseExistingServer (a leftover 8399 instance on the host carries historical scan state); both paths use freshly registered POST /repos
+//    local directory repo fixtures: registration triggers one background auto-perception; wait on the progress endpoint until terminal before starting this case
+//    its own scan, so the two rounds do not overlap; DELETE /repos cleanup at case end avoids polluting later cases / later runs.
+//   - the degraded path uses a non-git directory (head always empty -> repoSenseSkip never true, every incremental round really runs the native chain);
+//   - the skip path copies the demo loan stub repo (ships .git and one commit, no git binary dependency); auto-perception
+//      LastHead has been written back, so the following incremental round hits repoSenseSkip.
 import { test, expect, type Page, type Locator } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { login, ADMIN, authHeaders, expectToast, unwrap, wrapped } from './helpers'
 
-// fixture 根目录：刻意用短路径（demo 行的 .e2e-data/... 同量级）。曾用 os.tmpdir() 的
-// /var/folders/... 长路径——Repos 行「地址 / 路径」列的截断布局会被撑穿，URL span 反而盖住
-// 行尾「感知索引」按钮的点击点（e2e 实测），短路径与既有 demo 行表现一致。
+// fixture root directory: deliberately short (same order of magnitude as the demo .e2e-data/... path). An earlier os.tmpdir()
+// /var/folders/... long path; the Repos row "address / path" column truncation layout gets blown out and the URL span covers
+// click point of the "Perception index" button at row end (measured in e2e); short paths behave like existing demo rows.
 const FIXTURE_ROOT = '/tmp/sentia-scv-e2e'
 
-// 注册一个本地路径仓库（ADMIN 持 material:write + entity:write），并等注册触发的后台
-// auto-perception 到 terminal（done/skipped；failed 会一直轮询到超时——fixture 坏了应当响亮失败）。
-// 轮询失败时先回收注册残留再原样抛出（清理也不可掩盖原始失败）。
+// register a local path repo (ADMIN holds material:write + entity:write), and wait for the background
+// auto-perception reaches terminal (done/skipped; failed polls until timeout; a broken fixture should fail loudly).
+// on polling failure, reclaim registration leftovers first, then rethrow unchanged (cleanup must not hide the original failure).
 async function registerRepo(page: Page, headers: Record<string, string>, name: string, url: string) {
   const resp = await page.request.post('/api/repos', { headers, data: { name, url, description: 'SCV P1a e2e fixture' } })
   expect(resp.status()).toBe(200)
@@ -45,9 +45,9 @@ async function registerRepo(page: Page, headers: Record<string, string>, name: s
   return repo
 }
 
-// fixture 清理（onboarding.spec cleanupNonAdmins 先例）：在 finally 里执行，断言中途失败也不把
-// 注册残留 / 临时目录泄给共享 server 的后续用例或后续运行。DELETE 状态只在用例体已通过时校验
-// （2xx；清理失败不得掩盖原始失败），失败路径仅 console.warn。
+// fixture cleanup (onboarding.spec cleanupNonAdmins precedent): run in finally, so a mid-assertion failure does not leak
+// registration leftovers / temp dirs leaking to later cases or later runs on the shared server. DELETE status is checked only when the case body passed
+// (2xx; cleanup failure must not hide the original failure), failure path only console.warn.
 async function cleanupFixture(page: Page, headers: Record<string, string>, repoId: number, dir: string, passed: boolean) {
   fs.rmSync(dir, { recursive: true, force: true })
   const del = await page.request.delete(`/api/repos/${repoId}`, { headers })
@@ -58,7 +58,7 @@ async function cleanupFixture(page: Page, headers: Record<string, string>, repoI
   }
 }
 
-// UI 点「感知索引」发起一次扫描，返回该 POST 的响应体（响应是终态的唯一事实源，spec §4）
+// UI click "Perception index" starts one scan and returns that POST response body (the response is the only source of truth for the terminal state, spec section 4)
 async function scanViaUi(page: Page, repoId: number, row: Locator) {
   const respP = page.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/repos/${repoId}/scan`,
@@ -72,7 +72,7 @@ async function scanViaUi(page: Page, repoId: number, row: Locator) {
 test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
   test('默认降级路径：扫描成功 → scv.available:false + 行内 muted 引擎未安装行 + 无 error toast', async ({ page }) => {
     await login(page, ADMIN)
-    // 非 git 目录仓库：head 恒 ""，增量轮也走完整 native 链 → done 终态 + scv 降级段
+    // non-git directory repo: head is always empty, so the incremental round also runs the full native chain -> done terminal + scv degradation segment
     const dir = `${FIXTURE_ROOT}/degrade-${Date.now()}`
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'README.md'), '# scv e2e degrade fixture\n')
@@ -87,21 +87,21 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     let passed = false
     try {
       const body = await scanViaUi(page, repo.id, row)
-      // 成功 toast 只活数秒（role=status）：先于行内 DOM 细节断言抓取（与门控用例同序）
+      // The success toast lives only a few seconds (role=status): capture it before inline DOM assertions (same order as the gated case)
       await expectToast(page, /已感知 \d+ 个文件/)
-      // partial-success 契约（spec 1.1）：native 链成功 + scv 段恰好是 {available:false}
+      // partial-success contract (spec 1.1): the native chain succeeds + the scv segment is exactly {available:false}
       expect(body.skipped).toBe(false)
       expect(body.scv).toEqual({ available: false })
 
-      // 行内 done 呈现：完成摘要 + muted「结构图未生成（SCV 引擎未安装）」行；无 error 段、无重试矩阵
+      // Inline done presentation: completion summary + muted "structure graph not generated (SCV engine not installed)" line; no error section, no retry matrix
       const status = row.locator(`[data-testid="repo-scan-status-${repo.id}"]`)
       await expect(status).toHaveAttribute('data-state', 'done')
       await expect(row.getByText('结构图未生成（SCV 引擎未安装）；文件索引与代码档案已照常生成')).toBeVisible()
       await expect(row.locator(`[data-testid="repo-scan-error-${repo.id}"]`)).toHaveCount(0)
-      // 降级轮不产出结构图 → D-2 徽章（fresh/stale 才渲染）不出现（徽章可访问名复用 graph.state* 文案，D3 去-testid）
+      // The degraded round produces no structure graph, so the D-2 badge does not appear (only fresh/stale render; the badge accessible name reuses graph.state* copy, D3 removed testids)
       await expect(row.locator('[aria-label="结构图已生成并与最新感知同步"]')).toHaveCount(0)
       await expect(row.locator('[aria-label="结构图落后于最新感知，重新执行感知索引可更新"]')).toHaveCount(0)
-      // 页面无任何 [role=alert]（无 error toast，降级不是失败）
+      // The page has no [role=alert] (no error toast; degradation is not failure)
       await expect(page.locator('[role="alert"]')).toHaveCount(0)
       passed = true
     } finally {
@@ -143,7 +143,7 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     const row = page.locator('table tbody tr', { hasText: 'risk' }).first()
     await expect(row).toBeVisible()
 
-    // 拦截该行 scan POST（glob 无尾通配，/scan/progress GET 不会命中），放行真实请求并记录请求体
+    // intercept that row scan POST (glob without trailing wildcard, so /scan/progress GET does not match), pass the real request and record its body
     const bodies: unknown[] = []
     await page.route(`**/api/repos/${repo.id}/scan`, async (route) => {
       bodies.push(route.request().postDataJSON())
@@ -152,23 +152,23 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
 
     const openForceDialog = async () => {
       await row.getByRole('button', { name: '更多操作' }).click()
-      // D3 去-testid：菜单项可访问名带行上下文（scv.forceActionAria），与行内 retry-force（裸「强制重建」）区分
+      // D3 removed testids: the menu item accessible name carries row context (scv.forceActionAria), distinct from the inline retry-force label
       await row.getByRole('button', { name: `强制重建 ${repo.name}` }).click()
       const dialog = page.locator('dialog.modal[open]')
       await expect(dialog).toBeVisible()
-      // 危险确认：文案点名「忽略增量跳过」+ 确认键为 danger 色（kb.regenConfirm 先例）
+      // Danger confirmation: the copy names the bypass of incremental skip + the confirm key uses the danger tone (kb.regenConfirm precedent)
       await expect(dialog).toContainText('忽略增量跳过')
       await expect(dialog.getByRole('button', { name: '强制重建' })).toHaveClass(/btn-error/)
       return dialog
     }
 
-    // 取消路径：弹窗关闭且不发起任何 scan 请求
+    // cancel path: dialog closes and no scan request is sent
     const dialog = await openForceDialog()
     await dialog.getByRole('button', { name: '取消' }).click()
     await expect(page.locator('dialog.modal[open]')).toHaveCount(0)
     expect(bodies).toEqual([])
 
-    // 确认路径：POST /repos/:id/scan 体携带 force:true（增量跳过被绕过），扫描真实完成
+    // confirm path: POST /repos/:id/scan body carries force:true (incremental skip bypassed), scan actually completes
     const dialog2 = await openForceDialog()
     await dialog2.getByRole('button', { name: '强制重建' }).click()
     await expect.poll(() => bodies.length, { message: '确认后应发出 force 扫描请求' }).toBe(1)
@@ -178,8 +178,8 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
 
   test('增量跳过：HEAD 无变化的增量轮 → skipped 中性呈现（绝无 [role=alert]）', async ({ page }) => {
     await login(page, ADMIN)
-    // 复制 demo 的 loan 桩仓库（真实 git 仓库 + 一次提交，免去对 git 二进制的依赖）；
-    // 注册后的 auto-perception 已把 LastHead 写回为该 HEAD → 随后的增量轮 repoSenseSkip 命中
+    // copy the demo loan stub repo (a real git repo + one commit, so no dependency on the git binary);
+    // the auto-perception after registration wrote LastHead back to that HEAD, so the following incremental round hits repoSenseSkip
     const src = path.resolve('.e2e-data/demo-repos/loan')
     const dir = `${FIXTURE_ROOT}/skip-${Date.now()}`
     fs.cpSync(src, dir, { recursive: true })
@@ -193,18 +193,18 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     let passed = false
     try {
       const body = await scanViaUi(page, repo.id, row)
-      // 中性 info toast 只活数秒（role=status）：先于行内 DOM 细节断言抓取（与门控用例同序）
+      // The neutral info toast lives only a few seconds (role=status): capture it before inline DOM assertions (same order as the gated case)
       await expectToast(page, '内容无变更，本次感知已跳过')
-      // 外层跳过（A2-2）：HEAD 未变 + 已有索引 → native 链跳过；scv 段照跑（无引擎 → available:false）
+      // Outer skip (A2-2): HEAD unchanged + existing index -> the native chain is skipped; the scv segment still runs (no engine -> available:false)
       expect(body.skipped).toBe(true)
       expect(body.scv).toEqual({ available: false })
 
-      // skipped 属成功家族的中性呈现：ghost 徽章 + 说明 + 强制重建逃生口链接，不用 alert 样式
+      // skipped is a neutral presentation in the success family: ghost badge + explanation + force-rebuild escape link, no alert styling
       const status = row.locator(`[data-testid="repo-scan-status-${repo.id}"]`)
       await expect(status).toHaveAttribute('data-state', 'skipped')
       await expect(row.getByText('内容无变更，文件索引与结构图均为最新')).toBeVisible()
       await expect(row.locator(`[data-testid="repo-scan-retry-force-${repo.id}"]`)).toBeVisible()
-      // 行内与页面均无 [role=alert]
+      // Neither the row nor the page has [role=alert]
       await expect(status.locator('[role="alert"]')).toHaveCount(0)
       await expect(page.locator('[role="alert"]')).toHaveCount(0)
       passed = true
@@ -213,11 +213,11 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     }
   })
 
-  // 门控用例（brief 第 5 条）：E2E_SCV=1 才跑。webServer env 注入真实引擎不可行（playwright
-  // webServer 的 env 传递受限），改为路由拦截把 POST /repos/:id/scan fulfill 成带
-  // scv.error.code=SCV_ENV_INCOMPLETE 的 partial-success 体 —— 钉的是 UI 呈现契约
-  // （ScanStatusInline 的 retry 矩阵 / env 入口 / partialNote），不是引擎本身。路由只匹配
-  // 单个仓库的 scan 端点、且 Playwright 路由随页面销毁，不会泄入其他用例。
+  // gated case (brief item 5): runs only with E2E_SCV=1. Injecting a real engine into the webServer env is not feasible (playwright
+  // webServer env injection is limited), so use route interception to fulfill POST /repos/:id/scan with a
+  // scv.error.code=SCV_ENV_INCOMPLETE partial-success body; this pins the UI presentation contract
+  // (ScanStatusInline retry matrix / env entry / partialNote), not the engine itself. The route matches only
+  // the scan endpoint of a single repo, and Playwright routes die with the page, so they do not leak into other cases.
   test('SCV_ENV_INCOMPLETE partial-success：成功 toast 家族 + data-code + env 入口 + 无重试', async ({ page }) => {
     test.skip(!process.env.E2E_SCV, '门控：设 E2E_SCV=1 运行（路由 mock 的 SCV-present 呈现契约）')
     await login(page, ADMIN)
@@ -244,13 +244,13 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     await page.route(`**/api/repos/${repo.id}/scan`, (route) => route.fulfill({ json: wrapped(mockBody) }))
 
     await row.getByRole('button', { name: '感知索引' }).click()
-    // partial success 属成功家族：成功 toast 照发（role=status），done 终态
+    // partial success belongs to the success family: a success toast is still sent (role=status), done is terminal
     await expectToast(page, /已感知 12 个文件/)
     const status = row.locator(`[data-testid="repo-scan-status-${repo.id}"]`)
     await expect(status).toHaveAttribute('data-state', 'done')
     await expect(row.getByText('已完成：12 个文件，HEAD e2escvmo')).toBeVisible()
-    // 失败段契约：data-code + code 文案 + partialNote + env 跳转入口；SCV_ENV_INCOMPLETE 的
-    // retry 矩阵为「无重试」（环境未修好前重试不可能成功）
+    // failure-section contract: data-code + code copy + partialNote + env jump entry; for SCV_ENV_INCOMPLETE the
+    // the retry matrix is "no retry" (retry cannot succeed before the environment is fixed)
     const err = row.locator(`[data-testid="repo-scan-error-${repo.id}"]`)
     await expect(err).toHaveAttribute('data-code', 'SCV_ENV_INCOMPLETE')
     await expect(err).toContainText('SCV 运行环境不完整')
@@ -258,13 +258,13 @@ test.describe('SCV P1a 扫描体验（无引擎环境）', () => {
     await expect(row.locator(`[data-testid="repo-scan-retry-env-${repo.id}"]`)).toBeVisible()
     await expect(row.locator(`[data-testid="repo-scan-retry-${repo.id}"]`)).toHaveCount(0)
     await expect(row.locator(`[data-testid="repo-scan-retry-force-${repo.id}"]`)).toHaveCount(0)
-    // 唯一的 [role=alert] 是行内失败段本身——不得再叠加 error toast
+    // the only [role=alert] is the inline failure section itself; no error toast may be added
     await expect(page.locator('[role="alert"]')).toHaveCount(1)
 
-    // 第二组合（final review）：外层 native skip × 引擎失败 —— 周期轮的 SCV_ENV_INCOMPLETE
-    // 稳态。skipped:true 不得吞掉 scv.error：后注册的路由先匹配，同一行再触发一次扫描，
-    // 断言仍落 done/partial-success 家族（data-state=done + data-code + env 入口 + 无重试），
-    // 而不是中性的「均为最新」跳过呈现。
+    // second combination (final review): outer native skip x engine failure; SCV_ENV_INCOMPLETE for the periodic round
+    // steady state. skipped:true must not swallow scv.error: the later-registered route matches first, then trigger one more scan on the same row,
+    // assertions still land in the done/partial-success family (data-state=done + data-code + env entry + no retry),
+    // rather than the neutral "all up to date" skip presentation.
     const skipErrBody = {
       files: 7,
       head: 'e2escvmockhead0000000000000000',

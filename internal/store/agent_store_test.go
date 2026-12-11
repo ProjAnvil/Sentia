@@ -47,7 +47,7 @@ func TestAppendEventSeqMonotonic(t *testing.T) {
 		t.Fatal(err)
 	}
 	if seq != 1 {
-		t.Fatalf("跨管道 seq 应各自从 1 起, got %d", seq)
+		t.Fatalf("seq should start from 1 per pipeline, got %d", seq)
 	}
 
 	evts, err := s.ListEventsAfter(p1.ID, 2, 10)
@@ -55,7 +55,7 @@ func TestAppendEventSeqMonotonic(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(evts) != 1 || evts[0].Seq != 3 || evts[0].Channel != "agent" {
-		t.Fatalf("ListEventsAfter(2) 应只回第 3 条, got %+v", evts)
+		t.Fatalf("ListEventsAfter(2) should return only the third event, got %+v", evts)
 	}
 
 	limited, err := s.ListEventsAfter(p1.ID, 0, 2)
@@ -63,7 +63,7 @@ func TestAppendEventSeqMonotonic(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(limited) != 2 || limited[0].Seq != 1 || limited[1].Seq != 2 {
-		t.Fatalf("limit=2 应回 seq 1,2, got %+v", limited)
+		t.Fatalf("limit=2 should return seq 1,2, got %+v", limited)
 	}
 }
 
@@ -79,10 +79,10 @@ func TestClaimPipelineOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if first == nil || first.ID != p1.ID {
-		t.Fatalf("首次认领应得最小 id %d, got %+v", p1.ID, first)
+		t.Fatalf("first claim should get the smallest id %d, got %+v", p1.ID, first)
 	}
 	if first.Status != "dispatching" || first.StartedAt.IsZero() {
-		t.Fatalf("认领后应 dispatching 且 started_at 非零: %+v", first)
+		t.Fatalf("after claim, should be dispatching with a nonzero started_at: %+v", first)
 	}
 
 	second, err := s.ClaimPipeline("runner-2")
@@ -90,7 +90,7 @@ func TestClaimPipelineOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if second == nil || second.ID != p2.ID {
-		t.Fatalf("第二次认领应得 %d, got %+v", p2.ID, second)
+		t.Fatalf("second claim should get %d, got %+v", p2.ID, second)
 	}
 
 	third, err := s.ClaimPipeline("runner-1")
@@ -98,7 +98,7 @@ func TestClaimPipelineOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if third != nil {
-		t.Fatalf("无候选应返回 nil, got %+v", third)
+		t.Fatalf("no candidates should return nil, got %+v", third)
 	}
 }
 
@@ -110,12 +110,12 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 	db := s.DB()
 	p := mustPipeline(t, s, "queued")
 	if p.CreatedAt.IsZero() {
-		t.Fatal("CreatePipeline 应写 created_at")
+		t.Fatal("CreatePipeline should write created_at")
 	}
 	var taskN int64
 	db.Model(&model.AgentPipelineTask{}).Where("pipeline_id = ?", p.ID).Count(&taskN)
 	if taskN != 1 {
-		t.Fatalf("CreatePipeline 应连同 task 行一起建, got %d 行", taskN)
+		t.Fatalf("CreatePipeline should create the task row too, got %d rows", taskN)
 	}
 
 	claimed, err := s.ClaimPipeline("runner-1")
@@ -123,7 +123,7 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if claimed == nil || claimed.ID != p.ID {
-		t.Fatalf("认领应得本条流水线, got %+v", claimed)
+		t.Fatalf("claim should get this pipeline, got %+v", claimed)
 	}
 
 	for _, st := range []string{"coding", "testing", "reporting"} {
@@ -150,13 +150,13 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "waiting_review" || got.Stage != "reporting" || got.Error != "" {
-		t.Fatalf("waiting_review 后 status/stage/error 不符: %+v", got)
+		t.Fatalf("after waiting_review, status/stage/error mismatch: %+v", got)
 	}
 	if got.SessionID != "sess-9" || got.HeartbeatAt.IsZero() {
-		t.Fatalf("session/heartbeat 未落库: %+v", got)
+		t.Fatalf("session/heartbeat not persisted: %+v", got)
 	}
 	if got.TestReport != `{"pass":1}` || got.DiffStat == "" || !got.Pushed {
-		t.Fatalf("SavePipelineResult 未落库: %+v", got)
+		t.Fatalf("SavePipelineResult did not persist: %+v", got)
 	}
 
 	// Review approved: success + review fields + finished_at
@@ -168,14 +168,14 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "success" || got.FinishedAt.IsZero() {
-		t.Fatalf("审核通过应 success 且 finished_at 非零: %+v", got)
+		t.Fatalf("approval should be success with a nonzero finished_at: %+v", got)
 	}
 	if got.ReviewComment != "LGTM" || got.ReviewBy != "alice" {
-		t.Fatalf("review 字段未落库: %+v", got)
+		t.Fatalf("review fields not persisted: %+v", got)
 	}
 	// Reviewing again after leaving waiting_review should error
 	if err := s.ReviewPipeline(p.ID, false, "重审", "bob"); err == nil {
-		t.Fatal("非 waiting_review 再审核应报错")
+		t.Fatal("a second review of a non-waiting_review run should fail")
 	}
 
 	// Rejection path: waiting_review → rejected
@@ -191,7 +191,7 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got2.Status != "rejected" || got2.FinishedAt.IsZero() || got2.ReviewBy != "bob" {
-		t.Fatalf("驳回应 rejected + finished_at + review 字段: %+v", got2)
+		t.Fatalf("rejection should be rejected + finished_at + review fields: %+v", got2)
 	}
 }
 
@@ -205,21 +205,21 @@ func TestPipelinePauseResumeCancel(t *testing.T) {
 	}
 	queued := mustPipeline(t, s, "queued")
 	if err := s.PausePipeline(queued.ID); err == nil {
-		t.Fatal("queued 态不可暂停")
+		t.Fatal("a queued state cannot be paused")
 	}
 
 	if err := s.PausePipeline(p.ID); err != nil {
-		t.Fatalf("运行中应可暂停: %v", err)
+		t.Fatalf("a running run should allow pause: %v", err)
 	}
 	got, err := s.GetPipeline(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "paused" {
-		t.Fatalf("暂停后 status = %q, want paused", got.Status)
+		t.Fatalf("after pause, status = %q, want paused", got.Status)
 	}
 	if err := s.PausePipeline(p.ID); err == nil {
-		t.Fatal("paused 态不可再暂停")
+		t.Fatal("a paused state cannot be paused again")
 	}
 
 	if err := s.ResumePipelineToQueued(p.ID); err != nil {
@@ -227,10 +227,10 @@ func TestPipelinePauseResumeCancel(t *testing.T) {
 	}
 	got, _ = s.GetPipeline(p.ID)
 	if got.Status != "queued" {
-		t.Fatalf("resume 后 status = %q, want queued", got.Status)
+		t.Fatalf("after resume, status = %q, want queued", got.Status)
 	}
 	if err := s.ResumePipelineToQueued(p.ID); err == nil {
-		t.Fatal("非 paused 态不可 resume")
+		t.Fatal("a non-paused state cannot be resumed")
 	}
 
 	again, err := s.ClaimPipeline("runner-1")
@@ -238,17 +238,17 @@ func TestPipelinePauseResumeCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if again == nil || again.ID != p.ID {
-		t.Fatalf("resume 后应可再次认领, got %+v", again)
+		t.Fatalf("after resume, the pipeline should be claimable again, got %+v", again)
 	}
 	if err := s.CancelPipeline(p.ID); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	got, _ = s.GetPipeline(p.ID)
 	if got.Status != "cancelled" || got.FinishedAt.IsZero() {
-		t.Fatalf("取消应 cancelled + finished_at: %+v", got)
+		t.Fatalf("cancel should be cancelled + finished_at: %+v", got)
 	}
 	if err := s.CancelPipeline(p.ID); err == nil {
-		t.Fatal("终态不可再取消")
+		t.Fatal("a terminal state cannot be cancelled again")
 	}
 }
 
@@ -277,10 +277,10 @@ func TestPipelineRetrySessionSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "queued" || got.Stage != "dispatching" {
-		t.Fatalf("paused resume 后应 queued/dispatching: %+v", got)
+		t.Fatalf("after paused resume, state should be queued/dispatching: %+v", got)
 	}
 	if got.SessionID != "sess-paused" {
-		t.Fatalf("paused resume 应保留 session_id, got %q", got.SessionID)
+		t.Fatalf("paused resume should keep session_id, got %q", got.SessionID)
 	}
 
 	// failed: retry clears session_id
@@ -299,16 +299,16 @@ func TestPipelineRetrySessionSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "queued" || got.Stage != "dispatching" {
-		t.Fatalf("failed retry 后应 queued/dispatching: %+v", got)
+		t.Fatalf("after failed retry, state should be queued/dispatching: %+v", got)
 	}
 	if got.SessionID != "" {
-		t.Fatalf("failed retry 应清空 session_id, got %q", got.SessionID)
+		t.Fatalf("failed retry should clear session_id, got %q", got.SessionID)
 	}
 
 	// success: still rejected
 	ps := mustPipeline(t, s, "success")
 	if err := s.ResumePipelineToQueued(ps.ID); err == nil {
-		t.Fatal("success 态不可 resume/retry")
+		t.Fatal("a success state cannot be resumed or retried")
 	}
 }
 
@@ -325,7 +325,7 @@ func TestPipelineRetryClearsResidual(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, failedToday, _, err := s.PipelineSummaries(); err != nil || failedToday != 1 {
-		t.Fatalf("retry 前 failed_today = %d (err %v), want 1", failedToday, err)
+		t.Fatalf("before retry, failed_today = %d (err %v), want 1", failedToday, err)
 	}
 
 	if err := s.ResumePipelineToQueued(p.ID); err != nil {
@@ -336,19 +336,19 @@ func TestPipelineRetryClearsResidual(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "queued" || got.Stage != "dispatching" {
-		t.Fatalf("retry 后应 queued/dispatching: %+v", got)
+		t.Fatalf("after retry, state should be queued/dispatching: %+v", got)
 	}
 	if got.SessionID != "" {
-		t.Errorf("retry 后 SessionID = %q, want 清空", got.SessionID)
+		t.Errorf("after retry, SessionID = %q, want cleared", got.SessionID)
 	}
 	if got.Error != "" {
-		t.Errorf("retry 后 Error = %q, want 清空", got.Error)
+		t.Errorf("after retry, Error = %q, want cleared", got.Error)
 	}
 	if !got.FinishedAt.IsZero() {
-		t.Errorf("retry 后 FinishedAt = %v, want 清空(NULL)", got.FinishedAt)
+		t.Errorf("after retry, FinishedAt = %v, want cleared (NULL)", got.FinishedAt)
 	}
 	if _, _, failedToday, _, err := s.PipelineSummaries(); err != nil || failedToday != 0 {
-		t.Fatalf("retry 后 failed_today = %d (err %v), want 0", failedToday, err)
+		t.Fatalf("after retry, failed_today = %d (err %v), want 0", failedToday, err)
 	}
 }
 
@@ -385,7 +385,7 @@ func TestStalePausePipelines(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Status != "paused" {
-			t.Errorf("流水线 %d 应被 sweep 为 paused, got %q", id, got.Status)
+			t.Errorf("pipeline %d should be swept to paused, got %q", id, got.Status)
 		}
 	}
 	for _, id := range []int64{freshRun.ID, zeroHB.ID, queuedP.ID, pausedP.ID, failedP.ID} {
@@ -394,12 +394,12 @@ func TestStalePausePipelines(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Status == "paused" && id != pausedP.ID {
-			t.Errorf("流水线 %d 不应被 sweep, got %q", id, got.Status)
+			t.Errorf("pipeline %d should not be swept, got %q", id, got.Status)
 		}
 	}
 	// Idempotent: running it again yields no new hits.
 	if n := s.StalePausePipelines(time.Now().UTC().Add(-90 * time.Second)); n != 0 {
-		t.Errorf("重复 sweep 应无新命中, got %d", n)
+		t.Errorf("a repeated sweep should have no new hits, got %d", n)
 	}
 }
 
@@ -432,24 +432,24 @@ func TestHasActivePipelineForRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got == nil || got.ID != activeNew.ID {
-		t.Fatalf("应返回 repo 7 最新活跃条 #%d, got %+v", activeNew.ID, got)
+		t.Fatalf("should return the latest active row #%d for repo 7, got %+v", activeNew.ID, got)
 	}
 	got, err = s.HasActivePipelineForRepo(7, activeNew.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got == nil || got.ID != activeOld.ID {
-		t.Fatalf("exclude #%d 后应回落到 #%d, got %+v", activeNew.ID, activeOld.ID, got)
+		t.Fatalf("after excluding #%d, should fall back to #%d, got %+v", activeNew.ID, activeOld.ID, got)
 	}
 	got, err = s.HasActivePipelineForRepo(8, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != nil {
-		t.Fatalf("repo 8 无活跃流水线, got %+v", got)
+		t.Fatalf("repo 8 has no active pipeline, got %+v", got)
 	}
 	if _, err := s.HasActivePipelineForRepo(999, 0); err != nil {
-		t.Fatalf("不存在 repo 查询应返回 (nil,nil), got %v", err)
+		t.Fatalf("query for a missing repo should return (nil,nil), got %v", err)
 	}
 }
 
@@ -466,7 +466,7 @@ func TestPipelineSummariesCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if claimed == nil || claimed.ID != dispatching.ID || claimed.Status != "dispatching" {
-		t.Fatalf("认领应得最小 id 且置 dispatching: %+v", claimed)
+		t.Fatalf("claim should get the smallest id and set dispatching: %+v", claimed)
 	}
 	coding := mustPipeline(t, s, "queued")
 	if err := s.UpdatePipelineStatus(coding.ID, "coding", "coding", ""); err != nil {
@@ -484,7 +484,7 @@ func TestPipelineSummariesCounts(t *testing.T) {
 	}
 	got, _ := s.GetPipeline(failed.ID)
 	if got.Error != "boom" || got.FinishedAt.IsZero() {
-		t.Fatalf("failed 应写 error + finished_at: %+v", got)
+		t.Fatalf("failed should write error + finished_at: %+v", got)
 	}
 	// Today's success ×1 (via review)
 	done := mustPipeline(t, s, "queued")
@@ -520,29 +520,29 @@ func TestPipelineSummariesCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(list) != 3 {
-		t.Fatalf("ListPipelines(3) 应限 3 条, got %d", len(list))
+		t.Fatalf("ListPipelines(3) should limit to 3 rows, got %d", len(list))
 	}
 	full, err := s.ListPipelines(0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(full) != 6 {
-		t.Fatalf("ListPipelines(0) 默认应回全部 6 条, got %d", len(full))
+		t.Fatalf("ListPipelines(0) should default to all 6 rows, got %d", len(full))
 	}
 	big, err := s.ListPipelines(9999, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(big) != 6 {
-		t.Fatalf("ListPipelines(9999) 应 clamp 到上限而非重置默认, got %d", len(big))
+		t.Fatalf("ListPipelines(9999) should clamp to the cap instead of resetting to the default, got %d", len(big))
 	}
 	for i := 1; i < len(full); i++ {
 		if full[i-1].ID < full[i].ID {
-			t.Fatalf("ListPipelines 应按 id DESC: %+v", full)
+			t.Fatalf("ListPipelines should order by id DESC: %+v", full)
 		}
 	}
 	if _, err := s.GetPipeline(9999); err == nil {
-		t.Fatal("GetPipeline 不存在应报错")
+		t.Fatal("GetPipeline on a missing row should fail")
 	}
 }
 
@@ -552,23 +552,23 @@ func TestPipelineGuardStaleStatus(t *testing.T) {
 	p := mustPipeline(t, s, "queued") // Not waiting_review, not running, not paused
 
 	if err := s.ReviewPipeline(p.ID, true, "x", "y"); err == nil || !errors.Is(err, ErrPipelineStateInvalid) {
-		t.Fatalf("Review 守卫应拒绝并说明状态不符, got %v", err)
+		t.Fatalf("Review guard should reject and explain the state mismatch, got %v", err)
 	}
 	if err := s.PausePipeline(p.ID); err == nil || !errors.Is(err, ErrPipelineStateInvalid) {
-		t.Fatalf("Pause 守卫应拒绝并说明状态不符, got %v", err)
+		t.Fatalf("Pause guard should reject and explain the state mismatch, got %v", err)
 	}
 	if err := s.ResumePipelineToQueued(p.ID); err == nil || !errors.Is(err, ErrPipelineStateInvalid) {
-		t.Fatalf("Resume 守卫应拒绝并说明状态不符, got %v", err)
+		t.Fatalf("Resume guard should reject and explain the state mismatch, got %v", err)
 	}
 	got, err := s.GetPipeline(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "queued" || got.FinishedAt.IsZero() == false || got.ReviewBy != "" || got.Stage != "dispatching" {
-		t.Fatalf("守卫拒绝后不应有任何写入: %+v", got)
+		t.Fatalf("after a guard rejection there should be no writes: %+v", got)
 	}
 	if err := s.ReviewPipeline(9999, true, "x", "y"); err == nil {
-		t.Fatal("不存在的流水线审核应报错")
+		t.Fatal("review of a missing pipeline should fail")
 	}
 }
 
@@ -585,20 +585,20 @@ func TestPluginStoreCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r1.CreatedAt.IsZero() {
-		t.Fatal("CreateRegistry 应写 created_at")
+		t.Fatal("CreateRegistry should write created_at")
 	}
 	regs, err := s.ListRegistries()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(regs) != 2 {
-		t.Fatalf("ListRegistries = %d 条, want 2", len(regs))
+		t.Fatalf("ListRegistries = %d rows, want 2", len(regs))
 	}
 	if err := s.DeleteRegistry(r1.ID); err != nil {
 		t.Fatal(err)
 	}
 	if regs, _ = s.ListRegistries(); len(regs) != 1 {
-		t.Fatalf("删除后应剩 1 条, got %d", len(regs))
+		t.Fatalf("after delete, 1 row should remain, got %d", len(regs))
 	}
 
 	p1 := &model.PluginItem{Name: "sentia-doc", RegistryID: r2.ID, SourceType: "git",
@@ -607,7 +607,7 @@ func TestPluginStoreCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p1.ID == 0 || p1.CreatedAt.IsZero() {
-		t.Fatalf("新建插件应回填 id/created_at: %+v", p1)
+		t.Fatalf("a new plugin should have id/created_at filled: %+v", p1)
 	}
 	p2 := &model.PluginItem{Name: "sentia-doc", RegistryID: r2.ID, SourceType: "git",
 		Version: "v2", Rev: "abc2", Enabled: true, InstalledBy: "admin"}
@@ -615,14 +615,14 @@ func TestPluginStoreCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p2.ID != p1.ID {
-		t.Fatalf("同名 upsert 应复用行: %d vs %d", p2.ID, p1.ID)
+		t.Fatalf("same-name upsert should reuse the row: %d vs %d", p2.ID, p1.ID)
 	}
 	items, err := s.ListPlugins()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 1 || items[0].Version != "v2" || items[0].Rev != "abc2" {
-		t.Fatalf("upsert 后应更新版本/rev: %+v", items)
+		t.Fatalf("after upsert should bump version/rev: %+v", items)
 	}
 
 	if err := s.UpsertPlugin(&model.PluginItem{Name: "other", SourceType: "local",
@@ -634,19 +634,19 @@ func TestPluginStoreCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(enabled) != 1 || enabled[0].Name != "sentia-doc" {
-		t.Fatalf("EnabledPlugins 应只含启用项: %+v", enabled)
+		t.Fatalf("EnabledPlugins should contain only enabled items: %+v", enabled)
 	}
 	if err := s.TogglePlugin(p1.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if enabled, _ = s.EnabledPlugins(); len(enabled) != 0 {
-		t.Fatalf("toggle 关闭后应无启用项, got %+v", enabled)
+		t.Fatalf("after toggle off there should be no enabled items, got %+v", enabled)
 	}
 	if err := s.DeletePlugin(p1.ID); err != nil {
 		t.Fatal(err)
 	}
 	if items, _ = s.ListPlugins(); len(items) != 1 || items[0].Name != "other" {
-		t.Fatalf("删除后应剩 other: %+v", items)
+		t.Fatalf("after delete, only other should remain: %+v", items)
 	}
 }
 

@@ -93,7 +93,7 @@ func TestHandleRepoFileOK(t *testing.T) {
 		t.Fatalf("note.txt status = %d, want 200（body: %+v）", code, body)
 	}
 	if body.Language != "" || body.Content != "hello sentia\n" {
-		t.Errorf("note.txt body = %+v（txt 不在语言白名单，language 应为空）", body)
+		t.Errorf("note.txt body = %+v (txt is not in the language allowlist, language should be empty)", body)
 	}
 }
 
@@ -140,6 +140,6 @@ func TestHandleRepoFileTruncated(t *testing.T) {
 func TestHandleRepoFileMissingPath400(t *testing.T) {
 	app, token, base := fileRepo(t, nil)
 	if code, body := fileGet(t, app, token, base); code != fiber.StatusBadRequest {
-		t.Fatalf("缺 path status = %d, want 400（body: %+v）", code, body)
+		t.Fatalf("missing path status = %d, want 400 (body: %+v)", code, body)
 	}
 }

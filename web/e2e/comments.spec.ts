@@ -1,5 +1,5 @@
 // Forum-style comment threads (2026-11-20): every doc detail carries a reply thread —
-// 业务需求详情 bottom section + the DocsView DetailPanel (spec/plan docs, distinct threads).
+// business requirement detail bottom section + the DocsView DetailPanel (spec/plan docs, distinct threads).
 // Demo seeds: showcase feature carries 2 replies; the main spec doc 1; payment plan 1.
 import { test, expect } from '@playwright/test'
 import { login, PM, authHeaders, unwrap } from './helpers'
@@ -11,7 +11,7 @@ test.describe('文档评论区（论坛式）', () => {
     await page.getByRole('row', { name: /行内转账限额管理/ }).click()
     await expect(page.getByRole('heading', { name: /行内转账限额管理/ })).toBeVisible()
 
-    // 讨论 section at the page bottom renders the seeded thread (oldest first)
+    // discussion section at the page bottom renders the seeded thread (oldest first)
     const thread = page.getByTestId('comment-thread')
     await thread.scrollIntoViewIfNeeded()
     await expect(thread).toBeVisible()

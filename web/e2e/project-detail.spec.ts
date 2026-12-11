@@ -1,7 +1,7 @@
-// 项目详情页 e2e（human-key cutover 新增路由 /projects/:pkey）：
-// ① P0001（demo Jiade 项目）渲染：key 徽标/名称/stats/成员卡 + 入口链接；
-// ② 入口链接落全局列表并自动携带 ?project=P0001（Layout 采纳路径里的 pkey）；
-// ③ 不存在的 key → NotFoundState（与 FeatureDetail 同构 404 契约）。
+// project detail page e2e (human-key cutover added route /projects/:pkey):
+// 1 P0001 (demo Jiade project) render: key badge/name/stats/member cards + entry links;
+// 2 the entry link lands on the global list and automatically carries ?project=P0001 (pkey in the Layout adoption path);
+// 3 a nonexistent key -> NotFoundState (same 404 contract shape as FeatureDetail).
 import { test, expect } from '@playwright/test'
 import { login, PM, authHeaders, unwrap } from './helpers'
 
@@ -14,20 +14,20 @@ test.describe('项目详情（/projects/:pkey）', () => {
     expect(jiade?.key).toBeTruthy()
 
     await page.goto(`/projects/${jiade.key}`)
-    // 面包屑：项目管理 → 当前项（key + 名称）
+    // breadcrumbs: project management -> current item (key + name)
     const crumbs = page.locator('.breadcrumbs')
     await expect(crumbs.getByRole('link', { name: '项目管理', exact: true })).toBeVisible()
     await expect(crumbs.locator('li[aria-current="page"]')).toContainText(jiade.key)
     await expect(crumbs.locator('li[aria-current="page"]')).toContainText('Jiade 银行微缩系统')
-    // 头卡：key 徽标（可复制）+ 名称 + stats 三联
+    // header card: key badge (copyable) + name + three stats
     await expect(page.locator('h3', { hasText: 'Jiade 银行微缩系统' })).toBeVisible()
     await expect(page.getByTitle(`复制编号 ${jiade.key}`)).toBeVisible()
     await expect(page.locator('.stat-title', { hasText: '业务需求数' })).toBeVisible()
     await expect(page.locator('.stat-title', { hasText: '代码库数' })).toBeVisible()
     await expect(page.locator('.stat-title', { hasText: '成员数' })).toBeVisible()
-    // 成员卡渲染（demo 预置成员在列；role 徽标 owner/member）
+    // member cards render (demo preset members listed; role badges owner/member)
     await expect(page.getByText('成员', { exact: true })).toBeVisible()
-    // 入口链接组存在（scope #main：侧栏主导航也有同名链接）
+    // the entry link group exists (scope #main: the sidebar main nav has links with the same name)
     await expect(page.locator('#main').getByRole('link', { name: '业务需求', exact: true })).toBeVisible()
     await expect(page.locator('#main').getByRole('link', { name: '版本规划', exact: true })).toBeVisible()
   })

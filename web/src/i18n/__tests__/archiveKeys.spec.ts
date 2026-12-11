@@ -1,6 +1,6 @@
 // Phase-1 archive copy lock (knowledge-archive spec §8): the exact zh/en values are
-// contractual — e2e selects the tab by name ('交付档案'/'Delivery Archive', E1) and the
-// pending-index badge by text ('待索引', E5). parity.spec.ts guards key sets only;
+// contractual: e2e selects the tab by name ('Delivery Archive' in en, its zh counterpart, E1) and the
+// pending-index badge by text (E5). parity.spec.ts guards key sets only;
 // this spec pins the 15 phase-1 values verbatim (fd.tabRecords + features.archive.* ×14).
 // Docs-unification 2026-11-20: the spec record type is the FINALIZED spec (frozen→final).
 import { describe, expect, it } from 'vitest'

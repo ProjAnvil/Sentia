@@ -57,7 +57,7 @@ func TestMaterialsWriteGuards(t *testing.T) {
 	} {
 		code, raw := designReq(t, app, dev, tc.method, tc.path, map[string]any{"name": "x"})
 		if code != fiber.StatusForbidden {
-			t.Errorf("dev %s %s = %d %s（期望 403, spec D4）", tc.method, tc.path, code, raw)
+			t.Errorf("dev %s %s = %d %s (want 403, spec D4)", tc.method, tc.path, code, raw)
 		}
 	}
 
@@ -73,13 +73,13 @@ func TestMaterialsWriteGuards(t *testing.T) {
 		}
 	}
 	if !denied {
-		t.Error("403 拒绝应留 rbac.denied 审计（material:write）")
+		t.Error("403 rejection should leave an rbac.denied audit entry (material:write)")
 	}
 
 	// project_admin: full project CRUD passes.
 	code, raw := designReq(t, app, padmin, "POST", "/api/projects", map[string]any{"name": "PA Proj", "description": "d"})
 	if code != fiber.StatusOK {
-		t.Fatalf("project_admin POST /api/projects = %d %s（期望 200）", code, raw)
+		t.Fatalf("project_admin POST /api/projects = %d %s (want 200)", code, raw)
 	}
 	created := map[string]any{}
 	if err := json.Unmarshal([]byte(raw), &created); err != nil {
@@ -95,7 +95,7 @@ func TestMaterialsWriteGuards(t *testing.T) {
 		"project_id": created["id"], "name": "PA Repo", "url": t.TempDir() + "/no-such-repo",
 	})
 	if code != fiber.StatusOK {
-		t.Fatalf("project_admin POST /api/repos (project_id=%v) = %d %s（期望 200, D4 物料域全局判定）", created["id"], code, raw)
+		t.Fatalf("project_admin POST /api/repos (project_id=%v) = %d %s (want 200, D4 material domain judged globally)", created["id"], code, raw)
 	}
 	repo := map[string]any{}
 	if err := json.Unmarshal([]byte(raw), &repo); err != nil {
@@ -105,7 +105,7 @@ func TestMaterialsWriteGuards(t *testing.T) {
 		"repo_id": repo["id"], "name": "PA DB", "db_type": "mysql",
 	})
 	if code != fiber.StatusOK {
-		t.Fatalf("project_admin POST /api/databases = %d %s（期望 200）", code, raw)
+		t.Fatalf("project_admin POST /api/databases = %d %s (want 200)", code, raw)
 	}
 
 	if code, raw = designReq(t, app, padmin, "PUT", "/api/projects/"+id, map[string]any{"name": "PA Proj 2"}); code != fiber.StatusOK {
@@ -120,7 +120,7 @@ func TestMaterialsWriteGuards(t *testing.T) {
 // materials-only project_admin role through on exactly /api/menus and the materials list GETs
 // (/api/projects|repos|databases + /api/groups for the projects page's group dropdown), while a
 // non-feature:read principal still 403s elsewhere. Without this branch padmin's /api/menus 403s
-// and the sidebar silently falls back to the static array with no 物料管理 group (caught by the
+// and the sidebar silently falls back to the static array with no material management group (caught by the
 // S5 e2e gate).
 func TestMaterialsReadGate(t *testing.T) {
 	_, st, app, _ := designTestApp(t)
@@ -132,7 +132,7 @@ func TestMaterialsReadGate(t *testing.T) {
 	// /api/menus: 200 and carries the three materials rows (VisibleMenus material:write branch).
 	code, raw := designReq(t, app, padmin, "GET", "/api/menus", nil)
 	if code != fiber.StatusOK {
-		t.Fatalf("project_admin GET /api/menus = %d %s（期望 200）", code, raw)
+		t.Fatalf("project_admin GET /api/menus = %d %s (want 200)", code, raw)
 	}
 	menus := []map[string]any{}
 	if err := json.Unmarshal([]byte(raw), &menus); err != nil {
@@ -144,23 +144,23 @@ func TestMaterialsReadGate(t *testing.T) {
 	}
 	for _, k := range []string{"projects", "repos", "databases"} {
 		if !keys[k] {
-			t.Errorf("project_admin /api/menus 缺物料键 %s: %v", k, keys)
+			t.Errorf("project_admin /api/menus missing material key %s: %v", k, keys)
 		}
 	}
 
 	// Materials list GETs pass for project_admin (feature:read OR material:write).
 	// /api/groups joins the whitelist (S6 rider from the S5 review): Projects.vue loads it together
-	// with /api/projects for the 归属组 dropdown — without the branch padmin's /materials/projects
+	// with /api/projects for the owning-group dropdown; without the branch padmin's /materials/projects
 	// 403s mid-page and the project list never renders.
 	// /api/matrix joins (2026-11-19): read-only permission metadata feeding frontend can().
 	for _, p := range []string{"/api/projects", "/api/repos", "/api/databases", "/api/groups", "/api/matrix"} {
 		if code, raw = designReq(t, app, padmin, "GET", p, nil); code != fiber.StatusOK {
-			t.Errorf("project_admin GET %s = %d %s（期望 200）", p, code, raw)
+			t.Errorf("project_admin GET %s = %d %s (want 200)", p, code, raw)
 		}
 	}
 
 	// Outside the six whitelisted paths (/api/menus + the five list GETs above) the gate is unchanged: no feature:read → 403.
 	if code, raw = designReq(t, app, padmin, "GET", "/api/features", nil); code != fiber.StatusForbidden {
-		t.Errorf("project_admin GET /api/features = %d %s（期望 403, 读门仅物料五路径放宽）", code, raw)
+		t.Errorf("project_admin GET /api/features = %d %s (want 403, read gate widened for the five material paths only)", code, raw)
 	}
 }

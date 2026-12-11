@@ -94,7 +94,7 @@ describe('ArchiveTab', () => {
     expect(ids(w)).toHaveLength(3)
   })
 
-  it('chips: 全部/spec 定稿/发布包 filter the timeline client-side with btn-active state', async () => {
+  it('chips: all/final-spec/release-package filter the timeline client-side with btn-active state', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { records: MIXED } })
     const w = mountTab()
     await flushPromises()

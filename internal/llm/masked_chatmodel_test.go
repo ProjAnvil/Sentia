@@ -92,8 +92,8 @@ func TestMaskChatModelMasksInvokeInput(t *testing.T) {
 		t.Fatalf("inner received %d invoke calls, want one call with one message", len(inner.invokes))
 	}
 	got := inner.invokes[0][0]
-	if got.Content != "use [已脱敏]" {
-		t.Errorf("forwarded Content = %q, want the masked text %q", got.Content, "use [已脱敏]")
+	if got.Content != "use [REDACTED]" {
+		t.Errorf("forwarded Content = %q, want the masked text %q", got.Content, "use [REDACTED]")
 	}
 	if len(got.ContentBlocks) != 1 {
 		t.Fatalf("forwarded %d content blocks, want 1", len(got.ContentBlocks))
@@ -102,8 +102,8 @@ func TestMaskChatModelMasksInvokeInput(t *testing.T) {
 	if !ok {
 		t.Fatalf("forwarded block is %T, want messages.TextBlock", got.ContentBlocks[0])
 	}
-	if text.Text != "also [已脱敏]" {
-		t.Errorf("forwarded TextBlock.Text = %q, want the masked text %q", text.Text, "also [已脱敏]")
+	if text.Text != "also [REDACTED]" {
+		t.Errorf("forwarded TextBlock.Text = %q, want the masked text %q", text.Text, "also [REDACTED]")
 	}
 	if got.Name != "sk-name-keep" {
 		t.Errorf("forwarded Name = %q, want %q: only text content may be masked", got.Name, "sk-name-keep")
@@ -133,11 +133,11 @@ func TestMaskChatModelMasksBatchAndStreamInputs(t *testing.T) {
 	if len(inner.batches) != 1 || len(inner.batches[0]) != 2 {
 		t.Fatalf("inner received %d batch calls, want one call with two inputs", len(inner.batches))
 	}
-	if got := inner.batches[0][0][0].Content; got != "first [已脱敏]" {
-		t.Errorf("first batch input Content = %q, want %q", got, "first [已脱敏]")
+	if got := inner.batches[0][0][0].Content; got != "first [REDACTED]" {
+		t.Errorf("first batch input Content = %q, want %q", got, "first [REDACTED]")
 	}
-	if got := inner.batches[0][1][0].Content; got != "second [已脱敏]" {
-		t.Errorf("second batch input Content = %q, want %q", got, "second [已脱敏]")
+	if got := inner.batches[0][1][0].Content; got != "second [REDACTED]" {
+		t.Errorf("second batch input Content = %q, want %q", got, "second [REDACTED]")
 	}
 
 	if _, err := wrapped.Stream(context.Background(), []messages.Message{{Role: messages.RoleHuman, Content: "stream sk-ghi789"}}); err != nil {
@@ -146,8 +146,8 @@ func TestMaskChatModelMasksBatchAndStreamInputs(t *testing.T) {
 	if len(inner.streams) != 1 || len(inner.streams[0]) != 1 {
 		t.Fatalf("inner received %d stream calls, want one call with one message", len(inner.streams))
 	}
-	if got := inner.streams[0][0].Content; got != "stream [已脱敏]" {
-		t.Errorf("stream input Content = %q, want %q", got, "stream [已脱敏]")
+	if got := inner.streams[0][0].Content; got != "stream [REDACTED]" {
+		t.Errorf("stream input Content = %q, want %q", got, "stream [REDACTED]")
 	}
 }
 
@@ -181,7 +181,7 @@ func TestMaskChatModelDelegatesModelMethods(t *testing.T) {
 	if _, err := bound.Invoke(context.Background(), []messages.Message{{Role: messages.RoleHuman, Content: "sk-bound123"}}); err != nil {
 		t.Fatalf("Invoke on bound model: %v", err)
 	}
-	if got := inner.invokes[0][0].Content; got != "[已脱敏]" {
-		t.Errorf("bound model forwarded Content = %q, want %q: masking must survive BindTools", got, "[已脱敏]")
+	if got := inner.invokes[0][0].Content; got != "[REDACTED]" {
+		t.Errorf("bound model forwarded Content = %q, want %q: masking must survive BindTools", got, "[REDACTED]")
 	}
 }

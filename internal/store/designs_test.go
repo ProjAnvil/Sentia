@@ -80,17 +80,17 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 			Description: "v1", ValuesJSON: `[{"value":0}]`, Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
-			t.Fatalf("首次应 created, got %q err=%v", a, err)
+			t.Fatalf("first upsert should be created, got %q err=%v", a, err)
 		}
 		_, a, err = s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 			RepoID: repo.ID, Code: "OrderStatus", Name: "订单状态",
 			Description: "v2", ValuesJSON: `[{"value":0},{"value":1}]`, Source: "ai",
 		})
 		if err != nil || a != UpsertActionReplaced {
-			t.Fatalf("同键二次应 replaced, got %q err=%v", a, err)
+			t.Fatalf("second upsert with the same key should be replaced, got %q err=%v", a, err)
 		}
 		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 1 {
-			t.Fatalf("同键两次后应仍 1 行, got %d", n)
+			t.Fatalf("after two upserts with the same key there should still be 1 row, got %d", n)
 		}
 		list, err := s.ListDesigns(DesignKindEnum, repo.ID)
 		if err != nil {
@@ -98,10 +98,10 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 		}
 		rows := list.([]model.EnumDesign)
 		if len(rows) != 1 || rows[0].Description != "v2" || rows[0].ValuesJSON != `[{"value":0},{"value":1}]` {
-			t.Fatalf("草稿应被替换为 v2 内容: %+v", rows)
+			t.Fatalf("draft should be replaced with v2 content: %+v", rows)
 		}
 		if rows[0].Status != "draft" {
-			t.Fatalf("upsert 后应停留 draft, got %q", rows[0].Status)
+			t.Fatalf("after upsert should stay at draft, got %q", rows[0].Status)
 		}
 	})
 
@@ -110,16 +110,16 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 			RepoID: repo.ID, Name: "订单库", Description: "v1", TablesJSON: `{"t":1}`, Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
-			t.Fatalf("首次应 created, got %q err=%v", a, err)
+			t.Fatalf("first upsert should be created, got %q err=%v", a, err)
 		}
 		_, a, err = s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repo.ID, Name: "订单库", Description: "v2", TablesJSON: `{"t":2}`, Source: "ai",
 		})
 		if err != nil || a != UpsertActionReplaced {
-			t.Fatalf("同键二次应 replaced, got %q err=%v", a, err)
+			t.Fatalf("second upsert with the same key should be replaced, got %q err=%v", a, err)
 		}
 		if n := countDesignRows(t, s, model.TableAppDesignTables); n != 1 {
-			t.Fatalf("同键两次后应仍 1 行, got %d", n)
+			t.Fatalf("after two upserts with the same key there should still be 1 row, got %d", n)
 		}
 		got, err := s.GetDesign(DesignKindDatabase, 1)
 		if err != nil {
@@ -127,7 +127,7 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 		}
 		d := got.(*model.DatabaseDesign)
 		if d.Description != "v2" || d.TablesJSON != `{"t":2}` || d.Status != "draft" {
-			t.Fatalf("草稿应被替换为 v2 内容: %+v", d)
+			t.Fatalf("draft should be replaced with v2 content: %+v", d)
 		}
 	})
 
@@ -137,17 +137,17 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 			ValueStruct: "string", Serialization: "json", Scenario: "v1", Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
-			t.Fatalf("首次应 created, got %q err=%v", a, err)
+			t.Fatalf("first upsert should be created, got %q err=%v", a, err)
 		}
 		_, a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: repo.ID, KeyPattern: "order:{id}:cache", TTL: "120s",
 			ValueStruct: "hash", Serialization: "json", Scenario: "v2", Source: "ai",
 		})
 		if err != nil || a != UpsertActionReplaced {
-			t.Fatalf("同键二次应 replaced, got %q err=%v", a, err)
+			t.Fatalf("second upsert with the same key should be replaced, got %q err=%v", a, err)
 		}
 		if n := countDesignRows(t, s, model.TableAppDesignRedisKeys); n != 1 {
-			t.Fatalf("同键两次后应仍 1 行, got %d", n)
+			t.Fatalf("after two upserts with the same key there should still be 1 row, got %d", n)
 		}
 		list, err := s.ListDesigns(DesignKindRedisKey, repo.ID)
 		if err != nil {
@@ -155,10 +155,10 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 		}
 		rows := list.([]model.RedisKeyDesign)
 		if len(rows) != 1 || rows[0].Scenario != "v2" || rows[0].TTL != "120s" {
-			t.Fatalf("草稿应被替换为 v2 内容: %+v", rows)
+			t.Fatalf("draft should be replaced with v2 content: %+v", rows)
 		}
 		if rows[0].Status != "draft" {
-			t.Fatalf("upsert 后应停留 draft, got %q", rows[0].Status)
+			t.Fatalf("after upsert should stay at draft, got %q", rows[0].Status)
 		}
 	})
 }
@@ -182,14 +182,14 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 			RepoID: repo.ID, Code: "PayChannel", Description: "AI 重写", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("confirmed 同键应 skipped_confirmed, got %q err=%v", a, err)
+			t.Fatalf("confirmed same key should be skipped_confirmed, got %q err=%v", a, err)
 		}
 		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 1 {
-			t.Fatalf("不应新增行, got %d", n)
+			t.Fatalf("should not add rows, got %d", n)
 		}
 		got, _ := s.GetDesign(DesignKindEnum, 1)
 		if e := got.(*model.EnumDesign); e.Description != "v1" || e.Status != "confirmed" {
-			t.Fatalf("confirmed 行内容不应被改动: %+v", e)
+			t.Fatalf("confirmed row content should not change: %+v", e)
 		}
 	})
 
@@ -206,11 +206,11 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 			RepoID: repo.ID, Name: "支付库", Description: "AI 重写", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("confirmed 同键应 skipped_confirmed, got %q err=%v", a, err)
+			t.Fatalf("confirmed same key should be skipped_confirmed, got %q err=%v", a, err)
 		}
 		got, _ := s.GetDesign(DesignKindDatabase, 1)
 		if d := got.(*model.DatabaseDesign); d.Description != "v1" || d.Status != "confirmed" {
-			t.Fatalf("confirmed 行内容不应被改动: %+v", d)
+			t.Fatalf("confirmed row content should not change: %+v", d)
 		}
 	})
 
@@ -227,11 +227,11 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 			RepoID: repo.ID, KeyPattern: "pay:{id}:bal", Scenario: "AI 重写", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("confirmed 同键应 skipped_confirmed, got %q err=%v", a, err)
+			t.Fatalf("confirmed same key should be skipped_confirmed, got %q err=%v", a, err)
 		}
 		got, _ := s.GetDesign(DesignKindRedisKey, 1)
 		if k := got.(*model.RedisKeyDesign); k.Scenario != "v1" || k.Status != "confirmed" {
-			t.Fatalf("confirmed 行内容不应被改动: %+v", k)
+			t.Fatalf("confirmed row content should not change: %+v", k)
 		}
 	})
 }
@@ -254,7 +254,7 @@ func TestConfirmDesign(t *testing.T) {
 		got, _ := s.GetDesign(DesignKindEnum, 1)
 		e := got.(*model.EnumDesign)
 		if e.Status != "confirmed" || e.UpdatedAt.IsZero() {
-			t.Fatalf("确认后应 confirmed 且 updated_at 落值: %+v", e)
+			t.Fatalf("after confirm, should be confirmed with updated_at set: %+v", e)
 		}
 	})
 
@@ -269,7 +269,7 @@ func TestConfirmDesign(t *testing.T) {
 		}
 		got, _ := s.GetDesign(DesignKindDatabase, 1)
 		if d := got.(*model.DatabaseDesign); d.Status != "confirmed" || d.UpdatedAt.IsZero() {
-			t.Fatalf("确认后应 confirmed 且 updated_at 落值: %+v", d)
+			t.Fatalf("after confirm, should be confirmed with updated_at set: %+v", d)
 		}
 	})
 
@@ -284,13 +284,13 @@ func TestConfirmDesign(t *testing.T) {
 		}
 		got, _ := s.GetDesign(DesignKindRedisKey, 1)
 		if k := got.(*model.RedisKeyDesign); k.Status != "confirmed" {
-			t.Fatalf("确认后应 confirmed: %+v", k)
+			t.Fatalf("after confirm, should be confirmed: %+v", k)
 		}
 	})
 
 	t.Run("missing id ErrNotFound", func(t *testing.T) {
 		if err := s.ConfirmDesign(DesignKindEnum, 9999); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("不存在应 ErrNotFound, got %v", err)
+			t.Fatalf("missing row should be ErrNotFound, got %v", err)
 		}
 	})
 
@@ -301,7 +301,7 @@ func TestConfirmDesign(t *testing.T) {
 			t.Fatal(err)
 		}
 		if e.Status != "confirmed" || e.Source != "manual" {
-			t.Fatalf("人工创建默认 confirmed/manual, got %q/%q", e.Status, e.Source)
+			t.Fatalf("manual creation defaults to confirmed/manual, got %q/%q", e.Status, e.Source)
 		}
 		e.Description = "改描述"
 		if err := s.UpdateDesign(DesignKindEnum, e); err != nil {
@@ -309,13 +309,13 @@ func TestConfirmDesign(t *testing.T) {
 		}
 		got, _ := s.GetDesign(DesignKindEnum, e.ID)
 		if got.(*model.EnumDesign).Description != "改描述" {
-			t.Fatalf("UpdateDesign 未生效: %+v", got)
+			t.Fatalf("UpdateDesign did not take effect: %+v", got)
 		}
 		if err := s.DeleteDesign(DesignKindEnum, e.ID); err != nil {
 			t.Fatal(err)
 		}
 		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 1 { // Only C1 remains (the confirmed row of the first subtest)
-			t.Fatalf("删除后行数不符, got %d", n)
+			t.Fatalf("after delete, row count mismatch, got %d", n)
 		}
 	})
 }
@@ -379,20 +379,20 @@ func TestRedisKeyBackfill(t *testing.T) {
 
 		s, err := OpenPlain(path, nil)
 		if err != nil {
-			t.Fatalf("升级迁移失败: %v", err)
+			t.Fatalf("upgrade migration failed: %v", err)
 		}
 		defer s.Close()
 		rows := allRedisKeyRows(t, s)
 		if len(rows) != 2 {
-			t.Fatalf("存量行应保留 2 行, got %d", len(rows))
+			t.Fatalf("existing rows should keep 2 rows, got %d", len(rows))
 		}
 		for _, k := range rows {
 			if k.KeyPattern == "" || k.Status != "confirmed" || k.Source != "manual" {
-				t.Fatalf("存量行应保留内容并回填 confirmed/manual, got %+v", k)
+				t.Fatalf("existing rows should keep content and be filled with confirmed/manual, got %+v", k)
 			}
 		}
 		if !s.DB().Migrator().HasIndex(model.TableAppDesignRedisKeys, "idx_redis_keys_repo_pattern") {
-			t.Fatal("存量无重复应建唯一索引")
+			t.Fatal("existing rows with no duplicates should get the unique index")
 		}
 		// Second open: backfill is idempotent, values stable.
 		if err := s.Close(); err != nil {
@@ -400,12 +400,12 @@ func TestRedisKeyBackfill(t *testing.T) {
 		}
 		s2, err := OpenPlain(path, nil)
 		if err != nil {
-			t.Fatalf("重复迁移应幂等: %v", err)
+			t.Fatalf("a repeated migration should be idempotent: %v", err)
 		}
 		defer s2.Close()
 		rows2 := allRedisKeyRows(t, s2)
 		if len(rows2) != 2 || rows2[0].Status != "confirmed" || rows2[0].Source != "manual" {
-			t.Fatalf("二开后行数/回填值应稳定: %+v", rows2)
+			t.Fatalf("after a second open, row count and filled values should stay stable: %+v", rows2)
 		}
 	})
 
@@ -415,31 +415,31 @@ func TestRedisKeyBackfill(t *testing.T) {
 
 		s, err := OpenPlain(path, nil)
 		if err != nil {
-			t.Fatalf("重复存量下迁移不应失败: %v", err)
+			t.Fatalf("migration should not fail on duplicate existing rows: %v", err)
 		}
 		defer s.Close()
 		if s.DB().Migrator().HasIndex(model.TableAppDesignRedisKeys, "idx_redis_keys_repo_pattern") {
-			t.Fatal("存量有重复时不应建唯一索引")
+			t.Fatal("existing rows with duplicates should not get the unique index")
 		}
 		// Duplicate-key old rows are already backfilled confirmed: same-key upsert → skipped_confirmed (query-based decision).
 		_, a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "user:{id}:profile", Scenario: "AI", Source: "ai",
 		})
 		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("重复存量行回填 confirmed 后同键应 skipped_confirmed, got %q err=%v", a, err)
+			t.Fatalf("after duplicate existing rows are filled as confirmed, the same key should be skipped_confirmed, got %q err=%v", a, err)
 		}
 		// The full draft upsert flow still works on a DB without the index (query-based, created→replaced).
 		_, a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "biz:{id}:hot", Scenario: "v1", Source: "ai",
 		})
 		if err != nil || a != UpsertActionCreated {
-			t.Fatalf("新键应 created, got %q err=%v", a, err)
+			t.Fatalf("a new key should be created, got %q err=%v", a, err)
 		}
 		_, a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "biz:{id}:hot", Scenario: "v2", Source: "ai",
 		})
 		if err != nil || a != UpsertActionReplaced {
-			t.Fatalf("同键应 replaced, got %q err=%v", a, err)
+			t.Fatalf("same key should be replaced, got %q err=%v", a, err)
 		}
 	})
 }
@@ -468,7 +468,7 @@ func TestMigrationIdempotent(t *testing.T) {
 
 	s2, err := OpenPlain(path, nil)
 	if err != nil {
-		t.Fatalf("二遍迁移失败: %v", err)
+		t.Fatalf("second migration failed: %v", err)
 	}
 	defer s2.Close()
 	if err := s2.Seed(); err != nil {
@@ -476,7 +476,7 @@ func TestMigrationIdempotent(t *testing.T) {
 	}
 	after := designTableCounts(t, s2)
 	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("二遍 Migrate+Seed 后行数变化:\nbefore=%v\nafter=%v", before, after)
+		t.Fatalf("row counts changed after a second Migrate+Seed:\nbefore=%v\nafter=%v", before, after)
 	}
 	// The draft row's content and status stay as-is.
 	got, err := s2.GetDesign(DesignKindEnum, 1)
@@ -484,7 +484,7 @@ func TestMigrationIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if e := got.(*model.EnumDesign); e.Description != "草稿" || e.Status != "draft" {
-		t.Fatalf("二遍迁移不应改动业务行: %+v", e)
+		t.Fatalf("a second migration should not change business rows: %+v", e)
 	}
 }
 
@@ -499,7 +499,7 @@ func designTableCounts(t *testing.T, s *Store) map[string]int64 {
 	for _, tbl := range tables {
 		var n int64
 		if err := s.DB().Table(tbl).Count(&n).Error; err != nil {
-			t.Fatalf("统计 %s: %v", tbl, err)
+			t.Fatalf("count %s: %v", tbl, err)
 		}
 		out[tbl] = n
 	}

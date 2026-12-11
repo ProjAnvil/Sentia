@@ -3,8 +3,8 @@ import { login, PM, ARCH, tableRows } from './helpers'
 
 test.describe('DataTable 分页', () => {
   test('审计列表翻页断言行变化；页大小切换生效', async ({ page, context }) => {
-    // 数据准备：demo 审计初始只有零星登录记录，补足 >20 条（每 2 条保证翻页有第二页数据）
-    // 走真实后端：对已有用户 pm 用错误密码登录 → 每次记一条 auth.login.failed 审计
+    // data prep: demo audit starts with only a few login rows; top up to >20 (each 2 rows guarantee a second page)
+    // use the real backend: log in as existing user pm with a wrong password -> each attempt writes an auth.login.failed audit
     for (let i = 0; i < 25; i++) {
       const resp = await context.request.post('/api/auth/login', {
         data: { email: PM.email, password: `wrong-${i}` },
@@ -12,8 +12,8 @@ test.describe('DataTable 分页', () => {
       expect(resp.status()).toBe(401)
     }
 
-    // 审计页需 audit:read：product 组为 false（RBAC 矩阵），深链会被重定向到
-    // 首个可见分区；用 architect（audit:read ✓）登录查看审计列表。造数仍打 PM 账号。
+    // audit page needs audit:read: the product group is false (RBAC matrix), so a deep link is redirected to
+    // first visible section; log in as architect (audit:read allowed) to view the audit list. Fixtures are still created with the PM account.
     await login(page, ARCH)
     await page.goto('/settings/audit')
     const rows = tableRows(page)
@@ -21,9 +21,9 @@ test.describe('DataTable 分页', () => {
     const total = await rows.count()
     expect(total).toBeGreaterThan(20) // 数据准备后必然跨页
 
-    // 默认 50 条/页：统计文案给出总量；单页装下全部（≤50）→ 分页按钮不渲染。
-    // 共享后端的审计行数随整套件累积（每次 UI 登录都记一条 auth.login），>50 时
-    // 走分页分支——两分支断言同一 DataTable 契约，不依赖套件级行数边界。
+    // default 50 per page: the count copy gives the total; one page holds all (<=50), so pagination buttons are not rendered.
+    // audit row count on the shared backend accumulates across the suite (every UI login writes an auth.login); above 50
+    // take the paginated branch; both branches assert the same DataTable contract and do not depend on suite-level row count boundaries.
     const pager = page.getByRole('navigation', { name: '分页' })
     const stat = page.getByText(/第 1–\d+ 条 \/ 共 \d+ 条/)
     await expect(stat).toBeVisible()
@@ -38,7 +38,7 @@ test.describe('DataTable 分页', () => {
       await expect(stat).toHaveText(`第 1–${totalCount} 条 / 共 ${totalCount} 条`)
     }
 
-    // 切换为 20 条/页 → 出现分页导航，翻到第 2 页后首行 ID 变化
+    // switch to 20 per page -> pagination appears; after page 2 the first row ID changes
     await page.getByLabel('每页条数').selectOption('20')
     await expect(pager).toBeVisible()
     const firstRowIdPage1 = await rows.first().locator('td:nth-child(1)').textContent()
@@ -48,7 +48,7 @@ test.describe('DataTable 分页', () => {
     const firstRowIdPage2 = await rows.first().locator('td:nth-child(1)').textContent()
     expect(firstRowIdPage2, '翻页后首行应为更早的记录（ID 更小）').not.toEqual(firstRowIdPage1)
 
-    // 上一页回到第 1 页，首行 ID 复原
+    // previous page returns to page 1, first row ID is restored
     await page.getByRole('button', { name: '上一页' }).click()
     await expect(rows.first().locator('td:nth-child(1)')).toHaveText(firstRowIdPage1!)
   })

@@ -1,5 +1,5 @@
-// 发布单详情可分享（2026-11-20 裁决）：列表无「查看」按钮——版本号即入口，右侧
-// DetailPanel 承载详情，?release=<key> 同步地址栏；分享链接直达同一发布单。
+// release record detail is shareable (2026-11-20 ruling): the list has no View button; the version number is the entry, right side
+// DetailPanel carries the detail; ?release=<key> syncs the address bar; a shared link opens the same release record.
 import { test, expect } from '@playwright/test'
 import { login, ADMIN } from './helpers'
 
@@ -8,7 +8,7 @@ test.describe('发布单列表与可分享详情', () => {
     await login(page, ADMIN)
     await page.goto('/releases')
 
-    // 行内已无「查看」按钮；版本号按钮即详情入口
+    // the row no longer has a View button; the version button is the detail entry
     const firstRow = page.locator('table tbody tr:has(td:nth-child(2))').first()
     await expect(page.getByRole('button', { name: '查看', exact: true })).toHaveCount(0)
     await firstRow.locator('[data-testid^="rel-open-"]').click()
@@ -17,12 +17,12 @@ test.describe('发布单列表与可分享详情', () => {
     await expect(panel).toBeVisible()
     const body = page.locator('[data-testid="release-detail-body"]')
     await expect(body).toBeVisible()
-    // 发布说明渲染 + 功能交叉链接（嵌套 key 路由）
+    // release notes render + feature cross-links (nested key routes)
     await expect(body).toContainText('发布说明')
-    // 功能交叉链接指向嵌套 key 路由（首行为最新发布单，feature 名不固定→按 href 断言）
+    // feature cross-links point to nested key routes (first row is the latest release; feature name is not fixed, so assert by href)
     await expect(body.locator(`a[href^='/projects/P']`)).toBeVisible()
 
-    // 地址栏携带 ?release=RL…；复制链接 → 关面板（参数清除）→ 直达重开
+    // address bar carries ?release=RL...; copy link -> close panel (param cleared) -> reopen directly
     await expect(page).toHaveURL(/\?release=/)
     const sharedUrl = page.url()
     await page.locator('[data-testid="detail-panel-close"]').click()

@@ -478,7 +478,7 @@ const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null,
 
 // Stage display title: the i18n steps dictionary is the single title source (same as
 // the stage bar) — runs created before the 2026-11-18 stage rename persist the old
-// node titles ("上传产品文档"…), and the panel must never disagree with the bar.
+// node titles (localized), and the panel must never disagree with the bar.
 function stageTitle(n: any): string {
   return t(`workflows.steps.${n?.node_id}`)
 }

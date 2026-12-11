@@ -1,10 +1,10 @@
-// 组织管理 tab 重做（2026-11-20）：双栏拖拽树 e2e。主线：
-//   建 A→B→C 刷新持久化；删 B 被拒 toast；「添加到」挂同一用户到 A 和 C；
-//   拖拽挂靠 toast 带「撤销」；两个负责人勾选 + 图例；搜索过滤；解挂保留另一身份；
-//   无权限用户看不到 tab 且 API 403。
-// 契约提醒：page.request 不共享 localStorage 的 Bearer token —— authHeaders 手工附加；
-// 选择器只用 data-testid / 角色 / 文本（不依赖样式类）；toast 断言走 expectToast(.toast-item)。
-// 后端 /api/org/* 并行开发中：本套件随契约联调（GET/POST/PUT/DELETE /org/**）。
+// org management tab rework (2026-11-20): two-column drag tree e2e. Mainline:
+//    create A->B->C and refresh persistence; deleting B gets a rejection toast; "Add to" attaches the same user to A and C;
+//    drag-attach toast carries "Undo"; two leads checked + legend; search filter; detach keeps the other identity;
+//    a user without permission cannot see the tab and gets API 403.
+// contract reminder: page.request does not share the localStorage Bearer token; attach authHeaders manually;
+// selectors use only data-testid / role / text (no style classes); toast assertions use expectToast(.toast-item).
+// backend /api/org/* was developed in parallel: this suite follows the contract (GET/POST/PUT/DELETE /org/**).
 import { test, expect, type Page } from '@playwright/test'
 import { login, ADMIN, DEV, authHeaders, unwrap, expectToast } from './helpers'
 
@@ -138,9 +138,9 @@ test.describe('组织管理：双栏拖拽树', () => {
     await expect(page.getByTestId(`org-member-${aId}-${uid}`)).toBeVisible()
     await expect(page.getByTestId(`org-member-${cId}-${uid}`)).toBeVisible()
 
-    // detach from A: the [×] unbind keeps the C membership (另一个身份). Exact testid —
+    // detach from A: the [x] unbind keeps the C membership (another identity). Exact testid;
     // the unified indent container nests C's subtree inside A's, so prefix+text locators
-    // would match both of 周明远's member rows.
+    // would match both of Zhou Mingyuan member rows.
     const rowInA = page.getByTestId(`org-member-${aId}-${uid}`)
     await rowInA.hover()
     await rowInA.getByRole('button').click()
@@ -164,7 +164,7 @@ test.describe('组织管理：双栏拖拽树', () => {
     await expect(legend).toContainText('负责人')
     await expect(legend).toContainText('多个')
 
-    // HTML5 drag: QA member onto node A; success toast carries the 10s 撤销 action
+    // HTML5 drag: QA member onto node A; the success toast carries a 10s undo action
     const qaRow = page.locator('div[data-testid^="org-user-row-"]', { hasText: '吴倩文' })
     await expect(qaRow).toBeVisible()
     await qaRow.dragTo(a)
@@ -224,7 +224,7 @@ test.describe('组织管理：双栏拖拽树', () => {
 
     // org menu row RequiredAction=material:write (2026-11-21 ruling) — dev lacks it, no sidebar entry
     await expect(page.getByRole('navigation', { name: '主导航' })).not.toContainText('组织架构')
-    // 角色与权限（matrix:write, admin-only）stayed in Settings — dev cannot see it either
+    // roles and permissions (matrix:write, admin-only) stayed in Settings; dev cannot see it either
     await expect(page.getByRole('navigation', { name: '设置分区' })).not.toContainText('角色与权限')
 
     // deep link to an invisible section redirects to the first visible one

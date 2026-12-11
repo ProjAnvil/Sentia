@@ -23,31 +23,31 @@ func TestListReposProjectFilter(t *testing.T) {
 
 	all, err := s.ListRepos(0)
 	if err != nil || len(all) != 3 {
-		t.Fatalf("projectID=0 应返回全部（含未关联）: %d %v", len(all), err)
+		t.Fatalf("projectID=0 should return all rows (including unlinked): %d %v", len(all), err)
 	}
 	var orphanSeen bool
 	for _, r := range all {
 		if r.ID == orphan.ID {
 			orphanSeen = true
 			if r.ProjectName != "" {
-				t.Fatalf("未关联 repo 的 project_name 应为空: %q", r.ProjectName)
+				t.Fatalf("project_name of an unlinked repo should be empty: %q", r.ProjectName)
 			}
 		}
 	}
 	if !orphanSeen {
-		t.Fatal("未关联项目的 repo 应在「全部」视图可见")
+		t.Fatal("a repo without a project should be visible in the All view")
 	}
 	got, err := s.ListRepos(p1.ID)
 	if err != nil || len(got) != 1 || got[0].Name != "order-svc" {
-		t.Fatalf("按 p1 过滤不符: %+v %v", got, err)
+		t.Fatalf("filter by p1 mismatch: %+v %v", got, err)
 	}
 	for _, r := range got {
 		if r.ID == orphan.ID {
-			t.Fatal("未关联 repo 在选定项目视图应严格过滤不可见")
+			t.Fatal("an unlinked repo should be strictly invisible in a selected project view")
 		}
 	}
 	if got, _ = s.ListRepos(9999); len(got) != 0 {
-		t.Fatalf("不存在的项目应严格过滤为空: %d", len(got))
+		t.Fatalf("a missing project should be filtered strictly to empty: %d", len(got))
 	}
 }
 
@@ -65,15 +65,15 @@ func TestListReleasesProjectFilter(t *testing.T) {
 
 	all, err := s.ListReleases(0, 0)
 	if err != nil || len(all) != 2 {
-		t.Fatalf("缺省应返回全部: %d %v", len(all), err)
+		t.Fatalf("by default should return everything: %d %v", len(all), err)
 	}
 	got, err := s.ListReleases(0, p2.ID)
 	if err != nil || len(got) != 1 || got[0].FeatureID != f2.ID {
-		t.Fatalf("按 p2 过滤不符: %+v %v", got, err)
+		t.Fatalf("filter by p2 mismatch: %+v %v", got, err)
 	}
 	// feature_id combined with project_id: intersection semantics
 	if got, err = s.ListReleases(f1.ID, p2.ID); err != nil || len(got) != 0 {
-		t.Fatalf("组合过滤应为空: %+v %v", got, err)
+		t.Fatalf("combined filter should be empty: %+v %v", got, err)
 	}
 }
 
@@ -91,14 +91,14 @@ func TestListTestCasesProjectFilter(t *testing.T) {
 
 	all, err := s.ListTestCases(0, 0)
 	if err != nil || len(all) != 2 {
-		t.Fatalf("缺省应返回全部: %d %v", len(all), err)
+		t.Fatalf("by default should return everything: %d %v", len(all), err)
 	}
 	got, err := s.ListTestCases(0, p1.ID)
 	if err != nil || len(got) != 1 || got[0].Title != "tc1" {
-		t.Fatalf("按 p1 过滤不符: %+v %v", got, err)
+		t.Fatalf("filter by p1 mismatch: %+v %v", got, err)
 	}
 	if got, err = s.ListTestCases(f2.ID, 0); err != nil || len(got) != 1 || got[0].Title != "tc2" {
-		t.Fatalf("按 feature 过滤不符: %+v %v", got, err)
+		t.Fatalf("filter by feature mismatch: %+v %v", got, err)
 	}
 }
 
@@ -115,18 +115,18 @@ func TestListPipelinesProjectFilter(t *testing.T) {
 
 	all, err := s.ListPipelines(0, 0)
 	if err != nil || len(all) != 3 {
-		t.Fatalf("缺省应返回全部: %d %v", len(all), err)
+		t.Fatalf("by default should return everything: %d %v", len(all), err)
 	}
 	got, err := s.ListPipelines(0, p1.ID)
 	if err != nil || len(got) != 2 {
-		t.Fatalf("按 p1 过滤应 2 条: %d %v", len(got), err)
+		t.Fatalf("filter by p1 should return 2 rows: %d %v", len(got), err)
 	}
 	for _, pi := range got {
 		if pi.FeatureID != f1.ID {
-			t.Fatalf("过滤结果不应混入他项目流水线: %+v", pi)
+			t.Fatalf("filter result should not mix in pipelines from other projects: %+v", pi)
 		}
 	}
 	if got, err = s.ListPipelines(1, p1.ID); err != nil || len(got) != 1 {
-		t.Fatalf("limit 与 project 过滤应共存: %d %v", len(got), err)
+		t.Fatalf("limit and project filters should coexist: %d %v", len(got), err)
 	}
 }

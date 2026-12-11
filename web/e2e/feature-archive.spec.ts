@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { login, PM, authHeaders, unwrap, featureUrlOf } from './helpers'
 
-// 交付档案 tab（knowledge-archive spec §9/§10.3 期1 E1-E6 + 归档索引可达性）。
-// 前置数据来自 demo seed（T5）：主 feature「对公账户余额查询」带两条 final_spec（NULL 组 +
-// 一个分片）与一条 release_pkg，其中分片 final_spec 与 release_pkg 已入索引，NULL 组那条
-// indexed_at=nil 即「待索引」行。版本号/标题一律从 API/DOM 实读（demo 钉 v1.0.0 与定稿 v1，
-// 但断言不硬编码版本前缀）。选择器红线：只用 role / data-testid / §9 明示的 dialog.modal[open]。
+// delivery archive tab (knowledge-archive spec sections 9/10.3 phase 1 E1-E6 + archive index reachability).
+// precondition data comes from the demo seed (T5): the main feature "corporate account balance query" has two final_spec rows (NULL group +
+// one shard) and one release_pkg; the shard final_spec and release_pkg are already indexed, the NULL-group one
+// indexed_at=nil is the "pending index" row. Version/title are always read from API/DOM (demo pins v1.0.0 and final v1,
+// but the assertion does not hardcode the version prefix). Selector red line: use only role / data-testid / dialog.modal[open] named in section 9.
 
-// API 侧读某 feature 的归档列表（authHeaders：page.request 不共享 localStorage 的 Bearer）
+// API side reads the archive list of a feature (authHeaders: page.request does not share localStorage Bearer)
 async function apiRecords(page: import('@playwright/test').Page, featureId: number | string) {
   const resp = await page.request
     .get(`/api/features/${featureId}/records`, { headers: await authHeaders(page) })
@@ -21,7 +21,7 @@ async function apiRecords(page: import('@playwright/test').Page, featureId: numb
   }[]
 }
 
-// find-or-create 一个无归档 feature（E4/E6 空态；复用服务器重跑幂等）
+// find-or-create a feature with no archive (E4/E6 empty state; reuse-server rerun idempotent)
 async function ensureEmptyFeature(page: import('@playwright/test').Page, title: string) {
   const h = await authHeaders(page)
   const projects = await page.request.get('/api/projects', { headers: h }).then(unwrap)
@@ -39,7 +39,7 @@ async function ensureEmptyFeature(page: import('@playwright/test').Page, title: 
   return created.id as number
 }
 
-// 从功能列表进入 demo 主 feature 详情，返回 featureId（对齐 feature-detail.spec 的定位模式）。
+// enter the demo main feature detail from the feature list and return featureId (matches the location pattern of feature-detail.spec).
 // human-key cutover: rows address features by key (F\d+) and the URL nests under the project.
 async function openDemoFeature(page: import('@playwright/test').Page) {
   await page.goto('/features')
@@ -56,15 +56,15 @@ test.describe('交付档案 tab', () => {
     await login(page, PM)
     await openDemoFeature(page)
 
-    // spec §3.2：位于发布单之后；点击后 aria-selected=true（B1 tablist 契约内建，新 tab 自动继承）
+    // spec section 3.2: placed after the release record; clicking sets aria-selected=true (built into the B1 tablist contract, new tabs inherit it)
     const tab = page.getByRole('tab', { name: '交付档案' })
     await expect(tab).toBeVisible()
     await tab.click()
     await expect(tab).toHaveAttribute('aria-selected', 'true')
-    // 面板挂载：demo 造数两张卡片出现（骨架退场）
+    // panel mounts: the two demo fixture cards appear (skeleton gone)
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(2)
 
-    // 方向键：ArrowLeft 落到「发布单」（聚焦 + 选中），ArrowRight 回「交付档案」
+    // arrow keys: ArrowLeft lands on "Release records" (focus + selected), ArrowRight returns to "Delivery archive"
     await page.keyboard.press('ArrowLeft')
     const releases = page.getByRole('tab', { name: '发布单' })
     await expect(releases).toBeFocused()
@@ -79,7 +79,7 @@ test.describe('交付档案 tab', () => {
     await login(page, PM)
     const fid = await openDemoFeature(page)
     const records = await apiRecords(page, fid)
-    // demo 造数契约：一条 final_spec（直插，待索引）+ 一条 release_pkg（已入索引）
+    // demo fixture contract: one final_spec (inserted directly, pending index) + one release_pkg (already indexed)
     expect(records).toHaveLength(2)
     expect(records.filter((r) => r.source_type === 'final_spec')).toHaveLength(1)
     expect(records.filter((r) => r.source_type === 'release_pkg')).toHaveLength(1)
@@ -87,14 +87,14 @@ test.describe('交付档案 tab', () => {
 
     await page.getByRole('tab', { name: '交付档案' }).click()
 
-    // 倒序 = 服务端 created_at DESC,id DESC —— DOM testid 序列与 API 序列逐一对应（§5.1 单一时间轴）
+    // descending = server created_at DESC,id DESC; DOM testid sequence maps one-to-one with the API sequence (section 5.1 single timeline)
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(2)
     const domIds = await page
       .locator('[data-testid^="archive-record-"]')
       .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.testid!.slice('archive-record-'.length)))
     expect(domIds).toEqual(records.map((r) => String(r.id)))
 
-    // 类型徽标（文案单源 ui/labels.ts）与标题：从 API 实读，不硬编码版本号
+    // type badge (single source of copy in ui/labels.ts) and title: read from the API, do not hardcode the version
     for (const r of records) {
       const card = page.getByTestId(`archive-record-${r.id}`)
       await expect(card).toBeVisible()
@@ -103,7 +103,7 @@ test.describe('交付档案 tab', () => {
       await expect(card).toContainText(r.title)
     }
 
-    // chips 过滤（§5.1：全部/spec 定稿/发布包，纯客户端）
+    // chips filter (section 5.1: all/final-spec/release-package, client-side only)
     await page.getByTestId('archive-filter-release_pkg').click()
     await expect(page.locator('[data-testid^="archive-record-"]')).toHaveCount(1)
     await page.getByTestId('archive-filter-final_spec').click()
@@ -117,7 +117,7 @@ test.describe('交付档案 tab', () => {
     const fid = await openDemoFeature(page)
     const records = await apiRecords(page, fid)
     const rel = records.find((r) => r.source_type === 'release_pkg')!
-    // 详情全文从 API 实读再对 DOM 断言（勿硬编码版本/标题）
+    // read the full detail from the API then assert against the DOM (do not hardcode version/title)
     const detail = await page.request
       .get(`/api/features/${fid}/records/${rel.id}`, { headers: await authHeaders(page) })
       .then(unwrap)
@@ -125,7 +125,7 @@ test.describe('交付档案 tab', () => {
     await page.getByRole('tab', { name: '交付档案' }).click()
     await page.getByTestId(`archive-record-${rel.id}`).click()
 
-    // spec §9 #4：dialog.modal[open] + heading 含记录 title；正文 pre 只读（§9 #5）
+    // spec section 9 #4: dialog.modal[open] + heading contains the record title; body pre is read-only (section 9 #5)
     const dlg = page.locator('dialog.modal[open]')
     await expect(dlg).toBeVisible()
     await expect(dlg.getByRole('heading')).toContainText(rel.title)
@@ -133,12 +133,12 @@ test.describe('交付档案 tab', () => {
     await expect(pre).toBeVisible()
     await expect(pre).toContainText((detail.content as string).slice(0, 30))
 
-    // 只读硬保证：modal 内除关闭（fd.close）与 backdrop 原生 close 外无任何按钮，无输入控件
+    // read-only hard guarantee: the modal has no buttons except close (fd.close) and native backdrop close, and no input controls
     await expect(dlg.getByRole('button').filter({ hasNotText: /^(关闭|close)$/ })).toHaveCount(0)
     await expect(dlg.getByRole('button', { name: '关闭', exact: true })).toBeVisible()
     await expect(dlg.locator('input, select, textarea')).toHaveCount(0)
 
-    // 关闭退出
+    // close to exit
     await dlg.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(page.locator('dialog.modal[open]')).toHaveCount(0)
   })
@@ -150,7 +150,7 @@ test.describe('交付档案 tab', () => {
     await page.goto(await featureUrlOf(page, h0, fid))
     await page.getByRole('tab', { name: '交付档案' }).click()
 
-    // spec §9 #3 + US-4：empty/emptyHint 两键各成句；无卡片、无残留骨架
+    // spec section 9 #3 + US-4: empty/emptyHint are two separate keys as sentences; no cards, no leftover skeleton
     const empty = page.getByTestId('archive-empty')
     await expect(empty).toBeVisible()
     await expect(empty).toContainText('暂无归档记录')
@@ -168,7 +168,7 @@ test.describe('交付档案 tab', () => {
 
     await page.getByRole('tab', { name: '交付档案' }).click()
 
-    // spec §9 #6：卡片内 getByText('待索引')（文案唯一）；已入索引 title 悬浮 indexed_at（§5.2）
+    // spec section 9 #6: getByText("pending index") inside the card (unique copy); indexed title hovers indexed_at (section 5.2)
     const pendingCard = page.getByTestId(`archive-record-${pending.id}`)
     await expect(pendingCard.getByText('待索引')).toBeVisible()
     const indexedCard = page.getByTestId(`archive-record-${indexed.id}`)
@@ -181,7 +181,7 @@ test.describe('交付档案 tab', () => {
     const fid = await ensureEmptyFeature(page, 'archive-empty-en-e2e')
     const h0 = await authHeaders(page)
 
-    // 语言切换入口在 /settings/general（radio 定位模式对齐 i18n.spec）
+    // language switch entry is at /settings/general (radio location pattern matches i18n.spec)
     await page.goto('/settings/general')
     await page.getByRole('radio', { name: 'English' }).check()
 
@@ -191,7 +191,7 @@ test.describe('交付档案 tab', () => {
     await tab.click()
     await expect(tab).toHaveAttribute('aria-selected', 'true')
 
-    // §8 en-US 词典：empty/emptyHint 英文
+    // section 8 en-US dictionary: empty/emptyHint are English
     const empty = page.getByTestId('archive-empty')
     await expect(empty).toBeVisible()
     await expect(empty).toContainText('No archive records yet')
@@ -201,11 +201,11 @@ test.describe('交付档案 tab', () => {
   test('归档索引可达性：chatbot 检索路径命中 archive 分片（degraded 片段含引用）', async ({ page }) => {
     await login(page, PM)
 
-    // 无 chat e2e 先例：走 POST /api/chat（chatbot 同一条检索路径 Store.Search → citations）。
-    // demo 未配 llm.base → StreamAsk 走 degraded 分支：直接返回检索片段 + citations（chatbot.go
-    // degradedFragmentAnswer），恰好把「归档行已入 vec0 索引、可被检索」变成确定性断言面。
-    // 查询词取 demo 分片 final_spec 独有词（ledger_entries/复式记账，全库唯一），避免与
-    // feature PRD 等已索引实体抢 top-k。
+    // no chat e2e precedent: use POST /api/chat (chatbot uses the same retrieval path Store.Search -> citations).
+    // demo has no llm.base configured -> StreamAsk takes the degraded branch: returns retrieved fragments + citations directly (chatbot.go
+    // degradedFragmentAnswer), turning "archive row is indexed in vec0 and retrievable" into a deterministic assertion surface.
+    // the query term is unique to the demo shard final_spec (ledger_entries / double-entry, unique in the DB), to avoid
+    // feature PRD and other indexed entities compete for top-k.
     const res = await page.request.post('/api/chat', {
       headers: await authHeaders(page),
       data: { message: 'ledger_entries 复式记账 余额快照' },
@@ -226,7 +226,7 @@ test.describe('交付档案 tab', () => {
     }
     expect(ans.degraded).toBe(true)
     const archived = ans.citations.filter((c) => c.entity_type === 'archive')
-    // 归档行可被 chatbot 检索路径搜到：title 即 knowledge_records.title（含 feature 名 + spec 定稿）
+    // the archive row is reachable through the chatbot retrieval path: title is knowledge_records.title (feature name + final spec)
     expect(archived.length).toBeGreaterThan(0)
     expect(archived.some((c) => c.title.includes('spec 定稿') && c.title.includes('对公账户余额查询'))).toBe(true)
     expect(ans.text).toContain('【archive】')

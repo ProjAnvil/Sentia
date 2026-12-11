@@ -234,7 +234,7 @@ test.describe('kbcli knowledge base management', () => {
     await openPage(page, ADMIN)
     const h = await authHeaders(page)
     const projectId = await projectIdOf(page)
-    // Seed one base so every role sees a 移除 button to inspect.
+    // Seed one base so every role sees a remove button to inspect.
     await page.request.post('/api/kb/bases', {
       headers: h,
       data: { project_id: projectId, name: `kb-e2e-roles-${Date.now()}`, root: fs.mkdtempSync(path.join(os.tmpdir(), 'kbcli-roles-')), origin: 'manual' },

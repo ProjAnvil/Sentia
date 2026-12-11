@@ -110,11 +110,11 @@ func TestMCPToolsListUnauthorized(t *testing.T) {
 	_, _, app, _ := mcpTestApp(t)
 	code, _, raw := mcpPost(t, app, "", "tools/list", `{}`)
 	if code != 401 {
-		t.Fatalf("无 token POST /mcp 状态码 = %d，期望 401；body=%s", code, raw)
+		t.Fatalf("POST /mcp without token status = %d, want 401; body=%s", code, raw)
 	}
 	// authMiddleware is already coded (error-code spec §8 P0.3): assert the code, not the message (§6.1).
 	if !strings.Contains(raw, `"code":"AUTH_UNAUTHENTICATED"`) {
-		t.Errorf("401 响应应含 code=AUTH_UNAUTHENTICATED，got %s", raw)
+		t.Errorf("401 response should contain code=AUTH_UNAUTHENTICATED, got %s", raw)
 	}
 }
 
@@ -122,10 +122,10 @@ func TestMCPToolsList(t *testing.T) {
 	_, _, app, token := mcpTestApp(t)
 	code, resp, raw := mcpPost(t, app, token, "tools/list", `{}`)
 	if code != 200 {
-		t.Fatalf("tools/list 状态码 = %d，期望 200；body=%s", code, raw)
+		t.Fatalf("tools/list status = %d, want 200; body=%s", code, raw)
 	}
 	if resp.Error != nil {
-		t.Fatalf("tools/list 返回 JSON-RPC 错误: %+v", resp.Error)
+		t.Fatalf("tools/list returned a JSON-RPC error: %+v", resp.Error)
 	}
 	got := map[string]bool{}
 	for _, tl := range resp.Result.Tools {
@@ -135,7 +135,7 @@ func TestMCPToolsList(t *testing.T) {
 		"sentia_repo_list_files", "sentia_repo_read_file", "sentia_repo_get_kb", "sentia_context_overview",
 	} {
 		if !got[want] {
-			t.Errorf("tools/list 缺少工具 %q；实际 %v", want, got)
+			t.Errorf("tools/list is missing tool %q; got %v", want, got)
 		}
 	}
 }
@@ -149,13 +149,13 @@ func TestMCPRepoReadFileRoundtrip(t *testing.T) {
 	code, resp, raw := mcpPost(t, app, token, "tools/call",
 		fmt.Sprintf(`{"name":"sentia_repo_read_file","arguments":{"repo_id":%d,"path":"main.go"}}`, repoID))
 	if code != 200 {
-		t.Fatalf("tools/call 状态码 = %d，期望 200；body=%s", code, raw)
+		t.Fatalf("tools/call status = %d, want 200; body=%s", code, raw)
 	}
 	if resp.Error != nil {
-		t.Fatalf("tools/call JSON-RPC 错误: %+v", resp.Error)
+		t.Fatalf("tools/call JSON-RPC error: %+v", resp.Error)
 	}
 	if resp.Result.IsError || len(resp.Result.Content) == 0 {
-		t.Fatalf("read_file 工具执行失败: %s", raw)
+		t.Fatalf("read_file tool execution failed: %s", raw)
 	}
 	var fc struct {
 		Path       string `json:"path"`
@@ -166,27 +166,27 @@ func TestMCPRepoReadFileRoundtrip(t *testing.T) {
 		Limit      int    `json:"limit"`
 	}
 	if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &fc); err != nil {
-		t.Fatalf("工具结果不是 FileContent JSON: %v；text=%s", err, resp.Result.Content[0].Text)
+		t.Fatalf("tool result is not FileContent JSON: %v; text=%s", err, resp.Result.Content[0].Text)
 	}
 	if fc.Path != "main.go" || fc.Language != "go" || fc.TotalLines != 5 {
-		t.Errorf("FileContent 元数据不符：path=%q language=%q total_lines=%d，期望 main.go/go/5", fc.Path, fc.Language, fc.TotalLines)
+		t.Errorf("FileContent metadata mismatch: path=%q language=%q total_lines=%d, want main.go/go/5", fc.Path, fc.Language, fc.TotalLines)
 	}
 	if got := strings.TrimSuffix(fc.Content, "\n"); got != strings.TrimSuffix(wantContent, "\n") {
-		t.Errorf("content 不符：got %q want %q", got, strings.TrimSuffix(wantContent, "\n"))
+		t.Errorf("content mismatch: got %q want %q", got, strings.TrimSuffix(wantContent, "\n"))
 	}
 	if fc.Limit != 500 {
-		t.Errorf("缺省 limit 应回显 500，got %d", fc.Limit)
+		t.Errorf("default limit should be echoed as 500, got %d", fc.Limit)
 	}
 
 	logs := mcpAuditRows(t, st, repoID)
 	if len(logs)-before != 1 {
-		t.Fatalf("tools/call 后应新增 1 条审计，before=%d after=%d", before, len(logs))
+		t.Fatalf("tools/call should add 1 audit row, before=%d after=%d", before, len(logs))
 	}
 	if logs[0].Action != "mcp.tool" {
-		t.Errorf("审计 action = %q，期望 mcp.tool", logs[0].Action)
+		t.Errorf("audit action = %q, want mcp.tool", logs[0].Action)
 	}
 	if !strings.Contains(logs[0].Detail, "sentia_repo_read_file") {
-		t.Errorf("审计 detail 应含工具名，got %q", logs[0].Detail)
+		t.Errorf("audit detail should contain the tool name, got %q", logs[0].Detail)
 	}
 }
 
@@ -205,14 +205,14 @@ func TestMCPReadFileWindow(t *testing.T) {
 		code, resp, raw := mcpPost(t, app, token, "tools/call",
 			fmt.Sprintf(`{"name":"sentia_repo_read_file","arguments":{"repo_id":%d,%s}}`, repoID, args))
 		if code != 200 || resp.Error != nil || resp.Result.IsError {
-			t.Fatalf("read_file(%s) 失败：code=%d raw=%s", args, code, raw)
+			t.Fatalf("read_file(%s) failed: code=%d raw=%s", args, code, raw)
 		}
 		return resp, raw
 	}
 	parseFC := func(resp mcpResp) map[string]any {
 		var fc map[string]any
 		if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &fc); err != nil {
-			t.Fatalf("工具结果不是 JSON: %v", err)
+			t.Fatalf("tool result is not JSON: %v", err)
 		}
 		return fc
 	}
@@ -222,30 +222,30 @@ func TestMCPReadFileWindow(t *testing.T) {
 	resp, _ := readWin(`"path":"win.txt","offset":2,"limit":3`)
 	fc := parseFC(resp)
 	if fc["content"] != "L2\nL3\nL4" {
-		t.Errorf("窗口 content = %v，期望 L2\\nL3\\nL4", fc["content"])
+		t.Errorf("window content = %v, want L2\\nL3\\nL4", fc["content"])
 	}
 	if fc["total_lines"] != float64(10) || fc["offset"] != float64(2) || fc["limit"] != float64(3) {
-		t.Errorf("窗口元数据不符：%v", fc)
+		t.Errorf("window metadata mismatch: %v", fc)
 	}
 
 	// limit above the cap converges to 2000.
 	resp, _ = readWin(`"path":"win.txt","limit":99999`)
 	if got := parseFC(resp)["limit"]; got != float64(2000) {
-		t.Errorf("limit=99999 应收敛到 2000，got %v", got)
+		t.Errorf("limit=99999 should clamp to 2000, got %v", got)
 	}
 
 	// Default limit=500 and the full text is readable.
 	resp, _ = readWin(`"path":"win.txt"`)
 	fc = parseFC(resp)
 	if fc["limit"] != float64(500) {
-		t.Errorf("缺省 limit 应为 500，got %v", fc["limit"])
+		t.Errorf("default limit should be 500, got %v", fc["limit"])
 	}
 	if fc["content"] != strings.Join(lines, "\n") {
-		t.Errorf("缺省窗口 content 应含全部 10 行，got %v", fc["content"])
+		t.Errorf("default window content should contain all 10 lines, got %v", fc["content"])
 	}
 
 	// Each tools/call leaves one mcp.tool audit.
 	if n := len(mcpAuditRows(t, st, repoID)) - before; n != 3 {
-		t.Errorf("3 次 tools/call 应新增 3 条审计，got %d", n)
+		t.Errorf("3 tools/call calls should add 3 audit rows, got %d", n)
 	}
 }

@@ -1,6 +1,6 @@
-// 设置通用页 settings/general：embedding-settings.spec 只覆盖 Embedding 卡（E7-E12），
+// settings general page settings/general: embedding-settings.spec only covers the Embedding card (E7-E12),
 // Settings sidebar keeps four gray categories and flat links, without subgroup labels.
-// 语言切换断言走词典值（i18n parity 已由 vitest 保证，e2e 只锚定用户可见行为）。
+// language switch assertions use dictionary values (i18n parity is guaranteed by vitest; e2e only pins user-visible behavior).
 import { test, expect } from '@playwright/test'
 import { login, ADMIN } from './helpers'
 
@@ -9,18 +9,18 @@ test.describe('设置 · 通用（settings/general）', () => {
     await login(page, ADMIN)
     await page.goto('/settings/general')
 
-    // 语言卡本体与两个端语选项（endonym 在任何 locale 下不变）。
+    // language card body and the two endonym options (endonyms are unchanged in any locale).
     await expect(page.getByText('界面语言')).toBeVisible()
     await expect(page.getByText('English', { exact: true })).toBeVisible()
 
-    // 切 English：同页 legend 即时变英文（卡片不重载），顶栏跟随，刷新保持。
+    // switch to English: the same-page legend changes instantly (card does not reload), header follows, refresh keeps it.
     await page.getByText('English', { exact: true }).click()
     await expect(page.getByText('Interface Language')).toBeVisible()
     await expect(page.getByRole('banner').getByText('Settings')).toBeVisible()
     await page.reload()
     await expect(page.getByText('Interface Language')).toBeVisible()
 
-    // 切回中文：恢复（对共享 server 无残留——locale 存 localStorage，本 context 独立）。
+    // switch back to Chinese: restored (no residue on the shared server; locale is in localStorage, this context is isolated).
     await page.getByText('中文', { exact: true }).click()
     await expect(page.getByText('界面语言')).toBeVisible()
   })

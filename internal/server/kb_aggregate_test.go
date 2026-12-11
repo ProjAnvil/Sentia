@@ -64,7 +64,7 @@ func TestKBAggregate(t *testing.T) {
 		_, _, app2, tok2 := designTestApp(t)
 		code, items, _ := getKB(t, app2, tok2, "")
 		if code != fiber.StatusOK || len(items) != 0 {
-			t.Fatalf("empty db = %d items=%d（期望 200/0）", code, len(items))
+			t.Fatalf("empty db = %d items=%d (want 200/0)", code, len(items))
 		}
 	}
 
@@ -80,37 +80,37 @@ func TestKBAggregate(t *testing.T) {
 		t.Fatalf("status = %d", code)
 	}
 	if len(items) != 1 {
-		t.Fatalf("items = %d（期望 1，无文档的 repo 不出现）: %v", len(items), items)
+		t.Fatalf("items = %d (want 1, repos without docs do not appear): %v", len(items), items)
 	}
 	got := items[0]
 	if got["repo_id"].(float64) != float64(repoID) || got["repo_name"] != "order-svc" {
-		t.Fatalf("repo 投影错误: %v", got)
+		t.Fatalf("repo projection error: %v", got)
 	}
 	docs, ok := got["docs"].([]any)
 	if !ok || len(docs) != 2 {
-		t.Fatalf("docs 应为 2 项: %v", got["docs"])
+		t.Fatalf("docs should have 2 items: %v", got["docs"])
 	}
 	// Order("r.name, k.kind") → README before SUMMARY (same ordering contract as /repos/:id/kb)
 	if docs[0].(map[string]any)["kind"] != "README" || docs[0].(map[string]any)["content"] != "# readme body" {
-		t.Fatalf("docs[0] 应为 README: %v", docs[0])
+		t.Fatalf("docs[0] should be README: %v", docs[0])
 	}
 	if docs[1].(map[string]any)["kind"] != "SUMMARY" {
-		t.Fatalf("docs[1] 应为 SUMMARY: %v", docs[1])
+		t.Fatalf("docs[1] should be SUMMARY: %v", docs[1])
 	}
 
 	// ?project_id= narrows like /repos (admin keeps an explicit project filter).
 	if code, items, _ = getKB(t, app, token, "?project_id=99999"); code != fiber.StatusOK || len(items) != 0 {
-		t.Fatalf("未知项目应 200/0: %d %v", code, items)
+		t.Fatalf("unknown project should be 200/0: %d %v", code, items)
 	}
 	if code, items, _ = getKB(t, app, token, "?project_id=0"); code != fiber.StatusOK || len(items) != 1 {
-		t.Fatalf("project_id=0 应保持全量: %d %v", code, items)
+		t.Fatalf("project_id=0 should keep the full set: %d %v", code, items)
 	}
 
 	// Errcode exit: non-numeric/negative project_id → 400 VALIDATION_INVALID_PARAM (no new codes).
 	for _, q := range []string{"?project_id=abc", "?project_id=-1"} {
 		code, _, eb := getKB(t, app, token, q)
 		if code != fiber.StatusBadRequest || eb.Code != "VALIDATION_INVALID_PARAM" {
-			t.Errorf("%s = %d %+v（期望 400 VALIDATION_INVALID_PARAM）", q, code, eb)
+			t.Errorf("%s = %d %+v (want 400 VALIDATION_INVALID_PARAM)", q, code, eb)
 		}
 	}
 
@@ -126,9 +126,9 @@ func TestKBAggregate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, items, _ = getKB(t, app, member, ""); code != fiber.StatusOK || len(items) != 1 {
-		t.Fatalf("成员应见 1 个 repo: %d %v", code, items)
+		t.Fatalf("member should see 1 repo: %d %v", code, items)
 	}
 	if code, items, _ = getKB(t, app, outsider, ""); code != fiber.StatusOK || len(items) != 0 {
-		t.Fatalf("非成员应见 0（空列表非 403）: %d %v", code, items)
+		t.Fatalf("a non-member should see 0 (empty list, not 403): %d %v", code, items)
 	}
 }

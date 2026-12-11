@@ -21,10 +21,10 @@ func confirmGates(ctx context.Context, t *testing.T, e *Engine, runID int64, nod
 	t.Helper()
 	for _, n := range nodes {
 		if node, err := e.St.GetNode(runID, n); err != nil || node.Status != "waiting_gate" {
-			t.Fatalf("run 应挂起在 %s gate: %+v %v", n, node, err)
+			t.Fatalf("run should suspend at the %s gate: %+v %v", n, node, err)
 		}
 		if err := e.ConfirmGate(ctx, runID, n, "通过", "tester", 1); err != nil {
-			t.Fatalf("确认 %s gate: %v", n, err)
+			t.Fatalf("confirm %s gate: %v", n, err)
 		}
 	}
 }
@@ -45,7 +45,7 @@ func TestB4GateArchivesFinalSpecs(t *testing.T) {
 
 	srs, err := st.ListSystemRequirements(f.ID)
 	if err != nil || len(srs) == 0 {
-		t.Fatalf("前置: feature 应有系统需求分片, got %d %v", len(srs), err)
+		t.Fatalf("precondition: feature should have system requirement shards, got %d %v", len(srs), err)
 	}
 	srIDs := map[int64]bool{}
 	for _, sr := range srs {
@@ -56,23 +56,23 @@ func TestB4GateArchivesFinalSpecs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(recs) != len(srs) {
-		t.Fatalf("B4 通过后应每分片一条 final_spec 归档: want %d, got %d", len(srs), len(recs))
+		t.Fatalf("after B4 pass, each shard should have one final_spec archive row: want %d, got %d", len(srs), len(recs))
 	}
 	for _, r := range recs {
 		if r.SourceType != "final_spec" {
-			t.Fatalf("SourceType 应为 final_spec: %+v", r)
+			t.Fatalf("SourceType should be final_spec: %+v", r)
 		}
 		if !srIDs[r.SourceID] {
-			t.Fatalf("SourceID 应为分片 system_requirement_id %v, got %d", srIDs, r.SourceID)
+			t.Fatalf("SourceID should be the shard system_requirement_id %v, got %d", srIDs, r.SourceID)
 		}
 		if !strings.Contains(r.Title, f.Title) || !strings.Contains(r.Title, "spec 定稿 v1") {
-			t.Fatalf("title 应含 feature 标题与定稿版本: %q", r.Title)
+			t.Fatalf("title should contain the feature title and final version: %q", r.Title)
 		}
 		if r.EmbedderVer != store.LocalEmbedderVersion {
-			t.Fatalf("EmbedderVer 应为 %s, got %q", store.LocalEmbedderVersion, r.EmbedderVer)
+			t.Fatalf("EmbedderVer should be %s, got %q", store.LocalEmbedderVersion, r.EmbedderVer)
 		}
 		if r.Content == "" {
-			t.Fatalf("归档内容不应为空: %+v", r)
+			t.Fatalf("archive content should not be empty: %+v", r)
 		}
 	}
 }
@@ -99,17 +99,17 @@ func TestB8ReleaseArchivesPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(plans) == 0 {
-		t.Fatal("B5 应产分片 plan")
+		t.Fatal("B5 should produce a shard plan")
 	}
 	for _, p := range plans {
 		if p.Status != "final" {
-			t.Fatalf("B5 通过后分片 plan 最新版应为 final: %+v", p)
+			t.Fatalf("after B5 pass, the latest shard plan should be final: %+v", p)
 		}
 	}
 
 	rels, err := st.ListReleases(f.ID, 0)
 	if err != nil || len(rels) != 1 {
-		t.Fatalf("B8 应产 1 条发布单: got %d %v", len(rels), err)
+		t.Fatalf("B8 should produce 1 release record: got %d %v", len(rels), err)
 	}
 	rel := rels[0]
 	recs, err := st.ListKnowledgeRecords(f.ID)
@@ -123,36 +123,36 @@ func TestB8ReleaseArchivesPackage(t *testing.T) {
 		}
 	}
 	if pkg == nil {
-		t.Fatalf("B8 后应有 release_pkg 归档行: %+v", recs)
+		t.Fatalf("after B8, a release_pkg archive row should exist: %+v", recs)
 	}
 	if pkg.SourceID != rel.ID {
-		t.Fatalf("SourceID 应为发布单 ID %d, got %d", rel.ID, pkg.SourceID)
+		t.Fatalf("SourceID should be the release record ID %d, got %d", rel.ID, pkg.SourceID)
 	}
 	if !strings.Contains(pkg.Content, rel.ReleaseNote) {
-		t.Fatalf("content 应含 ReleaseNote: %q", pkg.Content)
+		t.Fatalf("content should contain ReleaseNote: %q", pkg.Content)
 	}
 	if !strings.Contains(pkg.Content, rel.RollbackNote) {
-		t.Fatalf("content 应含 RollbackNote: %q", pkg.Content)
+		t.Fatalf("content should contain RollbackNote: %q", pkg.Content)
 	}
 	if !strings.Contains(pkg.Content, "## 用例执行") || !strings.Contains(pkg.Content, "- 通过 ") || !strings.Contains(pkg.Content, "- 失败 ") {
-		t.Fatalf("content 应含用例执行汇总: %q", pkg.Content)
+		t.Fatalf("content should contain the case-execution summary: %q", pkg.Content)
 	}
 	cases, _ := st.ListTestCases(f.ID, 0)
 	if len(cases) > 0 && !strings.Contains(pkg.Content, cases[0].Title) {
-		t.Fatalf("content 应含用例汇总行（首用例 %q）: %q", cases[0].Title, pkg.Content)
+		t.Fatalf("content should contain the case summary line (first case %q): %q", cases[0].Title, pkg.Content)
 	}
 	if !strings.Contains(pkg.Title, f.Title) || !strings.Contains(pkg.Title, rel.Version) {
-		t.Fatalf("title 应含 feature 标题与发布版本: %q", pkg.Title)
+		t.Fatalf("title should contain the feature title and release version: %q", pkg.Title)
 	}
 	if pkg.EmbedderVer != store.LocalEmbedderVersion {
-		t.Fatalf("EmbedderVer 应为 %s, got %q", store.LocalEmbedderVersion, pkg.EmbedderVer)
+		t.Fatalf("EmbedderVer should be %s, got %q", store.LocalEmbedderVersion, pkg.EmbedderVer)
 	}
 	// Confirm the terminal gate: the run finishes.
 	if err := e.ConfirmGate(ctx, run.ID, "B8", "发布确认", "运维", 1); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := st.GetRun(run.ID); err != nil || r.Status != "done" {
-		t.Fatalf("B8 确认后 run 应结束: %+v %v", r, err)
+		t.Fatalf("after B8 confirmation the run should finish: %+v %v", r, err)
 	}
 }
 
@@ -183,7 +183,7 @@ func TestB4RerunArchiveIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if node, _ := st.GetNode(run.ID, "B4"); node.Status != "waiting_gate" {
-		t.Fatalf("回跳后应先挂起 B4 gate: %+v", node)
+		t.Fatalf("after a jump back, run should first suspend at the B4 gate: %+v", node)
 	}
 	srs, _ := st.ListSystemRequirements(f.ID)
 	list, _ := st.ListSpecs(f.ID, 0)
@@ -193,7 +193,7 @@ func TestB4RerunArchiveIdempotent(t *testing.T) {
 	}
 	for _, sr := range srs {
 		if bySR[sr.ID] != 2 {
-			t.Fatalf("全量重跑后每分片应到 v2: sr=%d got %d 行", sr.ID, bySR[sr.ID])
+			t.Fatalf("after a full rerun each shard should reach v2: sr=%d got %d rows", sr.ID, bySR[sr.ID])
 		}
 	}
 	if err := e.ConfirmGate(ctx, run.ID, "B4", "复审通过", "架构师", 1); err != nil {
@@ -205,6 +205,6 @@ func TestB4RerunArchiveIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(after) != len(before) {
-		t.Fatalf("同内容重跑 B4 不应新增归档行: before=%d after=%d", len(before), len(after))
+		t.Fatalf("rerunning B4 with the same content should not add archive rows: before=%d after=%d", len(before), len(after))
 	}
 }

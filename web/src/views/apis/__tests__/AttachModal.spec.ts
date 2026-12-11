@@ -129,7 +129,7 @@ describe('AttachModal — RepoPicker adoption (multi)', () => {
 })
 
 describe('AttachModal — save semantics byte-equal (useGroupAttach symmetric difference, batch transport)', () => {
-  it('保存 commits the desired state: exact request sequence (GET /repo-groups + ONE batch PUT; other groups untouched)', async () => {
+  it('save commits the desired state: exact request sequence (GET /repo-groups + ONE batch PUT; other groups untouched)', async () => {
     const w = mountModal()
     openModal(w, [2]) // current mapping: repo2 ∈ G7 (plus repo3 ∈ G9, unrelated)
     await flushPromises()
@@ -154,7 +154,7 @@ describe('AttachModal — save semantics byte-equal (useGroupAttach symmetric di
 })
 
 describe('AttachModal — cancel restores prior selection', () => {
-  it('取消 closes without any write; the next open seeds the parent ids (no canceled-edit leak)', async () => {
+  it('cancel closes without any write; the next open seeds the parent ids (no canceled-edit leak)', async () => {
     const w = mountModal()
     openModal(w, [2])
     await flushPromises()
@@ -175,7 +175,7 @@ describe('AttachModal — cancel restores prior selection', () => {
 })
 
 describe('AttachModal — picker project facet wired (final review I3)', () => {
-  it('>1 projects renders 全部项目 + options; a project refetches with project_id; 全部项目 omits it', async () => {
+  it('>1 projects renders the all-projects option + options; a project refetches with project_id; all-projects omits it', async () => {
     // 3 P1 rows + 2 P2 rows (repoRow hardcodes P1; P2 rows override project fields)
     pool = [
       repoRow(1, 'alpha-core'), repoRow(2, 'beta-pay'), repoRow(3, 'gamma-risk'),

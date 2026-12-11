@@ -1,12 +1,12 @@
-// 缺陷管理 e2e（sidebar IA spec §11）八例：
-// ① UI 创建 → 列表行出现且严重度/状态 badge 文案+配色正确；
-// ② 完整流转 open→in_progress→fixed→verified：逐态按钮组 + 状态历史逐条追加；
-// ③ 深链不存在 id → NotFoundState；
-// ④ 无 defect:write（product 组）：新建按钮 btn-disabled 且 API 403 data-code=PERM_DENIED；
-// ⑤ sidebar 研发流程组含「缺陷管理」菜单并可跳转；
-// ⑥ feature 必选客户端校验（创建对话框）：留空占位提交 → 行内错误且不发请求（feature 删除级联后的 §14.5 UI 面）；
-// ⑦ 编辑对话框：预置已关联 feature、必选校验（清空标题）拦截不发 PUT、修正后 PUT 恰好一次保存成功；
-// ⑧ wont_fix 终态：非 admin 无「打回重开」入口（服务端镜像 403）；is_admin 打开重开并回 open。
+// defect management e2e (sidebar IA spec section 11), eight cases:
+// 1 UI create -> list row appears with correct severity/status badge copy and color;
+// 2 full flow open->in_progress->fixed->verified: button group per state + status history appended one by one;
+// 3 deep link with nonexistent id -> NotFoundState;
+// 4 no defect:write (product group): the create button is btn-disabled and API 403 data-code=PERM_DENIED;
+// 5 the sidebar development flow group contains the defect management menu and can navigate;
+// 6 feature required client validation (create dialog): submit with placeholder empty -> inline error and no request (UI surface of section 14.5 after feature delete cascade);
+// 7 edit dialog: prefilled linked feature, required validation (clear title) blocks without PUT, after correction PUT exactly once and saves;
+// 8 wont_fix terminal state: non-admin has no reject-and-reopen entry (server mirror 403); is_admin opens reopen and returns to open.
 import { test, expect } from '@playwright/test'
 import { login, PM, QA, ADMIN, authHeaders, expectToast, unwrap, defectUrlOf } from './helpers'
 
@@ -27,11 +27,11 @@ test.describe('缺陷管理', () => {
 
     const row = page.getByRole('row', { name: /登录页在弱网下偶发白屏/ })
     await expect(row).toBeVisible()
-    // Severity badge: text 严重 + badge-warning (spec §11 color map)
+    // Severity badge: text "major" + badge-warning (spec section 11 color map)
     const severity = row.locator('.badge').filter({ hasText: '严重' })
     await expect(severity).toBeVisible()
     await expect(severity).toHaveClass(/badge-warning/)
-    // Status badge: text 待处理 + ghost styling (server-set open on create)
+    // Status badge: text "open" + ghost styling (server sets open on create)
     const status = row.locator('.badge').filter({ hasText: '待处理' })
     await expect(status).toBeVisible()
     await expect(status).not.toHaveClass(/badge-(info|warning|error|success|neutral)/)
@@ -54,7 +54,7 @@ test.describe('缺陷管理', () => {
     // Header card is the first .card; scoping keeps the status badge distinct from history badges
     const headerBadges = page.locator('.card').first().locator('.badge')
 
-    // open: [开始处理] only (plus 不予修复 ghost action)
+    // open: [Start work] only (plus the wont-fix ghost action)
     await expect(headerBadges.filter({ hasText: '待处理' })).toBeVisible()
     await expect(page.getByRole('button', { name: '开始处理' })).toBeVisible()
     await expect(page.getByRole('button', { name: '标记修复' })).toHaveCount(0)
@@ -95,7 +95,7 @@ test.describe('缺陷管理', () => {
     await expect(notFound).toContainText('该缺陷可能已被删除，或链接不正确。')
 
     await notFound.getByRole('link', { name: '返回缺陷列表' }).click()
-    // 冷开嵌套路由采纳的 project 随行携带
+    // the project adopted on cold open of a nested route is carried along
     await expect(page).toHaveURL(/\/defects\?project=P\d+$/)
   })
 
@@ -103,9 +103,9 @@ test.describe('缺陷管理', () => {
     await login(page, PM)
     await page.goto('/defects')
 
-    // product 组无 defect:write（S9 seed：testing/development/admin）→ denied 按钮范式
-    // （禁用三语义归位）：aria-disabled + btn-disabled 视觉 + denied tooltip，激活时
-    // toast 解释且不发请求（点击语义由 rbac.spec 的 aria-disabled 用例覆盖）。
+    // the product group has no defect:write (S9 seed: testing/development/admin) -> denied button pattern
+    // (three disable semantics restored): aria-disabled + btn-disabled visual + denied tooltip; on activation
+    // the toast explains and sends no request (click semantics are covered by the aria-disabled case in rbac.spec).
     const btn = page.getByRole('button', { name: '新建缺陷' })
     await expect(btn).toHaveClass(/btn-disabled/)
     await expect(btn).toHaveAttribute('title', /管理缺陷/)
@@ -137,7 +137,7 @@ test.describe('缺陷管理', () => {
     await login(page, QA)
     await page.goto('/defects')
 
-    // 校验失败不得发出任何写请求（T2 fix-round：feature_id>0 的客户端面）
+    // validation failure must not send any write request (T2 fix-round: the client surface of feature_id>0)
     const mutations: string[] = []
     page.on('request', (r) => {
       if (r.method() !== 'GET' && r.url().includes('/api/')) mutations.push(`${r.method()} ${r.url()}`)
@@ -150,12 +150,12 @@ test.describe('缺陷管理', () => {
     // Feature select stays on the disabled placeholder (value=0) before submitting.
     await box.getByRole('button', { name: '创建', exact: true }).click()
 
-    // 字段级错误：role=alert 行内提示 + select-error 样式（useForm min:1 规则）
+    // field-level error: role=alert inline hint + select-error styling (useForm min:1 rule)
     await expect(box.locator('#err-d-feature')).toBeVisible()
     await expect(box.locator('#err-d-feature')).toHaveText('请选择关联业务需求')
     await expect(box.locator('select').nth(1)).toHaveClass(/select-error/)
     await expect(box.locator('select').nth(1)).toHaveAttribute('aria-invalid', 'true')
-    // 模态留在原位可修正，且未发出任何创建请求（① 已覆盖选好后的成功路径）
+    // the modal stays for correction and no create request was sent (1 already covers the successful path after choosing)
     expect(mutations).toEqual([])
     await expect(page.locator('dialog[open]')).toBeVisible()
   })
@@ -178,20 +178,20 @@ test.describe('缺陷管理', () => {
     await page.getByRole('button', { name: '编辑' }).click()
     const box = page.locator('dialog[open] .modal-box')
     await expect(box).toContainText('编辑缺陷')
-    // 预置断言：标题回填；feature select 停在已关联功能（占位为禁用 option，用户无法清空——
-    // 清空回占位的路径仅遗留孤儿（feature_id=0），API 已拒造，故必选拦截在 ⑥ 用可达路径覆盖）
+    // preset assertion: title filled back; feature select stays on the linked feature (placeholder is a disabled option, users cannot clear it;
+    // the clear-to-placeholder path only leaves orphans (feature_id=0); the API already refuses creation, so the required guard is covered by a reachable path in 6)
     await expect(box.locator('input').first()).toHaveValue('编辑校验用缺陷')
     const featureSel = box.locator('select').nth(1)
     await expect(featureSel).toHaveValue(String(feats[0].id))
 
-    // 清空标题（必选）提交 → 行内错误 + 不发 PUT（与 feature 同一 useForm 规则管线）
+    // clear the title (required) and submit -> inline error + no PUT (same useForm rule pipeline as feature)
     await box.locator('input').first().fill('')
     await box.getByRole('button', { name: '保存', exact: true }).click()
     await expect(box.locator('#err-dd-title')).toBeVisible()
     await expect(box.locator('#err-dd-title')).toHaveText('请输入标题')
     expect(puts).toEqual([])
 
-    // 回填保存 → 校验通过，PUT 恰好一次、保存 toast、模态关闭、详情标题更新
+    // fill back and save -> validation passes, PUT exactly once, save toast, modal closes, detail title updates
     await box.locator('input').first().fill('编辑校验用缺陷（已修正）')
     await box.getByRole('button', { name: '保存', exact: true }).click()
     await expectToast(page, '缺陷已保存')
@@ -209,21 +209,21 @@ test.describe('缺陷管理', () => {
       .then(unwrap)
     await page.goto(await defectUrlOf(page, h, created.id))
 
-    // open 态即有「不予修复」ghost 动作（非终态均可关闭）
+    // the open state already has a wont-fix ghost action (any non-terminal state can be closed)
     await page.getByRole('button', { name: '不予修复' }).click()
     const history = page.locator('ul.text-sm li')
     const headerBadges = page.locator('.card').first().locator('.badge')
     await expect(headerBadges.filter({ hasText: '不予修复' })).toBeVisible()
     await expect(history).toHaveCount(1)
 
-    // wont_fix 终态：按钮组为空——重开入口仅 is_admin 镜像显示（§11），QA 不可见
+    // wont_fix terminal state: the button group is empty; the reopen entry is shown only by the is_admin mirror (section 11), so QA cannot see it
     await expect(page.getByRole('button', { name: '打回重开' })).toHaveCount(0)
-    // 服务端镜像同一决策：直连 transition 依旧 403 PERM_DENIED（与 ④ 同款防呆）
+    // the server mirrors the same decision: a direct transition still returns 403 PERM_DENIED (same guard rail as 4)
     const res = await page.request.post(`/api/defects/${created.id}/transition`, { headers: h, data: { to: 'open' } })
     expect(res.status()).toBe(403)
     expect((await res.json()).code).toBe('PERM_DENIED')
 
-    // 系统管理员（is_admin，首启创建）：重开按钮出现 → 点击回 open、历史追加
+    // system administrator (is_admin, created on first boot): the reopen button appears -> click to return to open, history appended
     await login(page, ADMIN)
     await page.goto(await defectUrlOf(page, h, created.id))
     await page.getByRole('button', { name: '打回重开' }).click()
@@ -232,7 +232,7 @@ test.describe('缺陷管理', () => {
     await expect(history.last()).toContainText('不予修复')
     await expect(history.last()).toContainText('待处理')
     await expect(history.last()).toContainText('系统管理员')
-    // 回到 open 后常规按钮组恢复（开始处理可见，流转闭环）
+    // after returning to open, the normal button group is restored (start work visible, flow closed)
     await expect(page.getByRole('button', { name: '开始处理' })).toBeVisible()
   })
 })

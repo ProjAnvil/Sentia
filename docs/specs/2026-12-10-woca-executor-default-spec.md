@@ -2,7 +2,7 @@
 
 - 日期：2026-12-10
 - 状态：已实现
-- 依赖：`github.com/projanvil/woca/engine v0.3.0`（标签 `engine/v0.3.0`，提交 `cdbee4d`）
+- 依赖：`github.com/projanvil/woca/engine v0.4.0`（标签 `engine/v0.4.0`，提交 `16f48e0`）
 - 关联：`docs/adr/0004-agent-executor-and-runner.md`、`docs/adr/0007-woca-default-coding-executor.md`、`docs/investigation/2026-12-09-woca-engine-feature-requests.md`
 
 ## 1. 范围
@@ -192,3 +192,25 @@
 - `handlePipelineReview` 的 approve 分支读开关，开启时记 `pipeline.review.auto_review.requested` 审计。Phase 0 无 run 派发器，审计是唯一读取点与未来接线锚点。findings 仍按 D1 进草稿，人工确认后才成为正式缺陷。
 - 前端 `AgentAutoReviewCard.vue` 即时生效：toggle 触发 PUT，失败回滚，成功 toast。`can_edit` 由服务端下发。i18n 双语加 `settings.agentAutoReview.*` 与 parity 必填键。
 - 验证：Go build/vet/test 全绿；`vitest` 129 files / 978 tests；`vue-tsc --noEmit` 通过。刷新 `internal/webui/dist`（overlay 排除嵌套 `dist/`）。
+
+## 16. v0.4.0 升级（2026-12-11）
+
+结论：Sentia 无需功能性适配。只更新依赖 pin、声明、注释与文档。
+
+- `woca/engine` v0.3.0 → v0.4.0（标签 `engine/v0.4.0`，提交 `16f48e0256223c237932cc0f6a73750ffd90e568`）。`engine/go.mod` 与 v0.3.0 一致，`langchain-golang v0.16.2` 不变。`go.sum` 只剩 v0.4.0 两条。
+- 顶层 API 无新增、无删除、无签名变化。`engine.New`、`Session.Ask`、`UseBuiltin()`、`HostTool()`、`ModelSpec`、`AgentSpec`、`PermissionSpec`、`WithTranscript`、`WithThreadID` 全部保持兼容。
+- 变更文件共 10 个：`spec.go`、`complete.go`、`agentbuild/toolplan.go`、`agentbuild/build.go`、`tools/registry.go`、`README.md`，以及 4 个测试文件。
+
+逐条核对与 Sentia 的关系：
+
+| v0.4.0 变化 | Sentia 是否触及 |
+|---|---|
+| `Use("Skill")` 选择 skills 子系统的 agent-built 工具；`selectableAgentTools`；`toolPlanFor` 把 `Skill` 路由到 `ToolPlan.AgentTools` | 否。Sentia 只用 `UseBuiltin()`（whole-layer case），该分支未改 |
+| `ToolPlan.AgentTools`、`skillToolBound`、`toolFilterFor` 放行所选名字 | 否。Sentia 不设 `AgentTools`；`plan.All` 且未 Omit `Skill` 时 `skillToolBound` 为 true，与 v0.3.0 行为一致 |
+| `agentbuild/build.go` 的 available-skills manifest 改为条件注入 | 否。Sentia 用 `engine.StaticPrompt` 传自己的系统提示；skills 子系统不加载 |
+| `tools/registry.go` 的 `categoryByName` 新增 `"Skill": CatMeta` | 否。这只是权限分类查表。`tools/default.go` 与 v0.3.0 逐字节相同，默认工具层不变，`Skill` 不是 registry 成员 |
+| `engine.Complete` 拒绝 session-plane inert options（`completeInertOptions`） | 否。Sentia 不调用 `Complete`，只走 `Engine.Session` + `Session.Ask` |
+
+- 复核了真实装配测试 `TestWocaDefectToolRealEngineAssembly`。该测试调 `AgentSpec.Compile()`，覆盖 `UseBuiltin()` + `HostTool()` 的生产工具计划。v0.4.0 下仍通过，证明 whole-layer 与 host tool 共存未受影响。
+- 同步更新：`internal/kbengine/dependency_test.go` 的 woca pin 断言、`THIRD_PARTY_NOTICES.md` 版本号、`cmd/sentia/agent.go` 与 `internal/agent/woca.go`、`internal/agent/woca_assembly_test.go` 的版本注释。历史章节与调研文档中的 v0.3.0 事实陈述保留。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。

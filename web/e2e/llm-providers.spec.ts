@@ -20,7 +20,7 @@ async function providerIdByName(page: Page, name: string): Promise<string | unde
   return data.providers.find((p) => p.name === name)?.id
 }
 
-// The UI save is async: clicking 保存 returns before the POST and the
+// The UI save is async: clicking Save returns before the POST, and the
 // component's reload finish, so poll the API instead of reading once.
 async function waitForProviderId(page: Page, name: string, timeout = 5000): Promise<string> {
   await expect.poll(async () => (await providerIdByName(page, name)) ?? '', { timeout }).not.toBe('')

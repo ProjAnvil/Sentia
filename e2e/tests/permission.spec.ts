@@ -20,7 +20,7 @@ test.describe('权限与访问控制', () => {
   test('未登录调用 API 返回 401（信封 code）', async ({ page }) => {
     const resp = await page.request.get('http://localhost:8321/api/projects')
     expect(resp.status()).toBe(401)
-    // 信封批次：错误体为 {code, message, data, request_id}，无旧 body.error 字段
+    // envelope batch: error body is {code, message, data, request_id}, no legacy body.error field
     const body = await resp.json()
     expect(body.code).toBe('AUTH_UNAUTHENTICATED')
     expect(body.message).toBeTruthy()
@@ -28,16 +28,16 @@ test.describe('权限与访问控制', () => {
 
   test('RBAC：测试角色无 entity:write 权限，接入代码库被拒并提示', async ({ page }) => {
     const errors = watchConsole(page)
-    // 2026-11-20 起 PM 是演示项目的 owner（项目级物料配置放开），改用 QA（member，全局矩阵 entity:write=false）
+    // Since 2026-11-20 PM is the owner of the demo project (project-level material config opened up); use QA instead (member, global matrix entity:write=false)
     await login(page, QA)
     await page.goto('/repos')
-    // RBAC 拒绝表达批次：无权限按钮改为 aria-disabled 但可点击（DeniedButton），点击弹「需要权限」警告 toast，不再打开表单
+    // RBAC denial expression batch: buttons without permission become aria-disabled but clickable (DeniedButton); clicking shows a "permission required" warning toast instead of opening the form
     await page.getByRole('button', { name: '接入代码库' }).click({ force: true })
-    // 物料页写入权限自 sidebar IA §3/D4 起为 material:write（zh 词典暂无该动作显示名，回退原始动作码）
+    // since sidebar IA section 3/D4 the material page write permission is material:write (the zh dictionary has no display name for this action, so it falls back to the raw action code)
     await expectToast(page, /需要「material:write」权限/)
-    // 不弹出新建表单（被拦截在前端）
+    // no create form opens (blocked in the frontend)
     await expect(page.locator('dialog[open] .modal-box')).toHaveCount(0)
-    // 后端同样必须拒绝（双保险：直接 API 调用返回 403）
+    // the backend must also reject (double protection: a direct API call returns 403)
     const token = await page.evaluate(() => localStorage.getItem('sentia_token'))
     const resp = await page.request.post('http://localhost:8321/api/repos', {
       headers: { Authorization: `Bearer ${token}` },

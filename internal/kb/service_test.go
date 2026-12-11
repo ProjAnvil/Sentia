@@ -236,7 +236,7 @@ func TestServiceSearchMasksModelInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(recorder.inputs) != 1 || strings.Contains(recorder.inputs[0][0].Content, "sk-123456") ||
-		!strings.Contains(recorder.inputs[0][0].Content, "[已脱敏]") {
+		!strings.Contains(recorder.inputs[0][0].Content, "[REDACTED]") {
 		t.Fatalf("engine model must be wrapped by llm.mask, got %+v", recorder.inputs)
 	}
 }

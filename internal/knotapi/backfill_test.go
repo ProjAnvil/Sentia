@@ -67,11 +67,11 @@ func TestBackfillRepoGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(links) != len(want) {
-		t.Fatalf("关联行数不符: got %v", links)
+		t.Fatalf("link row count mismatch: got %v", links)
 	}
 	for _, l := range links {
 		if want[l.RepoID] != l.GroupID {
-			t.Fatalf("关联不符: repo=%d group=%d", l.RepoID, l.GroupID)
+			t.Fatalf("link mismatch: repo=%d group=%d", l.RepoID, l.GroupID)
 		}
 	}
 
@@ -82,7 +82,7 @@ func TestBackfillRepoGroups(t *testing.T) {
 	var n int64
 	db.Model(&model.RepoGroup{}).Count(&n)
 	if n != int64(len(want)) {
-		t.Fatalf("重跑后关联行数应不变，got %d", n)
+		t.Fatalf("after rerun, link row count should stay unchanged, got %d", n)
 	}
 }
 
@@ -116,12 +116,12 @@ func TestBackfillRepoGroupsSkips(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := tt.setu(t)
 			if err := BackfillRepoGroups(db); err != nil {
-				t.Fatalf("应跳过不报错: %v", err)
+				t.Fatalf("should skip without failing: %v", err)
 			}
 			var n int64
 			db.Model(&model.RepoGroup{}).Count(&n)
 			if n != 0 {
-				t.Fatalf("不应写入关联，got %d", n)
+				t.Fatalf("should not write link rows, got %d", n)
 			}
 		})
 	}
@@ -153,19 +153,19 @@ func TestListAPIsByGroupIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].GroupName != "payment" {
-		t.Fatalf("按 g1 过滤不符: %+v", got)
+		t.Fatalf("filter by g1 mismatch: %+v", got)
 	}
 	got, err = ListAPIsByGroupIDs(db, []uint{g1.ID, g2.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 3 {
-		t.Fatalf("多分组过滤不符: %+v", got)
+		t.Fatalf("multi-group filter mismatch: %+v", got)
 	}
 	if got, err = ListAPIsByGroupIDs(db, nil); err != nil || len(got) != 0 {
-		t.Fatalf("空 ID 集合应返回空: %v %v", got, err)
+		t.Fatalf("an empty ID set should return empty: %v %v", got, err)
 	}
 	if got, err = ListAPIsByGroupIDs(db, []uint{9999}); err != nil || len(got) != 0 {
-		t.Fatalf("不存在的分组应返回空: %v %v", got, err)
+		t.Fatalf("a missing group should return empty: %v %v", got, err)
 	}
 }

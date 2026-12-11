@@ -112,13 +112,13 @@ func TestFeatureRecordsList(t *testing.T) {
 	// Empty feature: 200 + a literal empty array (US-4 empty state renders "records": [], not null).
 	code, raw := designReq(t, app, token, "GET", fmt.Sprintf("/api/features/%d/records", f2.ID), nil)
 	if code != fiber.StatusOK || raw != `{"records":[]}` {
-		t.Fatalf("空 feature 列表 = %d %s（期望 200 空数组）", code, raw)
+		t.Fatalf("empty feature list = %d %s (want 200 empty array)", code, raw)
 	}
 
 	// Unknown feature: 404 on the reused FEATURE_NOT_FOUND (no new code, spec §3.3).
 	code, _, eb := getFeatureRecords(t, app, token, "/api/features/999999/records")
 	if code != fiber.StatusNotFound || eb.Code != "FEATURE_NOT_FOUND" {
-		t.Fatalf("未知 feature 列表 = %d %+v（期望 404 FEATURE_NOT_FOUND）", code, eb)
+		t.Fatalf("unknown feature list = %d %+v (want 404 FEATURE_NOT_FOUND)", code, eb)
 	}
 
 	// Happy path: three rows, fixed order — newest first, the same-timestamp pair by id DESC.
@@ -127,31 +127,31 @@ func TestFeatureRecordsList(t *testing.T) {
 		t.Fatalf("status = %d", code)
 	}
 	if len(rows) != 3 {
-		t.Fatalf("rows = %d（期望 3）: %v", len(rows), rows)
+		t.Fatalf("rows = %d (want 3): %v", len(rows), rows)
 	}
 	wantOrder := []int64{tieB.ID, tieA.ID, old.ID}
 	for i, want := range wantOrder {
 		if got := int64(rows[i]["id"].(float64)); got != want {
-			t.Fatalf("row[%d].id = %d（期望 %d，created_at DESC + 同刻 id DESC）: %v", i, got, want, rows)
+			t.Fatalf("row[%d].id = %d (want %d, created_at DESC + same-tick id DESC): %v", i, got, want, rows)
 		}
 	}
 	first, last := rows[0], rows[2]
 	if _, has := first["content"]; has {
-		t.Errorf("列表行携带 content（spec §3.3 列表不含 content）: %v", first)
+		t.Errorf("list row carries content (spec section 3.3: list excludes content): %v", first)
 	}
 	for _, k := range []string{"id", "source_type", "title", "created_at", "indexed_at"} {
 		if _, ok := first[k]; !ok {
-			t.Errorf("列表行缺字段 %s: %v", k, first)
+			t.Errorf("list row missing field %s: %v", k, first)
 		}
 	}
 	if first["source_type"] != "final_spec" || first["indexed_at"] != nil {
-		t.Errorf("tieB 行 source_type/indexed_at = %v/%v（期望 final_spec / nil 待索引）", first["source_type"], first["indexed_at"])
+		t.Errorf("tieB row source_type/indexed_at = %v/%v (want final_spec / nil pending indexing)", first["source_type"], first["indexed_at"])
 	}
 	if last["indexed_at"] == nil {
-		t.Errorf("old 行 indexed_at 应非空（已入索引）: %v", last)
+		t.Errorf("old row indexed_at should be set (already indexed): %v", last)
 	}
 	if first["created_at"].(string) <= last["created_at"].(string) {
-		t.Errorf("created_at 未倒序: first=%v last=%v", first["created_at"], last["created_at"])
+		t.Errorf("created_at is not in descending order: first=%v last=%v", first["created_at"], last["created_at"])
 	}
 }
 
@@ -169,26 +169,26 @@ func TestFeatureRecordDetail(t *testing.T) {
 		t.Fatalf("status = %d", code)
 	}
 	if row["content"] != old.Content {
-		t.Errorf("content = %q（期望全文 %q）", row["content"], old.Content)
+		t.Errorf("content = %q (want full text %q)", row["content"], old.Content)
 	}
 	for _, k := range []string{"id", "source_type", "title", "content", "created_at", "indexed_at"} {
 		if _, ok := row[k]; !ok {
-			t.Errorf("详情缺字段 %s: %v", k, row)
+			t.Errorf("detail missing field %s: %v", k, row)
 		}
 	}
 	if row["title"] != old.Title || row["source_type"] != "final_spec" {
-		t.Errorf("title/source_type = %v/%v（期望 %v/final_spec）", row["title"], row["source_type"], old.Title)
+		t.Errorf("title/source_type = %v/%v (want %v/final_spec)", row["title"], row["source_type"], old.Title)
 	}
 
 	// Cross-feature recordId: the row exists but belongs to f1, asked under f2 → NOT_FOUND.
 	code, _, eb := getFeatureRecordDetail(t, app, token, fmt.Sprintf("/api/features/%d/records/%d", f2.ID, old.ID))
 	if code != fiber.StatusNotFound || eb.Code != "NOT_FOUND" {
-		t.Fatalf("跨 feature recordId = %d %+v（期望 404 NOT_FOUND）", code, eb)
+		t.Fatalf("cross-feature recordId = %d %+v (want 404 NOT_FOUND)", code, eb)
 	}
 	// Non-numeric recordId: still a clean 404, never a 500.
 	code, _, eb = getFeatureRecordDetail(t, app, token, fmt.Sprintf("/api/features/%d/records/not-an-id", f1.ID))
 	if code != fiber.StatusNotFound || eb.Code != "NOT_FOUND" {
-		t.Fatalf("非法 recordId = %d %+v（期望 404 NOT_FOUND）", code, eb)
+		t.Fatalf("illegal recordId = %d %+v (want 404 NOT_FOUND)", code, eb)
 	}
 
 	// Feature deleted: both endpoints 404 FEATURE_NOT_FOUND, but the archive rows survive as
@@ -198,15 +198,15 @@ func TestFeatureRecordDetail(t *testing.T) {
 	}
 	code, _, eb = getFeatureRecords(t, app, token, fmt.Sprintf("/api/features/%d/records", f1.ID))
 	if code != fiber.StatusNotFound || eb.Code != "FEATURE_NOT_FOUND" {
-		t.Fatalf("删除后列表 = %d %+v（期望 404 FEATURE_NOT_FOUND）", code, eb)
+		t.Fatalf("after delete, list = %d %+v (want 404 FEATURE_NOT_FOUND)", code, eb)
 	}
 	code, _, eb = getFeatureRecordDetail(t, app, token, detail)
 	if code != fiber.StatusNotFound || eb.Code != "FEATURE_NOT_FOUND" {
-		t.Fatalf("删除后详情 = %d %+v（期望 404 FEATURE_NOT_FOUND）", code, eb)
+		t.Fatalf("after delete, detail = %d %+v (want 404 FEATURE_NOT_FOUND)", code, eb)
 	}
 	after, err := st.ListKnowledgeRecords(f1.ID)
 	if err != nil || len(after) != 3 {
-		t.Fatalf("孤儿档案应仍在库: err=%v rows=%d（期望 3）", err, len(after))
+		t.Fatalf("orphan archives should still be in the DB: err=%v rows=%d (want 3)", err, len(after))
 	}
 }
 
@@ -228,11 +228,11 @@ func TestFeatureRecordsReadGate(t *testing.T) {
 	} {
 		code, raw := designReq(t, app, padmin, "GET", p, nil)
 		if code != fiber.StatusForbidden {
-			t.Errorf("project_admin GET %s = %d %s（期望 403，既有读门）", p, code, raw)
+			t.Errorf("project_admin GET %s = %d %s (want 403, existing read gate)", p, code, raw)
 		}
 		var eb errcodeBody
 		if err := json.Unmarshal([]byte(raw), &eb); err != nil || eb.Code != "PERM_DENIED" {
-			t.Errorf("GET %s code = %+v（期望 PERM_DENIED）: %s", p, eb, raw)
+			t.Errorf("GET %s code = %+v (want PERM_DENIED): %s", p, eb, raw)
 		}
 	}
 }

@@ -66,7 +66,7 @@ func TestMarkScanItems(t *testing.T) {
 	for _, w := range want {
 		got := items[w.idx]
 		if got.Registered != w.registered || got.Duplicate != w.duplicate || got.NameConflict != w.nameConflict {
-			t.Fatalf("items[%d] %+v 与期望不符 (registered=%v duplicate=%v nameConflict=%v)", w.idx, got, w.registered, w.duplicate, w.nameConflict)
+			t.Fatalf("items[%d] %+v differs from expected (registered=%v duplicate=%v nameConflict=%v)", w.idx, got, w.registered, w.duplicate, w.nameConflict)
 		}
 	}
 }
@@ -89,6 +89,6 @@ func TestMarkScanItemsLocalPathVariant(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !items[0].Registered {
-		t.Fatalf("尾斜杠/../ 变体路径应命中已注册: %+v", items[0])
+		t.Fatalf("trailing-slash/../ path variants should hit the registered path: %+v", items[0])
 	}
 }

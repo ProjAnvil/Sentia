@@ -67,19 +67,19 @@ func TestKBManage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if doc["kind"] != "README" || doc["content"] != "# readme v2" {
-		t.Fatalf("PUT 应返回更新后的 doc: %v", doc)
+		t.Fatalf("PUT should return the updated doc: %v", doc)
 	}
 
 	// PUT creates a missing kind (upsert semantics, spec §6.1) — persisted for the DELETE cases below.
 	if code, raw, _ = kbReq(t, app, token, "PUT", base+"/SUMMARY", map[string]any{"content": "# summary body"}); code != fiber.StatusOK {
-		t.Fatalf("PUT SUMMARY（补建缺失 kind）= %d %s", code, raw)
+		t.Fatalf("PUT SUMMARY (create missing kind) = %d %s", code, raw)
 	}
 	kinds := map[string]bool{}
 	for _, d := range mustListKBDocs(t, st, repoID) {
 		kinds[d] = true
 	}
 	if !kinds["README"] || !kinds["SUMMARY"] {
-		t.Fatalf("补建后应含 README+SUMMARY: %v", kinds)
+		t.Fatalf("after backfill, should contain README+SUMMARY: %v", kinds)
 	}
 
 	// Validation family (spec §6.2): FILE_INDEX is a machine artifact (D-KB1), blank content is
@@ -91,7 +91,7 @@ func TestKBManage(t *testing.T) {
 	} {
 		code, _, eb := kbReq(t, app, token, "PUT", base+"/"+tc.kind, map[string]any{"content": tc.content})
 		if code != fiber.StatusBadRequest || eb.Code != "VALIDATION_INVALID_PARAM" {
-			t.Errorf("PUT %s = %d %+v（期望 400 VALIDATION_INVALID_PARAM）", tc.kind, code, eb)
+			t.Errorf("PUT %s = %d %+v (want 400 VALIDATION_INVALID_PARAM)", tc.kind, code, eb)
 		}
 	}
 
@@ -100,7 +100,7 @@ func TestKBManage(t *testing.T) {
 		t.Fatalf("DELETE SUMMARY = %d %s", code, raw)
 	}
 	if code, _, eb := kbReq(t, app, token, "DELETE", base+"/SUMMARY", nil); code != fiber.StatusNotFound || eb.Code != "KB_NOT_FOUND" {
-		t.Errorf("DELETE 已删 kind = %d %+v（期望 404 KB_NOT_FOUND）", code, eb)
+		t.Errorf("DELETE on a removed kind = %d %+v (want 404 KB_NOT_FOUND)", code, eb)
 	}
 
 	// Guard (spec §5.4): development (kb:write=false, not a project member) gets 403 on every KB
@@ -112,7 +112,7 @@ func TestKBManage(t *testing.T) {
 		{"DELETE", base + "/README"},
 	} {
 		if code, raw, _ = kbReq(t, app, dev, tc.method, tc.path, map[string]any{"content": "x"}); code != fiber.StatusForbidden {
-			t.Errorf("dev %s %s = %d %s（期望 403, kb:write 收窄）", tc.method, tc.path, code, raw)
+			t.Errorf("dev %s %s = %d %s (want 403, kb:write narrowed)", tc.method, tc.path, code, raw)
 		}
 	}
 
@@ -126,17 +126,17 @@ func TestKBManage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, raw, _ = kbReq(t, app, owner, "PUT", base+"/ARCHITECTURE", map[string]any{"content": "# arch"}); code != fiber.StatusOK {
-		t.Fatalf("owner PUT ARCHITECTURE = %d %s（期望 200, overlay 放宽）", code, raw)
+		t.Fatalf("owner PUT ARCHITECTURE = %d %s (want 200, overlay widened)", code, raw)
 	}
 	if code, raw, _ = kbReq(t, app, owner, "DELETE", base+"/ARCHITECTURE", nil); code != fiber.StatusOK {
-		t.Fatalf("owner DELETE ARCHITECTURE = %d %s（期望 200）", code, raw)
+		t.Fatalf("owner DELETE ARCHITECTURE = %d %s (want 200)", code, raw)
 	}
 
 	// Unknown repo: both new endpoints answer 404 REPO_NOT_FOUND.
 	var ebRepo errcodeBody
 	for _, m := range []string{"PUT", "DELETE"} {
 		if code, _, ebRepo = kbReq(t, app, token, m, "/api/repos/99999/kb/README", map[string]any{"content": "x"}); code != fiber.StatusNotFound || ebRepo.Code != "REPO_NOT_FOUND" {
-			t.Errorf("%s unknown repo = %d %+v（期望 404 REPO_NOT_FOUND）", m, code, ebRepo)
+			t.Errorf("%s unknown repo = %d %+v (want 404 REPO_NOT_FOUND)", m, code, ebRepo)
 		}
 	}
 
@@ -155,7 +155,7 @@ func TestKBManage(t *testing.T) {
 		}
 	}
 	if !updated || !deleted {
-		t.Errorf("审计缺 repo.kb.update/delete: updated=%v deleted=%v", updated, deleted)
+		t.Errorf("audit missing repo.kb.update/delete: updated=%v deleted=%v", updated, deleted)
 	}
 }
 
