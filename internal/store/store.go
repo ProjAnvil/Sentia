@@ -188,6 +188,7 @@ func (s *Store) migrateBase() error {
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // material linkage v2 (spec §9.2/§9.3)
 		&model.Defect{}, &model.DefectEvent{}, &model.DefectComment{}, // defect domain (sidebar IA spec §11 + 2026-11-19 comments)
+		&model.ReviewRun{}, &model.DefectDraft{}, // post-approval review runs and human-gated defect drafts
 		&model.DocComment{}, // forum-style comments on feature/spec/plan details (2026-11-20)
 		&model.WorkflowRun{}, &model.WorkflowNode{},
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatAttachment{}, &model.AgentNotification{},

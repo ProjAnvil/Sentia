@@ -422,7 +422,7 @@ type Defect struct {
 	Title         string    `json:"title" gorm:"size:255"`
 	Severity      string    `json:"severity" gorm:"size:16"`            // blocker | major | minor
 	Status        string    `json:"status" gorm:"size:16;default:open"` // open | in_progress | fixed | verified | wont_fix
-	Source        string    `json:"source" gorm:"size:16"`              // manual | pipeline (test failure) | agent (coding-agent report)
+	Source        string    `json:"source" gorm:"size:16"`              // manual | pipeline (test failure) | agent (coding-agent report) | review (confirmed draft)
 	FeatureID     int64     `json:"feature_id" gorm:"index"`
 	RepoID        int64     `json:"repo_id"`                      // optional anchor, 0 = none
 	Description   string    `json:"description" gorm:"type:text"` // fields aligned with TestCase (spec §11 MVP)
@@ -939,6 +939,7 @@ type AgentPipeline struct {
 	BranchName          string    `json:"branch_name"` // sentia/feature-{fid}-{ts}
 	Executor            string    `json:"executor"`    // frozen at dispatch: "woca" (default) | "claude"
 	RepoHead            string    `json:"repo_head"`   // HEAD at dispatch time
+	ResultHead          string    `json:"result_head"` // HEAD after the coding run; empty on legacy rows
 	SessionID           string    `json:"session_id"`  // CLI session, for pause/resume
 	Status              string    `json:"status"`      // queued|dispatching|coding|testing|reporting|waiting_review|success|failed|paused|cancelled|rejected
 	Stage               string    `json:"stage"`       // dispatching|coding|testing|reporting|"" (terminal)
@@ -1313,3 +1314,61 @@ type ExecGovGrant struct {
 }
 
 func (ExecGovGrant) TableName() string { return TableAppAgentExecGovGrants }
+
+// ---------- Post-approval review (2026-12-11 decisions D1-D4) ----------
+
+// ReviewRun is one post-approval review dispatch. It never writes the
+// pipeline row, the feature state, or the main branch. A failed review is
+// recorded as status=rejected with a mandatory verdict_reason.
+type ReviewRun struct {
+	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	PipelineID    int64     `json:"pipeline_id" gorm:"index"`
+	RepoID        int64     `json:"repo_id"`
+	FeatureID     int64     `json:"feature_id" gorm:"index"`
+	BaseSHA       string    `json:"base_sha" gorm:"size:64"`
+	HeadSHA       string    `json:"head_sha" gorm:"size:64"`
+	BaseRef       string    `json:"base_ref" gorm:"size:255"` // main-branch ref, read only
+	Trigger       string    `json:"trigger" gorm:"size:32"`
+	Status        string    `json:"status" gorm:"size:32;index"`
+	VerdictReason string    `json:"verdict_reason" gorm:"type:text"`
+	ScannerResult string    `json:"scanner_result" gorm:"type:text"`
+	Executor      string    `json:"executor" gorm:"size:32"`
+	BudgetUSD     float64   `json:"budget_usd"`
+	StartedAt     time.Time `json:"started_at"`
+	FinishedAt    time.Time `json:"finished_at"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (ReviewRun) TableName() string { return TableAppAgentReviewRuns }
+
+// DefectEvidenceItem is one scanner hit or one code range supporting a
+// defect draft. A draft holds many of them across multiple files.
+type DefectEvidenceItem struct {
+	FileLine string `json:"file_line"` // path:line, e.g. internal/agent/woca.go:125
+	RuleID   string `json:"rule_id"`   // scanner rule, or llm:<category>
+	Snippet  string `json:"snippet"`   // structured output fragment
+}
+
+// DefectDraft is one topic found by a review agent. It is NOT a formal
+// defect: a human confirms it before CreateDefectFromDraft turns it into one.
+// Dedup key is (review_run_id, title); file:line never participates.
+type DefectDraft struct {
+	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	ReviewRunID int64     `json:"review_run_id" gorm:"not null;uniqueIndex:idx_defect_drafts_run_title,priority:1"`
+	PipelineID  int64     `json:"pipeline_id" gorm:"index"`
+	RepoID      int64     `json:"repo_id"`
+	FeatureID   int64     `json:"feature_id" gorm:"index"`
+	BaseSHA     string    `json:"base_sha" gorm:"size:64"`
+	HeadSHA     string    `json:"head_sha" gorm:"size:64"`
+	Title       string    `json:"title" gorm:"size:255;not null;uniqueIndex:idx_defect_drafts_run_title,priority:2"`
+	Severity    string    `json:"severity" gorm:"size:16"`
+	Description string    `json:"description" gorm:"type:text"`
+	Evidence    string    `json:"evidence" gorm:"type:text"` // JSON array of DefectEvidenceItem
+	Status      string    `json:"status" gorm:"size:16;index;default:draft"`
+	ConfirmedBy string    `json:"confirmed_by" gorm:"size:255"`
+	DefectID    int64     `json:"defect_id"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (DefectDraft) TableName() string { return TableAppQualityDefectDrafts }

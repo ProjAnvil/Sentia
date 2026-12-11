@@ -154,3 +154,16 @@
 - 真实装配探针 `TestWocaDefectToolRealEngineAssembly` 验证 `UseBuiltin()` + `HostTool()` 在 v0.3.0 下能编译。fake session 不触发 `spec.Compile()`，该测试补上生产路径。
 - 不在 `runnerPreamble` 加使用指引。preamble 会同时发给 claude 执行器，而 claude 没有该 tool。tool 的 description 是模型唯一的使用说明。专用审查 run 会在自己的 prompt 里显式要求登记。
 - 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。前端 `vitest` 124 files / 947 tests、`vue-tsc --noEmit` 通过。
+
+## 13. 审核通过后审查的 Phase 0（2026-12-11）
+
+按 `docs/investigation/2026-12-11-post-approval-security-review-with-woca-engine.md` 的四条决策落地数据层与工具层。未派发 run。
+
+- 模型：`model.ReviewRun`（`app_agent_review_runs`）、`model.DefectDraft`（`app_quality_defect_drafts`）、`model.DefectEvidenceItem`。`AgentPipeline.ResultHead` 补列，写入待 runner 接线。三个 model 进 `migrateBase` 的 AutoMigrate。
+- 草稿是 topic 层。一条草稿挂 `evidence` JSON 数组，每项含 `file_line`、`rule_id`、`snippet`。`file:line` 不参与草稿去重。去重键 `(review_run_id, title)`（GORM 唯一索引 `idx_defect_drafts_run_title`）。重复报告按 `(file_line, rule_id)` 合并证据点。无证据点的结论不生成草稿。
+- `store/defect_drafts.go`：`CreateDefectDraft`、`ListDefectDrafts`、`GetDefectDraft`、`ConfirmDefectDraft`、`RejectDefectDraft`，以及 `CreateReviewRun` / `GetReviewRun`。确认时插入 `Source=review` 的 `Defect` 与创建事件，并把证据渲染成 `Steps` 文本。不复用 `CreateDefect`（强制 `Source=manual`）。
+- `internal/agent/defect_draft_tool.go`：`sentia_draft_defect` host tool，`DefectDraftSink` / `DefectDraftStore` / `NewDefectDraftSink`。schema 的 `evidence` 是数组；required 只有 `title`，让 handler 自己返回可操作文本。`DefectEvidence` 带 snake_case json tag，与 `model.DefectEvidenceItem` 对齐。
+- `WocaExecutor` 新增 `DefectDraftSink` 与 `ReviewMode`。`ExecInput.ReviewRunID` 锚定审查 run。有 sink 且有 `ReviewRunID` 才注册 draft tool。`ReviewMode` 把权限切成 `ModeReadOnly` + `Rules.Allow=[sentia_draft_defect]`，内置 `Write` / `Edit` 被拒。编码 run 不设这些字段，行为不变。
+- `internal/server/defect_drafts.go` + 三条路由：`GET /api/defect-drafts`、`POST /api/defect-drafts/:id/confirm`、`POST /api/defect-drafts/:id/reject`。确认与拒绝要 `defect:write`，列表走 `feature:read`。
+- 未做：run 派发、确定性扫描器、`ModeReadOnly` 下系统提示与用户提示的参数化、主分支 ref 取证、前端草稿确认页、公网漏洞库。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。

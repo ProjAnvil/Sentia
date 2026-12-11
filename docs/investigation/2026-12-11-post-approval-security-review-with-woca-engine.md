@@ -1,8 +1,8 @@
 # 人工审核通过后派发 woca engine 做代码安全审查的可行性调研
 
 - 日期：2026-12-11
-- 状态：调研结论，未进入实现
-- 范围：只研究可能性。本轮不写代码。
+- 状态：调研结论 + Phase 0 已实现（2026-12-11 19:15）。Phase 1-5 未实现。
+- 范围：先研究可能性，再实现 Phase 0 的数据层、草稿 tool 与人工确认 API。不派发 run。
 - 决策：2026-12-11 用户拍板四条，见 §11。本文按决策重写。
 - 关联：`docs/investigation/2026-12-11-aoa-post-merge-continuous-review-research.md`、`docs/investigation/2026-12-11-sentia-coding-runtime-post-completion-review-shapes.md`、`docs/specs/2026-12-10-woca-executor-default-spec.md`
 
@@ -23,13 +23,13 @@
 - 审查不通过视为拒绝。
 - 审查只访问主分支，不写主分支。
 
-需要五项适配：
+需要五项适配。Phase 0 已落地数据层与工具层：
 
-- 新增 `ReviewRun` 实体。不复用 `AgentPipeline` 状态机。
-- 新增 `DefectDraft` 草稿实体与人工确认入口。
-- 参数化 `WocaExecutor` 的权限模式、系统提示、用户提示。
-- 补 `AgentPipeline.ResultHead`。终态 commit SHA 现在没有存。
-- 草稿按 `(review_run_id, title)` 去重。`file:line` 只作证据点，不参与去重。
+- 新增 `ReviewRun` 实体。不复用 `AgentPipeline` 状态机。已实现。
+- 新增 `DefectDraft` 草稿实体与人工确认入口。已实现。
+- 参数化 `WocaExecutor` 的权限模式。`ReviewMode` 与 `DefectDraftSink` 已实现。系统提示与用户提示的参数化仍待 Phase 2。
+- 补 `AgentPipeline.ResultHead`。已实现，写入待 runner 接线。
+- 草稿按 `(review_run_id, title)` 去重。`file:line` 只作证据点，不参与去重。已实现。
 
 不需要 aoa。不需要 GitHub webhook。不需要合并动作。不需要公网漏洞库。
 
@@ -260,7 +260,7 @@ woca engine 进程内执行。API server 不承载审查负载。ADR 0004 决策
 
 `evidence` 为空或缺少 SHA 的结论标 `unverified`。`unverified` 不生成草稿。这条规则沿用已有文档的产品红线。
 
-`store.UpsertAutoDefect` 的 `verified -> open` 重开规则只作用于正式缺陷。草稿确认转正式缺陷时复用 `CreateDefect`，不复用 upsert。
+`store.UpsertAutoDefect` 的 `verified -> open` 重开规则只作用于正式缺陷。草稿确认走 `ConfirmDefectDraft`，直接插入 `Source=review` 的 `Defect` 与一条创建事件。不复用 `CreateDefect`，因为它强制 `Source=manual`。也不复用 upsert。
 
 ## 8. 人工确认与红线
 
@@ -303,7 +303,7 @@ woca engine 进程内执行。API server 不承载审查负载。ADR 0004 决策
 
 ## 10. 分阶段路径
 
-Phase 0：补 `ResultHead`。补 `ReviewRun` 与 `DefectDraft` 表。补草稿确认 API。不派发任何 run。
+Phase 0：**已完成**。补 `ResultHead`，补 `ReviewRun` 与 `DefectDraft` 表，补草稿确认 API 与 `sentia_draft_defect` host tool，补 `WocaExecutor.ReviewMode`。不派发任何 run。
 
 Phase 1：只跑确定性扫描器。产出审查卡与草稿。不接 woca engine。用 20 条历史 pipeline 统计误报率与草稿接受率。
 
@@ -332,7 +332,9 @@ Phase 1 与 Phase 3 覆盖用户提出的三类审查。aoa 全程不必引入�
 
 D3 纠正了上一版 §11 问题 3 的措辞。原问题写成「是否保留 ADR 0005 主分支零变更」。用户澄清：审查读主分支，不写主分支。ADR 0005 保留，无需再拍板。
 
-D1 带来一处实现债。已提交的 `sentia_report_defect`（`857c856`）落的是 `Status=open` 正式缺陷。它服务编码 agent，不服务审查 run。审查 run 用独立草稿 tool。两者并存，不改写已提交的编码链路。草稿 tool 与 `DefectDraft` 表尚未实现。
+D1 决定了两条链路并存。已提交的 `sentia_report_defect`（`857c856`）落 `Status=open` 正式缺陷，服务编码 agent。审查 run 用独立的 `sentia_draft_defect`，只建草稿。编码链路未改写。
+
+Phase 0 已实现草稿链路：`model.ReviewRun`、`model.DefectDraft`、`store/defect_drafts.go`、`internal/agent/defect_draft_tool.go`、`internal/server/defect_drafts.go`，以及 `WocaExecutor` 的 `ReviewMode` 与 `DefectDraftSink`。`ExecInput.ReviewRunID` 锚定草稿。未派发任何 run，未接扫描器，未参数化系统提示与用户提示。
 
 ## 12. 证据索引
 

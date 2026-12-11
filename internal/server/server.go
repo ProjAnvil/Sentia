@@ -654,6 +654,10 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/defects/:id/reject", s.handleRejectDefect)
 	api.Get("/defects/:id/comments", s.handleDefectComments)
 	api.Post("/defects/:id/comments", s.handleCreateDefectComment)
+	// Post-approval review defect drafts: the agent only writes drafts, a human confirms.
+	api.Get("/defect-drafts", s.handleDefectDrafts)
+	api.Post("/defect-drafts/:id/confirm", s.handleConfirmDefectDraft)
+	api.Post("/defect-drafts/:id/reject", s.handleRejectDefectDraft)
 	// Forum-style comment threads on feature/spec/plan details (2026-11-20): any member who
 	// can read the entity may reply; images/documents ride the multipart files field.
 	api.Get("/comments/:type/:id", s.handleDocComments)

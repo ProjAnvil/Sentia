@@ -18,6 +18,7 @@ import (
 	"github.com/projanvil/langchain-golang/core/language"
 	"github.com/projanvil/woca/engine"
 	"github.com/projanvil/woca/engine/config"
+	"github.com/projanvil/woca/engine/permissions"
 	wocaplugins "github.com/projanvil/woca/engine/plugins"
 	wocatools "github.com/projanvil/woca/engine/tools"
 )
@@ -54,6 +55,13 @@ type WocaExecutor struct {
 	// executor omits the tool unless both a sink and a pipeline identity
 	// exist, so every report is anchored to one dispatch.
 	DefectSink DefectSink
+	// DefectDraftSink registers the topic-level draft host tool for review
+	// runs. It is never set on a coding run.
+	DefectDraftSink DefectDraftSink
+	// ReviewMode switches the permission posture to read-only and allows
+	// only the draft tool to write to the platform. The repository stays
+	// read-only; the main branch is never written.
+	ReviewMode bool
 
 	mu     sync.Mutex
 	active map[int64]wocaSession
@@ -231,14 +239,26 @@ func (e *WocaExecutor) Run(in ExecInput) (ExecResult, error) {
 	if e.DefectSink != nil && hasPipeline {
 		toolDecls = append(toolDecls, engine.HostTool(buildDefectTool(e.DefectSink, pipelineID), wocatools.CatWrite))
 	}
+	// Review runs expose only the draft host tool. ReviewRunID comes from
+	// ExecInput, so a coding run can never register it by accident.
+	if e.DefectDraftSink != nil && in.ReviewRunID > 0 {
+		toolDecls = append(toolDecls, engine.HostTool(buildDefectDraftTool(e.DefectDraftSink, in.ReviewRunID), wocatools.CatWrite))
+	}
+	perm := engine.PermissionSpec{Mode: config.ModeAcceptEdits}
+	if e.ReviewMode {
+		// v0.3.0 lets a declared CatWrite host tool through readOnly when the
+		// host names it in an explicit allow rule. Builtin Write/Edit stay denied.
+		perm = engine.PermissionSpec{
+			Mode:  config.ModeReadOnly,
+			Rules: permissions.Rules{Allow: []string{defectDraftToolName}},
+		}
+	}
 	spec := engine.AgentSpec{
-		Name:   "sentia-agent",
-		Model:  modelSpec,
-		Prompt: engine.StaticPrompt(in.SystemPrompt),
-		Tools:  toolDecls,
-		Permission: engine.PermissionSpec{
-			Mode: config.ModeAcceptEdits,
-		},
+		Name:       "sentia-agent",
+		Model:      modelSpec,
+		Prompt:     engine.StaticPrompt(in.SystemPrompt),
+		Tools:      toolDecls,
+		Permission: perm,
 		Limits:     engine.LimitsSpec{MaxTurns: maxTurns},
 		Memory:     engine.MemorySpec{Disabled: true},
 		Workdir:    in.Worktree,

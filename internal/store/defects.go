@@ -23,8 +23,8 @@ var ErrDefectStateInvalid = errors.New("illegal defect state transition")
 const systemActor = "system"
 
 // CreateDefect inserts a manually filed defect: status starts at open and source is manual.
-// Automatic sources (pipeline test failures, coding-agent reports) use their own store
-// methods so they never enter this manual path.
+// Automatic sources (pipeline test failures, coding-agent reports, confirmed
+// review drafts) use their own store methods so they never enter this manual path.
 func (s *Store) CreateDefect(d *model.Defect) error {
 	d.Status = "open"
 	d.Source = "manual"
