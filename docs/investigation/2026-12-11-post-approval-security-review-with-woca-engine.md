@@ -29,7 +29,7 @@
 - 新增 `DefectDraft` 草稿实体与人工确认入口。
 - 参数化 `WocaExecutor` 的权限模式、系统提示、用户提示。
 - 补 `AgentPipeline.ResultHead`。终态 commit SHA 现在没有存。
-- 审查结果按 SHA 与 file:line 去重。
+- 草稿按 `(review_run_id, title)` 去重。`file:line` 只作证据点，不参与去重。
 
 不需要 aoa。不需要 GitHub webhook。不需要合并动作。不需要公网漏洞库。
 
@@ -222,7 +222,9 @@ Java 与 Python 仓库要换工具链。Java 可用 SpotBugs 与 ErrorProne。Py
 | `executor` | 固定 `woca` |
 | `budget` / `started_at` / `finished_at` | 预算与时间 |
 
-`DefectDraft` 字段建议：`id`、`review_run_id`、`pipeline_id`、`repo_id`、`feature_id`、`base_sha`、`head_sha`、`rule_id`、`file_line`、`evidence`、`title`、`severity`、`status`（`draft/confirmed/rejected`）、`confirmed_by`、`created_at`。
+`DefectDraft` 字段建议：`id`、`review_run_id`、`pipeline_id`、`repo_id`、`feature_id`、`base_sha`、`head_sha`、`title`、`severity`、`description`、`evidence`（JSON 数组）、`status`（`draft/confirmed/rejected`）、`confirmed_by`、`created_at`。
+
+一条草稿是一个 topic。`evidence` 数组装多个证据点。每个证据点含 `file:line`、`rule_id`、输出片段。`file:line` 不是草稿的列。缺陷可以跨多个文件与多段代码。
 
 执行顺序固定：
 
@@ -241,19 +243,22 @@ woca engine 进程内执行。API server 不承载审查负载。ADR 0004 决策
 
 ## 7. 证据模型与去重
 
-每条草稿必须带齐五件：
+分两层。缺陷草稿是 topic 层。证据点是 `file:line` 层。一条草稿挂多个证据点。
+
+草稿必带四件：
 
 | 字段 | 来源 |
 | --- | --- |
 | `base_sha` | `RepoHead` 或主分支 pinned SHA |
 | `head_sha` | `ResultHead`（待补） |
-| `rule_id` | 扫描器规则号。LLM 结论用 `llm:<类别>` |
-| `file_line` | 扫描器输出或行窗口 |
-| `evidence` | 扫描器 JSON 片段或命令输出尾部 |
+| `title` / `description` | LLM 归纳的 topic |
+| `evidence` | 一到多个证据点 |
 
-草稿去重键建议 `(pipeline_id, head_sha, rule_id, file_line)`。同一审查 run 重复报告同一位置只留一条草稿。
+证据点必带 `file:line`、`rule_id`、输出片段。`rule_id` 取扫描器规则号，LLM 结论用 `llm:<类别>`。
 
-无 SHA 或无 file_line 的结论标 `unverified`。`unverified` 不生成草稿。这条规则沿用已有文档的产品红线。
+草稿去重键 `(review_run_id, title)`。同一审查 run 同一 topic 只留一条草稿。`file:line` 不参与去重。同一 topic 跨多个文件与多段代码时，证据点合并进 `evidence` 数组，不拆成多条草稿。
+
+`evidence` 为空或缺少 SHA 的结论标 `unverified`。`unverified` 不生成草稿。这条规则沿用已有文档的产品红线。
 
 `store.UpsertAutoDefect` 的 `verified -> open` 重开规则只作用于正式缺陷。草稿确认转正式缺陷时复用 `CreateDefect`，不复用 upsert。
 
