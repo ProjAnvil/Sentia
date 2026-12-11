@@ -165,5 +165,20 @@
 - `internal/agent/defect_draft_tool.go`：`sentia_draft_defect` host tool，`DefectDraftSink` / `DefectDraftStore` / `NewDefectDraftSink`。schema 的 `evidence` 是数组；required 只有 `title`，让 handler 自己返回可操作文本。`DefectEvidence` 带 snake_case json tag，与 `model.DefectEvidenceItem` 对齐。
 - `WocaExecutor` 新增 `DefectDraftSink` 与 `ReviewMode`。`ExecInput.ReviewRunID` 锚定审查 run。有 sink 且有 `ReviewRunID` 才注册 draft tool。`ReviewMode` 把权限切成 `ModeReadOnly` + `Rules.Allow=[sentia_draft_defect]`，内置 `Write` / `Edit` 被拒。编码 run 不设这些字段，行为不变。
 - `internal/server/defect_drafts.go` + 三条路由：`GET /api/defect-drafts`、`POST /api/defect-drafts/:id/confirm`、`POST /api/defect-drafts/:id/reject`。确认与拒绝要 `defect:write`，列表走 `feature:read`。
-- 未做：run 派发、确定性扫描器、`ModeReadOnly` 下系统提示与用户提示的参数化、主分支 ref 取证、前端草稿确认页、公网漏洞库。
+- 未做：run 派发、确定性扫描器、`ModeReadOnly` 下系统提示与用户提示的参数化、主分支 ref 取证、公网漏洞库。
 - 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。
+
+## 14. 草稿证据卡片跳转代码库（2026-12-11）
+
+把 Phase 0 的 `evidence` 从纯文本变成可点击的代码入口。本轮只改前端，不改后端。
+
+- 证据里的 `file_line` 是**代码库相对路径 + 行号**，不是磁盘绝对路径。后端 `GET /repos/:id/file?path=` 用 `repoRoot(id)` + `sense.ReadRepoFile` 读本地代码库副本或 softlink。URL 只带相对路径与行号，不带 `~/.sentia/codebase` 之类的宿主目录。
+- `web/src/ui/codeJump.ts`：`parseFileLine` 接受 `path`、`path:line`、`path:line-endLine`；去掉 `./` 与开头 `/`；拒绝 `..` 穿越。`codeJumpHref` 生成 `/materials/repos/<key>?tab=code&path=<encoded>&line=<n>`。`resolveCodeJump` 用 `keyOf('repo', id)` 解析 human key；解析失败返回 null。
+- `web/src/api/defectDrafts.ts`：`DefectDraft` / `DefectEvidenceItem` 类型、三个 REST 封装、`parseEvidence`（坏 JSON 读 `[]`）。
+- `web/src/ui/DefectDraftCard.vue`：一条草稿一个 topic 卡。每个证据点渲染成 `<a target="_blank" rel="noopener noreferrer">`，显示 `file_line`、`rule_id`、`snippet`。repo key 不可解析时降级为不可点击卡片。人工确认 / 拒绝按钮受 `defect:write` 控制，只在 `status=draft` 出现。
+- `web/src/views/DefectDrafts.vue`：`/defects/drafts` 页。加载草稿 → 逐证据解析跳转 URL → 渲染卡片。状态筛选、确认、拒绝（二次确认）。`Defects.vue` 工具栏加「审查草稿」入口。
+- `RepoDetail.vue`：读 `?path=` 与 `?line=`。有 `path` 时强制 `tab=code`，把 `initialPath` / `initialLine` 传给内联 `RepoBrowser`。
+- `RepoBrowser.vue`：新增 `initialPath` / `initialLine`。文件列表到达后自动 `openFile(initialPath)`，`expandAncestors` 展开目录祖先使选中文件可见。`revealLine` 只在当前文件等于 `initialPath` 时生效；点其它文件不会把旧行号带过去。
+- `CodeEditor.vue`：新增 `revealLine`。`revealLineInCenter` + `setPosition`，并用 `createDecorationsCollection` 加 `.code-jump-line` 整行高亮。只读模式没有 cursor 行高亮，装饰是唯一标记。
+- 已知限制：浏览器读本地副本 **HEAD**，不按 `head_sha` 取证。草稿卡展示 `base_sha` / `head_sha` 并注明这一点。按 `head_sha` 读取需要给 file API 加 `rev` 参数（`git show <sha>:<path>`），属后端改动，本期不做。
+- 验证：`vitest` 128 files / 973 tests、`vue-tsc --noEmit`、`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。刷新 `internal/webui/dist`（overlay，不删旧 hash 资产）。

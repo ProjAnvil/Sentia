@@ -36,6 +36,9 @@
         </select>
       </div>
       <div class="ml-auto flex items-center gap-2">
+        <button class="btn btn-sm btn-ghost" @click="router.push('/defects/drafts')">
+          {{ t('defect.draftsEntry') }}
+        </button>
         <DeniedButton
           class="btn btn-primary btn-sm"
           :denied="!canWrite"

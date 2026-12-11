@@ -206,6 +206,7 @@ export default {
     empty: 'No file index yet — run a perception scan first', noFileSelected: 'Select a file on the left to view it',
     truncated: 'File exceeds 1MB — showing the first 1MB only', close: 'Close', lines: '{n} lines',
     loadFailed: 'Failed to load',
+    jumpLine: 'Line {n}', jumpLineHint: 'Line referenced by review evidence',
   },
   // Enum/database design pages (design materials v2 Task 7): CRUD/JSON validation/draft confirm
   designs: {
@@ -654,7 +655,7 @@ export default {
   defect: {
     severity: { blocker: 'Blocker', major: 'Major', minor: 'Minor' },
     status: { open: 'Open', in_progress: 'In Progress', fixed: 'Fixed', verified: 'Verified', wont_fix: "Won't Fix", rejected: 'Rejected' },
-    source: { manual: 'Manual', pipeline: 'Pipeline', agent: 'Agent' },
+    source: { manual: 'Manual', pipeline: 'Pipeline', agent: 'Agent', review: 'Code Review' },
     flow: { start: 'Start', fix: 'Mark Fixed', verify: 'Verify', reopen: 'Reopen', wont_fix: "Won't Fix" },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
     // Scale-readiness D5: q is now a server param matching the title only (the former
@@ -663,6 +664,7 @@ export default {
     filterFeature: 'Feature filter', filterSeverity: 'Severity filter', filterStatus: 'Status filter',
     allFeatures: 'All features', allSeverities: 'All severities', allStatuses: 'All statuses',
     create: 'New Defect',
+    draftsEntry: 'Review Drafts',
     colTitle: 'Title', colSeverity: 'Severity', colStatus: 'Status', colSource: 'Source', colFeature: 'Feature', colRepo: 'Repo',
     viewDefect: 'View defect {key} {title}',
     emptyGuide: 'No defects yet — log issues found in testing or review via "New Defect" in the top right.',
@@ -689,6 +691,36 @@ export default {
     commentPh: 'Write a comment (image paste supported)…', commentSend: 'Send', commentSending: 'Sending…', commentAttach: 'Add image', commentEdited: 'edited', commentEdit: 'Edit', commentSave: 'Save', commentCancel: 'Cancel', commentSavedToast: 'Comment sent', commentEditSavedToast: 'Comment updated',
     editTitle: 'Edit Defect', save: 'Save',
     transitionToast: 'Transitioned to "{status}"', savedToast: 'Defect saved',
+  },
+  // Review-agent defect drafts (post-approval review Phase 0): one draft is one
+  // topic; evidence cards deep-link into the code browser at a file and line.
+  defectDrafts: {
+    title: 'Review Drafts',
+    subtitle: 'The review agent writes drafts only. A human confirms a draft before it becomes a formal defect.',
+    backToList: 'Back to defects',
+    filterStatus: 'Draft status filter',
+    statusAll: 'All statuses', statusDraft: 'Pending', statusConfirmed: 'Confirmed', statusRejected: 'Rejected',
+    status: { draft: 'Pending', confirmed: 'Confirmed', rejected: 'Rejected' },
+    loadFailed: 'Failed to load review drafts',
+    empty: 'No review drafts yet. The review agent writes drafts after a human approves the code.',
+    emptyFiltered: 'No drafts match this status',
+    evidenceTitle: 'Evidence locations ({n})',
+    evidenceEmpty: 'This draft has no usable evidence.',
+    jumpHint: 'Open code in a new tab',
+    repoUnresolved: 'Repo key unresolved — no jump target',
+    openCode: 'Open code at {file}',
+    shaNote: 'The code browser shows the HEAD of the local repo copy. The SHAs above are the commits bound to this review.',
+    confirm: 'Confirm as defect', reject: 'Reject',
+    rejectConfirm: 'Reject draft "{title}"? No formal defect will be created.',
+    confirmToast: 'Confirmed — defect {key} created',
+    rejectToast: 'Draft rejected',
+    confirmedBy: 'Confirmed by {by} · {key}',
+    rejected: 'Rejected by a human',
+    reviewRun: 'Review run',
+    pipeline: 'Pipeline',
+    repoId: 'Repo',
+    headSha: 'Result SHA',
+    baseSha: 'Base SHA',
   },
   // Forum-style comment threads (ruling #3, 2026-11-20): the shared CommentThread
   // component on feature details and the docs DetailPanel (spec/plan keep distinct

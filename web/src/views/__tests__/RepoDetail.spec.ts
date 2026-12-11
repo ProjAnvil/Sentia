@@ -32,7 +32,7 @@ vi.mock('../../ui/RepoBrowser.vue', () => ({
   __esModule: true,
   default: {
     name: 'RepoBrowser',
-    props: ['open', 'inline', 'repoId', 'repoName'],
+    props: ['open', 'inline', 'repoId', 'repoName', 'initialPath', 'initialLine'],
     template: '<div data-testid="repo-browser-stub"></div>',
   },
 }))
@@ -191,6 +191,18 @@ describe('RepoDetail — two tabs', () => {
     expect(w.find('[data-testid="repo-browser-stub"]').exists()).toBe(true)
     expect(w.find('.modal-end').exists()).toBe(false) // no drawer
     expect(w.text()).not.toContain('KB')
+  })
+
+  it('?path=&line= forces the code tab and feeds the inline browser', async () => {
+    routeMock.query = { path: 'internal/agent/woca.go', line: '125' }
+    const w = await mountPage()
+    await flushPromises()
+    expect(w.find('#panel-code').exists()).toBe(true)
+    expect(w.find('#panel-knowledge').exists()).toBe(false)
+    const browser = w.findComponent({ name: 'RepoBrowser' })
+    expect(browser.props('initialPath')).toBe('internal/agent/woca.go')
+    expect(browser.props('initialLine')).toBe(125)
+    expect(routerMock.replace).not.toHaveBeenCalled() // deep link must not rewrite the URL on mount
   })
 
   it('tab changes mirror ?tab into the URL for sharing', async () => {

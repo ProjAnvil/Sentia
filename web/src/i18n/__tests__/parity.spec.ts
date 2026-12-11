@@ -66,6 +66,24 @@ const REQUIRED_AGENT_EXECUTOR_KEYS = [
   'settings.agentExecutor.save', 'settings.agentExecutor.savedToast',
 ]
 
+// Review-agent defect drafts and their code-jump deep links: parity alone
+// cannot catch a key missing from both dictionaries.
+const REQUIRED_DEFECT_DRAFT_KEYS = [
+  'defect.draftsEntry', 'defect.source.review',
+  'repoBrowser.jumpLine', 'repoBrowser.jumpLineHint',
+  'defectDrafts.title', 'defectDrafts.subtitle', 'defectDrafts.backToList',
+  'defectDrafts.filterStatus', 'defectDrafts.statusAll', 'defectDrafts.statusDraft',
+  'defectDrafts.statusConfirmed', 'defectDrafts.statusRejected',
+  'defectDrafts.status.draft', 'defectDrafts.status.confirmed', 'defectDrafts.status.rejected',
+  'defectDrafts.loadFailed', 'defectDrafts.empty', 'defectDrafts.emptyFiltered',
+  'defectDrafts.evidenceTitle', 'defectDrafts.evidenceEmpty', 'defectDrafts.jumpHint',
+  'defectDrafts.repoUnresolved', 'defectDrafts.openCode', 'defectDrafts.shaNote',
+  'defectDrafts.confirm', 'defectDrafts.reject', 'defectDrafts.rejectConfirm',
+  'defectDrafts.confirmToast', 'defectDrafts.rejectToast', 'defectDrafts.confirmedBy',
+  'defectDrafts.rejected', 'defectDrafts.reviewRun', 'defectDrafts.pipeline',
+  'defectDrafts.repoId', 'defectDrafts.headSha', 'defectDrafts.baseSha',
+]
+
 const REQUIRED_PERMISSION_KEYS = [
   'org.permissionsTab', 'org.roleSelectLabel', 'org.roleSelectAria',
   'org.searchPermissionsPlaceholder', 'org.searchPermissionsAria',
@@ -119,6 +137,13 @@ describe('i18n dictionary parity', () => {
 
   it('both dictionaries define every coding executor settings key', () => {
     for (const key of REQUIRED_AGENT_EXECUTOR_KEYS) {
+      expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
+      expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
+    }
+  })
+
+  it('both dictionaries define every review draft / code-jump key', () => {
+    for (const key of REQUIRED_DEFECT_DRAFT_KEYS) {
       expect(hasKey(zh, key), `missing ${key} in zh-CN`).toBe(true)
       expect(hasKey(en, key), `missing ${key} in en-US`).toBe(true)
     }

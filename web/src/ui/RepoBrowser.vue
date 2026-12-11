@@ -59,6 +59,9 @@
           <template v-else-if="file">
             <div class="h-10 px-4 flex items-center gap-3 border-b border-base-200 shrink-0 text-xs text-base-content/60">
               <span class="truncate font-mono" :title="file.path">{{ file.path }}</span>
+              <span v-if="revealLine" class="badge badge-sm badge-outline shrink-0" :title="t('repoBrowser.jumpLineHint')">
+                {{ t('repoBrowser.jumpLine', { n: revealLine }) }}
+              </span>
               <span class="ml-auto shrink-0 whitespace-nowrap">
                 {{ (file.language || '?').toUpperCase() }} · {{ t('repoBrowser.lines', { n: file.total_lines }) }}
               </span>
@@ -76,6 +79,7 @@
                 :language="editorLanguage"
                 :read-only="true"
                 :minimap="true"
+                :reveal-line="revealLine"
                 fill
                 @error="onEditorError"
               />
@@ -112,8 +116,12 @@ const props = withDefaults(
     repoName?: string
     /** Render inline inside a page instead of a modal drawer. */
     inline?: boolean
+    /** Repo-relative file to open on load (code-jump deep link). */
+    initialPath?: string
+    /** 1-based line to reveal in that file. */
+    initialLine?: number
   }>(),
-  { repoName: '', inline: false },
+  { repoName: '', inline: false, initialPath: '', initialLine: 0 },
 )
 
 const emit = defineEmits<{ close: [] }>()
@@ -188,6 +196,22 @@ const fileLoading = ref(false)
 const fileErr = ref('')
 const editorFailed = ref(false)
 
+// Only the deep-linked file gets the line highlight. Clicking another file in
+// the tree must not carry the old line number into unrelated content.
+const revealLine = computed(() =>
+  file.value && props.initialPath && file.value.path === props.initialPath
+    ? props.initialLine || 0
+    : 0,
+)
+
+// Expand every directory on the path so the selected file is visible in the tree.
+function expandAncestors(path: string) {
+  const parts = path.split('/')
+  const next = new Set(expanded.value)
+  for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join('/'))
+  expanded.value = next
+}
+
 // Monaco language id from the path extension, with the server-side DetectLanguage id as fallback.
 const editorLanguage = computed(() => {
   const byPath = monacoLangOf(file.value?.path || '')
@@ -213,6 +237,11 @@ watch(
     try {
       const { data } = await api.get(`/repos/${id}/files`, { _silent: true })
       files.value = data || []
+      // Code-jump deep link: open the target file as soon as the listing arrives.
+      if (props.initialPath) {
+        expandAncestors(props.initialPath)
+        void openFile(props.initialPath)
+      }
     } catch (e) {
       listErr.value = errMsg(e)
     } finally {
@@ -221,6 +250,13 @@ watch(
   },
   { immediate: true },
 )
+
+// A second deep link opened in the same mounted panel re-targets the file.
+watch(() => props.initialPath, (path) => {
+  if (!path || !files.value.length) return
+  expandAncestors(path)
+  void openFile(path)
+})
 
 async function openFile(path: string) {
   fileLoading.value = true

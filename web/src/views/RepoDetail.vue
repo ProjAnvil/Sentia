@@ -150,7 +150,14 @@
             </div>
             <!-- The inline panel needs a definite height: the drawer used to get it from .modal-box. -->
             <div class="h-[70vh] min-h-[28rem] rounded-box border border-base-200 overflow-hidden">
-              <RepoBrowser :open="true" inline :repo-id="repo.id" :repo-name="repo.name" />
+              <RepoBrowser
+                :open="true"
+                inline
+                :repo-id="repo.id"
+                :repo-name="repo.name"
+                :initial-path="queryPath"
+                :initial-line="queryLine"
+              />
             </div>
           </section>
         </div>
@@ -265,9 +272,21 @@ const { data: pageData, loading, error, reload } = useAsyncPage(async () => {
 const repo = computed(() => pageData.value?.repo || null)
 
 // ---------- Tab state (?tab=knowledge|code, mirrored for sharing) ----------
+// Code-jump deep links add ?path=<repo-relative>&line=<n>. A path forces the
+// browse tab so a link opened in a new tab lands on the code immediately.
 type Tab = 'knowledge' | 'code'
 const normalizeTab = (v: unknown): Tab => v === 'code' ? 'code' : 'knowledge'
-const tab = ref<Tab>(normalizeTab(route.query.tab))
+const queryPath = computed(() => {
+  const v = route.query.path
+  return typeof v === 'string' ? v : Array.isArray(v) ? String(v[0] ?? '') : ''
+})
+const queryLine = computed(() => {
+  const v = route.query.line
+  const n = Number(Array.isArray(v) ? v[0] : v)
+  return Number.isSafeInteger(n) && n > 0 ? n : 0
+})
+const tab = ref<Tab>(queryPath.value ? 'code' : normalizeTab(route.query.tab))
+watch(queryPath, (v) => { if (v) tab.value = 'code' })
 const tablistEl = ref<HTMLElement>()
 function setTab(next: Tab) {
   tab.value = next

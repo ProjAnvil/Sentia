@@ -55,6 +55,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
       // Defects (sidebar IA §11): list + detail; menu sits between test-cases and releases
       { path: 'defects', component: () => import('./views/Defects.vue') },
+      // Human gate for review-agent findings: one draft per topic, evidence cards
+      // deep-link into /materials/repos/:key?tab=code&path=...&line=...
+      { path: 'defects/drafts', component: () => import('./views/DefectDrafts.vue') },
       { path: 'sprints', component: () => import('./views/Sprints.vue') },
       { path: 'releases', component: () => import('./views/Releases.vue') },
       { path: 'execgov/runs', component: () => import('./views/execgov/ExecutionOverview.vue') },

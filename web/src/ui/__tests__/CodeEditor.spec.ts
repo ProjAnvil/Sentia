@@ -11,21 +11,29 @@ const h = vi.hoisted(() => {
   const updateOptions = vi.fn()
   const layout = vi.fn()
   const setModelLanguage = vi.fn()
+  const revealLineInCenter = vi.fn()
+  const setPosition = vi.fn()
+  const decoSet = vi.fn()
+  const decoClear = vi.fn()
+  const createDecorationsCollection = vi.fn(() => ({ set: decoSet, clear: decoClear }))
   let changeHandler: (() => void) | null = null
   let currentValue = 'initial'
   const setValue = vi.fn((v: string) => { currentValue = v })
   const model = {
     getValue: vi.fn(() => currentValue),
     setValue,
+    getLineCount: vi.fn(() => 500),
     onDidChangeContent: vi.fn((cb: () => void) => { changeHandler = cb; return { dispose: vi.fn() } }),
     dispose: modelDispose,
   }
   const create = vi.fn((_host: unknown, _opts: unknown) => ({
     getModel: () => model, updateOptions, layout, dispose: editorDispose,
+    revealLineInCenter, setPosition, createDecorationsCollection,
   }))
   const loadMonaco = vi.fn(async () => ({ editor: { create, setModelLanguage } }))
   return {
     model, create, loadMonaco, modelDispose, editorDispose, updateOptions, layout, setModelLanguage, setValue,
+    revealLineInCenter, setPosition, decoSet, decoClear, createDecorationsCollection,
     setCurrentValue: (v: string) => { currentValue = v },
     fireChange: () => changeHandler?.(),
     reset: () => { changeHandler = null; currentValue = 'initial' },
@@ -122,6 +130,24 @@ describe('CodeEditor (mocked engine)', () => {
     w.unmount()
     expect(h.modelDispose).toHaveBeenCalled()
     expect(h.editorDispose).toHaveBeenCalled()
+  })
+
+  it('reveals and decorates a code-jump target line', async () => {
+    const w = await ready({ revealLine: 125, readOnly: true })
+    expect(h.revealLineInCenter).toHaveBeenCalledWith(125)
+    expect(h.setPosition).toHaveBeenCalledWith({ lineNumber: 125, column: 1 })
+    expect(h.decoSet).toHaveBeenCalledWith([expect.objectContaining({
+      range: { startLineNumber: 125, startColumn: 1, endLineNumber: 125, endColumn: 1 },
+      options: { isWholeLine: true, className: 'code-jump-line' },
+    })])
+    w.unmount()
+  })
+
+  it('clears the highlight when the target line is removed', async () => {
+    const w = await ready({ revealLine: 125 })
+    await w.setProps({ revealLine: 0 })
+    expect(h.decoClear).toHaveBeenCalled()
+    w.unmount()
   })
 
   it('load failure emits error and shows a plain-text fallback', async () => {

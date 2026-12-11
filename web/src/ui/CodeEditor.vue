@@ -43,9 +43,11 @@ const props = withDefaults(defineProps<{
   /** Fill the parent box — used by the repo browser's flex column. */
   fill?: boolean
   minimap?: boolean
+  /** Scroll to and highlight this 1-based line (code-jump deep links). */
+  revealLine?: number
 }>(), {
   modelValue: '', language: 'plaintext', readOnly: false,
-  height: '28rem', fill: false, minimap: false,
+  height: '28rem', fill: false, minimap: false, revealLine: 0,
 })
 
 const emit = defineEmits<{
@@ -62,7 +64,32 @@ let model: import('monaco-editor').editor.ITextModel | null = null
 let contentSub: import('monaco-editor').IDisposable | null = null
 let themeObserver: MutationObserver | null = null
 let resizeObserver: ResizeObserver | null = null
+let decorations: import('monaco-editor').editor.IEditorDecorationsCollection | null = null
 let applying = false
+
+// A code-jump deep link carries ?line=. Center that line and mark it with a
+// whole-line decoration; readOnly mode hides the normal cursor line highlight.
+// Guards keep the mocked engine in unit tests working (no decoration API).
+function applyReveal() {
+  const line = props.revealLine || 0
+  if (!editor || line < 1) {
+    decorations?.clear()
+    return
+  }
+  const total = model?.getLineCount?.() ?? 0
+  if (total > 0 && line > total) {
+    decorations?.clear()
+    return
+  }
+  editor.revealLineInCenter?.(line)
+  editor.setPosition?.({ lineNumber: line, column: 1 })
+  if (typeof editor.createDecorationsCollection !== 'function') return
+  decorations = decorations ?? editor.createDecorationsCollection()
+  decorations.set([{
+    range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 },
+    options: { isWholeLine: true, className: 'code-jump-line' },
+  }])
+}
 
 function build() {
   if (!hostEl.value || !monaco) return
@@ -93,6 +120,7 @@ function build() {
     resizeObserver = new ResizeObserver(() => editor?.layout())
     resizeObserver.observe(hostEl.value)
   }
+  applyReveal()
 }
 
 onMounted(async () => {
@@ -117,7 +145,9 @@ watch(() => props.modelValue, (v) => {
   applying = true
   model.setValue(v)
   applying = false
+  applyReveal()
 })
+watch(() => props.revealLine, () => applyReveal())
 watch(() => props.language, (v) => {
   if (model && monaco) monaco.editor.setModelLanguage(model, v)
 })
@@ -127,6 +157,8 @@ watch(() => props.minimap, (v) => editor?.updateOptions({ minimap: { enabled: v 
 onBeforeUnmount(() => {
   themeObserver?.disconnect()
   resizeObserver?.disconnect()
+  decorations?.clear()
+  decorations = null
   contentSub?.dispose()
   model?.dispose()
   editor?.dispose()

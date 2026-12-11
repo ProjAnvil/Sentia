@@ -336,6 +336,8 @@ D1 决定了两条链路并存。已提交的 `sentia_report_defect`（`857c856`
 
 Phase 0 已实现草稿链路：`model.ReviewRun`、`model.DefectDraft`、`store/defect_drafts.go`、`internal/agent/defect_draft_tool.go`、`internal/server/defect_drafts.go`，以及 `WocaExecutor` 的 `ReviewMode` 与 `DefectDraftSink`。`ExecInput.ReviewRunID` 锚定草稿。未派发任何 run，未接扫描器，未参数化系统提示与用户提示。
 
+草稿的人工确认界面与代码跳转已补齐（规格第 14 节）。`/defects/drafts` 列出草稿；证据卡片的 `file_line` 是代码库相对路径，点击后新开 `/materials/repos/<key>?tab=code&path=...&line=...`，代码浏览器自动打开文件并高亮行号。浏览器读 `repoRoot(id)` 的本地副本 HEAD，不按 `head_sha` 取证；按 SHA 读取需给 file API 加 `rev` 参数，属后续后端工作。
+
 ## 12. 证据索引
 
 | 结论 | 位置 |

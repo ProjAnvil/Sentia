@@ -591,3 +591,10 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   vertical-align: middle;
   text-align: center;
 }
+
+/* Code-jump target line in the read-only repo browser (?path=&line= deep link).
+   An amber wash reads on both light and dark daisyUI themes. */
+.code-jump-line {
+  background-color: rgba(245, 158, 11, 0.16);
+  border-left: 2px solid rgba(245, 158, 11, 0.85);
+}

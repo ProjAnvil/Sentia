@@ -206,6 +206,7 @@ export default {
     empty: '暂无文件索引，请先执行「感知索引」', noFileSelected: '在左侧选择文件查看内容',
     truncated: '文件超过 1MB，仅显示前 1MB 内容', close: '关闭', lines: '{n} 行',
     loadFailed: '加载失败',
+    jumpLine: '第 {n} 行', jumpLineHint: '审查证据指向的行',
   },
   // Enum/database design pages (design materials v2 Task 7): CRUD/JSON validation/draft confirmation
   designs: {
@@ -654,7 +655,7 @@ export default {
   defect: {
     severity: { blocker: '阻塞', major: '严重', minor: '一般' },
     status: { open: '待处理', in_progress: '处理中', fixed: '已修复', verified: '已验证', wont_fix: '不予修复', rejected: '已拒绝' },
-    source: { manual: '手动', pipeline: '流水线', agent: '智能体' },
+    source: { manual: '手动', pipeline: '流水线', agent: '智能体', review: '代码审查' },
     flow: { start: '开始处理', fix: '标记修复', verify: '验证通过', reopen: '打回重开', wont_fix: '不予修复' },
     // List page (sidebar IA §14.7 Task 3): search/filters/columns/empty states + create dialog
     // Scale-readiness D5: q is now a server param matching the title only (the former
@@ -663,6 +664,7 @@ export default {
     filterFeature: '业务需求筛选', filterSeverity: '严重度筛选', filterStatus: '状态筛选',
     allFeatures: '全部业务需求', allSeverities: '全部严重度', allStatuses: '全部状态',
     create: '新建缺陷',
+    draftsEntry: '审查草稿',
     colTitle: '标题', colSeverity: '严重度', colStatus: '状态', colSource: '来源', colFeature: '关联业务需求', colRepo: '代码库',
     viewDefect: '查看缺陷 {key} {title}',
     emptyGuide: '还没有缺陷记录——测试或评审中发现问题可在右上角「新建缺陷」登记跟踪。',
@@ -689,6 +691,36 @@ export default {
     commentPh: '输入评论（支持粘贴图片）…', commentSend: '发送', commentSending: '发送中…', commentAttach: '添加图片', commentEdited: '已编辑', commentEdit: '编辑', commentSave: '保存', commentCancel: '取消', commentSavedToast: '评论已发送', commentEditSavedToast: '评论已更新',
     editTitle: '编辑缺陷', save: '保存',
     transitionToast: '已流转到「{status}」', savedToast: '缺陷已保存',
+  },
+  // Review-agent defect drafts (post-approval review Phase 0): one draft is one
+  // topic; evidence cards deep-link into the code browser at a file and line.
+  defectDrafts: {
+    title: '审查草稿',
+    subtitle: '审查智能体只写草稿。人工确认后，草稿才会变成正式缺陷。',
+    backToList: '返回缺陷列表',
+    filterStatus: '草稿状态筛选',
+    statusAll: '全部状态', statusDraft: '待确认', statusConfirmed: '已确认', statusRejected: '已拒绝',
+    status: { draft: '待确认', confirmed: '已确认', rejected: '已拒绝' },
+    loadFailed: '审查草稿加载失败',
+    empty: '还没有审查草稿。人工审核代码后，审查智能体才会写入草稿。',
+    emptyFiltered: '没有匹配状态的草稿',
+    evidenceTitle: '证据位置（{n} 处）',
+    evidenceEmpty: '这条草稿没有可用证据。',
+    jumpHint: '在新标签页查看代码',
+    repoUnresolved: '代码库不可解析，无法跳转',
+    openCode: '查看代码 {file}',
+    shaNote: '代码浏览器显示本地代码库副本的 HEAD。上方 SHA 为审查绑定的提交。',
+    confirm: '确认为缺陷', reject: '拒绝',
+    rejectConfirm: '拒绝草稿「{title}」？拒绝后不会生成正式缺陷。',
+    confirmToast: '已确认，正式缺陷 {key} 已创建',
+    rejectToast: '草稿已拒绝',
+    confirmedBy: '由 {by} 确认 · {key}',
+    rejected: '已由人工拒绝',
+    reviewRun: '审查 run',
+    pipeline: '流水线',
+    repoId: '代码库',
+    headSha: '结果 SHA',
+    baseSha: '基准 SHA',
   },
   // Forum-style comment threads (ruling #3, 2026-11-20): the shared CommentThread
   // component on feature details and the docs DetailPanel (spec/plan keep distinct
