@@ -58,3 +58,5 @@ ADR 0004 决策 1 定 `claude-agent-sdk-golang` 为主执行器。理由有三�
 2026-12-11：草稿证据卡片可跳转代码库。前端新增 `/defects/drafts` 人工确认页与 `?path=&line=` 深链；`RepoBrowser` 自动打开文件，`CodeEditor` 高亮目标行。证据地址是代码库相对路径，读 `repoRoot(id)` 的本地副本 HEAD，不按 `head_sha` 取证。ADR 0005 的主分支只读约束不变。详见规格第 14 节。
 
 2026-12-11：依赖抬到 `v0.4.0`（标签 `engine/v0.4.0`，提交 `16f48e0`）。顶层 API 不变，Sentia 无功能性适配。v0.4.0 让 `Use("Skill")` 选择 skills 入口点，并让 `Complete` 拒绝 session-plane 选项；本执行器只用 `UseBuiltin()` + `HostTool()`，不调用 `Complete`。默认工具层逐字节不变。决策不变。详见规格第 16 节。
+
+2026-12-12：依赖抬到 `v0.4.1`（标签 `engine/v0.4.1`，提交 `fb4e89f`）。顶层 API 不变，Sentia 无功能性适配。该版修复 issue #4 的装配生命周期：`BuildAgent` 失败时释放已获取资源，MCP client 交由 `Engine.Close` 统一回收，websearch 全局 event hook 加 `sync.Once` 与 `RWMutex` 消除并发竞争，`ConnectMCPStructured` 改为并行拨号。`engine.New` 走 `BuildAgent`，因此本执行器直接受益。新增的 `MCPServerSpec.ConnectTimeout` 是可选字段；Sentia 用 legacy `WithMCPServers` 字符串路径，不构造该结构。决策不变。详见规格第 17 节。

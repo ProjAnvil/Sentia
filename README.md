@@ -84,7 +84,7 @@ The B1-B8 workflow implements the loop. Human gates sit at each step. Each step 
 ### Agent execution and review
 
 - Dispatch a frozen spec to an isolated git worktree branch named `sentia/feature-*`.
-- Run the coding task with `woca/engine v0.4.0` by default. `claude-agent-sdk-golang` is the fallback. System and project administrators select the executor in Settings.
+- Run the coding task with `woca/engine v0.4.1` by default. `claude-agent-sdk-golang` is the fallback. System and project administrators select the executor in Settings.
 - Persist transcripts across runs. Interrupt a live turn. Reuse or sweep worktrees.
 - Report defects from the coding agent with the `sentia_report_defect` host tool.
 - Review results in the pipeline view. Approve or reject at a human gate.
@@ -229,7 +229,7 @@ Product terms follow the [docs unification spec](docs/specs/2026-11-20-docs-unif
 | Graph | `projanvil/vectra` |
 | Git | go-git v5 |
 | KB | `ProjAnvil/kbcli/engine v0.8.0` as an embedded Go library |
-| Coding executor | `projanvil/woca/engine v0.4.0` by default; `ProjAnvil/claude-agent-sdk-golang v0.2.176` as fallback |
+| Coding executor | `projanvil/woca/engine v0.4.1` by default; `ProjAnvil/claude-agent-sdk-golang v0.2.176` as fallback |
 | LLM | OpenAI-compatible provider registry; rules provide a fallback when absent |
 | Logs | Central log plus per-component rotating logs under `<dataDir>/logs/components/` |
 

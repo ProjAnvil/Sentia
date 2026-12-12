@@ -47,7 +47,7 @@ The B1-B8 workflow implements this group. Human gates sit at each step. Each ste
 | Job | Features | Notes |
 | --- | --- | --- |
 | Dispatch isolated work | Send a frozen spec to an isolated git worktree branch | Branch pattern: `sentia/feature-*`. |
-| Execute coding tasks | A separate `sentia agent` runner claims tasks and runs the coding executor | `woca/engine v0.4.0` is the default; `claude` is the fallback and needs the Claude Code CLI on the host. |
+| Execute coding tasks | A separate `sentia agent` runner claims tasks and runs the coding executor | `woca/engine v0.4.1` is the default; `claude` is the fallback and needs the Claude Code CLI on the host. |
 | Review results | Pipeline view with logs, diff, and test report; approve or reject | Approval advances state. Rejection keeps a record for a rerun. |
 | Report defects during coding | `sentia_report_defect` host tool writes an open defect with source `agent` | Idempotent per pipeline run and title. |
 | Draft review findings | Read-only review mode plus `sentia_draft_defect`; a human confirms each draft | A draft is a topic with an evidence array. Evidence cards deep-link into the code browser. |

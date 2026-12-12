@@ -2,7 +2,7 @@
 
 - 日期：2026-12-10
 - 状态：已实现
-- 依赖：`github.com/projanvil/woca/engine v0.4.0`（标签 `engine/v0.4.0`，提交 `16f48e0`）
+- 依赖：`github.com/projanvil/woca/engine v0.4.1`（标签 `engine/v0.4.1`，提交 `fb4e89f`）
 - 关联：`docs/adr/0004-agent-executor-and-runner.md`、`docs/adr/0007-woca-default-coding-executor.md`、`docs/investigation/2026-12-09-woca-engine-feature-requests.md`
 
 ## 1. 范围
@@ -214,3 +214,24 @@
 - 复核了真实装配测试 `TestWocaDefectToolRealEngineAssembly`。该测试调 `AgentSpec.Compile()`，覆盖 `UseBuiltin()` + `HostTool()` 的生产工具计划。v0.4.0 下仍通过，证明 whole-layer 与 host tool 共存未受影响。
 - 同步更新：`internal/kbengine/dependency_test.go` 的 woca pin 断言、`THIRD_PARTY_NOTICES.md` 版本号、`cmd/sentia/agent.go` 与 `internal/agent/woca.go`、`internal/agent/woca_assembly_test.go` 的版本注释。历史章节与调研文档中的 v0.3.0 事实陈述保留。
 - 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。
+
+## 17. v0.4.1 升级（2026-12-12）
+
+结论：Sentia 无需功能性适配。v0.4.1 是 issue #4 的装配生命周期修复，顶层 API 不变。
+
+- `woca/engine` v0.4.0 → v0.4.1（标签 `engine/v0.4.1`，提交 `fb4e89feae9bfa62cc414019bc5968df2107698c`）。`engine/go.mod` 未变，`GoModSum` 与 v0.4.0 相同（`h1:fjJLuOd/7O/Ff1787XtcsDqYrFB4HPeSabujHeG+Z00=`），`langchain-golang v0.16.2` 不变。模块 sum 为 `h1:UuaOPWy2Vt096h0gYJbFdMMS8zIU3LjQCQqfcYZ0FBA=`。
+- 变更文件共 7 个：`agentbuild/build.go`、`agentbuild/mcpspec.go`、`websearch/router.go`、`README.md`、`hostplane_mcp_test.go`、`websearch/router_test.go`，新增 `agentbuild/mcpspec_test.go`。engine 包根源码无改动。
+
+逐条核对与 Sentia 的关系：
+
+| v0.4.1 变化 | Sentia 是否触及 |
+|---|---|
+| `BuildAgent` 失败时用 `fail()` 释放已获取的 teardown 资源 | 受益。`engine.New` 调 `BuildAgent`，失败路径不再泄漏 client、sandbox 与 sink |
+| MCP client 归 assembly 所有，`Engine.Close` 统一释放；rebuild 不再泄漏 stdio 子进程 | 受益。`WocaExecutor.Run` 每次 `engine.New`，结束时调 `engine.Close` |
+| websearch `SetEventHook` 用 `sync.Once` 只装一次；`router.go` 全局 `eventHook` 加 `sync.RWMutex` | 受益。消除并发 assembly 的数据竞争 |
+| `ConnectMCPStructured` 并行拨号、先全量 `Validate`、硬失败时关闭已连接 client | 否。Sentia 用 `WithMCPServers` 的 legacy 字符串路径，不用 `WithMCPServerSpecs` |
+| `MCPServerSpec.ConnectTimeout` 新增字段，零值沿用调用方 deadline | 否。新增可选字段，向后兼容；Sentia 不构造该结构 |
+
+- `engine.New` 内部确实调用 `agentbuild.BuildAgent`（`engine.go:71`）。上述生命周期修复对嵌入式宿主生效，不是只在 woca 二进制里生效。
+- 同步更新：`go.mod` / `go.sum`、`internal/kbengine/dependency_test.go` 的 pin 断言、`THIRD_PARTY_NOTICES.md`、README 双语、`docs/product/*`、`cmd/sentia/agent.go` 与 `internal/agent/woca*.go` 的版本注释。第 16 节的历史事实陈述保留。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1`、`make lint-error-codes`、`npx vitest run`、`npx vue-tsc --noEmit`。

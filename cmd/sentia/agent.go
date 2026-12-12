@@ -75,7 +75,7 @@ func agentCmd(dataDir, interval string, once bool) {
 	wocaEx := agent.NewWocaExecutor(func() (language.ChatModel, error) {
 		return perception.NewChatModelForFeature(st, llm.FeatureChat)
 	}, agent.ExecutorTranscriptDir(dataDir))
-	// v0.4.0 requires an explicit provider/model. Label the host-owned
+	// v0.4.1 requires an explicit provider/model. Label the host-owned
 	// instance with the registry's OpenAI-compatible descriptor so prompt
 	// labels and thinking detection use the real model name. Never pass Key.
 	wocaEx.ModelProfile = func() engine.ModelSpec {

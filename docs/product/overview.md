@@ -29,7 +29,7 @@ Product managers confirm requirements and acceptance. Developers attach services
 - SQLite stores material. sqlite-vec stores vector indexes. No separate vector service.
 - The binary serves the web UI, the REST API, and SSE on one port.
 - The kbcli engine v0.8.0 is embedded as a Go library. There is no external kbcli CLI. Chat uses one read-only `kbcli_search` tool. Sentia reads the evidence and generates the final answer.
-- The agent runner is a separate `sentia agent` process. The default coding executor is the embedded `woca/engine v0.4.0`. The `claude` fallback needs the Claude Code CLI on the host. The CLI is not bundled.
+- The agent runner is a separate `sentia agent` process. The default coding executor is the embedded `woca/engine v0.4.1`. The `claude` fallback needs the Claude Code CLI on the host. The CLI is not bundled.
 - A data directory holds the database and files. The binary defaults to `~/.sentia`. The Makefile uses `./data`.
 
 ## Maturity note
