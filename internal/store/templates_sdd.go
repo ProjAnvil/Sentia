@@ -2,6 +2,8 @@
 // Reference: github.com/spec-kit templates/spec-template.md, plan-template.md, tasks-template.md.
 package store
 
+import "sentia/internal/model"
+
 const sddSpecTemplate = `# Feature Specification: {{feature_title}}
 
 **Created**: {{date}}
@@ -120,7 +122,7 @@ const sddTestcaseTemplate = `# Test Case: {{requirement_title}}
 {{env_runtime}}
 `
 
-const sddReleaseTemplate = `# Release {{version}}
+var sddReleaseTemplate = `# Release {{version}}
 
 **Feature**: {{feature_title}} | **Date**: {{date}}
 
@@ -136,14 +138,12 @@ const sddReleaseTemplate = `# Release {{version}}
 
 {{traceability}}
 
-## Migration
+## 发布清单 / Deployment checklist
 
-{{migration}}
+逐项填写或明确留空。分批放量，每批达到健康指标后再继续；异常立即停止并恢复。
+Fill in each item or explicitly leave it blank. Check health between waves; stop and recover on regressions.
 
-## Rollback
-
-{{rollback_note}}
-`
+` + (model.Release{}).ChecklistMarkdown()
 
 // SDDPerceptionTemplate: the built-in version of the perception agent system prompt (Task 9; exported so
 // internal/perception can fall back on unseeded databases). Runtime blocks (repo/kinds/tool inventory)

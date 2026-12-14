@@ -15,6 +15,11 @@
         >{{ t(`kanban.view.${v}`) }}</button>
       </div>
       <h2 v-else class="text-base font-semibold">{{ t(`kanban.view.${view}`) }}</h2>
+      <div v-if="view === 'qa'" class="join">
+        <button v-for="mode in ['progress', 'defects']" :key="mode" class="btn btn-sm join-item"
+          :aria-pressed="defects === (mode === 'defects')" :class="{ 'btn-active': defects === (mode === 'defects') }"
+          @click="switchQA(mode === 'defects')">{{ t(`kanban.${mode}`) }}</button>
+      </div>
       <label class="label cursor-pointer gap-2 py-0 text-sm">
         <span class="label-text">{{ t('kanban.onlyMine') }}</span>
         <input
@@ -50,7 +55,7 @@
       <section
         v-for="colId in columns"
         :key="colId"
-        class="w-72 shrink-0 flex flex-col rounded-xl bg-base-200/50 min-h-0"
+        class="min-w-60 flex-1 flex flex-col rounded-xl bg-base-200/50 min-h-0"
         :data-testid="`kanban-col-${colId}`"
         :aria-label="colTitle(colId)"
       >
@@ -77,6 +82,14 @@
               <StatusBadge v-if="badgeOf(c)" size="xs" :name="badgeOf(c)" :cls="badgeClass(c)" />
             </div>
             <p class="text-sm mt-1.5 line-clamp-2">{{ c.title }}</p>
+            <p v-if="view === 'pm' && c.meta?.total" class="text-xs mt-1">
+              {{ t('kanban.services', { done: c.meta.passed || 0, total: c.meta.total }) }}
+            </p>
+            <p v-if="c.meta?.environment" class="text-xs mt-1">{{ c.meta.environment }}</p>
+            <p v-if="view === 'qa' && !defects" class="text-xs mt-1" :class="{ 'text-warning': !c.meta?.total }">
+              {{ c.meta?.total ? t('kanban.cases', { passed: c.meta.passed || 0, total: c.meta.total, failed: c.meta.failed || 0, pending: c.meta.total - (c.meta.passed || 0) - (c.meta.failed || 0) }) : t('kanban.missing') }}
+            </p>
+            <span v-if="c.meta?.blocked" class="badge badge-warning badge-xs mt-1">{{ t(view === 'ops' ? 'kanban.notification' : 'kanban.unresolved') }}</span>
             <p v-if="c.meta?.feature_title || c.meta?.repo_name" class="text-xs text-base-content/60 mt-1 truncate">
               <template v-if="c.meta?.feature_title">{{ c.meta.feature_title }}</template>
               <template v-if="c.meta?.feature_title && c.meta?.repo_name"> · </template>
@@ -110,9 +123,7 @@ import Icon from '../ui/Icon.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import {
   defectSeverityBadgeClass, defectSeverityName,
-  defectStatusBadgeClass, defectStatusName,
   pipelineStatusBadgeClass, pipelineStatusName,
-  runStatusBadgeClass, runStatusName,
 } from '../ui/labels'
 import { fmtDate } from '../ui/format'
 
@@ -134,6 +145,11 @@ interface KanbanCard {
     repo_name?: string
     badge?: string
     reject_reason?: string
+    environment?: string
+    total?: number
+    passed?: number
+    failed?: number
+    blocked?: boolean
   }
 }
 interface KanbanPayload {
@@ -149,6 +165,7 @@ const limit = 200 // mirrors the backend KanbanColumnLimit (spec §3.2)
 const views = ref<string[]>([])
 const view = ref('')
 const mine = ref(false)
+const defects = ref(false)
 const truncated = ref(false)
 const columns = ref<string[]>([])
 const cards = ref<KanbanCard[]>([])
@@ -161,23 +178,24 @@ const byColumn = computed(() => {
   return map
 })
 
-// Column titles: PM's B1..B8 reuse the workflows stage dictionary (single source; the
-// aux columns and the dev/qa domains are kanban-owned keys).
 function colTitle(id: string): string {
-  if (view.value === 'pm' && /^B[1-8]$/.test(id)) return t(`workflows.steps.${id}`)
+  if (view.value === 'ops' && id === 'released') return t('kanban.production')
+  if (view.value === 'qa' && id === 'testing') return t('kanban.inTesting')
   return t(`kanban.col.${id}`)
 }
 
 function badgeOf(c: KanbanCard): string {
   const raw = c.meta?.badge || ''
   if (!raw) return ''
-  if (view.value === 'pm') return runStatusName(raw)
-  if (view.value === 'dev') return pipelineStatusName(raw)
-  return defectSeverityName(raw)
+  if (view.value === 'ops') return raw
+  if (view.value === 'pm') return t('kanban.col.pending_release')
+  if (view.value === 'qa') return defectSeverityName(raw)
+  if (view.value === 'dev' && ['failed', 'paused', 'cancelled', 'rejected'].includes(raw)) return pipelineStatusName(raw)
+  return ''
 }
 function badgeClass(c: KanbanCard): string {
   const raw = c.meta?.badge || ''
-  if (view.value === 'pm') return runStatusBadgeClass(raw)
+  if (view.value === 'ops' || view.value === 'pm') return 'badge-outline'
   if (view.value === 'dev') return pipelineStatusBadgeClass(raw)
   return defectSeverityBadgeClass(raw)
 }
@@ -188,13 +206,16 @@ function jumpCard(c: KanbanCard) {
 
 // URL is the state carrier (user ruling: path=identity, query=state) — view/mine
 // sync both ways so refresh/back keep the board.
+let requestId = 0
 async function load() {
+  const id = ++requestId
   error.value = null
   try {
     const { data } = await api.get<KanbanPayload>('/kanban', {
-      params: { view: view.value || undefined, mine: mine.value ? 1 : undefined },
+      params: { view: view.value || undefined, mine: mine.value ? 1 : undefined, defects: defects.value ? 1 : undefined },
       _silent: true,
     })
+    if (id !== requestId) return
     views.value = data.views
     view.value = data.view
     truncated.value = data.truncated
@@ -203,18 +224,27 @@ async function load() {
     const q: Record<string, string> = {}
     if (data.view) q.view = data.view
     if (mine.value) q.mine = '1'
+    if (data.view === 'qa' && defects.value) q.defects = '1'
     router.replace({ query: q })
-  } catch (e: any) {
-    error.value = e
+  } catch (e) {
+    if (id === requestId) error.value = e
   } finally {
-    initialLoading.value = false
+    if (id === requestId) initialLoading.value = false
   }
 }
 
 function switchView(v: string) {
   if (v === view.value) return
   view.value = v
+  defects.value = false
+  initialLoading.value = true
   cards.value = []
+  load()
+}
+function switchQA(showDefects: boolean) {
+  if (showDefects === defects.value) return
+  defects.value = showDefects
+  initialLoading.value = true
   load()
 }
 function toggleMine(on: boolean) {
@@ -229,6 +259,7 @@ watch(() => project.projectId, () => {
 
 onMounted(() => {
   view.value = typeof route.query.view === 'string' ? route.query.view : ''
+  defects.value = view.value === 'qa' && route.query.defects === '1'
   mine.value = route.query.mine === '1'
   load()
 })

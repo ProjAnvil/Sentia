@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	_ "github.com/ncruces/go-sqlite3/driver"
 
@@ -70,6 +71,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		"pm@jiade.demo": "product", "dev@jiade.demo": "development",
 		"qa@jiade.demo": "testing", "ops@jiade.demo": "operations",
 	}
+	var ownerID int64
 	for email, role := range projectRoles {
 		mu, err := st.GetUserByEmail(email)
 		if err != nil {
@@ -77,6 +79,9 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		}
 		if err := st.SetProjectMember(project.ID, mu.ID, role); err != nil {
 			return err
+		}
+		if role == "owner" {
+			ownerID = mu.ID
 		}
 		if lead, ok := projectLeads[email]; ok {
 			if err := st.SetProjectMemberLead(project.ID, mu.ID, lead); err != nil {
@@ -88,24 +93,29 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	repoIDs := map[string]int64{}
 	for _, svc := range b.services {
 		dir := filepath.Join(repoDir, svc.Name)
-		if err := os.MkdirAll(filepath.Join(dir, "cmd", svc.Name), 0o755); err != nil {
-			return err
-		}
 		stub := fmt.Sprintf("package main\n\n// %s — %s%s\n\nfunc main() {}\n", svc.Name, svc.Description, b.stubNote)
-		_ = os.WriteFile(filepath.Join(dir, "cmd", svc.Name, "main.go"), []byte(stub), 0o644)
-		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module jiade/"+svc.Name+"\n\ngo 1.23\n"), 0o644)
-		_ = os.WriteFile(filepath.Join(dir, "README.md"), []byte("# "+svc.Name+"\n\n"+svc.Description+"\n"), 0o644)
-		for _, f := range b.serviceFiles[svc.Name] {
+		files := [][2]string{
+			{"cmd/" + svc.Name + "/main.go", stub},
+			{"go.mod", "module jiade/" + svc.Name + "\n\ngo 1.23\n"},
+			{"README.md", "# " + svc.Name + "\n\n" + svc.Description + "\n"},
+		}
+		for _, f := range append(files, b.serviceFiles[svc.Name]...) {
 			path := filepath.Join(dir, filepath.FromSlash(f[0]))
-			_ = os.MkdirAll(filepath.Dir(path), 0o755)
-			_ = os.WriteFile(path, []byte(f[1]), 0o644)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, []byte(f[1]), 0o644); err != nil {
+				return err
+			}
 		}
 		repo := &model.Repo{ProjectID: project.ID, Name: svc.Name, URL: dir, BranchStrategy: "trunk-based", DefaultBranch: "main", Description: svc.Description}
+		if err := initGit(dir, svc.Name, b.gitCommitNote, repo.DefaultBranch); err != nil {
+			return fmt.Errorf("initialize demo repo %s: %w", svc.Name, err)
+		}
 		if err := st.CreateRepo(repo, ""); err != nil {
 			return err
 		}
 		repoIDs[svc.Name] = repo.ID
-		initGit(dir, svc.Name, b.gitCommitNote)
 	}
 	// 3.5 Service call topology (repo_calls -> graph CALLS edges), written aggregated by caller
 	byFrom := map[string][]model.RepoCall{}
@@ -117,9 +127,13 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	for from, calls := range byFrom {
 		_ = st.ReplaceRepoCalls(repoIDs[from], calls)
 	}
-	// 3.6 Perception index (four-part SCV knowledge base): each demo repo goes through the production pipeline; the file index lands in repo_files,
-	// sense.KBDocs generates README/SUMMARY/ARCHITECTURE/FILE_INDEX into kb_docs and adds them to the vector index.
-	// The demo knowledge base is a real perception artifact; the B2 system analysis kbExcerpt consumes the same content.
+	// Seed native docs offline in both read paths: SQLite for B2 and repo views,
+	// SCV's directory layout for the project KB. Leave SCV metadata and graphs
+	// to an actual scan so the first run never sees a false unchanged commit.
+	analysis := filepath.Join(dataDir, "scv", "analysis")
+	if err := os.MkdirAll(analysis, 0o755); err != nil {
+		return err
+	}
 	for _, svc := range b.services {
 		repo, err := st.GetRepo(repoIDs[svc.Name])
 		if err != nil {
@@ -129,13 +143,23 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		if err := st.ReplaceRepoFiles(repo.ID, files); err != nil {
 			return err
 		}
+		docDir := filepath.Join(analysis, fmt.Sprintf("r%d", repo.ID))
+		if err := os.Mkdir(docDir, 0o755); err != nil {
+			return err
+		}
 		for kind, content := range sense.KBDocs(repo, files) {
+			if err := os.WriteFile(filepath.Join(docDir, kind+".md"), []byte(content), 0o644); err != nil {
+				return err
+			}
 			if err := st.SaveKBDoc(repo.ID, kind, content); err != nil {
 				return err
 			}
 			st.IndexEntity(store.ChunkSource{EntityType: "kb", EntityID: fnvKB(repo.ID, kind),
 				Title: fmt.Sprintf("KB %s: %s", kind, repo.Name), Text: content})
 		}
+	}
+	if _, err := st.AddKBBase(project.ID, "Jiade SCV", analysis, "scv", ownerID); err != nil {
+		return fmt.Errorf("register demo analysis directory: %w", err)
 	}
 
 	// 4. API interfaces: write the Knot tables directly (group names follow service names, schema becomes a param tree, mapping matches migration)
@@ -305,7 +329,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		RollbackNote: b.mainRelRollback,
 		Status:       "archived",
 	}
-	if err := st.CreateRelease(rel); err != nil {
+	if err := createBankRelease(st, rel, b, at(10, 10)); err != nil {
 		return err
 	}
 	// Archive exactly like the engine's B4 trigger: one final_spec record per shard off
@@ -330,7 +354,7 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 	// Release package record, mirroring the engine's B8 trigger content format. A raw insert
 	// (no vector index write) keeps indexed_at NULL — the pending row the e2e compensation
 	// sweep consumes.
-	relContent := rel.ReleaseNote + "\n\n" + rel.RollbackNote + fmt.Sprintf(b.kbCaseSummaryFmt, 0)
+	relContent := rel.ReleaseNote + "\n\n" + rel.ChecklistMarkdown() + fmt.Sprintf(b.kbCaseSummaryFmt, 0, 0)
 	relRec := &model.KnowledgeRecord{
 		SourceType: "release_pkg", SourceID: rel.ID, FeatureID: feature.ID,
 		Title:       fmt.Sprintf(b.kbReleaseFmt, feature.Title, rel.Version),
@@ -462,7 +486,7 @@ func seedCompletedShowcase(st *store.Store, projectID, sprintID int64, repoIDs m
 		sr := &model.SystemRequirement{
 			FeatureID: feature.ID, RepoID: repoIDs[d.Repo], RequirementID: reqs[d.ReqIdx].ID,
 			Title: d.Title, Description: d.Desc, SortOrder: i + 1, CreatedBy: "demo",
-			AssigneeID: devLeadID,
+			AssigneeID: devLeadID, ManualDeliveryPipelineID: new(int64),
 		}
 		if err := st.CreateSystemRequirement(sr); err != nil {
 			return nil, err
@@ -520,7 +544,7 @@ func seedCompletedShowcase(st *store.Store, projectID, sprintID int64, repoIDs m
 		RollbackNote: b.showcaseRelRollback,
 		Status:       "archived",
 	}
-	if err := st.CreateRelease(rel); err != nil {
+	if err := createBankRelease(st, rel, b, at(10, 18)); err != nil {
 		return nil, err
 	}
 
@@ -545,6 +569,11 @@ func seedCompletedShowcase(st *store.Store, projectID, sprintID int64, repoIDs m
 		{"B8", fmt.Sprintf(`{"release_version":"v1.1.0","release_id":%d}`, rel.ID)},
 	}
 	for _, n := range nodeOutputs {
+		if n.node == "B8" {
+			if err := st.SetNodeInput(run.ID, n.node, n.output); err != nil {
+				return nil, err
+			}
+		}
 		// Each stage walks waiting_gate → approved (DecideGate requires the waiting state
 		// and lands done + gate comment), then the engine-shaped output snapshot rides the
 		// done row (SetNodeStatus touches status/output/error only, comment survives).
@@ -593,21 +622,24 @@ func saveAndIndexKnowledge(st *store.Store, rec *model.KnowledgeRecord) error {
 }
 
 // initGit initializes the demo directory as a git repo and commits once (so HEAD/diff are available).
-func initGit(dir, name, note string) {
-	repo, err := git.PlainInit(dir, false)
+func initGit(dir, name, note, branch string) error {
+	repo, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName(branch)},
+	})
 	if err != nil {
-		return
+		return err
 	}
 	wt, err := repo.Worktree()
 	if err != nil {
-		return
+		return err
 	}
 	if _, err := wt.Add("."); err != nil {
-		return
+		return err
 	}
-	_, _ = wt.Commit("init: "+name+" "+note, &git.CommitOptions{
+	_, err = wt.Commit("init: "+name+" "+note, &git.CommitOptions{
 		Author: &object.Signature{Name: "Jiade Demo", Email: "demo@jiade.local"},
 	})
+	return err
 }
 
 // walkRepoFiles collects the file index for one demo repo (path/size/content-hash),

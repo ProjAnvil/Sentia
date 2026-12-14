@@ -27,7 +27,9 @@
             >{{ row.version }}</button>
           </td>
           <td>{{ row.feature_title }}</td>
-          <td><StatusBadge size="sm" :name="releaseStatusName(row.status)" :cls="releaseStatusBadgeClass(row.status)" /></td>
+          <td><StatusBadge size="sm" :name="releaseStatusName(row.status)" :cls="releaseStatusBadgeClass(row.status)" />
+            <p class="text-xs">{{ t('rel.production') }} · {{ t(`rel.state.${row.production_status || 'unconfirmed'}`) }}</p>
+          </td>
           <td class="max-w-48 truncate text-xs" :title="row.webhook_status">{{ row.webhook_status }}</td>
           <td class="text-xs">{{ row.created_at }}</td>
           <td class="text-right whitespace-nowrap">
@@ -57,7 +59,7 @@
       </template>
     </DataTable>
 
-    <ReleaseDetailPanel :open="detailOpen" :release-id="detailId" @close="closeDetail" />
+    <ReleaseDetailPanel :open="detailOpen" :release-id="detailId" @close="closeDetail" @changed="reload" />
   </div>
 </template>
 

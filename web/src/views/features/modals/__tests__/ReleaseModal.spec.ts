@@ -58,9 +58,9 @@ describe('ReleaseModal', () => {
     expect(w.findAll('textarea')).toHaveLength(0)
     await w.setProps({ open: true })
     const notes = w.findAll('textarea')
-    expect(notes).toHaveLength(2)
+    expect(w.findAll('input[type="checkbox"]:checked')).toHaveLength(0)
     expect((notes[0].element as HTMLTextAreaElement).value).toBe('首发说明')
-    expect((notes[1].element as HTMLTextAreaElement).value).toBe('回滚步骤 A')
+    expect((w.get('[data-item="rollback"] textarea').element as HTMLTextAreaElement).value).toBe('回滚步骤 A')
     expect(w.find('h3').text()).toBe('编辑发布单 v1.2.0')
   })
 
@@ -69,6 +69,8 @@ describe('ReleaseModal', () => {
     await w.setProps({ open: true })
     const note = w.findAll('textarea')[0]
     await note.setValue('首发说明（修订）')
+    await w.get('[data-item="network"] input').setValue(true)
+    expect(w.get('[data-item="network"] textarea').attributes('disabled')).toBeDefined()
     await w.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/releases/5', {
@@ -76,6 +78,11 @@ describe('ReleaseModal', () => {
       version: 'v1.2.0',
       release_note: '首发说明（修订）',
       rollback_note: '回滚步骤 A',
+      checklist: expect.objectContaining({
+        network: { text: '', blank: true },
+        middleware: { text: '', blank: false },
+        rollback: { text: '回滚步骤 A', blank: false },
+      }),
     })
     expect(w.emitted('close')).toHaveLength(1)
     expect(w.emitted('saved')).toHaveLength(1)

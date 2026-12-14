@@ -9,6 +9,28 @@ import { login, authHeaders, unwrap, ADMIN, expectToast } from './helpers'
 //   - pass / delete run through the bulk bar with a danger confirm;
 //   - read-only users see aria-disabled actions and cannot write.
 // Rows are seeded through the API so the spec stays independent of demo data.
+test('测试用例：标题进入详情，刷新保留步骤和预期，返回列表', async ({ page }) => {
+  await login(page, ADMIN)
+  const headers = await authHeaders(page)
+  const [feature] = await page.request.get('/api/features', { headers }).then(unwrap)
+  const title = `详情回归-${Date.now()}`
+  const res = await page.request.post('/api/test-cases', {
+    headers,
+    data: { feature_id: feature.id, title, preconditions: '银行卡可用', steps: '输入交易金额 50 元', expected: '显示确认金额 50 元' },
+  })
+  expect(res.ok()).toBeTruthy()
+  await page.goto('/test-cases')
+  await page.getByPlaceholder('搜索标题 / 关联业务需求').fill(title)
+  await page.getByRole('link', { name: title }).click()
+  await expect(page).toHaveURL(/\/test-cases\/[^/?]+/)
+  await page.reload()
+  for (const text of [title, '银行卡可用', '输入交易金额 50 元', '显示确认金额 50 元']) {
+    await expect(page.getByText(text, { exact: true }).first()).toBeVisible()
+  }
+  await page.getByText(/返回.*列表/).first().click()
+  await expect(page).toHaveURL(/\/test-cases(?:\?|$)/)
+})
+
 test.describe('测试用例：选中后批量操作', () => {
   test('三态全选 / 标记通过 / 危险确认批量删除 / Esc 清选', async ({ page }) => {
     await login(page, ADMIN)
@@ -36,7 +58,7 @@ test.describe('测试用例：选中后批量操作', () => {
     await expect(rowA).toBeVisible()
     await expect(rowB).toBeVisible()
 
-    // No per-row action buttons: the row's only interactive control is its checkbox.
+    // The title is a navigation link; writes still require selection.
     expect(await rowA.getByRole('button').count()).toBe(0)
     const boxA = rowA.getByRole('checkbox')
     await expect(boxA).toHaveAttribute('aria-label', new RegExp(titles[0]))

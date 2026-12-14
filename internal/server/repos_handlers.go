@@ -862,6 +862,3 @@ func (s *Server) handleRepoGroupLinks(c *fiber.Ctx) error {
 	}
 	return c.JSON(out)
 }
-
-// DefaultDataDir returns the default data directory, ~/.sentia, built with filepath.Join over
-// os.UserHomeDir so it resolves on every platform — never a literal "~/" string (D8). When the home

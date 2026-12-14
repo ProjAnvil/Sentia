@@ -550,17 +550,23 @@ type Sprint struct {
 func (Sprint) TableName() string { return TableAppFlowSprints }
 
 type Release struct {
-	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	Key           string    `json:"key" gorm:"size:16;not null;default:''"` // human key RL0001… (internal/keys)
-	FeatureID     int64     `json:"feature_id"`
-	FeatureTitle  string    `json:"feature_title" gorm:"-"`
-	Version       string    `json:"version" gorm:"size:64"`
-	ReleaseNote   string    `json:"release_note" gorm:"type:text"`
-	RollbackNote  string    `json:"rollback_note" gorm:"type:text"`
-	Status        string    `json:"status" gorm:"size:32;default:draft"` // draft | archived
-	WebhookStatus string    `json:"webhook_status" gorm:"size:255"`      // CI webhook delivery status
-	PayloadJSON   string    `json:"payload_json" gorm:"type:text"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID               int64            `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key              string           `json:"key" gorm:"size:16;not null;default:''"` // human key RL0001… (internal/keys)
+	FeatureID        int64            `json:"feature_id"`
+	FeatureTitle     string           `json:"feature_title" gorm:"-"`
+	Version          string           `json:"version" gorm:"size:64"`
+	ReleaseNote      string           `json:"release_note" gorm:"type:text"`
+	RollbackNote     string           `json:"rollback_note" gorm:"type:text"`
+	Checklist        ReleaseChecklist `json:"checklist" gorm:"serializer:json;type:text"`
+	ProductionStatus string           `json:"production_status" gorm:"size:16;not null;default:''"` // B8 approval → pending → deploying → released
+	StartedBy        string           `json:"started_by"`
+	StartedAt        *time.Time       `json:"started_at"`
+	ReleasedBy       string           `json:"released_by"`
+	ReleasedAt       *time.Time       `json:"released_at"`
+	Status           string           `json:"status" gorm:"size:32;default:draft"` // draft | archived
+	WebhookStatus    string           `json:"webhook_status" gorm:"size:255"`      // CI webhook delivery status
+	PayloadJSON      string           `json:"payload_json" gorm:"type:text"`
+	CreatedAt        time.Time        `json:"created_at"`
 }
 
 func (Release) TableName() string { return TableAppFlowReleases }
@@ -622,18 +628,22 @@ func (FeatureRepo) TableName() string { return TableAppFlowFeatureRepos }
 // requirement with no corresponding item); one (requirement, repo) may have several rows. B4 shards spec
 // generation by it; B6/B7 use it as the test-case and acceptance granularity (sharding is P1; P0 lands the entity and CRUD first).
 type SystemRequirement struct {
-	ID            int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	Key           string    `json:"key" gorm:"size:16;not null;default:''"` // human key SR0001… (internal/keys)
-	FeatureID     int64     `json:"feature_id" gorm:"index"`
-	RepoID        int64     `json:"repo_id"`
-	RequirementID int64     `json:"requirement_id"` // source PRD item, 0 = none
-	Title         string    `json:"title" gorm:"size:255"`
-	Description   string    `json:"description" gorm:"type:text"`
-	SortOrder     int       `json:"sort_order"`
-	CreatedBy     string    `json:"created_by" gorm:"size:255"`
-	AssigneeID    int64     `json:"assignee_id"` // implementation owner, keyed by user id (2026-11-19 ruling)
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID            int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key           string `json:"key" gorm:"size:16;not null;default:''"` // human key SR0001… (internal/keys)
+	FeatureID     int64  `json:"feature_id" gorm:"index"`
+	RepoID        int64  `json:"repo_id"`
+	RequirementID int64  `json:"requirement_id"` // source PRD item, 0 = none
+	Title         string `json:"title" gorm:"size:255"`
+	Description   string `json:"description" gorm:"type:text"`
+	SortOrder     int    `json:"sort_order"`
+	CreatedBy     string `json:"created_by" gorm:"size:255"`
+	AssigneeID    int64  `json:"assignee_id"` // implementation owner, keyed by user id (2026-11-19 ruling)
+	// NULL means no manual delivery. A new dispatch supersedes the recorded attempt (0 = no pipeline).
+	ManualDeliveryPipelineID *int64    `json:"-"`
+	DeliveryComplete         bool      `json:"delivery_complete" gorm:"-"`
+	LatestPipelineStatus     string    `json:"latest_pipeline_status" gorm:"-"`
+	CreatedAt                time.Time `json:"created_at"`
+	UpdatedAt                time.Time `json:"updated_at"`
 
 	RepoName         string `json:"repo_name" gorm:"-"`
 	RequirementTitle string `json:"requirement_title" gorm:"-"`
@@ -670,16 +680,17 @@ type WorkflowRun struct {
 func (WorkflowRun) TableName() string { return TableAppFlowRuns }
 
 type WorkflowNode struct {
-	RunID       int64  `json:"run_id" gorm:"primaryKey"`
-	NodeID      string `json:"node_id" gorm:"primaryKey;size:8"` // B1..B8
-	Step        int    `json:"step"`
-	Title       string `json:"title" gorm:"size:255"`
-	Status      string `json:"status" gorm:"size:32;default:pending"` // pending | running | waiting_gate | done | failed | rejected
-	InputJSON   string `json:"input_json" gorm:"type:text"`
-	OutputJSON  string `json:"output_json" gorm:"type:text"`
-	SnapshotVer int    `json:"snapshot_version" gorm:"column:snapshot_version"`
-	GateRole    string `json:"gate_role" gorm:"size:64"`
-	GateComment string `json:"gate_comment" gorm:"type:text"`
+	RunID         int64  `json:"run_id" gorm:"primaryKey"`
+	NodeID        string `json:"node_id" gorm:"primaryKey;size:8"` // B1..B8
+	Step          int    `json:"step"`
+	Title         string `json:"title" gorm:"size:255"`
+	Status        string `json:"status" gorm:"size:32;default:pending"` // pending | running | waiting_gate | done | failed | rejected
+	InputJSON     string `json:"input_json" gorm:"type:text"`
+	OutputJSON    string `json:"output_json" gorm:"type:text"`
+	SnapshotVer   int    `json:"snapshot_version" gorm:"column:snapshot_version"`
+	GateRole      string `json:"gate_role" gorm:"size:64"`
+	GateComment   string `json:"gate_comment" gorm:"type:text"`
+	AcceptanceEnv string `json:"acceptance_env,omitempty" gorm:"size:128;default:''"`
 	// RejectTarget: rejection target step (e.g. B6); empty = re-run this node. B4 shard rejection uses the extended
 	// encoding ("B4:SR123", §9.4 c); the legacy encoding (bare node) stays compatible.
 	RejectTarget string `json:"reject_target" gorm:"size:32"`
@@ -901,7 +912,6 @@ var NodeAdvancesState = map[string]string{
 	"B5": "planned",
 	"B6": "in_test",
 	"B7": "accepted",
-	"B8": "released",
 }
 
 // ParseRejectTarget parses the rejection-target encoding (material-linkage spec §9.4 c): a bare node ("B6",

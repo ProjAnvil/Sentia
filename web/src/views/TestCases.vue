@@ -1,6 +1,9 @@
 <template>
   <div>
     <div class="flex justify-end mb-3">
+      <button v-if="route.query.system_requirement_id" class="btn btn-sm btn-ghost mr-auto" @click="router.replace({ path: '/test-cases' })">
+        {{ t('kanban.allCases') }}
+      </button>
       <DeniedButton
         class="btn btn-primary btn-sm"
         :denied="!canWrite"
@@ -101,7 +104,11 @@
               @toggle="(shift) => selection.toggle(row, shift)"
             />
           </td>
-          <td>{{ row.title }}</td>
+          <td>
+            <router-link class="link link-primary" :to="`/test-cases/${encodeURIComponent(row.key || row.id)}`">
+              {{ row.title || row.key || `#${row.id}` }}
+            </router-link>
+          </td>
           <td class="max-w-44 truncate">{{ row.requirement_title }}</td>
           <td><StatusBadge size="sm" :name="testResultName(row.result)" :cls="testResultBadgeClass(row.result)" /></td>
           <td class="max-w-56 truncate text-xs" :title="row.env_runtime">{{ row.env_runtime }}</td>
@@ -178,7 +185,10 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
   const { data } = await api.get('/test-cases', { _silent: true })
   return data || []
 })
-const list = computed(() => data.value || [])
+const list = computed(() => {
+  const id = route.query.system_requirement_id
+  return id ? (data.value || []).filter((row: { system_requirement_id: number }) => String(row.system_requirement_id) === id) : data.value || []
+})
 watch(list, (rows) => {
   if (!rows?.length) return
   if (focusKey.value) {
@@ -190,7 +200,7 @@ watch(list, (rows) => {
   }
   // Shared link (?case=TC0001 / numeric id): open the detail panel on arrival.
   if (pendingCase.value) {
-    const row = rows.find((r) => (r.key || String(r.id)) === pendingCase.value)
+    const row = rows.find((r) => r.key === pendingCase.value || String(r.id) === pendingCase.value)
     if (row) openDetail(row)
     pendingCase.value = ''
   }

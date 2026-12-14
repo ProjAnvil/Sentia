@@ -4,6 +4,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,7 +29,8 @@ func (s *Store) UpdateSystemRequirement(sr *model.SystemRequirement) error {
 			Updates(map[string]any{
 				"repo_id": sr.RepoID, "requirement_id": sr.RequirementID,
 				"title": sr.Title, "description": sr.Description, "sort_order": sr.SortOrder,
-				"updated_at": Now(),
+				"manual_delivery_pipeline_id": gorm.Expr("CASE WHEN repo_id = ? THEN manual_delivery_pipeline_id END", sr.RepoID),
+				"updated_at":                  Now(),
 			})
 		return recordKBChangeForResult(tx, res, "sr", sr.ID, sr.FeatureID, featureProjectID(tx, sr.FeatureID))
 	})
@@ -61,6 +63,70 @@ func (s *Store) GetSystemRequirement(id int64) (*model.SystemRequirement, error)
 	return &sr, nil
 }
 
+// All delivery consumers use the same latest attempt, including retries and multiple shards on one repo.
+const latestDeliveryJoin = `LEFT JOIN app_agent_pipelines ap ON ap.id = (
+	SELECT MAX(pipeline.id) FROM app_agent_pipelines pipeline
+	WHERE pipeline.system_requirement_id = sr.id AND pipeline.feature_id = sr.feature_id AND pipeline.repo_id = sr.repo_id)`
+
+const deliveryCompleteSQL = `(COALESCE(ap.status, '') = 'success' OR COALESCE(sr.manual_delivery_pipeline_id, -1) = COALESCE(ap.id, 0))`
+
+var errDeliveryPending = fmt.Errorf("complete all system requirements before testing: %w", ErrFeatureStateInvalid)
+
+func checkDelivery(tx *gorm.DB, featureID int64) error {
+	var pending int64
+	if err := tx.Table("app_flow_system_requirements AS sr").Joins(latestDeliveryJoin).
+		Where("sr.feature_id = ? AND NOT "+deliveryCompleteSQL, featureID).Count(&pending).Error; err != nil {
+		return err
+	}
+	if pending > 0 {
+		return errDeliveryPending
+	}
+	return nil
+}
+
+// Completing one shard is valid even while its siblings are pending.
+func advanceAfterDelivery(tx *gorm.DB, featureID int64, by string, userID int64) error {
+	err := advanceFeatureTx(tx, featureID, "in_test", by, userID)
+	if errors.Is(err, errDeliveryPending) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) CompleteSystemRequirement(id int64, by string, userID int64) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
+		var row struct {
+			FeatureID  int64
+			State      string
+			PipelineID int64
+			Status     string
+			Complete   bool
+		}
+		if err := tx.Table("app_flow_system_requirements AS sr").
+			Select("sr.feature_id, f.state, COALESCE(ap.id, 0) AS pipeline_id, COALESCE(ap.status, '') AS status, "+deliveryCompleteSQL+" AS complete").
+			Joins("JOIN app_flow_features f ON f.id = sr.feature_id").Joins(latestDeliveryJoin).
+			Where("sr.id = ?", id).Take(&row).Error; err != nil {
+			return err
+		}
+		if row.Complete {
+			return nil
+		}
+		if row.State != "planned" && row.State != "implementing" && row.State != "in_test" {
+			return fmt.Errorf("manual delivery requires planned, implementing or in_test: %w", ErrFeatureStateInvalid)
+		}
+		if row.PipelineID != 0 && !pipelineTerminal(row.Status) {
+			return fmt.Errorf("finish or cancel the current pipeline first: %w", ErrPipelineStateInvalid)
+		}
+		res := tx.Model(&model.SystemRequirement{}).Where("id = ?", id).
+			Updates(map[string]any{"manual_delivery_pipeline_id": row.PipelineID, "updated_at": Now()})
+		if err := recordKBChangeForResult(tx, res, "sr", id, row.FeatureID, featureProjectID(tx, row.FeatureID)); err != nil {
+			return err
+		}
+		(&Store{db: tx}).Audit(userID, by, "system_requirement.complete", "system_requirement", id, fmt.Sprintf("pipeline=%d", row.PipelineID))
+		return advanceAfterDelivery(tx, row.FeatureID, by, userID)
+	})
+}
+
 // ListSystemRequirements fetches a feature's system requirements with repo-name and item-title projections
 // (item title empty when RequirementID=0); sorted by sort_order, id — stable results.
 // Projected fields carry gorm:"-"; Scan does not map them (same pitfall as ListRepos); backfilled via a row struct.
@@ -70,10 +136,13 @@ func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequireme
 		RepoName         string `gorm:"column:repo_name"`
 		RequirementTitle string `gorm:"column:requirement_title"`
 		AssigneeName     string `gorm:"column:assignee_name"`
+		Complete         bool   `gorm:"column:complete"`
+		PipelineStatus   string `gorm:"column:pipeline_status"`
 	}
 	rows := []srRow{}
 	err := s.db.Table("app_flow_system_requirements AS sr").
-		Select("sr.*, r.name AS repo_name, q.title AS requirement_title, au.name AS assignee_name").
+		Select("sr.*, r.name AS repo_name, q.title AS requirement_title, au.name AS assignee_name, "+deliveryCompleteSQL+" AS complete, COALESCE(ap.status, '') AS pipeline_status").
+		Joins(latestDeliveryJoin).
 		Joins("JOIN app_material_repos r ON r.id = sr.repo_id").
 		Joins("LEFT JOIN app_flow_requirements q ON q.id = sr.requirement_id").
 		Joins("LEFT JOIN sys_auth_users au ON au.id = sr.assignee_id").
@@ -84,6 +153,8 @@ func (s *Store) ListSystemRequirements(featureID int64) ([]model.SystemRequireme
 		rows[i].SystemRequirement.RepoName = rows[i].RepoName
 		rows[i].SystemRequirement.RequirementTitle = rows[i].RequirementTitle
 		rows[i].SystemRequirement.Assignee = rows[i].AssigneeName
+		rows[i].SystemRequirement.DeliveryComplete = rows[i].Complete
+		rows[i].SystemRequirement.LatestPipelineStatus = rows[i].PipelineStatus
 		out[i] = rows[i].SystemRequirement
 	}
 	return out, err
@@ -100,6 +171,7 @@ type SysReqListItem struct {
 	FeatureID            int64     `json:"feature_id"`
 	FeatureKey           string    `json:"feature_key"`
 	FeatureTitle         string    `json:"feature_title"`
+	FeatureState         string    `json:"feature_state"`
 	ProjectID            int64     `json:"project_id"`
 	ProjectKey           string    `json:"project_key"`
 	RepoID               int64     `json:"repo_id"`
@@ -112,6 +184,7 @@ type SysReqListItem struct {
 	Assignee             string    `json:"assignee"`
 	LatestPipelineID     int64     `json:"latest_pipeline_id"`
 	LatestPipelineStatus string    `json:"latest_pipeline_status"`
+	DeliveryComplete     bool      `json:"delivery_complete"`
 	LatestVersion        int64     `json:"latest_version"` // latest doc version of the page kind (0 = no doc yet)
 	LatestStatus         string    `json:"latest_status"`  // "" | reviewing | final
 	HasSpec              bool      `json:"has_spec"`       // any spec version exists (kanban dev board)
@@ -133,12 +206,12 @@ func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all bool, kind 
 	}
 	latestID := fmt.Sprintf("(SELECT MAX(d2.id) FROM %s d2 WHERE d2.system_requirement_id = sr.id)", docTable)
 	q := s.db.Table("app_flow_system_requirements AS sr").
-		Select(`sr.id, sr.key, sr.feature_id, f.key AS feature_key, f.title AS feature_title, f.project_id, p.key AS project_key,
+		Select(`sr.id, sr.key, sr.feature_id, f.key AS feature_key, f.title AS feature_title, f.state AS feature_state, f.project_id, p.key AS project_key,
 		  sr.repo_id, r.name AS repo_name, sr.title, sr.requirement_id,
 		  COALESCE(q.key, '') AS requirement_key, COALESCE(q.title, '') AS requirement_title,
 		  sr.assignee_id AS assignee_id, COALESCE(au.name, '') AS assignee,
-		  COALESCE((SELECT ap.id FROM app_agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), 0) AS latest_pipeline_id,
-		  COALESCE((SELECT ap.status FROM app_agent_pipelines ap WHERE ap.system_requirement_id = sr.id ORDER BY ap.id DESC LIMIT 1), '') AS latest_pipeline_status,
+		  COALESCE(ap.id, 0) AS latest_pipeline_id, COALESCE(ap.status, '') AS latest_pipeline_status,
+		  ` + deliveryCompleteSQL + ` AS delivery_complete,
 		  COALESCE((SELECT d.version FROM ` + docTable + ` d WHERE d.id = ` + latestID + `), 0) AS latest_version,
 		  COALESCE((SELECT d.status FROM ` + docTable + ` d WHERE d.id = ` + latestID + `), '') AS latest_status,
 		  EXISTS (SELECT 1 FROM app_flow_specs sp WHERE sp.system_requirement_id = sr.id) AS has_spec,
@@ -146,6 +219,7 @@ func (s *Store) ListSystemRequirementsGlobal(projectIDs []int64, all bool, kind 
 		  COALESCE((SELECT d.created_at FROM ` + docTable + ` d WHERE d.id = ` + latestID + `), sr.updated_at) AS updated_at`).
 		Joins("JOIN app_flow_features f ON f.id = sr.feature_id").
 		Joins("JOIN app_org_projects p ON p.id = f.project_id").
+		Joins(latestDeliveryJoin).
 		Joins("JOIN app_material_repos r ON r.id = sr.repo_id").
 		Joins("LEFT JOIN app_flow_requirements q ON q.id = sr.requirement_id").
 		Joins("LEFT JOIN sys_auth_users au ON au.id = sr.assignee_id").

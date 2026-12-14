@@ -53,6 +53,7 @@ const routes: RouteRecordRaw[] = [
       // list paths above win the match; isActive() keeps the owning design menu highlighted.
       { path: 'design/:kind/:designId', component: () => import('./views/designs/DesignDetail.vue'), props: true },
       { path: 'test-cases', component: () => import('./views/TestCases.vue') },
+      { path: 'test-cases/:tkey', component: () => import('./views/TestCaseDetail.vue') },
       // Defects (sidebar IA §11): list + detail; menu sits between test-cases and releases
       { path: 'defects', component: () => import('./views/Defects.vue') },
       // Human gate for review-agent findings: one draft per topic, evidence cards

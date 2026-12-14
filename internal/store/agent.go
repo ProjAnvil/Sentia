@@ -53,6 +53,24 @@ func (s *Store) pipelineGuardErr(id int64, expect string) error {
 	return fmt.Errorf("pipeline %d status is %s, %s: %w", id, p.Status, expect, ErrPipelineStateInvalid)
 }
 
+// DispatchPipeline rechecks the state after repository inspection, under the same lock as review.
+func (s *Store) DispatchPipeline(p *model.AgentPipeline, by string, userID int64) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
+		st := &Store{db: tx}
+		f, err := st.GetFeature(p.FeatureID)
+		if err != nil {
+			return err
+		}
+		if f.State != "planned" && f.State != "implementing" {
+			return fmt.Errorf("feature %s cannot be dispatched: %w", f.State, ErrFeatureStateInvalid)
+		}
+		if err := st.CreatePipeline(p); err != nil {
+			return err
+		}
+		return advanceFeatureTx(tx, p.FeatureID, "implementing", by, userID)
+	})
+}
+
 // CreatePipeline creates a pipeline and writes its task row together (P0: one task per pipeline), in a transaction.
 func (s *Store) CreatePipeline(p *model.AgentPipeline) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -310,7 +328,7 @@ func (s *Store) StalePausePipelines(olderThan time.Time) int64 {
 	res := s.db.Model(&model.AgentPipeline{}).
 		Where("status IN ?", pipelineRunningStatuses).
 		Where("heartbeat_at IS NOT NULL AND heartbeat_at != ?", time.Time{}).
-		Where("heartbeat_at < ?", olderThan).
+		Where("heartbeat_at < ?", olderThan.UTC()).
 		Updates(map[string]any{"status": "paused"})
 	if res.Error != nil {
 		logx.Component(logx.ComponentStore).Error(fmt.Sprintf("[store] StalePausePipelines(olderThan=%s): %v", olderThan.Format(time.RFC3339), res.Error))
@@ -368,6 +386,24 @@ func (s *Store) ReviewPipeline(id int64, approve bool, comment, by string) error
 		return s.pipelineGuardErr(id, "only waiting_review can be reviewed")
 	}
 	return nil
+}
+
+// ReviewPipelineDelivery commits the verdict and any resulting feature transition together.
+func (s *Store) ReviewPipelineDelivery(id int64, approve bool, comment, by string, userID int64) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
+		st := &Store{db: tx}
+		if err := st.ReviewPipeline(id, approve, comment, by); err != nil {
+			return err
+		}
+		if !approve {
+			return nil
+		}
+		var p model.AgentPipeline
+		if err := tx.Select("feature_id").First(&p, id).Error; err != nil {
+			return err
+		}
+		return advanceAfterDelivery(tx, p.FeatureID, by, userID)
+	})
 }
 
 // PausePipeline: only running (dispatching/coding/testing/reporting) pipelines may pause;

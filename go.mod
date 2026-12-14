@@ -2,6 +2,8 @@ module sentia
 
 go 1.27.4
 
+tool github.com/projanvil/scv/cmd/scv
+
 require (
 	github.com/ProjAnvil/claude-agent-sdk-golang v0.2.176
 	github.com/ProjAnvil/kbcli/engine v0.8.0
@@ -18,7 +20,7 @@ require (
 	github.com/ncruces/go-sqlite3/gormlite v0.23.1
 	github.com/pdfcpu/pdfcpu v0.16.4
 	github.com/projanvil/langchain-golang v0.16.2
-	github.com/projanvil/scv/engine v0.14.4
+	github.com/projanvil/scv/engine v0.14.4 // Last public supervisor for injected Sentia agents.
 	github.com/projanvil/vectra v0.14.4
 	github.com/projanvil/woca/engine v0.4.1
 	github.com/rostamlabs/rembed v0.3.1-0.20260826212454-19d673b357bd
@@ -64,6 +66,7 @@ require (
 	github.com/ncruces/julianday v1.0.0 // indirect
 	github.com/pjbgf/sha1cd v0.7.0 // indirect
 	github.com/pkoukk/tiktoken-go v0.1.6 // indirect
+	github.com/projanvil/scv v0.15.1-0.20261213150637-e557c6b46209 // indirect
 	github.com/richardlehane/mscfb v1.0.9 // indirect
 	github.com/richardlehane/msoleps v1.0.6 // indirect
 	github.com/rs/zerolog v1.35.1 // indirect

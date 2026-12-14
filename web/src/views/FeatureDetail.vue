@@ -188,7 +188,7 @@
                    rows + the ReleaseModal child + the danger-confirmed archive action
                    live in tabs/ReleasesTab.vue; archiving is a two-way prop (spinner id),
                    reload refetches the page payload. -->
-              <ReleasesTab v-if="tab === 'releases'" v-model:archiving="archiving" :releases="artifacts.releases" :can-write="canWrite" :denied-text="deniedText" :can-confirm="canConfirm" :confirm-denied-text="confirmDeniedText" @reload="load" />
+              <ReleasesTab v-if="tab === 'releases'" v-model:archiving="archiving" :releases="artifacts.releases" :can-confirm="canConfirm" :confirm-denied-text="confirmDeniedText" @reload="load" />
 
               <!-- Delivery archive (knowledge-archive spec §5): self-contained T7 tab (own fetch/state);
                    card open(record) → the T8 detail modal below -->

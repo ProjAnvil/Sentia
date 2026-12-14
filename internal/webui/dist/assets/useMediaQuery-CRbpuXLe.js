@@ -1,1 +1,0 @@
-import{f as i,h as r,r as s}from"./vue-vendor-DirXGrho.js";function u(a,o=!1){const n=s(o);let e=null;const t=()=>{e&&(n.value=e.matches)};return i(()=>{typeof window>"u"||!window.matchMedia||(e=window.matchMedia(a),n.value=e.matches,e.addEventListener("change",t))}),r(()=>e==null?void 0:e.removeEventListener("change",t)),n}export{u};

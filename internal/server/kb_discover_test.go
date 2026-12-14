@@ -44,6 +44,9 @@ func TestSCVDiscoverCandidates(t *testing.T) {
 	storage := t.TempDir()
 	s, _, _, token := designTestApp(t)
 	s.DataDir = storage
+	if err := s.St.SetSetting("storage.dataDir", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	homeSCV := filepath.Join(home, ".scv")

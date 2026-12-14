@@ -93,8 +93,11 @@
                 <UserAvatar :name="currentNode(r)!.assignee" size="xs" anonymous :ring="isAssignedToMe(r)" />
                 <span class="text-xs max-w-24 truncate">{{ currentNode(r)!.assignee }}</span>
               </span>
+              <DeniedButton v-if="currentNode(r)!.node_id === 'B7' && currentNode(r)!.status === 'waiting_gate' && !currentNode(r)!.acceptance_env"
+                class="btn btn-primary btn-xs" :denied="!canConfirm" :denied-reason="confirmDeniedText"
+                @click="submitAcceptance(r)">{{ t('workflows.submitAcceptance') }}</DeniedButton>
               <DeniedButton
-                v-if="currentNode(r)!.status === 'waiting_gate'"
+                v-else-if="currentNode(r)!.status === 'waiting_gate'"
                 class="btn btn-success btn-xs"
                 :denied="!canConfirm" :denied-reason="confirmDeniedText"
                 @click="approve(r, currentNode(r)!)"
@@ -307,20 +310,14 @@
                   <p v-if="!(stageData?.cases || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
                 </template>
                 <!-- B7: acceptance report -->
-                <pre v-else-if="selectedNode(r)!.node_id === 'B7'" class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3">{{ stageData?.acceptance || t('workflows.stageEmpty') }}</pre>
+                <template v-else-if="selectedNode(r)!.node_id === 'B7'">
+                  <p v-if="selectedNode(r)!.acceptance_env">{{ t('workflows.environment') }}: {{ selectedNode(r)!.acceptance_env }}</p>
+                  <pre class="text-xs whitespace-pre-wrap bg-base-200 rounded p-3">{{ stageData?.acceptance || t('workflows.stageEmpty') }}</pre>
+                </template>
                 <!-- B8: releases -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B8'">
-                  <div v-for="rel in stageData?.releases || []" :key="rel.id" class="card bg-base-200/40 border border-base-200 shadow-none mb-3">
-                    <div class="card-body p-4 gap-2">
-                      <div class="flex items-center gap-1.5">
-                        <span class="font-medium text-xs font-mono">{{ rel.version }}</span>
-                        <span class="badge badge-xs badge-ghost">{{ rel.status }}</span>
-                      </div>
-                      <p class="text-xs text-base-content/70 whitespace-pre-wrap">{{ rel.release_note }}</p>
-                      <p v-if="rel.rollback_note" class="text-xs text-warning whitespace-pre-wrap">↩ {{ rel.rollback_note }}</p>
-                    </div>
-                  </div>
-                  <p v-if="!(stageData?.releases || []).length" class="text-xs text-base-content/40 py-4 text-center">{{ t('workflows.stageEmpty') }}</p>
+                  <ReleasesTab v-model:archiving="archivingRelease" :releases="stageData?.releases"
+                    :can-confirm="canConfirm" :confirm-denied-text="confirmDeniedText" @reload="selectStage(r, 'B8', true)" />
                 </template>
               </template>
             </div>
@@ -428,12 +425,14 @@ import ErrorState from '../ui/ErrorState.vue'
 import DeniedButton from '../ui/DeniedButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import RunChain from './workflows/RunChain.vue'
+import ReleasesTab from './features/tabs/ReleasesTab.vue'
 import UserAvatar from '../ui/UserAvatar.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import KeyBadge from '../ui/KeyBadge.vue'
 
 const { t } = useI18n()
 const auth = useAuth()
+const archivingRelease = ref<number | null>(null)
 
 // ---------- list: four states + filter ----------
 const filter = ref<'all' | 'waiting'>('all')
@@ -686,6 +685,17 @@ function dropStageCache(r: any) {
   for (const key of Object.keys(stageCache.value)) {
     if (key.startsWith(`${r.id}:`)) delete stageCache.value[key]
   }
+}
+
+async function submitAcceptance(r: { id: number }) {
+  const environment = await promptDialog(t('workflows.environment'), t('workflows.submitAcceptance'), '', true)
+  if (environment === null) return
+  try {
+    const { data } = await api.post(`/runs/${r.id}/acceptance`, { environment })
+    const node = nodeMaps.value[r.id]?.get('B7')
+    if (node) node.acceptance_env = data.environment
+    reload()
+  } catch { /* interceptor toasts the coded failure */ }
 }
 
 async function approve(r: any, n: any) {

@@ -13,6 +13,13 @@
         <span class="text-xs text-base-content/50">{{ fmtDate(detail.release.created_at) }}</span>
       </div>
 
+      <ProductionStatus v-if="detail.release.production_status" :release="detail.release" @changed="refresh++; emit('changed')" />
+      <p v-else class="text-xs text-base-content/70">{{ t('rel.opsHint') }}</p>
+      <button v-if="detail.release.status === 'draft' && auth.can('gate:confirm')" class="btn btn-sm" @click="editing = true">{{ t('fd.edit') }}</button>
+      <button v-if="detail.waiting_run_id && auth.can('gate:confirm') && (auth.user?.is_admin || auth.groups.includes('operations'))"
+        class="btn btn-sm btn-primary" :disabled="approving" @click="approveRelease">{{ t('rel.approve') }}</button>
+      <ReleaseModal :open="editing" :row="detail.release" @close="editing = false" @saved="refresh++; emit('changed')" />
+
       <!-- Feature cross-link (nested key URL when the chain resolves): parent link → NEW TAB (ruling #2) -->
       <div class="text-sm">
         <p class="text-xs text-base-content/50 mb-1">{{ t('rel.colFeature') }}</p>
@@ -33,11 +40,11 @@
         <div class="md-body rounded border border-base-200 bg-base-200/40 p-3" v-html="noteHtml"></div>
       </div>
 
-      <!-- Rollback plan -->
-      <div v-if="detail.release.rollback_note">
-        <p class="text-xs text-base-content/50 mb-1">{{ t('rel.rollbackTitle') }}</p>
-        <div class="md-body rounded border border-warning/30 bg-warning/10 p-3" v-html="rollbackHtml"></div>
-      </div>
+      <ReleaseChecklist :release="detail.release">
+        <template #rollback>
+          <div class="md-body rounded border border-warning/30 bg-warning/10 p-3" v-html="rollbackHtml"></div>
+        </template>
+      </ReleaseChecklist>
 
       <!-- CI payload (collapsed <details>; delivery status headline above it) -->
       <div v-if="detail.release.webhook_status" class="text-xs">
@@ -56,6 +63,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../../api/http'
+import { approveNode } from '../../api/features'
+import { confirmDialog, toast } from '../../ui/feedback'
 import DetailPanel from '../../ui/DetailPanel.vue'
 import StatusBadge from '../../ui/StatusBadge.vue'
 import KeyBadge from '../../ui/KeyBadge.vue'
@@ -63,19 +72,40 @@ import { renderMarkdown } from '../../ui/markdown'
 import { useMermaid } from '../../ui/useMermaid'
 import { releaseStatusBadgeClass, releaseStatusName } from '../../ui/labels'
 import { fmtDate } from '../../ui/format'
+import ReleaseChecklist from './ReleaseChecklist.vue'
+import ProductionStatus from './ProductionStatus.vue'
+import ReleaseModal from '../features/modals/ReleaseModal.vue'
+import { useAuth } from '../../stores/auth'
 
 const { t } = useI18n()
 
 const props = defineProps<{ open: boolean; releaseId: number | null }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; changed: [] }>()
+const auth = useAuth()
+const editing = ref(false)
+const refresh = ref(0)
+const approving = ref(false)
 
 const detail = ref<any>(null)
 const loading = ref(false)
 const error = ref('')
 
+async function approveRelease() {
+  const { waiting_run_id, release } = detail.value
+  if (!await confirmDialog(t('rel.approveHint', { version: release.version }), t('rel.approve'))) return
+  approving.value = true
+  try {
+    await approveNode(waiting_run_id, 'B8', t('workflows.approveComment'))
+    refresh.value++
+    emit('changed')
+  } catch (e) { toast(errMsg(e), 'error') }
+  finally { approving.value = false }
+}
+
 watch(
-  () => [props.open, props.releaseId] as const,
+  () => [props.open, props.releaseId, refresh.value] as const,
   async ([open, id]) => {
+    editing.value = false
     if (!open || !id) return
     loading.value = true
     error.value = ''
@@ -93,7 +123,7 @@ watch(
 )
 
 const noteHtml = computed(() => renderMarkdown(detail.value?.release?.release_note || ''))
-const rollbackHtml = computed(() => renderMarkdown(detail.value?.release?.rollback_note || ''))
+const rollbackHtml = computed(() => renderMarkdown(detail.value?.release?.checklist?.rollback?.text ?? detail.value?.release?.rollback_note ?? ''))
 // Mermaid fences in the notes (2026-11-20): one coarse re-run over the detail body
 // whenever either rendered note changes (or the panel body remounts for a new release).
 const { mdRef } = useMermaid(() => noteHtml.value, () => rollbackHtml.value)

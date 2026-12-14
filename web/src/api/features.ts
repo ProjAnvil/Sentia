@@ -92,6 +92,7 @@ export const createSysreq = (featureId: number | string, body: any) =>
   api.post(`/features/${featureId}/system-requirements`, body)
 export const updateSysreq = (id: number | string, body: any) => api.put(`/system-requirements/${id}`, body)
 export const deleteSysreq = (id: number | string) => api.delete(`/system-requirements/${id}`)
+export const completeSysreq = (id: number) => api.post(`/system-requirements/${id}/complete`)
 // Endpoint spelling follows the backend's actual route (the /generate-defaults subpath, not the spec's colon form)
 export const generateDefaultSysreqs = (featureId: number | string) =>
   api.post(`/features/${featureId}/system-requirements/generate-defaults`)

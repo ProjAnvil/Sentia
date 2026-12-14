@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sentia/internal/scvrun"
 	"sentia/internal/store"
 )
 
-// directory cannot be determined (degenerate environments) it falls back to the legacy "./data".
+// DefaultDataDir is the platform default, independent of explicit startup overrides.
+// Legacy adoption and storage migration must distinguish it from a custom home.
 func DefaultDataDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -44,7 +46,7 @@ func StorageRootFor(st *store.Store, dataDir string) string {
 }
 
 // storageRoot returns the effective storage root for the path-joining consumers (repos dir,
-// scv home, materials.vg): the storage.dataDir setting (non-empty absolute) wins over the
+// materials.vg): the storage.dataDir setting (non-empty absolute) wins over the
 // startup DataDir, re-read from the DB on every call — a settings change takes effect on the
 // next use, no restart. NOT for the store/vault themselves (they live at the startup DataDir
 // and never move at runtime) and not for the open graph (its vg path is read at open/reload
@@ -71,12 +73,9 @@ func (s *Server) repoDir(id int64) string {
 	return filepath.Join(s.storageRoot(), "repos", fmt.Sprintf("%d", id))
 }
 
-// scvHome returns the SCV structure home, <storageRoot>/scv (D7): shared by the structure
-// read side (scvStructureHome) and the agent-mode engine branch so snapshots always resolve
-// under the effective root. Read per use (hot). (The scvembed Deps.Home and scvrun.Detect
-// are bound at construction time — the exec-engine detection stays startup-pinned by design.)
+// scvHome stays with the startup directory, as do the binary and embedded supervisor.
 func (s *Server) scvHome() string {
-	return filepath.Join(s.storageRoot(), "scv")
+	return scvrun.Home(s.DataDir)
 }
 
 // reloadGraph re-derives the materials.vg path from storageRoot() and reopens the graph

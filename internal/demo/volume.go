@@ -6,11 +6,8 @@
 // so both language worlds resolve identically.
 //
 // Contract guardrails baked into the shapes below (demo spec §0.3 + architect report):
-//   - waiting_gate runs park only on architect/testing/operations gates (B4/B6/B8) — the
-//     dashboard e2e pins PM todos at exactly 1 (the untouched B1 run) and DEV at 0.
-//     product/development stages (B2/B3/B5/B7) park as run=running with the node done.
-//   - every new shard is assigned to dev2@jiade.demo, never dev@jiade.demo (the
-//     implementation page + kanban mine=1 e2e views stay pinned to the showcase trio).
+//   - PM can review B1 and submit the B7 acceptance environment; DEV has no waiting gates.
+//   - Five B6 shards belong to dev@jiade.demo and remain dispatchable.
 //   - archived knowledge for the new done features goes through saveAndIndexKnowledge so
 //     the single raw-insert pending release_pkg (v1.0.0) stays globally unique.
 package demo
@@ -57,7 +54,7 @@ func seedVolume(st *store.Store, projectID, sprintAID, sprintBID, mainFeatureID,
 		}
 		featByKey[i] = f
 	}
-	if err := seedVolumePipelines(st, featByKey, repoIDs, ids, b); err != nil {
+	if err := seedVolumePipelines(st, featByKey, b); err != nil {
 		return err
 	}
 	if err := seedVolumeDefects(st, featByKey, repoIDs, ids, names, b); err != nil {
@@ -118,7 +115,7 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 	for i, r := range fx.Reqs {
 		rr := []model.RequirementRepo{}
 		for _, name := range r.Repos {
-			rr = append(rr, model.RequirementRepo{RequirementID: reqs[i].ID, RepoID: repoIDs[name], RepoName: name, Reason: fmt.Sprintf(b.reqRepoReasonFmt, name)})
+			rr = append(rr, model.RequirementRepo{RequirementID: reqs[i].ID, RepoID: repoIDs[name], RepoName: name, Reason: fmt.Sprintf(b.reqRepoReasonFmt, name, r.Desc)})
 			repoSet[repoIDs[name]] = true
 		}
 		if len(rr) > 0 {
@@ -137,14 +134,16 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 		}
 	}
 
-	// Shards + spec/plan dressing (RequirementID=0: the volume shards ride as technical
-	// requirements — the pairing tables live on the two original features).
+	// Keep B2 assignments, B4/B5 documents and B6 cases on the same source item.
 	srIDs := make([]int64, len(fx.Shards))
 	for i, sh := range fx.Shards {
-		sr := &model.SystemRequirement{FeatureID: f.ID, RepoID: repoIDs[sh.Repo], RequirementID: 0,
+		sr := &model.SystemRequirement{FeatureID: f.ID, RepoID: repoIDs[sh.Repo], RequirementID: reqs[sh.ReqIdx].ID,
 			Title: sh.Title, Description: sh.Desc, SortOrder: i + 1, CreatedBy: "demo"}
 		if sh.Assignee != "" {
 			sr.AssigneeID = ids[sh.Assignee]
+		}
+		if fx.EndState == "in_test" || fx.EndState == "accepted" || fx.EndState == "released" {
+			sr.ManualDeliveryPipelineID = new(int64)
 		}
 		if err := st.CreateSystemRequirement(sr); err != nil {
 			return nil, err
@@ -154,13 +153,13 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 			if _, err := st.SaveSpec(f.ID, sr.ID, sh.Spec); err != nil {
 				return nil, err
 			}
-			if fx.RunMode == "done" || fx.RunMode == "running" {
+			if fx.RunMode == "done" || stepOf(fx.RunNode) > stepOf("B4") {
 				// completed/in-flight past B4: the gate finalized v1 (FinalizeSpec is the only
 				// path to final — the gate approve IS the human action in the fabricated history).
 				if err := st.FinalizeSpec(f.ID, sr.ID); err != nil {
 					return nil, err
 				}
-				if fx.RunMode == "running" {
+				if sh.SpecV2 != "" {
 					// in-flight revision cycle: a newer reviewing draft v2 rides on top
 					if _, err := st.SaveSpec(f.ID, sr.ID, sh.SpecV2); err != nil {
 						return nil, err
@@ -173,7 +172,7 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 				}
 				// Plans share the reviewing|final states (2026-11-20): finalized when the B5
 				// gate has passed in the fabricated history — done runs, or runs with B5 done.
-				if fx.RunMode == "done" || (fx.RunMode == "running" && stepOf(fx.RunNode) >= stepOf("B5")) {
+				if fx.RunMode == "done" || stepOf(fx.RunNode) > stepOf("B5") {
 					if err := st.FinalizePlan(f.ID, sr.ID); err != nil {
 						return nil, err
 					}
@@ -182,44 +181,60 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 		}
 	}
 	// Exploration report for anything at/past B3.
-	if fx.RunMode == "done" || fx.RunNode == "B3" || fx.RunNode == "B4" || fx.RunNode == "B5" || fx.RunNode == "B6" || fx.RunNode == "B7" || fx.RunNode == "B8" {
-		report := fmt.Sprintf(b.exploreTitleFmt, fx.Title)
+	var report string
+	if fx.RunMode == "done" || stepOf(fx.RunNode) >= stepOf("B3") {
+		report = fmt.Sprintf(b.exploreTitleFmt, fx.Title)
 		for _, sh := range fx.Shards {
-			report += fmt.Sprintf(b.exploreLineFmt, sh.Repo, sh.Title)
+			report += fmt.Sprintf(b.exploreLineFmt, sh.Repo, sh.Title, sh.Desc)
+		}
+		if len(fx.Shards) == 0 {
+			for _, r := range fx.Reqs {
+				for _, repo := range r.Repos {
+					report += fmt.Sprintf(b.exploreLineFmt, repo, r.Title, r.Desc)
+				}
+			}
 		}
 		if err := st.SaveExplorationReport(f.ID, report); err != nil {
 			return nil, err
 		}
 	}
+	acceptance := fmt.Sprintf(b.acceptanceFmt, fx.Title)
+	passed := 0
 	for _, c := range fx.Cases {
 		tc := model.TestCase{FeatureID: f.ID, Title: c.Title, Preconditions: c.Pre,
 			Steps: c.Steps, Expected: c.Expected, EnvRuntime: b.testEnv, Result: c.Result}
 		if len(fx.Shards) > 0 {
-			tc.SystemRequirementID = srIDs[len(srIDs)-1] // anchor to the last shard (B6 sharded shape)
+			tc.SystemRequirementID = srIDs[c.ShardIdx]
+			tc.RequirementID = reqs[fx.Shards[c.ShardIdx].ReqIdx].ID
 		}
 		if err := st.CreateTestCase(&tc); err != nil {
 			return nil, err
 		}
+		result := b.casePending
+		if c.Result == "pass" {
+			result = b.casePass
+			passed++
+		}
+		acceptance += fmt.Sprintf("- %s · %s · %s\n", fx.Shards[c.ShardIdx].Repo, c.Title, result)
 	}
-
-	// The run.
-	if err := forgeRun(st, fx, f, srIDs, repoIDs, ids, b); err != nil {
-		return nil, err
+	if fx.RunMode == "done" || stepOf(fx.RunNode) >= stepOf("B7") {
+		if err := st.SaveAcceptanceReport(f.ID, acceptance); err != nil {
+			return nil, err
+		}
 	}
 
 	// Release + archive (done features only archive knowledge).
+	var releaseID int64
 	if fx.RelVersion != "" {
 		rel := &model.Release{FeatureID: f.ID, Version: fx.RelVersion, ReleaseNote: fx.RelNote,
 			RollbackNote: fx.RelRollback, Status: "draft"}
 		if fx.EndState == "released" {
 			rel.Status = "archived"
 		}
-		if err := st.CreateRelease(rel); err != nil {
+		if err := createBankRelease(st, rel, b, ts.Add(48*time.Hour)); err != nil {
 			return nil, err
 		}
-		if err := st.DB().Model(rel).Update("created_at", ts.Add(48*time.Hour)).Error; err != nil {
-			return nil, err
-		}
+		releaseID = rel.ID
 		if fx.ArchiveKnowledge {
 			finals, err := st.LatestFinalSpecShards(f.ID)
 			if err != nil {
@@ -234,7 +249,7 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 					return nil, err
 				}
 			}
-			relContent := rel.ReleaseNote + "\n\n" + rel.RollbackNote + fmt.Sprintf(b.kbCaseSummaryFmt, len(fx.Cases))
+			relContent := rel.ReleaseNote + "\n\n" + rel.ChecklistMarkdown() + fmt.Sprintf(b.kbCaseSummaryFmt, passed, len(fx.Cases)-passed)
 			relRec := &model.KnowledgeRecord{SourceType: "release_pkg", SourceID: rel.ID, FeatureID: f.ID,
 				Title:   fmt.Sprintf(b.kbReleaseFmt, fx.Title, rel.Version),
 				Content: relContent, Checksum: contentChecksum(relContent), EmbedderVer: store.LocalEmbedderVersion}
@@ -243,11 +258,11 @@ func forgeFeature(st *store.Store, fx *volFeatureSeed, projectID, sprintAID, spr
 			}
 		}
 	}
-	return f, nil
+	return f, forgeRun(st, fx, f, srIDs, repoIDs, ids, b, len(report), releaseID)
 }
 
 // forgeRun lands the workflow run in the feature's parked shape (spec §2.9).
-func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int64, repoIDs map[string]int64, ids map[string]int64, b *seedContent) error {
+func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int64, repoIDs map[string]int64, ids map[string]int64, b *seedContent, reportSize int, releaseID int64) error {
 	if fx.RunMode == "none" {
 		return nil
 	}
@@ -266,7 +281,7 @@ func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int
 		case "B1", "B2":
 			return fmt.Sprintf(`{"requirement_count":%d}`, len(fx.Reqs))
 		case "B3":
-			return fmt.Sprintf(`{"report_chars":%d}`, 120)
+			return fmt.Sprintf(`{"report_chars":%d}`, reportSize)
 		case "B4":
 			specs := ""
 			for i, sid := range srIDs {
@@ -290,7 +305,7 @@ func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int
 		case "B7":
 			return fmt.Sprintf(`{"uncovered":0,"system_requirement_count":%d}`, len(srIDs))
 		case "B8":
-			return fmt.Sprintf(`{"release_version":%q,"release_id":0}`, fx.RelVersion)
+			return fmt.Sprintf(`{"release_version":%q,"release_id":%d}`, fx.RelVersion, releaseID)
 		}
 		return "{}"
 	}
@@ -315,11 +330,16 @@ func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int
 	}
 	allDone := func(last string) error {
 		for _, s := range model.WorkflowSteps {
-			if s.NodeID == last || s.Step > stepOf(last) {
+			if s.Step > stepOf(last) {
 				break
 			}
 			if _, err := st.SetNodeStatus(run.ID, s.NodeID, "waiting_gate", "", ""); err != nil {
 				return err
+			}
+			if s.NodeID == "B6" {
+				if err := st.SetNodeAssignee(run.ID, s.NodeID, gateUser(s.NodeID)); err != nil {
+					return err
+				}
 			}
 			if err := st.DecideGate(run.ID, s.NodeID, true, b.gatePassComment, "demo", 1, ""); err != nil {
 				return err
@@ -331,6 +351,11 @@ func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int
 		return nil
 	}
 
+	if releaseID != 0 {
+		if err := st.SetNodeInput(run.ID, "B8", nodeOutput("B8")); err != nil {
+			return err
+		}
+	}
 	switch fx.RunMode {
 	case "done":
 		if err := allDone("B8"); err != nil {
@@ -345,8 +370,6 @@ func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int
 			}
 		}
 	case "waiting":
-		// Only architect/testing/operations gates may wait — PM/DEV dashboard todo
-		// contracts (dashboard.spec) pin at 1/0.
 		if err := allDone(prevNode(fx.RunNode)); err != nil {
 			return err
 		}
@@ -368,13 +391,16 @@ func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int
 			}
 		}
 	case "running":
-		if err := allDone(fx.RunNode); err != nil {
+		if err := allDone(prevNode(fx.RunNode)); err != nil {
+			return err
+		}
+		if _, err := st.SetNodeStatus(run.ID, fx.RunNode, "running", "", ""); err != nil {
 			return err
 		}
 		if err := st.SetRunStatus(run.ID, "running", fx.RunNode); err != nil {
 			return err
 		}
-		for _, to := range featureStatesUpTo(fx.RunNode) {
+		for _, to := range featureStatesUpTo(prevNode(fx.RunNode)) {
 			if err := st.AdvanceFeature(f.ID, to, "demo", 1); err != nil {
 				return err
 			}
@@ -405,7 +431,7 @@ func forgeRun(st *store.Store, fx *volFeatureSeed, f *model.Feature, srIDs []int
 
 // seedVolumePipelines lands the agent pipelines (+ task rows) referenced by shards.
 // Shard rows resolve by (feature, sort_order = ShardIdx+1) — title-free anchors.
-func seedVolumePipelines(st *store.Store, featByKey map[int]*model.Feature, repoIDs map[string]int64, ids map[string]int64, b *seedContent) error {
+func seedVolumePipelines(st *store.Store, featByKey map[int]*model.Feature, b *seedContent) error {
 	for _, p := range b.volPipelines {
 		f := featByKey[p.FeatureKey]
 		if f == nil {
@@ -415,10 +441,11 @@ func seedVolumePipelines(st *store.Store, featByKey map[int]*model.Feature, repo
 		if err := st.DB().Where("feature_id = ? AND sort_order = ?", f.ID, p.ShardIdx+1).First(&sr).Error; err != nil {
 			return err
 		}
+		sh := b.volFeatures[p.FeatureKey].Shards[p.ShardIdx]
 		now := store.Now()
 		ap := &model.AgentPipeline{
 			FeatureID: f.ID, RepoID: sr.RepoID, SystemRequirementID: sr.ID,
-			SpecVersion: 1, SpecSnapshot: sr.Description, PlanSnapshot: sr.Description,
+			SpecVersion: 1, SpecSnapshot: sh.Spec, PlanSnapshot: sh.Plan,
 			PluginSnapshot: "[]", BaseBranch: "main",
 			BranchName: fmt.Sprintf("sentia/feature-%d-demo", f.ID),
 			Executor:   "claude", Status: p.Status, Stage: p.Stage, Error: p.ErrText,
@@ -427,9 +454,11 @@ func seedVolumePipelines(st *store.Store, featByKey map[int]*model.Feature, repo
 		if p.Status == "success" || p.Status == "failed" {
 			ap.StartedAt = now.Add(-2 * time.Hour)
 			ap.FinishedAt = now.Add(-30 * time.Minute)
-			ap.DiffStat = `[{"path":"internal/service/x.go","add":42,"del":3},{"path":"internal/service/x_test.go","add":88,"del":0}]`
+			ap.DiffStat = fmt.Sprintf(`[{"path":"internal/service/%[1]s.go","add":42,"del":3},{"path":"internal/service/%[1]s_test.go","add":88,"del":0}]`, p.ServiceFile)
 			if p.Status == "success" {
 				ap.TestReport = `{"passed":6,"failed":0,"skipped":0}`
+			} else {
+				ap.TestReport = `{"passed":4,"failed":2,"skipped":0}`
 			}
 		} else {
 			ap.StartedAt = now.Add(-20 * time.Minute)
@@ -439,14 +468,10 @@ func seedVolumePipelines(st *store.Store, featByKey map[int]*model.Feature, repo
 		}
 		task := &model.AgentPipelineTask{PipelineID: ap.ID, RepoID: sr.RepoID, SystemRequirementID: sr.ID,
 			BranchName: ap.BranchName, DispatchStatus: "done"}
-		if p.Status == "coding" || p.Status == "waiting_review" {
-			task.DispatchStatus = "done"
-		}
 		if err := st.DB().Create(task).Error; err != nil {
 			return err
 		}
 	}
-	_ = ids
 	return nil
 }
 
@@ -460,8 +485,19 @@ func seedVolumeDefects(st *store.Store, featByKey map[int]*model.Feature, repoID
 			return fmt.Errorf("defect %s: feature key %d not found", d.Title, d.FeatureKey)
 		}
 		row := &model.Defect{Title: d.Title, Severity: d.Severity, FeatureID: f.ID, RepoID: repoIDs[d.Repo],
-			Description: b.defectDescPrefix + d.Title, Preconditions: "-", Steps: "-", Expected: "-",
+			Description:   fmt.Sprintf(b.defectDescFmt, d.Description, d.Actual, d.Env),
+			Preconditions: d.Pre, Steps: d.Steps, Expected: d.Expected,
 			CreatedBy: names[d.Reporter]}
+		if d.CaseNo > 0 {
+			cases, err := st.ListTestCases(f.ID, 0)
+			if err != nil {
+				return err
+			}
+			if d.CaseNo > len(cases) {
+				return fmt.Errorf("defect %s: case %d not found", d.Title, d.CaseNo)
+			}
+			row.TestCaseID = cases[d.CaseNo-1].ID
+		}
 		if d.Assignee != "" {
 			row.AssigneeID = ids[d.Assignee]
 		}

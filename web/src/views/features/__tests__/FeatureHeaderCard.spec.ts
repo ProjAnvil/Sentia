@@ -202,7 +202,7 @@ describe('FeatureHeaderCard', () => {
   it('advance: pick target → danger confirm → advanceFeature, toast + load; advance button disabled until picked', async () => {
     const { w, load } = mountCard()
     const sel = w.find('select.select-sm.w-44')
-    expect(sel.findAll('option').map((o) => o.text())).toEqual(['手动推进状态…', '已出 spec', '已排期', '测试中', '已验收', '已发布', '已归档'])
+    expect(sel.findAll('option').map((o) => o.text())).toEqual(['手动推进状态…', '已出 spec', '已排期', '测试中'])
     const btn = w.findAll('button').find((b) => b.text() === '推进')!
     expect(btn.attributes('disabled')).toBeDefined()
 

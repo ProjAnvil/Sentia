@@ -29,7 +29,7 @@ func fileEntries() []Entry {
 	return []Entry{
 		{
 			Name:        "sentia_read_file",
-			Description: "Read a text file from the current project's knowledge bases or from <storageRoot>/scv/repos. Accepts an absolute path (as returned by kbcli_search) or a path relative to one of those roots. Use offset/limit (0-based, default 0/200, cap 2000) to read just the evidence lines.",
+			Description: "Read a text file from the current project's knowledge bases or from <DataDir>/scv/repos. Accepts an absolute path (as returned by kbcli_search) or a path relative to one of those roots. Use offset/limit (0-based, default 0/200, cap 2000) to read just the evidence lines.",
 			Action:      "feature:read",
 			Risk:        RiskReadonly,
 			Schema: schema.Object(map[string]schema.Schema{
@@ -41,7 +41,7 @@ func fileEntries() []Entry {
 		},
 		{
 			Name:        "sentia_grep",
-			Description: "Search the current project's knowledge bases and <storageRoot>/scv/repos with a Go regular expression. Returns file paths relative to the searched root, 1-based line numbers and matching lines. Use it for identifiers and symbols; use sentia_read_file for the surrounding lines.",
+			Description: "Search the current project's knowledge bases and <DataDir>/scv/repos with a Go regular expression. Returns file paths relative to the searched root, 1-based line numbers and matching lines. Use it for identifiers and symbols; use sentia_read_file for the surrounding lines.",
 			Action:      "feature:read",
 			Risk:        RiskReadonly,
 			Schema: schema.Object(map[string]schema.Schema{
@@ -134,7 +134,9 @@ func fileRoots(d *Deps) []string {
 			}
 		}
 	}
-	roots = append(roots, filepath.Join(d.StorageRoot, "scv", "repos"))
+	if d.SCVHome != "" {
+		roots = append(roots, filepath.Join(d.SCVHome, "repos"))
+	}
 	return roots
 }
 

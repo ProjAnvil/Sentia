@@ -186,9 +186,7 @@ func AcceptanceTemplate(f model.Feature, content string, updatedAt time.Time) Ma
 // ReleaseTemplate renders releases/<RL>.md.
 func ReleaseTemplate(f model.Feature, r model.Release) MaterialDocument {
 	body := strings.TrimSpace("Version: " + r.Version + "\n\n" + r.ReleaseNote)
-	if r.RollbackNote != "" {
-		body += "\n\nRollback: " + r.RollbackNote
-	}
+	body += "\n\n" + r.ChecklistMarkdown()
 	return MaterialDocument{
 		TitlePath: titlePath(featureTitle(f), titlePart(r.Key, r.Version)),
 		UpdatedAt: r.CreatedAt,

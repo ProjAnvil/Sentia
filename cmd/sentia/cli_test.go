@@ -6,12 +6,50 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"sentia/internal/daemonctl"
 )
+
+func TestSentiaHome(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("USERPROFILE", user)
+	home, legacy := t.TempDir(), t.TempDir()
+	for _, tc := range []struct{ home, legacy, data, control string }{
+		{"", "", filepath.Join(user, ".sentia"), filepath.Join(user, ".sentia")},
+		{"", legacy, legacy, filepath.Join(user, ".sentia")},
+		{home, legacy, home, home},
+	} {
+		t.Setenv("SENTIA_HOME", tc.home)
+		t.Setenv("SENTIA_DATA", tc.legacy)
+		cmd := newRootCmd()
+		if got := cmd.PersistentFlags().Lookup("data").Value.String(); got != tc.data || daemonManager().Home() != tc.control {
+			t.Errorf("data=%q control=%q, want %q and %q", got, daemonManager().Home(), tc.data, tc.control)
+		}
+		if err := cmd.ParseFlags([]string{"--data", user}); err != nil {
+			t.Fatal(err)
+		}
+		if got := cmd.PersistentFlags().Lookup("data").Value.String(); got != user {
+			t.Errorf("--data did not override environment: %s", got)
+		}
+	}
+}
+
+func TestDemoResetCommand(t *testing.T) {
+	cmd, _, err := newRootCmd().Find([]string{"demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"reset", "serve", "addr"} {
+		if cmd.Flags().Lookup(flag) == nil {
+			t.Errorf("demo is missing --%s", flag)
+		}
+	}
+}
 
 func TestRootCommandSurface(t *testing.T) {
 	root := newRootCmd()

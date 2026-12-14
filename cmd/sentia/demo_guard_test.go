@@ -10,11 +10,107 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestBankResetIsolation(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "OS Temp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(tmp, ".sentia_bank")
+	other := t.TempDir()
+	seedLegacyInstance(t, other)
+	t.Setenv("SENTIA_HOME", other)
+	t.Setenv("SENTIA_DATA", other)
+	lock, err := resetBankHome(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holdBankHome(dir); err == nil {
+		t.Fatal("serve allowed during reset")
+	}
+	lock.Close()
+	seedLegacyInstance(t, dir)
+	release, err := holdBankHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resetBankHome(tmp); err == nil {
+		t.Fatal("reset allowed while a server holds the home")
+	}
+	release()
+	if _, err := os.Stat(filepath.Join(dir, "sentia.db")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(dir, "link")); err != nil {
+		t.Logf("symlinks unavailable: %v", err)
+	}
+	lock, err = resetBankHome(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.Close()
+	if _, err := os.Stat(filepath.Join(dir, "sentia.db")); !os.IsNotExist(err) {
+		t.Fatalf("old demo DB still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "sentia.db")); err != nil {
+		t.Fatalf("non-demo DB was touched: %v", err)
+	}
+}
+
+func TestBankResetRefusesUnmarkedOrLinkedHome(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, ".sentia_bank")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seedLegacyInstance(t, dir)
+	if _, err := resetBankHome(tmp); err == nil {
+		t.Fatal("reset accepted a non-demo database")
+	}
+	if err := os.WriteFile(filepath.Join(dir, bankMarker), []byte("unrelated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resetBankHome(tmp); err == nil {
+		t.Fatal("reset accepted unrelated marker contents")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sentia.db")); err != nil {
+		t.Fatal(err)
+	}
+	linked := t.TempDir()
+	if err := os.Symlink(dir, filepath.Join(linked, ".sentia_bank")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := resetBankHome(linked); err == nil {
+		t.Fatal("reset followed a symlink")
+	}
+}
+
+func TestBankResetChecksPortBeforeSeeding(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
+	if filepath.Clean(os.TempDir()) != tmp {
+		t.Skip("platform temp directory cannot be overridden")
+	}
+	if err := runBankDemo(t.Context(), "", "zhcn", l.Addr().String(), true, true); err == nil {
+		t.Fatal("expected busy port error")
+	}
+	if _, err := os.Stat(filepath.Join(tmp, ".sentia_bank")); !os.IsNotExist(err) {
+		t.Fatalf("touched home before port check: %v", err)
+	}
+}
 
 // demoGuardFixture overrides HOME and CWD: server.DefaultDataDir() resolves
 // inside the fake home and the legacy ./data resolves under the fake CWD.
@@ -22,6 +118,7 @@ func demoGuardFixture(t *testing.T) (resolved, legacy string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	return filepath.Join(home, ".sentia"), filepath.Join(cwd, "data")

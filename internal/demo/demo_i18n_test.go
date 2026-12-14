@@ -89,8 +89,8 @@ func TestSeedEnglishWorld(t *testing.T) {
 	if err := st.DB().Find(&feats).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(feats) != 16 {
-		t.Fatalf("english features: want 16 (volume floor), got %d", len(feats))
+	if len(feats) != 17 {
+		t.Fatalf("english features: want 17, got %d", len(feats))
 	}
 	for _, f := range feats {
 		if hasHan(f.Title) {

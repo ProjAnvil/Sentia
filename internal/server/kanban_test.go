@@ -6,6 +6,8 @@ package server
 
 import (
 	"encoding/json"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -66,10 +68,10 @@ func TestKanbanViewVisibilityByGroup(t *testing.T) {
 	s, _, _, adminToken := designTestApp(t)
 	app := s.Handler()
 
-	// Admin: all three views, default view falls back to the first allowed (pm).
+	// Admin defaults to product.
 	p := kanbanGetOK(t, app, adminToken, "")
-	if len(p.Views) != 3 || p.Views[0] != "pm" || p.Views[1] != "dev" || p.Views[2] != "qa" {
-		t.Fatalf("admin views = %+v, want [pm dev qa]", p.Views)
+	if !slices.Equal(p.Views, []string{"pm", "dev", "qa", "ops"}) {
+		t.Fatalf("admin views = %+v", p.Views)
 	}
 	if p.View != "pm" {
 		t.Fatalf("default view = %q, want pm (first allowed)", p.View)
@@ -77,6 +79,13 @@ func TestKanbanViewVisibilityByGroup(t *testing.T) {
 
 	// Product-only user: pm allowed, dev denied (403 PERM_DENIED).
 	pmTok := kanbanUser(t, s, "pmuser", "product")
+	ops := kanbanUser(t, s, "opsuser", "operations")
+	if got := kanbanGetOK(t, app, ops, ""); got.View != "ops" || len(got.Views) != 1 {
+		t.Fatalf("operations board: %+v", got)
+	}
+	if code, _ := designReq(t, app, pmTok, "GET", "/api/kanban?view=ops", nil); code != 403 {
+		t.Fatalf("product on operations view = %d", code)
+	}
 	p = kanbanGetOK(t, app, pmTok, "?view=pm")
 	if p.View != "pm" || len(p.Views) != 1 {
 		t.Fatalf("product views = %+v", p.Views)
@@ -105,20 +114,47 @@ func TestKanbanViewVisibilityByGroup(t *testing.T) {
 	}
 }
 
+func TestKanbanProjectSelection(t *testing.T) {
+	_, st, app, token := designTestApp(t)
+	var selected int64
+	for _, name := range []string{"Bank", "Retail"} {
+		p := &model.Project{Name: name}
+		if err := st.CreateProject(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.CreateFeature(&model.Feature{ProjectID: p.ID, Title: name}); err != nil {
+			t.Fatal(err)
+		}
+		selected = p.ID
+	}
+	p := kanbanGetOK(t, app, token, "?view=pm&project_id="+strconv.FormatInt(selected, 10))
+	if len(p.Cards) != 1 {
+		t.Fatalf("selected project has one feature, got %+v", p.Cards)
+	}
+}
+
 func TestKanbanColumnsContract(t *testing.T) {
 	s, _, _, token := designTestApp(t)
 	app := s.Handler()
 
 	p := kanbanGetOK(t, app, token, "?view=pm")
-	if len(p.Columns) != 11 || p.Columns[0] != "no_run" || p.Columns[9] != "done" || p.Columns[10] != "blocked" {
+	if !slices.Equal(p.Columns, []string{"not_started", "development", "testing", "acceptance", "released"}) {
 		t.Fatalf("pm columns = %+v", p.Columns)
 	}
 	p = kanbanGetOK(t, app, token, "?view=dev")
-	if len(p.Columns) != 7 || p.Columns[0] != "no_spec" || p.Columns[6] != "failed" {
+	if !slices.Equal(p.Columns, []string{"design", "development", "done"}) {
 		t.Fatalf("dev columns = %+v", p.Columns)
 	}
 	p = kanbanGetOK(t, app, token, "?view=qa")
-	if len(p.Columns) != 6 || p.Columns[4] != "rejected" || p.Columns[5] != "wont_fix" {
+	if !slices.Equal(p.Columns, []string{"pending", "testing", "regression", "passed"}) {
 		t.Fatalf("qa columns = %+v", p.Columns)
+	}
+	p = kanbanGetOK(t, app, token, "?view=qa&defects=1")
+	if !slices.Equal(p.Columns, []string{"open", "fixing", "verification", "closed"}) {
+		t.Fatalf("defect columns = %+v", p.Columns)
+	}
+	p = kanbanGetOK(t, app, token, "?view=ops")
+	if !slices.Equal(p.Columns, []string{"preparing", "pending_release", "deploying", "released"}) {
+		t.Fatalf("ops columns = %+v", p.Columns)
 	}
 }

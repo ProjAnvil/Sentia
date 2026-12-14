@@ -77,6 +77,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
+import { getTestCase, type TestCaseRow } from '../api/testCases'
 import { toast } from './feedback'
 import AppModal from './AppModal.vue'
 import { useForm } from './useForm'
@@ -96,7 +97,7 @@ const emit = defineEmits<{ close: []; saved: [] }>()
 
 const features = ref<any[]>([])
 const requirements = ref<any[]>([])
-const caseRow = ref<any>(null)
+const caseRow = ref<TestCaseRow | null>(null)
 const loadingRow = ref(false)
 
 const editing = computed(() => !!props.caseId)
@@ -122,7 +123,7 @@ const { form, errors, submitting, run, reset } = useForm(
 watch(
   () => form.feature_id,
   (fid) => {
-    form.requirement_id = 0
+    if (!editing.value) form.requirement_id = 0
     loadRequirements(fid)
   },
 )
@@ -152,10 +153,8 @@ watch(
         features.value = data || []
       }
       if (props.caseId) {
-        // No single-item GET endpoint: the list endpoint returns all fields, backfill from the row matched by id
         loadingRow.value = true
-        const { data } = await api.get('/test-cases', { _silent: true, _skipProject: true })
-        caseRow.value = (data || []).find((c: any) => c.id === props.caseId) || null
+        caseRow.value = await getTestCase(props.caseId)
         if (caseRow.value) {
           Object.assign(form, {
             feature_id: caseRow.value.feature_id,

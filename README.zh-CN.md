@@ -70,8 +70,9 @@ B1-B8 工作流实现这条链路。每步都有人工 gate。每步把产出写
 - 用代码库、API、库表和探测结果生成探索报告。结论带引用。
 - 生成 spec 草稿，含用户故事、功能要求、验收场景。
 - 生成 plan，含任务、依赖、到用户故事的追踪。生成 Given/When/Then 用例。
-- 生成需求与结果矩阵，标出未覆盖项。
-- 生成发布说明和发布单。归档并触发 CI webhook。
+- 每个系统需求独立交付即可开始测试，全部交付后产品需求才进入测试。B7 生成覆盖矩阵，提交验收环境后才能审批。
+- B8 生成发布清单草稿。归档或审批前，须逐项填写或明确勾选留空。B8 审批后归档并通知 CI，不代表生产上线。
+- 运维在发布单中分别确认开始发布和完成上线，只有完成上线才将业务需求标记为已发布。可参考 [Azure 安全部署实践](https://learn.microsoft.com/zh-cn/azure/well-architected/operational-excellence/safe-deployments) 规划分批放量、健康检查、观测时长与回滚条件。
 
 ### 感知、查询与影响面
 
@@ -115,12 +116,14 @@ B1-B8 工作流实现这条链路。每步都有人工 gate。每步把产出写
 ### 运行演示
 
 ```bash
-make demo
+make demo TEMPLATE=bank  # 简写：make bank
 ```
 
 打开 http://localhost:8321。
 
-该命令灌入 Jiade 示例数据，再前台启动服务。默认英文种子数据。`make LANG=zhcn demo` 使用中文种子。
+在「测试用例」中点击标题可打开独立详情，查看关联需求、前置条件、执行步骤、预期结果和执行记录。复制地址即可分享给有权限的同事。看板按角色展示产品需求、系统需求、缺陷或发布记录，不再按工作流节点分列。
+
+`make bank` 默认使用中文，重建系统临时目录中带标记的 `.sentia_bank`，再启动 Web 和 Agent Runner。请先停止上一次演示；重建会清除旧演示配置和任务，不会清空正式实例。`make reset` 只清理并重新构建程序。如需指定新的持久目录，使用 `make demo LANG=zhcn DATA_DIR=./.examples/bank-dev`。配置支持工具调用的全局 LLM Provider 后，即可用 `woca` 下发[五个待开发服务](examples/banking/README.md)。
 
 | 账号 | 密码 | 角色 |
 | --- | --- | --- |
@@ -146,7 +149,7 @@ make build
 
 `make build` 生成 `bin/sentia`，并把 Vue 界面嵌入二进制。`make serve` 直接启动已构建二进制。`make start` 先构建，再后台启动。
 
-二进制通过 `--data <dir>` 或 `SENTIA_DATA` 读取数据目录。Linux 与 macOS 默认 `~/.sentia`。Windows 默认 `%USERPROFILE%\.sentia`。Makefile 目标默认 `./data`。
+数据目录优先级：`--data` > `SENTIA_HOME` > 兼容变量 `SENTIA_DATA` > 系统用户主目录下的 `.sentia`（macOS/Linux 取 `$HOME`，Windows 取 `%USERPROFILE%`）。建议使用绝对路径。普通 Make 目标优先用 `DATA_DIR`，其次是上述环境变量，未设置时用 `./data`。`make clean` 只清理构建产物。
 
 运行 `make help` 查看全部命令。
 
@@ -172,7 +175,7 @@ make build
 | 命令 | 用途 |
 | --- | --- |
 | `sentia serve` | 前台启动 Web 界面和 API |
-| `sentia demo` | 灌入演示数据并前台启动服务 |
+| `sentia demo` | 仅灌入演示数据；`make demo` 还会启动 Web 和 Agent Runner |
 | `sentia start` | 后台启动服务 |
 | `sentia stop` | 停止后台服务 |
 | `sentia restart` | 重启后台服务 |
@@ -181,19 +184,19 @@ make build
 | `sentia worktrees` | 检查或清理 Agent worktree |
 | `sentia version` | 打印二进制版本 |
 
-`--data` 设置应用数据目录。后台控制文件固定放在 `~/.sentia/`：
+后台控制文件相对 `SENTIA_HOME`（默认用户主目录下的 `.sentia`）存放。启动、查询和停止需使用同一环境。`--data` 和旧变量 `SENTIA_DATA` 仅覆盖应用数据目录：
 
 ```text
-~/.sentia/sentia.pid         后台服务 PID
-~/.sentia/sentia.daemon.json 地址、数据目录、程序路径、启动时间
-~/.sentia/sentia.start.lock  启动期间的临时锁
-~/.sentia/logs/sentia-daemon.log 后台服务标准输出与错误输出
+sentia.pid              后台服务 PID
+sentia.daemon.json      地址、数据目录、程序路径、启动时间
+sentia.start.lock       启动期间的临时锁
+logs/sentia-daemon.log  后台服务标准输出与错误输出
 ```
 
 示例：
 
 ```bash
-sentia start --addr :8321 --data ~/.sentia
+sentia start --addr :8321
 sentia status
 sentia restart
 sentia stop

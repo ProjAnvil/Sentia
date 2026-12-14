@@ -248,15 +248,17 @@ test.describe('RBAC v2', () => {
 
       // Spot 2 precondition: open the feature page (human-key cutover: nested key route)
       const hQa = await authHeaders(page)
-      await page.goto(await featureUrlOf(page, hQa, Number(fid)))
+      // An accepted feature cannot be manually advanced into production.
+      const features = await page.request.get('/api/features', { headers: hQa }).then(unwrap)
+      const draft = features.find((f: { state: string }) => f.state === 'draft')
+      await page.goto(await featureUrlOf(page, hQa, draft.id))
 
       // Point 2: header state advance (FeatureHeaderCard, canWrite=false). Select a target first to lift the state disable
       // (native :disabled is a state semantic; permission denial must not mix in), then assert the pure permission-layer expression
       // (count() does not auto-wait — with spot 1 moved to /workflows the page render needs an explicit wait)
       const advanceSel = page.locator('select.select-sm.w-44')
       await expect(advanceSel).toBeVisible()
-      const optionCount = await advanceSel.locator('option').count()
-      test.skip(optionCount <= 1, 'feature status is already terminal; no advance target available')
+      expect(await advanceSel.locator('option').count()).toBeGreaterThan(1)
       await advanceSel.selectOption({ index: 1 })
       const advance = page.getByRole('button', { name: /推进到「/ })
       await expect(advance).toHaveAttribute('aria-disabled', 'true')
@@ -269,6 +271,7 @@ test.describe('RBAC v2', () => {
 
       // Point 3: release record archive (ReleasesTab, I-2: backend gate=gate:confirm). The danger confirm dialog is part of the archive
       // Single precondition: a rejected user should not even open the dialog (previously a read-only user reached POST -> 403)
+      await page.goto(await featureUrlOf(page, hQa, Number(fid)))
       await page.getByRole('tab', { name: '发布单' }).click()
       const archive = page.getByRole('button', { name: '归档', exact: true })
       await expect(archive).toBeVisible()

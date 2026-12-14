@@ -1,5 +1,15 @@
 # SCV agent-mode 文档生成集成设计（Sentia × scv/engine v0.14.x）
 
+## 2026-12-13 兼容更新：SCV v0.15.0 后的 main
+
+Sentia 的 `go.mod` 通过 `tool github.com/projanvil/scv/cmd/scv` 锁定 `e557c6b46209`（Go 解析为 `v0.15.1-0.20261213150637-e557c6b46209`）。新版 `internal/core/sdk` 和 supervisor 不允许外部 Go 模块导入，因此新版通过 `scv run` 的 NDJSON 协议接入。仅 Unix 旧版 Python 运行时的宿主 Agent 注入仍用最后公开的 `scv/engine v0.14.4`，保留原来的四文档能力；仅安装原生包不会自动启用此注入路径。
+
+将完整的 SCV 原生包安装在 `<Sentia 启动数据目录>/scv`，包括 `bin/scv`、`perception/dist/scv-perception` 和 `perception/dist/loader/perception-loader`。如需使用锁定提交的 CLI，在 Sentia 仓库执行 `go build -o <启动数据目录>/scv/bin/scv github.com/projanvil/scv/cmd/scv`；仅编译 CLI 不会安装分析器和加载器。`SENTIA_SCV_BIN` 只覆盖程序路径。Sentia 将 `SCV_HOME` 和 `--scv-home` 固定在实例目录；不必修改用户的 shell 配置。
+
+`storage.dataDir` 切换或迁移不再移动 `scv/`。若旧版本已将其迁走，请停服并备份两个目录，确认目标为空后再将旧目录恢复到启动目录下；若两边都有数据，先按仓库核对，不自动覆盖。独立安装的 `~/.scv` 仅用于只读发现，不是扫描输出目录。
+
+以下为原设计记录。
+
 - 日期：2026-11-15
 - 状态：P0 已实施（2026-11-15；ADR-2 经 v0.14.2/v0.14.3/v0.14.4 三个引擎补丁版落地，见 §3 实施记录）
 - 范围：Sentia 在 scan 链中接入 SCV v0.14.1 引入的 agent-mode doc generation——宿主把自己的 langchain-golang agent 注入引擎，由引擎在 generating 阶段产出 README / SUMMARY / ARCHITECTURE / FILE_INDEX 四份文档；模型、system prompt、tools、凭据全部留在宿主 agent 内。

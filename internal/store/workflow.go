@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -360,7 +361,7 @@ func (s *Store) SetNodeStatus(runID int64, nodeID, status, outputJSON, errMsg st
 		outputJSON = "{}"
 	}
 	var ver int
-	err := s.db.Raw(`UPDATE app_flow_nodes SET status=?, output_json=?, snapshot_version=snapshot_version+1, error=?, updated_at=? WHERE run_id=? AND node_id=? RETURNING snapshot_version`,
+	err := s.db.Raw(`UPDATE app_flow_nodes SET status=?, output_json=?, acceptance_env='', snapshot_version=snapshot_version+1, error=?, updated_at=? WHERE run_id=? AND node_id=? RETURNING snapshot_version`,
 		status, outputJSON, errMsg, Now(), runID, nodeID).Scan(&ver).Error
 	return ver, err
 }
@@ -447,6 +448,66 @@ func (s *Store) ListPendingGateNodes() ([]PendingGateRow, error) {
 	return out, err
 }
 
+// SubmitAcceptance records the environment for this execution of B7 only.
+func (s *Store) SubmitAcceptance(runID int64, environment, userName string, userID int64) error {
+	environment = strings.TrimSpace(environment)
+	if environment == "" || len([]rune(environment)) > 128 {
+		return errors.New("acceptance environment must contain 1–128 characters")
+	}
+	return s.inKBTx(func(tx *gorm.DB) error {
+		res := tx.Exec(`UPDATE app_flow_nodes SET acceptance_env=?, updated_at=?
+			WHERE run_id=? AND node_id='B7' AND status='waiting_gate' AND COALESCE(acceptance_env,'')=''
+			AND EXISTS (SELECT 1 FROM app_flow_runs w JOIN app_flow_features f ON f.id=w.feature_id
+				WHERE w.id=? AND w.status='waiting_gate' AND w.current_node='B7' AND f.state='in_test')`,
+			environment, Now(), runID, runID)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrGateNotWaiting
+		}
+		st := &Store{db: tx}
+		run, err := st.GetRun(runID)
+		if err != nil {
+			return err
+		}
+		if err := checkDelivery(tx, run.FeatureID); err != nil {
+			return err
+		}
+		st.Audit(userID, userName, "acceptance.submit", "workflow_run", runID, environment)
+		return nil
+	})
+}
+
+// ConfirmDeliveryGate keeps a blocked testing handoff retryable, including its node and audit trail.
+func (s *Store) ConfirmDeliveryGate(runID int64, nodeID, comment, userName string, userID int64) error {
+	return s.inKBTx(func(tx *gorm.DB) error {
+		st := &Store{db: tx}
+		if nodeID == "B7" {
+			node, err := st.GetNode(runID, nodeID)
+			if err != nil {
+				return err
+			}
+			if node.AcceptanceEnv == "" {
+				return errors.New("submit the acceptance environment before approving B7")
+			}
+		}
+		if err := st.DecideGate(runID, nodeID, true, comment, userName, userID, ""); err != nil {
+			return err
+		}
+		run, err := st.GetRun(runID)
+		if err != nil {
+			return err
+		}
+		// Completed reviews may already have moved the parent to in_test; a later shard
+		// still needs its own delivery before the gate can be approved.
+		if err := checkDelivery(tx, run.FeatureID); err != nil {
+			return err
+		}
+		return advanceFeatureTx(tx, run.FeatureID, model.NodeAdvancesState[nodeID], userName, userID)
+	})
+}
+
 // DecideGate handles gate approval/rejection.
 // Rejection is not failure: the node is marked rejected, the run marked rejected, historical snapshots kept.
 // A non-empty rejectTarget records the target step of the rejection (e.g. B6); resume re-runs from that step.
@@ -509,7 +570,7 @@ func (s *Store) ResetRejectedToTarget(runID int64) (bool, error) {
 		_ = s.db.Exec(`UPDATE app_flow_nodes SET reject_target='' WHERE run_id=? AND node_id=?`, runID, rej.NodeID)
 		return false, nil
 	}
-	if err := s.db.Exec(`UPDATE app_flow_nodes SET status='pending', output_json='{}', error=''
+	if err := s.db.Exec(`UPDATE app_flow_nodes SET status='pending', output_json='{}', acceptance_env='', error=''
 		WHERE run_id=? AND step >= ? AND step <= ?`, runID, tgtStep, rej.RejStep).Error; err != nil {
 		return false, err
 	}

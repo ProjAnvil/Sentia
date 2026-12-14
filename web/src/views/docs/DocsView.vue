@@ -22,6 +22,7 @@ import KeyBadge from '../../ui/KeyBadge.vue'
 import Icon from '../../ui/Icon.vue'
 import MarkdownEditor from '../../ui/MarkdownEditor.vue'
 import CommentThread from '../../ui/CommentThread.vue'
+import SysreqDelivery from '../features/SysreqDelivery.vue'
 
 const props = defineProps<{ kind: 'spec' | 'plan' }>()
 
@@ -331,7 +332,10 @@ const panelTitle = computed(() => {
               @click.stop
             >{{ row.key }}</a>
           </td>
-          <td class="text-xs align-top">{{ row.repo_name }}</td>
+          <td class="text-xs align-top">
+            {{ row.repo_name }}
+            <SysreqDelivery v-if="kind === 'spec'" :row="row" :state="row.feature_state" :allowed="auth.can('feature:write')" @delivered="reload" />
+          </td>
           <td class="align-top">
             <!-- Two doc statuses only: reviewing / final; no doc yet → muted dash with a title -->
             <span

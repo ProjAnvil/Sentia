@@ -26,6 +26,7 @@ import (
 	"sentia/internal/model"
 	"sentia/internal/perception"
 	"sentia/internal/probe"
+	"sentia/internal/scvrun"
 	"sentia/internal/secrets"
 	"sentia/internal/server"
 	"sentia/internal/store"
@@ -95,6 +96,10 @@ func demoCmd(dataDir, langFlag string) {
 }
 
 func serve(addr, dataDir string) {
+	// The legacy embedded supervisor launches its own children via os.Environ.
+	if err := os.Setenv("SCV_HOME", scvrun.Home(dataDir)); err != nil {
+		logx.ComponentFatal(logx.ComponentCLI, "SCV home setup failed: ", err)
+	}
 	// Logging first (before the legacy adoption and any store open) so every
 	// later line lands in <dataDir>/logs (platform hardening T2). The empty
 	// logs dir itself is adoption-inert: a legacy ./data never holds one

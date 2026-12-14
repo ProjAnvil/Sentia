@@ -300,6 +300,22 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 
 // ConfirmGate approves a gate: advance the feature state machine and continue to the next node.
 func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, userName string, userID int64) error {
+	if nodeID == "B8" {
+		rel, err := e.St.ApproveRelease(runID, comment, userName, userID)
+		if err != nil {
+			return err
+		}
+		if err := e.archiveReleasePkg(rel); err != nil {
+			logx.Component(logx.ComponentWorkflow).Error(fmt.Sprintf("[workflow] archive release pkg (release %d): %v", rel.ID, err))
+		}
+		return nil
+	}
+	if nodeID == "B6" || nodeID == "B7" {
+		if err := e.St.ConfirmDeliveryGate(runID, nodeID, comment, userName, userID); err != nil {
+			return err
+		}
+		return e.Resume(ctx, runID)
+	}
 	if err := e.St.DecideGate(runID, nodeID, true, comment, userName, userID, ""); err != nil {
 		return err
 	}
@@ -332,9 +348,6 @@ func (e *Engine) ConfirmGate(ctx context.Context, runID int64, nodeID, comment, 
 		if err := e.St.AdvanceFeature(run.FeatureID, to, userName, userID); err != nil {
 			return err
 		}
-	}
-	if nodeID == "B8" {
-		return e.St.SetRunStatus(runID, "done", "")
 	}
 	return e.Resume(ctx, runID)
 }
@@ -1435,7 +1448,15 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	note := fmt.Sprintf("Feature: %s\n用例执行：通过 %d，失败 %d，共 %d。",
 		feat.Title, pass, fail, len(cases))
 	tplName, tplContent, tplVer, _ := e.templateFor(runID, "release")
+	// Structured fields render separately, so edits never leave stale placeholders in the note.
+	tplContent = strings.TrimSuffix(tplContent, (model.Release{}).ChecklistMarkdown())
 	version := fmt.Sprintf("v0.1.%d", time.Now().Unix()%100000)
+	checklist := make(model.ReleaseChecklist, len(model.ReleaseKeys))
+	for _, key := range model.ReleaseKeys {
+		checklist[key] = model.ReleaseItem{}
+	}
+	checklist["version"] = model.ReleaseItem{Text: version}
+	checklist["scope"] = model.ReleaseItem{Text: feat.Title}
 	payload := map[string]any{"run_id": runID, "feature_id": featureID, "cases_pass": pass, "cases_fail": fail}
 	rel := &model.Release{
 		FeatureID: featureID,
@@ -1448,10 +1469,11 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 			"traceability":  trace.String(),
 			"migration":     "按发布单步骤执行；schema 变更先行备份。",
 			"release_note":  note,
-			"rollback_note": "回滚：恢复上一发布版本，按复杂度追踪表反向执行，清理新增缓存 key。",
+			"rollback_note": "见发布清单 / See deployment checklist",
 		}),
-		RollbackNote: "恢复上一版本；按发布单反向执行。",
-		Status:       "draft", PayloadJSON: mustJSONStr(payload),
+		Checklist:   checklist,
+		Status:      "draft",
+		PayloadJSON: mustJSONStr(payload),
 	}
 	if provider, err := e.taskLLM(llm.FeatureRelease); err == nil && provider.Available() {
 		if rn, err := provider.Complete(ctx, "你是运维。基于验收信息写 release note 与回滚说明。",
@@ -1461,15 +1483,6 @@ func (e *Engine) b8Release(ctx context.Context, featureID int64, runID int64) (m
 	}
 	if err := e.St.CreateRelease(rel); err != nil {
 		return nil, err
-	}
-	// Archive the release package as an immutable knowledge record (knowledge-archive spec §4.2). This
-	// replaces the former direct IndexEntity("release") call — the archive layer now owns the release
-	// index write, so the same text is never double-indexed. Error-level but non-blocking: the release is already published
-	// and must not roll back because of archiving.
-	var caseLines strings.Builder
-	writeCaseLines(&caseLines, cases)
-	if err := e.archiveReleasePkg(rel, pass, fail, caseLines.String()); err != nil {
-		logx.Component(logx.ComponentWorkflow).Error(fmt.Sprintf("[workflow] archive release pkg (release %d): %v", rel.ID, err))
 	}
 	return map[string]any{"release_id": rel.ID, "version": version,
 		"template": tplName, "template_version": tplVer}, nil
@@ -1522,13 +1535,23 @@ func (e *Engine) archiveFinalSpecs(featureID int64) error {
 // content = release note + rollback note + case-execution summary, SourceID = release ID, so the
 // published bundle stays retrievable after the feature's row history changes. Same warn-only
 // contract as archiveFrozenSpecs.
-func (e *Engine) archiveReleasePkg(rel *model.Release, pass, fail int, caseLines string) error {
+func (e *Engine) archiveReleasePkg(rel *model.Release) error {
 	feat, err := e.St.GetFeature(rel.FeatureID)
 	if err != nil {
 		return fmt.Errorf("get feature %d: %w", rel.FeatureID, err)
 	}
-	content := rel.ReleaseNote + "\n\n" + rel.RollbackNote + "\n\n## 用例执行\n" +
-		fmt.Sprintf("- 通过 %d\n- 失败 %d\n", pass, fail) + caseLines
+	cases, err := e.St.ListTestCases(rel.FeatureID, 0)
+	if err != nil {
+		return err
+	}
+	var caseLines strings.Builder
+	writeCaseLines(&caseLines, cases)
+	counts := map[string]int{}
+	for _, c := range cases {
+		counts[c.Result]++
+	}
+	content := rel.ReleaseNote + "\n\n" + rel.ChecklistMarkdown() + "\n\n## 用例执行\n" +
+		fmt.Sprintf("- 通过 %d\n- 失败 %d\n", counts["pass"], counts["fail"]) + caseLines.String()
 	rec := &model.KnowledgeRecord{
 		SourceType:  "release_pkg",
 		SourceID:    rel.ID,

@@ -45,6 +45,31 @@ func openSysReqGlobalStore(t *testing.T) *Store {
 	return s
 }
 
+func TestHistoricalFeatureStateIsNotShardDelivery(t *testing.T) {
+	s := openSysReqGlobalStore(t)
+	p := matProject(t, s, "legacy")
+	r := matRepo(t, s, p, "legacy-service")
+	f := matFeature(t, s, p, "old manual flow", 0)
+	if err := s.AdvanceFeature(f.ID, "in_test", "dev", 1); err != nil {
+		t.Fatalf("unsharded flow should still work: %v", err)
+	}
+	sr := &model.SystemRequirement{FeatureID: f.ID, RepoID: r.ID, Title: "not dispatched"}
+	if err := s.CreateSystemRequirement(sr); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListSystemRequirementsGlobal([]int64{p.ID}, false, "spec")
+	if err != nil || len(rows) != 1 || rows[0].DeliveryComplete {
+		t.Fatalf("parent state cannot imply delivery: %+v %v", rows, err)
+	}
+	if err := s.CompleteSystemRequirement(sr.ID, "dev", 1); err != nil {
+		t.Fatal(err)
+	}
+	shards, err := s.ListSystemRequirements(f.ID)
+	if err != nil || len(shards) != 1 || !shards[0].DeliveryComplete {
+		t.Fatalf("expected explicit delivery: %+v %v", shards, err)
+	}
+}
+
 // sysReqGlobalEnv: p1 holds f1 with q1 -> (sr1@r1 carrying a finalized v1 + reviewing v2 spec,
 // one final plan and one running pipeline; sr2@r2 technical with a queued pipeline and no docs);
 // p2 holds f2 with sr3@r3 — the cross-project row the member scoping must exclude.

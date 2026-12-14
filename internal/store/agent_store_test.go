@@ -375,7 +375,9 @@ func TestStalePausePipelines(t *testing.T) {
 	failedP := mk("failed", old)                // Terminal state, untouched
 	queuedP := mustPipeline(t, s, "queued")     // queued, untouched
 
-	n := s.StalePausePipelines(time.Now().UTC().Add(-90 * time.Second))
+	// The HTTP poller uses local time, while the runner persists UTC heartbeats.
+	cutoff := time.Now().In(time.FixedZone("UTC+8", 8*60*60)).Add(-90 * time.Second)
+	n := s.StalePausePipelines(cutoff)
 	if n != 2 {
 		t.Fatalf("StalePausePipelines = %d, want 2", n)
 	}

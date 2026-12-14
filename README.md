@@ -70,8 +70,9 @@ The B1-B8 workflow implements the loop. Human gates sit at each step. Each step 
 - Build an exploration report from repos, APIs, schemas, and probes. Conclusions carry references.
 - Generate spec drafts with user stories, functional requirements, and acceptance scenarios.
 - Generate a plan with tasks, dependencies, and tracing to user stories. Generate Given/When/Then cases.
-- Build a requirement-by-result matrix and highlight uncovered items.
-- Generate release notes and a release document. Archive and trigger a CI webhook.
+- Test each delivered service independently. The feature enters testing only after all system requirements are delivered. B7 builds the coverage matrix and requires an acceptance environment before approval.
+- B8 generates a draft deployment checklist. Fill in each item or explicitly mark it blank before archival or approval. B8 approval archives the document and notifies CI; neither confirms deployment.
+- Operations explicitly confirms deployment start and completion in Releases. Only completion marks the feature released. Plan rollout waves, health checks, monitoring time and rollback criteria following [Azure safe deployment practices](https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/safe-deployments).
 
 ### Perception, query, and impact
 
@@ -115,12 +116,14 @@ See the [Feature Map](docs/product/feature-map.md) for the full capability list 
 ### Run the demo
 
 ```bash
-make demo
+make demo TEMPLATE=bank LANG=en
 ```
 
 Open http://localhost:8321.
 
-The target seeds Jiade sample data, then starts the server in the foreground. The seed uses English by default. Run `make LANG=zhcn demo` for Chinese seed text.
+Click a test case title to open its shareable detail page with linked requirements, preconditions, steps, expected results and execution information. Kanban groups features, system requirements, defects and releases into role-specific stages rather than workflow nodes.
+
+`make bank` defaults to Chinese. It recreates the marked `.sentia_bank` directory under the OS temporary directory, then starts Web and Agent together on loopback. It discards prior demo settings and tasks, not your normal Sentia home. Stop the previous demo first. `make reset` only rebuilds the application. For a fresh persistent directory use `make demo DATA_DIR=./.examples/bank-dev`. Configure a tool-capable global LLM provider, then dispatch one of [five ready service tasks](examples/banking/README.md) with `woca`.
 
 | Account | Password | Role |
 | --- | --- | --- |
@@ -146,7 +149,7 @@ make build
 
 `make build` creates `bin/sentia`. It embeds the Vue UI in the binary. `make serve` starts the built binary without rebuilding. `make start` builds, then starts the binary in the background.
 
-The binary reads its data directory from `--data <dir>` or `SENTIA_DATA`. The binary default is `~/.sentia` on Linux and macOS, and `%USERPROFILE%\.sentia` on Windows. Makefile targets default to `./data`.
+Data directory precedence: `--data` > `SENTIA_HOME` > legacy `SENTIA_DATA` > the platform user home plus `.sentia` (`$HOME` on macOS/Linux, `%USERPROFILE%` on Windows). Use absolute paths. Ordinary Make targets use `DATA_DIR`, otherwise the environment overrides or `./data`. `make clean` removes only the build artifact.
 
 Run `make help` for all targets.
 
@@ -172,7 +175,7 @@ Configure the product in the web Settings page. Do not rely on a `.env` file for
 | Command | Purpose |
 | --- | --- |
 | `sentia serve` | Start the web UI and API in the foreground |
-| `sentia demo` | Seed demo data and start the server in the foreground |
+| `sentia demo` | Seed demo data only; `make demo` also starts the web server and agent runner |
 | `sentia start` | Start the server in the background |
 | `sentia stop` | Stop the background server |
 | `sentia restart` | Restart the background server |
@@ -181,19 +184,19 @@ Configure the product in the web Settings page. Do not rely on a `.env` file for
 | `sentia worktrees` | Inspect or clean agent worktrees |
 | `sentia version` | Print the binary version |
 
-Use `--data` to set the application data directory. Daemon control files always live under `~/.sentia`:
+Daemon control files are relative to `SENTIA_HOME` (default: `.sentia` under the user home). Use the same environment for start, status and stop. `--data` and legacy `SENTIA_DATA` only override application data:
 
 ```text
-~/.sentia/sentia.pid          PID of the managed server
-~/.sentia/sentia.daemon.json  address, data dir, executable, start time
-~/.sentia/sentia.start.lock   short-lived start lock
-~/.sentia/logs/sentia-daemon.log  daemon stdout and stderr
+sentia.pid              PID of the managed server
+sentia.daemon.json      address, data dir, executable, start time
+sentia.start.lock       short-lived start lock
+logs/sentia-daemon.log  daemon stdout and stderr
 ```
 
 Example:
 
 ```bash
-sentia start --addr :8321 --data ~/.sentia
+sentia start --addr :8321
 sentia status
 sentia restart
 sentia stop

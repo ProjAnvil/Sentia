@@ -81,7 +81,7 @@ func New(home string) *Manager {
 		matches:      processMatches,
 		signal:       terminateProcess,
 		waitForExit:  waitForExit,
-		waitReady:    waitReady,
+		waitReady:    WaitReady,
 		portOccupied: portOccupied,
 	}
 }
@@ -341,7 +341,8 @@ func portOccupied(ctx context.Context, addr string) bool {
 	return true
 }
 
-func waitReady(ctx context.Context, pid int, addr string) error {
+// WaitReady waits for a child web server to respond while its process is alive.
+func WaitReady(ctx context.Context, pid int, addr string) error {
 	url := readyURL(addr)
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	for {

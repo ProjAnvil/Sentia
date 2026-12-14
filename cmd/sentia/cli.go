@@ -21,7 +21,7 @@ import (
 )
 
 func newRootCmd() *cobra.Command {
-	dataDir := envOr("SENTIA_DATA", server.DefaultDataDir())
+	dataDir := envOr("SENTIA_HOME", envOr("SENTIA_DATA", server.DefaultDataDir()))
 	root := &cobra.Command{
 		Use:   "sentia",
 		Short: "Sentia development material platform",
@@ -33,30 +33,48 @@ func newRootCmd() *cobra.Command {
 	}
 	root.SetVersionTemplate(fmt.Sprintf("sentia %s (%s/%s, %s)\n", version, runtime.GOOS, runtime.GOARCH, runtime.Version()))
 	root.Flags().BoolP("version", "v", false, "version for sentia")
-	root.PersistentFlags().StringVar(&dataDir, "data", dataDir, "data directory")
+	root.PersistentFlags().StringVar(&dataDir, "data", dataDir, "data directory (overrides SENTIA_HOME and SENTIA_DATA)")
 
 	serveAddr := envOr("SENTIA_ADDR", ":8321")
 	serveCmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the web server in the foreground",
 		Args:  cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			release, err := holdBankHome(dataDir)
+			if err != nil {
+				return err
+			}
+			defer release()
 			serve(serveAddr, dataDir)
+			return nil
 		},
 	}
 	serveCmd.Flags().StringVar(&serveAddr, "addr", serveAddr, "listen address")
 	root.AddCommand(serveCmd)
 
 	demoLang := "en"
+	var resetDemo, serveDemo bool
+	var demoAddr string
 	demoCmdCobra := &cobra.Command{
 		Use:   "demo",
-		Short: "Seed demo data and run the server in the foreground",
+		Short: "Seed demo data; optionally reset the temporary banking home and run Web + Agent",
 		Args:  cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if resetDemo && cmd.Flags().Changed("data") {
+				return errors.New("demo --reset only targets the temporary banking home; omit --data")
+			}
+			if resetDemo || serveDemo {
+				return runBankDemo(cmd.Context(), dataDir, demoLang, demoAddr, resetDemo, serveDemo)
+			}
 			demoCmd(dataDir, demoLang)
+			return nil
 		},
 	}
 	demoCmdCobra.Flags().StringVar(&demoLang, "lang", demoLang, "demo seed language: en or zhcn")
+	demoCmdCobra.Flags().BoolVar(&resetDemo, "reset", false, "recreate only the marked banking demo under the OS temporary directory")
+	demoCmdCobra.Flags().BoolVar(&serveDemo, "serve", false, "start the web server and agent runner after seeding")
+	demoCmdCobra.Flags().StringVar(&demoAddr, "addr", "127.0.0.1:8321", "demo listen address")
 	root.AddCommand(demoCmdCobra)
 
 	agentInterval := "5s"
@@ -65,8 +83,14 @@ func newRootCmd() *cobra.Command {
 		Use:   "agent",
 		Short: "Run the agent task runner",
 		Args:  cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			release, err := holdBankHome(dataDir)
+			if err != nil {
+				return err
+			}
+			defer release()
 			agentCmd(dataDir, agentInterval, agentOnce)
+			return nil
 		},
 	}
 	agentCmdCobra.Flags().StringVar(&agentInterval, "interval", agentInterval, "poll interval when idle")
@@ -168,7 +192,7 @@ func banner() string {
 }
 
 func daemonManager() *daemonctl.Manager {
-	return daemonctl.New(server.DefaultDataDir())
+	return daemonctl.New(envOr("SENTIA_HOME", server.DefaultDataDir()))
 }
 
 func runDaemonStart(ctx context.Context, cmd *cobra.Command, addr, dataDir string) error {
@@ -469,6 +493,6 @@ func printCLIError(err error) {
 		fmt.Fprintln(os.Stderr, "Hint: pick a free port with --addr, or run `sentia status` to inspect the running server.")
 	}
 	if strings.Contains(err.Error(), "did not become ready") {
-		fmt.Fprintln(os.Stderr, "Hint: check the daemon log under ~/.sentia/logs/ for startup errors.")
+		fmt.Fprintf(os.Stderr, "Hint: check %s for startup errors.\n", daemonManager().LogPath())
 	}
 }

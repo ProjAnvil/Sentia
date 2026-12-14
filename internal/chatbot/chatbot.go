@@ -49,6 +49,7 @@ type Bot struct {
 type TurnContext struct {
 	ProjectID   int64
 	StorageRoot string
+	SCVHome     string
 	Language    string
 }
 

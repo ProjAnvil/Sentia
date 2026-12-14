@@ -205,7 +205,11 @@ func (s *Server) handleGetRelease(c *fiber.Ctx) error {
 		}
 		return errcode.FailWrap(c, gerr, errcode.INTERNAL_ERROR, gerr)
 	}
-	return c.JSON(fiber.Map{"release": rel, "feature_key": featureKey, "project_key": projectKey})
+	runID, err := s.St.WaitingReleaseRun(rel)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	return c.JSON(fiber.Map{"release": rel, "feature_key": featureKey, "project_key": projectKey, "waiting_run_id": runID})
 }
 
 func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
@@ -215,14 +219,15 @@ func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	var body struct {
-		ReleaseNote  string `json:"release_note"`
-		RollbackNote string `json:"rollback_note"`
+		ReleaseNote  string                 `json:"release_note"`
+		RollbackNote string                 `json:"rollback_note"`
+		Checklist    model.ReleaseChecklist `json:"checklist"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if err := s.St.UpdateRelease(id, body.ReleaseNote, body.RollbackNote); err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	if err := s.St.UpdateRelease(id, body.ReleaseNote, body.RollbackNote, body.Checklist); err != nil {
+		return bodyErr(c, err)
 	}
 	s.St.Audit(u.ID, u.Name, "release.update", "release", id, "")
 	return c.JSON(fiber.Map{"ok": true})

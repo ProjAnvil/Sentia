@@ -25,6 +25,10 @@ import (
 // selected by $SCV_STUB_MODE; admin verbs (repo remove) append their argv to
 // the admin log so the NAME_EXISTS recovery path is observable.
 const stubScript = `#!/bin/sh
+if [ "$SCV_HOME" != "$SCV_STUB_HOME" ]; then
+  echo "wrong SCV_HOME: $SCV_HOME" >&2
+  exit 1
+fi
 if [ "$1" = "repo" ] || [ "$2" = "repo" ]; then
   echo "$@" >> "$SCV_STUB_ADMIN_LOG"
   exit 0
@@ -81,6 +85,8 @@ func newStubRunner(t *testing.T) (*Runner, string) {
 		t.Fatal(err)
 	}
 	t.Setenv("SCV_STUB_ADMIN_LOG", filepath.Join(dir, "admin.log"))
+	t.Setenv("SCV_STUB_HOME", home)
+	t.Setenv("SCV_HOME", filepath.Join(dir, "foreign"))
 	t.Setenv("SCV_STUB_ANALYSIS_DIR", filepath.Join(home, "analysis", "r1"))
 	r := &Runner{Binary: stub, Home: home, Timeout: 10 * time.Second, inflight: map[string]bool{}}
 	return r, dir
@@ -96,6 +102,25 @@ func TestRunnerAvailable(t *testing.T) {
 	}
 	if r.Available() {
 		t.Fatal("expected unavailable without the runtime marker")
+	}
+	dist := filepath.Join(r.Home, "perception", "dist")
+	if err := os.MkdirAll(dist, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dist, "scv-perception"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r.Available() {
+		t.Fatal("native structure analysis also requires the loader")
+	}
+	if err := os.MkdirAll(filepath.Join(dist, "loader"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dist, "loader", "perception-loader"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Available() {
+		t.Fatal("native bundle must not require perceive.py")
 	}
 }
 

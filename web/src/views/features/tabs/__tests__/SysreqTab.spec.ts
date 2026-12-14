@@ -42,13 +42,14 @@ const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
 // ctx fixture: the field set SysreqTab injects; sysreqGroups mirrors the ctx's
 // grouping logic (backend order preserved, grouped by repo_id).
 function mountTab(f: {
+  state?: string
   sysreqs?: any[]
   requirements?: any[]
   specVersions?: any[]
   canWrite?: boolean
 } = {}) {
   const fid = computed(() => '7')
-  const feature = ref<any>({ id: 7, title: '对公账户余额查询' })
+  const feature = ref<any>({ id: 7, title: '对公账户余额查询', state: f.state })
   const sysreqs = ref<any[]>(f.sysreqs ?? [])
   const requirements = ref<any[]>(f.requirements ?? [])
   const specVersions = ref<any[]>(f.specVersions ?? [])
@@ -70,7 +71,7 @@ function mountTab(f: {
   })
   const reqAmbiguity = (rid: number) => requirements.value.find((r) => r.id === rid)?.ambiguity || ''
   const ctx = {
-    fid, feature, sysreqs, requirements, specVersions, allRepos, canWrite,
+    fid, feature, sysreqs, requirements, specVersions, allRepos, canWrite, canDeliver: canWrite,
     deniedText: '无编辑权限', load, sysreqGroups, reqAmbiguity,
   } as unknown as FeatureDetailCtx
   const w = mount(SysreqTab, { global: { plugins: [i18n], provide: { [FeatureDetailKey as symbol]: ctx } } })
@@ -94,6 +95,18 @@ beforeEach(() => {
 })
 
 describe('SysreqTab', () => {
+  it('confirms manual delivery only for the chosen unfinished shard', async () => {
+    const { w, load } = mountTab({ state: 'implementing', sysreqs: [
+      { ...SYSREQS[0], delivery_complete: true }, SYSREQS[1],
+    ] })
+    const actions = w.findAll('button').filter(b => b.text() === '人工完成')
+    expect(actions).toHaveLength(1)
+    await actions[0].trigger('click')
+    await flushPromises()
+    expect(confirmDialog).toHaveBeenCalled()
+    expect(api.post).toHaveBeenCalledWith('/system-requirements/12/complete')
+    expect(load).toHaveBeenCalled()
+  })
   it('grouped rows: backend order preserved, count badges, spec chips final/reviewing, trace column with ambiguity ⚠ and technical dash', () => {
     const { w } = mountTab({
       sysreqs: SYSREQS,

@@ -243,6 +243,15 @@ func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
+	if body.To == "accepted" || body.To == "released" || body.To == "archived" {
+		f, err := s.St.GetFeature(id)
+		if err != nil {
+			return bodyErr(c, err)
+		}
+		if f.State != body.To && !(f.State == "released" && body.To == "archived") {
+			return errcode.FailWrap(c, store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID, f.State, body.To)
+		}
+	}
 	if err := s.St.AdvanceFeature(id, body.To, u.Name, u.ID); err != nil {
 		// Coded exit (T7): illegal state transitions surface as 409
 		// FEATURE_STATE_INVALID via the sentinel binding (spec 3.2,
@@ -285,21 +294,49 @@ func (s *Server) handleArchiveRelease(c *fiber.Ctx) error {
 	}
 	id, _ := idParam(c, "id")
 	if err := s.St.ArchiveRelease(id); err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+		return bodyErr(c, err)
 	}
 	s.St.Audit(u.ID, u.Name, "release.archive", "release", id, "")
 	s.touchGraph()
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// finalizeRelease archives the latest release record (A10), computes the code diff summary, and fires the CI webhook (M4).
-func (s *Server) finalizeRelease(featureID int64) {
-	rel, err := s.St.LatestRelease(featureID)
+func (s *Server) handleConfirmProduction(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
 	if err != nil {
-		return
+		return bodyErr(c, err)
 	}
+	project := s.projectOfRelease(id)
+	u, err := s.requireProject(c, "gate:confirm", project)
+	if err != nil {
+		return err
+	}
+	if ids, all := s.scopeProjectList(c, project); !all && len(ids) == 0 {
+		return errcode.Fail(c, errcode.PERM_DENIED, "project membership required")
+	}
+	if !s.gateRoleAllowed(u, "operations") {
+		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, "B8", "operations")
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.ConfirmProduction(id, body.Status, u.Name, u.ID); err != nil {
+		if errors.Is(err, store.ErrFeatureStateInvalid) {
+			return errcode.FailWrap(c, err, errcode.FEATURE_STATE_INVALID, "current production status", body.Status)
+		}
+		return bodyErr(c, err)
+	}
+	s.touchGraph()
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+// finalizeRelease enriches the approved document and notifies CI, without confirming production.
+func (s *Server) finalizeRelease(rel *model.Release) {
 	// Code diff summary: the latest commit change of each attached repo.
-	repoIDs, _ := s.St.FeatureRepoIDs(featureID)
+	repoIDs, _ := s.St.FeatureRepoIDs(rel.FeatureID)
 	codeDiffs := []map[string]any{}
 	for _, rid := range repoIDs {
 		repo, err := s.St.GetRepo(rid)
@@ -333,7 +370,6 @@ func (s *Server) finalizeRelease(featureID int64) {
 	payload["code_diff"] = codeDiffs
 	b, _ := json.Marshal(payload)
 	_ = s.St.UpdateReleasePayload(rel.ID, string(b))
-	_ = s.St.ArchiveRelease(rel.ID)
 	s.fireWebhook(rel.ID)
 }
 
@@ -357,6 +393,7 @@ func (s *Server) fireWebhook(releaseID int64) {
 		"version":      release.Version,
 		"feature_id":   release.FeatureID,
 		"release_note": release.ReleaseNote,
+		"checklist":    release.Checklist,
 		"payload":      json.RawMessage(release.PayloadJSON),
 	})
 	go func() {

@@ -76,7 +76,9 @@ function mountPage(rows: any[] = [caseRow(1), caseRow(2, { result: 'pass' })], c
   const auth = useAuth()
   auth.user = { is_admin: canWrite }
   auth.grantedActions = canWrite ? ['testcase:write'] : []
-  return mount(TestCases, { global: { plugins: [i18n, pinia] }, attachTo: document.body })
+  return mount(TestCases, { global: { plugins: [i18n, pinia], stubs: {
+    RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+  } }, attachTo: document.body })
 }
 
 const rows = (w: ReturnType<typeof mount>) => w.findAll('tbody tr')
@@ -99,6 +101,20 @@ beforeEach(() => {
 })
 
 describe('TestCases — row click → detail panel + ?case= URL sync', () => {
+  it('links the title to the standalone case without opening the panel or toggling selection', async () => {
+    const w = mountPage([caseRow(1), caseRow(2, { key: '' })])
+    await flushPromises()
+    const title = rows(w)[0].get('a')
+    expect(title.attributes('href')).toBe('/test-cases/TC0001')
+    expect(rows(w)[1].get('a').attributes('href')).toBe('/test-cases/2')
+    await title.trigger('keydown', { key: 'Enter' })
+    title.element.addEventListener('click', e => e.preventDefault())
+    await title.trigger('click')
+    expect(detailBody()).toBeUndefined()
+    expect(bulkBar(w).exists()).toBe(false)
+    w.unmount()
+  })
+
   it('row click opens the panel with the row content and mirrors ?case=<key>', async () => {
     const w = await mountPage()
     await flushPromises()

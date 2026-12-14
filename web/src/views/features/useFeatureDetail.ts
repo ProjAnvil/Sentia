@@ -45,6 +45,7 @@ export interface FeatureDetailCtx {
   allRepos: Ref<any[]>
   sprints: Ref<any[]>
   canWrite: ComputedRef<boolean>
+  canDeliver: ComputedRef<boolean>
   canConfirm: ComputedRef<boolean>
   canTestCase: ComputedRef<boolean>
   deniedText: string
@@ -102,6 +103,7 @@ export function useFeatureDetail(): FeatureDetailCtx {
   const auth = useAuth()
   // RBAC v2 DR6: the PRD chain (entries/attach/spec/plan/shard) belongs to prd:write; the dual check covers status-advancement feature:write entries
   const canWrite = computed(() => auth.can('feature:write') && auth.can('prd:write'))
+  const canDeliver = computed(() => auth.can('feature:write'))
   const canConfirm = computed(() => auth.can('gate:confirm'))
   const canTestCase = computed(() => auth.can('testcase:write'))
   const deniedText = rbacDeniedText(['feature:write'])
@@ -291,7 +293,7 @@ export function useFeatureDetail(): FeatureDetailCtx {
 
   const ctx: FeatureDetailCtx = {
     fid, feature, runs, nodes, requirements, artifacts, specVersions, sysreqs, allRepos, sprints,
-    canWrite, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
+    canWrite, canDeliver, canConfirm, canTestCase, deniedText, confirmDeniedText, caseDeniedText,
     loading, error, notFound, load,
     tab, tabs,
     specGroupSR, specViewVer, specView, syncSpecView, specViewSyncTick,

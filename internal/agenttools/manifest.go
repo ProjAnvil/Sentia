@@ -119,6 +119,7 @@ type Deps struct {
 	ProjectID int64
 	// StorageRoot is the effective storage root of this turn (storage.dataDir wins).
 	StorageRoot string
+	SCVHome     string // <startup DataDir>/scv, independent of StorageRoot
 	// Language is an engine.Lang value ("zh" or "en") from the chat request's locale.
 	Language string
 	// Ledger keeps evidence numbers stable across searches in one turn.

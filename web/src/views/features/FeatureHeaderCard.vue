@@ -46,7 +46,10 @@ const advancing = ref(false)
 const allStates = ['draft', 'specified', 'planned', 'in_test', 'accepted', 'released', 'archived']
 const nextStates = computed(() => {
   if (!feature.value) return []
-  return allStates.slice(allStates.indexOf(feature.value.state) + 1)
+  const state = feature.value.state
+  if (state === 'released') return ['archived']
+  if (state === 'archived') return []
+  return allStates.slice(allStates.indexOf(state === 'implementing' ? 'planned' : state) + 1, allStates.indexOf('accepted'))
 })
 // No canWrite guards on advance/openDeclare: their only entries are the DeniedButtons
 // below, which intercept a denied click with an explaining toast (disabled-semantics matrix).

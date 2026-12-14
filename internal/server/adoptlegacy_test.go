@@ -22,6 +22,7 @@ func adoptFixture(t *testing.T) (resolved, legacy string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	return filepath.Join(home, ".sentia"), filepath.Join(cwd, "data")

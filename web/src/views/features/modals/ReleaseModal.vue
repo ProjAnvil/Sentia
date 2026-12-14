@@ -14,6 +14,8 @@ import { updateRelease as updateReleaseApi } from '../../../api/features'
 import { toast } from '../../../ui/feedback'
 import AppModal from '../../../ui/AppModal.vue'
 import MarkdownEditor from '../../../ui/MarkdownEditor.vue'
+import ReleaseChecklist from '../../releases/ReleaseChecklist.vue'
+import { draftChecklist } from '../../releases/checklist'
 
 const props = defineProps<{ open: boolean; featureId?: number | string; row?: any }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -23,12 +25,13 @@ const relForm = ref<any>({})
 // immediate covers a parent mounting with open already true (the tab always mounts closed);
 // the note fields normalize to '' so the editors' string modelValue is never undefined
 watch(() => props.open, (v) => {
-  if (v) relForm.value = { release_note: '', rollback_note: '', ...(props.row || {}) }
+  if (v) relForm.value = { release_note: '', ...(props.row || {}), checklist: draftChecklist(props.row || {}) }
 }, { immediate: true })
 
 async function saveRelease() {
   try {
-    await updateReleaseApi(relForm.value.id, relForm.value)
+    const { id, version, release_note, checklist } = relForm.value
+    await updateReleaseApi(id, { id, version, release_note, rollback_note: checklist.rollback.text, checklist })
     emit('close')
     toast(t('fd.relSavedToast'), 'success')
     emit('saved')
@@ -38,10 +41,10 @@ async function saveRelease() {
 
 <template>
   <!-- Release editing (AppModal); the editors exist only while the dialog is open -->
-  <AppModal :open="open" :title="t('fd.relEditTitle', { version: relForm.version || '' })" @close="emit('close')">
+  <AppModal :open="open" max-w="max-w-4xl" :title="t('fd.relEditTitle', { version: relForm.version || '' })" @close="emit('close')">
     <div v-if="open" class="space-y-3">
-      <fieldset class="fieldset"><legend class="fieldset-legend">Release Note</legend><MarkdownEditor v-model="relForm.release_note" min-height="200px" testid="md-editor-rel-note" /></fieldset>
-      <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.fieldRollback') }}</legend><MarkdownEditor v-model="relForm.rollback_note" min-height="160px" testid="md-editor-rel-rollback" /></fieldset>
+      <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('rel.noteTitle') }}</legend><MarkdownEditor v-model="relForm.release_note" min-height="200px" testid="md-editor-rel-note" /></fieldset>
+      <ReleaseChecklist :release="relForm" :draft="relForm.checklist" />
     </div>
     <div class="modal-action">
       <button class="btn" @click="emit('close')">{{ t('common.cancel') }}</button>

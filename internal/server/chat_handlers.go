@@ -141,7 +141,7 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 		switch {
 		case useAgent && isResume:
 			s.streamAgentResume(ctx, send, u, sessID, body.Resume.ThreadID, body.Resume.Decision, requestID,
-				chatbot.TurnContext{ProjectID: body.ProjectID, Language: chatLang(body.Language), StorageRoot: s.storageRoot()})
+				chatbot.TurnContext{ProjectID: body.ProjectID, Language: chatLang(body.Language), StorageRoot: s.storageRoot(), SCVHome: s.scvHome()})
 		case isResume:
 			// A pending confirmation whose agent surface vanished (settings changed
 			// mid-pause): the thread cannot resume — tell the client instead of
@@ -149,7 +149,7 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 			send("error", map[string]any{"error": "agent unavailable, confirmation expired — start again", "code": "INTERNAL_ERROR"})
 		case useAgent:
 			s.streamAgentAsk(ctx, send, u, sessID, msg, requestID,
-				chatbot.TurnContext{ProjectID: body.ProjectID, Language: chatLang(body.Language), StorageRoot: s.storageRoot()})
+				chatbot.TurnContext{ProjectID: body.ProjectID, Language: chatLang(body.Language), StorageRoot: s.storageRoot(), SCVHome: s.scvHome()})
 		default:
 			s.streamPlain(ctx, send, u, sessID, msg)
 		}

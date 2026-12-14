@@ -3,11 +3,12 @@
 #       make start     build and start in the background (PID in $(PID_FILE), log in $(LOG_FILE))
 #       make stop      stop the background process
 #       make restart   restart (stop + start)
+#       make bank      recreate the temporary banking demo and run Web + Agent
 #       make demo      generate Jiade demo data and start in the foreground
 #       make serve     start directly in the foreground (no rebuild)
 
-BINARY   := bin/sentia
-DATA_DIR ?= ./data
+BINARY   := bin/sentia$(if $(filter Windows_NT,$(OS)),.exe)
+DATA_DIR ?= $(or $(SENTIA_HOME),$(SENTIA_DATA),./data)
 ADDR     ?= :8321
 
 .PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web cover-kbcli cover-p0 cover-logx deps lint-error-codes build-windows build-linux release example example-serve integration-test integration-serve
@@ -15,8 +16,9 @@ ADDR     ?= :8321
 help: ## 显示全部命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
 
+build: export CGO_ENABLED := 0
 build: web ## 构建前端 + 零 CGO 单二进制
-	CGO_ENABLED=0 go build -o $(BINARY) ./cmd/sentia
+	go build -o $(BINARY) ./cmd/sentia
 	@echo "built: $(BINARY)"
 
 # Cross-platform gate (scale-readiness D8, user ruling 2026-11-16): the whole
@@ -34,7 +36,7 @@ build-linux: ## 门禁：GOOS=linux 全仓交叉编译（Linux 构建不破）
 # Release matrix (PRD-multiformat batch T10): one embedded-web single binary per
 # platform, version injected via -X main.version. CGO stays off everywhere — the
 # sqlite/vec runtime is pure-Go/WASM, so every target below is a drop-in binary:
-# data home is --data / SENTIA_DATA (any absolute path), defaulting to
+# data home is --data / SENTIA_HOME / SENTIA_DATA (any absolute path), defaulting to
 # $HOME/.sentia (Linux/macOS) or %USERPROFILE%\.sentia (Windows).
 VERSION  ?= dev
 RELEASE  := dist-release
@@ -55,10 +57,10 @@ release: web ## 发布产物：六平台单二进制（$(VERSION)；含 sha256 �
 
 .PHONY: release
 
-start: build ## 构建并后台启动（PID 与状态写入 ~/.sentia）
-	$(BINARY) start --addr $(ADDR) --data $(DATA_DIR)
+start: build ## 构建并后台启动（PID 与状态写入 Sentia Home）
+	$(BINARY) start --addr $(ADDR) --data "$(DATA_DIR)"
 
-stop: ## 停止后台进程（PID 从 ~/.sentia 读取）
+stop: ## 停止后台进程（PID 从 Sentia Home 读取）
 	@if [ -x $(BINARY) ]; then $(BINARY) stop; else echo "Sentia is not running. Nothing to stop."; fi
 
 restart: stop start ## 重启（stop + start）
@@ -68,12 +70,20 @@ restart: stop start ## 重启（stop + start）
 # surface as an invalid --lang). Command-line LANG=zhcn still wins over this default.
 LANG := en
 
-demo: build ## 生成 Jiade 演示数据并前台启动（演示账号 pm@jiade.demo / demo123；LANG=zhcn 全中文，默认英文）
-	$(BINARY) demo --lang $(LANG) --data $(DATA_DIR)
-	$(BINARY) serve --addr $(ADDR) --data $(DATA_DIR)
+demo: ## TEMPLATE=bank 重建临时银行演示；不指定模板则使用 DATA_DIR
+ifeq ($(origin TEMPLATE),command line)
+ifneq ($(filter bank banking,$(TEMPLATE)),)
+demo: bank
+else
+	$(error unknown template; available: bank, banking)
+endif
+else
+demo: build
+	$(BINARY) demo --serve --lang $(LANG) --addr "$(ADDR)" --data "$(DATA_DIR)"
+endif
 
 serve: ## 前台直接启动（用已有二进制，不重新构建）
-	$(BINARY) serve --addr $(ADDR) --data $(DATA_DIR)
+	$(BINARY) serve --addr $(ADDR) --data "$(DATA_DIR)"
 
 dev: ## 前端热更新开发（5173 端口，/api 代理到 $(ADDR)）
 	cd web && npm run dev
@@ -81,12 +91,17 @@ dev: ## 前端热更新开发（5173 端口，/api 代理到 $(ADDR)）
 web: ## 构建前端产物（输出到 internal/webui/dist）
 	cd web && npm run build
 
-clean: ## 清理构建产物与数据目录（先停后台进程）
-	@$(MAKE) --no-print-directory stop
-	rm -rf $(BINARY) $(DATA_DIR)
+clean: ## 仅清理构建产物，不删除实例数据
+	$(RM) $(BINARY)
 
-reset: clean ## 清空数据并重新生成演示数据
-	$(MAKE) demo
+reset: clean ## 清理并重新构建程序，不删除数据或启动演示
+	$(MAKE) build
+
+.PHONY: bank
+bank: LANG := zhcn
+bank: ADDR := 127.0.0.1:8321
+bank: build ## 安全重建临时银行演示并启动 Web 与 Agent（默认中文，LANG=en 英文）
+	$(BINARY) demo --reset --serve --lang $(LANG) --addr "$(ADDR)"
 
 test: ## 编译检查全部包 + 前端 typecheck + 错误码门禁
 	go build ./...
@@ -202,26 +217,14 @@ deps: ## 下载 Go 与前端依赖
 
 # Examples (convention: repo-root examples/, one subdir per scenario — see
 # docker/awesome-compose & golang-standards/project-layout). A template is a
-# seedable demo world; `make example TEMPLATE=banking` materializes it under
-# .examples/<template>/ (gitignored). Unknown templates list what exists.
+# seedable demo world in the OS temporary directory.
 TEMPLATE ?= banking
-EXAMPLE_HOME := .examples/$(TEMPLATE)
-
-example: build ## 灌一个演示场景到 .examples/$(TEMPLATE)（TEMPLATE=banking；LANG=zhcn 全中文，默认英文；先清后灌，只灌数据不启动）
-	@if [ ! -d examples/$(TEMPLATE) ]; then \
-		echo "unknown template '$(TEMPLATE)' - available: $$(ls -d examples/*/ | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
-	rm -rf $(EXAMPLE_HOME)
-	$(BINARY) demo --lang $(LANG) --data $(EXAMPLE_HOME)
-	@touch $(EXAMPLE_HOME)/.seeded
-	@echo "seeded: $(EXAMPLE_HOME) - start it: make example-serve TEMPLATE=$(TEMPLATE)"
-
-example-serve: build ## 启动场景（:8322）。每次清空重灌（2026-11-19 裁决：示例世界不保留，永远从最新 demo seed 重建）
-	@if lsof -ti :8322 >/dev/null 2>&1; then \
-		echo "port 8322 busy — a serve is still running on this example (wiping under it corrupts its DB). Stop it first:"; \
-		echo "  lsof -ti :8322 | xargs kill"; exit 1; fi
-	@echo "reseeding '$(TEMPLATE)' from scratch (any stale world is wiped)"
-	$(MAKE) --no-print-directory example TEMPLATE=$(TEMPLATE)
-	$(BINARY) serve --addr :8322 --data $(EXAMPLE_HOME)
+example-serve: ADDR := 127.0.0.1:8322
+example-serve: ## 重建银行演示并启动 Web 与 Agent（:8322）
+example: ## 重建系统临时目录中的银行演示，不启动
+example example-serve: build
+	$(if $(filter-out banking,$(TEMPLATE)),$(error unknown template; available: banking))
+	$(BINARY) demo --reset --lang $(LANG) $(if $(filter example-serve,$@),--serve --addr "$(ADDR)")
 
 # Integration suite (release pre-flight): fixture world at .it-home (gitignored),
 # full-domain ordered run incl. the whole B1..B8 workflow. FRESH=1 wipes first.

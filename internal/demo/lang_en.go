@@ -928,11 +928,21 @@ endpoints with change audit, closing with cache invalidation and regression.
 | Total | 8 |`},
 	},
 	showcaseCases: []caseSeed{
-		{ReqIdx: 0, ShardIdx: 0, Title: "[P1][US1] Transfer limit check — single amount within limit passes", Pre: "Given customer single limit 500K", Steps: "When transferring 300K", Expected: "Then the transfer initiates normally", Result: "pass"},
-		{ReqIdx: 0, ShardIdx: 0, Title: "[P2][US1] Transfer limit check — single amount over limit goes to review", Pre: "Given customer single limit 500K", Steps: "When transferring 600K", Expected: "Then a manual-review order is created and the payment parks", Result: "pass"},
-		{ReqIdx: 0, ShardIdx: 1, Title: "[P1][US1] Over-limit manual review — rejection terminates the payment", Pre: "Given a pending over-limit review order", Steps: "When the reviewer rejects", Expected: "Then the payment terminates and the customer is notified", Result: "pass"},
-		{ReqIdx: 1, ShardIdx: 2, Title: "[P1][US2] Limit parameter configuration — changes effective next day", Pre: "Given gold-tier customer daily limit 1M", Steps: "When changed to 2M and transferring same day", Expected: "Then today still checks against 1M, tomorrow against 2M", Result: "pass"},
-		{ReqIdx: 1, ShardIdx: 2, Title: "[P2][US2] Limit parameter configuration — missing tier falls back to default", Pre: "Given the customer tier field is empty", Steps: "When querying limits", Expected: "Then fall back to standard-tier defaults and alert", Result: ""},
+		{Title: "[P1][US1] Transfer limit check — single amount within limit passes", Pre: "A funded gold account has a CNY 500K single cap and 1M daily cap with 200K already used.",
+			Steps:    "1. Read today's limits and usage.\n2. Transfer CNY 300K to another account at the bank.\n3. Look up the transfer status, usage and review queue by transfer ID.",
+			Expected: "The transfer succeeds, daily usage reaches CNY 500K and no review is opened.", Result: "pass"},
+		{Title: "[P2][US1] Transfer limit check — single amount over limit goes to review", Pre: "The payer has CNY 800K, a 500K single cap, 1M daily headroom and no exemption.",
+			Steps:    "1. Record the payer balance.\n2. Submit a CNY 600K intra-bank transfer.\n3. Check the review reason, linked transfer ID and debit journal.",
+			Expected: "One single-cap review parks the transfer. No debit posts before approval.", Result: "pass"},
+		{ShardIdx: 1, Title: "[P1][US1] Over-limit manual review — rejection terminates the payment", Pre: "A CNY 600K transfer awaits review, a reviewer has the task and the test customer can receive notifications.",
+			Steps:    "1. Open the review by transfer ID.\n2. Submit a rejection with a reason and await the callback.\n3. Check the transfer state, debit journal and customer inbox.",
+			Expected: "The review records the reason, the transfer terminates without debit and the customer receives one rejection notice.", Result: "pass"},
+		{ReqIdx: 1, ShardIdx: 2, Title: "[P1][US2] Limit parameter configuration — changes effective next day", Pre: "Gold limits are CNY 1M daily and 500K per transfer. A configuration operator and adjustable clock are available.",
+			Steps:    "1. Save a new gold daily cap of CNY 2M.\n2. Simulate usage of 800K and check a 300K transfer today.\n3. Recreate that usage tomorrow and repeat the check.",
+			Expected: "Today's 1M cap requires review. Tomorrow's 2M cap permits the transfer; the single cap is unchanged.", Result: "pass"},
+		{ReqIdx: 1, ShardIdx: 2, Title: "[P2][US2] Limit parameter configuration — missing tier falls back to default", Pre: "The customer has no tier and enables do-not-disturb. Standard limits exist and the alert sink is empty.",
+			Steps:    "1. Read both standard limits.\n2. Query limits for the customer without a tier.\n3. Compare values and inspect internal alerts and outbound notifications.",
+			Expected: "Both limits match standard defaults. An internal missing-tier alert is raised without texting the customer."},
 	},
 	showcaseExploration: "# Exploration report: Intra-bank Transfer Limit Management\n\n- payment: transfers table already has amount/status; no limit table yet — needs a new one.\n- risk: review_orders lacks an event-consumption entry; authorizations is reusable.\n- customer: kyc_level exists; limit configuration needs a snapshot table for next-day effectivity.\n- API changes: payment +1 (internal check aspect), customer +2.",
 	showcaseAcceptance:  "# Acceptance report: system requirement × case matrix\n\n## Service payment\n### Transfer limit check\n2/2 passed\n## Service risk\n### Over-limit manual review\n1/1 passed\n## Service customer\n### Limit parameter configuration\n1/2 (missing-tier fallback pending)\n\nUncovered system requirements: 0",
@@ -1001,7 +1011,7 @@ Payments of 500K and above currently pass straight through; regulators require l
 
 ## Functional requirements
 1. Payments ≥ 500K single enter a manual-review order on creation; the charge proceeds only after approval
-2. Review-order SLA 30 minutes; timeouts escalate to the duty manager (TBD: escalation via phone or IM)
+2. Review-order SLA 30 minutes; on timeout the ticketing system alerts the duty manager by their configured phone or IM channel
 
 ## Acceptance criteria
 - Over-threshold payments generate an order and park the payment
@@ -1012,7 +1022,7 @@ Payments of 500K and above currently pass straight through; regulators require l
 			RelRollback:      "Turn off the big_payment_review_enabled switch to charge directly; review-order data retained.",
 			ArchiveKnowledge: true,
 			Reqs: []reqSeed{
-				{Title: "Large payments to manual review", Desc: "Payments of 500K+ single create a review order on creation and park the charge.", Ambiguity: "Whether the threshold floats by customer tier or stays a flat 500K awaits the regulatory reading", Repos: []string{"payment"}},
+				{Title: "Large payments to manual review", Desc: "For every tier, a payment of CNY 500K or more opens a review and holds the debit until approval. Rejection terminates the order.", Repos: []string{"payment"}},
 				{Title: "Review-order SLA 30 minutes", Desc: "Orders unhandled for 30 minutes escalate to the duty manager.", Repos: []string{"risk"}},
 			},
 			Shards: []shardSeed{
@@ -1111,7 +1121,7 @@ Aspect failure: switch off falls through to direct charging; order data retained
 | Phase 2 | 3 |
 | Phase 3 | 2 |
 | Total | 10 |`, Pipeline: "success"},
-				{Repo: "risk", Title: "Review-order flow and callback", Desc: "risk takes the review orders and writes approval decisions back to payment.", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "risk", Title: "Review-order flow and callback", Desc: "risk takes the review orders and writes approval decisions back to payment.", Assignee: "dev2@jiade.demo",
 					Spec: `# System Requirement Spec: Review-order Flow (risk)
 
 **Feature**: Large-payment Manual Review
@@ -1203,9 +1213,15 @@ Consumer backlog: scale out + dead-letter replay; callback failures go through c
 | Total | 7 |`, Pipeline: "success"},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] Large-payment review — exactly 500K triggers an order", Pre: "Given customer has no review exemption", Steps: "When paying 500K", Expected: "Then a review order is created and the payment parks", Result: "pass"},
-				{Title: "[P2][US1] Large-payment review — rejection terminates the payment", Pre: "Given a pending review order", Steps: "When the reviewer rejects", Expected: "Then the payment terminates and the customer is notified", Result: "pass"},
-				{Title: "[P1][US1] Large-payment review — 499K passes directly", Pre: "Given customer at standard tier", Steps: "When paying 499K", Expected: "Then no order is created and the charge goes through", Result: "pass"},
+				{Title: "[P1][US1] Large-payment review — exactly 500K triggers an order", Pre: "Review starts at CNY 500K. The payer has 1.2M available, no exemption and a connected review callback.",
+					Steps:    "1. Create a CNY 500K payment.\n2. Before approval inspect the queue, payment state and balance.\n3. Approve the review and reconcile the ledger.",
+					Expected: "One review parks the payment without debit. A normal approval debits once, leaving CNY 700K.", Result: "pass"},
+				{ShardIdx: 1, Title: "[P2][US1] Large-payment review — rejection terminates the payment", Pre: "A CNY 550K payment awaits review within its SLA. Notifications route to a test inbox.",
+					Steps:    "1. Claim the review by payment ID.\n2. Submit a rejection with a reason.\n3. Inspect the callback result, ledger and inbox.",
+					Expected: "Review closes, payment terminates without debit and one rejection notification arrives.", Result: "pass"},
+				{Title: "[P1][US1] Large-payment review — 499K passes directly", Pre: "A standard customer has CNY 600K. The review threshold is 500K and the debit simulator is healthy.",
+					Steps:    "1. Create a CNY 499K payment.\n2. Wait for the debit response and reload the payment.\n3. Check the review queue and balance.",
+					Expected: "One debit completes without review, leaving CNY 101K. No task exists for this payment.", Result: "pass"},
 			},
 		},
 		{
@@ -1326,7 +1342,7 @@ Batch failure: alert + manual rerun; files overwrite idempotently.
 | Phase 2 | 3 |
 | Phase 3 | 2 |
 | Total | 8 |`},
-				{Repo: "core-banking", Title: "Diff flagging and entry reconciliation", Desc: "core-banking reconciles ledger entries against channel orders; diffs become make-up orders.", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "core-banking", Title: "Diff flagging and entry reconciliation", Desc: "core-banking reconciles ledger entries against channel orders; diffs become make-up orders.", Assignee: "dev2@jiade.demo",
 					Spec: `# System Requirement Spec: Diff Reconciliation (core-banking)
 
 **Feature**: Merchant Statement Download
@@ -1417,8 +1433,12 @@ Reconciliation overrun: alert and narrowed rerun; nothing posts before confirmat
 | Total | 8 |`},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] Merchant statement — T+1 file generated per day", Pre: "Given transactions yesterday", Steps: "When the daily batch runs", Expected: "Then a downloadable CSV exists before 07:00", Result: "pass"},
-				{Title: "[P1][US1] Merchant statement — amount-mismatch rows flagged", Pre: "Given channel and ledger amounts differ by 1 cent", Steps: "When reconciliation runs", Expected: "Then the row is tagged amount_mismatch and a make-up order raised", Result: "pass"},
+				{Title: "[P1][US1] Merchant statement — T+1 file generated per day", Pre: "Merchant M210 settled CNY 99 and 200 yesterday and 10 today. Statement download is enabled.",
+					Steps:    "1. Run T+1 for yesterday's business date.\n2. Record completion time and download the CSV by merchant and date.\n3. Check header, row count and total, then compare a second download.",
+					Expected: "Available before 07:00 with only yesterday's two rows totaling CNY 299. Both downloads agree.", Result: "pass"},
+				{ShardIdx: 1, Title: "[P1][US1] Merchant statement — amount-mismatch rows flagged", Pre: "One channel order shows CNY 100.00 against a ledger entry of 99.99. A control order matches.",
+					Steps:    "1. Import both channel rows.\n2. Run reconciliation and inspect the flags.\n3. Query the adjustment queue by order ID and verify the difference.",
+					Expected: "Only the discrepant row carries amount_mismatch and produces one adjustment for one cent.", Result: "pass"},
 			},
 		},
 		// ---- Sprint B: in flight, the kanban matrix ----
@@ -1536,7 +1556,7 @@ Scan failure: the cursor stalls, next-day make-up; duplicate commands deduped by
 | Phase 2 | 3 |
 | Phase 3 | 2 |
 | Total | 8 |`, Pipeline: "success"},
-				{Repo: "reward", Title: "Reminder channel dispatch", Desc: "reward-side channel-preference resolution and multi-channel dispatch.", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "reward", Title: "Reminder channel dispatch", Desc: "reward-side channel-preference resolution and multi-channel dispatch.", Assignee: "dev2@jiade.demo",
 					Spec: `# System Requirement Spec: Reminder Channel Dispatch (reward)
 
 **Feature**: Loan Overdue Reminder Notifications
@@ -1627,9 +1647,15 @@ Gateway jitter: retry + degradation; missing receipts go through compensation re
 | Total | 7 |`},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] Overdue reminder — M1 dual channel SMS + push", Pre: "Given a note 5 days overdue with no preference set", Steps: "When the daily batch runs", Expected: "Then one SMS and one push", Result: "pass"},
-				{Title: "[P1][US1] Overdue reminder — M3 includes amount breakdown", Pre: "Given a note 95 days overdue", Steps: "When the daily batch runs", Expected: "Then the reminder carries the breakdown and a repayment link", Result: "pass"},
-				{Title: "[P2][US2] Overdue reminder — do-not-disturb downgrades to in-app", Pre: "Given the customer set do-not-disturb", Steps: "When the daily batch runs", Expected: "Then no SMS, in-app only", Result: ""},
+				{Title: "[P1][US1] Overdue reminder — M1 dual channel SMS + push", Pre: "A note is five days overdue and unpaid. No preference is set and both SMS and push devices are reachable.",
+					Steps:    "1. Start the batch at 09:00.\n2. Inspect the tier command by loan ID.\n3. Compare SMS and push receipts and delivery times.",
+					Expected: "The note is M1. One SMS and one push arrive before 10:00.", Result: "pass"},
+				{Title: "[P1][US1] Overdue reminder — M3 includes amount breakdown", Pre: "An M3 note has CNY 1,000 principal and 30 interest outstanding. The customer can view repayments.",
+					Steps:    "1. Run the batch and find the note's command.\n2. Open the message and verify principal and interest.\n3. Follow the repayment link and check the loan ID and total.",
+					Expected: "The message itemizes CNY 1,000 and 30. The link opens the same loan with 1,030 due.", Result: "pass"},
+				{ShardIdx: 1, Title: "[P2][US2] Overdue reminder — do-not-disturb downgrades to in-app", Pre: "An M1 reminder is due. The customer enables do-not-disturb and all three delivery logs are empty.",
+					Steps:    "1. Run today's batch.\n2. Inspect channel selection for the customer.\n3. Compare in-app, SMS and push counts.",
+					Expected: "One in-app reminder identifies the note. Neither SMS nor push is sent."},
 			},
 		},
 		{
@@ -1697,7 +1723,7 @@ NAV rounding unifies at 4 decimals (presentation takes 2), ending the 2/4-decima
 
 - Depends on NAV cache invalidation (the sibling system requirement) for freshness.`,
 					Pipeline: "failed", PipelineErr: "2 unit tests failed: NAV rounding precision (4 vs 2 decimals)"},
-				{Repo: "wealth", Title: "NAV cache invalidation", Desc: "NAV read cache 600s + active invalidation after end-of-day revaluation.", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "wealth", Title: "NAV cache invalidation", Desc: "NAV read cache 600s + active invalidation after end-of-day revaluation.", Assignee: "dev2@jiade.demo",
 					Spec: `# System Requirement Spec: NAV Cache Invalidation (wealth)
 
 **Feature**: Wealth Holdings Returns Display
@@ -1909,7 +1935,7 @@ Over-extension: engine hard validation + ledger reconciliation double-cover.
 | Phase 2 | 4 |
 | Phase 3 | 2 |
 | Total | 9 |`, Pipeline: "coding"},
-				{Repo: "payment", Title: "Extension debit-date adjustment", Desc: "payment syncs the direct-debit agreement's debit date.", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "payment", Title: "Extension debit-date adjustment", Desc: "payment syncs the direct-debit agreement's debit date.", Assignee: "dev2@jiade.demo",
 					Spec: `# System Requirement Spec: Debit-date Adjustment (payment)
 
 **Feature**: Loan Repayment Schedule Extension
@@ -2057,23 +2083,70 @@ Lost events: a reconciliation job rescans by extension_seq.
 			PRD: `# Payment Failure Code Governance (PRD)
 
 ## Background
-Failure codes differ per channel; support and merchants cannot read them.
+Corporate merchants resubmit payments after a generic failure. Support needs to distinguish insufficient funds, rejection and an uncertain outcome without revealing internal rules.
 
 ## Functional requirements
-1. Unified failure-code dictionary: channel code → platform standard code → user-facing copy, a three-level mapping
-2. Unmapped codes degrade to "Other" and raise a monitoring alert
+1. US1 Show a standard reason and next step only for failed orders. Check status before retrying an uncertain payment.
+2. US2 Exclude held funds when checking available balance.
+3. US3 Hide authorization details and never classify a timeout as a denial.
+Deliver three independent Go service methods using fixed inputs; no live channels, posting or automatic retries.
 
 ## Acceptance criteria
-- Dictionary covers ≥95% of channel codes
-- Readable merchant-facing copy output 100%`,
+- Replay 20 failures (12 BAL_003, 7 RISK_DENIED, one unknown): 95% recognized, 100% with copy.
+- Flag unknown codes without echoing channel text. Roll back the display change if advice leads to duplicate submissions.`,
 			EndState: "planned", RunMode: "waiting", RunNode: "B6",
 			Reqs: []reqSeed{
 				{Title: "Unified failure-code dictionary", Desc: "Channel → standard → copy three-level mapping with degradation.", Repos: []string{"payment"}},
+				{Title: "Available funds check", Desc: "Exclude held funds and return a stable shortfall code.", Repos: []string{"core-banking"}},
+				{Title: "Public authorization outcome", Desc: "Separate denial from uncertainty without exposing rules or scores.", Repos: []string{"risk"}},
+			},
+			Shards: []shardSeed{
+				{Repo: "payment", Title: "Merchant failure advice", Desc: "Translate ledger and authorization outcomes into safe guidance.", Assignee: "dev@jiade.demo",
+					Spec: `# US1 · payment result contract
+SagaEngine.FailureAdvice(status, code string) returns a struct with string Code and Message and bool Alert. Return its zero value unless status is failed.
+## Mapping
+- BAL_003 → BALANCE_INSUFFICIENT / Insufficient funds; top up before retrying
+- RISK_DENIED → DECLINED / Payment declined; contact your bank
+- Anything else including empty → OTHER / Other; check order status first. Only this case sets Alert.
+Never echo input, update an order, post or retry.`,
+					Plan: `# payment · delivery
+1. Table-test known codes, sensitive unknown text and captured orders in internal/service/saga_test.go.
+2. Add a read-only mapping to internal/service/saga.go. Leave alert delivery to the caller.
+3. Run go test ./...; replay the 12/7/1 mix, expecting one alert and no blank messages. Revert the new method and tests to roll back.`},
+				{ReqIdx: 1, Repo: "core-banking", Title: "Pre-debit funds check", Desc: "Derive BAL_003 from a snapshot and active holds.", Assignee: "dev@jiade.demo",
+					Spec: `# US2 · core-banking funds check
+BalanceQueryService.CheckFunds(account domain.Account, holds []domain.Hold, amount int64) (string, error). Use integer minor units in one currency.
+Subtract only placed holds for this account, flooring at zero per deduction. Equality passes (empty code); shortfalls return BAL_003.
+Reject nonpositive requests, negative balances and negative applicable holds. Never mutate input or write entries.`,
+					Plan: `# core-banking · preflight
+1. Read internal/domain/account.go and hold.go. Fix balance 10000 and hold 2500 in internal/service/balance_query_test.go.
+2. Implement in internal/service/balance_query.go; exclude foreign and released holds, avoid sum overflow.
+3. Run go test ./... for excess holds, invalid amounts and repeat calls. Roll back the check without touching posting.`},
+				{ReqIdx: 2, Repo: "risk", Title: "Public authorization codes", Desc: "Collapse denials to RISK_DENIED without exposing decisions.", Assignee: "dev@jiade.demo",
+					Spec: `# US3 · risk authorization boundary
+AuthorizationService.PublicCode(decision string) string maps approve to empty, deny to RISK_DENIED, timeout, empty or anything else to UNKNOWN.
+UNKNOWN tells payment to check status. Never return raw input, log a score or initiate authorization.`,
+					Plan: `# risk · public projection
+1. Cover approve, deny, timeout and unknown text containing rule IDs in internal/service/authorization_test.go.
+2. Add an allowlist in internal/service/authorization.go without network calls or ScoringService changes.
+3. Run go test ./...; verify only three outputs and no unknown approvals. Roll back by removing the projection.`},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] Failure-code governance — standard-code mapping lookup", Pre: "Given the dictionary configured", Steps: "When looking up channel code BAL_003", Expected: "Then standard code BALANCE_INSUFFICIENT with copy returns", Result: ""},
-				{Title: "[P2][US1] Failure-code governance — unmapped code degrades", Pre: "Given a new unknown channel code", Steps: "When looking it up", Expected: "Then returns \"Other\" and raises an alert", Result: ""},
-				{Title: "[P1][US2] Failure-code governance — merchant-facing copy output", Pre: "Given a merchant pulls payment results", Steps: "When the result carries a failure code", Expected: "Then the response includes a readable copy field", Result: ""},
+				{Title: "[P1][US1] Failure-code governance — standard-code mapping lookup", Pre: "Prepare 19 failed orders: 12 BAL_003 and seven RISK_DENIED. The alert counter starts at zero.",
+					Steps:    "1. Call FailureAdvice for each order.\n2. Group by standard code and inspect merchant messages.\n3. Count Alert flags and compare order states with the originals.",
+					Expected: "12 BALANCE_INSUFFICIENT messages advise topping up and seven DECLINED advise contacting the bank. No alerts or state changes."},
+				{Title: "[P2][US1] Failure-code governance — unmapped code degrades", Pre: "A failed order has an unknown channel response CHANNEL_X42. Prepare an empty code as a control.",
+					Steps:    "1. Call FailureAdvice with the unknown code.\n2. Repeat with the empty code.\n3. Inspect Code, Message, Alert and automatic retry records.",
+					Expected: "Both return OTHER with advice to check status first and Alert=true. No raw text or payment retry."},
+				{Title: "[P1][US1] No failure on success", Pre: "The order is captured with historical code BAL_003. Record its successful debit.",
+					Steps:    "1. Read the current order state.\n2. Call FailureAdvice twice with the historical code.\n3. Inspect advice, alerts and the original journal.",
+					Expected: "Both results have empty Code and Message and Alert=false. Order and debit remain unchanged."},
+				{ShardIdx: 1, Title: "[P1][US2] Hold boundary", Pre: "Account A has 10000 cents, 2500 placed and 500 released. Account B has an 800-cent placed hold.",
+					Steps:    "1. Save account and hold snapshots.\n2. Call CheckFunds with 7500 and 7501 cents on the same snapshots.\n3. Repeat the first check and compare snapshots.",
+					Expected: "7500 passes twice and 7501 returns BAL_003. Neither inputs nor journal change."},
+				{ShardIdx: 2, Title: "[P1][US3] Authorization timeout", Pre: "Prepare approve, deny, timeout, empty and unknown RULE_42 samples. Record the authorization call count.",
+					Steps:    "1. Call PublicCode for approval and denial.\n2. Pass timeout, empty and unknown decisions in turn.\n3. Compare codes and check authorization call count.",
+					Expected: "Approval yields an empty code, denial RISK_DENIED and all others UNKNOWN. No raw rule text or new authorizations."},
 			},
 		},
 		{
@@ -2092,11 +2165,17 @@ Settlement certificates are issued manually today, delivered at T+2, drawing com
 - Words/figures amount check passes`,
 			EndState: "accepted", RunMode: "waiting", RunNode: "B8",
 			RelVersion:  "v2.1.0",
-			RelNote:     "Feature: Automated Loan Settlement Certificates releasing v2.1.0 (being filled in). Auto PDF + e-signature.",
+			RelNote:     "Loan certificates v2.1.0 candidate: generate and sign one PDF per settlement version. Keep manual issuance until amounts with a zero tenths digit pass the words/figures retest.",
 			RelRollback: "Turn off the auto-issue switch and fall back to manual orders.",
 			Reqs: []reqSeed{
 				{Title: "Settlement certificate PDF e-signature", Desc: "Settlement event drives PDF generation and e-signing.", Repos: []string{"loan"}},
 			},
+			Shards: []shardSeed{{Repo: "loan", Title: "Idempotent certificate issuance", Desc: "Issue once per loan and settlement version.", Assignee: "dev2@jiade.demo",
+				Spec: "# Settlement certificate\nOnly settled loans with zero outstanding principal qualify. Reuse a certificate for the same loan and settlement version. Reject inconsistent amounts before signing.",
+				Plan: "# Issuance\nValidate repayment snapshots in internal/service and deduplicate by version before signing. Run go test ./... for replays and amount mismatches. Route timeouts to manual processing."}},
+			Cases: []caseSeed{{Title: "Duplicate settlement", Pre: "L207 settled for CNY 1200.50 with zero principal outstanding. The signing simulator has no calls.",
+				Steps:    "1. Emit settlement v1 and record signing time and certificate number.\n2. Replay the same version and download the PDF.\n3. Compare numbers, amounts in words and figures, and signature count.",
+				Expected: "Available within five minutes with one number and one signature. 1200.50 matches one thousand two hundred yuan and five jiao.", Result: "pass"}},
 		},
 		{
 			Title: "Points Expiry Transparency", Month: 11, Day: 15, SprintB: true,
@@ -2112,10 +2191,16 @@ Points expire in one year-end wipe; customers are surprised and complaints clust
 ## Acceptance criteria
 - Reminder delivery ≥99%
 - Timeline consistent with the ledger view`,
-			EndState: "in_test", RunMode: "running", RunNode: "B7",
+			EndState: "in_test", RunMode: "waiting", RunNode: "B7",
 			Reqs: []reqSeed{
 				{Title: "30-days-before-expiry reminders", Desc: "Three waves per expiring batch (30/7/1 days).", Repos: []string{"reward"}},
 			},
+			Shards: []shardSeed{{Repo: "reward", Title: "Deduplicate expiry reminders", Desc: "Compute unused points and schedule reminders per batch.", Assignee: "dev2@jiade.demo",
+				Spec: "# Expiry reminders\nNotify once per customer, batch and wave at 30, 7 and 1 Shanghai calendar days remaining if points are positive. Display earn and expiry dates.",
+				Plan: "# Daily batch\nAggregate available points by batch in internal/service. Key by customer, batch and wave. Run go test ./... for year boundaries, replays and exhausted batches."}},
+			Cases: []caseSeed{{Title: "Year boundary replay", Pre: "Batch E7 earned 100 points and spent 40. It expires January 1 next year. The SMS channel acknowledges normally.",
+				Steps:    "1. Set the Shanghai business date to December 25.\n2. Run the expiry batch twice.\n3. Compare the outbox, inbox and points timeline by customer and batch.",
+				Expected: "One seven-day reminder arrives. Message and timeline both show 60 points expiring January 1 next year.", Result: "pass"}},
 		},
 		{
 			Title: "Customer Risk Assessment Upgrade", Month: 11, Day: 16, SprintB: true,
@@ -2133,7 +2218,7 @@ The 2019 questionnaire has expired; regulators require the 2026 edition with sui
 - New-questionnaire scores map to levels correctly`,
 			EndState: "draft", RunMode: "running", RunNode: "B2",
 			Reqs: []reqSeed{
-				{Title: "Versioned questionnaires", Desc: "Questionnaire versioning and transition-window policy.", Repos: []string{"customer"}},
+				{Title: "Versioned questionnaires", Desc: "Record version, score and risk level. During transition, legacy results permit only low-risk products within the customer's grade. Require reassessment after expiry.", Repos: []string{"customer"}},
 			},
 		},
 		{
@@ -2152,7 +2237,7 @@ The installment fee basis (approximate APR) is not displayed; regulators require
 - Trial table matches actual billed charges`,
 			EndState: "draft", RunMode: "running", RunNode: "B3",
 			Reqs: []reqSeed{
-				{Title: "APR display basis", Desc: "IRR-basis approximate annualized rate display.", Repos: []string{"core-banking"}},
+				{Title: "APR display basis", Desc: "Compute IRR from principal, repayment dates and fee-inclusive cash flows. Show annualized rates to two decimals and reconcile installment fees to billed charges.", Repos: []string{"core-banking"}},
 			},
 		},
 		{
@@ -2176,7 +2261,7 @@ Beneficiary verification relies on manual spot checks; AML requires full verific
 			},
 			Shards: []shardSeed{
 				{Repo: "customer", Title: "Beneficiary list verification", Desc: "customer beneficiary profiles and whitelist verification.", Assignee: "dev2@jiade.demo"},
-				{Repo: "risk", Title: "Sanctions screening integration", Desc: "risk sanctions-list service integration and hit interception.", Assignee: "dev2@jiade.demo"},
+				{ReqIdx: 1, Repo: "risk", Title: "Sanctions screening integration", Desc: "risk sanctions-list service integration and hit interception.", Assignee: "dev2@jiade.demo"},
 			},
 		},
 		{
@@ -2195,7 +2280,7 @@ Customers want weekly/monthly gold accumulation to smooth price swings.
 - Units land in holdings at T+1`,
 			EndState: "draft", RunMode: "rejected", RunNode: "B2",
 			Reqs: []reqSeed{
-				{Title: "Auto-debit and failure retry", Desc: "Auto-debit on the plan day, 2 retries on failure.", Repos: []string{"wealth"}},
+				{Title: "Auto-debit and failure retry", Desc: "After compliance approval, run weekly or monthly and deduplicate by plan and debit date. Retry confirmed failures at most twice and merge purchased units at T+1.", Repos: []string{"wealth"}},
 			},
 		},
 		{
@@ -2214,7 +2299,7 @@ Product facts are spread across the product library, holdings and NAV pages; the
 - Chart loads in <1s`,
 			EndState: "draft", RunMode: "none",
 			Reqs: []reqSeed{
-				{Title: "Product facts and holdings merged view", Desc: "Detail-page aggregation of three sources.", Repos: []string{"wealth", "customer"}},
+				{Title: "Product facts and holdings merged view", Desc: "Join term, risk grade and latest NAV by product ID. Show the customer's confirmed units and a 30-day trend even without holdings.", Repos: []string{"wealth", "customer"}},
 			},
 		},
 		{
@@ -2233,32 +2318,117 @@ Points can only offset bills; redemption categories are thin.
 - Mixed-payment amounts computed correctly`,
 			EndState: "draft", RunMode: "none",
 			Reqs: []reqSeed{
-				{Title: "Points offset and inventory decrement", Desc: "Mixed payment and oversell protection.", Repos: []string{"reward"}},
+				{Title: "Points offset and inventory decrement", Desc: "Show points and cash due before submission. Reserve stock by order and release it on payment failure. Only one concurrent order may claim the last item.", Repos: []string{"reward"}},
+			},
+		},
+		{
+			Title: "Points Preview for Fund Subscription Fees", Month: 11, Day: 20, SprintB: true,
+			PRD: `# Points preview for fund subscription fees
+## Customer journey
+Customers cancel orders because the confirmation screen hides the final fee. Pilot a CNY preview only; do not redeem points or place orders.
+## Rules
+US1 Quote 100 points per yuan in whole blocks. US2 Cap the discount at half the fee rounded down to whole yuan. Never discount principal. Exchange integer cents.
+## Acceptance and rollback
+399 points against a 599-cent fee saves 200 cents and leaves 399 due. Missing quotes show the full fee as not estimated without blocking checkout. Disable preview if quoted and posted fees diverge.`,
+			EndState: "planned", RunMode: "waiting", RunNode: "B6",
+			Reqs: []reqSeed{
+				{Title: "Redeemable value", Desc: "Read a snapshot and preserve partial blocks.", Repos: []string{"reward"}},
+				{Title: "Subscription fee preview", Desc: "Show savings, amount due and fallback status.", Repos: []string{"wealth"}},
+			},
+			Shards: []shardSeed{
+				{Repo: "reward", Title: "Whole-block points quote", Desc: "Quote cents without reserving points.", Assignee: "dev@jiade.demo",
+					Spec: `# US1 · reward quote
+EarningService.QuoteCents(a domain.PointsAccount) (int64, error) returns Balance/100*100 cents. Reject missing customer IDs or negative balances; below 100 is a valid zero. No mutations, ledger writes or events.`,
+					Plan: `# reward · quote implementation
+1. Use internal/domain/points.go to test 99, 100, 399 and negative balances in internal/service/earning_test.go.
+2. Validate snapshots in internal/service/earning.go, dividing before multiplying. No wealth dependency.
+3. Run go test ./...; verify repeat calls leave balances unchanged. Remove the method to roll back.`},
+				{ReqIdx: 1, Repo: "wealth", Title: "Half-fee discount cap", Desc: "Calculate the amount due from fees alone.", Assignee: "dev@jiade.demo",
+					Spec: `# US2 · wealth breakdown
+OrderService.PreviewFee(fee int64, quote *int64) returns Discount, Due (integer cents), Estimated and an error. A nil quote means full fee, zero discount, Estimated=false. Otherwise Discount=min(quote value, fee/200*100), Due=fee-Discount, Estimated=true. Reject negatives and non-block quotes. Do not alter orders.`,
+					Plan: `# wealth · fee preview
+1. In internal/service/order_test.go cover fees of 599 and 600 with a local 300-cent quote and a nil quote.
+2. Add pure arithmetic in internal/service/order.go without calling reward or placing orders.
+3. Run go test ./...; assert savings plus due equals the fee. Remove preview to roll back without changing ordering.`},
+			},
+			Cases: []caseSeed{
+				{Title: "Keep partial blocks", Pre: "A valid customer has 399 points with no pending redemption. Record the initial journal count.",
+					Steps:    "1. Read the points snapshot.\n2. Call QuoteCents twice on the same snapshot.\n3. Compare quotes, balance and journal count.",
+					Expected: "Both quotes are 300 cents, excluding the remaining 99 points. Balance stays 399 with no new entries."},
+				{Title: "Redemption floor", Pre: "Prepare independent snapshots for the same valid customer with 99, 100 and -1 points.",
+					Steps:    "1. Call QuoteCents with 99 points.\n2. Switch to the 100-point snapshot.\n3. Pass the negative balance and inspect errors and balances.",
+					Expected: "The first two return 0 and 100 cents without error. A negative balance fails. All snapshots remain unchanged."},
+				{ShardIdx: 1, Title: "Round half down", Pre: "An unsubmitted CNY subscription has a local quote of 300 cents. The fee can be set to 599 or 600 cents.",
+					Steps:    "1. Call PreviewFee with 599 cents.\n2. Keep the quote and change the fee to 600 cents.\n3. Reconcile discount plus due and inspect estimation and order status.",
+					Expected: "Discounts are 200 and 300 cents, leaving 399 and 300 due. Both are estimated without changing principal or submitting an order."},
+				{ShardIdx: 1, Title: "Quote unavailable", Pre: "The subscription fee is 600 cents. Prepare a missing quote and a valid zero-cent quote.",
+					Steps:    "1. Call PreviewFee with nil.\n2. Repeat with an explicit zero quote.\n3. Compare Estimated, amount due and errors.",
+					Expected: "Both return zero discount and 600 cents due without error. Only the explicit zero quote is marked estimated."},
 			},
 		},
 	},
 
 	volDefects: []volDefectSeed{
-		{Title: "Payment callback double-posts entries", Severity: "blocker", EndStatus: "open", FeatureKey: 5, Repo: "payment", Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo"},
-		{Title: "Multi-currency balance decimals render inconsistently", Severity: "minor", EndStatus: "open", FeatureKey: featMain, Repo: "core-banking", Reporter: "qa2@jiade.demo"},
+		{Title: "Payment callback double-posts entries", Severity: "blocker", EndStatus: "open", FeatureKey: 0, Repo: "payment", Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo",
+			CaseNo: 1, Description: "When acknowledgement of a large-payment approval times out, a duplicate decision causes a second debit.",
+			Pre:      "The payer has CNY 1,200,000 available. P501 for CNY 500,000 awaits review. The callback simulator supports delayed acknowledgements.",
+			Steps:    "1. Approve P501 and record decision R501.\n2. Delay acknowledgement after posting so the simulator redelivers R501.\n3. Reconcile debits for P501 against available funds.",
+			Expected: "Resume once, post one debit of CNY 500,000 and leave CNY 700,000 available.",
+			Actual:   "Two distinct journals each debit CNY 500,000 for P501, leaving only CNY 200,000.", Env: "Staging · payment v1.2.0 · risk callback simulator / ledger sandbox"},
+		{Title: "Multi-currency balance decimals render inconsistently", Severity: "minor", EndStatus: "open", FeatureKey: featMain, Repo: "core-banking", Reporter: "qa2@jiade.demo",
+			Description: "Cached foreign currency responses drop trailing zeros, changing the precision visible on refresh in corporate banking.",
+			Pre:         "CNY, USD and HKD accounts each hold 120.50 with no holds and empty balance caches.",
+			Steps:       "1. Query each account and save the responses.\n2. Repeat within 300 seconds and confirm cache hits.\n3. Compare the balance and available_balance strings across reads.",
+			Expected:    "Both fields retain two decimals and read 120.50 for all three currencies on both reads.",
+			Actual:      "On cache hits USD and HKD available balances read 120.5 while CNY still reads 120.50.", Env: "Integration · core-banking v1.0.0 · Redis balance cache"},
 		{Title: "Limit check wrongly blocks transfers under daily cap", Severity: "major", EndStatus: "in_progress", FeatureKey: featShowcase, Repo: "payment", Transitions: []string{"in_progress"}, Reporter: "qa@jiade.demo", Assignee: "dev2@jiade.demo",
+			CaseNo: 1, Description: "Yesterday's usage carries into the first transfer after Shanghai midnight and sends an eligible payment to review.",
+			Pre:      "A funded gold account has no activity today, a CNY 500,000 single cap and a CNY 1,000,000 daily cap.",
+			Steps:    "1. Complete two CNY 400,000 transfers before 23:55.\n2. Initiate CNY 300,000 at 00:01 the next day.\n3. Inspect the business date, cumulative amount and review queue.",
+			Expected: "The new day starts at CNY 300,000. Neither cap is exceeded and the transfer proceeds.",
+			Actual:   "The check includes yesterday's CNY 800,000, reports CNY 1,100,000 and parks the transfer.", Env: "Staging · payment v1.1.0 · controlled Asia/Shanghai clock",
 			Comments: []commentSeed{{AuthorEmail: "dev2@jiade.demo", Body: "Boundary issue on the daily-cumulative window resetting at midnight; fix in progress."}}},
 		{Title: "Statement CSV amount columns misaligned", Severity: "major", EndStatus: "fixed", FeatureKey: 1, Repo: "payment", Transitions: []string{"in_progress", "fixed"}, Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo",
+			CaseNo: 1, Description: "A thousands separator splits a statement amount across columns, breaking the merchant's import of reconciliation flags.",
+			Pre:      "Merchant M210 settled CNY 99.00 and 1,234.56 yesterday. Channel and ledger amounts agree.",
+			Steps:    "1. Run the T+1 export.\n2. Download yesterday's raw CSV from the merchant portal.\n3. Parse with a comma delimiter and compare row widths and the flag after each amount.",
+			Expected: "Both rows match the header width. The second amount parses as 1234.56 with no discrepancy flag.",
+			Actual:   "Before the fix the second row had an extra field: 1 and 234.56 were separate, shifting the flag right.", Env: "Staging · payment v1.3.0 · UTF-8 CSV export",
 			Comments: []commentSeed{{AuthorEmail: "dev2@jiade.demo", Body: "Thousands-separator parsing error; fixed, awaiting verification."}}},
 		{Title: "KYC duplicate submissions not idempotent", Severity: "minor", EndStatus: "verified", FeatureKey: 10, Repo: "customer", Transitions: []string{"in_progress", "fixed", "verified"}, Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo",
+			Description: "Resubmitting first-time beneficiary documents during a slow response creates a second manual verification task.",
+			Pre:         "B17 is unverified. Prepare one synthetic document set with application K17 and an empty review queue.",
+			Steps:       "1. Submit K17 and delay its first response.\n2. Resubmit the same application before that response arrives.\n3. Search the queue by beneficiary and application number.",
+			Expected:    "Both responses identify the same review and only one task is pending.",
+			Actual:      "The original build queued two tasks. Replaying K17 after the fix retained one task and passed regression.", Env: "Integration · existing customer beneficiary endpoint · synthetic document store",
 			Comments: []commentSeed{{AuthorEmail: "qa2@jiade.demo", Body: "Regression passed; closing."}}},
 		{Title: "Holdings return amount jumps during overnight revaluation", Severity: "major", EndStatus: "rejected", FeatureKey: 3, Repo: "wealth", Reason: "Expected behavior: returns refresh continuously inside the end-of-day revaluation window, not a defect; suggest adding a timestamp note on the page.", Transitions: []string{"rejected"}, Reporter: "qa2@jiade.demo",
+			Description: "Portfolio returns update twice while units stay constant. The holdings view does not show batch progress.",
+			Pre:         "The portfolio holds two products with no trades today. Their NAV updates publish in separate batches.",
+			Steps:       "1. Record total returns at 23:49.\n2. Refresh after the first batch at 23:55.\n3. At 00:10 compare the total with both product rows.",
+			Expected:    "The reporter expected a single update after both products had been revalued.",
+			Actual:      "The total moved from CNY 120 to 135 and then 142. Each value matched the product rows at that time.", Env: "Integration · wealth holdings view · 23:50–00:10 revaluation window",
 			Comments: []commentSeed{{AuthorEmail: "dev2@jiade.demo", Body: "The 23:50-00:10 revaluation window is normal batch processing; returned to the reporter to confirm."}}},
 		{Title: "Points-expiry reminder SMS sent twice", Severity: "minor", EndStatus: "wont_fix", FeatureKey: 7, Repo: "reward", Reason: "Caused by channel-side retries; the SMS platform has fixed its retry policy — no fix on our side.", Transitions: []string{"wont_fix"}, Reporter: "qa@jiade.demo",
+			CaseNo: 1, Description: "Two identical seven-day reminders reached the customer. Compare batch replays with gateway retries to locate the duplicate.",
+			Pre:      "Batch E7 has 60 points expiring January 1. SMS is enabled for the test handset and the gateway uses its old retry policy.",
+			Steps:    "1. Run the reminder batch on December 25.\n2. Delay the first delivery receipt until the gateway retries.\n3. Compare the reward outbox, gateway deliveries and handset inbox.",
+			Expected: "Deliver a single reminder for 60 points for this customer, batch and wave.",
+			Actual:   "One outbound record led to two deliveries with the same gateway message ID and two texts on the handset.", Env: "Staging · reward batch · SMS integration channel",
 			Comments: []commentSeed{{AuthorEmail: "qa2@jiade.demo", Body: "Confirmed with the SMS platform; fixed on the channel side."}}},
-		{Title: "Settlement certificate words/figures mismatch", Severity: "major", EndStatus: "open", FeatureKey: 6, Repo: "loan", Reporter: "qa2@jiade.demo"},
+		{Title: "Settlement certificate words/figures mismatch", Severity: "major", EndStatus: "open", FeatureKey: 6, Repo: "loan", Reporter: "qa2@jiade.demo",
+			CaseNo: 1, Description: "A zero in the first decimal place drops the cents in words. The consistency check still permits signing.",
+			Pre:      "L208 is settled with zero outstanding principal, a settlement amount of CNY 1002.05 and no certificate.",
+			Steps:    "1. Publish settlement v1 for L208.\n2. Replay that version and download the returned certificate.\n3. Compare both PDF amounts with the repayment snapshot and inspect the signature.",
+			Expected: "Show one thousand two yuan and five fen alongside 1002.05. Block signing and refer inconsistent amounts for review.",
+			Actual:   "Both requests return the same signed PDF showing 1002.05 but only one thousand two yuan in words.", Env: "Staging · loan v2.1.0 release candidate · PDF template / signing simulator"},
 	},
 
 	volPipelines: []volPipelineSeed{
-		{FeatureKey: 0, ShardIdx: 0, Status: "success"},
-		{FeatureKey: 0, ShardIdx: 1, Status: "success"},
-		{FeatureKey: 2, ShardIdx: 0, Status: "success"},
-		{FeatureKey: 3, ShardIdx: 0, Status: "failed", ErrText: "2 unit tests failed: NAV rounding precision (4 vs 2 decimals)"},
+		{FeatureKey: 0, ShardIdx: 0, Status: "success", ServiceFile: "saga"},
+		{FeatureKey: 0, ShardIdx: 1, Status: "success", ServiceFile: "authorization"},
+		{FeatureKey: 2, ShardIdx: 0, Status: "success", ServiceFile: "overdue"},
+		{FeatureKey: 3, ShardIdx: 0, Status: "failed", ServiceFile: "pricing", ErrText: "2 unit tests failed: NAV rounding precision (4 vs 2 decimals)"},
 		{FeatureKey: 4, ShardIdx: 0, Status: "coding", Stage: "coding"},
 		{FeatureKey: 4, ShardIdx: 1, Status: "waiting_review", Stage: "reporting"},
 	},
@@ -2276,15 +2446,18 @@ Points can only offset bills; redemption categories are thin.
 			}},
 	},
 
-	gatePassComment:  "demo preset: approved",
+	gatePassComment:  "Reviewed deliverables and downstream dependencies. Approved to proceed.",
 	rejectReason:     "Compliance review failed: auto-invest categories need compliance sign-off before initiation",
-	reqRepoReasonFmt: "demo seed: requirement entry attached to %s",
-	defectDescPrefix: "Demo-seeded defect: ",
+	reqRepoReasonFmt: "%s owns this scope: %s",
+	defectDescFmt:    "%s\n\nActual: %s\n\nEnvironment: %s",
 	exploreTitleFmt:  "# Exploration report: %s\n\n",
-	exploreLineFmt:   "- %s: %s — relevant modules located, change surface contained.\n",
+	exploreLineFmt:   "- %s/internal/service · %s: %s\n",
 	kbSpecFinalFmt:   "[%s] spec final v%d",
 	kbReleaseFmt:     "[%s] release %s",
-	kbCaseSummaryFmt: "\n\n## Case execution\n- passed %d\n- failed 0\n",
+	kbCaseSummaryFmt: "\n\n## Case execution\n- passed %d\n- pending %d\n- failed 0\n",
+	casePass:         "Passed",
+	casePending:      "Pending",
+	acceptanceFmt:    "# Acceptance record: %s\n\n",
 	testEnv:          "staging",
 	dbDescExtSuffix:  " (sprint 2 extension: see new tables)",
 }

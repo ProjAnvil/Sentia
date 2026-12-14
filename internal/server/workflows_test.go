@@ -45,6 +45,37 @@ func workflowsRunFixture(t *testing.T, st *store.Store, featureTitle, node strin
 	return run
 }
 
+func TestSubmitAcceptanceEnvironment(t *testing.T) {
+	_, st, app, token := designTestApp(t)
+	run := workflowsRunFixture(t, st, "acceptance", "B7")
+	if err := st.AdvanceFeature(run.FeatureID, "in_test", "tester", 1); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/runs/%d/acceptance", run.ID)
+	advance := fmt.Sprintf("/api/features/%d/advance", run.FeatureID)
+	if code, raw := designReq(t, app, token, "POST", advance, map[string]string{"to": "accepted"}); code != 409 {
+		t.Fatalf("manual advance bypassed acceptance: %d %s", code, raw)
+	}
+	for _, tc := range []struct {
+		env  string
+		code int
+	}{{"  ", 400}, {" UAT-East ", 200}, {"another", 409}} {
+		if code, raw := designReq(t, app, token, "POST", path, map[string]string{"environment": tc.env}); code != tc.code {
+			t.Fatalf("submit %q: %d %s", tc.env, code, raw)
+		}
+	}
+	p := kanbanGetOK(t, app, token, "?view=pm")
+	if len(p.Cards) != 1 || p.Cards[0].ColumnID != "acceptance" {
+		t.Fatalf("expected acceptance on submission, got %+v", p.Cards)
+	}
+	if _, err := st.SetNodeStatus(run.ID, "B7", "waiting_gate", "{}", ""); err != nil {
+		t.Fatal(err)
+	}
+	if cards := kanbanGetOK(t, app, token, "?view=pm").Cards; len(cards) != 1 || cards[0].ColumnID != "testing" {
+		t.Fatalf("stale acceptance after rerun: %+v", cards)
+	}
+}
+
 // TestWorkflowsListEndpoint: GET /api/runs returns every run ordered by
 // updated_at DESC with the run summary plus the current-node gate aggregate
 // (node_id/title/status/gate_role/assignee); only status=waiting_gate filters.

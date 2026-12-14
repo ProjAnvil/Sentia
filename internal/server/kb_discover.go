@@ -54,9 +54,8 @@ func realSCVPath(path string) string {
 	return abs
 }
 
-// scvHomeLayout resolves the user-home SCV layout from config.json's
-// output_dir, falling back to ~/.scv/analysis. No environment variable
-// overrides the home; SCV itself hard-codes ~/.scv.
+// scvHomeLayout is read-only discovery of a standalone installation,
+// independent of Sentia's SCV_HOME.
 func scvHomeLayout() (home, analysis, reposDir string, ok bool) {
 	userHome, err := os.UserHomeDir()
 	if err != nil || userHome == "" {
@@ -108,7 +107,7 @@ func (s *Server) scvLayouts() []kbSCVSource {
 	}
 	add(scvHomeLayout())
 
-	storageHome := filepath.Join(s.storageRoot(), "scv")
+	storageHome := s.scvHome()
 	add(storageHome, filepath.Join(storageHome, "analysis"), filepath.Join(storageHome, "repos"), true)
 	return layouts
 }

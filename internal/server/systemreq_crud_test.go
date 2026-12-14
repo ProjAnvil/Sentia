@@ -66,6 +66,120 @@ func wantErrcode(t *testing.T, code int, raw string, wantCode errcode.Code, want
 	}
 }
 
+func TestIndependentShardDelivery(t *testing.T) {
+	errcode.RegisterSentinel(store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID)
+	_, st, app, token := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	env := sysreqCrudFixture(t, st)
+	fid := env.f.ID
+	a := &model.SystemRequirement{FeatureID: fid, RepoID: env.r1.ID}
+	b := &model.SystemRequirement{FeatureID: fid, RepoID: env.r2.ID}
+	for _, sr := range []*model.SystemRequirement{a, b} {
+		if err := st.CreateSystemRequirement(sr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.AdvanceFeature(fid, "planned", "admin", 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"in_test", "accepted", "released", "archived"} {
+		if err := st.AdvanceFeature(fid, to, "admin", 1); err == nil {
+			t.Fatalf("skipped undispatched shards via %s", to)
+		}
+	}
+	p := &model.AgentPipeline{FeatureID: fid, RepoID: a.RepoID, SystemRequirementID: a.ID, Status: "waiting_review"}
+	if err := st.DispatchPipeline(p, "admin", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteSystemRequirement(a.ID, "admin", 1); err == nil {
+		t.Fatal("manual completion bypassed review")
+	}
+	review := fmt.Sprintf("/api/pipelines/%d/review", p.ID)
+	if code, raw := designReq(t, app, token, "POST", review, map[string]bool{"approve": true}); code != 200 {
+		t.Fatalf("review: %d %s", code, raw)
+	}
+	if f, err := st.GetFeature(fid); err != nil || f.State != "implementing" {
+		t.Fatalf("must allow second dispatch: %+v %v", f, err)
+	}
+	retry := &model.AgentPipeline{FeatureID: fid, RepoID: a.RepoID, SystemRequirementID: a.ID, Status: "failed"}
+	if err := st.DispatchPipeline(retry, "admin", 1); err != nil {
+		t.Fatal(err)
+	}
+	complete := fmt.Sprintf("/api/system-requirements/%d/complete", b.ID)
+	ops := materialsUser(t, st, "ops-delivery@test.local", "operations")
+	code, raw := designReq(t, app, ops, "POST", complete, nil)
+	wantErrcode(t, code, raw, errcode.PERM_DENIED, fiber.StatusForbidden)
+	if code, raw := designReq(t, app, token, "POST", complete, nil); code != 200 {
+		t.Fatalf("complete: %d %s", code, raw)
+	}
+	if err := st.AdvanceFeature(fid, "in_test", "admin", 1); err == nil {
+		t.Fatal("older success must not override latest failure")
+	}
+	rows, err := st.ListSystemRequirementsGlobal([]int64{env.f.ProjectID}, false, "spec")
+	if err != nil || len(rows) != 2 || rows[0].DeliveryComplete || !rows[1].DeliveryComplete {
+		t.Fatalf("expected failed and manually delivered shards: %+v %v", rows, err)
+	}
+	if code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/system-requirements/%d/complete", a.ID), nil); code != 200 {
+		t.Fatalf("manual recovery: %d %s", code, raw)
+	}
+	if f, err := st.GetFeature(fid); err != nil || f.State != "in_test" {
+		t.Fatalf("all delivered: %+v %v", f, err)
+	}
+	for _, to := range []string{"released", "archived"} {
+		code, raw := designReq(t, app, token, "POST", fmt.Sprintf("/api/features/%d/advance", fid), map[string]string{"to": to})
+		wantErrcode(t, code, raw, errcode.FEATURE_STATE_INVALID, fiber.StatusConflict)
+	}
+}
+
+func TestFinalReviewRollsBackOnTransitionFailure(t *testing.T) {
+	_, st := shardServer(t)
+	f, r1, r2 := pipelineFixture(t, st)
+	if err := st.AdvanceFeature(f.ID, "planned", "dev", 1); err != nil {
+		t.Fatal(err)
+	}
+	a := &model.SystemRequirement{FeatureID: f.ID, RepoID: r1.ID}
+	b := &model.SystemRequirement{FeatureID: f.ID, RepoID: r2.ID}
+	for _, sr := range []*model.SystemRequirement{a, b} {
+		if err := st.CreateSystemRequirement(sr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CompleteSystemRequirement(a.ID, "dev", 1); err != nil {
+		t.Fatal(err)
+	}
+	p := &model.AgentPipeline{FeatureID: f.ID, SystemRequirementID: a.ID, RepoID: a.RepoID, Status: "waiting_review"}
+	if err := st.DispatchPipeline(p, "dev", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteSystemRequirement(b.ID, "dev", 1); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := st.GetFeature(f.ID); err != nil || f.State != "implementing" {
+		t.Fatalf("dispatch must supersede earlier manual delivery: %+v %v", f, err)
+	}
+	if err := st.DB().Exec(`CREATE TRIGGER block_testing BEFORE UPDATE OF state ON app_flow_features
+		BEGIN SELECT RAISE(ABORT, 'blocked'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReviewPipelineDelivery(p.ID, true, "approved", "dev", 1); err == nil {
+		t.Fatal("transition should fail")
+	}
+	if got, err := st.GetPipeline(p.ID); err != nil || got.Status != "waiting_review" || got.ReviewBy != "" {
+		t.Fatalf("partial review committed: %+v %v", got, err)
+	}
+	if err := st.DB().Exec("DROP TRIGGER block_testing").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReviewPipelineDelivery(p.ID, true, "approved", "dev", 1); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := st.GetFeature(f.ID); err != nil || f.State != "in_test" {
+		t.Fatalf("final approval should advance: %+v %v", f, err)
+	}
+}
+
 // TestFeatureSysReqsListHTTP: GET /features/:id/system-requirements returns the feature's
 // shards with repo/item projections; an unknown feature exits 404 FEATURE_NOT_FOUND.
 func TestFeatureSysReqsListHTTP(t *testing.T) {

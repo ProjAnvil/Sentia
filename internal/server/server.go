@@ -80,7 +80,7 @@ type Server struct {
 	// graphPath is the materials.vg snapshot path under the effective storage root (D7):
 	// derived at New and re-derived by reloadGraph only — the vg path is read at open/reload
 	// time, so a storage.dataDir change alone never swaps the open graph (unlike the per-use
-	// repos/scv consumers). graphMu guards graphPath and the reload swap.
+	// repo consumers). graphMu guards graphPath and the reload swap.
 	graphMu   sync.Mutex
 	graphPath string
 	// migrateSlot is the storage-subtree migration slot (D7, storagemigrate.go):
@@ -142,7 +142,7 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 	s := &Server{St: st, Vault: vault, Engine: e, Bot: b, LLM: p, Addr: addr, DataDir: dataDir, G: g, Knot: k, scv: scvRunner,
 		scvEmbed: scvembed.New(scvembed.Deps{
 			Root:     context.Background(), // runs derive from the scan caller's ctx; the root only anchors supervisor-owned unwind
-			Home:     filepath.Join(dataDir, "scv"),
+			Home:     scvrun.Home(dataDir),
 			Policies: execPolicies,
 			// NewModel resolves the perception provider on every scan, so registry
 			// changes take effect without a restart.
@@ -457,7 +457,7 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/repos", s.handleRepos)
 	api.Post("/repos", s.handleCreateRepo)
 	// SCV discovery is read-only: it lists candidate directories and cloned
-	// repos from ~/.scv and <storageRoot>/scv. Registration and indexing stay
+	// repos from ~/.scv and <DataDir>/scv. Registration and indexing stay
 	// explicit user actions (spec §7.6).
 	api.Get("/repos/scv", s.handleReposSCV)
 	api.Get("/kb/discover", s.handleKBDiscover)
@@ -627,6 +627,7 @@ func (s *Server) Handler() *fiber.App {
 	// Implementation page (dev module, 2026-11-19): assigned shards + one-click dispatch.
 	api.Get("/implementation", s.handleImplementationList)
 	api.Put("/system-requirements/:id/assign", s.handleAssignShard)
+	api.Post("/system-requirements/:id/complete", s.handleCompleteSystemRequirement)
 	// Shard revision (2026-11-19): manual md-editor save + agent-chat revision with tools.
 	api.Put("/system-requirements/:id/content", s.handleSaveShardContent)
 	api.Post("/system-requirements/:id/revise", s.handleReviseShard)
@@ -682,6 +683,7 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/releases/:id", s.handleGetRelease)
 	api.Put("/releases/:id", s.handleUpdateRelease)
 	api.Post("/releases/:id/archive", s.handleArchiveRelease)
+	api.Post("/releases/:id/production", s.handleConfirmProduction)
 	api.Post("/releases/:id/resend-webhook", s.handleResendWebhook)
 
 	// A11 Environment probing
@@ -701,6 +703,7 @@ func (s *Server) Handler() *fiber.App {
 	api.Get("/runs/:id", s.handleGetRun)
 	api.Get("/runs/:id/nodes", s.handleRunNodes)
 	api.Post("/runs/:id/nodes/:node/approve", s.handleGateApprove)
+	api.Post("/runs/:id/acceptance", s.handleSubmitAcceptance)
 	api.Post("/runs/:id/nodes/:node/reject", s.handleGateReject)
 	api.Post("/runs/:id/nodes/:node/assign", s.handleNodeAssign)
 	api.Post("/runs/:id/nodes/:node/branch", s.handleBranch)

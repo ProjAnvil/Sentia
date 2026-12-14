@@ -101,6 +101,18 @@ export async function approveGatesUntil(
     }
     const gate = gates[0]
     if (gate.node_id === targetNodeId) return
+    if (gate.node_id === 'B6') {
+      const run = await page.request.get(`/api/runs/${runId}`, { headers }).then(unwrap)
+      const shards = await page.request.get(`/api/features/${run.feature_id}/system-requirements`, { headers }).then(unwrap)
+      for (const sr of shards) {
+        const complete = await page.request.post(`/api/system-requirements/${sr.id}/complete`, { headers })
+        expect(complete.ok(), `complete ${sr.key}`).toBeTruthy()
+      }
+    }
+    if (gate.node_id === 'B7') {
+      const submit = await page.request.post(`/api/runs/${runId}/acceptance`, { headers, data: { environment: 'UAT-E2E' } })
+      expect(submit.ok(), 'submit for acceptance').toBeTruthy()
+    }
 
     let response: APIResponse | undefined
     let requestError: unknown

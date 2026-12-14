@@ -174,7 +174,7 @@ func (b *Bot) buildRunner(ev *AgentEvents, u *model.User, sessionID int64, reque
 	deps := &agenttools.Deps{
 		St: b.St, User: u, Graph: b.G, SessionID: sessionID, RequestID: requestID,
 		KickRun: b.KickRun, WritesLeft: &writes,
-		KB: b.KB, ProjectID: b.turn.ProjectID, StorageRoot: b.turn.StorageRoot, Language: b.turn.Language,
+		KB: b.KB, ProjectID: b.turn.ProjectID, StorageRoot: b.turn.StorageRoot, SCVHome: b.turn.SCVHome, Language: b.turn.Language,
 		Ledger: kb.LedgerForSession(sessionID),
 	}
 	rec := &eventsRecorder{ev: ev}
@@ -268,7 +268,7 @@ Sentia evidence workflow:
 - Use sentia_read_file to open the exact evidence lines before quoting them.
 - Use sentia_grep for identifiers and symbols in the allowed knowledge bases.
 - [n] in your answer maps to the evidence number from kbcli_search.
-- When SCV analysis evidence needs real source, inspect <storageRoot>/scv/repos/<repo>/ with sentia_grep and sentia_read_file.
+- When SCV analysis evidence needs real source, inspect <DataDir>/scv/repos/<repo>/ with sentia_grep and sentia_read_file.
 `)
 	return sb.String()
 }
@@ -348,7 +348,7 @@ func (b *Bot) ResumeAgentTurn(ctx context.Context, u *model.User, sessionID int6
 			writes := agenttools.WriteBudget
 			deps := &agenttools.Deps{St: b.St, User: u, Graph: b.G, SessionID: sessionID,
 				RequestID: requestID, KickRun: b.KickRun, WritesLeft: &writes,
-				KB: b.KB, ProjectID: b.turn.ProjectID, StorageRoot: b.turn.StorageRoot, Language: b.turn.Language,
+				KB: b.KB, ProjectID: b.turn.ProjectID, StorageRoot: b.turn.StorageRoot, SCVHome: b.turn.SCVHome, Language: b.turn.Language,
 				Ledger: kb.LedgerForSession(sessionID)}
 			res, denied := agenttools.RunGuarded(ctx, *entry, deps, a.Args)
 			rec.ToolStart(a.Name, a.Args)

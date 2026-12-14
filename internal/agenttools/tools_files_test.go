@@ -1,5 +1,5 @@
 // tools_files_test.go: Sentia's own file-read tool. Roots come from the current
-// project's docs KB, its manual KBs, and <storageRoot>/scv/repos; nothing else
+// project's docs KB, its manual KBs, and <DataDir>/scv/repos; nothing else
 // is reachable, and traversal / symlink escapes are refused.
 package agenttools
 
@@ -20,7 +20,8 @@ func readFileFixture(t *testing.T) (*Deps, string, string, string, string) {
 	storage := t.TempDir()
 	docs := filepath.Join(storage, "kb", "P0001", "docs")
 	manual := filepath.Join(storage, "manual-kb")
-	scv := filepath.Join(storage, "scv", "repos", "demo")
+	scvHome := filepath.Join(t.TempDir(), "scv")
+	scv := filepath.Join(scvHome, "repos", "demo")
 	for _, dir := range []string{docs, manual, scv} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -29,7 +30,7 @@ func readFileFixture(t *testing.T) (*Deps, string, string, string, string) {
 	if _, err := st.AddKBBase(1, "manual", manual, "manual", u.ID); err != nil {
 		t.Fatal(err)
 	}
-	return &Deps{St: st, User: u, ProjectID: 1, StorageRoot: storage}, docs, manual, scv, storage
+	return &Deps{St: st, User: u, ProjectID: 1, StorageRoot: storage, SCVHome: scvHome}, docs, manual, scv, storage
 }
 
 func writeLines(t *testing.T, path string, n int) {

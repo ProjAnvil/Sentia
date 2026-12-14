@@ -169,7 +169,7 @@ func (s *Server) projectManifestTools(srv *mcpserver.MCPServer) {
 			}
 			deps := &agenttools.Deps{
 				St: s.St, User: u, SessionID: 0, KB: s.KBSearch,
-				ProjectID: int64(projectID), StorageRoot: s.storageRoot(), Language: language,
+				ProjectID: int64(projectID), StorageRoot: s.storageRoot(), SCVHome: s.scvHome(), Language: language,
 			}
 			res, denied := agenttools.RunGuarded(ctx, entry, deps, args)
 			detail, _ := json.Marshal(map[string]any{"tool": entry.Name, "args": args, "denied": denied})

@@ -2,7 +2,7 @@
 // /api/settings/storage/migrate prechecks the target (parent exists/writable,
 // free space, target empty-or-nonexistent -> 400 STORAGE_DATADIR_INVALID) and
 // starts the in-memory migration slot (scanProgress precedent); the goroutine
-// moves repos/, scv/ and materials.vg via os.Rename (cross-volume failures fall
+// moves repos/ and materials.vg via os.Rename (cross-volume failures fall
 // back to copy+verify+delete), then writes storage.dataDir and reloads the
 // graph. GET /api/settings/storage/migration is always 200 with the slot state.
 // The vg done-state is verified on disk (os.Stat at the new root), never by
@@ -138,11 +138,11 @@ func TestMigrateSameVolume(t *testing.T) {
 	if state, _ := m["state"].(string); state != "done" {
 		t.Fatalf("migration state = %v (want done; error %v)", m["state"], m["error"])
 	}
-	if moved, _ := m["moved"].(float64); moved != 4 {
-		t.Fatalf("moved = %v (want 4: repos/, scv/, logs/, materials.vg)", m["moved"])
+	if moved, _ := m["moved"].(float64); moved != 3 {
+		t.Fatalf("moved = %v (want 3: repos/, logs/, materials.vg)", m["moved"])
 	}
-	if total, _ := m["total"].(float64); total != 4 {
-		t.Fatalf("total = %v (want 4)", m["total"])
+	if total, _ := m["total"].(float64); total != 3 {
+		t.Fatalf("total = %v (want 3)", m["total"])
 	}
 	if _, hasErr := m["error"]; hasErr {
 		t.Fatalf("done state carries an error: %v", m["error"])
@@ -152,8 +152,8 @@ func TestMigrateSameVolume(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dirB, "repos", "1", "README.md")); err != nil || string(b) != "repo file" {
 		t.Fatalf("repos file at the new root: %q, %v", b, err)
 	}
-	if b, err := os.ReadFile(filepath.Join(dirB, "scv", "r1.vg")); err != nil || string(b) != "structure snapshot" {
-		t.Fatalf("scv file at the new root: %q, %v", b, err)
+	if b, err := os.ReadFile(filepath.Join(dirA, "scv", "r1.vg")); err != nil || string(b) != "structure snapshot" {
+		t.Fatalf("scv file at startup root: %q, %v", b, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dirB, "logs", "sentia-20300101.log")); err != nil || string(b) != "rotated log line" {
 		t.Fatalf("logs file at the new root: %q, %v", b, err)
@@ -163,7 +163,7 @@ func TestMigrateSameVolume(t *testing.T) {
 	}
 	// The old root is emptied of the subtree and keeps only the DB (by design
 	// sentia.db never moves with the storage.dataDir setting).
-	for _, name := range []string{"repos", "scv", "logs", "materials.vg"} {
+	for _, name := range []string{"repos", "logs", "materials.vg"} {
 		if _, err := os.Lstat(filepath.Join(dirA, name)); !os.IsNotExist(err) {
 			t.Fatalf("old root still holds %s after a rename-path migration: %v", name, err)
 		}
@@ -420,11 +420,11 @@ func TestMigrateLogsItemFailureSkipped(t *testing.T) {
 	if state, _ := m["state"].(string); state != "done" {
 		t.Fatalf("migration state = %v (want done; a logs move failure must not fail the migration; error %v)", m["state"], m["error"])
 	}
-	if moved, _ := m["moved"].(float64); moved != 3 {
-		t.Fatalf("moved = %v (want 3: the failed logs item is excluded from the migrated count)", m["moved"])
+	if moved, _ := m["moved"].(float64); moved != 2 {
+		t.Fatalf("moved = %v (want 2: the failed logs item is excluded from the migrated count)", m["moved"])
 	}
-	if total, _ := m["total"].(float64); total != 4 {
-		t.Fatalf("total = %v (want 4: the enumerated item set still counts the skipped logs item)", m["total"])
+	if total, _ := m["total"].(float64); total != 3 {
+		t.Fatalf("total = %v (want 3: the enumerated item set still counts the skipped logs item)", m["total"])
 	}
 	if _, hasErr := m["error"]; hasErr {
 		t.Fatalf("done state carries an error: %v", m["error"])
@@ -440,7 +440,7 @@ func TestMigrateLogsItemFailureSkipped(t *testing.T) {
 	}
 
 	// Every other item moved and the cutover applied.
-	for _, name := range []string{"repos", "scv", "materials.vg"} {
+	for _, name := range []string{"repos", "materials.vg"} {
 		if _, err := os.Stat(filepath.Join(target, name)); err != nil {
 			t.Fatalf("%s missing at the target despite the logs-only failure: %v", name, err)
 		}
@@ -725,8 +725,8 @@ func TestStorageMigrateKBDirectory(t *testing.T) {
 	if state, _ := m["state"].(string); state != "done" {
 		t.Fatalf("migration state = %v (want done; error %v)", m["state"], m["error"])
 	}
-	if moved, _ := m["moved"].(float64); moved != 5 {
-		t.Errorf("moved = %v, want 5 including the kb/ subtree", moved)
+	if moved, _ := m["moved"].(float64); moved != 4 {
+		t.Errorf("moved = %v, want 4 including the kb/ subtree", moved)
 	}
 	if b, err := os.ReadFile(filepath.Join(dirB, "kb", "project-1", "docs", "retry.md")); err != nil || string(b) != "retry policy" {
 		t.Errorf("kb document at the new root: %q, %v", b, err)

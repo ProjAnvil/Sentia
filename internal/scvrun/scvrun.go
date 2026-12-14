@@ -1,14 +1,9 @@
-// Package scvrun drives the external SCV engine binary (v0.14.0+,
-// github.com/projanvil/scv/engine) as one-shot subprocesses of the
+// Package scvrun drives github.com/projanvil/scv/cmd/scv as one-shot subprocesses of the
 // SenseRepo scan chain: a structure-graph build is `scv run <source>`
 // with the engine's NDJSON stdout stream decoded into a Result.
 //
-// Process-shape decision (go-host integration research + architect
-// review, 2026-11-14): the engine is exec'd, never imported — the
-// supervisor package would re-parent the Sentia server's own process
-// group on every run (engine README, known issue #4), and importing the
-// engine module pulls its fiber/cobra pins into Sentia's dependency
-// tree. Everything below talks to the frozen CLI contract only.
+// Since v0.15 the Go SDK is internal. Use the public CLI contract;
+// scvembed separately supports the last public injected-agent supervisor.
 package scvrun
 
 import (
@@ -22,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,16 +141,28 @@ func (r *Runner) policy() execgov.Policy {
 	return execgov.Policy{WallClock: fallback, GracePeriod: 30 * time.Second}
 }
 
+// Home is pinned to the startup directory, even when a child changes cwd.
+func Home(dataDir string) string {
+	path := filepath.Join(dataDir, "scv")
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
 // Detect resolves the engine placement: the binary from $SENTIA_SCV_BIN,
 // then <dataDir>/scv/bin/scv, then PATH; the scv home is always
 // <dataDir>/scv (redirected away from ~/.scv so instances never share
 // state with a developer's Claude-Code-side SCV install). A nil Runner
 // (nil binary or absent runtime) means the degrade path.
 func Detect(dataDir string) *Runner {
-	home := filepath.Join(dataDir, "scv")
+	home := Home(dataDir)
 	bin := os.Getenv("SENTIA_SCV_BIN")
 	if bin == "" {
 		local := filepath.Join(home, "bin", "scv")
+		if runtime.GOOS == "windows" {
+			local += ".exe"
+		}
 		if info, err := os.Stat(local); err == nil && !info.IsDir() {
 			bin = local
 		}
@@ -187,9 +195,7 @@ func (r *Runner) LockHeld(project string) bool {
 	return lockHeld(filepath.Join(r.Home, "analysis", project, ".scv-lock"))
 }
 
-// Available reports whether the engine binary and its runtime (the
-// perception root carries perceive.py) are both in place. Cheap, called
-// per scan to decide degrade-vs-run.
+// Available accepts either a native v0.15 bundle or a Python runtime.
 func (r *Runner) Available() bool {
 	if r == nil || r.Binary == "" {
 		return false
@@ -197,8 +203,15 @@ func (r *Runner) Available() bool {
 	if info, err := os.Stat(r.Binary); err != nil || info.IsDir() {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(r.Home, "perception", "perceive.py"))
-	return err == nil
+	root := filepath.Join(r.Home, "perception")
+	native := filepath.Join(root, "dist", "scv-perception")
+	if info, err := os.Stat(native); err == nil {
+		loader, err := os.Stat(filepath.Join(root, "dist", "loader", "perception-loader"))
+		return info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 &&
+			err == nil && loader.Mode().IsRegular() && loader.Mode().Perm()&0o111 != 0
+	}
+	info, err := os.Stat(filepath.Join(root, "perceive.py"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // ensureConfig writes a deterministic engine config when absent: the
@@ -311,6 +324,7 @@ func (r *Runner) runOnce(ctx context.Context, source, project string, force bool
 		args = append(args, "--force")
 	}
 	cmd := exec.CommandContext(runCtx, r.Binary, args...)
+	cmd.Env = append(cmd.Environ(), "SCV_HOME="+r.Home)
 	// Platform seam: own process group on unix (signal scv + its perceive
 	// subtree together); on Windows the scv binary is a plain direct child.
 	ownRunGroup(cmd)
@@ -444,6 +458,7 @@ func (r *Runner) mapExit(code int, res *Result, stderrTail string) error {
 func (r *Runner) execAdmin(args ...string) {
 	full := append(append([]string{}, args...), "--scv-home", r.Home)
 	cmd := exec.Command(r.Binary, full...)
+	cmd.Env = append(cmd.Environ(), "SCV_HOME="+r.Home)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		logx.Component(logx.ComponentSCV).Error(fmt.Sprintf("scvrun: %s: %v: %s", strings.Join(args, " "), err, bytes.TrimSpace(out)))

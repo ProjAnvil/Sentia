@@ -2,7 +2,7 @@
 // ReleasesTab.spec.ts (batch3 task E step 5): the releases tab as a props-style
 // component (appendix §4) — rows from the releases prop, the danger-confirmed
 // archive flow (confirmDialog → archiveReleaseApi → reload emit, archiving id as
-// a two-way prop), the canWrite-denied edit affordance, and ReleaseModal saved
+// a two-way prop), the gate-denied edit affordance, and ReleaseModal saved
 // bubbling up as reload. The modal is stubbed at the mount boundary; the archive
 // danger-confirm contract is asserted through the mocked ui/feedback confirmDialog.
 import { describe, expect, it, vi, beforeEach } from 'vitest'
@@ -10,6 +10,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { createI18n } from 'vue-i18n'
 import zh from '../../../../i18n/zh-CN'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAuth } from '../../../../stores/auth'
 
 vi.mock('../../../../api/http', () => ({
   api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -48,14 +50,12 @@ const RELS = [
 
 function mountTab(props?: {
   releases?: any[]
-  canWrite?: boolean
-  deniedText?: string
   canConfirm?: boolean
   confirmDeniedText?: string
   archiving?: number | null
 }) {
   return mount(ReleasesTab, {
-    props: { releases: RELS, canWrite: true, canConfirm: true, ...props },
+    props: { releases: RELS, canConfirm: true, ...props },
     global: { plugins: [i18n], stubs: { ReleaseModal: ReleaseModalStub } },
   })
 }
@@ -66,6 +66,32 @@ beforeEach(() => {
 })
 
 describe('ReleasesTab', () => {
+  it('requires an operations user and explicit confirmation for each production step', async () => {
+    setActivePinia(createPinia())
+    const auth = useAuth()
+    auth.grantedActions = ['gate:confirm']
+    const release = { ...RELS[1], production_status: 'pending' }
+    const w = mountTab({ releases: [release] })
+    expect(w.text()).toContain('待发布')
+    expect(w.find('.btn-primary').exists()).toBe(false)
+    auth.groups = ['operations']
+    await flushPromises()
+    ;(confirmDialog as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false)
+    await w.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    await w.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/releases/4/production', { status: 'deploying' })
+    await w.setProps({ releases: [{ ...release, production_status: 'deploying' }] })
+    await w.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/releases/4/production', { status: 'released' })
+    await w.setProps({ releases: [{ ...release, production_status: 'released' }] })
+    expect(w.find('.btn-primary').exists()).toBe(false)
+    expect(w.emitted('reload')).toHaveLength(2)
+  })
+
   it('rows: renders each release (version, status badge, note) and the empty fallback', () => {
     const w = mountTab()
     const blocks = w.findAll('.mb-3')
@@ -89,7 +115,7 @@ describe('ReleasesTab', () => {
     ;(confirmDialog as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false)
     await archiveBtn.trigger('click')
     await flushPromises()
-    expect(confirmDialog).toHaveBeenCalledWith('归档后发布单将锁定为只读，不能再编辑或重发 Webhook。此操作不可撤销。', '归档发布单 v1.2.0？', {
+    expect(confirmDialog).toHaveBeenCalledWith('归档后发布单将锁定为只读，不会确认生产上线。此操作不可撤销。', '归档发布单 v1.2.0？', {
       tone: 'danger',
       confirmText: '确认归档',
     })
@@ -115,11 +141,11 @@ describe('ReleasesTab', () => {
     expect(w.emitted('reload')).toBeUndefined()
   })
 
-  it('edit: canWrite-denied keeps btn-disabled + denied title and never opens the modal; allowed opens it on the row', async () => {
-    const denied = mountTab({ canWrite: false, deniedText: '无功能写权限' })
+  it('edit: gate confirmation permission suffices without feature write', async () => {
+    const denied = mountTab({ canConfirm: false, confirmDeniedText: '无审批权限' })
     const deniedBtn = denied.findAll('button').find((b) => b.text() === '编辑')!
     expect(deniedBtn.classes()).toContain('btn-disabled')
-    expect(deniedBtn.attributes('title')).toBe('无功能写权限')
+    expect(deniedBtn.attributes('title')).toBe('无审批权限')
     await deniedBtn.trigger('click')
     expect(denied.find('.rel-modal-stub').attributes('data-open')).toBe('false')
 

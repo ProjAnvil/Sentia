@@ -116,6 +116,9 @@ type volFeatureSeed struct {
 // volDefectSeed: FeatureKey is featMain / featShowcase / a volFeatures index.
 type volDefectSeed struct {
 	Title, Severity, EndStatus string
+	Description, Pre, Steps    string
+	Expected, Actual, Env      string
+	CaseNo                     int // one-based within the feature; zero for exploratory findings
 	FeatureKey                 int
 	Repo, Reason               string
 	Transitions                []string
@@ -137,6 +140,7 @@ type docCommentSeed struct {
 type volPipelineSeed struct {
 	FeatureKey, ShardIdx   int
 	Status, Stage, ErrText string
+	ServiceFile            string
 }
 
 type chatSessionSeed struct {
@@ -211,12 +215,15 @@ type seedContent struct {
 	gatePassComment  string // gate approve comment
 	rejectReason     string // B2 rejection for the gold auto-invest feature
 	reqRepoReasonFmt string // requirement_repo reason suffix
-	defectDescPrefix string // defect description prefix
+	defectDescFmt    string // summary, observed result and environment
 	exploreTitleFmt  string // exploration report heading
 	exploreLineFmt   string // exploration report line
 	kbSpecFinalFmt   string // knowledge title: finalized spec
 	kbReleaseFmt     string // knowledge title: release package
 	kbCaseSummaryFmt string // release_pkg case-execution footer
+	casePass         string
+	casePending      string
+	acceptanceFmt    string
 	testEnv          string // test-case runtime environment
 	dbDescExtSuffix  string // db design description extension suffix
 }

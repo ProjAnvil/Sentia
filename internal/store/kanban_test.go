@@ -1,7 +1,3 @@
-// kanban_test.go: store-layer tests for the group kanban boards (spec 2026-11-19-kanban-group-board)
-// — PM run staging (effective-run rules + aux columns + owner filter), Dev shard staging
-// (spec/plan/pipeline precedence + assignee filter), QA status mapping + mine matching,
-// and the per-column truncation cap. Same hand-built-DB rationale as feature_repos_test.go.
 package store
 
 import (
@@ -11,11 +7,10 @@ import (
 	"sentia/internal/model"
 )
 
-// openKanbanStore extends openSysReqGlobalStore with the workflow tables (PM board input).
 func openKanbanStore(t *testing.T) *Store {
 	t.Helper()
 	s := openSysReqGlobalStore(t)
-	if err := s.DB().AutoMigrate(&model.WorkflowRun{}, &model.WorkflowNode{}); err != nil {
+	if err := s.DB().AutoMigrate(&model.WorkflowRun{}, &model.WorkflowNode{}, &model.Release{}); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -130,33 +125,30 @@ func kanbanByColumn(cards []KanbanCard) map[string][]KanbanCard {
 	return out
 }
 
-func TestKanbanPMBoardStagesByEffectiveRun(t *testing.T) {
+func TestKanbanPMBoardStagesFeaturesNotWorkflowNodes(t *testing.T) {
 	s := openKanbanStore(t)
 	e := kanbanSeed(t, s)
+	if err := s.DB().Model(e.f1).Update("state", "in_test").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Create(&model.Requirement{Key: "BR0004", FeatureID: e.f1.ID, Title: "Second rule"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	extra := matFeature(t, s, e.p1, "Before decomposition", 0)
+	if err := s.DB().Model(extra).Updates(map[string]any{"state": "draft", "created_by": "Bob"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	cards, err := s.KanbanPMBoard([]int64{e.p1.ID}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	byCol := kanbanByColumn(cards)
-	if len(byCol["B1"]) != 1 || byCol["B1"][0].Key != "BR0001" {
-		t.Fatalf("BR0001 should stage on B1, got %+v", byCol["B1"])
-	}
-	if got := byCol["B1"][0].Meta.Badge; got != "waiting_gate" {
-		t.Fatalf("BR0001 badge = %q, want waiting_gate", got)
-	}
-	if len(byCol["no_run"]) != 1 || byCol["no_run"][0].Key != "BR0002" {
-		t.Fatalf("BR0002 should stage on no_run, got %+v", byCol["no_run"])
-	}
-	// f3: done trunk loses to the newer active branch at B4.
-	if len(byCol["B4"]) != 1 || byCol["B4"][0].Key != "BR0003" {
-		t.Fatalf("BR0003 should stage on B4 via the active branch run, got %+v", byCol["B4"])
-	}
-	if got := byCol["B4"][0].Meta.RunKey; got != "WR0003" {
-		t.Fatalf("BR0003 run_key = %q, want WR0003", got)
+	if len(cards) != 4 || len(byCol["testing"]) != 1 || byCol["testing"][0].Key != "F0001" {
+		t.Fatalf("expected one card per product requirement, got %+v", byCol)
 	}
 	// Route carries the nested key path.
-	if got := byCol["B1"][0].Route; got != "/projects/P0001/features/F0001" {
-		t.Fatalf("BR0001 route = %q", got)
+	if got := byCol["testing"][0].Route; got != "/projects/P0001/features/F0001" {
+		t.Fatalf("F0001 route = %q", got)
 	}
 	// mine filter (feature owner, name string): Alice owns f1/f3 only.
 	mine, err := s.KanbanPMBoard([]int64{e.p1.ID}, false, "Alice")
@@ -164,12 +156,35 @@ func TestKanbanPMBoardStagesByEffectiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range mine {
-		if c.Key == "BR0002" {
-			t.Fatal("mine=Alice must not include Bob's BR0002")
+		if c.Assignee != "Alice" {
+			t.Fatal("mine=Alice must not include Bob's features")
 		}
 	}
 	if len(mine) != 2 {
 		t.Fatalf("mine=Alice card count = %d, want 2", len(mine))
+	}
+}
+
+func TestKanbanDevManualAndAgentProgress(t *testing.T) {
+	for _, tc := range []struct {
+		state, pipeline, want string
+	}{
+		{"planned", "", "design"},
+		{"implementing", "", "design"},
+		{"in_test", "", "design"},
+		{"released", "", "design"},
+		{"planned", "success", "done"},
+		{"planned", "waiting_review", "development"},
+		{"planned", "failed", "development"},
+	} {
+		item := SysReqListItem{FeatureState: tc.state, LatestPipelineStatus: tc.pipeline, HasPlan: true, HasSpec: true}
+		item.DeliveryComplete = tc.pipeline == "success"
+		if tc.pipeline != "" {
+			item.LatestPipelineID = 1
+		}
+		if got := devColumn(item); got != tc.want {
+			t.Errorf("feature=%s pipeline=%s: got %s, want %s", tc.state, tc.pipeline, got, tc.want)
+		}
 	}
 }
 
@@ -181,17 +196,16 @@ func TestKanbanDevBoardShardProgression(t *testing.T) {
 		t.Fatal(err)
 	}
 	byCol := kanbanByColumn(cards)
-	if len(byCol["no_spec"]) != 1 || byCol["no_spec"][0].Key != "SR0001" {
-		t.Fatalf("SR0001 should stage on no_spec, got %+v", byCol["no_spec"])
+	if len(byCol["design"]) != 1 || byCol["design"][0].Key != "SR0001" {
+		t.Fatalf("expected SR0001 in design: %+v", byCol)
 	}
-	// srB has spec+plan and a coding pipeline → implementing, not plan.
-	if len(byCol["implementing"]) != 1 || byCol["implementing"][0].Key != "SR0002" {
-		t.Fatalf("SR0002 should stage on implementing, got %+v", byCol)
+	if len(byCol["development"]) != 1 || byCol["development"][0].Key != "SR0002" {
+		t.Fatalf("expected SR0002 in development: %+v", byCol)
 	}
-	if got := byCol["implementing"][0].Meta.RepoName; got != "payment" {
+	if got := byCol["development"][0].Meta.RepoName; got != "payment" {
 		t.Fatalf("SR0002 repo = %q, want payment", got)
 	}
-	if got := byCol["implementing"][0].Route; got != "/projects/P0001/features/F0001?tab=spec&sr=SR0002" {
+	if got := byCol["development"][0].Route; got != "/projects/P0001/features/F0001?tab=spec&sr=SR0002" {
 		t.Fatalf("SR0002 route = %q", got)
 	}
 	// mine by assignee id keeps only srB.
@@ -204,6 +218,40 @@ func TestKanbanDevBoardShardProgression(t *testing.T) {
 	}
 }
 
+func TestKanbanTestProgressByShard(t *testing.T) {
+	s := openKanbanStore(t)
+	e := kanbanSeed(t, s)
+	if err := s.DB().Model(&model.AgentPipeline{}).Where("system_requirement_id = ?", e.srB.ID).Update("status", "success").Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(stage string, total, passed, failed int) {
+		t.Helper()
+		cards, err := s.KanbanTestBoard([]int64{e.p1.ID}, false, 0)
+		if err != nil || len(cards) != 1 || cards[0].ColumnID != stage || cards[0].Meta.Total != total || cards[0].Meta.Passed != passed || cards[0].Meta.Failed != failed {
+			t.Fatalf("%s: %+v %v", stage, cards, err)
+		}
+	}
+	check("pending", 0, 0, 0)
+	tc := model.TestCase{FeatureID: e.f1.ID, SystemRequirementID: e.srB.ID, Title: "Boundary", Result: "fail"}
+	if err := s.DB().Create(&tc).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("testing", 1, 0, 1)
+	d := model.Defect{FeatureID: e.f1.ID, TestCaseID: tc.ID, Status: "fixed", Title: "Fixed"}
+	if err := s.DB().Create(&d).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("regression", 1, 0, 1)
+	if err := s.DB().Model(&tc).Update("result", "pass").Error; err != nil {
+		t.Fatal(err)
+	}
+	check("regression", 1, 1, 0)
+	if err := s.DB().Model(&d).Update("status", "verified").Error; err != nil {
+		t.Fatal(err)
+	}
+	check("passed", 1, 1, 0)
+}
+
 func TestKanbanQABoardStatusAndMine(t *testing.T) {
 	s := openKanbanStore(t)
 	e := kanbanSeed(t, s)
@@ -212,24 +260,43 @@ func TestKanbanQABoardStatusAndMine(t *testing.T) {
 		t.Fatal(err)
 	}
 	byCol := kanbanByColumn(cards)
-	for _, col := range []string{"open", "rejected", "wont_fix"} {
-		if len(byCol[col]) != 1 {
-			t.Fatalf("column %s = %+v, want exactly one card", col, byCol[col])
+	if len(byCol["open"]) != 2 || len(byCol["closed"]) != 1 {
+		t.Fatalf("unexpected defect stages: %+v", byCol)
+	}
+	for _, c := range byCol["open"] {
+		if c.Key == "DF0001" && (c.Meta.RejectReason != "cannot reproduce" || c.Route != "/projects/P0001/defects/DF0001") {
+			t.Fatalf("rejected card lost detail: %+v", c)
 		}
 	}
-	if got := byCol["rejected"][0].Meta.RejectReason; got != "cannot reproduce" {
-		t.Fatalf("rejected card reason = %q", got)
-	}
-	if got := byCol["rejected"][0].Route; got != "/projects/P0001/defects/DF0001" {
-		t.Fatalf("rejected card route = %q", got)
-	}
-	// mine matches created_by(name) OR assignee_id: Quinn hits both DF0001 (assignee+creator) and DF0003 (creator).
+
 	mine, err := s.KanbanQABoard([]int64{e.p1.ID}, false, "Quinn", e.qa.ID)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(mine) != 2 {
+		t.Fatalf("mine cards = %+v, want DF0001+DF0003: %v", mine, err)
 	}
-	if len(mine) != 2 {
-		t.Fatalf("mine cards = %d, want 2 (DF0001+DF0003)", len(mine))
+}
+
+func TestKanbanOpsReleaseScope(t *testing.T) {
+	s := openKanbanStore(t)
+	e := kanbanSeed(t, s)
+	for _, r := range []model.Release{
+		{FeatureID: e.f1.ID, Key: "RL0001", Status: "draft", Version: "v1"},
+		{FeatureID: e.f1.ID, Key: "RL0002", Status: "archived", Version: "v2"},
+		{FeatureID: e.q2.FeatureID, Key: "RL0003", Status: "archived", ProductionStatus: "pending", WebhookStatus: "failed: status 503"},
+	} {
+		if err := s.DB().Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	cards, err := s.KanbanOpsBoard([]int64{e.p1.ID}, false, "")
+	cols := kanbanByColumn(cards)
+	if err != nil || len(cols["preparing"]) != 2 || len(cols["pending_release"]) != 1 || !cols["pending_release"][0].Meta.Blocked || cols["pending_release"][0].Route != "/releases?release=RL0003" {
+		t.Fatalf("release stages: %+v %v", cols, err)
+	}
+	if cards, err := s.KanbanOpsBoard(nil, false, ""); err != nil || len(cards) != 0 {
+		t.Fatalf("empty scope: %+v %v", cards, err)
+	}
+	if cards, err := s.KanbanOpsBoard(nil, true, "Alice"); err != nil || len(cards) != 2 {
+		t.Fatalf("owner filter: %+v %v", cards, err)
 	}
 }
 

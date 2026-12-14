@@ -20,12 +20,13 @@ import { requirementLayerName } from '../../../ui/labels'
 import DeniedButton from '../../../ui/DeniedButton.vue'
 import { FeatureDetailKey } from '../useFeatureDetail'
 import SysreqModal from '../modals/SysreqModal.vue'
+import SysreqDelivery from '../SysreqDelivery.vue'
 
 const router = useRouter()
 const { t } = useI18n()
 const {
   fid, feature, sysreqs, requirements, specVersions, allRepos,
-  canWrite, deniedText, load, sysreqGroups, reqAmbiguity,
+  canWrite, canDeliver, deniedText, load, sysreqGroups, reqAmbiguity,
 } = inject(FeatureDetailKey)!
 
 // ---------- System-requirement entities (§9.3) ----------
@@ -134,6 +135,7 @@ defineExpose({ openCreate: openSysreq, generateDefaults, generating })
               </td>
               <td class="text-xs max-w-48 truncate" :title="sr.description">{{ sr.description || '—' }}</td>
               <td class="text-right whitespace-nowrap">
+                <SysreqDelivery :row="sr" :state="feature?.state" :allowed="canDeliver" @delivered="load" />
                 <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="openSysreq(sr)">{{ t('fd.edit') }}</DeniedButton>
                 <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="delSysreq(sr)">{{ t('fd.del') }}</DeniedButton>
               </td>

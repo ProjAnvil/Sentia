@@ -46,6 +46,11 @@ def main() -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="sentia-fixture-gen-") as tmp:
         data = Path(tmp) / "data"
+        # Keep regenerated demo DSNs paired with the existing test-only vault.
+        fixture_key = FIXTURES / "secret_key.b64"
+        if fixture_key.exists():
+            data.mkdir(mode=0o700)
+            (data / ".secret_key").write_bytes(base64.b64decode(fixture_key.read_text().strip(), validate=True))
         # --lang zhcn: the IT suite asserts the Chinese fixture world (demo i18n batch
         # 2026-11-19: `sentia demo` defaults to English content).
         r = subprocess.run([str(BIN), "demo", "--lang", "zhcn", "--data", str(data)],
@@ -89,8 +94,8 @@ def main() -> int:
         # Portability: repos.local_path / databases rows embed the generation-time
         # absolute path. Rewrite those prefixes to a placeholder the runner substitutes
         # with the real (project-local) home at seed time.
-        old_prefix = str(data)
-        ported = [ln.replace(old_prefix, "{{SENTIA_IT_HOME}}") for ln in lines]
+        old_prefix = str(data.resolve())
+        ported = [ln.replace(old_prefix, "{{SENTIA_IT_HOME}}").replace(str(data), "{{SENTIA_IT_HOME}}") for ln in lines]
         (FIXTURES / "sentia_fixture.sql").write_text(
             header + "\n".join(ported) + "\n", encoding="utf-8")
         # The buildable microservice workspaces + the per-service schema DBs the

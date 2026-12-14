@@ -279,6 +279,24 @@ func (s *Server) groupOfUser(u *model.User, g string) bool {
 	return false
 }
 
+func (s *Server) handleCompleteSystemRequirement(c *fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, "feature:write", s.projectOfSystemRequirement(id))
+	if err != nil {
+		return err
+	}
+	if err := s.St.CompleteSystemRequirement(id, u.Name, u.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errcode.FailWrap(c, err, errcode.SYSREQ_NOT_FOUND)
+		}
+		return s.conflictErr(c, err)
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
 // handleSystemRequirements lists the system requirements of a feature (with repo-name/item-title projections).
 func (s *Server) handleSystemRequirements(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
@@ -573,6 +591,41 @@ func (s *Server) handleNodeAssign(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
+func (s *Server) handleSubmitAcceptance(c *fiber.Ctx) error {
+	rid, err := idParam(c, "id")
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	run, err := s.St.GetRun(rid)
+	if err != nil {
+		return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
+	}
+	project := s.projectOfFeature(run.FeatureID)
+	u, err := s.requireProject(c, "gate:confirm", project)
+	if err != nil {
+		return err
+	}
+	if ids, all := s.scopeProjectList(c, project); !all && len(ids) == 0 {
+		return errcode.Fail(c, errcode.PERM_DENIED, "project membership required")
+	}
+	if !s.gateRoleAllowed(u, "product") && !s.gateRoleAllowed(u, "testing") {
+		return errcode.Fail(c, errcode.GATE_ROLE_REQUIRED, "B7", "product/testing")
+	}
+	var body struct {
+		Environment string `json:"environment"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return bodyErr(c, err)
+	}
+	if err := s.St.SubmitAcceptance(rid, body.Environment, u.Name, u.ID); err != nil {
+		if errors.Is(err, store.ErrGateNotWaiting) {
+			return errcode.FailWrap(c, err, errcode.GATE_NOT_WAITING, "B7")
+		}
+		return bodyErr(c, err)
+	}
+	return c.JSON(fiber.Map{"environment": strings.TrimSpace(body.Environment)})
+}
+
 func (s *Server) handleGateApprove(c *fiber.Ctx) error {
 	u, err := s.require(c, "gate:confirm")
 	if err != nil {
@@ -601,9 +654,8 @@ func (s *Server) handleGateApprove(c *fiber.Ctx) error {
 	}
 	s.touchGraph()
 	if node == "B8" {
-		// M4: after ops confirms, archive the A10 release record and fire the CI webhook.
-		if run, err := s.St.GetRun(rid); err == nil {
-			s.finalizeRelease(run.FeatureID)
+		if rel, err := s.St.ReleaseForRun(rid); err == nil {
+			s.finalizeRelease(rel)
 		}
 	}
 	return c.JSON(fiber.Map{"ok": true})

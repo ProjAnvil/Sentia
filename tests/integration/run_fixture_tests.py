@@ -263,12 +263,28 @@ def seed_virtual_home(home: Path, fresh: bool) -> None:
     key = base64.b64decode(FIXTURE_KEY.read_text().strip())
     (data / ".secret_key").write_bytes(key)
     os.chmod(data / ".secret_key", 0o600)
-    for sub in ("demo-repos", "demo-db"):
-        if not (data / sub).exists():
-            shutil.copytree(HERE / "fixtures" / sub, data / sub)
+    repos = data / "demo-repos"
+    if not repos.exists():
+        # Nested .git directories do not travel with a checkout of the SQL fixture.
+        shutil.copytree(HERE / "fixtures" / "demo-repos", repos, ignore=shutil.ignore_patterns(".git"))
+        for module in repos.glob("*/go.mod"):
+            repo = module.parent
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "user.name=Jiade Demo", "-c", "user.email=demo@jiade.local",
+                            "commit", "-q", "--no-gpg-sign", "-m", f"init: {repo.name}"], cwd=repo, check=True)
+    if not (data / "demo-db").exists():
+        shutil.copytree(HERE / "fixtures" / "demo-db", data / "demo-db")
     sql = FIXTURE_SQL.read_text(encoding="utf-8").replace("{{SENTIA_IT_HOME}}", str(data))
     conn = sqlite3.connect(data / "sentia.db")
     conn.executescript(sql)
+    # Restore the offline SCV layout from the same snapshot as the repo API.
+    for repo_id, kind, content in conn.execute("SELECT repo_id, kind, content FROM app_kb_docs"):
+        if kind not in {"README", "SUMMARY", "ARCHITECTURE", "FILE_INDEX"}:
+            raise ValueError(f"unexpected demo document kind: {kind}")
+        folder = data / "scv" / "analysis" / f"r{int(repo_id)}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{kind}.md").write_text(content, encoding="utf-8")
     conn.commit()
     conn.close()
 
@@ -511,11 +527,47 @@ def run_suite(base: str, env: dict[str, str], data_home: Path) -> None:
         nodes = {n["node_id"]: n for n in (body["data"] if isinstance(body["data"], list) else body["data"].get("items", []))}
         node = nodes.get(cur)
         if node and node.get("status") == "waiting_gate":
+            if cur == "B6":
+                st, shards = admin.get(f"/api/features/{flow_fid}/system-requirements")
+                eq(c, st, 200, "load delivery scope")
+                for shard in shards["data"]:
+                    st, _ = admin.post(f"/api/system-requirements/{shard['id']}/complete", {})
+                    eq(c, st, 200, f"deliver {shard['key']}")
+            if cur == "B7":
+                st, _ = admin.post(f"/api/runs/{rid}/acceptance", {"environment": "UAT-integration"})
+                eq(c, st, 200, "submit acceptance environment")
+            if cur == "B8":
+                st, releases = admin.get(f"/api/releases?feature_id={flow_fid}")
+                eq(c, st, 200, "load release draft")
+                rel = releases["data"][0]
+                checklist = {key: {"blank": True} for key in (
+                    "config", "network", "middleware", "cache_access", "database_access",
+                    "tables", "cache_data", "pre_scripts", "post_scripts")}
+                for key, value in {
+                    "version": rel["version"], "scope": "Isolated integration fixture",
+                    "owner": "Integration team", "window": "Test session only",
+                    "deploy": "Install to the isolated test instance",
+                    "observe": "Monitor the instance log until the test completes",
+                    "verify": "Read back the production confirmation",
+                    "rollback": "Restore the previous fixture",
+                }.items():
+                    checklist[key] = {"text": value}
+                st, _ = admin.put(f"/api/releases/{rel['id']}", {
+                    "release_note": rel["release_note"], "rollback_note": checklist["rollback"]["text"], "checklist": checklist})
+                eq(c, st, 200, "save release checklist")
             st, body = slow.post(f"/api/runs/{rid}/nodes/{cur}/approve", {"comment": "IT gate 通过"})
             if st != 200:
                 c.failed.append(f"approve {cur}: status {st} code {body.get('code') if isinstance(body, dict) else body}")
                 break
             approved.append(cur)
+            if cur == "B8":
+                st, feature = admin.get(f"/api/features/{flow_fid}")
+                eq(c, feature["data"]["state"], "accepted", "B8 cannot confirm production")
+                for status in ("deploying", "released"):
+                    st, _ = admin.post(f"/api/releases/{rel['id']}/production", {"status": status})
+                    eq(c, st, 200, f"production {status}")
+                st, feature = admin.get(f"/api/features/{flow_fid}")
+                eq(c, feature["data"]["state"], "released", "confirmed production")
             print(f"    gate {cur} approved (+{int(time.time() - _t0)}s this poll cycle)", flush=True)
         _t0 = time.time()
         time.sleep(2)

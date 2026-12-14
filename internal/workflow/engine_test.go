@@ -231,6 +231,49 @@ func TestB4NoShardHardErrors(t *testing.T) {
 	}
 }
 
+func TestB6IncompleteDeliveryKeepsGateWaiting(t *testing.T) {
+	e, st := newEngine(t)
+	f, _, _ := wfFixture(t, st, "pending delivery", true)
+	if _, err := st.GenerateDefaultSystemRequirements(f.ID, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AdvanceFeature(f.ID, "planned", "tester", 1); err != nil {
+		t.Fatal(err)
+	}
+	run := mustRun(t, st, f.ID)
+	if _, err := st.SetNodeStatus(run.ID, "B6", "waiting_gate", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRunStatus(run.ID, "waiting_gate", "B6"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ConfirmGate(t.Context(), run.ID, "B6", "ok", "tester", 1); err == nil {
+		t.Fatal("B6 skipped undelivered shards")
+	}
+	if n, err := st.GetNode(run.ID, "B6"); err != nil || n.Status != "waiting_gate" {
+		t.Fatalf("gate changed: %+v %v", n, err)
+	}
+	if r, err := st.GetRun(run.ID); err != nil || r.Status != "waiting_gate" {
+		t.Fatalf("run changed: %+v %v", r, err)
+	}
+	shards, err := st.ListSystemRequirements(f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sr := range shards {
+		if err := st.CompleteSystemRequirement(sr.ID, "tester", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late := &model.SystemRequirement{FeatureID: f.ID, RepoID: shards[0].RepoID, Title: "late requirement"}
+	if err := st.CreateSystemRequirement(late); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ConfirmGate(t.Context(), run.ID, "B6", "ok", "tester", 1); err == nil {
+		t.Fatal("B6 skipped a late requirement because parent was already in test")
+	}
+}
+
 // TestB6ShardedDualFill spec §9.4 e: a feature with system requirements produces test cases per shard,
 // dual-filling system_requirement_id and requirement_id for traceability (a shard without entry origin has req=0);
 // a feature without system requirements hard-errors (cases hang on shards only).

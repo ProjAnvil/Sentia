@@ -5,12 +5,158 @@
 package demo
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"sentia/internal/model"
 	"sentia/internal/store"
 )
+
+func TestSeedQualityDetails(t *testing.T) {
+	for _, lang := range []Lang{LangEN, LangZhCN} {
+		t.Run(string(lang), func(t *testing.T) {
+			st := seedLangWorld(t, lang)
+			releases, err := st.ListReleases(0, 0)
+			if err != nil || len(releases) != 6 {
+				t.Fatalf("release fixtures: %d, %v", len(releases), err)
+			}
+			for _, rel := range releases {
+				if err := rel.Checklist.Validate(); err != nil {
+					t.Errorf("release %s: %v", rel.Version, err)
+				}
+				if rel.StartedAt != nil && !rel.CreatedAt.Before(*rel.StartedAt) {
+					t.Errorf("release %s was created after deployment started", rel.Version)
+				}
+				if rel.Status == "archived" && (rel.ProductionStatus != "released" || rel.ReleasedAt == nil || rel.ReleasedBy == "") {
+					t.Errorf("missing production confirmation for %s", rel.Version)
+				}
+			}
+			cases, err := st.ListTestCases(0, 0)
+			if err != nil || len(cases) < 24 {
+				t.Fatalf("cases: %d, %v", len(cases), err)
+			}
+			byID := map[int64]model.TestCase{}
+			for _, c := range cases {
+				if c.RequirementTitle == "" || c.SystemRequirementTitle == "" || c.EnvRuntime == "" ||
+					c.Preconditions == "" || !strings.Contains(c.Steps, "\n3.") || c.Expected == "" ||
+					hasHan(c.Preconditions+c.Steps+c.Expected) != (lang == LangZhCN) {
+					t.Errorf("incomplete case %s", c.Title)
+				}
+				byID[c.ID] = c
+			}
+			var defects []model.Defect
+			if err := st.DB().Find(&defects).Error; err != nil || len(defects) < 8 {
+				t.Fatalf("defects: %d, %v", len(defects), err)
+			}
+			actual, env := "Actual:", "Environment:"
+			if lang == LangZhCN {
+				actual, env = "实际结果：", "环境："
+			}
+			linked := 0
+			for _, d := range defects {
+				if !strings.Contains(d.Description, actual) || !strings.Contains(d.Description, env) ||
+					!strings.Contains(d.Steps, "\n3.") || len(d.Preconditions) <= 1 || len(d.Expected) <= 1 ||
+					hasHan(d.Description+d.Steps+d.Preconditions+d.Expected) != (lang == LangZhCN) {
+					t.Errorf("incomplete defect %s", d.Title)
+				}
+				var sr model.SystemRequirement
+				q := st.DB().Where("feature_id = ? AND repo_id = ?", d.FeatureID, d.RepoID)
+				if d.TestCaseID != 0 {
+					linked++
+					c := byID[d.TestCaseID]
+					if c.FeatureID != d.FeatureID {
+						t.Errorf("unrelated case on %s", d.Title)
+					}
+					q = q.Where("id = ?", c.SystemRequirementID)
+				}
+				if err := q.First(&sr).Error; err != nil {
+					t.Errorf("missing shard for %s: %v", d.Title, err)
+				}
+			}
+			if linked < 5 {
+				t.Errorf("only %d defects trace to existing acceptance cases", linked)
+			}
+			var pipelines []model.AgentPipeline
+			if err := st.DB().Find(&pipelines).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range pipelines {
+				if !strings.HasPrefix(p.SpecSnapshot, "#") || p.SpecSnapshot == p.PlanSnapshot ||
+					(p.Status == "success" && p.PlanSnapshot == "") || strings.Contains(p.DiffStat, "/x.go") {
+					t.Errorf("pipeline %d lacks shard-specific documents or changes", p.ID)
+				}
+			}
+		})
+	}
+}
+
+func TestSeedDispatchReady(t *testing.T) {
+	for _, lang := range []Lang{LangEN, LangZhCN} {
+		t.Run(string(lang), func(t *testing.T) {
+			st := seedLangWorld(t, lang)
+			dev, err := st.GetUserByEmail("dev@jiade.demo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := st.ListSystemRequirementsGlobal(nil, true, "plan")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ready := map[string]bool{}
+			for _, row := range rows {
+				if row.AssigneeID != dev.ID || row.LatestPipelineID != 0 {
+					continue
+				}
+				f, err := st.GetFeature(row.FeatureID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if f.State != "planned" {
+					continue
+				}
+				ids, err := st.FeatureRepoIDs(f.ID)
+				if err != nil || !slices.Contains(ids, row.RepoID) || row.RequirementTitle == "" || row.LatestStatus != "final" {
+					t.Fatalf("incomplete assignment %+v: %v", row, err)
+				}
+				spec, _, err := st.LatestFinalSpecShard(f.ID, row.ID)
+				if err != nil || spec == "" {
+					t.Fatalf("%s spec: %v", row.RepoName, err)
+				}
+				plan, err := st.LatestPlan(f.ID, row.ID)
+				if err != nil || !strings.Contains(plan, "go test ./...") {
+					t.Fatalf("%s plan: %q %v", row.RepoName, plan, err)
+				}
+				cases, err := st.ListTestCases(f.ID, 0)
+				if err != nil || !slices.ContainsFunc(cases, func(c model.TestCase) bool {
+					return c.SystemRequirementID == row.ID && c.RequirementID == row.RequirementID && c.Result == ""
+				}) {
+					t.Fatalf("%s missing pending acceptance case: %v", row.RepoName, err)
+				}
+				if active, err := st.HasActivePipelineForRepo(row.RepoID, 0); err != nil || active != nil {
+					t.Fatalf("%s occupied: %v %v", row.RepoName, active, err)
+				}
+				repo, err := st.GetRepo(row.RepoID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out, err := exec.CommandContext(t.Context(), "git", "-C", repo.URL, "rev-parse", "--verify", repo.DefaultBranch+"^{commit}").CombinedOutput(); err != nil {
+					t.Errorf("%s baseline: %s %v", repo.Name, out, err)
+				}
+				ready[repo.Name] = true
+			}
+			for _, name := range []string{"payment", "core-banking", "risk", "reward", "wealth"} {
+				if !ready[name] {
+					t.Errorf("no dispatch-ready task for %s", name)
+				}
+			}
+		})
+	}
+}
 
 // demoRepoID resolves a demo repo id by name (repos are listed project-wide).
 func demoRepoID(t *testing.T, st *store.Store, name string) int64 {
@@ -32,6 +178,14 @@ func demoRepoID(t *testing.T, st *store.Store, name string) int64 {
 // file index feeding SUMMARY/ARCHITECTURE.
 func TestSeedPerceptionFixture(t *testing.T) {
 	st := seedDemo(t)
+	bases, err := st.ListProjectKBBases(demoFeature(t, st).ProjectID)
+	if err != nil || len(bases) != 1 || bases[0].Origin != "scv" {
+		t.Fatalf("want one project SCV base, got %+v: %v", bases, err)
+	}
+	var index model.KBIndex
+	if err := st.DB().First(&index, bases[0].IndexID).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	for _, name := range []string{"core-banking", "customer", "payment", "risk", "loan", "reward", "wealth"} {
 		repo, err := st.GetRepo(demoRepoID(t, st, name))
@@ -43,7 +197,17 @@ func TestSeedPerceptionFixture(t *testing.T) {
 			t.Fatalf("repo %s kb docs: %v", name, err)
 		}
 		kinds := map[string]string{}
+		home := filepath.Dir(filepath.Dir(repo.URL))
+		root, err := filepath.EvalSymlinks(filepath.Join(home, "scv", "analysis"))
+		if err != nil || root != index.RootPath {
+			t.Fatalf("expected demo analysis root %s, got %s: %v", root, index.RootPath, err)
+		}
 		for _, d := range docs {
+			path := filepath.Join(root, fmt.Sprintf("r%d", repo.ID), d.Kind+".md")
+			content, err := os.ReadFile(path)
+			if err != nil || string(content) != d.Content {
+				t.Fatalf("missing or mismatched project knowledge file %s: %v", path, err)
+			}
 			kinds[d.Kind] = d.Content
 		}
 		for _, kind := range []string{"README", "SUMMARY", "ARCHITECTURE", "FILE_INDEX"} {
@@ -127,7 +291,7 @@ func TestSeedDesignMaterialsFixture(t *testing.T) {
 
 // TestSeedVolumeFixture: the 2026-11-19 thickening pass floors — every sidebar page
 // carries 5+ rows, the two sprints exist, and the kanban board inputs are complete
-// (defect status set + run shape set). Counts verified against the seeded temp DB.
+// (defect status set + product stages). Counts verified against the seeded temp DB.
 func TestSeedVolumeFixture(t *testing.T) {
 	st := seedDemo(t)
 	type tc struct {
@@ -136,7 +300,10 @@ func TestSeedVolumeFixture(t *testing.T) {
 	}
 	cases := []tc{
 		{"sprints", `SELECT COUNT(*) FROM app_flow_sprints`, 2},
-		{"features", `SELECT COUNT(*) FROM app_flow_features`, 16},
+		{"features", `SELECT COUNT(*) FROM app_flow_features`, 17},
+		{"acceptance in progress", `SELECT COUNT(*) FROM app_flow_features f JOIN app_flow_runs r ON r.feature_id=f.id
+			JOIN app_flow_nodes n ON n.run_id=r.id AND n.node_id=r.current_node
+			WHERE f.state='in_test' AND r.status='waiting_gate' AND r.current_node='B7' AND n.status='waiting_gate' AND n.acceptance_env=''`, 1},
 		{"requirements", `SELECT COUNT(*) FROM app_flow_requirements`, 20},
 		{"system_requirements", `SELECT COUNT(*) FROM app_flow_system_requirements`, 15},
 		{"specs", `SELECT COUNT(*) FROM app_flow_specs`, 20},
@@ -161,15 +328,13 @@ func TestSeedVolumeFixture(t *testing.T) {
 			t.Fatalf("%s: want >= %d, got %d", c.name, c.want, got)
 		}
 	}
-	// Kanban run shapes: waiting at architect/testing/operations gates + paused + rejected
-	// + done coexist; the PM/DEV todo contract pins the original B1 run as the ONLY
-	// product/development waiting gate.
+	// PM has the original B1 review and the B7 environment handoff.
 	var productDevWaiting int64
 	if err := st.DB().Raw(`SELECT COUNT(*) FROM app_flow_runs r JOIN app_flow_nodes n ON n.run_id = r.id AND n.node_id = r.current_node
 	  WHERE r.status = 'waiting_gate' AND n.status = 'waiting_gate' AND n.gate_role IN ('product','development')`).Scan(&productDevWaiting).Error; err != nil {
 		t.Fatal(err)
 	}
-	if productDevWaiting != 1 {
-		t.Fatalf("product/development waiting gates = %d, want exactly 1 (dashboard e2e contract)", productDevWaiting)
+	if productDevWaiting != 2 {
+		t.Fatalf("product/development waiting gates = %d, want exactly 2 (dashboard e2e contract)", productDevWaiting)
 	}
 }

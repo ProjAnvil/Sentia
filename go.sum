@@ -138,6 +138,8 @@ github.com/projanvil/langchain-golang v0.16.2 h1:lgHlS3Kyvi7BtiDIjecHgNWZq5UwQZy
 github.com/projanvil/langchain-golang v0.16.2/go.mod h1:JGzZlwer2R1kcM5Ll6TFNbc5Z0txLBg1m/EEKmF0C/I=
 github.com/projanvil/langchain-golang/langgraph/checkpoint/sqlite v0.3.9 h1:Z+CDpe0WASrCGtljY7sZXVdAGKgAbwgJ4dJ9tOqdvbg=
 github.com/projanvil/langchain-golang/langgraph/checkpoint/sqlite v0.3.9/go.mod h1:vLE6QxCCi0qNcXndaE6rrnH3Y36rymmjZfGjcCXAjqg=
+github.com/projanvil/scv v0.15.1-0.20261213150637-e557c6b46209 h1:fH29Hh0N22nZEM6Q3FvfqLA7gH4k3tOcCOHVY1LaPVU=
+github.com/projanvil/scv v0.15.1-0.20261213150637-e557c6b46209/go.mod h1:d3w8lsGO3prNKKAUrxTPlz9/aqMffg4KaUUZreXSfXk=
 github.com/projanvil/scv/engine v0.14.4 h1:Rl3Sd9cu94jyghS8Y5K7xmILKaia6NE9QuRQT8XGtEU=
 github.com/projanvil/scv/engine v0.14.4/go.mod h1:tuzag0D8ZGArMcr0kEK+tuRRI4YcbgVF7cjraNfh9w4=
 github.com/projanvil/vectra v0.14.4 h1:M7HL4xwkUFE75yu6J/rAQVnpPkCdz6znXLOnQW5CguE=

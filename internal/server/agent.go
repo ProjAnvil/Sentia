@@ -362,8 +362,8 @@ func isBinary(b []byte) bool {
 
 // handleCreatePipeline creates and queues a pipeline. Validation chain: spec frozen -> feature status
 // in {planned,implementing} -> repo attached (B2) -> executor available; side effects: perceive repo
-// for its HEAD -> freeze spec/plan/plugin snapshot -> CreatePipeline -> AdvanceFeature
-// (planned->implementing, idempotent) -> audit pipeline.create.
+// for its HEAD -> freeze spec/plan/plugin snapshot -> DispatchPipeline
+// (atomic enqueue and planned->implementing) -> audit pipeline.create.
 // Shard era (spec §9.4 g): the spec/plan snapshot now references the frozen shard of a system
 // requirement under that repo — body.system_requirement_id names it explicitly, or the repo's unique
 // shard is auto-resolved; features without system requirements (legacy) keep the original feature-level full-spec path.
@@ -547,15 +547,8 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 		BudgetUSD:           budgetFromSettings(s.St.GetSetting(agent.SettingAgentMaxBudgetUSD)),
 		CreatedBy:           u.Name,
 	}
-	if err := s.St.CreatePipeline(p); err != nil {
-		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	// planned->implementing (idempotent: no-op when already implementing); failure does not roll back
-	// the pipeline (the queue entry stays valid). Coded exit: compound success — the pipeline row is
-	// already queued, so the advance failure is a server-side partial failure:
-	// 500 PIPELINE_STAGE_ADVANCE_FAILED per spec 3.2 (was a bare 409).
-	if err := s.St.AdvanceFeature(body.FeatureID, "implementing", u.Name, u.ID); err != nil {
-		return errcode.FailWrap(c, err, errcode.PIPELINE_STAGE_ADVANCE_FAILED, err)
+	if err := s.St.DispatchPipeline(p, u.Name, u.ID); err != nil {
+		return s.conflictErr(c, err)
 	}
 	s.St.Audit(u.ID, u.Name, "pipeline.create", "pipeline", p.ID,
 		fmt.Sprintf("feature=%d repo=%d system_requirement=%d executor=%s branch=%s spec=v%d budget=%.2f",
@@ -739,14 +732,7 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// handlePipelineReview: manual review gate: approve -> pipeline success + feature advances
-// to in_test; reject -> pipeline terminal rejected (re-run = new pipeline, history kept).
-//
-// Ordering (Review before Advance): ReviewPipeline's guard (waiting_review
-// only) is a strict conditional update, while AdvanceFeature is idempotent and lenient (no-op when
-// already in_test) — commit the human verdict first, then advance the state; the remaining failure
-// window is only "Review committed but feature not advanced", which a manual advance can fix; the
-// reverse order could leave the feature in_test with an unapproved pipeline — a worse inconsistency.
+// Only the last required delivery advances the feature; sibling shards remain dispatchable.
 func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 	u, err := s.require(c, "entity:write")
 	if err != nil {
@@ -766,11 +752,7 @@ func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 	if !body.Approve && strings.TrimSpace(body.Comment) == "" {
 		return bodyErr(c, errors.New("rejection requires a comment"))
 	}
-	p, err := s.St.GetPipeline(id)
-	if err != nil {
-		return pipelineErr(c, err)
-	}
-	if err := s.St.ReviewPipeline(id, body.Approve, body.Comment, u.Name); err != nil {
+	if err := s.St.ReviewPipelineDelivery(id, body.Approve, body.Comment, u.Name, u.ID); err != nil {
 		return s.conflictErr(c, err)
 	}
 	if body.Approve {
@@ -780,12 +762,6 @@ func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 		// drafts and need human confirmation (review decision D1).
 		if s.St.AgentAutoReviewEnabled() {
 			s.St.Audit(u.ID, u.Name, "pipeline.review.auto_review.requested", "pipeline", id, "")
-		}
-		if err := s.St.AdvanceFeature(p.FeatureID, "in_test", u.Name, u.ID); err != nil {
-			// Coded exit: compound success — the review verdict is committed, only
-			// the feature advance failed: 500 PIPELINE_STAGE_ADVANCE_FAILED per
-			// spec 3.2 (was a bare 409).
-			return errcode.FailWrap(c, err, errcode.PIPELINE_STAGE_ADVANCE_FAILED, err)
 		}
 	}
 	verdict := "approve"
@@ -844,7 +820,7 @@ func (s *Server) conflictErr(c *fiber.Ctx, err error) error {
 		// Coded exit: keep the errors.Is branch during migration (spec 4.4).
 		return errcode.FailWrap(c, err, errcode.PIPELINE_NOT_FOUND)
 	}
-	if errors.Is(err, store.ErrPipelineStateInvalid) {
+	if errors.Is(err, store.ErrPipelineStateInvalid) || errors.Is(err, store.ErrFeatureStateInvalid) {
 		// Sentinel decode: code/status from the registry binding, message
 		// from the store guard's English wording.
 		return errcode.Respond(c, err)

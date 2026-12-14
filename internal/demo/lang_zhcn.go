@@ -913,11 +913,21 @@ risk 侧三步走：事件消费与工单落库 → 审批结论回调 → 对�
 | 合计 | 8 |`},
 	},
 	showcaseCases: []caseSeed{
-		{ReqIdx: 0, ShardIdx: 0, Title: "[P1][US1] 转账限额校验 — 单笔未超限放行", Pre: "Given 客户单笔限额 50 万", Steps: "When 转账 30 万", Expected: "Then 转账正常发起", Result: "pass"},
-		{ReqIdx: 0, ShardIdx: 0, Title: "[P2][US1] 转账限额校验 — 单笔超限转人工", Pre: "Given 客户单笔限额 50 万", Steps: "When 转账 60 万", Expected: "Then 生成人工审核工单，支付挂起", Result: "pass"},
-		{ReqIdx: 0, ShardIdx: 1, Title: "[P1][US1] 超限人工审核 — 拒绝后终止支付", Pre: "Given 存在待审核超限工单", Steps: "When 审核员拒绝", Expected: "Then 支付终止并通知客户", Result: "pass"},
-		{ReqIdx: 1, ShardIdx: 2, Title: "[P1][US2] 限额参数配置 — 变更次日生效", Pre: "Given 金卡客户日累计限额 100 万", Steps: "When 调整为 200 万当日转账", Expected: "Then 当日仍按 100 万校验，次日按 200 万", Result: "pass"},
-		{ReqIdx: 1, ShardIdx: 2, Title: "[P2][US2] 限额参数配置 — 等级缺失回退默认", Pre: "Given 客户等级字段为空", Steps: "When 查询限额", Expected: "Then 回退普通客户默认限额并告警", Result: ""},
+		{Title: "[P1][US1] 转账限额校验 — 单笔未超限放行", Pre: "金卡客户单笔限额 50 万元、日限额 100 万元，当日已转 20 万元，余额充足。",
+			Steps:    "1. 查询客户当日限额和已用额度。\n2. 向行内收款人转账 30 万元。\n3. 按转账号查询状态、累计额度和审核队列。",
+			Expected: "转账成功，日累计为 50 万元，未产生审核工单。", Result: "pass"},
+		{Title: "[P2][US1] 转账限额校验 — 单笔超限转人工", Pre: "单笔限额 50 万元，日剩余额度 100 万元，账户余额 80 万元，无特殊豁免。",
+			Steps:    "1. 记录转出账户余额。\n2. 提交 60 万元行内转账。\n3. 核对审核工单的原因、关联转账号及扣账流水。",
+			Expected: "单笔超限产生一张审核单，支付挂起，审核前不扣账。", Result: "pass"},
+		{ShardIdx: 1, Title: "[P1][US1] 超限人工审核 — 拒绝后终止支付", Pre: "60 万元超限转账已挂起，审核员有待办，测试客户可接收通知。",
+			Steps:    "1. 按转账号打开审核单。\n2. 填写拒绝理由并提交，等待回调。\n3. 核对转账终态、借方流水和客户通知。",
+			Expected: "审核单记录拒绝理由，转账终止，未发生扣款，客户收到一次拒绝通知。", Result: "pass"},
+		{ReqIdx: 1, ShardIdx: 2, Title: "[P1][US2] 限额参数配置 — 变更次日生效", Pre: "金卡日限额 100 万元，单笔 50 万元，测试时钟可跨日，已有配置员权限。",
+			Steps:    "1. 将金卡日限额调整为 200 万元并保存。\n2. 当日模拟已用 80 万元，再校验 30 万元转账。\n3. 次日重建相同用量，重复校验。",
+			Expected: "当日仍按 100 万元转审核；次日按 200 万元放行，单笔限额不变。", Result: "pass"},
+		{ReqIdx: 1, ShardIdx: 2, Title: "[P2][US2] 限额参数配置 — 等级缺失回退默认", Pre: "客户等级为空且开启免打扰，普通等级已配置单笔及日限额，告警接收器为空。",
+			Steps:    "1. 读取普通客户两项默认值。\n2. 查询缺少等级的客户限额。\n3. 比较返回值并检查内部告警及外发通知。",
+			Expected: "两项均回退至普通等级，内部记录等级缺失告警，不向客户发送短信。"},
 	},
 	showcaseExploration: "# 探索报告：行内转账限额管理\n\n- payment：transfers 表已有 amount/status；无限额表，需新增。\n- risk：review_orders 缺事件消费入口；authorizations 可复用。\n- customer：kyc_level 已有；限额配置需快照表支持次日生效。\n- 接口变更：payment +1（校验切面内部）、customer +2。",
 	showcaseAcceptance:  "# 验收报告：系统需求 × 用例矩阵\n\n## 微服务 payment\n### 转账限额校验\n2/2 通过\n## 微服务 risk\n### 超限人工审核\n1/1 通过\n## 微服务 customer\n### 限额参数配置\n1/2（等级缺失回退待执行）\n\n未覆盖系统需求数：0",
@@ -986,7 +996,7 @@ risk 侧三步走：事件消费与工单落库 → 审批结论回调 → 对�
 
 ## 功能要求
 1. 单笔 ≥50 万的支付创建后进入人工复核工单，复核通过才继续扣账
-2. 复核工单 SLA 30 分钟，超时升级值班经理（TBD：升级渠道用电话还是 IM）
+2. 复核工单 SLA 30 分钟，超时由工单系统按值班配置通过电话或 IM 通知值班经理
 
 ## 验收标准
 - 超额支付生成工单且支付挂起
@@ -997,7 +1007,7 @@ risk 侧三步走：事件消费与工单落库 → 审批结论回调 → 对�
 			RelRollback:      "关闭 big_payment_review_enabled 开关直连扣账；工单数据保留。",
 			ArchiveKnowledge: true,
 			Reqs: []reqSeed{
-				{Title: "大额支付转人工复核", Desc: "单笔 50 万以上支付创建后生成复核工单，挂起扣账。", Ambiguity: "金额门槛按客户等级浮动还是统一 50 万，待监管口径确认", Repos: []string{"payment"}},
+				{Title: "大额支付转人工复核", Desc: "各等级客户统一按单笔 50 万元（含）触发复核，审批通过后才能扣账，拒绝即终止支付。", Repos: []string{"payment"}},
 				{Title: "复核工单 SLA 30 分钟", Desc: "工单 30 分钟未处理升级值班经理。", Repos: []string{"risk"}},
 			},
 			Shards: []shardSeed{
@@ -1088,7 +1098,7 @@ T-203 依赖 risk 回调契约；T-205 依赖值班通知通道。
 | Phase 1：拦截切面 + 工单落库 | 3 |
 | Phase 2：复核回调续跑 | 3 |
 | Phase 3：SLA 超时升级事件 | 2 |`, Pipeline: "success"},
-				{Repo: "risk", Title: "复核工单流转与回调", Desc: "risk 承接复核工单，审批结论回写 payment。", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "risk", Title: "复核工单流转与回调", Desc: "risk 承接复核工单，审批结论回写 payment。", Assignee: "dev2@jiade.demo",
 					Spec: `# 系统需求规格：复核工单流转（risk）
 
 **所属功能**：大额支付人工复核
@@ -1173,9 +1183,15 @@ T-212 依赖 payment 回调端点联调。
 | Phase 3：对账用例 | 2 |`, Pipeline: "success"},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] 大额支付人工复核 — 50 万整额触发工单", Pre: "Given 客户单笔无免复核额度", Steps: "When 支付 50 万", Expected: "Then 生成复核工单且支付挂起", Result: "pass"},
-				{Title: "[P2][US1] 大额支付人工复核 — 复核拒绝终止支付", Pre: "Given 存在待复核工单", Steps: "When 复核员拒绝", Expected: "Then 支付终止并通知客户", Result: "pass"},
-				{Title: "[P1][US1] 大额支付人工复核 — 49.9 万直接放行", Pre: "Given 客户普通等级", Steps: "When 支付 49.9 万", Expected: "Then 不生成工单，支付直连扣账", Result: "pass"},
+				{Title: "[P1][US1] 大额支付人工复核 — 50 万整额触发工单", Pre: "复核门槛 50 万元，客户无豁免，可用余额 120 万元，复核回调已接通。",
+					Steps:    "1. 创建 50 万元支付单。\n2. 审批前查看复核队列、支付状态和余额。\n3. 通过工单后核对支付流水。",
+					Expected: "触发一张复核单，审批前挂起不扣款，正常回调后仅扣一次，余额 70 万元。", Result: "pass"},
+				{ShardIdx: 1, Title: "[P2][US1] 大额支付人工复核 — 复核拒绝终止支付", Pre: "一笔 55 万元支付处于待复核状态，工单未超时，通知通道接入测试收件箱。",
+					Steps:    "1. 复核员按订单号领取工单。\n2. 填写拒绝理由并提交决定。\n3. 检查回调结果、账务流水与收件箱。",
+					Expected: "工单关闭，支付终止，未扣账，收到一条拒绝通知。", Result: "pass"},
+				{Title: "[P1][US1] 大额支付人工复核 — 49.9 万直接放行", Pre: "普通客户余额 60 万元，门槛 50 万元，模拟扣账通道正常。",
+					Steps:    "1. 创建 49.9 万元支付单。\n2. 等待扣账响应并重新查询订单。\n3. 核对工单队列和账户余额。",
+					Expected: "无需复核即完成一次扣账，余额为 10.1 万元，队列无该订单。", Result: "pass"},
 			},
 		},
 		{
@@ -1288,7 +1304,7 @@ T-222 依赖 core-banking 差异回流契约。
 | Phase 1：日批聚合任务 | 3 |
 | Phase 2：文件落对象存储 + 下载签名 | 3 |
 | Phase 3：重拉与对账用例 | 2 |`},
-				{Repo: "core-banking", Title: "对账差异标记与流水核对", Desc: "core-banking 流水与渠道订单核对，差异落补单。", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "core-banking", Title: "对账差异标记与流水核对", Desc: "core-banking 流水与渠道订单核对，差异落补单。", Assignee: "dev2@jiade.demo",
 					Spec: `# 系统需求规格：对账差异标记与流水核对（core-banking）
 
 **所属功能**：商户收单对账单下载
@@ -1373,8 +1389,12 @@ T-234 依赖 payment 文件生成批次；核对先于文件生成完成。
 | Phase 3：月度对账回溯 | 2 |`},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] 商户对账单 — T+1 文件按日生成", Pre: "Given 昨日有交易", Steps: "When 日批执行", Expected: "Then 07:00 前生成 CSV 可下载", Result: "pass"},
-				{Title: "[P1][US1] 商户对账单 — 金额不一致行打标", Pre: "Given 渠道金额与账务金额差 1 分", Steps: "When 对账执行", Expected: "Then 该行 amount_mismatch 打标并生成补单", Result: "pass"},
+				{Title: "[P1][US1] 商户对账单 — T+1 文件按日生成", Pre: "商户 M210 昨日入账 99 元和 200 元，今日另有一笔 10 元交易，已开通下载权限。",
+					Steps:    "1. 执行昨日业务日的 T+1 日批。\n2. 记录生成时间并按商户和日期下载 CSV。\n3. 核对表头、交易笔数和金额合计，再次下载比对。",
+					Expected: "07:00 前可下载，只有昨日两行，合计 299 元，两次内容一致。", Result: "pass"},
+				{ShardIdx: 1, Title: "[P1][US1] 商户对账单 — 金额不一致行打标", Pre: "同一订单渠道金额 100.00 元、账务金额 99.99 元，另备一笔金额一致的对照订单。",
+					Steps:    "1. 导入两笔渠道记录。\n2. 执行账务核对并读取差异行。\n3. 按订单号查询补单队列及差额。",
+					Expected: "仅差异行标记 amount_mismatch，产生一张差额 1 分的补单。", Result: "pass"},
 			},
 		},
 		// ---- Sprint B: in flight, the kanban matrix ----
@@ -1485,7 +1505,7 @@ T-243 依赖 reward 指令消费契约。
 | Phase 1：日批扫描与分级 | 3 |
 | Phase 2：提醒指令队列 | 3 |
 | Phase 3：扫描游标与重跑 | 2 |`, Pipeline: "success"},
-				{Repo: "reward", Title: "提醒渠道分发", Desc: "reward 侧渠道偏好解析与多渠道分发。", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "reward", Title: "提醒渠道分发", Desc: "reward 侧渠道偏好解析与多渠道分发。", Assignee: "dev2@jiade.demo",
 					Spec: `# 系统需求规格：提醒渠道分发（reward）
 
 **所属功能**：借据逾期提醒通知
@@ -1569,9 +1589,15 @@ T-251 依赖 loan 指令契约。
 | Phase 3：送达回执 | 2 |`},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] 逾期提醒 — M1 短信+推送双渠道", Pre: "Given 借据逾期 5 天且未设偏好", Steps: "When 日批执行", Expected: "Then 短信与推送各一条", Result: "pass"},
-				{Title: "[P1][US1] 逾期提醒 — M3 含欠费明细", Pre: "Given 借据逾期 95 天", Steps: "When 日批执行", Expected: "Then 提醒含欠费明细与还款链接", Result: "pass"},
-				{Title: "[P2][US2] 逾期提醒 — 免打扰降级站内信", Pre: "Given 客户设免打扰", Steps: "When 日批执行", Expected: "Then 不发短信，仅站内信", Result: ""},
+				{Title: "[P1][US1] 逾期提醒 — M1 短信+推送双渠道", Pre: "借据逾期 5 天且未还款，客户未配置渠道偏好，手机和推送设备均可达。",
+					Steps:    "1. 09:00 启动逾期日批。\n2. 按借据号核对分级指令。\n3. 对照短信和推送回执及送达时间。",
+					Expected: "命中 M1，10:00 前短信与推送各送达一条。", Result: "pass"},
+				{Title: "[P1][US1] 逾期提醒 — M3 含欠费明细", Pre: "借据已归入 M3，未还本金 1000 元、利息 30 元，测试客户可查看还款页。",
+					Steps:    "1. 运行逾期日批并找到该借据指令。\n2. 打开提醒核对本金和利息。\n3. 点击还款入口并核对借据号和应还合计。",
+					Expected: "明细分别为 1000 元和 30 元，链接指向同一借据，应还 1030 元。", Result: "pass"},
+				{ShardIdx: 1, Title: "[P2][US2] 逾期提醒 — 免打扰降级站内信", Pre: "一笔 M1 借据待提醒，客户已开启免打扰，三个渠道收件记录均为空。",
+					Steps:    "1. 运行当日日批。\n2. 按客户号查看渠道选择记录。\n3. 比对站内信、短信及推送投递数。",
+					Expected: "站内信保留一条该笔借据提醒，短信与推送均为零。"},
 			},
 		},
 		{
@@ -1638,7 +1664,7 @@ T-251 依赖 loan 指令契约。
 
 - 依赖净值缓存失效（同功能另一系统需求）保障净值新鲜度。`,
 					Pipeline: "failed", PipelineErr: "单测 2 处失败：净值舍入精度（4 位 vs 2 位）"},
-				{Repo: "wealth", Title: "净值缓存失效", Desc: "净值读缓存 600s + 日终重估主动失效。", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "wealth", Title: "净值缓存失效", Desc: "净值读缓存 600s + 日终重估主动失效。", Assignee: "dev2@jiade.demo",
 					Spec: `# 系统需求规格：净值缓存失效（wealth）
 
 **所属功能**：理财持仓收益展示
@@ -1845,7 +1871,7 @@ T-251 依赖 loan 指令契约。
 | Phase 2 | 4 |
 | Phase 3 | 2 |
 | 合计 | 9 |`, Pipeline: "coding"},
-				{Repo: "payment", Title: "展期扣款日调整", Desc: "payment 代扣协议扣款日同步更新。", Assignee: "dev2@jiade.demo",
+				{ReqIdx: 1, Repo: "payment", Title: "展期扣款日调整", Desc: "payment 代扣协议扣款日同步更新。", Assignee: "dev2@jiade.demo",
 					Spec: `# 系统需求规格：展期扣款日调整（payment）
 
 **所属功能**：信贷还款计划展期
@@ -1990,23 +2016,70 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 			PRD: `# 支付失败原因码治理（PRD）
 
 ## 背景
-支付失败原因码各渠道各说各话，客服与商户都看不懂。
+企业网银商户看到「交易失败」就重复提交。客服需要区分余额不足、授权拒绝和结果不明，又不能暴露内部规则。
 
 ## 功能要求
-1. 失败码字典统一：渠道码 → 平台标准码 → 用户文案 三级映射
-2. 未映射码降级为「其他」并落监控告警
+1. US1 仅对失败订单展示标准码和处理建议；结果不明先查单，禁止自动重扣。
+2. US2 核心按可用余额判断资金不足，冻结额不能用于支付。
+3. US3 授权拒绝只输出通用原因，超时不算拒绝。
+本期交付三个独立的 Go 服务方法，以固定输入联调，不接真实渠道、不改账务状态。
 
 ## 验收标准
-- 字典覆盖 ≥95% 渠道码
-- 商户侧可读文案 100% 输出`,
+- 回放 20 笔失败订单（12 笔 BAL_003、7 笔 RISK_DENIED、1 笔未知），已知码覆盖 95%，全部有文案。
+- 未知码标记告警，不回显渠道原文。若出现误导重试，撤回展示层变更。`,
 			EndState: "planned", RunMode: "waiting", RunNode: "B6",
 			Reqs: []reqSeed{
 				{Title: "失败码字典统一", Desc: "渠道码→标准码→文案三级映射与降级。", Repos: []string{"payment"}},
+				{Title: "可用余额预检", Desc: "冻结资金不参与支付，返回统一余额不足原因。", Repos: []string{"core-banking"}},
+				{Title: "授权原因脱敏", Desc: "区分拒绝与结果不明，隐藏规则和评分。", Repos: []string{"risk"}},
+			},
+			Shards: []shardSeed{
+				{Repo: "payment", Title: "商户失败原因与处理建议", Desc: "将核心和授权输出投影为商户提示。", Assignee: "dev@jiade.demo",
+					Spec: `# US1 · payment 失败结果契约
+SagaEngine.FailureAdvice(status, code string) 返回含 Code、Message 字符串及 Alert 布尔值的结构。非 failed 返回零值，不改变状态。
+## 映射
+- BAL_003 → BALANCE_INSUFFICIENT / 余额不足，请补足后重试
+- RISK_DENIED → DECLINED / 交易未获批准，请联系银行
+- 其余含空码 → OTHER / 其他，请先查询订单状态，Alert=true；已知码不告警。
+禁止透传输入、写账或调用重试。`,
+					Plan: `# payment · 实施与回退
+1. 在 internal/service/saga_test.go 用表驱动覆盖已知码、含敏感文本的未知码和 captured。
+2. 在 internal/service/saga.go 添加只读映射；由调用方消费告警标记。
+3. go test ./...；回放 12/7/1 样本，断言一次告警且无空文案。回退时撤销新方法及测试。`},
+				{ReqIdx: 1, Repo: "core-banking", Title: "扣款前可用额判定", Desc: "根据账户快照与有效冻结生成 BAL_003。", Assignee: "dev@jiade.demo",
+					Spec: `# US2 · core-banking 资金判定
+BalanceQueryService.CheckFunds(account domain.Account, holds []domain.Hold, amount int64) (string, error)。同币种最小货币单位，不使用浮点。
+仅减本账户 placed 冻结；逐笔扣减，超过剩余额时归零。可用额等于请求额通过（空码），不足返回 BAL_003。
+非正请求、负余额或负有效冻结返回错误。不得更改输入或写分录。`,
+					Plan: `# core-banking · 预检
+1. 对照 internal/domain/account.go、hold.go，在 internal/service/balance_query_test.go 固定余额 10000、冻结 2500。
+2. 在 internal/service/balance_query.go 实现只读检查，排除其他账户和已释放冻结，避免累计溢出。
+3. go test ./...；覆盖超额冻结、非法输入与重复调用。回退只撤销预检，不触及过账。`},
+				{ReqIdx: 2, Repo: "risk", Title: "授权结果对外投影", Desc: "将拒绝原因收敛为 RISK_DENIED，不暴露内部决策。", Assignee: "dev@jiade.demo",
+					Spec: `# US3 · risk 授权边界
+AuthorizationService.PublicCode(decision string) string：approve → 空码，deny → RISK_DENIED，timeout、空串或任何其他值 → UNKNOWN。
+UNKNOWN 由支付侧提示先查单；不得返回原文、记录评分或触发新的授权。`,
+					Plan: `# risk · 授权投影
+1. 在 internal/service/authorization_test.go 构造 approve、deny、timeout 和夹带规则编号的未知值。
+2. 在 internal/service/authorization.go 增加白名单映射，不引入网络依赖，不修改 ScoringService。
+3. go test ./...；断言输出仅为约定三值，未知值不能放行。回退时撤销投影方法。`},
 			},
 			Cases: []caseSeed{
-				{Title: "[P1][US1] 失败码治理 — 标准码映射查询", Pre: "Given 字典已配置", Steps: "When 查询渠道码 BAL_003", Expected: "Then 返回标准码 BALANCE_INSUFFICIENT 与文案", Result: ""},
-				{Title: "[P2][US1] 失败码治理 — 未映射码降级", Pre: "Given 渠道新增未知码", Steps: "When 查询该码", Expected: "Then 返回「其他」并触发告警", Result: ""},
-				{Title: "[P1][US2] 失败码治理 — 商户侧文案输出", Pre: "Given 商户拉取支付结果", Steps: "When 结果含失败码", Expected: "Then 响应携带可读文案字段", Result: ""},
+				{Title: "[P1][US1] 失败码治理 — 标准码映射查询", Pre: "准备 19 笔 failed 订单，其中 12 笔 BAL_003、7 笔 RISK_DENIED，告警计数为零。",
+					Steps:    "1. 逐笔调用 FailureAdvice。\n2. 按返回标准码统计数量并核对商户文案。\n3. 汇总 Alert 标志并比对订单原始状态。",
+					Expected: "12 笔 BALANCE_INSUFFICIENT 提示补足余额，7 笔 DECLINED 提示联系银行，均不告警、不改状态。"},
+				{Title: "[P2][US1] 失败码治理 — 未映射码降级", Pre: "准备 failed 订单，渠道返回未收录的 CHANNEL_X42，并备空码作为对照。",
+					Steps:    "1. 用未知码调用 FailureAdvice。\n2. 传入空码重试查询。\n3. 检查两次返回的 Code、Message、Alert 及自动重试记录。",
+					Expected: "均返回 OTHER，提示先查单，Alert=true；不回显原文，不触发支付重试。"},
+				{Title: "[P1][US1] 成功订单不提示失败", Pre: "订单已 captured，历史失败码为 BAL_003，已记录成功扣款流水。",
+					Steps:    "1. 读取订单当前状态。\n2. 携带历史码调用 FailureAdvice 两次。\n3. 核对提示、告警与原流水。",
+					Expected: "两次 Code 和 Message 均为空，Alert=false，订单和扣款流水不变。"},
+				{ShardIdx: 1, Title: "[P1][US2] 冻结边界", Pre: "账户 A 余额 10000 分，有效冻结 2500 分，另有已释放冻结 500 分及账户 B 的有效冻结 800 分。",
+					Steps:    "1. 保存账户与冻结快照。\n2. 用同一快照分别调用 CheckFunds 检查 7500 和 7501 分。\n3. 重复第一笔检查并比对快照。",
+					Expected: "7500 分两次均通过，7501 分返回 BAL_003，输入和账务流水不变。"},
+				{ShardIdx: 2, Title: "[P1][US3] 授权超时", Pre: "准备授权结果样本 approve、deny、timeout、空串和未知值 RULE_42，记录授权调用次数。",
+					Steps:    "1. 对批准和拒绝结果调用 PublicCode。\n2. 依次传入超时、空串和未知值。\n3. 比较返回码并核对授权调用次数。",
+					Expected: "批准返回空码，拒绝返回 RISK_DENIED，其余均为 UNKNOWN；无规则原文，不重新授权。"},
 			},
 		},
 		{
@@ -2025,11 +2098,17 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 - 大小写金额校验通过`,
 			EndState: "accepted", RunMode: "waiting", RunNode: "B8",
 			RelVersion:  "v2.1.0",
-			RelNote:     "Feature: 贷款结清证明自动开具 发布 v2.1.0（填写中）。自动 PDF + 电子签。",
+			RelNote:     "贷款结清证明 v2.1.0 候选版：按结清版本生成并签署 PDF。发布前须复验角位为零的金额大写，核对通过前保留人工开具。",
 			RelRollback: "关闭自动开具开关，回退人工工单。",
 			Reqs: []reqSeed{
 				{Title: "结清证明 PDF 电子签", Desc: "结清事件驱动 PDF 生成与电子签章。", Repos: []string{"loan"}},
 			},
+			Shards: []shardSeed{{Repo: "loan", Title: "结清事件幂等出证", Desc: "按借据和结清版本唯一出证。", Assignee: "dev2@jiade.demo",
+				Spec: "# 结清证明\n仅 settled 且未偿本金为零可出证；借据号和结清版本相同则复用原件。金额大小写不符时禁止签章。",
+				Plan: "# 出证流程\n在 internal/service 校验还款快照，按版本去重后调用签章适配器。go test ./... 验证重放与金额差异；超时转人工。"}},
+			Cases: []caseSeed{{Title: "重复结清通知", Pre: "借据 L207 已结清，未偿本金为零，结清金额 1200.50 元，签章模拟器调用次数为零。",
+				Steps:    "1. 发送 v1 结清事件并记录首次签章时间和证明编号。\n2. 重放同一版本并下载证明。\n3. 对比编号、金额大小写与签章次数。",
+				Expected: "5 分钟内可下载，编号一致，仅签章一次，数字 1200.50 与壹仟贰佰元伍角一致。", Result: "pass"}},
 		},
 		{
 			Title: "积分清零规则透明化", Month: 11, Day: 15, SprintB: true,
@@ -2045,10 +2124,16 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 ## 验收标准
 - 提醒送达率 ≥99%
 - 时间轴与账务口径一致`,
-			EndState: "in_test", RunMode: "running", RunNode: "B7",
+			EndState: "in_test", RunMode: "waiting", RunNode: "B7",
 			Reqs: []reqSeed{
 				{Title: "清零前 30 天提醒", Desc: "按过期批次三档提醒（30/7/1 天）。", Repos: []string{"reward"}},
 			},
+			Shards: []shardSeed{{Repo: "reward", Title: "积分过期提醒去重", Desc: "按批次计算剩余积分并分档提醒。", Assignee: "dev2@jiade.demo",
+				Spec: "# 过期提醒\n按上海自然日计算，剩余 30、7、1 天且未用积分大于零时通知。同客户、批次、档位仅发送一次，明细展示批次起止日。",
+				Plan: "# 分档日批\n在 internal/service 按批次汇总可用积分，用客户、批次和档位作为幂等键。go test ./... 覆盖跨年、重复日批和已用尽批次。"}},
+			Cases: []caseSeed{{Title: "跨年提醒去重", Pre: "批次 E7 发放 100 积分、已用 40 积分，次年 1 月 1 日过期，短信通道正常应答。",
+				Steps:    "1. 将上海业务日期设为 12 月 25 日。\n2. 连续运行两次过期日批。\n3. 按客户和批次核对发件记录、收件箱及积分时间轴。",
+				Expected: "仅一条 7 天提醒，短信和时间轴均显示剩余 60 积分及次年 1 月 1 日到期。", Result: "pass"}},
 		},
 		{
 			Title: "客户风险测评升级", Month: 11, Day: 16, SprintB: true,
@@ -2066,7 +2151,7 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 - 新问卷分数与等级映射正确`,
 			EndState: "draft", RunMode: "running", RunNode: "B2",
 			Reqs: []reqSeed{
-				{Title: "测评问卷版本化", Desc: "问卷版本管理与过渡期策略。", Repos: []string{"customer"}},
+				{Title: "测评问卷版本化", Desc: "记录问卷版本、得分和风险等级；过渡期内旧结果仅可购买等级不高于客户等级的低风险产品，过期须重新测评。", Repos: []string{"customer"}},
 			},
 		},
 		{
@@ -2085,7 +2170,7 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 - 试算表与账单实收一致`,
 			EndState: "draft", RunMode: "running", RunNode: "B3",
 			Reqs: []reqSeed{
-				{Title: "APR 展示口径", Desc: "IRR 口径近似折算年化利率展示。", Repos: []string{"core-banking"}},
+				{Title: "APR 展示口径", Desc: "按账单本金、各期还款日期与含手续费现金流计算 IRR，年化后保留两位小数；逐期费用之和须与账单实收一致。", Repos: []string{"core-banking"}},
 			},
 		},
 		{
@@ -2109,7 +2194,7 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 			},
 			Shards: []shardSeed{
 				{Repo: "customer", Title: "收款人名单核验", Desc: "customer 收款人档案与白名单核验。", Assignee: "dev2@jiade.demo"},
-				{Repo: "risk", Title: "制裁名单筛查接入", Desc: "risk 制裁名单服务接入与命中拦截。", Assignee: "dev2@jiade.demo"},
+				{ReqIdx: 1, Repo: "risk", Title: "制裁名单筛查接入", Desc: "risk 制裁名单服务接入与命中拦截。", Assignee: "dev2@jiade.demo"},
 			},
 		},
 		{
@@ -2128,7 +2213,7 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 - 份额 T+1 入持仓`,
 			EndState: "draft", RunMode: "rejected", RunNode: "B2",
 			Reqs: []reqSeed{
-				{Title: "定投扣款与失败重试", Desc: "计划日自动扣款，失败重试 2 次。", Repos: []string{"wealth"}},
+				{Title: "定投扣款与失败重试", Desc: "合规放行后按周或月执行，按计划号与扣款日去重；明确失败最多重试两次，成功后 T+1 合并份额。", Repos: []string{"wealth"}},
 			},
 		},
 		{
@@ -2147,7 +2232,7 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 - 走势图加载 <1s`,
 			EndState: "draft", RunMode: "none",
 			Reqs: []reqSeed{
-				{Title: "产品要素与持仓合并展示", Desc: "详情页三数据源聚合。", Repos: []string{"wealth", "customer"}},
+				{Title: "产品要素与持仓合并展示", Desc: "按产品号汇总期限、风险等级和最新净值，按当前客户展示确认份额；无持仓也可查看近 30 天走势。", Repos: []string{"wealth", "customer"}},
 			},
 		},
 		{
@@ -2166,32 +2251,117 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 - 混合支付金额计算正确`,
 			EndState: "draft", RunMode: "none",
 			Reqs: []reqSeed{
-				{Title: "积分抵扣与库存扣减", Desc: "混合支付与库存超卖防护。", Repos: []string{"reward"}},
+				{Title: "积分抵扣与库存扣减", Desc: "提交前列明消耗积分与现金差额，按订单预留库存；支付失败释放预留，最后一件商品并发兑换只能成功一单。", Repos: []string{"reward"}},
+			},
+		},
+		{
+			Title: "理财申购手续费积分试算", Month: 11, Day: 20, SprintB: true,
+			PRD: `# 理财申购手续费积分试算
+## 场景与范围
+客户在确认页看不到最终手续费，反复撤单。试点仅对人民币申购展示估算，既不扣积分也不发起交易。
+## 规则
+US1 积分服务按 100 积分抵 1 元，仅使用整百积分。US2 理财服务最多抵手续费的一半，向下取整元，不得抵本金。两端交换整数分。
+## 验收与退出
+399 积分、599 分手续费应显示抵 200 分、实付 399 分。积分不可用则显示原费并标记未试算，不能阻断下单。若试算与账单不符，关闭预览，原申购流程不变。`,
+			EndState: "planned", RunMode: "waiting", RunNode: "B6",
+			Reqs: []reqSeed{
+				{Title: "可兑换额度", Desc: "只读快照，保留不足整百的尾数。", Repos: []string{"reward"}},
+				{Title: "申购费用预览", Desc: "展示抵扣、实付和降级状态。", Repos: []string{"wealth"}},
+			},
+			Shards: []shardSeed{
+				{Repo: "reward", Title: "积分整百兑换报价", Desc: "以分返回可抵金额，不冻结积分。", Assignee: "dev@jiade.demo",
+					Spec: `# US1 · reward 报价
+EarningService.QuoteCents(a domain.PointsAccount) (int64, error) 返回 Balance/100*100 分。客户号为空或余额为负返回错误，余额不足 100 正常返回零。不得改变账户、写流水或发送事件。`,
+					Plan: `# reward · 报价实现
+1. 基于 internal/domain/points.go 在 internal/service/earning_test.go 编写 99、100、399 和负数用例。
+2. 在 internal/service/earning.go 校验快照并先除后乘；不依赖理财仓库。
+3. go test ./...；重复调用验证余额不变，回退时删除报价方法。`},
+				{ReqIdx: 1, Repo: "wealth", Title: "申购手续费半价上限", Desc: "仅以手续费为基数计算实付。", Assignee: "dev@jiade.demo",
+					Spec: `# US2 · wealth 费用明细
+OrderService.PreviewFee(fee int64, quote *int64) 返回 Discount、Due（整数分）、Estimated 及错误。nil 报价返回原费、零抵扣、Estimated=false。有效报价取 min(报价, fee/200*100)，Due=fee-Discount，Estimated=true。负数或报价非整百报错，不修改订单。`,
+					Plan: `# wealth · 试算实现
+1. 在 internal/service/order_test.go 用本地报价 300 分覆盖 599、600 分边界及 nil。
+2. 在 internal/service/order.go 新增纯计算方法，不请求积分服务，不触发申购。
+3. go test ./...；验证抵扣与实付之和等于原费。回退时移除预览，原订单逻辑不变。`},
+			},
+			Cases: []caseSeed{
+				{Title: "保留尾数", Pre: "有效客户账户余额为 399 积分，无在途兑换，已记录初始流水笔数。",
+					Steps:    "1. 读取积分账户快照。\n2. 对同一快照连续两次调用 QuoteCents。\n3. 比对报价、余额与流水笔数。",
+					Expected: "均报价 300 分，99 积分尾数不计价，余额仍为 399 积分且无新流水。"},
+				{Title: "兑换下限", Pre: "为同一有效客户准备余额分别为 99、100 和 -1 积分的独立快照。",
+					Steps:    "1. 用 99 积分快照调用 QuoteCents。\n2. 换用 100 积分快照。\n3. 传入负余额并核对错误与余额。",
+					Expected: "前两次分别返回 0 分和 100 分且无错误，负余额报错，快照均不变。"},
+				{ShardIdx: 1, Title: "半价取整", Pre: "人民币申购单未提交，本地积分报价为 300 分，手续费可切换为 599 或 600 分。",
+					Steps:    "1. 调用 PreviewFee 试算 599 分。\n2. 报价不变，改为 600 分再次试算。\n3. 核对抵扣与实付之和、试算标记及订单状态。",
+					Expected: "分别抵扣 200、300 分，实付 399、300 分；均标记已试算，不改本金、不提交订单。"},
+				{ShardIdx: 1, Title: "积分不可用", Pre: "申购手续费 600 分，模拟积分服务无报价，另备有效的零分报价。",
+					Steps:    "1. 用 nil 报价调用 PreviewFee。\n2. 换用零分报价再次调用。\n3. 比较 Estimated、实付金额及错误。",
+					Expected: "均零抵扣、实付 600 分且不报错；缺失报价标记未试算，零分报价标记已试算。"},
 			},
 		},
 	},
 
 	volDefects: []volDefectSeed{
-		{Title: "支付回调重复入账", Severity: "blocker", EndStatus: "open", FeatureKey: 5, Repo: "payment", Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo"},
-		{Title: "余额多币种小数位显示不一致", Severity: "minor", EndStatus: "open", FeatureKey: featMain, Repo: "core-banking", Reporter: "qa2@jiade.demo"},
+		{Title: "支付回调重复入账", Severity: "blocker", EndStatus: "open", FeatureKey: 0, Repo: "payment", Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo",
+			CaseNo: 1, Description: "大额支付复核通过后，回执超时引起的重复通知让同一笔付款再次扣账。",
+			Pre:      "付款账户可用 120 万元，订单 P501 金额 50 万元，已挂起待复核。回调模拟器可延迟应答。",
+			Steps:    "1. 审核通过 P501，记录决策号 R501。\n2. 首次扣账后延迟应答，让模拟器重送同一决策。\n3. 按订单号核对借方流水与可用余额。",
+			Expected: "同一决策只恢复支付一次，借方仅一笔 50 万元，余额 70 万元。",
+			Actual:   "P501 对应两笔不同流水号的 50 万元借记，可用余额仅余 20 万元。", Env: "预发 · payment v1.2.0 · risk 回调模拟器 / 核心账务沙箱"},
+		{Title: "余额多币种小数位显示不一致", Severity: "minor", EndStatus: "open", FeatureKey: featMain, Repo: "core-banking", Reporter: "qa2@jiade.demo",
+			Description: "缓存命中时外币余额丢失末尾零，企业网银同一账户刷新前后的显示精度不同。",
+			Pre:         "人民币、美元和港币测试户各有 120.50，无冻结；三个账户的余额缓存均为空。",
+			Steps:       "1. 分别查询三个账户的余额并保存响应。\n2. 在 300 秒内再次查询并确认缓存命中。\n3. 对比两轮 balance 和 available_balance 字符串。",
+			Expected:    "三种币种两轮均返回 120.50，余额和可用额均保留两位小数。",
+			Actual:      "第二轮美元和港币的可用额变为 120.5，人民币仍为 120.50。", Env: "联调 · core-banking v1.0.0 · Redis 余额缓存"},
 		{Title: "限额校验误拦日累计未超限转账", Severity: "major", EndStatus: "in_progress", FeatureKey: featShowcase, Repo: "payment", Transitions: []string{"in_progress"}, Reporter: "qa@jiade.demo", Assignee: "dev2@jiade.demo",
+			CaseNo: 1, Description: "上海时间跨日后的首笔转账仍占用昨日额度，客户被错误转入人工审核。",
+			Pre:      "金卡客户单笔限额 50 万元、日限额 100 万元，当日无流水，余额充足。",
+			Steps:    "1. 23:55 前完成两笔各 40 万元的行内转账。\n2. 次日 00:01 再发起 30 万元转账。\n3. 查看校验记录中的交易日、累计金额和工单。",
+			Expected: "新交易日累计 30 万元，未超任一限额，直接放行。",
+			Actual:   "校验沿用昨日 80 万元，累计值为 110 万元，新订单被挂起。", Env: "预发 · payment v1.1.0 · Asia/Shanghai 可控时钟",
 			Comments: []commentSeed{{AuthorEmail: "dev2@jiade.demo", Body: "当日累计窗口跨零点重置的边界问题，修复中。"}}},
 		{Title: "对账单 CSV 金额列错位", Severity: "major", EndStatus: "fixed", FeatureKey: 1, Repo: "payment", Transitions: []string{"in_progress", "fixed"}, Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo",
+			CaseNo: 1, Description: "带千分位的金额在商户日对账文件中被拆列，财务导入程序无法读取差异标记。",
+			Pre:      "商户 M210 昨日有 99.00 元和 1,234.56 元两笔已入账交易，渠道与账务金额一致。",
+			Steps:    "1. 运行 T+1 文件生成任务。\n2. 在商户门户按昨日日期下载原始 CSV。\n3. 用逗号分隔解析，比较每行字段数及金额后的差异列。",
+			Expected: "两行列数与表头一致，第二笔金额解析为 1234.56，差异列为空。",
+			Actual:   "修复前第二行多一列，金额被拆成 1 和 234.56，差异列右移。", Env: "预发 · payment v1.3.0 · UTF-8 CSV 导出",
 			Comments: []commentSeed{{AuthorEmail: "dev2@jiade.demo", Body: "千分位分隔符解析错误，已修复待验证。"}}},
 		{Title: "KYC 材料重复提交未幂等", Severity: "minor", EndStatus: "verified", FeatureKey: 10, Repo: "customer", Transitions: []string{"in_progress", "fixed", "verified"}, Reporter: "qa2@jiade.demo", Assignee: "dev2@jiade.demo",
+			Description: "首次收款人核验材料提交后页面未及时返回，重复提交产生两张人工核验单。",
+			Pre:         "收款人 B17 尚未核验，准备同一套模拟材料与申请号 K17，核验队列为空。",
+			Steps:       "1. 提交 K17 并延迟首个响应。\n2. 在首个响应返回前再次提交原申请。\n3. 按收款人和申请号查询核验队列。",
+			Expected:    "两次提交返回同一核验单，队列中只有一条待办。",
+			Actual:      "原版本生成两张待办；修复后重放 K17 仅保留一张，回归通过。", Env: "联调 · customer 现有收款人核验接口 · 模拟材料库",
 			Comments: []commentSeed{{AuthorEmail: "qa2@jiade.demo", Body: "回归通过，关闭。"}}},
 		{Title: "持仓收益夜间重估金额跳变", Severity: "major", EndStatus: "rejected", FeatureKey: 3, Repo: "wealth", Reason: "预期行为：日终重估窗口内收益滚动刷新，非缺陷；建议在页面加时间戳说明。", Transitions: []string{"rejected"}, Reporter: "qa2@jiade.demo",
+			Description: "日终批处理中，持仓份额不变但收益分两次更新，页面未标注重估进度。",
+			Pre:         "客户持有两只产品，当日无申赎，重估任务分两批发布净值。",
+			Steps:       "1. 23:49 记录持仓收益合计。\n2. 23:55 首批发布后刷新详情。\n3. 00:10 再查合计并与两只产品明细核对。",
+			Expected:    "按提报人理解，应在全部产品重估结束后一次展示新合计。",
+			Actual:      "合计由 120 元变为 135 元，再变为 142 元；每次均等于当时的明细之和。", Env: "联调 · wealth 持仓页 · 23:50–00:10 重估窗口",
 			Comments: []commentSeed{{AuthorEmail: "dev2@jiade.demo", Body: "重估窗口 23:50-00:10 属正常批处理，退回注册人确认。"}}},
 		{Title: "积分过期提醒短信重复两条", Severity: "minor", EndStatus: "wont_fix", FeatureKey: 7, Repo: "reward", Reason: "渠道侧重试机制导致，短信平台已修复重试策略，本系统不修。", Transitions: []string{"wont_fix"}, Reporter: "qa@jiade.demo",
+			CaseNo: 1, Description: "积分到期前七天，客户收到两条相同通知，需区分日批重跑与渠道重投。",
+			Pre:      "批次 E7 剩余 60 积分，1 月 1 日过期；测试号码开通短信，网关使用旧版重试策略。",
+			Steps:    "1. 12 月 25 日运行提醒日批。\n2. 首次送达后延迟网关回执至重试结束。\n3. 对照 reward 发件记录、网关投递记录与收件箱。",
+			Expected: "同一客户、批次和档位只送达一条 60 积分到期提醒。",
+			Actual:   "业务侧仅一条发送记录，网关同一消息号投递两次，手机收到两条短信。", Env: "预发 · reward 日批 · 短信网关联调通道",
 			Comments: []commentSeed{{AuthorEmail: "qa2@jiade.demo", Body: "与短信平台确认，渠道侧已修复。"}}},
-		{Title: "结清证明金额大小写不一致", Severity: "major", EndStatus: "open", FeatureKey: 6, Repo: "loan", Reporter: "qa2@jiade.demo"},
+		{Title: "结清证明金额大小写不一致", Severity: "major", EndStatus: "open", FeatureKey: 6, Repo: "loan", Reporter: "qa2@jiade.demo",
+			CaseNo: 1, Description: "结清金额角位为零时，大写金额漏掉分位，签章前的一致性检查未拦截。",
+			Pre:      "借据 L208 已结清，未偿本金为零，结清金额 1002.05 元，尚未签发证明。",
+			Steps:    "1. 发送 L208 的 v1 结清事件。\n2. 重放同一版本并下载返回的证明。\n3. 对照还款快照核验 PDF 两处金额和签章状态。",
+			Expected: "大写为壹仟零贰元零伍分，数字为 1002.05；不一致时禁止签章并转人工。",
+			Actual:   "两次取得同一份已签章 PDF，数字为 1002.05，大写却为壹仟零贰元整。", Env: "预发 · loan v2.1.0 候选版 · PDF 模板 / 模拟签章服务"},
 	},
 
 	volPipelines: []volPipelineSeed{
-		{FeatureKey: 0, ShardIdx: 0, Status: "success"},
-		{FeatureKey: 0, ShardIdx: 1, Status: "success"},
-		{FeatureKey: 2, ShardIdx: 0, Status: "success"},
-		{FeatureKey: 3, ShardIdx: 0, Status: "failed", ErrText: "单测 2 失败：净值舍入精度（4 位 vs 2 位）"},
+		{FeatureKey: 0, ShardIdx: 0, Status: "success", ServiceFile: "saga"},
+		{FeatureKey: 0, ShardIdx: 1, Status: "success", ServiceFile: "authorization"},
+		{FeatureKey: 2, ShardIdx: 0, Status: "success", ServiceFile: "overdue"},
+		{FeatureKey: 3, ShardIdx: 0, Status: "failed", ServiceFile: "pricing", ErrText: "单测 2 失败：净值舍入精度（4 位 vs 2 位）"},
 		{FeatureKey: 4, ShardIdx: 0, Status: "coding", Stage: "coding"},
 		{FeatureKey: 4, ShardIdx: 1, Status: "waiting_review", Stage: "reporting"},
 	},
@@ -2209,15 +2379,18 @@ deduction_agreements.next_due_date 并通知渠道方，保证后续代扣按新
 			}},
 	},
 
-	gatePassComment:  "demo 预置：通过",
+	gatePassComment:  "已核对本阶段交付范围及下游依赖，同意进入下一阶段。",
 	rejectReason:     "合规评估未通过：定投类目需先完成合规评审再立项",
-	reqRepoReasonFmt: "演示种子：需求条目关联 %s",
-	defectDescPrefix: "演示种子缺陷：",
+	reqRepoReasonFmt: "%s 负责以下业务范围：%s",
+	defectDescFmt:    "%s\n\n实际结果：%s\n\n环境：%s",
 	exploreTitleFmt:  "# 探索报告：%s\n\n",
-	exploreLineFmt:   "- %s：%s 相关模块已定位，改动面收敛。\n",
+	exploreLineFmt:   "- %s/internal/service · %s：%s\n",
 	kbSpecFinalFmt:   "[%s] spec 定稿 v%d",
 	kbReleaseFmt:     "[%s] 发布 %s",
-	kbCaseSummaryFmt: "\n\n## 用例执行\n- 通过 %d\n- 失败 0\n",
+	kbCaseSummaryFmt: "\n\n## 用例执行\n- 通过 %d\n- 待执行 %d\n- 失败 0\n",
+	casePass:         "通过",
+	casePending:      "待执行",
+	acceptanceFmt:    "# 验收记录：%s\n\n",
 	testEnv:          "预发",
 	dbDescExtSuffix:  "（版本规划 2 扩展：见新增表）",
 }

@@ -1,5 +1,5 @@
 // storageroot_test.go: the storage.dataDir setting (D7) — storageRoot() resolves the
-// effective root for every path-joining consumer (repos dir, scv home, materials.vg):
+// effective root for movable data (repos dir, materials.vg):
 // no setting = the startup DataDir (identical behavior, e2e constraint); a non-empty
 // ABSOLUTE setting wins; relative values fall back (filepath discipline, D8 — a relative
 // root would resolve against the process CWD). Per-use consumers re-read the setting on
@@ -68,8 +68,8 @@ func TestStorageRootDefaultsAndOverride(t *testing.T) {
 }
 
 // TestStorageRootHotSwap: after the setting changes, every per-use consumer lands under
-// the new root with no restart — the repo link (repoLocalPath through repoDir), the scv
-// structure home, and the vg path derivation (MaterialsGraphPath). The open graph is NOT
+// the new root with no restart — the repo link and the vg path derivation. SCV stays
+// pinned to the startup directory. The open graph is NOT
 // hot-swapped implicitly: it keeps saving under the old root until the explicit
 // reloadGraph, which re-derives the path from storageRoot() and re-targets the SAME graph
 // handle (holders — the chatbot bot, main's deferred Close — keep a working graph).
@@ -116,8 +116,8 @@ func TestStorageRootHotSwap(t *testing.T) {
 	if target, err := os.Readlink(linkB); err != nil || target != abs {
 		t.Fatalf("link %q -> %q, %v (want the absolutized original %q)", linkB, target, err, abs)
 	}
-	if home, _ := s.scvStructureHome(); home != filepath.Join(dirB, "scv") {
-		t.Fatalf("scv home after swap = %q, want %q", home, filepath.Join(dirB, "scv"))
+	if home, _ := s.scvStructureHome(); home != filepath.Join(dirA, "scv") {
+		t.Fatalf("scv home after swap = %q, want %q", home, filepath.Join(dirA, "scv"))
 	}
 	if got := MaterialsGraphPath(st, dirA); got != filepath.Join(dirB, "materials.vg") {
 		t.Fatalf("vg path after swap = %q, want %q (the derivation reads the setting, not the startup dir)", got, filepath.Join(dirB, "materials.vg"))

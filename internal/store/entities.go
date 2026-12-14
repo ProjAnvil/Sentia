@@ -868,6 +868,17 @@ func (s *Store) listFeaturesPage(projectIDs []int64, search, state string, page,
 // AdvanceFeature advances the state machine; an illegal transition returns an error and records an audit.
 // Idempotent: current state == target state returns directly (no audit written).
 func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error {
+	err := s.inKBTx(func(tx *gorm.DB) error {
+		return advanceFeatureTx(tx, id, to, byUser, userID)
+	})
+	if errors.Is(err, ErrFeatureStateInvalid) {
+		s.Audit(userID, byUser, "feature.state.rejected", "feature", id, err.Error())
+	}
+	return err
+}
+
+func advanceFeatureTx(tx *gorm.DB, id int64, to, byUser string, userID int64) error {
+	s := &Store{db: tx}
 	f, err := s.GetFeature(id)
 	if err != nil {
 		return err
@@ -876,20 +887,22 @@ func (s *Store) AdvanceFeature(id int64, to, byUser string, userID int64) error 
 		return nil
 	}
 	if !model.CanTransition(f.State, to) {
-		s.Audit(userID, byUser, "feature.state.rejected", "feature", id,
-			fmt.Sprintf("非法跳转 %s → %s", f.State, to))
 		return fmt.Errorf("feature state %s does not allow %s: %w", f.State, to, ErrFeatureStateInvalid)
+	}
+	// Guard every jump across testing, without retroactively blocking historical deliveries.
+	if model.CanTransition(f.State, "in_test") && (to == "in_test" || model.CanTransition("in_test", to)) {
+		if err := checkDelivery(tx, id); err != nil {
+			return err
+		}
 	}
 	from := f.State
 	// updated_at is stamped explicitly (UTC Now(), the UpdateFeature/TransitionDefect
 	// precedent): relying on GORM's auto-touch would store the local time zone's offset,
 	// and the paginated list's fixed updated_at DESC ordering compares stored strings —
 	// mixed offsets would misorder rows across zone boundaries.
-	if err := s.inKBTx(func(tx *gorm.DB) error {
-		res := tx.Model(&model.Feature{}).Where("id = ?", id).
-			Updates(map[string]any{"state": to, "updated_at": Now()})
-		return recordKBChangeForResult(tx, res, "feature", id, id, featureProjectID(tx, id))
-	}); err != nil {
+	res := tx.Model(&model.Feature{}).Where("id = ?", id).
+		Updates(map[string]any{"state": to, "updated_at": Now()})
+	if err := recordKBChangeForResult(tx, res, "feature", id, id, f.ProjectID); err != nil {
 		return err
 	}
 	s.Audit(userID, byUser, "feature.state", "feature", id, fmt.Sprintf("%s → %s", from, to))
@@ -959,9 +972,18 @@ func releaseFeatureID(tx *gorm.DB, id int64) int64 {
 
 func (s *Store) ArchiveRelease(id int64) error {
 	return s.inKBTx(func(tx *gorm.DB) error {
-		featureID := releaseFeatureID(tx, id)
-		res := tx.Model(&model.Release{}).Where("id = ?", id).Update("status", "archived")
-		return recordKBChangeForResult(tx, res, "release", id, featureID, featureProjectID(tx, featureID))
+		res := tx.Model(&model.Release{}).Where("id = ? AND status = 'draft'", id).Update("status", "archived")
+		if err := requireReleaseChange(res); err != nil {
+			return err
+		}
+		var rel model.Release
+		if err := tx.First(&rel, id).Error; err != nil {
+			return err
+		}
+		if err := rel.Checklist.Validate(); err != nil {
+			return err
+		}
+		return recordKBChange(tx, "release", id, rel.FeatureID, featureProjectID(tx, rel.FeatureID))
 	})
 }
 
@@ -1581,12 +1603,26 @@ func (s *Store) LatestShardDoc(srID int64, specs bool) (content string, version 
 }
 
 // UpdateRelease allows editing a release record before confirmation (B8 acceptance).
-func (s *Store) UpdateRelease(id int64, releaseNote, rollbackNote string) error {
+func (s *Store) UpdateRelease(id int64, releaseNote, rollbackNote string, checklist model.ReleaseChecklist) error {
 	return s.inKBTx(func(tx *gorm.DB) error {
+		changes := model.Release{ReleaseNote: releaseNote, RollbackNote: rollbackNote}
+		fields := []string{"release_note", "rollback_note"}
+		if checklist != nil {
+			changes.Checklist = checklist
+			changes.RollbackNote = checklist["rollback"].Text
+			fields = append(fields, "checklist")
+			if version := strings.TrimSpace(checklist["version"].Text); version != "" {
+				changes.Version = version
+				fields = append(fields, "version")
+			}
+		}
+		res := tx.Model(&model.Release{}).Where("id = ? AND status = 'draft' AND production_status = ''", id).
+			Select(fields).Updates(&changes)
+		if err := requireReleaseChange(res); err != nil {
+			return err
+		}
 		featureID := releaseFeatureID(tx, id)
-		res := tx.Model(&model.Release{}).Where("id = ?", id).
-			Updates(map[string]any{"release_note": releaseNote, "rollback_note": rollbackNote})
-		return recordKBChangeForResult(tx, res, "release", id, featureID, featureProjectID(tx, featureID))
+		return recordKBChange(tx, "release", id, featureID, featureProjectID(tx, featureID))
 	})
 }
 

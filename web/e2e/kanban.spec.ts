@@ -1,12 +1,9 @@
-// in-group multi-role board (/kanban, 2026-11-19-kanban-group-board spec): three-view column rendering,
-// card jump, mine-only, group-visible tabs. Demo seed precondition: the feature "corporate account balance query" has
-// run stops at the B1 gate (B1 parsing produces requirement items); SR has a finalized spec, no plan / no pipeline,
-// no defect seed; the QA case first creates an open defect via API, then asserts it lands in the column.
+// Role boards use business stages; detailed status lives on the linked entity.
 import { test, expect } from '@playwright/test'
 import { login, PM, DEV, QA, authHeaders, unwrap } from './helpers'
 
 test.describe('组内多角色看板（/kanban）', () => {
-  test('PM 视角：默认落 pm 板，B1 列有卡，点击卡片跳 feature 详情', async ({ page }) => {
+  test('PM 视角：按产品需求展示五个交付阶段，点击跳需求详情', async ({ page }) => {
     await login(page, PM)
     await page.goto('/kanban')
 
@@ -14,37 +11,34 @@ test.describe('组内多角色看板（/kanban）', () => {
     await expect(page.getByTestId('kanban-page')).toBeVisible()
     await expect(page.getByTestId('kanban-tab-dev')).toHaveCount(0)
 
-    // demo run stops at the B1 gate: the B1 column has at least one BR card.
-    const b1 = page.getByTestId('kanban-col-B1')
-    await expect(b1).toBeVisible()
-    await expect(b1.locator('[data-testid^="kanban-card-BR"]')).not.toHaveCount(0)
-
-    // card click -> feature detail at the nested key route.
-    const card = b1.locator('[data-testid^="kanban-card-BR"]').first()
+    await expect(page.locator('section > header > span:first-child')).toHaveText(['未启动', '开发', '测试', '环境验收', '发布完成'])
+    const card = page.getByTestId('kanban-col-development').locator('[data-testid^="kanban-card-F"]').first()
     await card.click()
     await expect(page).toHaveURL(/\/projects\/P\d+\/features\/F\d+/)
   })
 
-  test('DEV 视角：plan 列承载 demo 指派分片；「只看我的」滤掉未指派卡并回写 URL', async ({ page }) => {
+  test('DEV 视角：用设计、开发、已完成归类；只看我的保留已指派卡', async ({ page }) => {
     await login(page, DEV)
     await page.goto('/kanban')
 
     // the dev lead lands on the dev board by default and sees both dev+qa tabs (development also holds qa).
     await expect(page.getByTestId('kanban-tab-qa')).toBeVisible()
 
-    // demo has two shard types: balance-query shard (final spec, no plan, unclaimed) -> spec column;
-    // three showcase shards (spec+plan, assigned to the dev lead) -> plan column.
-    const specCol = page.getByTestId('kanban-col-spec')
-    await expect(specCol).toBeVisible()
-    await expect(specCol.locator('[data-testid^="kanban-card-SR"]')).not.toHaveCount(0)
-    const planCol = page.getByTestId('kanban-col-plan')
-    await expect(planCol.locator('[data-testid^="kanban-card-SR"]')).not.toHaveCount(0)
-
-    // check "mine only": the unclaimed spec column empties, the plan column assigned to self remains, and ?mine=1 is written back.
+    await expect(page.locator('section > header > span:first-child')).toHaveText(['设计', '开发', '已完成'])
+    const design = page.getByTestId('kanban-col-design')
+    await expect(design.getByTestId('kanban-card-SR0001')).toBeVisible()
     await page.getByTestId('kanban-mine').check()
     await expect(page).toHaveURL(/\/kanban\?view=dev&mine=1/)
-    await expect(specCol.locator('[data-testid^="kanban-card-SR"]')).toHaveCount(0)
-    await expect(planCol.locator('[data-testid^="kanban-card-SR"]')).not.toHaveCount(0)
+    await expect(design.getByTestId('kanban-card-SR0001')).toHaveCount(0)
+    await expect(design.locator('[data-testid^="kanban-card-SR"]')).not.toHaveCount(0)
+  })
+
+  test('运维视角：从发布准备打开版本详情', async ({ page }) => {
+    await login(page, { email: 'ops@jiade.demo', password: 'demo123' })
+    await page.goto('/kanban')
+    await expect(page.locator('section > header > span:first-child')).toHaveText(['发布准备', '待发布', '发布中', '已发布'])
+    await page.getByTestId('kanban-col-preparing').getByRole('button').first().click()
+    await expect(page).toHaveURL(/\/releases\?.*release=RL\d+/)
   })
 
   test('QA 视角：API 造 open 缺陷后落「待处理」列，卡片跳缺陷详情', async ({ page }) => {
@@ -69,7 +63,12 @@ test.describe('组内多角色看板（/kanban）', () => {
     expect(created.ok()).toBeTruthy()
 
     await page.goto('/kanban?view=qa')
+    await expect(page.locator('section > header > span:first-child')).toHaveText(['待测试', '测试中', '待回归', '已通过'])
+    await expect(page.getByTestId('kanban-col-passed').getByRole('button').first()).toContainText('通过')
+    await page.getByRole('button', { name: '缺陷', exact: true }).click()
+    await expect(page).toHaveURL(/defects=1/)
     const open = page.getByTestId('kanban-col-open')
+    await expect(page.locator('section > header > span:first-child')).toHaveText(['待处理', '修复中', '待验证', '已关闭'])
     await expect(open).toBeVisible()
     await expect(open.locator('[data-testid^="kanban-card-DF"]')).not.toHaveCount(0)
 

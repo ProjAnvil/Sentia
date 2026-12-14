@@ -23,6 +23,29 @@ func confirmGates(ctx context.Context, t *testing.T, e *Engine, runID int64, nod
 		if node, err := e.St.GetNode(runID, n); err != nil || node.Status != "waiting_gate" {
 			t.Fatalf("run should suspend at the %s gate: %+v %v", n, node, err)
 		}
+		if n == "B6" {
+			run, err := e.St.GetRun(runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shards, err := e.St.ListSystemRequirements(run.FeatureID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, sr := range shards {
+				if err := e.St.CompleteSystemRequirement(sr.ID, "tester", 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if n == "B7" {
+			if err := e.ConfirmGate(ctx, runID, n, "通过", "tester", 1); err == nil {
+				t.Fatal("B7 approved without an acceptance environment")
+			}
+			if err := e.St.SubmitAcceptance(runID, "UAT", "tester", 1); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := e.ConfirmGate(ctx, runID, n, "通过", "tester", 1); err != nil {
 			t.Fatalf("confirm %s gate: %v", n, err)
 		}
@@ -112,6 +135,42 @@ func TestB8ReleaseArchivesPackage(t *testing.T) {
 		t.Fatalf("B8 should produce 1 release record: got %d %v", len(rels), err)
 	}
 	rel := rels[0]
+	if err := st.ArchiveRelease(rel.ID); err == nil {
+		t.Fatal("incomplete draft archived")
+	}
+	if err := e.ConfirmGate(ctx, run.ID, "B8", "", "运维", 1); err == nil {
+		t.Fatal("incomplete B8 approved")
+	}
+	if node, _ := st.GetNode(run.ID, "B8"); node.Status != "waiting_gate" {
+		t.Fatalf("validation consumed gate: %+v", node)
+	}
+	if len(rel.Checklist) != len(model.ReleaseKeys) {
+		t.Fatalf("B8 draft missing checklist rows: %+v", rel.Checklist)
+	}
+	for _, key := range model.ReleaseKeys {
+		if rel.Checklist[key].Blank {
+			t.Fatalf("generation declared %q blank", key)
+		}
+		if rel.Checklist[key].Text == "" {
+			rel.Checklist[key] = model.ReleaseItem{Blank: true}
+		}
+	}
+	rel.Checklist["observe"] = model.ReleaseItem{Text: "Watch error rate for 4h"}
+	if err := st.UpdateRelease(rel.ID, rel.ReleaseNote, rel.RollbackNote, rel.Checklist); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ArchiveRelease(rel.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetReleaseWebhookStatus(rel.ID, "delivered"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ConfirmProduction(rel.ID, "deploying", "ops", 1); err == nil {
+		t.Fatal("archive or webhook bypassed B8")
+	}
+	if err := e.ConfirmGate(ctx, run.ID, "B8", "发布确认", "运维", 1); err != nil {
+		t.Fatal(err)
+	}
 	recs, err := st.ListKnowledgeRecords(f.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -131,8 +190,8 @@ func TestB8ReleaseArchivesPackage(t *testing.T) {
 	if !strings.Contains(pkg.Content, rel.ReleaseNote) {
 		t.Fatalf("content should contain ReleaseNote: %q", pkg.Content)
 	}
-	if !strings.Contains(pkg.Content, rel.RollbackNote) {
-		t.Fatalf("content should contain RollbackNote: %q", pkg.Content)
+	if !strings.Contains(pkg.Content, "Watch error rate for 4h") {
+		t.Fatalf("archive missing approved checklist: %q", pkg.Content)
 	}
 	if !strings.Contains(pkg.Content, "## 用例执行") || !strings.Contains(pkg.Content, "- 通过 ") || !strings.Contains(pkg.Content, "- 失败 ") {
 		t.Fatalf("content should contain the case-execution summary: %q", pkg.Content)
@@ -147,12 +206,29 @@ func TestB8ReleaseArchivesPackage(t *testing.T) {
 	if pkg.EmbedderVer != store.LocalEmbedderVersion {
 		t.Fatalf("EmbedderVer should be %s, got %q", store.LocalEmbedderVersion, pkg.EmbedderVer)
 	}
-	// Confirm the terminal gate: the run finishes.
-	if err := e.ConfirmGate(ctx, run.ID, "B8", "发布确认", "运维", 1); err != nil {
-		t.Fatal(err)
-	}
 	if r, err := st.GetRun(run.ID); err != nil || r.Status != "done" {
 		t.Fatalf("after B8 confirmation the run should finish: %+v %v", r, err)
+	}
+	if r, _ := st.LatestRelease(f.ID); r.ProductionStatus != "pending" {
+		t.Fatalf("expected pending, got %+v", r)
+	}
+	if err := st.ConfirmProduction(rel.ID, "released", "ops", 1); err == nil {
+		t.Fatal("skipped deployment start")
+	}
+	if err := st.ConfirmProduction(rel.ID, "deploying", "ops", 1); err != nil {
+		t.Fatal(err)
+	}
+	if feat, _ := st.GetFeature(f.ID); feat.State != "accepted" {
+		t.Fatalf("premature state %s", feat.State)
+	}
+	if err := st.ConfirmProduction(rel.ID, "released", "ops2", 2); err != nil {
+		t.Fatal(err)
+	}
+	if feat, _ := st.GetFeature(f.ID); feat.State != "released" {
+		t.Fatalf("state %s", feat.State)
+	}
+	if r, _ := st.LatestRelease(f.ID); r.StartedAt == nil || r.ReleasedAt == nil || r.StartedBy != "ops" || r.ReleasedBy != "ops2" {
+		t.Fatalf("missing production audit: %+v", r)
 	}
 }
 

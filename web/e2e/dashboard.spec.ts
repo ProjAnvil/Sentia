@@ -28,19 +28,22 @@ test.describe('仪表盘', () => {
     await expect(page.getByText(`代码库：${stats.repo_count}`)).toBeVisible()
   })
 
-  test('待我确认的审批：demo 的 B1 gate（产品组）对 pm 可见', async ({ page }) => {
+  test('待我确认的审批：产品组能处理 B1 评审和 B7 环境验收', async ({ page }) => {
     await login(page, PM)
-    // The demo feature "corporate account balance query" has a run stopped at the B1 gate with gate_role=product, so pm has exactly 1 todo
     const card = page.locator('.card:has-text("待我确认的审批")')
     await expect(card).toBeVisible()
-    await expect(card).toContainText('待我确认的审批（1）')
+    await expect(card).toContainText('待我确认的审批（2）')
+    await expect(card).toContainText('积分清零规则透明化')
     await expect(card.getByRole('button', { name: '对公账户余额查询' })).toBeVisible()
     // 2026-11-18 ruling: gate decisions live on /workflows — pending rows route there (waiting queue first)
-    await card.getByRole('button', { name: '去处理' }).click()
+    await card.getByRole('button', { name: '去处理' }).first().click()
     await expect(page).toHaveURL(/\/workflows$/)
     const row = page.locator('[data-testid="wf-run-row"]', { hasText: '对公账户余额查询' })
     await expect(row).toBeVisible()
     await expect(row.locator('[data-testid="wf-my-group"]')).toBeVisible()
+    const acceptance = page.locator('[data-testid="wf-run-row"]', { hasText: '积分清零规则透明化' })
+    await acceptance.locator('[data-testid^="wf-toggle-"]').click()
+    await expect(acceptance.getByRole('button', { name: '提交环境验收' })).toBeVisible()
   })
 
   test('待我确认的审批：非 gate 角色用户（dev/开发组）不渲染', async ({ page }) => {
