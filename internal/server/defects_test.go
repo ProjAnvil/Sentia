@@ -191,6 +191,12 @@ func TestDefectTransitionGuards(t *testing.T) {
 	errcode.RegisterSentinel(store.ErrDefectStateInvalid, errcode.DEFECT_STATE_INVALID)
 	f := defectFixture(t, st)
 	tester := materialsUser(t, st, "tester-defect@test.local", "testing")
+	// HTTP project-scoped writes require membership (conformance spec D1).
+	if u, err := st.UserBySession(tester); err == nil {
+		if err := st.SetProjectMember(f.ProjectID, u.ID, "member"); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// Illegal edge (skip-ahead): open -> verified = 409 DEFECT_STATE_INVALID, message carries from/to.
 	id := defectCreate(t, app, tester, f, "cart total drift", "major")

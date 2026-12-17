@@ -230,7 +230,7 @@ func pluginPageQuery(c *fiber.Ctx) (store.PageQuery, string, bool) {
 }
 
 func (s *Server) handleRefreshPluginRegistry(c *fiber.Ctx) error {
-	if _, err := s.require(c, "entity:write"); err != nil {
+	if _, err := s.require(c, "plugin:write"); err != nil {
 		return err
 	}
 	id, err := idParam(c, "id")
@@ -316,7 +316,7 @@ func (s *Server) handlePluginSummaries(c *fiber.Ctx) error {
 // (the slow clone) runs in the background; pending rows are disabled so the
 // agent runner never materializes a half-installed plugin.
 func (s *Server) handleInstallPlugin(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	u, err := s.require(c, "plugin:write")
 	if err != nil {
 		return err
 	}

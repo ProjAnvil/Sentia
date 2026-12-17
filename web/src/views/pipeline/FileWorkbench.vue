@@ -55,14 +55,15 @@
                 @click="view = m"
               >{{ t(`pd.fileView${VIEW_LABEL[m]}`) }}</button>
             </div>
-            <!-- Immersive mode (2026-11-22): the real Monaco engine, lazy chunk on first use -->
+            <!-- Monaco diff editor is the default; the button falls back to the
+                 lightweight line diff for quick scanning or slow connections. -->
             <button
               class="btn btn-xs"
               :class="immersive ? 'btn-secondary' : 'btn-ghost'"
               :aria-pressed="immersive"
-              :title="t('pd.fileImmersiveTitle')"
+              :title="immersive ? t('pd.fileTextDiffTitle') : t('pd.fileImmersiveTitle')"
               @click="immersive = !immersive"
-            >{{ t('pd.fileImmersive') }}</button>
+            >{{ immersive ? t('pd.fileTextDiff') : t('pd.fileImmersive') }}</button>
           </div>
         </div>
         <div class="p-3 flex-1 overflow-auto">
@@ -140,7 +141,7 @@ const body = ref<PipelineFileBody | null>(null)
 const loading = ref(false)
 const loadError = ref(false)
 const view = ref<'diff' | 'new' | 'old'>('diff')
-const immersive = ref(false)
+const immersive = ref(true)
 
 const VIEW_LABEL = { diff: 'Diff', new: 'New', old: 'Old' } as const
 

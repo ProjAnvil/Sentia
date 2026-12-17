@@ -103,6 +103,8 @@ export default {
   // both locale files share the exact same err.* key set.
   err: {
     AUTH_UNAUTHENTICATED: 'authentication required or session expired',
+    AUTH_TOKEN_EXPIRED: 'session expired, please sign in again',
+    AUTH_TOKEN_INVALID: 'invalid session, please sign in again',
     AUTH_INVALID_CREDENTIALS: 'invalid email or password',
     PERM_DENIED: 'permission denied',
     VALIDATION_INVALID_BODY: 'invalid request body',
@@ -388,6 +390,7 @@ export default {
     rejectLabel: 'Rejection comment (required)',
     rejectPromptTitle: 'Reject "{title}" (returns to the previous stage)',
     pause: 'Pause', resume: 'Resume',
+    forkFromGate: 'Fork from gate', forkCreatedToast: 'Fork created',
     pausedToast: 'Run {key} paused', resumedToast: 'Run {key} resumed',
     output: 'Stage output',
     gateComment: 'Review comment: {comment}',
@@ -460,6 +463,7 @@ export default {
     runningSummary: '{dur} elapsed · {file}',
     finishedSummary: '+{add} −{del} · {n} files · {time}',
     emptyGuide: 'No implementation runs yet — click "Start implementation" and pick a finalized system requirement.',
+    auditBtn: 'Audit changes',
   },
   // Unified docs browser (docs-unification 2026-11-20): one table+detail for BOTH doc categories —
   // system requirements (spec, /system-requirements) and tasks (plan, /tasks). A system requirement
@@ -726,6 +730,10 @@ export default {
     repoId: 'Repo',
     headSha: 'Result SHA',
     baseSha: 'Base SHA',
+    viewFeature: 'View feature',
+    viewRepo: 'View microservice',
+    viewPipeline: 'View pipeline run',
+    viewCase: 'View test case',
   },
   // Forum-style comment threads (ruling #3, 2026-11-20): the shared CommentThread
   // component on feature details and the docs DetailPanel (spec/plan keep distinct
@@ -1834,6 +1842,7 @@ export default {
     notFoundDesc: 'The pipeline may have been deleted, or the link is incorrect.',
     backToList: 'Back to pipelines',
     title: 'Pipeline {key}',
+    viewFeature: 'View feature {key}',
     liveTitle: 'Auto-refreshes every 5 seconds; pauses while in background and catches up on return',
     live: 'Live',
     pause: 'Pause',
@@ -1857,6 +1866,8 @@ export default {
     fileWriting: 'Writing',
     fileImmersive: 'Immersive',
     fileImmersiveTitle: 'Toggle the VSCode-style viewer (~2-3MB on first load)',
+    fileTextDiff: 'Text diff',
+    fileTextDiffTitle: 'Switch back to the lightweight line diff',
     fileViewDiff: 'Diff', fileViewNew: 'New file', fileViewOld: 'Old file',
     fileBinary: 'Binary file, no inline view',
     fileTruncated: 'Over 1MB, truncated',
@@ -2256,6 +2267,8 @@ export default {
     dashboard: 'Run health (last 7 days)', success: 'Success', avgDuration: 'Avg duration', p95Duration: 'P95 duration',
     events: 'Events', stop: 'Stop run', stopping: 'Stopping...', stopped: 'Stop requested',
     stale: 'Likely lost (no heartbeat after restart)', noRuns: 'No executions in this scope',
+    dispatchTitle: 'Agent dispatch ledger', dispatchHint: 'Which agent executed each lifecycle stage.',
+    dispatchStage: 'Stage', dispatchAgent: 'Agent', dispatchEmpty: 'No dispatches in this scope',
     refresh: 'Refresh', grantTitle: 'Access grants', grantHint: 'System admins grant global or project rights; project admins grant only inside projects they manage.',
     scope: 'Scope', global: 'Global', principal: 'Principal', role: 'Role', user: 'User',
     selectPrincipal: 'Select role or user', userId: 'User ID', read: 'View overview', stopRight: 'Stop executions',

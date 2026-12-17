@@ -206,8 +206,12 @@ async function readAssist(n: any) {
 // Pending rows route to /workflows (2026-11-18 ruling): gate decisions live on the
 // workflows page; its waiting queue sits at the top.
 const router = useRouter()
-function goPending(_p: any) {
-  router.push('/workflows')
+function goPending(p: any) {
+  const q: Record<string, string> = {}
+  if (p?.run_key) q.run = String(p.run_key)
+  else if (p?.run_id) q.run = String(p.run_id)
+  if (p?.node_id) q.node = String(p.node_id)
+  router.push({ path: '/workflows', query: q })
 }
 // Ordering stays server-side (longest waiting first); with n>5, grouped by gate_role
 const pendingGroups = computed(() => {

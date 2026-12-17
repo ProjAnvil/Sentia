@@ -285,7 +285,9 @@ type runListFlatRow struct {
 // page global list, ordered by run updated_at DESC (most recently active
 // first). Only status="waiting_gate" filters; any other value (including the
 // empty string) returns all runs — the caller's query string passes through.
-func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
+// ListAllRunsScoped applies the caller's project scope (from Server.scopeProjectList)
+// to the workflows-page run list. all=true keeps the org-wide view for sysadmins.
+func (s *Store) ListAllRunsScoped(status string, projectIDs []int64, all bool) ([]RunListRow, error) {
 	flat := []runListFlatRow{}
 	q := s.db.Table("app_flow_runs AS w").
 		Select(`w.id, w.key, w.feature_id, f.key AS feature_key, f.title AS feature_name,
@@ -296,6 +298,12 @@ func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 		Joins("JOIN app_flow_features f ON f.id = w.feature_id").
 		Joins("LEFT JOIN app_flow_nodes n ON n.run_id = w.id AND n.node_id = w.current_node").
 		Joins("LEFT JOIN sys_auth_users au ON au.id = n.assignee_id")
+	if !all {
+		if len(projectIDs) == 0 {
+			return []RunListRow{}, nil
+		}
+		q = q.Where("f.project_id IN ?", projectIDs)
+	}
 	if status == "waiting_gate" {
 		q = q.Where("w.status = ?", status)
 	}
@@ -318,6 +326,11 @@ func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// ListAllRuns is the org-wide form, kept for callers that have no HTTP scope.
+func (s *Store) ListAllRuns(status string) ([]RunListRow, error) {
+	return s.ListAllRunsScoped(status, nil, true)
 }
 
 func (s *Store) ListRunNodes(runID int64) ([]model.WorkflowNode, error) {
@@ -431,6 +444,7 @@ type PendingGateRow struct {
 	FeatureID    int64     `gorm:"column:feature_id"`
 	FeatureKey   string    `gorm:"column:feature_key"`
 	FeatureTitle string    `gorm:"column:feature_title"`
+	ProjectID    int64     `gorm:"column:project_id"`
 	UpdatedAt    time.Time `gorm:"column:updated_at"`
 }
 
@@ -438,13 +452,26 @@ type PendingGateRow struct {
 // is waiting_gate (runs actively paused by the user stay out of the todo); ordered by wait duration descending (longest
 // wait first). Repo attachments and wait duration are filled in by the caller (handler).
 func (s *Store) ListPendingGateNodes() ([]PendingGateRow, error) {
+	return s.ListPendingGateNodesScoped(nil, true)
+}
+
+// ListPendingGateNodesScoped narrows the human todo queue to the caller's
+// project scope. all=true keeps the org-wide view for sysadmins.
+func (s *Store) ListPendingGateNodesScoped(projectIDs []int64, all bool) ([]PendingGateRow, error) {
 	out := []PendingGateRow{}
-	err := s.db.Table("app_flow_nodes AS n").
-		Select("n.run_id, w.key AS run_key, n.node_id, n.step, n.title, n.gate_role, n.updated_at, w.feature_id, f.key AS feature_key, f.title AS feature_title").
+	q := s.db.Table("app_flow_nodes AS n").
+		Select("n.run_id, w.key AS run_key, n.node_id, n.step, n.title, n.gate_role, n.updated_at, w.feature_id, f.key AS feature_key, f.title AS feature_title, f.project_id").
 		Joins("JOIN app_flow_runs w ON w.id = n.run_id").
 		Joins("JOIN app_flow_features f ON f.id = w.feature_id").
 		Where("n.status = ? AND w.status = ?", "waiting_gate", "waiting_gate").
-		Order("n.updated_at ASC").Scan(&out).Error
+		Order("n.updated_at ASC")
+	if !all {
+		if len(projectIDs) == 0 {
+			return out, nil
+		}
+		q = q.Where("f.project_id IN ?", projectIDs)
+	}
+	err := q.Scan(&out).Error
 	return out, err
 }
 

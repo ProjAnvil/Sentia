@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        run: npm ci
+        working-directory: web
+      - name: Go build
+        run: go build ./...
+      - name: Go vet
+        run: go vet ./...
+      - name: Go tests
+        run: go test ./...
+      - name: Web typecheck
+        run: npm run typecheck
+        working-directory: web
+      - name: Web unit tests
+        run: npm run test:unit
+        working-directory: web
+      - name: Error-code lint
+        run: make lint-error-codes
+      - name: Web build
+        run: npm run build
+        working-directory: web

@@ -198,6 +198,9 @@ func (s *Server) handleGetRelease(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
+	if _, err := s.requireProject(c, "feature:read", s.projectOfRelease(id)); err != nil {
+		return err
+	}
 	rel, featureKey, projectKey, gerr := s.St.GetReleaseDetail(id)
 	if gerr != nil {
 		if errors.Is(gerr, gorm.ErrRecordNotFound) {
@@ -213,11 +216,11 @@ func (s *Server) handleGetRelease(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleUpdateRelease(c *fiber.Ctx) error {
-	u, err := s.require(c, "gate:confirm")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "gate:confirm", s.projectOfRelease(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	var body struct {
 		ReleaseNote  string                 `json:"release_note"`
 		RollbackNote string                 `json:"rollback_note"`
@@ -282,6 +285,13 @@ func (s *Server) handlePutSetting(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&body); err != nil || body.Key == "" {
 		return bodyErr(c, errors.New("key must not be empty"))
+	}
+	// The auth.* family owns the JWT signing key and token policy. A generic
+	// settings write would let an admin replace the key and invalidate (or
+	// forge) every live session.
+	if strings.HasPrefix(body.Key, "auth.") {
+		return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+			"auth.* settings are managed by the authentication component")
 	}
 	// kb.* keys are engine settings with their own gates: system defaults are
 	// admin-only and project overrides require kb:write. A generic settings PUT

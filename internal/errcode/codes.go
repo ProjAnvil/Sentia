@@ -42,6 +42,8 @@ const (
 	INTERNAL_ERROR           Code = "INTERNAL_ERROR"
 	UPSTREAM_UNAVAILABLE     Code = "UPSTREAM_UNAVAILABLE"
 	AUTH_UNAUTHENTICATED     Code = "AUTH_UNAUTHENTICATED"
+	AUTH_TOKEN_EXPIRED       Code = "AUTH_TOKEN_EXPIRED"
+	AUTH_TOKEN_INVALID       Code = "AUTH_TOKEN_INVALID"
 	AUTH_INVALID_CREDENTIALS Code = "AUTH_INVALID_CREDENTIALS"
 	PERM_DENIED              Code = "PERM_DENIED"
 	VALIDATION_INVALID_BODY  Code = "VALIDATION_INVALID_BODY"
@@ -216,6 +218,11 @@ func init() {
 
 	// server.go:475; store/auth.go:180(session expired).
 	Register(AUTH_UNAUTHENTICATED, 401, "authentication required or session expired")
+
+	// JWT lifetime / validity failures (internal/auth). Both are 401 so the
+	// frontend status-based interceptor keeps redirecting to login.
+	Register(AUTH_TOKEN_EXPIRED, 401, "session token expired")
+	Register(AUTH_TOKEN_INVALID, 401, "invalid session token")
 
 	// server.go:496; e2e auth.spec.ts:25 assertion target.
 	Register(AUTH_INVALID_CREDENTIALS, 401, "invalid email or password")

@@ -155,8 +155,14 @@ func TestPipelineLifecycleStatus(t *testing.T) {
 	if got.SessionID != "sess-9" || got.HeartbeatAt.IsZero() {
 		t.Fatalf("session/heartbeat not persisted: %+v", got)
 	}
-	if got.TestReport != `{"pass":1}` || got.DiffStat == "" || !got.Pushed {
+	if got.TestReport != `{"pass":1}` || got.DiffStat == "" || got.Pushed || !got.PushPending {
 		t.Fatalf("SavePipelineResult did not persist: %+v", got)
+	}
+	if err := s.MarkPipelinePushed(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetPipeline(p.ID); err != nil || !got.Pushed || got.PushPending {
+		t.Fatalf("MarkPipelinePushed did not persist: %+v %v", got, err)
 	}
 
 	// Review approved: success + review fields + finished_at

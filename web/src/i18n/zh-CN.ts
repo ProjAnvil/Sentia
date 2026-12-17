@@ -103,6 +103,8 @@ export default {
   // T8 full coverage: all 73 registry codes (internal/errcode/codes.go) recorded one by one; the two files share the same key set.
   err: {
     AUTH_UNAUTHENTICATED: '未登录或会话过期',
+    AUTH_TOKEN_EXPIRED: '登录已过期，请重新登录',
+    AUTH_TOKEN_INVALID: '登录凭证无效，请重新登录',
     AUTH_INVALID_CREDENTIALS: '邮箱或密码错误',
     PERM_DENIED: '无权限执行该操作',
     VALIDATION_INVALID_BODY: '请求体格式错误',
@@ -388,6 +390,7 @@ export default {
     rejectLabel: '驳回意见（必填）',
     rejectPromptTitle: '驳回「{title}」（回到上一阶段重做）',
     pause: '暂停', resume: '继续',
+    forkFromGate: '从此 gate 分叉', forkCreatedToast: '已创建分叉',
     pausedToast: 'Run {key} 已暂停', resumedToast: 'Run {key} 已继续',
     output: '阶段输出',
     gateComment: '审批意见：{comment}',
@@ -462,6 +465,7 @@ export default {
     runningSummary: '已进行 {dur} · {file}',
     finishedSummary: '+{add} −{del} · {n} 个文件 · {time}',
     emptyGuide: '还没有实现记录——点右上「发起实现」，选择已定稿的系统需求即可开始。',
+    auditBtn: '审计变更',
   },
   // Unified docs browser (docs-unification 2026-11-20): one table+detail for BOTH doc categories —
   // System requirements (spec, /system-requirements) and tasks (plan, /tasks). A system requirement IS its spec
@@ -726,6 +730,10 @@ export default {
     repoId: '代码库',
     headSha: '结果 SHA',
     baseSha: '基准 SHA',
+    viewFeature: '查看需求',
+    viewRepo: '查看微服务',
+    viewPipeline: '查看实现运行',
+    viewCase: '查看用例',
   },
   // Forum-style comment threads (ruling #3, 2026-11-20): the shared CommentThread
   // component on feature details and the docs DetailPanel (spec/plan keep distinct
@@ -1833,6 +1841,7 @@ export default {
     notFoundDesc: '该流水线可能已被删除，或链接不正确。',
     backToList: '返回流水线列表',
     title: '流水线 {key}',
+    viewFeature: '查看需求 {key}',
     liveTitle: '每 5 秒自动刷新；页面切后台暂停、回到前台立即补齐',
     live: '实时',
     pause: '暂停',
@@ -1857,6 +1866,8 @@ export default {
     fileWriting: '正在写入',
     fileImmersive: '沉浸式',
     fileImmersiveTitle: '切换 VSCode 风格查看器（首次加载约 2-3MB）',
+    fileTextDiff: '文本差异',
+    fileTextDiffTitle: '切回轻量行级差异',
     fileViewDiff: 'Diff', fileViewNew: '新文件', fileViewOld: '旧文件',
     fileBinary: '二进制文件，不支持在线查看',
     fileTruncated: '超过 1MB，已截断展示',
@@ -2256,6 +2267,8 @@ export default {
     dashboard: '运行健康度（近 7 天）', success: '成功', avgDuration: '平均耗时', p95Duration: 'P95 耗时',
     events: '事件', stop: '停止运行', stopping: '停止中…', stopped: '已发送停止请求',
     stale: '疑似失联（服务重启后无心跳）', noRuns: '当前范围内没有执行记录',
+    dispatchTitle: 'Agent 派发账本', dispatchHint: '记录每个周期阶段由哪个 agent 执行。',
+    dispatchStage: '阶段', dispatchAgent: 'Agent', dispatchEmpty: '当前范围内没有派发记录',
     refresh: '刷新', grantTitle: '访问授权', grantHint: '系统管理员可授予全局或项目权限；项目管理员只能授予自己管理的项目。',
     scope: '范围', global: '全局', principal: '对象', role: '角色', user: '个人',
     selectPrincipal: '选择角色或个人', userId: '用户 ID', read: '查看总览', stopRight: '停止执行',

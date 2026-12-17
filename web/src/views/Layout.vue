@@ -399,6 +399,9 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   { key: 'redis-keys', label: 'Cache Design', group: 'main.meta', sort: 2 },
   { key: 'database-designs', label: 'Database Designs', group: 'main.meta', sort: 3 },
   { key: 'enum-designs', label: 'Enum Designs', group: 'main.meta', sort: 4 },
+  { key: 'projects', label: 'Projects', group: 'main.meta', sort: 5 },
+  { key: 'repos', label: 'Services & Repos', group: 'main.meta', sort: 6 },
+  { key: 'databases', label: 'Databases', group: 'main.meta', sort: 7 },
   { key: 'knowledge-base', label: 'Knowledge Base', group: 'main.meta', sort: 8 },
   { key: 'org', label: 'Organization', group: 'main.meta', sort: 9 },
 ]
@@ -459,9 +462,17 @@ const hasSettings = computed(() => auth.settingMenus.length > 0 || !auth.menus.l
 const DETAIL_MENU_PATHS: Record<string, string> = {
   api: '/apis', cache: '/design/cache', enum: '/design/enum', db: '/design/db',
 }
+// Human-key detail routes (/projects/:pkey/...) belong to the list of their entity;
+// the bare project detail belongs to the projects menu entry.
+const PROJECT_DETAIL_MENU_PATHS: Record<string, string> = {
+  features: '/features', defects: '/defects', pipelines: '/implementation',
+}
 const activePath = computed(() => {
   const m = /^\/design\/([^/]+)\/[^/]+/.exec(route.path)
-  return (m && DETAIL_MENU_PATHS[m[1]]) || route.path
+  if (m && DETAIL_MENU_PATHS[m[1]]) return DETAIL_MENU_PATHS[m[1]]
+  const p = /^\/projects\/[^/]+(?:\/(features|defects|pipelines)\/[^/]+)?/.exec(route.path)
+  if (p) return p[1] ? PROJECT_DETAIL_MENU_PATHS[p[1]] : '/materials/projects'
+  return route.path
 })
 const isActive = (path: string) => (path === '/' ? activePath.value === '/' : activePath.value.startsWith(path))
 // Page title derives from the active nav item — flat scan covers accordion children (/materials/*, design items) too.

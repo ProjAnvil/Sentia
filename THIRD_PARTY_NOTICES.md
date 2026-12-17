@@ -7,10 +7,10 @@ This document is informational, is not legal advice, and is not a complete compl
 | Component | Version / source in repository | License family | Basis |
 | --- | --- | --- | --- |
 | Claude Agent SDK for Go (`github.com/ProjAnvil/claude-agent-sdk-golang`) | v0.2.176 | MIT | Go module cache `LICENSE` |
-| woca engine (`github.com/projanvil/woca/engine`) | v0.4.1 | MIT | Go module cache `LICENSE` |
+| woca engine (`github.com/projanvil/woca/engine`) | v0.4.4 | MIT | Go module cache `LICENSE` |
 | kbcli engine (`github.com/ProjAnvil/kbcli/engine`) | v0.8.0 | MIT | Go module cache `LICENSE` |
 | Knot (`github.com/ProjAnvil/knot/backend`, `github.com/ProjAnvil/knot/models`) | v0.1.1, v1.1.1 | MIT | Go module cache `LICENSE` in each module |
-| langchain-golang (`github.com/projanvil/langchain-golang`) | v0.16.2 | MIT | Go module cache `LICENSE` |
+| langchain-golang (`github.com/projanvil/langchain-golang`) | v0.17.0 | MIT | Go module cache `LICENSE` |
 | Vectra (`github.com/projanvil/vectra`) | v0.14.4 | MIT | Go module cache `LICENSE` |
 | Fiber (`github.com/gofiber/fiber/v2`) | v2.52.16 | MIT | Go module cache `LICENSE` |
 | GORM (`gorm.io/gorm`) | v1.31.2 | MIT | Go module cache `LICENSE` |
@@ -20,7 +20,6 @@ This document is informational, is not legal advice, and is not a complete compl
 | PostgreSQL driver (`github.com/lib/pq`) | v1.12.3 | MIT | Go module cache `LICENSE.md` |
 | MCP Go (`github.com/mark3labs/mcp-go`) | v1.5.0 | MIT | Go module cache `LICENSE` |
 | wazero (`github.com/tetratelabs/wazero`) | v1.12.0 | Apache-2.0 | Go module cache `LICENSE` and `NOTICE` |
-| langgraphgo (`github.com/smallnest/langgraphgo`) | v0.8.5 | MIT | Go module cache `LICENSE` |
 | PDF reader (`github.com/ledongthuc/pdf`) | v0.0.0-20261020125853-5e46805f718e | BSD-3-Clause | Go module cache `LICENSE` |
 | SCV engine (`github.com/ProjAnvil/scv/engine`) | v0.14.4 | Verify before release | No license file found in the module cache |
 | sqlite-vec Go bindings (`github.com/asg017/sqlite-vec-go-bindings`) | v0.1.6 | Verify before release | No license file or license statement found in the module cache |

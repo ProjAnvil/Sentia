@@ -61,12 +61,13 @@ test.describe('工作流页面', () => {
       await expect(demoRow.locator(`[data-testid="wf-step-${id}"]`)).toBeVisible()
     }
     await expect(demoRow.locator('[data-testid="wf-step-B1"]')).not.toContainText('B1')
-    // action row binds the current stage (B1 waiting): approve/reject/pause/assign; no fork, no reject-target select
+    // action row binds the current stage (B1 waiting): approve/reject/pause/assign + the
+    // gate fork entry; no reject-target select (fork UI is the branch chooser now).
     const actions = demoRow.locator('[data-testid="wf-stage-actions"]')
     await expect(actions).toContainText('当前阶段：需求分析')
     await expect(actions.getByRole('button', { name: '通过', exact: true })).toBeVisible()
     await expect(actions.getByRole('button', { name: '驳回', exact: true })).toBeVisible()
-    await expect(demoRow.getByRole('button', { name: '分叉' })).toHaveCount(0)
+    await expect(demoRow.locator('[data-testid="wf-fork-btn"]')).toBeVisible()
     await expect(demoRow.locator('select')).toHaveCount(0)
     // the content panel defaults to the current stage (B1)
     const panel = demoRow.locator('[data-testid="wf-stage-panel"]')

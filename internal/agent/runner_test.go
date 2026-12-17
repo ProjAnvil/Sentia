@@ -156,10 +156,11 @@ func (f *fakeRunStore) TouchPipelineHeartbeat(id int64) error {
 		Update("heartbeat_at", time.Now().UTC()).Error
 }
 
-func (f *fakeRunStore) SavePipelineResult(id int64, testReport, diffStat string, pushed bool) error {
+func (f *fakeRunStore) SavePipelineResult(id int64, testReport, diffStat string, pushPending bool) error {
 	return f.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
 		Updates(map[string]any{
-			"test_report": testReport, "diff_stat": diffStat, "pushed": pushed,
+			"test_report": testReport, "diff_stat": diffStat,
+			"pushed": false, "push_pending": pushPending,
 		}).Error
 }
 
@@ -418,8 +419,8 @@ func TestRunnerHappyPath(t *testing.T) {
 	if got.SessionID != "sess-1" {
 		t.Errorf("SessionID = %q, want sess-1", got.SessionID)
 	}
-	if !got.Pushed {
-		t.Error("Pushed = false, want true (remote fixture should push)")
+	if got.Pushed || !got.PushPending {
+		t.Errorf("Pushed=%v PushPending=%v, want false/true (push awaits human approval)", got.Pushed, got.PushPending)
 	}
 	if strings.TrimSpace(got.DiffStat) == "" {
 		t.Error("DiffStat is empty")
@@ -443,8 +444,10 @@ func TestRunnerHappyPath(t *testing.T) {
 		t.Errorf("TestReport.Cmd = %q, want an empty string (no test command, skipped)", tr.Cmd)
 	}
 
-	// The bare remote has received the task branch.
-	runTestGit(t, e.fx.remote, "rev-parse", "--verify", "refs/heads/"+p.BranchName)
+	// The bare remote must NOT have the task branch before a human approves.
+	if out := strings.TrimSpace(runTestGit(t, e.fx.remote, "branch", "--list", p.BranchName)); out != "" {
+		t.Fatalf("runner pushed before approval: %q", out)
+	}
 
 	// The repo has been cloned and local_path written back.
 	repo2, err := e.st.GetRepo(repo.ID)
@@ -728,8 +731,8 @@ func TestRunnerPauseDuringReporting(t *testing.T) {
 	if got.Status != "paused" {
 		t.Errorf("Status = %q, want paused (waiting_review must not overwrite the paused state written by the API)", got.Status)
 	}
-	if !got.Pushed || strings.TrimSpace(got.DiffStat) == "" {
-		t.Errorf("early reporting result lost: Pushed=%v DiffStat=%q", got.Pushed, got.DiffStat)
+	if got.Pushed || !got.PushPending || strings.TrimSpace(got.DiffStat) == "" {
+		t.Errorf("early reporting result lost: Pushed=%v PushPending=%v DiffStat=%q", got.Pushed, got.PushPending, got.DiffStat)
 	}
 	if !hasText(eventTexts(e.events(t, p.ID), "system"), "暂停") {
 		t.Error("system channel lacks the interruption-explanation event")
@@ -929,8 +932,8 @@ func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 	if got.Status != "waiting_review" {
 		t.Errorf("after rerun Status = %q, want waiting_review", got.Status)
 	}
-	if !got.Pushed {
-		t.Error("after rerun Pushed = false, want true (remote fixture should push)")
+	if got.Pushed || !got.PushPending {
+		t.Errorf("after rerun Pushed=%v PushPending=%v, want false/true (push awaits human approval)", got.Pushed, got.PushPending)
 	}
 	if len(e.fake.Inputs) != 2 || e.fake.Inputs[0].Worktree != wtDir || e.fake.Inputs[1].Worktree != wtDir {
 		t.Errorf("Worktree should be the same %q across both rounds: %+v", wtDir, e.fake.Inputs)
@@ -938,8 +941,10 @@ func TestRunnerRetryAfterCodingFailure(t *testing.T) {
 	if n := dispatchReuseCount(t, e, p.ID); n != 1 {
 		t.Errorf("retry round dispatch should have exactly one worktree_reused event, got %d", n)
 	}
-	// The bare remote has received the task branch (the re-run's push path works).
-	runTestGit(t, e.fx.remote, "rev-parse", "--verify", "refs/heads/"+p.BranchName)
+	// The re-run must not push before the human approval either.
+	if out := strings.TrimSpace(runTestGit(t, e.fx.remote, "branch", "--list", p.BranchName)); out != "" {
+		t.Fatalf("rerun pushed before approval: %q", out)
+	}
 }
 
 // TestLinkAutoDefects: the testing-stage linkage hook upserts one defect per failing case (pass/skip

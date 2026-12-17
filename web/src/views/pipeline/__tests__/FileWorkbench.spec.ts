@@ -127,21 +127,21 @@ describe('FileWorkbench', () => {
     w.unmount()
   })
 
-  it('immersive toggle swaps the lightweight DiffView for the lazy MonacoView', async () => {
+  it('Monaco diff is the default viewer; the toggle falls back to the line diff', async () => {
     const w = mountBench()
     await flushPromises()
     await w.findAll('[role=option]')[1].trigger('click')
-    await flushPromises()
-    expect(w.findComponent({ name: 'MonacoView' }).exists()).toBe(false) // lightweight by default
-    const toggle = w.findAll('button').find((b) => b.text() === '沉浸式')!
-    await toggle.trigger('click')
-    expect(toggle.attributes('aria-pressed')).toBe('true')
     await flushPromises()
     // The async wrapper and rAF-driven engine build have no fixed deadline.
     await vi.waitFor(() => expect(w.findComponent({ name: 'MonacoView' }).exists()).toBe(true))
     const mv = w.findComponent({ name: 'MonacoView' })
     expect(mv.props('mode')).toBe('diff')
     expect(mv.props('language')).toBe('go') // src/model.go → monaco 'go' language id
+    const toggle = w.findAll('button').find((b) => b.text() === '文本差异')!
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(w.findComponent({ name: 'MonacoView' }).exists()).toBe(false)
     w.unmount()
   })
 

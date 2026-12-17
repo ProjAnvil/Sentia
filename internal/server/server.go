@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,6 +28,7 @@ import (
 	"github.com/projanvil/langchain-golang/core/language"
 
 	"sentia/internal/agenttools"
+	"sentia/internal/auth"
 	"sentia/internal/chatbot"
 	"sentia/internal/codeprofile"
 	"sentia/internal/errcode"
@@ -54,6 +56,7 @@ type Server struct {
 	KBRemote      KBRemoteReconfigurer  // kbcli v0.7.0 remote model reconfiguration; nil in tests
 	KBSearch      agenttools.KBSearcher // retrieval seam shared by MCP and chat turns; nil when no engine is wired
 	Vault         *secrets.Vault
+	Auth          *auth.Manager // nil in legacy tests: authMiddleware falls back to store sessions
 	Engine        *workflow.Engine
 	Bot           *chatbot.Bot
 	LLM           llm.Provider
@@ -150,6 +153,13 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 				return perception.NewChatModelForFeature(st, llm.FeaturePerception)
 			},
 		})}
+	// JWT authentication component: shared signing key, live-token registry in
+	// the database, and a TTL on every issued token.
+	authMgr, err := auth.NewManager(st)
+	if err != nil {
+		return nil, fmt.Errorf("auth manager init failed: %w", err)
+	}
+	s.Auth = authMgr
 	// D7: the Server owns the materials.vg path. cmd/sentia opens the initial graph with
 	// MaterialsGraphPath so both sides resolve identically (storage.dataDir wins over the
 	// startup DataDir); reloadGraph re-derives it after the storage migration moves the file.
@@ -274,10 +284,17 @@ func (s *Server) require(c *fiber.Ctx, action string) (*model.User, error) {
 	return u, nil
 }
 
-// requireProject is the RBAC v2 project-dimension check (spec DR2/DR5): global matrix allows OR project
-// overlay allows (projectID is resolved by the caller from body/query/resource lookup). Denial audits carry the project id.
+// requireProject is the RBAC v2 project-dimension check (spec 2026-12-16-conformance-hardening D1):
+// every non-sysadmin principal MUST be a member of the target project; only then the global matrix
+// or the project overlay decides the action. Sysadmins keep the org-wide matrix decision.
+// An unresolvable project id (0) fails closed. Denial audits carry the project id.
 func (s *Server) requireProject(c *fiber.Ctx, action string, projectID int64) (*model.User, error) {
 	u := userOf(c)
+	if u != nil && !s.St.IsSysAdmin(u) && !s.St.IsProjectMember(u.ID, projectID) {
+		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
+			fmt.Sprintf("%s %s %s project=%d membership", action, c.Method(), c.Path(), projectID))
+		return nil, errcode.New(errcode.PERM_DENIED, action)
+	}
 	if !s.St.AllowedWithProject(u, action, projectID) {
 		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
 			fmt.Sprintf("%s %s %s project=%d", action, c.Method(), c.Path(), projectID))
@@ -351,7 +368,18 @@ func (s *Server) Handler() *fiber.App {
 	app.Post("/api/auth/login", s.handleLogin)
 	app.Post("/api/auth/logout", s.handleLogout)
 
+	// Unauthenticated liveness probe for deployment health checks. It sits outside
+	// the /api group, so neither authMiddleware nor the envelope wraps it; the SPA
+	// catch-all is registered later and cannot shadow it.
+	app.Get("/healthz", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"status": "ok"})
+	})
+
 	api := app.Group("/api", s.authMiddleware)
+	// Declarative authorization boundary: resolves action + project from the
+	// matched route before any handler runs, and returns coded 401/403 errors
+	// through the app's ErrorHandler. See authz_middleware.go.
+	api.Use(s.authorizeMiddleware)
 	// Read-side RBAC (A7): every GET requires feature:read; the whitelist covers login/onboarding/chat-own data.
 	api.Use(func(c *fiber.Ctx) error {
 		if c.Method() != fiber.MethodGet {
@@ -772,6 +800,9 @@ func (s *Server) Handler() *fiber.App {
 	// Audit
 	api.Get("/audit", s.handleAudit)
 
+	// Stage -> agent dispatch ledger (conformance spec D3).
+	api.Get("/agent-dispatches", s.handleAgentDispatches)
+
 	// Coding executor settings: system default plus per-project overrides.
 	api.Get("/agent/auto-review", s.handleGetAgentAutoReview)
 	api.Put("/agent/auto-review", s.handlePutAgentAutoReview)
@@ -893,6 +924,9 @@ func newRequestID() string {
 
 // authMiddleware validates the Bearer token or cookie and injects the current user.
 // It covers the /api and /api/ prefixes plus the embedded MCP /mcp (Task 2); frontend routes like /apis pass through to the SPA.
+// With the JWT manager installed it verifies signature, exp/iat/nbf and the
+// live-token registry; the legacy store session path stays as a test fallback
+// for Server values constructed without New().
 func (s *Server) authMiddleware(c *fiber.Ctx) error {
 	p := c.Path()
 	if p != "/api" && !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/mcp/") {
@@ -902,11 +936,23 @@ func (s *Server) authMiddleware(c *fiber.Ctx) error {
 	if token == "" {
 		token = c.Cookies("sentia_token")
 	}
-	u, err := s.St.UserBySession(token)
+	if s.Auth == nil {
+		u, err := s.St.UserBySession(token)
+		if err != nil {
+			return errcode.New(errcode.AUTH_UNAUTHENTICATED)
+		}
+		c.Locals("user", u)
+		return c.Next()
+	}
+	u, claims, err := s.Auth.Verify(token)
 	if err != nil {
-		return errcode.Fail(c, errcode.AUTH_UNAUTHENTICATED)
+		if errors.Is(err, auth.ErrExpired) {
+			return errcode.New(errcode.AUTH_TOKEN_EXPIRED)
+		}
+		return errcode.New(errcode.AUTH_TOKEN_INVALID)
 	}
 	c.Locals("user", u)
+	c.Locals("authClaims", claims)
 	return c.Next()
 }
 

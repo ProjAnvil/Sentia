@@ -28,7 +28,10 @@ func (s *Server) handleProbes(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleRefreshProbes(c *fiber.Ctx) error {
-	u := userOf(c)
+	u, err := s.require(c, "entity:write")
+	if err != nil {
+		return err
+	}
 	results := probe.RunAll(s.probeDisabled())
 	if err := s.St.ReplaceProbes(results); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
@@ -432,7 +435,9 @@ func (s *Server) handleGenerateDefaultSysReqs(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"created": created})
 }
 
-// gateRoleAllowed checks that the confirmer belongs to the gate's role group (or is admin).
+// gateRoleAllowed checks that the confirmer belongs to the gate's role group
+// (or admin). Department nodes carrying gate_role also grant that role
+// (conformance spec D2).
 func (s *Server) gateRoleAllowed(u *model.User, role string) bool {
 	if u.IsAdmin {
 		return true
@@ -443,7 +448,7 @@ func (s *Server) gateRoleAllowed(u *model.User, role string) bool {
 			return true
 		}
 	}
-	return false
+	return s.St.DepartmentGateRole(u.ID, role)
 }
 
 func (s *Server) handleStartRun(c *fiber.Ctx) error {
@@ -513,6 +518,9 @@ func (s *Server) handleListRuns(c *fiber.Ctx) error {
 
 func (s *Server) handleGetRun(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "feature:read", s.projectOfRun(id)); err != nil {
+		return err
+	}
 	run, err := s.St.GetRun(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
@@ -522,6 +530,9 @@ func (s *Server) handleGetRun(c *fiber.Ctx) error {
 
 func (s *Server) handleRunNodes(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "feature:read", s.projectOfRun(id)); err != nil {
+		return err
+	}
 	list, err := s.St.ListRunNodes(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
@@ -534,7 +545,8 @@ func (s *Server) handleRunNodes(c *fiber.Ctx) error {
 // status=waiting_gate filters; any other value (or none) lists all runs.
 // Authorization rides the api-group feature:read GET gate, like GET /runs/:id.
 func (s *Server) handleListAllRuns(c *fiber.Ctx) error {
-	list, err := s.St.ListAllRuns(c.Query("status"))
+	ids, all := s.scopeProjectList(c, queryInt64(c, "project_id"))
+	list, err := s.St.ListAllRunsScoped(c.Query("status"), ids, all)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -549,11 +561,10 @@ func (s *Server) handleListAllRuns(c *fiber.Ctx) error {
 // approval, and a node outside waiting_gate is a coded 409 (the ErrGateNotWaiting
 // sentinel path, same as approve).
 func (s *Server) handleNodeAssign(c *fiber.Ctx) error {
-	u, err := s.require(c, "gate:confirm")
+	u, rid, err := s.requireRunProject(c, "gate:confirm")
 	if err != nil {
 		return err
 	}
-	rid, _ := idParam(c, "id")
 	node := c.Params("node")
 	var body struct {
 		UserID int64 `json:"user_id"`
@@ -627,11 +638,10 @@ func (s *Server) handleSubmitAcceptance(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleGateApprove(c *fiber.Ctx) error {
-	u, err := s.require(c, "gate:confirm")
+	u, rid, err := s.requireRunProject(c, "gate:confirm")
 	if err != nil {
 		return err
 	}
-	rid, _ := idParam(c, "id")
 	node := c.Params("node")
 	nodeRow, err := s.St.GetNode(rid, node)
 	if err != nil {
@@ -662,11 +672,10 @@ func (s *Server) handleGateApprove(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleGateReject(c *fiber.Ctx) error {
-	u, err := s.require(c, "gate:confirm")
+	u, rid, err := s.requireRunProject(c, "gate:confirm")
 	if err != nil {
 		return err
 	}
-	rid, _ := idParam(c, "id")
 	node := c.Params("node")
 	nodeRow, err := s.St.GetNode(rid, node)
 	if err != nil {
@@ -719,11 +728,10 @@ func (s *Server) handleGateReject(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleBranch(c *fiber.Ctx) error {
-	u, err := s.require(c, "gate:confirm")
+	u, rid, err := s.requireRunProject(c, "gate:confirm")
 	if err != nil {
 		return err
 	}
-	rid, _ := idParam(c, "id")
 	node := c.Params("node")
 	newID, err := s.St.BranchFromGate(rid, node, u.Name)
 	if err != nil {
@@ -740,11 +748,10 @@ func (s *Server) handleBranch(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleResume(c *fiber.Ctx) error {
-	_, err := s.require(c, "feature:write")
+	_, rid, err := s.requireRunProject(c, "feature:write")
 	if err != nil {
 		return err
 	}
-	rid, _ := idParam(c, "id")
 	if err := s.Engine.Resume(context.Background(), rid); err != nil {
 		return bodyErr(c, err)
 	}
@@ -755,11 +762,10 @@ func (s *Server) handleResume(c *fiber.Ctx) error {
 // running/waiting_gate runs may pause (guarded by a store conditional update; 400 on state mismatch); node states
 // are untouched, and resume continues from the original gate/checkpoint. Backs the frontend Pause button.
 func (s *Server) handlePause(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	u, rid, err := s.requireRunProject(c, "feature:write")
 	if err != nil {
 		return err
 	}
-	rid, _ := idParam(c, "id")
 	if err := s.St.PauseRun(rid); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errcode.FailWrap(c, err, errcode.RUN_NOT_FOUND)
@@ -781,7 +787,23 @@ func (s *Server) handlePause(c *fiber.Ctx) error {
 // gates of actively paused runs stay out of the todo list (filtered store-side).
 func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 	u := userOf(c)
-	rows, err := s.St.ListPendingGateNodes()
+	ids, all := s.scopeProjectList(c, queryInt64(c, "project_id"))
+	if !all && u != nil {
+		if dep := s.St.DepartmentProjectIDs(u.ID); len(dep) > 0 {
+			allowed := map[int64]bool{}
+			for _, id := range dep {
+				allowed[id] = true
+			}
+			narrow := []int64{}
+			for _, id := range ids {
+				if allowed[id] {
+					narrow = append(narrow, id)
+				}
+			}
+			ids = narrow
+		}
+	}
+	rows, err := s.St.ListPendingGateNodesScoped(ids, all)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -805,6 +827,7 @@ func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 		out = append(out, fiber.Map{
 			"run_id": g.RunID, "run_key": g.RunKey, "node_id": g.NodeID, "step": g.Step, "title": g.Title,
 			"gate_role":  g.GateRole,
+			"project_id": g.ProjectID,
 			"feature_id": g.FeatureID, "feature_key": g.FeatureKey, "feature_title": g.FeatureTitle,
 			"repos":           names,
 			"waiting_seconds": int64(time.Since(g.UpdatedAt).Seconds()),
@@ -814,11 +837,10 @@ func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleRerunNode(c *fiber.Ctx) error {
-	u, err := s.require(c, "feature:write")
+	u, rid, err := s.requireRunProject(c, "feature:write")
 	if err != nil {
 		return err
 	}
-	rid, _ := idParam(c, "id")
 	node := c.Params("node")
 	// Do not preset pending: LangGraph node functions execute idempotently by state
 	// (done skipped / waiting_gate suspended / others re-run),
@@ -834,6 +856,9 @@ func (s *Server) handleRerunNode(c *fiber.Ctx) error {
 // spec/plan take the latest shard row.
 func (s *Server) handleArtifacts(c *fiber.Ctx) error {
 	fid, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "feature:read", s.projectOfFeature(fid)); err != nil {
+		return err
+	}
 	spec, specVer, specStatus, _ := s.St.LatestSpec(fid, 0)
 	plan, _ := s.St.LatestPlan(fid, 0)
 	report, _ := s.St.LatestExplorationReport(fid)

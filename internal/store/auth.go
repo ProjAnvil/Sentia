@@ -327,11 +327,12 @@ func (s *Store) IsSysAdmin(u *model.User) bool {
 	return n > 0
 }
 
-// AllowedWithProject decides an action, allowing project-overlay widening: admin / global allow -> pass;
+// AllowedWithProject decides an action, allowing project-overlay widening: global allow -> pass;
 // otherwise projectID must be among the user's member projects AND (effective role, action) overlay-allowed
 // -> pass. Effective roles = the member row's Role plus the IMPLICIT "lead" role when the row carries a
 // LeadGroup designation (2026-11-20 project-owner ruling). Widen-only: once globally allowed, a project
-// cannot narrow it (DR2).
+// cannot narrow it (DR2). HTTP handlers enforce mandatory membership in Server.requireProject, so the
+// in-process agent tools that have no project context keep their original semantics.
 func (s *Store) AllowedWithProject(u *model.User, action string, projectID int64) bool {
 	if u == nil {
 		return false
@@ -608,6 +609,18 @@ func (s *Store) MemberProjectIDs(userID int64) []int64 {
 	s.db.Model(&model.ProjectMember{}).Where("user_id = ?", userID).
 		Order("project_id").Pluck("project_id", &ids)
 	return ids
+}
+
+// IsProjectMember is the mandatory-membership predicate for HTTP project-scoped
+// actions. A zero/negative projectID is never a membership.
+func (s *Store) IsProjectMember(userID, projectID int64) bool {
+	if projectID <= 0 || userID <= 0 {
+		return false
+	}
+	var n int64
+	s.db.Model(&model.ProjectMember{}).
+		Where("user_id = ? AND project_id = ?", userID, projectID).Count(&n)
+	return n > 0
 }
 
 // ---------- MCP tool ctx principal passing (Task 9, two surfaces) ----------

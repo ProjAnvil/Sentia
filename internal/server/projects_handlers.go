@@ -20,6 +20,22 @@ func (s *Server) handleProjects(c *fiber.Ctx) error {
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	// Project directory is scoped to the viewer's member projects; sysadmins
+	// keep the org-wide view.
+	ids, all := s.scopeProjectList(c, queryInt64(c, "project_id"))
+	if !all {
+		allowed := map[int64]bool{}
+		for _, id := range ids {
+			allowed[id] = true
+		}
+		kept := make([]store.ProjectWithCounts, 0, len(list))
+		for _, p := range list {
+			if allowed[p.ID] {
+				kept = append(kept, p)
+			}
+		}
+		list = kept
+	}
 	// Per-viewer membership annotations (2026-11-20): the frontend gates per-project
 	// edit (owner) and lead-designation affordances on these two fields.
 	u := userOf(c)
@@ -95,11 +111,14 @@ func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeleteProject(c *fiber.Ctx) error {
-	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was feature:write
+	id, _ := idParam(c, "id")
+	u, err := s.requireProjectOwner(c, id)
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "material:write", id); err != nil {
+		return err
+	}
 	if err := s.St.DeleteProject(id); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -110,6 +129,9 @@ func (s *Server) handleDeleteProject(c *fiber.Ctx) error {
 
 func (s *Server) handleProjectMembers(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "feature:read", id); err != nil {
+		return err
+	}
 	list, err := s.St.ListProjectMembers(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)

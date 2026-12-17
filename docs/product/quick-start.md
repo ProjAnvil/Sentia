@@ -12,10 +12,10 @@ This document gets a local Sentia instance running with demo data. It also lists
 ## Run the demo
 
 ```bash
-make demo
+make bank LANG=en   # omit LANG=en for the Chinese demo
 ```
 
-The target seeds Jiade sample data, then starts the server in the foreground on port 8321. The seed uses English by default. `make LANG=zhcn demo` seeds Chinese text.
+`make bank` recreates the temporary banking demo in the OS temporary directory, then starts Web + Agent on 127.0.0.1:8321. It refuses to reset a directory that holds an existing instance, so stop the running demo first. Use `make demo DATA_DIR=./data-demo` for a persistent directory; `make demo` against a `DATA_DIR` that already holds `sentia.db` fails by design.
 
 Open http://localhost:8321.
 
@@ -44,7 +44,7 @@ make build            # build the frontend and the binary into bin/sentia
 
 `make serve` starts the built binary with `--addr :8321 --data ./data`. It does not rebuild. `make start` builds, then starts the binary in the background through the CLI.
 
-The binary reads its data directory from `--data <dir>` or `SENTIA_DATA`. The binary default is `~/.sentia` on Linux and macOS, and `%USERPROFILE%\.sentia` on Windows. The Makefile targets default to `./data`.
+The binary reads its data directory from `--data <dir>` > `SENTIA_HOME` > legacy `SENTIA_DATA`, otherwise `.sentia` under the user home (`$HOME` on Linux and macOS, `%USERPROFILE%` on Windows). Ordinary Make targets use `DATA_DIR`, otherwise the environment overrides or `./data`.
 
 To run the server as a background service, use the CLI daemon commands:
 

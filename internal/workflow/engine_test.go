@@ -593,3 +593,40 @@ func TestGateFlowFinalizesShards(t *testing.T) {
 		}
 	}
 }
+
+// TestLangGraphSubstrateGateInterrupt pins the migration to projanvil/langchain-golang:
+// Interrupt inside a node surfaces as Result.Interrupts with a nil error (the old
+// smallnest/langgraphgo substrate returned *GraphInterrupt as an error), and the gate
+// payload carries node/title/gate_role for the human review surface.
+func TestLangGraphSubstrateGateInterrupt(t *testing.T) {
+	e, st := newEngine(t)
+	f, _, _ := wfFixture(t, st, "gate-substrate", true)
+	run := mustRun(t, st, f.ID)
+
+	g, err := e.buildGraph().Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := g.Invoke(context.Background(), (RunState{RunID: run.ID, FeatureID: f.ID}).toMap())
+	if err != nil {
+		t.Fatalf("gate pause must not surface as an error: %v", err)
+	}
+	if len(res.Interrupts) != 1 {
+		t.Fatalf("want 1 interrupt at the B1 gate, got %+v", res.Interrupts)
+	}
+	if node, err := st.GetNode(run.ID, "B1"); err != nil || node.Status != "waiting_gate" {
+		t.Fatalf("B1 should wait at the gate: %+v %v", node, err)
+	}
+	payload, ok := res.Interrupts[0].Value.(map[string]any)
+	if !ok {
+		t.Fatalf("interrupt value should be a map, got %T", res.Interrupts[0].Value)
+	}
+	if payload["node"] != "B1" {
+		t.Fatalf("interrupt node = %v, want B1", payload["node"])
+	}
+	for _, key := range []string{"title", "gate_role"} {
+		if _, ok := payload[key]; !ok {
+			t.Fatalf("interrupt payload missing %s: %+v", key, payload)
+		}
+	}
+}

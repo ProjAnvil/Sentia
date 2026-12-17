@@ -94,6 +94,20 @@ func (s *Server) handleFeatures(c *fiber.Ctx) error {
 		if err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
+		ids, all := s.scopeProjectList(c, queryInt64(c, "project_id"))
+		if !all {
+			allowed := map[int64]bool{}
+			for _, id := range ids {
+				allowed[id] = true
+			}
+			kept := make([]model.Feature, 0, len(list))
+			for _, f := range list {
+				if allowed[f.ProjectID] {
+					kept = append(kept, f)
+				}
+			}
+			list = kept
+		}
 		return c.JSON(list)
 	}
 	projectID, _ := strconv.ParseInt(c.Query("project_id"), 10, 64)
@@ -162,6 +176,9 @@ func (s *Server) handleFeaturesPage(c *fiber.Ctx, all bool, ids []int64, project
 
 func (s *Server) handleGetFeature(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "feature:read", s.projectOfFeature(id)); err != nil {
+		return err
+	}
 	feat, err := s.St.GetFeature(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.FEATURE_NOT_FOUND)
@@ -178,11 +195,9 @@ func (s *Server) handleCreateFeature(c *fiber.Ctx) error {
 	if err := c.BodyParser(&f); err != nil {
 		return bodyErr(c, err)
 	}
-	// Project ownership check: without global authorization (via overlay), creation is limited to one's own member projects
-	if !s.St.Allowed(u, "feature:write") {
-		if _, err := s.requireProject(c, "feature:write", f.ProjectID); err != nil {
-			return err
-		}
+	// Project membership is mandatory (conformance spec D1).
+	if _, err := s.requireProject(c, "feature:write", f.ProjectID); err != nil {
+		return err
 	}
 	f.CreatedBy = u.Name
 	if err := s.St.CreateFeature(&f); err != nil {
@@ -243,14 +258,25 @@ func (s *Server) handleAdvanceFeature(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if body.To == "accepted" || body.To == "released" || body.To == "archived" {
-		f, err := s.St.GetFeature(id)
-		if err != nil {
-			return bodyErr(c, err)
+	// Only the immediate next state is reachable from the API (A9: forward only).
+	// Skipping B4/B5 gates through a manual advance is not allowed.
+	f, err := s.St.GetFeature(id)
+	if err != nil {
+		return bodyErr(c, err)
+	}
+	if f.State != body.To && (body.To == "accepted" || body.To == "released" || body.To == "archived") &&
+		!(f.State == "released" && body.To == "archived") {
+		return errcode.FailWrap(c, store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID, f.State, body.To)
+	}
+	idx := -1
+	for i, v := range model.FeatureStates {
+		if v == f.State {
+			idx = i
+			break
 		}
-		if f.State != body.To && !(f.State == "released" && body.To == "archived") {
-			return errcode.FailWrap(c, store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID, f.State, body.To)
-		}
+	}
+	if idx < 0 || idx+1 >= len(model.FeatureStates) || model.FeatureStates[idx+1] != body.To {
+		return errcode.FailWrap(c, store.ErrFeatureStateInvalid, errcode.FEATURE_STATE_INVALID, f.State, body.To)
 	}
 	if err := s.St.AdvanceFeature(id, body.To, u.Name, u.ID); err != nil {
 		// Coded exit (T7): illegal state transitions surface as 409
@@ -288,11 +314,11 @@ func (s *Server) handleReleases(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleArchiveRelease(c *fiber.Ctx) error {
-	u, err := s.require(c, "gate:confirm")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "gate:confirm", s.projectOfRelease(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	if err := s.St.ArchiveRelease(id); err != nil {
 		return bodyErr(c, err)
 	}
@@ -413,11 +439,11 @@ func (s *Server) fireWebhook(releaseID int64) {
 }
 
 func (s *Server) handleResendWebhook(c *fiber.Ctx) error {
-	u, err := s.require(c, "gate:confirm")
+	id, _ := idParam(c, "id")
+	u, err := s.requireProject(c, "gate:confirm", s.projectOfRelease(id))
 	if err != nil {
 		return err
 	}
-	id, _ := idParam(c, "id")
 	s.fireWebhook(id)
 	s.St.Audit(u.ID, u.Name, "release.webhook.resend", "release", id, "")
 	return c.JSON(fiber.Map{"ok": true})

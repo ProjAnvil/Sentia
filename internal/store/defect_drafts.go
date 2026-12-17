@@ -39,6 +39,18 @@ func (s *Store) CreateReviewRun(r *model.ReviewRun) error {
 	return s.db.Create(r).Error
 }
 
+// UpdateReviewRun advances a review run's status and verdict reason.
+func (s *Store) UpdateReviewRun(id int64, status, reason string) error {
+	updates := map[string]any{"status": status}
+	if reason != "" {
+		updates["verdict_reason"] = reason
+	}
+	if status == ReviewStatusPassed || status == ReviewStatusRejected || status == ReviewStatusFailed {
+		updates["finished_at"] = Now()
+	}
+	return s.db.Model(&model.ReviewRun{}).Where("id = ?", id).Updates(updates).Error
+}
+
 // GetReviewRun fetches one review run (ErrNotFound when missing).
 func (s *Store) GetReviewRun(id int64) (*model.ReviewRun, error) {
 	var r model.ReviewRun
@@ -118,6 +130,32 @@ func (s *Store) ListDefectDrafts(status string, reviewRunID, pipelineID int64) (
 	}
 	if pipelineID > 0 {
 		q = q.Where("pipeline_id = ?", pipelineID)
+	}
+	var out []model.DefectDraft
+	if err := q.Order("created_at DESC, id DESC").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListDefectDraftsScoped narrows drafts to the caller's project scope.
+func (s *Store) ListDefectDraftsScoped(status string, reviewRunID, pipelineID int64, projectIDs []int64, all bool) ([]model.DefectDraft, error) {
+	if !all && len(projectIDs) == 0 {
+		return []model.DefectDraft{}, nil
+	}
+	q := s.db.Model(&model.DefectDraft{})
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	if reviewRunID > 0 {
+		q = q.Where("review_run_id = ?", reviewRunID)
+	}
+	if pipelineID > 0 {
+		q = q.Where("pipeline_id = ?", pipelineID)
+	}
+	if !all {
+		sub := s.db.Model(&model.Feature{}).Select("id").Where("project_id IN ?", projectIDs)
+		q = q.Where("feature_id IN (?)", sub)
 	}
 	var out []model.DefectDraft
 	if err := q.Order("created_at DESC, id DESC").Find(&out).Error; err != nil {

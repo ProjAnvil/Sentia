@@ -195,8 +195,8 @@
                   <div class="text-xs">{{ t('pd.reviewDesc') }}</div>
                 </div>
                 <div class="flex gap-2">
-                  <button class="btn btn-success btn-sm" :disabled="reviewing" @click="review(true)">{{ t('pd.approve') }}</button>
-                  <button class="btn btn-error btn-sm" :disabled="reviewing" @click="review(false)">{{ t('pd.reject') }}</button>
+                  <DeniedButton class="btn btn-success btn-sm" :denied="!canConfirm" :denied-reason="confirmDeniedText" :disabled="reviewing" @click="review(true)">{{ t('pd.approve') }}</DeniedButton>
+                  <DeniedButton class="btn btn-error btn-sm" :denied="!canConfirm" :denied-reason="confirmDeniedText" :disabled="reviewing" @click="review(false)">{{ t('pd.reject') }}</DeniedButton>
                 </div>
               </div>
               <div v-if="pipeline.review_comment" class="text-xs text-base-content/60 mb-3">
@@ -243,9 +243,11 @@ import PageSkeleton from '../ui/PageSkeleton.vue'
 import ErrorState from '../ui/ErrorState.vue'
 import NotFoundState from '../ui/NotFoundState.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
+import DeniedButton from '../ui/DeniedButton.vue'
 import KeyBadge from '../ui/KeyBadge.vue'
-import { pipelineStatusName, pipelineStatusBadgeClass } from '../ui/labels'
+import { pipelineStatusName, pipelineStatusBadgeClass, rbacDeniedText } from '../ui/labels'
 import { featureRefOf, featureUrl, resolvePipelineByKeys } from '../ui/entityKeys'
+import { useAuth } from '../stores/auth'
 
 // ---------- Types (backend snake_case passthrough, no mapping) ----------
 
@@ -278,7 +280,7 @@ const stageName = (st: string) => t(`pd.stage.${st}`)
 // See imports for pipelineStatusName / pipelineStatusBadgeClass.
 
 // Terminal states that stop polling (waiting_review stops polling; review/write-back actions restart it manually)
-const TERMINAL = ['success', 'failed', 'cancelled', 'rejected', 'waiting_review']
+const TERMINAL = ['success', 'failed', 'cancelled', 'rejected']
 const isTerminal = (s?: string) => !!s && TERMINAL.includes(s)
 const RUNNING = ['dispatching', 'coding', 'testing', 'reporting']
 
@@ -301,6 +303,9 @@ const caseName = (r: string) =>
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const auth = useAuth()
+const canConfirm = computed(() => auth.can('gate:confirm'))
+const confirmDeniedText = rbacDeniedText(['gate:confirm'])
 // Human-key cutover: the route addresses the pipeline by /projects/:pkey/pipelines/:plkey;
 // the numeric id resolves through the cached bridges (entityKeys) and every API call below
 // (detail/logs/actions/diff/review) keeps using it.
@@ -311,7 +316,10 @@ const featureHref = ref('')
 
 const pipeline = ref<PipelineDetail | null>(null)
 
-const tab = ref<'files' | 'logs' | 'tests'>('files')
+// ?tab=files is the shareable audit deep link from the implementation runs list.
+const tab = ref<'files' | 'logs' | 'tests'>(
+  route.query.tab === 'logs' ? 'logs' : route.query.tab === 'tests' ? 'tests' : 'files',
+)
 const logs = ref<LogRow[]>([])
 const cursor = ref(0) // the last fetched seq (incremental cursor)
 const following = ref(true) // auto-follow logs (within <40px of the bottom)
@@ -443,9 +451,17 @@ function jumpToBottom() {
   nextTick(scrollToBottom)
 }
 
-// When switching back to the logs tab while still following, scroll to the bottom (v-if unmount resets scrollTop)
+// ?tab is the shareable audit deep link. Two-way sync mirrors RepoDetail: spread
+// the existing query so ?file= and ?project= survive tab switches, and only write
+// when the value actually changes (applyPipeline may force 'files' on review).
 watch(tab, (t) => {
   if (t === 'logs' && following.value) nextTick(scrollToBottom)
+  const q = { ...route.query, tab: t === 'files' ? undefined : t }
+  if (q.tab !== route.query.tab) Promise.resolve(router.replace({ query: q })).catch(() => {})
+})
+watch(() => route.query.tab, (v) => {
+  const next = v === 'logs' || v === 'tests' ? v : 'files'
+  if (next !== tab.value) tab.value = next
 })
 
 // ---------- E2: first-load four states (useAsyncPage) + polling (usePolling replacing the hand-rolled implementation) ----------
@@ -582,6 +598,7 @@ async function backfill() {
   try {
     await backfillPipeline(pid.value)
     toast(t('pd.backfilledToast'), 'success')
+    await refreshNow()
   } catch {
     // the interceptor already toasted
   } finally {

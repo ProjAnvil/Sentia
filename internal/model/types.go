@@ -80,6 +80,8 @@ type OrgNode struct {
 	Type       string    `json:"type" gorm:"size:16;default:department"` // OrgNodeType* constants
 	Source     string    `json:"source" gorm:"size:255"`                 // e.g. "ldap://host" when synced
 	ExternalID string    `json:"external_id" gorm:"size:512"`            // source-side DN when synced
+	GateRole   string    `json:"gate_role" gorm:"size:32;default:''"`    // department nodes may own one gate role
+	ProjectIDs string    `json:"project_ids" gorm:"type:text"`           // comma-separated project ids for department scope
 	Sort       int       `json:"sort"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -109,6 +111,19 @@ type Session struct {
 }
 
 func (Session) TableName() string { return TableSysAuthSessions }
+
+// AuthToken is the server-side record of a live JWT. The token itself is never
+// stored: JTI identifies it and TokenHash (SHA-256 of the raw token) binds the
+// record to exactly one signed string. Revocation deletes the row.
+type AuthToken struct {
+	JTI       string    `json:"jti" gorm:"primaryKey;size:64"`
+	TokenHash string    `json:"token_hash" gorm:"size:64;not null"`
+	UserID    int64     `json:"user_id" gorm:"index"`
+	IssuedAt  time.Time `json:"issued_at"`
+	ExpiresAt time.Time `json:"expires_at" gorm:"index"`
+}
+
+func (AuthToken) TableName() string { return TableSysAuthTokens }
 
 type Project struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -958,7 +973,8 @@ type AgentPipeline struct {
 	ReviewBy            string    `json:"review_by"`
 	TestReport          string    `json:"test_report" gorm:"type:text"` // JSON:TestReport
 	DiffStat            string    `json:"diff_stat" gorm:"type:text"`   // JSON:[{path,add,del}]
-	Pushed              bool      `json:"pushed"`
+	Pushed              bool      `json:"pushed"`                       // set only after a human approves the delivery
+	PushPending         bool      `json:"push_pending"`                 // remote push awaits the human review gate
 	BudgetUSD           float64   `json:"budget_usd"`
 	CreatedBy           string    `json:"created_by"`
 	HeartbeatAt         time.Time `json:"heartbeat_at"`

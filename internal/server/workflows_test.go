@@ -225,6 +225,16 @@ func TestAssignNodeAPI(t *testing.T) {
 	}
 	pmerTok := workflowSession(t, st, pmer.ID)
 	padminTok := workflowSession(t, st, padmin.ID)
+	// Project membership is mandatory for every non-sysadmin principal.
+	feat, err := st.GetFeature(run.FeatureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []*model.User{pmer, arch, ops, padmin, boss} {
+		if err := st.SetProjectMember(feat.ProjectID, u.ID, "member"); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	assign := func(token string, node string, userID int64) (int, errcodeBody) {
 		code, raw := designReq(t, app, token, "POST",

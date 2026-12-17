@@ -133,3 +133,16 @@ export async function listExecGovGrants(scope: string, projectID = 0): Promise<E
 export async function putExecGovGrant(grant: ExecGovGrant): Promise<void> {
   await api.put('/execgov/grants', grant)
 }
+
+export interface AgentDispatch {
+  id: number
+  stage: string
+  agent_id: string
+  project_id: number
+  status: string
+}
+
+export async function listAgentDispatches(): Promise<AgentDispatch[]> {
+  const { data } = await api.get<AgentDispatch[]>('/agent-dispatches')
+  return data || []
+}

@@ -144,7 +144,9 @@ export const useProject = defineStore('project', () => {
     if (p) currentProjectId.value = p.id
     else {
       const cached = readCache().find((x) => x.key === k)
-      if (cached) currentProjectId.value = cached.id
+      // Never keep the previous project's id when the key cannot be resolved:
+      // injected project_id would then disagree with the URL/localStorage key.
+      currentProjectId.value = cached ? cached.id : 0
     }
   }
 

@@ -18,6 +18,24 @@ import (
 )
 
 // materialsUser creates a non-admin user of the given group and returns a session token.
+// materialsProjectMember creates a session user and registers it as a project
+// member. HTTP project-scoped actions require membership (conformance spec D1).
+func materialsProjectMember(t *testing.T, st *store.Store, email, group string, projectID int64) string {
+	t.Helper()
+	u, err := st.CreateUser(email, email, "pass123", false, []string{group}, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectMember(projectID, u.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := st.CreateSession(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
 func materialsUser(t *testing.T, st *store.Store, email, group string) string {
 	t.Helper()
 	u, err := st.CreateUser(email, email, "pass123", false, []string{group}, model.CredentialStateNormal)

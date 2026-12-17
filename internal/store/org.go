@@ -7,6 +7,8 @@ package store
 import (
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"sentia/internal/model"
 
@@ -421,6 +423,42 @@ func (s *Store) OrgSetLead(userID, nodeID int64, isLead bool) error {
 var orgSeedNames = map[string]string{
 	"product": "Product", "development": "Development", "testing": "Testing",
 	"operations": "Operations", "architect": "Architect", "project_admin": "Project Admin",
+}
+
+// DepartmentGateRole reports whether a department node the user belongs to
+// owns the given gate role. Department nodes participate in gate routing
+// (conformance spec D2); group nodes never do.
+func (s *Store) DepartmentGateRole(userID int64, role string) bool {
+	if role == "" {
+		return false
+	}
+	var n int64
+	s.db.Table(model.TableSysOrgMembers+" AS m").
+		Joins("JOIN "+model.TableSysOrgNodes+" n ON n.id = m.node_id").
+		Where("m.user_id = ? AND n.type = ? AND n.gate_role = ?", userID, model.OrgNodeTypeDepartment, role).
+		Count(&n)
+	return n > 0
+}
+
+// DepartmentProjectIDs returns the department-scope project ids of a user.
+func (s *Store) DepartmentProjectIDs(userID int64) []int64 {
+	var rows []string
+	s.db.Table(model.TableSysOrgMembers+" AS m").
+		Joins("JOIN "+model.TableSysOrgNodes+" n ON n.id = m.node_id").
+		Where("m.user_id = ? AND n.type = ? AND n.project_ids <> ''", userID, model.OrgNodeTypeDepartment).
+		Pluck("n.project_ids", &rows)
+	out := []int64{}
+	seen := map[int64]bool{}
+	for _, row := range rows {
+		for _, part := range strings.Split(row, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+			if err == nil && id > 0 && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out
 }
 
 // seedOrgFromGroups is the one-time org-tree backfill driven from Seed(): one

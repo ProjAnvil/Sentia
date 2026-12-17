@@ -38,7 +38,7 @@ func (c ReleaseChecklist) Validate() error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("请填写或明确留空 / Fill in or explicitly leave blank: %s", strings.Join(missing, ", "))
+		return fmt.Errorf("fill in or explicitly leave blank: %s", strings.Join(missing, ", "))
 	}
 	return nil
 }

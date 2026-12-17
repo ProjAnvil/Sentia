@@ -302,7 +302,7 @@ const panelTitle = computed(() => {
           :aria-label="t('docs.viewDetail', { title: row.title })"
           :title="t('docs.viewDetail', { title: row.title })"
           @click="openDetail(row)"
-          @keydown.enter="openDetail(row)"
+          @keydown.enter.self="openDetail(row)"
         >
           <td class="text-xs max-w-56 truncate" :title="row.title">{{ row.title }}</td>
           <td class="text-xs align-top whitespace-nowrap max-w-56">

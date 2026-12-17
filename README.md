@@ -4,7 +4,7 @@
 
 Sentia is an open-source platform for perceiving and delivering development material. It connects requirements, code, APIs, schemas, tests, releases, and chat in one self-hosted application. One Go binary ships the REST API, the SSE stream, and an embedded Vue 3 SPA. SQLite stores the data.
 
-> **Project status:** v0.1.0, early-stage software. Evaluate with local or disposable data first. Read [Security and Limits](docs/product/security-and-limits.md) before shared use.
+> **Project status:** v0.1.1, early-stage software. Evaluate with local or disposable data first. Read [Security and Limits](docs/product/security-and-limits.md) before shared use.
 
 ## Contents
 
@@ -181,6 +181,7 @@ Configure the product in the web Settings page. Do not rely on a `.env` file for
 | `sentia restart` | Restart the background server |
 | `sentia status` | Show background server status |
 | `sentia agent` | Run the agent task runner |
+| `sentia execgov run -- <cmd>` | Run an external tool under execution governance |
 | `sentia worktrees` | Inspect or clean agent worktrees |
 | `sentia version` | Print the binary version |
 

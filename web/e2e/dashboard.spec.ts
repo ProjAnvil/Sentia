@@ -35,9 +35,10 @@ test.describe('仪表盘', () => {
     await expect(card).toContainText('待我确认的审批（2）')
     await expect(card).toContainText('积分清零规则透明化')
     await expect(card.getByRole('button', { name: '对公账户余额查询' })).toBeVisible()
-    // 2026-11-18 ruling: gate decisions live on /workflows — pending rows route there (waiting queue first)
+    // 2026-11-18 ruling: gate decisions live on /workflows — pending rows route there (waiting queue first).
+    // Conformance D5: goPending carries run/node, so the landing URL is a deep link into the exact gate.
     await card.getByRole('button', { name: '去处理' }).first().click()
-    await expect(page).toHaveURL(/\/workflows$/)
+    await expect(page).toHaveURL(/\/workflows\?run=.*&node=B1/)
     const row = page.locator('[data-testid="wf-run-row"]', { hasText: '对公账户余额查询' })
     await expect(row).toBeVisible()
     await expect(row.locator('[data-testid="wf-my-group"]')).toBeVisible()

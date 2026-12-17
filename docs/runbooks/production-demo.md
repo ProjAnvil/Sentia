@@ -9,10 +9,10 @@
 
 | 物料 | 位置 | 用途 |
 | --- | --- | --- |
-| 六平台单二进制 | `make release VERSION=demo` → `dist-release/` | Linux/Windows/macOS 免安装 |
+| 五平台单二进制 | `make release VERSION=demo` → `dist-release/` | Linux/Windows/macOS 免安装 |
 | 多微服务示例工程 | `sentia demo` 生成(7 个 Go 服务,可 `go build`) | 代码库感知/挂靠演示 |
 | PRD 样例(带图 docx/md) | `tests/integration/fixtures/prd-sample.*` | 上传→转录→workflow 演示 |
-| 全量回归 | `make integration-test FRESH=1`(26 用例,含存储逐字节校验+chat RAG) | 演示前自检 |
+| 全量回归 | `make integration-test FRESH=1`(30 用例,含存储逐字节校验+chat RAG) | 演示前自检 |
 
 ## 1. 安装与启动(自定义 HOME)
 
@@ -60,7 +60,7 @@ make release VERSION=demo
 
 ```bash
 # 复验(在演示机上):
-cd <repo> && make integration-test FRESH=1        # 26 用例全绿 = 平台健康(含 7 微服务可构建/存储逐字节/全链 workflow)
+cd <repo> && make integration-test FRESH=1        # 30 用例全绿 = 平台健康(含 7 微服务可构建/存储逐字节/全链 workflow)
 
 # 清空演示世界:
 sentia demo --data /var/lib/sentia-demo   # 重灌

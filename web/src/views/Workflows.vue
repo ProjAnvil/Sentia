@@ -133,6 +133,13 @@
                 data-testid="wf-assign-btn"
                 @click="openAssign(r)"
               >{{ t('workflows.assign') }}</DeniedButton>
+              <DeniedButton
+                v-if="r.status === 'waiting_gate' && r.current"
+                class="btn btn-xs btn-outline"
+                :denied="!canConfirm" :denied-reason="confirmDeniedText"
+                data-testid="wf-fork-btn"
+                @click="fork(r)"
+              >{{ t('workflows.forkFromGate') }}</DeniedButton>
             </div>
 
             <!-- Selected stage's content panel (page-width, below the bar) -->
@@ -409,11 +416,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api, errMsg } from '../api/http'
 import { listAllRuns, assignNode } from '../api/workflows'
-import { getRunNodes, createFeatureRun, pauseRun, resumeRun, approveNode, rejectNode, rerunNode } from '../api/features'
+import { getRunNodes, createFeatureRun, pauseRun, resumeRun, approveNode, rejectNode, rerunNode, branchNode } from '../api/features'
 import { useAsyncPage } from '../ui/useAsyncPage'
 import { usePolling } from '../ui/usePolling'
 import { runStatusName, runStatusBadgeClass, nodeStatusName, nodeStatusBadgeClass, groupName, rbacDeniedText, testResultName } from '../ui/labels'
@@ -664,19 +672,37 @@ function nodesOf(r: any): any[] {
   return nodeMaps.value[r.id] ? [...nodeMaps.value[r.id]!.values()] : []
 }
 
-async function toggleChain(r: any) {
-  expanded.value[r.id] = !expanded.value[r.id]
-  if (expanded.value[r.id]) {
-    // Fetch-on-open (silent): the expanded detail reads this snapshot; the next
-    // open re-fetches, and a failed fetch leaves the pending chain
-    try {
-      const { data: ns } = await getRunNodes(r.id)
-      nodeMaps.value[r.id] = new Map((ns || []).map((n: any) => [n.node_id, n]))
-    } catch { /* silent */ }
-    // Default the panel to where the run currently stands (fallback: the first stage)
-    await selectStage(r, r.current?.node_id || 'B1')
-  }
+async function openChain(r: any, stage?: string) {
+  expanded.value[r.id] = true
+  // Fetch-on-open (silent): the expanded detail reads this snapshot; the next
+  // open re-fetches, and a failed fetch leaves the pending chain
+  try {
+    const { data: ns } = await getRunNodes(r.id)
+    nodeMaps.value[r.id] = new Map((ns || []).map((n: any) => [n.node_id, n]))
+  } catch { /* silent */ }
+  // Default the panel to where the run currently stands (fallback: the first stage)
+  await selectStage(r, stage || r.current?.node_id || 'B1')
 }
+
+async function toggleChain(r: any) {
+  if (expanded.value[r.id]) {
+    expanded.value[r.id] = false
+    return
+  }
+  await openChain(r)
+}
+
+// Shareable gate deep link (?run=<key|id>&node=<B#>): the Dashboard "handle"
+// CTA and copied URLs land on the exact gate instead of an unscoped list.
+const route = useRoute()
+function applyDeepLink() {
+  const key = String(route.query.run || '')
+  if (!key) return
+  const r = rows.value.find((x: any) => String(x.key) === key || String(x.id) === key)
+  if (!r || expanded.value[r.id]) return
+  void openChain(r, String(route.query.node || ''))
+}
+watch(() => [route.query.run, route.query.node, rows.value.length], applyDeepLink, { immediate: true })
 
 // ---------- gate decisions: approve / reject (back to the previous stage) / retry ----------
 // dropStageCache: a gate decision re-executes downstream nodes — the run's cached stage
@@ -722,6 +748,15 @@ async function reject(r: any, n: any) {
     await rejectNode(r.id, n.node_id, { comment: value, reject_target: prevNodeId(r, n) })
     dropStageCache(r)
     reload()
+  } catch { /* interceptor toasts */ }
+}
+
+async function fork(r: any) {
+  if (!r.current?.node_id) return
+  try {
+    await branchNode(r.id, r.current.node_id)
+    toast(t('workflows.forkCreatedToast'), 'success')
+    await reload()
   } catch { /* interceptor toasts */ }
 }
 

@@ -682,6 +682,16 @@ func (s *Server) handleUpdateRepo(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
+	// Both the current and the target project need membership: a project_id
+	// change is a cross-project move, not a plain materials edit.
+	if _, err := s.requireProject(c, "material:write", s.projectOfRepo(id)); err != nil {
+		return err
+	}
+	if body.ProjectID > 0 && body.ProjectID != s.projectOfRepo(id) {
+		if _, err := s.requireProject(c, "material:write", body.ProjectID); err != nil {
+			return err
+		}
+	}
 	body.Repo.ID = id
 	tokenEnc := ""
 	if body.Token != "" {
@@ -701,6 +711,9 @@ func (s *Server) handleDeleteRepo(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
 	u, err := s.require(c, "material:write") // materials domain (spec §3/D4): was entity:write via project overlay
 	if err != nil {
+		return err
+	}
+	if _, err := s.requireProject(c, "material:write", s.projectOfRepo(id)); err != nil {
 		return err
 	}
 	if err := s.St.DeleteRepo(id); err != nil {

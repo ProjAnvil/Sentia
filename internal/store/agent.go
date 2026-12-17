@@ -358,12 +358,20 @@ func (s *Store) HasActivePipelineForRepo(repoID, excludeID int64) (*model.AgentP
 	return &p, nil
 }
 
-// SavePipelineResult backfills test report / diff stats / pushed flag.
-func (s *Store) SavePipelineResult(id int64, testReport, diffStat string, pushed bool) error {
+// SavePipelineResult backfills the test report / diff stats and records that a
+// remote push awaits the human review gate. The runner never pushes before approval.
+func (s *Store) SavePipelineResult(id int64, testReport, diffStat string, pushPending bool) error {
 	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
 		Updates(map[string]any{
-			"test_report": testReport, "diff_stat": diffStat, "pushed": pushed,
+			"test_report": testReport, "diff_stat": diffStat,
+			"pushed": false, "push_pending": pushPending,
 		}).Error
+}
+
+// MarkPipelinePushed records the post-approval remote push.
+func (s *Store) MarkPipelinePushed(id int64) error {
+	return s.db.Model(&model.AgentPipeline{}).Where("id = ?", id).
+		Updates(map[string]any{"pushed": true, "push_pending": false}).Error
 }
 
 // ReviewPipeline: manual review — only waiting_review is reviewable (set beforehand by the runner);

@@ -30,6 +30,40 @@ import (
 	"sentia/internal/store"
 )
 
+// pipelineAccess resolves a pipeline and enforces the project dimension on every
+// detail read/write. handlePipelines narrows lists via scopeProjectList, but a
+// guessed id must not expose another project's code, diff or logs. Sysadmins keep
+// all projects; other users need the action (global or project overlay) AND
+// membership of the pipeline's project. A missing project resolves to denial.
+func (s *Server) pipelineAccess(c *fiber.Ctx, id int64, action string) (*model.AgentPipeline, error) {
+	p, err := s.St.GetPipeline(id)
+	if err != nil {
+		return nil, pipelineErr(c, err)
+	}
+	u := userOf(c)
+	if u == nil {
+		return nil, errcode.New(errcode.PERM_DENIED, action)
+	}
+	pid := s.projectOfFeature(p.FeatureID)
+	if !s.St.IsSysAdmin(u) {
+		member := false
+		if pid > 0 {
+			for _, mid := range s.St.MemberProjectIDs(u.ID) {
+				if mid == pid {
+					member = true
+					break
+				}
+			}
+		}
+		if !member || !s.St.AllowedWithProject(u, action, pid) {
+			s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
+				fmt.Sprintf("%s %s %s project=%d", action, c.Method(), c.Path(), pid))
+			return nil, errcode.New(errcode.PERM_DENIED, action)
+		}
+	}
+	return p, nil
+}
+
 // pipelineStaleHeartbeat is the heartbeat timeout threshold: a running pipeline with no heartbeat
 // for this long is considered stale (aligned with the runner-side 90s-no-heartbeat -> paused rule).
 const pipelineStaleHeartbeat = 90 * time.Second
@@ -147,9 +181,9 @@ func (s *Server) handleGetPipeline(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	p, err := s.St.GetPipeline(id)
+	p, err := s.pipelineAccess(c, id, "feature:read")
 	if err != nil {
-		return pipelineErr(c, err)
+		return err
 	}
 	stale := pipelineRunningSet[p.Status] && time.Since(p.HeartbeatAt) > pipelineStaleHeartbeat
 	return c.JSON(pipelineDetail{AgentPipeline: *p, StaleHeartbeat: stale})
@@ -161,9 +195,9 @@ func (s *Server) handlePipelineLogs(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	p, err := s.St.GetPipeline(id)
+	p, err := s.pipelineAccess(c, id, "feature:read")
 	if err != nil {
-		return pipelineErr(c, err)
+		return err
 	}
 	after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
 	events, err := s.St.ListEventsAfter(id, after, 500)
@@ -186,9 +220,9 @@ func (s *Server) handlePipelineDiff(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	p, err := s.St.GetPipeline(id)
+	p, err := s.pipelineAccess(c, id, "feature:read")
 	if err != nil {
-		return pipelineErr(c, err)
+		return err
 	}
 	files := make([]diffFile, 0)
 	if p.DiffStat != "" {
@@ -212,9 +246,9 @@ func (s *Server) handlePipelineFiles(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	p, err := s.St.GetPipeline(id)
+	p, err := s.pipelineAccess(c, id, "feature:read")
 	if err != nil {
-		return pipelineErr(c, err)
+		return err
 	}
 	files := make([]diffFile, 0)
 	live := false
@@ -257,9 +291,9 @@ func (s *Server) handlePipelineFile(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	p, err := s.St.GetPipeline(id)
+	p, err := s.pipelineAccess(c, id, "feature:read")
 	if err != nil {
-		return pipelineErr(c, err)
+		return err
 	}
 	clean := cleanPipelineFilePath(c.Query("path"))
 	if clean == "" {
@@ -383,11 +417,9 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	// RBAC v2: overlay-granted dispatch is scoped to the feature's project
-	if !s.St.Allowed(u, "entity:write") {
-		if _, err := s.requireProject(c, "entity:write", s.projectOfFeature(body.FeatureID)); err != nil {
-			return err
-		}
+	// Project membership is mandatory (conformance spec D1).
+	if _, err := s.requireProject(c, "entity:write", s.projectOfFeature(body.FeatureID)); err != nil {
+		return err
 	}
 	if body.FeatureID <= 0 || body.RepoID <= 0 {
 		return bodyErr(c, errors.New("feature_id and repo_id are required and must be positive integers"))
@@ -550,6 +582,12 @@ func (s *Server) handleCreatePipeline(c *fiber.Ctx) error {
 	if err := s.St.DispatchPipeline(p, u.Name, u.ID); err != nil {
 		return s.conflictErr(c, err)
 	}
+	// Dispatch ledger (conformance spec D3): B5.5 names the coding executor.
+	_ = s.St.RecordDispatch(&model.AgentDispatch{
+		Stage: "B5.5", AgentID: executorName, FeatureID: p.FeatureID,
+		PipelineID: p.ID, ActorID: u.ID, Status: "dispatched",
+		Detail: fmt.Sprintf(`{"executor":%q,"branch":%q}`, executorName, p.BranchName),
+	})
 	s.St.Audit(u.ID, u.Name, "pipeline.create", "pipeline", p.ID,
 		fmt.Sprintf("feature=%d repo=%d system_requirement=%d executor=%s branch=%s spec=v%d budget=%.2f",
 			body.FeatureID, body.RepoID, p.SystemRequirementID, executorName, p.BranchName, p.SpecVersion, p.BudgetUSD))
@@ -703,8 +741,8 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return bodyErr(c, err)
 	}
-	if _, err := s.St.GetPipeline(id); err != nil {
-		return pipelineErr(c, err)
+	if _, err := s.pipelineAccess(c, id, "entity:write"); err != nil {
+		return err
 	}
 	switch strings.TrimSpace(body.Action) {
 	case "pause":
@@ -734,13 +772,18 @@ func (s *Server) handlePipelineAction(c *fiber.Ctx) error {
 
 // Only the last required delivery advances the feature; sibling shards remain dispatchable.
 func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
-	if err != nil {
-		return err
-	}
 	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
+	}
+	project := s.projectOfPipeline(id)
+	u, err := s.reviewGateCheck(c, project)
+	if err != nil {
+		return err
+	}
+	// A dispatcher cannot approve its own delivery (conformance spec D6).
+	if p, perr := s.St.GetPipeline(id); perr == nil && p.CreatedBy == u.Name && !s.St.IsSysAdmin(u) {
+		return errcode.Fail(c, errcode.PERM_DENIED, "self approval")
 	}
 	var body struct {
 		Approve bool   `json:"approve"`
@@ -756,12 +799,14 @@ func (s *Server) handlePipelineReview(c *fiber.Ctx) error {
 		return s.conflictErr(c, err)
 	}
 	if body.Approve {
-		// Org-wide auto-review switch lives in sys_core_settings. Phase 0 has no
-		// run dispatcher yet: the approval gate records the request so dispatch,
-		// when wired, has exactly one place to hook in. Findings still enter
-		// drafts and need human confirmation (review decision D1).
+		// Remote push is a consequence of the human decision only (conformance spec D5).
+		if err := s.pushApprovedPipeline(id); err != nil {
+			s.St.Audit(u.ID, u.Name, "pipeline.push.failed", "pipeline", id, err.Error())
+		}
+		// The auto-review switch now dispatches a review run instead of only
+		// recording a request. Findings still require human draft confirmation.
 		if s.St.AgentAutoReviewEnabled() {
-			s.St.Audit(u.ID, u.Name, "pipeline.review.auto_review.requested", "pipeline", id, "")
+			s.dispatchApprovedReview(id, project, u.ID)
 		}
 	}
 	verdict := "approve"
@@ -783,9 +828,9 @@ func (s *Server) handlePipelineBackfill(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
-	p, err := s.St.GetPipeline(id)
+	p, err := s.pipelineAccess(c, id, "entity:write")
 	if err != nil {
-		return pipelineErr(c, err)
+		return err
 	}
 	if strings.TrimSpace(p.TestReport) == "" {
 		return bodyErr(c, errors.New("pipeline has no test report yet, cannot backfill"))
@@ -853,7 +898,7 @@ func (s *Server) handlePluginRegistries(c *fiber.Ctx) error {
 
 // handleCreatePluginRegistry registers a plugin source (marketplace/git whitelist entry).
 func (s *Server) handleCreatePluginRegistry(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	u, err := s.require(c, "plugin:write")
 	if err != nil {
 		return err
 	}
@@ -880,7 +925,7 @@ func (s *Server) handleCreatePluginRegistry(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDeletePluginRegistry(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	u, err := s.require(c, "plugin:write")
 	if err != nil {
 		return err
 	}
@@ -1012,7 +1057,7 @@ func (s *Server) findRegistry(id int64) (*model.PluginRegistry, error) {
 
 // handleTogglePlugin enables/disables a plugin (affects the next pipeline's plugin snapshot).
 func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	u, err := s.require(c, "plugin:write")
 	if err != nil {
 		return err
 	}
@@ -1049,7 +1094,7 @@ func (s *Server) handleTogglePlugin(c *fiber.Ctx) error {
 
 // handleDeletePlugin uninstalls a plugin (inventory removal; snapshots of already-dispatched pipelines are unaffected).
 func (s *Server) handleDeletePlugin(c *fiber.Ctx) error {
-	u, err := s.require(c, "entity:write")
+	u, err := s.require(c, "plugin:write")
 	if err != nil {
 		return err
 	}

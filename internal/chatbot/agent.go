@@ -77,8 +77,10 @@ type ConfirmAction struct {
 // degrades to a synthetic summary message (the confirmation itself stays
 // answerable from ChatMessage.Events; only the wrap-up loses verbatim context).
 type pendingTurn struct {
-	Question string
-	Actions  []ConfirmAction
+	Question  string
+	Actions   []ConfirmAction
+	UserID    int64
+	SessionID int64
 }
 
 // eventsRecorder adapts AgentEvents to the agenttools.Events interface and accumulates
@@ -307,7 +309,7 @@ func (b *Bot) RunAgentTurn(ctx context.Context, u *model.User, sessionID int64, 
 			ev.OnConfirm(payload)
 		}
 		pendingStore.Lock()
-		pendingStore.m[id] = pendingTurn{Question: question, Actions: confirms}
+		pendingStore.m[id] = pendingTurn{Question: question, Actions: confirms, UserID: u.ID, SessionID: sessionID}
 		pendingStore.Unlock()
 	}
 	return ans, r.rec.log, nil
@@ -324,14 +326,16 @@ func (b *Bot) ResumeAgentTurn(ctx context.Context, u *model.User, sessionID int6
 	}
 	pendingStore.Lock()
 	pending, ok := pendingStore.m[confirmID]
-	if ok {
+	if ok && pending.UserID == u.ID && pending.SessionID == sessionID {
 		delete(pendingStore.m, confirmID)
+	} else {
+		ok = false
 	}
 	pendingStore.Unlock()
 	if !ok {
-		// Restart or unknown id: the wrap-up proceeds without the verbatim
-		// transcript (the decision itself still applies to any replays).
-		pending = pendingTurn{}
+		// Unknown id, restart, or a turn owned by another user/session: refuse
+		// the decision instead of consuming someone else's pending writes.
+		return nil, nil, fmt.Errorf("confirmation is not owned by this session")
 	}
 
 	log := []map[string]any{{"type": "confirmation_decided", "thread_id": confirmID, "decision": decision}}

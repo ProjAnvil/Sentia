@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
-	lgraph "github.com/smallnest/langgraphgo/graph"
+	lgraph "github.com/projanvil/langchain-golang/langgraph/graph"
+	"github.com/projanvil/langchain-golang/langgraph/runtime"
+	"github.com/projanvil/langchain-golang/langgraph/types"
 
 	"sentia/internal/knotapi"
 	"sentia/internal/llm"
@@ -110,7 +112,7 @@ func New(st *store.Store, p llm.Provider) *Engine {
 }
 
 // Resume continues execution from the run's current position until a gate wait or full completion.
-// The orchestration substrate is langgraphgo (a Go port of LangGraph): the workflow graph is a LangGraph graph,
+// The orchestration substrate is projanvil/langchain-golang's LangGraph port: the workflow graph is a LangGraph graph,
 // node state is owned by the workflow_nodes table (idempotent skip of completed nodes), gates suspend with Interrupt awaiting humans.
 func (e *Engine) Resume(ctx context.Context, runID int64) error {
 	// Shard rejection (spec §9.4 c): ResetRejectedToTarget clears the rejection marker, so first extract the
@@ -162,18 +164,17 @@ func (e *Engine) invoke(ctx context.Context, runID int64, focusSR int64) error {
 	if err != nil {
 		return err
 	}
-	_, err = runnable.Invoke(ctx, RunState{RunID: runID, FeatureID: run.FeatureID, B4FocusSR: focusSR})
-	if err != nil {
-		var interrupt *lgraph.GraphInterrupt
-		if errors.As(err, &interrupt) {
-			return nil // the node suspends via Interrupt at the gate, awaiting a human decision
-		}
-		return err
-	}
-	return nil
+	// Interrupt() suspends inside the node; Invoke recovers it into Result.Interrupts
+	// with a nil error. A nil error therefore covers both a completed graph and a
+	// gate pause — the DB node/run status is the discriminator, unchanged from before.
+	_, err = runnable.Invoke(ctx, (RunState{
+		RunID: runID, FeatureID: run.FeatureID, B4FocusSR: focusSR,
+	}).toMap())
+	return err
 }
 
 // RunState is the LangGraph graph state: run context + rejection back-jump routing.
+// LangGraph carries state as map[string]any; toMap/fromMap keep the typed view at the edges.
 type RunState struct {
 	RunID     int64  `json:"run_id"`
 	FeatureID int64  `json:"feature_id"`
@@ -184,29 +185,70 @@ type RunState struct {
 	B4FocusSR int64 `json:"b4_focus_sr,omitempty"`
 }
 
+func (s RunState) toMap() map[string]any {
+	m := map[string]any{"run_id": s.RunID, "feature_id": s.FeatureID}
+	if s.RouteTo != "" {
+		m["route_to"] = s.RouteTo
+	}
+	if s.Halt {
+		m["halt"] = s.Halt
+	}
+	if s.B4FocusSR != 0 {
+		m["b4_focus_sr"] = s.B4FocusSR
+	}
+	return m
+}
+
+func runStateFromMap(m map[string]any) RunState {
+	s := RunState{RunID: stateInt64(m["run_id"]), FeatureID: stateInt64(m["feature_id"]), B4FocusSR: stateInt64(m["b4_focus_sr"])}
+	if v, ok := m["route_to"].(string); ok {
+		s.RouteTo = v
+	}
+	if v, ok := m["halt"].(bool); ok {
+		s.Halt = v
+	}
+	return s
+}
+
+// stateInt64 reads an int64 state field that may have been through JSON (float64 /
+// json.Number) when checkpointing is introduced later.
+func stateInt64(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	case json.Number:
+		i, _ := n.Int64()
+		return i
+	}
+	return 0
+}
+
 // buildGraph builds the LangGraph state graph B1->gate->B2->…->B8->END.
 // Every gate is a human-in-the-loop suspension point (Interrupt inside the node);
 // a rejection with a target step back-jumps via a conditional edge (e.g. B7 rejected to B6).
-func (e *Engine) buildGraph() *lgraph.StateGraph[RunState] {
-	g := lgraph.NewStateGraph[RunState]()
+func (e *Engine) buildGraph() *lgraph.StateGraph {
+	g := lgraph.NewStateGraph()
 	steps := []string{"B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"}
 	for i, nodeID := range steps {
-		g.AddNode(nodeID, "workflow node "+nodeID, e.nodeFn(nodeID))
+		g.AddNode(nodeID, e.nodeFn(nodeID))
 		if i == len(steps)-1 {
-			g.AddEdge(nodeID, lgraph.END)
+			g.AddEdge(nodeID, types.END)
 			continue
 		}
 		next := steps[i+1]
-		g.AddConditionalEdge(nodeID, func(_ context.Context, state RunState) string {
-			if state.Halt {
-				return lgraph.END
+		g.AddConditionalEdges(nodeID, func(_ runtime.Runtime, state map[string]any) ([]any, error) {
+			s := runStateFromMap(state)
+			if s.Halt {
+				return lgraph.To(types.END), nil
 			}
-			if state.RouteTo != "" {
-				to := state.RouteTo
-				state.RouteTo = ""
-				return to
+			if s.RouteTo != "" {
+				return lgraph.To(s.RouteTo), nil
 			}
-			return next
+			return lgraph.To(next), nil
 		})
 	}
 	g.SetEntryPoint("B1")
@@ -215,34 +257,38 @@ func (e *Engine) buildGraph() *lgraph.StateGraph[RunState] {
 
 // nodeFn returns a LangGraph node function: run business logic -> persist snapshot -> set waiting_gate ->
 // graph.Interrupt suspends awaiting a human (human-in-the-loop). Completed nodes are skipped idempotently.
-func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState, error) {
-	return func(ctx context.Context, state RunState) (RunState, error) {
-		runID := state.RunID
+func (e *Engine) nodeFn(nodeID string) lgraph.NodeFunc {
+	return func(rt runtime.Runtime, state map[string]any) (any, error) {
+		// Runtime satisfies context.Context and shares the node context, so Interrupt(rt, ...)
+		// reaches the per-task interrupt state installed by the executor.
+		ctx := rt
+		s := runStateFromMap(state)
+		runID := s.RunID
 		node, err := e.St.GetNode(runID, nodeID)
 		if err != nil {
-			return state, err
+			return nil, err
 		}
 		switch node.Status {
 		case "done":
-			return state, nil // already done: idempotent skip (the target step of a back-jump was reset to pending and will re-run)
+			return nil, nil // already done: idempotent skip (the target step of a back-jump was reset to pending and will re-run)
 		case "waiting_gate":
 			// snapshot already produced: suspend directly and wait for the human.
 		default:
 			// pending / running / failed / rejected: run the business logic.
 			if _, err := e.St.SetNodeStatus(runID, nodeID, "running", "", ""); err != nil {
-				return state, err
+				return nil, err
 			}
 			if err := e.St.SetRunStatus(runID, "running", nodeID); err != nil {
-				return state, err
+				return nil, err
 			}
-			if err := e.execNode(ctx, nodeID, state.FeatureID, runID, node.InputJSON, state.B4FocusSR); err != nil {
+			if err := e.execNode(ctx, nodeID, s.FeatureID, runID, node.InputJSON, s.B4FocusSR); err != nil {
 				// node failure: the run goes paused and can be retried (B1/B5 acceptance criteria).
 				_, _ = e.St.SetNodeStatus(runID, nodeID, "failed", "", err.Error())
 				_ = e.St.SetRunStatus(runID, "paused", nodeID)
-				return state, err
+				return nil, err
 			}
 			if _, err := e.St.SetNodeStatus(runID, nodeID, "waiting_gate", "", ""); err != nil {
-				return state, err
+				return nil, err
 			}
 			if e.OnGateWait != nil {
 				if run, err := e.St.GetRun(runID); err == nil {
@@ -250,16 +296,15 @@ func (e *Engine) nodeFn(nodeID string) func(context.Context, RunState) (RunState
 				}
 			}
 			if err := e.St.SetRunStatus(runID, "waiting_gate", nodeID); err != nil {
-				return state, err
+				return nil, err
 			}
 		}
-		// gate suspension point: Interrupt pauses the graph; after a human decision lands via DecideGate, re-entry continues.
-		if _, ierr := lgraph.Interrupt(ctx, map[string]any{
+		// gate suspension point: Interrupt panics with *types.GraphInterrupt; Invoke recovers it
+		// into Result.Interrupts. After a human decision lands via DecideGate, Resume re-enters the graph.
+		lgraph.Interrupt(rt, map[string]any{
 			"node": nodeID, "title": node.Title, "gate_role": node.GateRole,
-		}); ierr != nil {
-			return state, ierr
-		}
-		return state, nil
+		})
+		return nil, nil
 	}
 }
 
@@ -271,6 +316,19 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 
 	var out map[string]any
 	var err error
+	// Dispatch ledger (conformance spec D3): every stage records the agent that
+	// executed it. B4/B5 use the doc generator when one is wired.
+	agentID := "workflow-llm"
+	if (nodeID == "B4" || nodeID == "B5") && e.DocGen != nil {
+		agentID = "docgen"
+	}
+	d := &model.AgentDispatch{
+		Stage: nodeID, AgentID: agentID, FeatureID: featureID,
+		RunID: runID, NodeID: nodeID,
+	}
+	if e.St != nil {
+		_ = e.St.RecordDispatch(d)
+	}
 	switch nodeID {
 	case "B1":
 		out, err = e.b1ParsePRD(ctx, featureID, runID, input)
@@ -292,10 +350,19 @@ func (e *Engine) execNode(ctx context.Context, nodeID string, featureID, runID i
 		return fmt.Errorf("unknown node %s", nodeID)
 	}
 	if err != nil {
+		if e.St != nil && d.ID > 0 {
+			e.St.FinishDispatch(d.ID, "failed")
+		}
 		return err
 	}
 	b, _ := json.Marshal(out)
-	return e.St.SetNodeInput(runID, nodeID, string(b))
+	if err := e.St.SetNodeInput(runID, nodeID, string(b)); err != nil {
+		return err
+	}
+	if e.St != nil && d.ID > 0 {
+		e.St.FinishDispatch(d.ID, "done")
+	}
+	return nil
 }
 
 // ConfirmGate approves a gate: advance the feature state machine and continue to the next node.

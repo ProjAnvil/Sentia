@@ -31,6 +31,8 @@ var specTable = []struct {
 	{"INTERNAL_ERROR", 500, "internal error: {err}"},
 	{"UPSTREAM_UNAVAILABLE", 502, "upstream service error: {err}"},
 	{"AUTH_UNAUTHENTICATED", 401, "authentication required or session expired"},
+	{"AUTH_TOKEN_EXPIRED", 401, "session token expired"},
+	{"AUTH_TOKEN_INVALID", 401, "invalid session token"},
 	{"AUTH_INVALID_CREDENTIALS", 401, "invalid email or password"},
 	{"PERM_DENIED", 403, "permission denied: {action}"},
 	{"VALIDATION_INVALID_BODY", 400, "invalid request body: {err}"},
@@ -144,19 +146,19 @@ var specTable = []struct {
 }
 
 // TestRegistryMatchesSpecTable asserts registry equality against the hardcoded
-// spec list: exactly the 77 codes (48 spec-table + 2 defect rows + 3 onboarding
+// spec list: exactly the 94 codes (48 spec-table + 2 defect rows + 3 onboarding
 // USER_ rows + 8 SCV engine rows + 2 scvembed docgen rows + 1 rembed embedding
 // row + 1 design-auto-perception clone-budget row + 2 design-auto-perception
 // storage-migration rows + 1 design-auto-perception embed-model download row +
 // 2 design-auto-perception perceive-batch rows + 1 design-auto-perception
 // confirm-batch row + 2 API-surface-freeze generic rows + 4 PRD multiformat
 // document-file rows + 7 ORG_ org-chart rows + 3 chat-attachment rows + 3 KB_
-// engine integration rows + 1 KB model download row),
+// engine integration rows + 1 KB model download row + 2 JWT auth rows),
 // each with the spec's HTTP status and verbatim message template, and
 // well-formed placeholders.
 func TestRegistryMatchesSpecTable(t *testing.T) {
-	if len(specTable) != 92 {
-		t.Fatalf("hardcoded spec table must hold 92 codes, got %d", len(specTable))
+	if len(specTable) != 94 {
+		t.Fatalf("hardcoded spec table must hold 94 codes, got %d", len(specTable))
 	}
 	if len(registry) != len(specTable) {
 		t.Errorf("registry holds %d codes, spec table holds %d", len(registry), len(specTable))

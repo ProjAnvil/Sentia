@@ -95,7 +95,7 @@ func TestKBBasesListEndpoint(t *testing.T) {
 	}
 
 	// A plain member with feature:read sees the same list; discovery remains read-only.
-	reader := materialsUser(t, st, "kb-list-reader@test.local", "product")
+	reader := materialsProjectMember(t, st, "kb-list-reader@test.local", "product", p1.ID)
 	if code, raw := designReq(t, app, reader, "GET", fmt.Sprintf("/api/kb/bases?project_id=%d", p1.ID), nil); code != fiber.StatusOK {
 		t.Fatalf("reader GET /api/kb/bases = %d %s", code, raw)
 	}

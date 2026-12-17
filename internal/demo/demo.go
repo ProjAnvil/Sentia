@@ -63,6 +63,10 @@ func Seed(st *store.Store, eng *workflow.Engine, vault *secrets.Vault, dataDir s
 		"pm@jiade.demo": "owner", "dev@jiade.demo": "maintainer", "arch@jiade.demo": "maintainer",
 		"qa@jiade.demo": "member", "ops@jiade.demo": "member",
 		"dev2@jiade.demo": "member", "qa2@jiade.demo": "member",
+		// project_admin holds material:write; project-scope narrowing makes
+		// membership mandatory for the /api/projects directory, so the
+		// materials-domain admin must be a member of the demo project too.
+		"padmin@jiade.demo": "member",
 	}
 	// Function leads ride the membership rows (2026-11-20 project-owner ruling): the four
 	// demo function owners lead their function IN THIS PROJECT — the implicit "lead"

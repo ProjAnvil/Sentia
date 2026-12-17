@@ -6,7 +6,11 @@
     </div>
 
     <div v-if="loadError" role="alert" class="alert alert-error text-sm" data-testid="execgov-overview-error">
-      {{ loadError }}
+      <span>{{ loadError }}</span>
+      <button class="btn btn-xs" @click="load">{{ t('errstate.retry') }}</button>
+    </div>
+    <div v-else-if="loading" class="flex flex-col gap-2" role="status" :aria-label="t('execgovOverview.title')">
+      <div v-for="i in 4" :key="i" class="skeleton h-16 w-full"></div>
     </div>
     <template v-else>
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
@@ -204,6 +208,31 @@
           </div>
         </div>
       </div>
+      <div class="card bg-base-100 shadow-sm" data-testid="agent-dispatch-ledger">
+        <div class="card-body p-4">
+          <h2 class="text-sm font-semibold">{{ t('execgovOverview.dispatchTitle') }}</h2>
+          <p class="text-xs text-base-content/50">{{ t('execgovOverview.dispatchHint') }}</p>
+          <div class="overflow-x-auto">
+            <table class="table table-xs">
+              <thead><tr>
+                <th>{{ t('execgovOverview.dispatchStage') }}</th>
+                <th>{{ t('execgovOverview.dispatchAgent') }}</th>
+                <th>{{ t('execgovOverview.project') }}</th>
+                <th>{{ t('execgovOverview.status') }}</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="d in dispatches" :key="d.id" data-testid="agent-dispatch-row">
+                  <td class="font-mono text-xs">{{ d.stage }}</td>
+                  <td class="font-mono text-xs">{{ d.agent_id }}</td>
+                  <td class="text-xs">{{ d.project_id || t('execgovOverview.systemProject') }}</td>
+                  <td class="text-xs">{{ d.status }}</td>
+                </tr>
+                <tr v-if="!dispatches.length"><td colspan="4" class="text-center text-xs text-base-content/40">{{ t('execgovOverview.dispatchEmpty') }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </template>
   </section>
 </template>
@@ -217,6 +246,8 @@ import {
   stopExecGovRun,
   listExecGovGrants,
   putExecGovGrant,
+  listAgentDispatches,
+  type AgentDispatch,
   type ExecGovRun,
   type ExecGovEvent,
   type ExecGovStats,
@@ -238,10 +269,12 @@ const filters = reactive({ kind: '', status: '', project_id: 0 })
 const runs = ref<ExecGovRun[]>([])
 const stats = ref<ExecGovStats>({ running: 0, finished: 0, failed: 0, timeout: 0, outcomes: [], duration_trend: [] })
 const loadError = ref('')
+const loading = ref(true)
 const stoppingId = ref('')
 const selected = ref<ExecGovRun | null>(null)
 const events = ref<ExecGovEvent[]>([])
 const grants = ref<ExecGovGrant[]>([])
+const dispatches = ref<AgentDispatch[]>([])
 const grantForm = reactive<ExecGovGrant>({
   scope: 'global', project_id: 0, principal_type: 'role', principal_role: 'operations', user_id: 0,
   action: 'execgov:read',
@@ -337,8 +370,11 @@ async function load() {
     const data = await listExecGovRuns({ kind: filters.kind || undefined, limit: 100 })
     runs.value = data.runs || []
     stats.value = data.stats || stats.value
+    try { dispatches.value = await listAgentDispatches() } catch { /* ledger is secondary */ }
   } catch (e) {
     loadError.value = errMsg(e)
+  } finally {
+    loading.value = false
   }
 }
 async function loadEvents() {

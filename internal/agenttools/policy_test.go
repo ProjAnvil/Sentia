@@ -27,8 +27,14 @@ func TestPolicyDefaultsAndOverrides(t *testing.T) {
 	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyAllow); err != nil {
 		t.Fatal(err)
 	}
-	if got := PolicyFor(d, write); got != PolicyAllow {
-		t.Fatalf("override allow must win, got %s", got)
+	if got := PolicyFor(d, write); got != PolicyAsk {
+		t.Fatalf("write tools ignore the allow override, got %s", got)
+	}
+	if err := st.SetGlobalToolPolicy("sentia_search_entities", PolicyAllow); err != nil {
+		t.Fatal(err)
+	}
+	if got := PolicyFor(d, read); got != PolicyAllow {
+		t.Fatalf("readonly override allow must win, got %s", got)
 	}
 	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyDeny); err != nil {
 		t.Fatal(err)
@@ -118,25 +124,17 @@ func TestRequestWriteThreeStates(t *testing.T) {
 		t.Fatal("ask must not execute")
 	}
 
-	// allow: inline execution, result content, audited — no card.
+	// allow override cannot bypass the human gate for a write tool.
 	if err := st.SetGlobalToolPolicy("sentia_create_feature", PolicyAllow); err != nil {
 		t.Fatal(err)
 	}
 	res = req()
-	if _, isCard := res.Card.(ConfirmCardPayload); isCard {
-		t.Fatal("allow must not yield a confirm card")
-	}
-	if !strings.HasPrefix(res.Content, "EXECUTED (auto-allowed by policy):") || !strings.Contains(res.Content, "feature created") {
-		t.Fatalf("allow must execute inline: %q", res.Content)
+	if _, ok := res.Card.(ConfirmCardPayload); !ok {
+		t.Fatalf("allow on a write tool must still yield a confirm card: %+v", res)
 	}
 	st.DB().Model(&model.Feature{}).Where("title = ?", "Policy flow").Count(&n)
-	if n != 1 {
-		t.Fatalf("allow must create exactly one feature, got %d", n)
-	}
-	var audits int64
-	st.DB().Model(&model.AuditLog{}).Where("action = ? AND via = ?", "agent.feature.create", "agent").Count(&audits)
-	if audits != 1 {
-		t.Fatalf("inline allow execution must audit, got %d", audits)
+	if n != 0 {
+		t.Fatalf("unattended write executed, got %d features", n)
 	}
 
 	// deny: refusal text, no card, nothing executed.
@@ -148,7 +146,7 @@ func TestRequestWriteThreeStates(t *testing.T) {
 		t.Fatalf("deny must refuse: %q", res.Content)
 	}
 	st.DB().Model(&model.Feature{}).Where("title = ?", "Policy flow").Count(&n)
-	if n != 1 {
+	if n != 0 {
 		t.Fatalf("deny must not execute (count %d)", n)
 	}
 }

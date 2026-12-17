@@ -7,6 +7,8 @@ web/dist/
 # Never commit a nested copy of the embedded SPA bundle (overlay-build residue).
 internal/webui/dist/dist/
 bin/
+# Release binaries are uploaded as GitHub Release assets, not committed.
+dist-release/
 e2e/node_modules/
 web/.e2e-data/
 # Playwright creates per-run fixture dirs with a unique hash suffix. The trailing
@@ -21,6 +23,7 @@ coverage-p0.out
 coverage-p0.tmp
 coverage-kbcli.out
 coverage-logx.out
+coverage-auth.out
 .superpowers/
 .worktrees/
 # Local environment files must never enter the repository or the release.

@@ -38,10 +38,12 @@
 
     <!-- Board: one column per lifecycle stage, horizontal scroll on overflow -->
     <div v-if="initialLoading" class="flex-1 flex gap-3 overflow-hidden" role="status" :aria-label="t('kanban.loadingAria')">
-      <div v-for="i in 5" :key="i" class="w-72 shrink-0 card bg-base-100 shadow-sm p-3 space-y-2">
-        <div class="skeleton h-5 w-2/3"></div>
-        <div class="skeleton h-16 w-full"></div>
-        <div class="skeleton h-16 w-full"></div>
+      <div v-for="i in 5" :key="i" class="w-72 shrink-0 card card-sm card-border bg-base-100 shadow-sm">
+        <div class="card-body p-3 gap-2">
+          <div class="skeleton h-5 w-2/3"></div>
+          <div class="skeleton h-16 w-full"></div>
+          <div class="skeleton h-16 w-full"></div>
+        </div>
       </div>
     </div>
     <div v-else-if="error" class="flex-1 flex items-center justify-center">
@@ -65,43 +67,49 @@
         </header>
         <div class="flex-1 overflow-y-auto p-2 space-y-2">
           <p v-if="!byColumn[colId]?.length" class="text-xs text-base-content/40 px-1 py-2">{{ t('kanban.emptyColumn') }}</p>
+          <!-- daisyUI card composition: card-border/card-sm for the box, card-body for
+               spacing, card-title for the headline, card-actions for badges/footer. -->
           <article
             v-for="c in byColumn[colId]"
             :key="c.key"
             role="button"
             tabindex="0"
-            class="card bg-base-100 shadow-sm p-3 cursor-pointer hover:shadow-md focus-visible:outline outline-primary"
+            class="card card-sm card-border bg-base-100 shadow-sm cursor-pointer hover:shadow-md transition-shadow"
             :data-testid="`kanban-card-${c.key}`"
             :title="t('kanban.cardJumpHint', { title: c.title })"
             @click="jumpCard(c)"
             @keydown.enter.prevent="jumpCard(c)"
             @keydown.space.prevent="jumpCard(c)"
           >
-            <div class="flex items-center gap-2">
-              <span class="badge badge-xs badge-outline font-mono">{{ c.key }}</span>
-              <StatusBadge v-if="badgeOf(c)" size="xs" :name="badgeOf(c)" :cls="badgeClass(c)" />
+            <div class="card-body p-3 gap-1.5">
+              <div class="card-actions items-center gap-1.5">
+                <span class="badge badge-xs badge-outline font-mono">{{ c.key }}</span>
+                <StatusBadge v-if="badgeOf(c)" size="xs" :name="badgeOf(c)" :cls="badgeClass(c)" />
+              </div>
+              <h3 class="card-title text-sm leading-snug line-clamp-2">{{ c.title }}</h3>
+              <p v-if="view === 'pm' && c.meta?.total" class="text-xs">
+                {{ t('kanban.services', { done: c.meta.passed || 0, total: c.meta.total }) }}
+              </p>
+              <p v-if="c.meta?.environment" class="text-xs">{{ c.meta.environment }}</p>
+              <p v-if="view === 'qa' && !defects" class="text-xs" :class="{ 'text-warning': !c.meta?.total }">
+                {{ c.meta?.total ? t('kanban.cases', { passed: c.meta.passed || 0, total: c.meta.total, failed: c.meta.failed || 0, pending: c.meta.total - (c.meta.passed || 0) - (c.meta.failed || 0) }) : t('kanban.missing') }}
+              </p>
+              <div v-if="c.meta?.blocked" class="card-actions">
+                <span class="badge badge-warning badge-xs">{{ t(view === 'ops' ? 'kanban.notification' : 'kanban.unresolved') }}</span>
+              </div>
+              <p v-if="c.meta?.feature_title || c.meta?.repo_name" class="text-xs text-base-content/60 truncate">
+                <template v-if="c.meta?.feature_title">{{ c.meta.feature_title }}</template>
+                <template v-if="c.meta?.feature_title && c.meta?.repo_name"> · </template>
+                <template v-if="c.meta?.repo_name">{{ c.meta.repo_name }}</template>
+              </p>
+              <p v-if="c.meta?.reject_reason" class="text-xs text-error line-clamp-2" :title="c.meta.reject_reason">
+                {{ c.meta.reject_reason }}
+              </p>
+              <footer class="card-actions justify-between items-center gap-2 mt-auto pt-1.5 border-t border-base-200 text-xs text-base-content/50">
+                <span class="truncate">{{ c.assignee || t('kanban.unassigned') }}</span>
+                <time :datetime="c.updated_at" class="shrink-0">{{ fmtDate(c.updated_at) }}</time>
+              </footer>
             </div>
-            <p class="text-sm mt-1.5 line-clamp-2">{{ c.title }}</p>
-            <p v-if="view === 'pm' && c.meta?.total" class="text-xs mt-1">
-              {{ t('kanban.services', { done: c.meta.passed || 0, total: c.meta.total }) }}
-            </p>
-            <p v-if="c.meta?.environment" class="text-xs mt-1">{{ c.meta.environment }}</p>
-            <p v-if="view === 'qa' && !defects" class="text-xs mt-1" :class="{ 'text-warning': !c.meta?.total }">
-              {{ c.meta?.total ? t('kanban.cases', { passed: c.meta.passed || 0, total: c.meta.total, failed: c.meta.failed || 0, pending: c.meta.total - (c.meta.passed || 0) - (c.meta.failed || 0) }) : t('kanban.missing') }}
-            </p>
-            <span v-if="c.meta?.blocked" class="badge badge-warning badge-xs mt-1">{{ t(view === 'ops' ? 'kanban.notification' : 'kanban.unresolved') }}</span>
-            <p v-if="c.meta?.feature_title || c.meta?.repo_name" class="text-xs text-base-content/60 mt-1 truncate">
-              <template v-if="c.meta?.feature_title">{{ c.meta.feature_title }}</template>
-              <template v-if="c.meta?.feature_title && c.meta?.repo_name"> · </template>
-              <template v-if="c.meta?.repo_name">{{ c.meta.repo_name }}</template>
-            </p>
-            <p v-if="c.meta?.reject_reason" class="text-xs text-error mt-1 line-clamp-2" :title="c.meta.reject_reason">
-              {{ c.meta.reject_reason }}
-            </p>
-            <footer class="flex items-center justify-between gap-2 mt-2 text-xs text-base-content/50">
-              <span class="truncate">{{ c.assignee || t('kanban.unassigned') }}</span>
-              <time :datetime="c.updated_at">{{ fmtDate(c.updated_at) }}</time>
-            </footer>
           </article>
         </div>
       </section>

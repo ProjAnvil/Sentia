@@ -15,6 +15,9 @@ import (
 
 func (s *Server) handleRepoFiles(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "feature:read", s.projectOfRepo(id)); err != nil {
+		return err
+	}
 	list, err := s.St.ListRepoFiles(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
@@ -32,6 +35,9 @@ func (s *Server) handleRepoFile(c *fiber.Ctx) error {
 		return errcode.Fail(c, errcode.VALIDATION_MISSING_PARAM, "path")
 	}
 	id, _ := idParam(c, "id")
+	if _, err := s.requireProject(c, "feature:read", s.projectOfRepo(id)); err != nil {
+		return err
+	}
 	root, err := s.repoRoot(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.REPO_NOT_FOUND)

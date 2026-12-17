@@ -45,7 +45,7 @@ type RunStore interface {
 	UpdatePipelineStatus(id int64, status, stage, errMsg string) error
 	SetPipelineSession(id int64, sessionID string) error
 	TouchPipelineHeartbeat(id int64) error
-	SavePipelineResult(id int64, testReport, diffStat string, pushed bool) error
+	SavePipelineResult(id int64, testReport, diffStat string, pushPending bool) error
 	UpsertAutoDefect(runID, caseID int64, title, description, preconditions, steps, expected string) error
 	AppendEvent(pipelineID int64, channel, payload string) (int64, error)
 	TerminalPipelineIDsBefore(cutoff time.Time, limit int) ([]int64, error)
@@ -514,17 +514,9 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 		return fail(fmt.Errorf("compute diff stats: %w", err))
 	}
 	// TODO(disk governance): terminal worktrees are not deleted (kept for manual inspection); v1 keeps the directory.
-	pushed := false
-	if gitutil.IsRemoteURL(repo.URL) {
-		token, terr := r.repoToken(repo)
-		if terr != nil {
-			return fail(terr)
-		}
-		if err := PushBranch(wt.Dir, repo.URL, token, p.BranchName); err != nil {
-			return fail(err)
-		}
-		pushed = true
-	}
+	// The remote push is a human-gated side effect: record the intent here and let
+	// the approve decision perform it (conformance spec D5).
+	pushPending := gitutil.IsRemoteURL(repo.URL)
 	testJSON, err := json.Marshal(report)
 	if err != nil {
 		return fail(fmt.Errorf("serialize test report: %w", err))
@@ -533,7 +525,7 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 	if err != nil {
 		return fail(fmt.Errorf("serialize diff stats: %w", err))
 	}
-	if err := r.St.SavePipelineResult(p.ID, string(testJSON), string(diffJSON), pushed); err != nil {
+	if err := r.St.SavePipelineResult(p.ID, string(testJSON), string(diffJSON), pushPending); err != nil {
 		return fail(fmt.Errorf("backfill exec result: %w", err))
 	}
 	// Final re-check before the terminal write: a paused/cancelled landing in the reporting tail (CommitAll/diff/push
@@ -545,11 +537,11 @@ func (r *Runner) runOne(ctx context.Context, p *model.AgentPipeline) (retErr err
 		return fail(fmt.Errorf("transition to waiting_review: %w", err))
 	}
 	pushWord := "未推送(本地 repo)"
-	if pushed {
-		pushWord = "已推送到远端"
+	if pushPending {
+		pushWord = "推送待人工审核"
 	}
 	emit("system", "执行完成:"+pushWord+",等待人工审核", map[string]any{
-		"pushed": pushed, "files": len(stats),
+		"pushed": false, "push_pending": pushPending, "files": len(stats),
 	})
 	return nil
 }

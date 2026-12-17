@@ -18,7 +18,7 @@ cd ../.. && make integration-test FRESH=1           # 清空 .it-home → 灌 fi
 | 文件 | 作用 |
 | --- | --- |
 | `gen_fixture.py` | 生成 fixture:`sentia demo` 世界 → SQL(vec0 表剔除)+ `.secret_key` + 7 微服务源码 + 每服务 schema DB + 真实 PRD 样例(md/带图 docx);路径以 `{{SENTIA_IT_HOME}}` 占位保证可移植 |
-| `run_fixture_tests.py` | 套件主体:灌 home → 起临时 serve → 26 用例 → storage report(逐文件 sha256 对照 fixture) |
+| `run_fixture_tests.py` | 套件主体:灌 home → 起临时 serve → 30 用例 → storage report(逐文件 sha256 对照 fixture) |
 | `fixtures/` | 上述生成物(提交入库;demo schema/功能变化后 `uv run gen_fixture.py` 再生) |
 
 ## 覆盖(30 用例)

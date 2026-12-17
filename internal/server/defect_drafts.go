@@ -12,13 +12,11 @@ import (
 // handleDefectDrafts lists drafts with optional ?status= ?review_run_id=
 // ?pipeline_id= filters. Reads ride the feature:read gate.
 func (s *Server) handleDefectDrafts(c *fiber.Ctx) error {
-	if _, err := s.require(c, "feature:read"); err != nil {
-		return err
-	}
 	status := c.Query("status")
 	reviewRunID := queryInt64(c, "review_run_id")
 	pipelineID := queryInt64(c, "pipeline_id")
-	rows, err := s.St.ListDefectDrafts(status, reviewRunID, pipelineID)
+	ids, all := s.scopeProjectList(c, queryInt64(c, "project_id"))
+	rows, err := s.St.ListDefectDraftsScoped(status, reviewRunID, pipelineID, ids, all)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -37,6 +35,9 @@ func (s *Server) handleConfirmDefectDraft(c *fiber.Ctx) error {
 	if err != nil {
 		return bodyErr(c, err)
 	}
+	if _, err := s.requireProject(c, "defect:write", s.projectOfDefectDraft(id)); err != nil {
+		return err
+	}
 	key, err := s.St.ConfirmDefectDraft(id, u.Name)
 	if err != nil {
 		return s.conflictErr(c, err)
@@ -54,6 +55,9 @@ func (s *Server) handleRejectDefectDraft(c *fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
 		return bodyErr(c, err)
+	}
+	if _, err := s.requireProject(c, "defect:write", s.projectOfDefectDraft(id)); err != nil {
+		return err
 	}
 	if err := s.St.RejectDefectDraft(id, u.Name); err != nil {
 		return s.conflictErr(c, err)

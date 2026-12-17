@@ -395,8 +395,8 @@ func TestAgentRbacDenialIsActionableResult(t *testing.T) {
 }
 
 func TestAgentPolicyAllowExecutesInline(t *testing.T) {
-	// Policy allow: the request turn executes the write inline — the model sees the
-	// result as the tool result, no confirmation payload surfaces (spec §12).
+	// An org-wide allow override cannot turn a write tool into an unattended
+	// execution: the human confirmation card still surfaces (conformance D8).
 	m := &scriptedModel{queue: []messages.Message{
 		requestWriteMsg("sentia_create_feature", map[string]any{"project_key": "P0001", "title": "Auto-allowed"}),
 		messages.AI("created"),
@@ -408,28 +408,17 @@ func TestAgentPolicyAllowExecutesInline(t *testing.T) {
 	var toolEnds int
 	ev := &AgentEvents{OnToolEnd: func(name string, res map[string]any, denied bool) { toolEnds++ }}
 
-	ans, log, err := b.RunAgentTurn(context.Background(), u, 1, "create a feature", "req-5", ev)
+	ans, _, err := b.RunAgentTurn(context.Background(), u, 1, "create a feature", "req-5", ev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ans.Confirmation != nil {
-		t.Fatal("policy allow must not surface a confirmation")
+	if ans.Confirmation == nil {
+		t.Fatal("write tools must surface a confirmation despite an allow override")
 	}
 	var n int64
 	st.DB().Model(&model.Feature{}).Where("title = ?", "Auto-allowed").Count(&n)
-	if n != 1 {
-		t.Fatalf("allow policy must execute inline, found %d features", n)
-	}
-	if toolEnds < 2 { // request_write + the executed write both emit tool_end
-		t.Fatalf("expected request+execution tool events, got %d", toolEnds)
-	}
-	var audits int64
-	st.DB().Model(&model.AuditLog{}).Where("action = ? AND via = ?", "agent.feature.create", "agent").Count(&audits)
-	if audits != 1 {
-		t.Fatalf("inline execution must audit exactly once, got %d", audits)
-	}
-	if len(log) < 4 { // request start/end + execution start/end
-		t.Fatalf("event log must carry both tool rounds, got %d", len(log))
+	if n != 0 {
+		t.Fatalf("unattended write executed, found %d features", n)
 	}
 }
 

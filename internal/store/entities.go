@@ -1695,9 +1695,12 @@ var KnownSettings = map[string]struct {
 	Name   string
 }{
 	// English names (i18n spec DR5: English baseline in the DB; frontend display goes through t('setting.'+key))
-	"llm.mask":       {false, "LLM Egress Mask (regex per line)"},
-	"ci.webhook":     {true, "CI Webhook URL"},
-	"probe.disabled": {false, "Disabled Probes"},
+	// JWT signing key owned by internal/auth. Never writable through the
+	// generic settings PUT: replacing it would invalidate every live token.
+	"auth.jwt_secret": {true, "JWT Signing Key"},
+	"llm.mask":        {false, "LLM Egress Mask (regex per line)"},
+	"ci.webhook":      {true, "CI Webhook URL"},
+	"probe.disabled":  {false, "Disabled Probes"},
 	// Execution-layer settings keys (SPEC-AE T10): the constants live in internal/agent/claude.go
 	// (agent.SettingAgentCLIPath etc.). The agent package imports this one; a reverse reference would create
 	// an import cycle, so the same literals are repeated here — rename in both places together.

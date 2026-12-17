@@ -175,7 +175,7 @@ func (s *Store) migrate() error {
 // migrateBase is every migration except the vec0 virtual table (shared by OpenPlain and migrate).
 func (s *Store) migrateBase() error {
 	err := s.db.AutoMigrate(
-		&model.User{}, &model.Group{}, &model.UserGroup{}, &model.Session{},
+		&model.User{}, &model.Group{}, &model.UserGroup{}, &model.Session{}, &model.AuthToken{},
 		&model.OrgNode{}, &model.UserOrgNode{}, // org tree (org-chart spec 2026-11-20)
 		&model.Project{}, &model.ProjectMember{}, &model.RoleMatrixEntry{},
 		&model.ProjectRoleMatrix{}, &model.MenuRegistry{}, &model.MenuVisibility{},
@@ -195,6 +195,7 @@ func (s *Store) migrateBase() error {
 		&model.AgentToolPolicy{}, // per-user chat-agent tool policies (agent-tools spec §12)
 		&model.VecChunk{}, &model.AuditLog{},
 		&model.AgentPipeline{}, &model.AgentPipelineTask{}, &model.AgentPipelineEvent{},
+		&model.AgentDispatch{}, // stage -> agent dispatch ledger
 		&model.PluginRegistry{}, &model.PluginItem{},
 		&model.PerceptionTask{},  // AI perception queue (Task 8; separate from app_agent_pipelines)
 		&model.KnowledgeRecord{}, // immutable knowledge archive (knowledge-archive spec §4.1)

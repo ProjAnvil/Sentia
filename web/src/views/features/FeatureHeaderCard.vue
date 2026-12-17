@@ -227,7 +227,7 @@ function showImpact(type: string, id: number) {
       <div class="flex items-center gap-2 mt-3 flex-wrap">
         <!-- Dispatch gate (docs-unification 2026-11-20): enabled only when the feature's latest
              spec is final (artifacts.spec_status); the title explains why while reviewing -->
-        <button class="btn btn-primary btn-sm" :disabled="artifacts.spec_status !== 'final'" :title="artifacts.spec_status !== 'final' ? t('fd.specNotFinal') : undefined" @click="router.push('/pipelines/new?feature=' + feature.key)">{{ t('fd.dispatch') }}</button>
+        <button class="btn btn-primary btn-sm" :disabled="artifacts.spec_status !== 'final'" :title="artifacts.spec_status !== 'final' ? t('fd.specNotFinal') : undefined" @click="router.push('/implementation/new?feature=' + feature.key)">{{ t('fd.dispatch') }}</button>
         <DeniedButton class="btn btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="prdDlg = true">{{ t('fd.uploadPrd') }}</DeniedButton>
         <!-- Status advancement (two-step): pick the target in the select first, button copy follows, then click and confirm via danger -->
         <select v-model="advanceTo" class="select select-bordered select-sm w-44">

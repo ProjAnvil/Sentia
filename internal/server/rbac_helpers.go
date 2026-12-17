@@ -81,6 +81,55 @@ func (s *Server) projectOfRelease(id int64) int64 {
 	return s.projectOfFeature(rel.FeatureID)
 }
 
+// projectOfRun: workflow run -> feature -> project. Used by gate decision handlers
+// so approve/reject/branch/assign/pause/resume/rerun stay inside the run's project.
+func (s *Server) projectOfRun(id int64) int64 {
+	r, err := s.St.GetRun(id)
+	if err != nil {
+		return 0
+	}
+	return s.projectOfFeature(r.FeatureID)
+}
+
+// projectOfPipeline: coding pipeline -> feature -> project.
+func (s *Server) projectOfPipeline(id int64) int64 {
+	var p model.AgentPipeline
+	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&p).Error; err != nil || p.ID == 0 {
+		return 0
+	}
+	return s.projectOfFeature(p.FeatureID)
+}
+
+// projectOfDefectDraft: review-agent draft -> feature -> project.
+func (s *Server) projectOfDefectDraft(id int64) int64 {
+	var d model.DefectDraft
+	if err := s.St.DB().Where("id = ?", id).Limit(1).Find(&d).Error; err != nil || d.ID == 0 {
+		return 0
+	}
+	if d.FeatureID > 0 {
+		return s.projectOfFeature(d.FeatureID)
+	}
+	if d.PipelineID > 0 {
+		return s.projectOfPipeline(d.PipelineID)
+	}
+	return 0
+}
+
+// requireRunProject resolves the :id route param as a workflow run and enforces
+// the project dimension for gate/run mutations. AllowedWithProject makes project
+// membership mandatory for every non-sysadmin principal.
+func (s *Server) requireRunProject(c *fiber.Ctx, action string) (*model.User, int64, error) {
+	rid, err := idParam(c, "id")
+	if err != nil {
+		return nil, 0, bodyErr(c, err)
+	}
+	u, err := s.requireProject(c, action, s.projectOfRun(rid))
+	if err != nil {
+		return nil, 0, err
+	}
+	return u, rid, nil
+}
+
 // requireProjectOwner: the 2026-11-20 project-owner ruling — a project's content and
 // configuration (update, member lead designation) belong to its owner and sysadmins;
 // maintainers and function leads work the project's entities but cannot change its settings.

@@ -112,7 +112,7 @@ func TestKBConfigSchemaEndpoint(t *testing.T) {
 		t.Fatalf("GET without project_id = %d %s, want 400", code, raw)
 	}
 	// feature:read is enough: a plain member can inspect the settings.
-	reader := materialsUser(t, st, "kb-config-reader@test.local", "product")
+	reader := materialsProjectMember(t, st, "kb-config-reader@test.local", "product", p.ID)
 	if code, raw := designReq(t, app, reader, "GET", fmt.Sprintf("/api/kb/config/schema?project_id=%d", p.ID), nil); code != fiber.StatusOK {
 		t.Fatalf("reader GET schema = %d %s", code, raw)
 	}

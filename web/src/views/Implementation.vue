@@ -54,7 +54,7 @@
         tabindex="0"
         :aria-label="t('impl.viewRun', { key: r.key || `#${r.id}` })"
         @click="openRun(r)"
-        @keydown.enter="openRun(r)"
+        @keydown.enter.self="openRun(r)"
       >
         <div class="card-body p-4 gap-1.5">
           <div class="flex items-center gap-2 flex-wrap">
@@ -84,6 +84,13 @@
               <span class="text-error">−{{ diffDels(r) }}</span>
               <span>{{ t('impl.filesN', { n: diffCount(r) }) }}</span>
             </template>
+            <!-- Direct entry to the run's file audit tab (Monaco diff) -->
+            <button
+              class="btn btn-xs btn-outline ml-auto"
+              :aria-label="t('impl.auditBtn')"
+              :data-testid="`impl-audit-${r.id}`"
+              @click.stop="openAudit(r)"
+            >{{ t('impl.auditBtn') }}</button>
           </div>
         </div>
       </div>
@@ -184,6 +191,11 @@ async function openRun(r: Pipeline) {
   const url = await pipelineUrl(r.id)
   if (url) router.push(url)
 }
+// Shareable deep link straight into the audit tab of the run workbench.
+async function openAudit(r: Pipeline) {
+  const url = await pipelineUrl(r.id)
+  if (url) router.push(`${url}?tab=files`)
+}
 
 // 10s silent polling only while any run is live; an all-terminal list never polls
 // (Implementation precedent). data ref assignment keeps the four-state plumbing intact.
@@ -191,7 +203,7 @@ const polling = usePolling(async () => {
   try {
     const { data: d } = await listPipelines({ _silent: true })
     data.value = (d?.pipelines || []) as Pipeline[]
-    if (!data.value.some((r) => isLive(r.status))) polling.stop()
+    if (!data.value.some((r) => isLive(r.status) || r.status === 'waiting_review')) polling.stop()
   } catch {
     throw new Error('poll failed') // base handles backoff/degradation
   }
@@ -206,6 +218,6 @@ onMounted(() => {
 // onMounted: start polling the moment a live row first appears; the poll fn stops itself
 // when the list turns all-terminal.
 watch(rows, (rs) => {
-  if (rs.some((r) => isLive(r.status)) && !polling.active.value) polling.start()
+  if (rs.some((r) => isLive(r.status) || r.status === 'waiting_review') && !polling.active.value) polling.start()
 }, { immediate: true })
 </script>

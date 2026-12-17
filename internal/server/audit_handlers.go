@@ -14,6 +14,9 @@ import (
 // ---------- Audit ----------
 
 func (s *Server) handleAudit(c *fiber.Ctx) error {
+	if _, err := s.require(c, "audit:read"); err != nil {
+		return err
+	}
 	var eid, beforeID int64
 	if v := c.Query("entity_id"); v != "" {
 		eid, _ = strconv.ParseInt(v, 10, 64)

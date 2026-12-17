@@ -17,12 +17,18 @@ const (
 func PolicyFor(d *Deps, e Entry) string {
 	if d != nil && d.St != nil && e.Name != "" {
 		if overrides, err := d.St.GlobalToolPolicyOverrides(); err == nil {
-			if p, ok := overrides[e.Name]; ok {
-				switch p {
-				case PolicyAsk, PolicyAllow, PolicyDeny:
-					return p
+		if p, ok := overrides[e.Name]; ok {
+			switch p {
+			case PolicyAsk, PolicyAllow, PolicyDeny:
+				// Write tools always require a human confirmation card
+				// (conformance spec D8): an org-wide allow override cannot
+				// turn an agent write into an unattended execution.
+				if e.Risk == RiskWrite && p == PolicyAllow {
+					return PolicyAsk
 				}
+				return p
 			}
+		}
 		}
 	}
 	return DefaultPolicy(e)

@@ -11,14 +11,14 @@ BINARY   := bin/sentia$(if $(filter Windows_NT,$(OS)),.exe)
 DATA_DIR ?= $(or $(SENTIA_HOME),$(SENTIA_DATA),./data)
 ADDR     ?= :8321
 
-.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-web cover-kbcli cover-p0 cover-logx deps lint-error-codes build-windows build-linux release example example-serve integration-test integration-serve
+.PHONY: help build start stop restart demo serve dev web clean reset test cover cover-auth cover-web cover-kbcli cover-p0 cover-logx deps lint-error-codes build-windows build-linux release example example-serve integration-test integration-serve
 
 help: ## 显示全部命令
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
 
 build: export CGO_ENABLED := 0
 build: web ## 构建前端 + 零 CGO 单二进制
-	go build -o $(BINARY) ./cmd/sentia
+	go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/sentia
 	@echo "built: $(BINARY)"
 
 # Cross-platform gate (scale-readiness D8, user ruling 2026-11-16): the whole
@@ -38,12 +38,12 @@ build-linux: ## 门禁：GOOS=linux 全仓交叉编译（Linux 构建不破）
 # sqlite/vec runtime is pure-Go/WASM, so every target below is a drop-in binary:
 # data home is --data / SENTIA_HOME / SENTIA_DATA (any absolute path), defaulting to
 # $HOME/.sentia (Linux/macOS) or %USERPROFILE%\.sentia (Windows).
-VERSION  ?= dev
+VERSION  ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo dev)
 RELEASE  := dist-release
 LDFLAGS  := -X main.version=$(VERSION)
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 
-release: web ## 发布产物：六平台单二进制（$(VERSION)；含 sha256 清单）
+release: web ## 发布产物：五平台单二进制（$(VERSION)；含 sha256 清单）
 	@mkdir -p $(RELEASE)
 	@for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; \
@@ -103,10 +103,13 @@ bank: ADDR := 127.0.0.1:8321
 bank: build ## 安全重建临时银行演示并启动 Web 与 Agent（默认中文，LANG=en 英文）
 	$(BINARY) demo --reset --serve --lang $(LANG) --addr "$(ADDR)"
 
-test: ## 编译检查全部包 + 前端 typecheck + 错误码门禁
+test: ## 编译检查全部包 + Go 单测 + 前端单测/typecheck + auth 覆盖率门禁 + 错误码门禁
 	go build ./...
 	go vet ./...
+	go test ./...
 	cd web && npm run typecheck
+	cd web && npm run test:unit
+	@$(MAKE) --no-print-directory cover-auth
 	@$(MAKE) --no-print-directory lint-error-codes
 
 cover: ## 语句覆盖率基线：写 coverage.out（已 gitignore），输出各包百分比+总计
@@ -168,6 +171,20 @@ cover-p0: ## P0 门禁：perception/gitutil/server 聚合语句覆盖率（-cove
 	@total=$$(go tool cover -func=coverage-p0.out | awk '/^total:/ {gsub("%","",$$3); print $$3}'); \
 	echo "P0 aggregate: $$total% (floor $(COVER_P0_MIN)%)"; \
 	awk -v total="$$total" -v min="$(COVER_P0_MIN)" 'BEGIN { if (total+0 < min+0) { printf "FAIL: P0 aggregate coverage %.1f%% < %.1f%%\n", total, min; exit 1 } printf "PASS: P0 aggregate coverage %.1f%% >= %.1f%%\n", total, min }'
+
+.PHONY: cover-auth
+# Enforced floor for the JWT authentication component. Measured baseline is
+# ~92%; 90 leaves headroom for the untestable rand.Read / DB insert failure
+# branches without letting the verified Verify/Revoke/store paths regress.
+COVER_AUTH_MIN := 90
+
+cover-auth: ## auth 门禁：internal/auth 语句覆盖率（>= $(COVER_AUTH_MIN)%）
+	go test -count=1 -coverprofile=coverage-auth.out ./internal/auth
+	@echo "---- auth statement coverage ----"
+	@go tool cover -func=coverage-auth.out
+	@total=$$(go tool cover -func=coverage-auth.out | awk '/^total:/ {gsub("%","",$$3); print $$3}'); \
+	echo "auth: $$total% (floor $(COVER_AUTH_MIN)%)"; \
+	awk -v total="$$total" -v min="$(COVER_AUTH_MIN)" 'BEGIN { if (total+0 < min+0) { printf "FAIL: auth coverage %.1f%% < %.1f%%\n", total, min; exit 1 } printf "PASS: auth coverage %.1f%% >= %.1f%%\n", total, min }'
 
 # Focused gate for the process-wide logging package. logx is not part of the
 # -coverpkg set used by cover-p0, so without this target its coverage is only

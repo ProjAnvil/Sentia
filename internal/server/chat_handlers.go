@@ -28,6 +28,20 @@ import (
 
 // ---------- Layer D: chatbot ----------
 
+// chatSessionOwned binds a session id to its owner. /api/chat* is exempt from
+// the generic GET read gate, so every handler that accepts a session id must
+// check ownership before reading or appending messages.
+func (s *Server) chatSessionOwned(userID, sessionID int64) bool {
+	if userID <= 0 || sessionID <= 0 {
+		return false
+	}
+	var sess model.ChatSession
+	if err := s.St.DB().Where("id = ? AND user_id = ?", sessionID, userID).Limit(1).Find(&sess).Error; err != nil || sess.ID == 0 {
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleChatSessions(c *fiber.Ctx) error {
 	u := userOf(c)
 	list, err := s.Bot.ListSessions(u.ID)
@@ -52,6 +66,10 @@ func (s *Server) handleNewChatSession(c *fiber.Ctx) error {
 
 func (s *Server) handleChatMessages(c *fiber.Ctx) error {
 	id, _ := idParam(c, "id")
+	u := userOf(c)
+	if u == nil || !s.chatSessionOwned(u.ID, id) {
+		return errcode.New(errcode.PERM_DENIED, "chat session")
+	}
 	list, err := s.Bot.ListMessages(id)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
@@ -121,6 +139,9 @@ func (s *Server) handleChat(c *fiber.Ctx) error {
 	}
 	if body.SessionID == 0 {
 		return bodyErr(c, errors.New("session_id required"))
+	}
+	if !s.chatSessionOwned(u.ID, body.SessionID) {
+		return errcode.New(errcode.PERM_DENIED, "chat session")
 	}
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
@@ -463,6 +484,9 @@ func (s *Server) handlePutToolPolicy(c *fiber.Ctx) error {
 	for _, e := range agenttools.Registry() {
 		if e.Name == body.Tool && e.Name != "sentia_request_write" {
 			known = true
+			if body.Policy == agenttools.PolicyAllow && e.Risk == agenttools.RiskWrite {
+				return bodyErr(c, errors.New("write tools cannot be auto-allowed: human confirmation is required"))
+			}
 			break
 		}
 	}

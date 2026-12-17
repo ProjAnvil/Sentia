@@ -213,6 +213,13 @@ func (s *Server) mcpUserFromRequest(ctx context.Context, r *http.Request) contex
 	if token == "" {
 		return ctx
 	}
+	if s.Auth != nil {
+		u, _, err := s.Auth.Verify(token)
+		if err != nil {
+			return ctx
+		}
+		return store.WithMCPPrincipal(ctx, u)
+	}
 	u, err := s.St.UserBySession(token)
 	if err != nil {
 		return ctx

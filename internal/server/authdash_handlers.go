@@ -4,6 +4,7 @@ package server
 import (
 	"sentia/internal/errcode"
 	"sentia/internal/knotapi"
+	"sentia/internal/model"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -26,7 +27,7 @@ func (s *Server) handleLogin(c *fiber.Ctx) error {
 		}
 		return errcode.Fail(c, errcode.AUTH_INVALID_CREDENTIALS)
 	}
-	token, err := s.St.CreateSession(u.ID)
+	token, err := s.issueToken(u)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
@@ -39,9 +40,22 @@ func (s *Server) handleLogin(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"token": token, "user": u, "first_run": firstRun})
 }
 
+// issueToken wraps the JWT manager; the store session path stays for Server
+// values built directly in tests (no New() call).
+func (s *Server) issueToken(u *model.User) (string, error) {
+	if s.Auth != nil {
+		return s.Auth.Issue(u)
+	}
+	return s.St.CreateSession(u.ID)
+}
+
 func (s *Server) handleLogout(c *fiber.Ctx) error {
 	token := strings.TrimPrefix(c.Get("Authorization"), "Bearer ")
-	_ = s.St.DeleteSession(token)
+	if s.Auth != nil {
+		_ = s.Auth.Revoke(token)
+	} else {
+		_ = s.St.DeleteSession(token)
+	}
 	c.ClearCookie("sentia_token")
 	return c.JSON(fiber.Map{"ok": true})
 }
@@ -70,9 +84,23 @@ func (s *Server) handleMenus(c *fiber.Ctx) error {
 }
 
 func (s *Server) handleDashboard(c *fiber.Ctx) error {
+	ids, all := s.scopeProjectList(c, queryInt64(c, "project_id"))
+	allowed := map[int64]bool{}
+	for _, id := range ids {
+		allowed[id] = true
+	}
 	feats, err := s.St.ListFeatures(0)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
+	}
+	if !all {
+		kept := make([]model.Feature, 0, len(feats))
+		for _, f := range feats {
+			if allowed[f.ProjectID] {
+				kept = append(kept, f)
+			}
+		}
+		feats = kept
 	}
 	byState := map[string]int{}
 	for _, f := range feats {
@@ -80,6 +108,15 @@ func (s *Server) handleDashboard(c *fiber.Ctx) error {
 	}
 	cycle, _ := s.St.FeatureCycleStats()
 	repos, _ := s.St.ListRepos(0)
+	if !all {
+		kept := make([]model.Repo, 0, len(repos))
+		for _, r := range repos {
+			if allowed[r.ProjectID] {
+				kept = append(kept, r)
+			}
+		}
+		repos = kept
+	}
 	apiCount, _ := knotapi.CountAPIs(s.St.DB())
 	probes, _ := s.St.ListProbes()
 	process := s.St.ProcessStats()
