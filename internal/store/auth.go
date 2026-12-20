@@ -688,6 +688,11 @@ func (s *Store) VisibleMenus(u *model.User) ([]model.MenuRegistry, error) {
 			(s.ExecGovAllowedAny(u, ExecGovRead) || s.IsProjectAdminAny(u)) {
 			ok = true
 		}
+		// Workflow followers/participants may lack feature:read. The watch surface
+		// is its own read-only projection, so the menu key gets a relation-based reveal.
+		if !ok && m.Key == "watched-workflows" && s.HasWorkflowWatchAccess(u.ID) {
+			ok = true
+		}
 		if ok && !hidden[m.Key] {
 			out = append(out, m)
 		}

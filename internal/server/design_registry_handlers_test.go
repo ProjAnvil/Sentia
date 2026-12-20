@@ -59,8 +59,8 @@ func TestDesignRegistryEndpoints(t *testing.T) {
 			}
 		case "cache":
 			cacheID, cacheRef = r.DesignID, r.RefID
-			if r.Status != store.DesignStatusHumanConfirmed {
-				t.Fatalf("manual cache design should be human_confirmed: %+v", r)
+			if r.Status != store.DesignStatusConfirmed {
+				t.Fatalf("manual cache design should be confirmed: %+v", r)
 			}
 		}
 	}
@@ -78,10 +78,10 @@ func TestDesignRegistryEndpoints(t *testing.T) {
 		t.Fatalf("unknown design id must be 404, got %d", code)
 	}
 
-	// Status transition: draft -> human_confirmed, then an illegal one.
+	// Status transition: draft -> confirmed, then an illegal one.
 	code, raw = designReq(t, app, token, "PUT", "/api/design/registry/"+enumID+"/status",
-		map[string]any{"status": store.DesignStatusHumanConfirmed})
-	if code != 200 || !strings.Contains(raw, store.DesignStatusHumanConfirmed) {
+		map[string]any{"status": store.DesignStatusConfirmed})
+	if code != 200 || !strings.Contains(raw, store.DesignStatusConfirmed) {
 		t.Fatalf("status transition code=%d raw=%s", code, raw)
 	}
 	if code, _ = designReq(t, app, token, "PUT", "/api/design/registry/"+enumID+"/status",
@@ -89,8 +89,8 @@ func TestDesignRegistryEndpoints(t *testing.T) {
 		t.Fatalf("unknown status must be 400, got %d", code)
 	}
 	if code, _ = designReq(t, app, token, "PUT", "/api/design/registry/"+enumID+"/status",
-		map[string]any{"status": store.DesignStatusRejected}); code != 400 {
-		t.Fatalf("human_confirmed -> rejected must be 400, got %d", code)
+		map[string]any{"status": "deprecated"}); code != 400 {
+		t.Fatalf("confirmed -> deprecated must be 400, got %d", code)
 	}
 	// The source row's projected literal is confirmed.
 	row, err := st.GetDesign(store.DesignKindEnum, 1)

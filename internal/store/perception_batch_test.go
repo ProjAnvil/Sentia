@@ -324,8 +324,8 @@ func TestBatchViewDraftIDFiltering(t *testing.T) {
 }
 
 // TestUpsertDesignDraftReturnsID: the Task 11 widened return — created returns the new row id,
-// replaced returns the SAME in-place id, skipped_confirmed returns 0 (no draft written, nothing
-// attributable).
+// replaced returns the SAME in-place id, version_created returns the new version's draft row id
+// (attributable to the perception run).
 func TestUpsertDesignDraftReturnsID(t *testing.T) {
 	s := openDesignsStore(t)
 	repo := designsRepo(t, s, "id-svc")
@@ -348,8 +348,8 @@ func TestUpsertDesignDraftReturnsID(t *testing.T) {
 	id3, outcome, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 		RepoID: repo.ID, Code: "Status", Description: "v3", Source: "ai",
 	})
-	if err != nil || outcome != UpsertActionSkippedConfirmed || id3 != 0 {
-		t.Fatalf("skipped_confirmed = (%d, %q, %v), want id 0 (no draft attributable)", id3, outcome, err)
+	if err != nil || outcome != UpsertActionVersionCreated || id3 <= 0 || id3 == id1 {
+		t.Fatalf("version_created = (%d, %q, %v), want a new attributable draft id", id3, outcome, err)
 	}
 
 	dbID, outcome, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{

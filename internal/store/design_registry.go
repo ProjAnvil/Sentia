@@ -8,13 +8,11 @@
 //
 //	registry status   -> source row status
 //	draft/in_review   -> draft
-//	human_confirmed   -> confirmed
-//	rejected          -> rejected
-//	deprecated        -> deprecated
+//	confirmed         -> confirmed
 //
 // The graph only links rows whose projected literal is 'confirmed'; perception only attributes
-// rows whose projected literal is 'draft'. probeDesignDraft treats any non-draft same-key row as a
-// blocker, so a rejected/deprecated design never causes a duplicate natural-key insert.
+// rows whose projected literal is 'draft'. A design can own several versions; the version chain
+// lives in app_design_versions and outdated versions are marked by is_current=false.
 package store
 
 import (
@@ -31,37 +29,31 @@ import (
 	"sentia/internal/model"
 )
 
-// Product-level design lifecycle statuses. "human_confirmed" is the explicit name for what the
-// legacy tables store as "confirmed": only a human-approved design is live.
+// Product-level design lifecycle statuses. Confirmation is always a human-triggered button;
+// the AI surface only ever produces "draft". Outdated versions carry is_current=false instead
+// of a deprecated status.
 const (
-	DesignStatusDraft          = "draft"
-	DesignStatusInReview       = "in_review"
-	DesignStatusHumanConfirmed = "human_confirmed"
-	DesignStatusRejected       = "rejected"
-	DesignStatusDeprecated     = "deprecated"
+	DesignStatusDraft     = "draft"
+	DesignStatusInReview  = "in_review"
+	DesignStatusConfirmed = "confirmed"
 )
 
 // DesignStatuses is the closed enum, in display order.
 func DesignStatuses() []string {
-	return []string{
-		DesignStatusDraft, DesignStatusInReview, DesignStatusHumanConfirmed,
-		DesignStatusRejected, DesignStatusDeprecated,
-	}
+	return []string{DesignStatusDraft, DesignStatusInReview, DesignStatusConfirmed}
 }
 
-// Allowed status transitions. Reopening a rejected/deprecated design goes back to draft.
+// Allowed status transitions: forward only, no back-to-draft and no manual deprecate.
 var designStatusTransitions = map[string][]string{
-	DesignStatusDraft:          {DesignStatusInReview, DesignStatusHumanConfirmed, DesignStatusRejected},
-	DesignStatusInReview:       {DesignStatusDraft, DesignStatusHumanConfirmed, DesignStatusRejected},
-	DesignStatusHumanConfirmed: {DesignStatusDeprecated, DesignStatusDraft},
-	DesignStatusRejected:       {DesignStatusDraft},
-	DesignStatusDeprecated:     {DesignStatusDraft},
+	DesignStatusDraft:     {DesignStatusInReview, DesignStatusConfirmed},
+	DesignStatusInReview:  {DesignStatusConfirmed},
+	DesignStatusConfirmed: {},
 }
 
 // ErrDesignStatusTransition is returned when a requested status change is not in the enum graph.
 var ErrDesignStatusTransition = errors.New("store: invalid design status transition")
 
-// ValidDesignStatus reports whether s is one of the five lifecycle statuses.
+// ValidDesignStatus reports whether s is one of the three lifecycle statuses.
 func ValidDesignStatus(s string) bool {
 	for _, v := range DesignStatuses() {
 		if v == s {
@@ -86,15 +78,16 @@ func CanTransitionDesignStatus(from, to string) bool {
 }
 
 // NormalizeDesignStatus maps a legacy source-row literal onto the product enum. Manual entries and
-// legacy rows carry "confirmed" (or ""); AI drafts carry "draft".
+// legacy rows carry "confirmed" (or ""), including the retired human_confirmed/rejected/deprecated
+// literals; AI drafts carry "draft".
 func NormalizeDesignStatus(raw string) string {
 	switch raw {
 	case designStatusDraft:
 		return DesignStatusDraft
-	case DesignStatusInReview, DesignStatusRejected, DesignStatusDeprecated:
-		return raw
-	default: // "confirmed", "", unknown -> an active, human-owned design
-		return DesignStatusHumanConfirmed
+	case DesignStatusInReview:
+		return DesignStatusInReview
+	default: // "confirmed", "", "human_confirmed", "rejected", "deprecated", unknown
+		return DesignStatusConfirmed
 	}
 }
 
@@ -103,12 +96,6 @@ func designRowStatusLiteral(status string) string {
 	switch status {
 	case DesignStatusDraft, DesignStatusInReview:
 		return designStatusDraft
-	case DesignStatusHumanConfirmed:
-		return designStatusConfirmed
-	case DesignStatusRejected:
-		return DesignStatusRejected
-	case DesignStatusDeprecated:
-		return DesignStatusDeprecated
 	default:
 		return designStatusConfirmed
 	}
@@ -203,7 +190,7 @@ func (s *Store) allDesignRefs() ([]designRefSeed, error) {
 		return nil, err
 	}
 	for _, a := range apis {
-		out = append(out, designRefSeed{"api", int64(a.ID), DesignStatusHumanConfirmed, designSourceManual})
+		out = append(out, designRefSeed{"api", int64(a.ID), DesignStatusConfirmed, designSourceManual})
 	}
 	rank := map[string]int{"api": 0, "cache": 1, "enum": 2, "db": 3}
 	sort.Slice(out, func(i, j int) bool {
@@ -257,7 +244,7 @@ func (s *Store) EnsureDesignRegistry() error {
 // ListDesignRegistry returns all registry rows (optionally filtered by kind), after ensuring they
 // exist. Ordered by id so DS numbers ascend.
 func (s *Store) ListDesignRegistry(kind string) ([]model.DesignRegistry, error) {
-	if err := s.EnsureDesignRegistry(); err != nil {
+	if err := s.EnsureDesignVersions(); err != nil {
 		return nil, err
 	}
 	q := s.db.Model(&model.DesignRegistry{})
@@ -273,7 +260,7 @@ func (s *Store) ListDesignRegistry(kind string) ([]model.DesignRegistry, error) 
 
 // GetDesignRegistry resolves a DS key; ErrNotFound when the key is unknown.
 func (s *Store) GetDesignRegistry(designID string) (*model.DesignRegistry, error) {
-	if err := s.EnsureDesignRegistry(); err != nil {
+	if err := s.EnsureDesignVersions(); err != nil {
 		return nil, err
 	}
 	var r model.DesignRegistry
@@ -293,12 +280,46 @@ func (s *Store) SyncDesignRegistryStatuses(slug string, ids []int64, status stri
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := s.EnsureDesignRegistry(); err != nil {
+	if err := s.EnsureDesignVersions(); err != nil {
 		return err
 	}
-	return s.db.Model(&model.DesignRegistry{}).
-		Where("kind = ? AND ref_id IN ?", slug, ids).
-		Updates(map[string]any{"status": status, "updated_at": Now()}).Error
+	stamp := Now()
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.DesignRegistry{}).
+			Where("kind = ? AND ref_id IN ?", slug, ids).
+			Updates(map[string]any{"status": status, "updated_at": stamp}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.DesignVersion{}).
+			Where("kind = ? AND ref_id IN ?", slug, ids).
+			Updates(map[string]any{"status": status, "updated_at": stamp}).Error; err != nil {
+			return err
+		}
+		// Legacy single/batch confirm endpoints must move is_current too, otherwise the
+		// chain keeps pointing at the previous version until the next lazy backfill.
+		if status == DesignStatusConfirmed {
+			for _, id := range ids {
+				if err := markVersionCurrent(tx, slug, id, stamp); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// DeleteDesignRegistry removes the identity rows when a draft is discarded. No tombstone status:
+// the three-state enum has no rejected state.
+func (s *Store) DeleteDesignRegistry(slug string, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("kind = ? AND ref_id IN ?", slug, ids).Delete(&model.DesignRegistry{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("kind = ? AND ref_id IN ?", slug, ids).Delete(&model.DesignVersion{}).Error
+	})
 }
 
 // SetDesignStatus validates the transition, writes the registry row and projects the new status
@@ -323,6 +344,15 @@ func (s *Store) SetDesignStatus(designID, next string) (*model.DesignRegistry, e
 		if err := tx.Model(&model.DesignRegistry{}).Where("id = ?", r.ID).
 			Updates(map[string]any{"status": next, "updated_at": stamp}).Error; err != nil {
 			return err
+		}
+		if err := tx.Model(&model.DesignVersion{}).Where("kind = ? AND ref_id = ?", r.Kind, r.RefID).
+			Updates(map[string]any{"status": next, "updated_at": stamp}).Error; err != nil {
+			return err
+		}
+		if next == DesignStatusConfirmed {
+			if err := markVersionCurrent(tx, r.Kind, r.RefID, stamp); err != nil {
+				return err
+			}
 		}
 		if err := projectStatusToSource(tx, r, next, stamp); err != nil {
 			return err

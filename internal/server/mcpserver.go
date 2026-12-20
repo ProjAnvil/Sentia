@@ -2,7 +2,7 @@
 // via the StreamableHTTP surface (Bearer auth reuses authMiddleware; an unauthorized 401 precedes any
 // MCP protocol handling); internally the Task 9 perception agent reuses the same instance in-process (buildMCPServer
 // is idempotent). Four read-only tools: file listing / windowed file read / KB query / context overview;
-// Task 9 adds two write-side tools: design-draft upsert / draft listing;
+// Task 9 adds design-draft upsert / draft listing; versioning adds list_versions / create_version;
 // every tools/call records one action=mcp.tool audit entry.
 package server
 
@@ -82,7 +82,7 @@ func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 
 	// Task 9 write-side tool (also usable by external AI via the /mcp surface): draft upsert.
 	srv.AddTool(mcp.NewTool("sentia_design_upsert_draft",
-		mcp.WithDescription("写入/替换一类设计草稿（同键已确认的行不动，返回 skipped_confirmed）。按 kind 填对应字段：enum 需 code；database 需 name；redis_key 需 key_pattern"),
+		mcp.WithDescription("写入/替换一类设计草稿。同键已有草稿则原位替换（replaced）；同键已确认的设计则自动创建新版本草稿（version_created）；否则新建（created）。按 kind 填对应字段：enum 需 code；database 需 name；redis_key 需 key_pattern"),
 		mcp.WithString("kind", mcp.Required(), mcp.Enum("enum", "database", "redis_key"), mcp.Description("设计类型")),
 		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
 		mcp.WithString("code", mcp.Description("enum 自然键：枚举代码名（如 OrderStatus）")),
@@ -102,6 +102,29 @@ func (s *Server) buildMCPServer() *mcpserver.MCPServer {
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithNumber("repo_id", mcp.Description("repo ID，缺省全量")),
 	), s.mcpDesignListDrafts)
+
+	srv.AddTool(mcp.NewTool("sentia_design_list_versions",
+		mcp.WithDescription("感知已有设计及其版本链：返回 design_id、版本号、状态、是否当前版本、设计名称与 repo_id。可按 repo_id 或 design_id 过滤"),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithNumber("repo_id", mcp.Description("repo ID，缺省全量")),
+		mcp.WithString("design_id", mcp.Description("设计 ID（DS####），缺省列出全部设计")),
+	), s.mcpDesignListVersions)
+
+	srv.AddTool(mcp.NewTool("sentia_design_create_version",
+		mcp.WithDescription("为已有设计创建新版本草稿：按 kind + 自然键定位已确认设计，写入新内容并生成一条可人工确认的 draft 版本。只产草稿，不能确认"),
+		mcp.WithString("kind", mcp.Required(), mcp.Enum("enum", "database", "redis_key"), mcp.Description("设计类型")),
+		mcp.WithNumber("repo_id", mcp.Required(), mcp.Description("repo ID")),
+		mcp.WithString("code", mcp.Description("enum 自然键：枚举代码名")),
+		mcp.WithString("name", mcp.Description("名称（enum 显示名；database 自然键）")),
+		mcp.WithString("description", mcp.Description("设计说明")),
+		mcp.WithString("values_json", mcp.Description("enum 取值 JSON 数组")),
+		mcp.WithString("tables_json", mcp.Description("database 表结构 JSON")),
+		mcp.WithString("key_pattern", mcp.Description("redis_key 自然键：key 模式")),
+		mcp.WithString("ttl", mcp.Description("redis_key 过期时间")),
+		mcp.WithString("value_struct", mcp.Description("redis_key 值结构 JSON")),
+		mcp.WithString("serialization", mcp.Description("redis_key 序列化格式")),
+		mcp.WithString("scenario", mcp.Description("redis_key 使用场景说明")),
+	), s.mcpDesignCreateVersion)
 
 	// Agent-tools batch (2026-11-21), projection 2: the manifest's readonly entries
 	// surface here too (one registry, two projections — chat in-process + MCP).
@@ -380,7 +403,7 @@ func (s *Server) mcpContextOverview(ctx context.Context, req mcp.CallToolRequest
 }
 
 // mcpDesignUpsertDraft (Task 9 write side): assembles the row by kind, then goes through store.
-// UpsertDesignDraft (created / replaced / skipped_confirmed); source is fixed
+// UpsertDesignDraft (created / replaced / version_created); source is fixed
 // to ai — human confirmation goes through the Web UI (Task 6 REST); the MCP surface only produces drafts.
 // Write-side RBAC (spec §5.1: write tools require entity:write, including project-overlay scoping):
 // mcpRequireDesignWrite first rejects missing principal/permission/nonexistent repo, then lets the write through.
@@ -469,7 +492,7 @@ func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.C
 
 // mcpUpsertResult uniformly converts store upsert results into tool returns. Task 11: the payload
 // carries {action, kind, id} — the perception draft sink (eventRecorder) parses kind+id back out of
-// this JSON for strict draft-id attribution (id=0 on skipped_confirmed: no draft written).
+// this JSON for strict draft-id attribution (id=0 only on a tool error).
 func mcpUpsertResult(kind, action string, id int64, err error) (*mcp.CallToolResult, error) {
 	if err != nil {
 		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to write draft: %v", err), nil
@@ -508,3 +531,91 @@ func (s *Server) mcpDesignListDrafts(ctx context.Context, req mcp.CallToolReques
 		"enums": enums, "databases": databases, "redis_keys": redisKeys,
 	})
 }
+
+// mcpDesignListVersions lets an AI perceive existing designs and their version chains through
+// the database. Read-only: no project-overlay check beyond the /mcp authentication gate.
+func (s *Server) mcpDesignListVersions(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	repoID := int64(req.GetInt("repo_id", 0))
+	designID := req.GetString("design_id", "")
+	s.mcpAudit(ctx, "sentia_design_list_versions", repoID, "design_id="+designID)
+	rows, err := s.St.ListDesignVersionSummaries(repoID, designID)
+	if err != nil {
+		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to list design versions: %v", err), nil
+	}
+	return mcp.NewToolResultJSON(map[string]any{"versions": rows})
+}
+
+// mcpDesignCreateVersion is the explicit AI iteration entry: locate a confirmed design by natural
+// key and start a new draft version. It never writes a confirmed or in_review status.
+func (s *Server) mcpDesignCreateVersion(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	kind, err := req.RequireString("kind")
+	if err != nil {
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid kind parameter: %v", err), nil
+	}
+	repoID, err := mcpRequireRepoID(req)
+	if err != nil {
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] invalid repo_id parameter: %v", err), nil
+	}
+	if denied := s.mcpRequireDesignWrite(ctx, repoID); denied != nil {
+		return denied, nil
+	}
+	s.mcpAudit(ctx, "sentia_design_create_version", repoID, "kind="+kind)
+
+	dk := store.DesignKind(kind)
+	var key map[string]any
+	var row any
+	switch dk {
+	case store.DesignKindEnum:
+		code, err := req.RequireString("code")
+		if err != nil {
+			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] enum requires code: %v", err), nil
+		}
+		key = map[string]any{"repo_id": repoID, "code": code}
+		row = &model.EnumDesign{
+			RepoID: repoID, Code: code, Name: req.GetString("name", ""),
+			Description: req.GetString("description", ""), ValuesJSON: req.GetString("values_json", ""),
+			Source: "ai",
+		}
+	case store.DesignKindDatabase:
+		name, err := req.RequireString("name")
+		if err != nil {
+			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] database requires name: %v", err), nil
+		}
+		key = map[string]any{"repo_id": repoID, "name": name}
+		row = &model.DatabaseDesign{
+			RepoID: repoID, Name: name, Description: req.GetString("description", ""),
+			TablesJSON: req.GetString("tables_json", ""), Source: "ai",
+		}
+	case store.DesignKindRedisKey:
+		pattern, err := req.RequireString("key_pattern")
+		if err != nil {
+			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] redis_key requires key_pattern: %v", err), nil
+		}
+		key = map[string]any{"repo_id": repoID, "key_pattern": pattern}
+		row = &model.RedisKeyDesign{
+			RepoID: repoID, KeyPattern: pattern, TTL: req.GetString("ttl", ""),
+			ValueStruct: req.GetString("value_struct", ""), Serialization: req.GetString("serialization", ""),
+			Scenario: req.GetString("scenario", ""), Source: "ai",
+		}
+	default:
+		return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] kind must be enum|database|redis_key, got %q", kind), nil
+	}
+	refID, err := s.St.FindDesignByNaturalKey(dk, key, designStatusConfirmedLiteral)
+	if err != nil {
+		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to look up design: %v", err), nil
+	}
+	if refID == 0 {
+		return mcp.NewToolResultErrorf("[DESIGN_NOT_FOUND] no confirmed design for the given natural key"), nil
+	}
+	v, id, err := s.St.CreateDesignVersionForAI(store.RegistrySlugOf(dk), refID, row)
+	if err != nil {
+		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to create version: %v", err), nil
+	}
+	return mcp.NewToolResultJSON(map[string]any{
+		"action": "version_created", "kind": kind, "id": id,
+		"design_id": v.DesignID, "version": v.Version,
+	})
+}
+
+// designStatusConfirmedLiteral is the content-row projection of a confirmed design.
+const designStatusConfirmedLiteral = "confirmed"

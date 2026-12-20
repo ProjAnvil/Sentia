@@ -80,6 +80,14 @@
               :selected="selectedStage[r.id]"
               @select="(id: string) => selectStage(r, id)"
             />
+            <!-- Follower management lives on the watch surface; participants add employees there -->
+            <div class="flex justify-end mt-2">
+              <router-link
+                class="btn btn-xs btn-ghost"
+                :to="`/watched-workflows?run=${r.id}`"
+                data-testid="wf-watchers"
+              >{{ t('workflows.manageFollowers') }}</router-link>
+            </div>
 
             <!-- Current-stage actions: bound to the run's current node, not the selection -->
             <div

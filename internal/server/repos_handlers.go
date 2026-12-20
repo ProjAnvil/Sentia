@@ -239,7 +239,8 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 	// cloning a large repo can take minutes, so it must not stretch the register response). The D6
 	// synchronous materialization above already produced the local copy, so this finds it in place and
 	// the CloneOrPull inside repoLocalPath degenerates to a fast pull. Failures are only logged; a manual scan can retry.
-	go func(repoID int64) {
+	s.goBackground(func() {
+		repoID := body.Repo.ID
 		senseSem <- struct{}{}
 		defer func() { <-senseSem }()
 		stats, err := s.SenseRepo(repoID, false, "")
@@ -250,7 +251,7 @@ func (s *Server) handleCreateRepo(c *fiber.Ctx) error {
 		// SCV failures are partial success — logged here, never fatal (D-2 surfaces them later).
 		LogScvStepFailure("register", repoID, stats)
 		s.touchGraph()
-	}(body.Repo.ID)
+	})
 	return c.JSON(body.Repo)
 }
 

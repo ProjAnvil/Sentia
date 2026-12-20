@@ -5,6 +5,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
@@ -23,9 +24,8 @@ const (
 
 // Action semantics of UpsertDesignDraft (the return contract of the Task 6 REST / Task 9 MCP write tools).
 const (
-	UpsertActionCreated          = "created"           // created a new draft
-	UpsertActionReplaced         = "replaced"          // replaced a same-key draft in place (ID unchanged)
-	UpsertActionSkippedConfirmed = "skipped_confirmed" // skipped_confirmed — same key already confirmed, skipped untouched
+	UpsertActionCreated  = "created"  // created a new draft (v1 of a new design)
+	UpsertActionReplaced = "replaced" // replaced a same-key draft in place (ID unchanged)
 )
 
 // Design-material row statuses and sources (legacy redis_keys rows backfilled to confirmed/manual).
@@ -34,9 +34,6 @@ const (
 	designStatusConfirmed = "confirmed"
 	designSourceManual    = "manual"
 )
-
-// DesignStatusConfirmed exports the confirmed-status literal (used by the server/graph layers to decide DEFINES edges).
-const DesignStatusConfirmed = designStatusConfirmed
 
 // designTable: the table name of each design kind.
 func (k DesignKind) table() (string, error) {
@@ -52,13 +49,37 @@ func (k DesignKind) table() (string, error) {
 	}
 }
 
-// UpsertDesignDraft writes a design draft by natural key (query-style upsert; touches only status='draft'
-// rows): same-key confirmed row exists -> skipped_confirmed (existing row untouched); same-key draft row
-// exists -> replace its content in place (replaced); otherwise create a new draft (created).
-// Returns the affected draft row's id — created: the new row id; replaced: the SAME in-place id;
-// skipped_confirmed: 0 (nothing was written, no draft attributable — Task 11 draft-id sink relies
-// on this strict attribution). row must be *model.EnumDesign / *model.DatabaseDesign /
-// *model.RedisKeyDesign matching the kind, carrying the natural key and content fields.
+// designNaturalKeyTaken reports whether a content row with the same natural key already exists.
+func (s *Store) designNaturalKeyTaken(kind DesignKind, row any) (bool, error) {
+	table, err := kind.table()
+	if err != nil {
+		return false, err
+	}
+	var key map[string]any
+	switch r := row.(type) {
+	case *model.EnumDesign:
+		key = map[string]any{"repo_id": r.RepoID, "code": r.Code}
+	case *model.DatabaseDesign:
+		key = map[string]any{"repo_id": r.RepoID, "name": r.Name}
+	case *model.RedisKeyDesign:
+		key = map[string]any{"repo_id": r.RepoID, "key_pattern": r.KeyPattern}
+	default:
+		return false, fmt.Errorf("store: unsupported design row %T", row)
+	}
+	var n int64
+	if err := s.db.Table(table).Where(key).Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// UpsertDesignDraft writes a design draft by natural key: a same-key draft is replaced in place
+// (replaced); a same-key confirmed design starts a new draft version (version_created);
+// otherwise a new draft is created (created). Returns the affected draft row's id — created: the
+// new row id; replaced: the SAME in-place id; version_created: the new version's draft row id.
+// The perception draft sink relies on this strict id attribution. row must be *model.EnumDesign /
+// *model.DatabaseDesign / *model.RedisKeyDesign matching the kind, carrying the natural key and
+// content fields.
 func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, error) {
 	switch kind {
 	case DesignKindEnum:
@@ -66,12 +87,12 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 		if !ok {
 			return 0, "", fmt.Errorf("store: %s requires *model.EnumDesign, got %T", kind, row)
 		}
-		confirmed, draftID, err := s.probeDesignDraft(model.TableAppDesignEnums, map[string]any{"repo_id": r.RepoID, "code": r.Code})
-		if err != nil {
+		if err := s.EnsureDesignVersions(); err != nil {
 			return 0, "", err
 		}
-		if confirmed {
-			return 0, UpsertActionSkippedConfirmed, nil
+		confirmedRef, draftID, err := s.probeDesignDraft(model.TableAppDesignEnums, map[string]any{"repo_id": r.RepoID, "code": r.Code})
+		if err != nil {
+			return 0, "", err
 		}
 		if draftID > 0 {
 			r.ID = draftID
@@ -80,9 +101,19 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 				"values_json": r.ValuesJSON, "source": r.Source, "updated_at": Now(),
 			}).Error
 		}
+		if confirmedRef > 0 {
+			id, err := s.startDesignVersion("enum", confirmedRef, r)
+			if err != nil {
+				return 0, "", err
+			}
+			return id, UpsertActionVersionCreated, nil
+		}
 		r.Status = designStatusDraft
 		r.CreatedAt, r.UpdatedAt = Now(), Now()
 		if err := s.db.Create(r).Error; err != nil {
+			return 0, "", err
+		}
+		if err := s.EnsureDesignVersions(); err != nil {
 			return 0, "", err
 		}
 		return r.ID, UpsertActionCreated, nil
@@ -91,12 +122,12 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 		if !ok {
 			return 0, "", fmt.Errorf("store: %s requires *model.DatabaseDesign, got %T", kind, row)
 		}
-		confirmed, draftID, err := s.probeDesignDraft(model.TableAppDesignTables, map[string]any{"repo_id": r.RepoID, "name": r.Name})
-		if err != nil {
+		if err := s.EnsureDesignVersions(); err != nil {
 			return 0, "", err
 		}
-		if confirmed {
-			return 0, UpsertActionSkippedConfirmed, nil
+		confirmedRef, draftID, err := s.probeDesignDraft(model.TableAppDesignTables, map[string]any{"repo_id": r.RepoID, "name": r.Name})
+		if err != nil {
+			return 0, "", err
 		}
 		if draftID > 0 {
 			r.ID = draftID
@@ -105,9 +136,19 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 				"tables_json": r.TablesJSON, "ddl_sql": r.DDLSQL, "source": r.Source, "updated_at": Now(),
 			}).Error
 		}
+		if confirmedRef > 0 {
+			id, err := s.startDesignVersion("db", confirmedRef, r)
+			if err != nil {
+				return 0, "", err
+			}
+			return id, UpsertActionVersionCreated, nil
+		}
 		r.Status = designStatusDraft
 		r.CreatedAt, r.UpdatedAt = Now(), Now()
 		if err := s.db.Create(r).Error; err != nil {
+			return 0, "", err
+		}
+		if err := s.EnsureDesignVersions(); err != nil {
 			return 0, "", err
 		}
 		return r.ID, UpsertActionCreated, nil
@@ -116,12 +157,12 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 		if !ok {
 			return 0, "", fmt.Errorf("store: %s requires *model.RedisKeyDesign, got %T", kind, row)
 		}
-		confirmed, draftID, err := s.probeDesignDraft(model.TableAppDesignRedisKeys, map[string]any{"repo_id": r.RepoID, "key_pattern": r.KeyPattern})
-		if err != nil {
+		if err := s.EnsureDesignVersions(); err != nil {
 			return 0, "", err
 		}
-		if confirmed {
-			return 0, UpsertActionSkippedConfirmed, nil
+		confirmedRef, draftID, err := s.probeDesignDraft(model.TableAppDesignRedisKeys, map[string]any{"repo_id": r.RepoID, "key_pattern": r.KeyPattern})
+		if err != nil {
+			return 0, "", err
 		}
 		if draftID > 0 {
 			r.ID = draftID
@@ -130,9 +171,19 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 				"serialization": r.Serialization, "scenario": r.Scenario, "source": r.Source,
 			}).Error
 		}
+		if confirmedRef > 0 {
+			id, err := s.startDesignVersion("cache", confirmedRef, r)
+			if err != nil {
+				return 0, "", err
+			}
+			return id, UpsertActionVersionCreated, nil
+		}
 		r.Status = designStatusDraft
 		r.CreatedAt = Now()
 		if err := s.db.Create(r).Error; err != nil {
+			return 0, "", err
+		}
+		if err := s.EnsureDesignVersions(); err != nil {
 			return 0, "", err
 		}
 		return r.ID, UpsertActionCreated, nil
@@ -141,31 +192,34 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 	}
 }
 
-// probeDesignDraft probes same-key rows by natural key: a confirmed row exists -> (true, 0);
-// otherwise the first draft row ID (no draft -> 0). With legacy duplicate redis_keys rows the
-// query-based decision still holds (duplicates were backfilled to confirmed; no same-key draft is written).
-func (s *Store) probeDesignDraft(table string, key map[string]any) (confirmed bool, draftID int64, err error) {
+// probeDesignDraft probes same-key rows by natural key: returns the first confirmed row id and
+// the first draft row id. Natural-key indexes are non-unique so one design can own several
+// versions; the callers keep at most one open draft per design.
+func (s *Store) probeDesignDraft(table string, key map[string]any) (confirmedRef, draftID int64, err error) {
 	var ids []int64
-	// Any same-key row that is NOT a draft blocks a new draft: this covers the legacy
-	// 'confirmed' literal AND the newer rejected/deprecated projections written by the design
-	// registry. Without this, a rejected design would let perception insert a second row with
-	// the same natural key and hit the unique index.
 	if err = s.db.Table(table).Where(key).Where("status <> ?", designStatusDraft).
-		Pluck("id", &ids).Error; err != nil {
-		return false, 0, err
+		Order("id ASC").Pluck("id", &ids).Error; err != nil {
+		return 0, 0, err
 	}
 	if len(ids) > 0 {
-		return true, 0, nil
+		confirmedRef = ids[0]
 	}
 	ids = nil
 	if err = s.db.Table(table).Where(key).Where("status = ?", designStatusDraft).
-		Pluck("id", &ids).Error; err != nil {
-		return false, 0, err
+		Order("id ASC").Pluck("id", &ids).Error; err != nil {
+		return 0, 0, err
 	}
 	if len(ids) > 0 {
-		return false, ids[0], nil
+		draftID = ids[0]
 	}
-	return false, 0, nil
+	return confirmedRef, draftID, nil
+}
+
+// startDesignVersion resolves a confirmed content row to its design chain and lets AI-authored
+// content start a new draft version instead of being skipped.
+func (s *Store) startDesignVersion(slug string, refID int64, row any) (int64, error) {
+	_, id, err := s.CreateDesignVersionForAI(slug, refID, row)
+	return id, err
 }
 
 // ListDesigns lists that design kind per repo (id-descending; repoID<=0 = all). Returns a concrete-typed
@@ -221,9 +275,18 @@ func (s *Store) GetDesign(kind DesignKind, id int64) (any, error) {
 	}
 }
 
+// ErrDesignDuplicateKey is returned when a manual create would introduce a second design with
+// the same natural key. New versions go through CreateDesignVersion instead.
+var ErrDesignDuplicateKey = errors.New("store: design natural key already exists")
+
 // CreateDesign creates a design manually: empty Status/Source defaults to confirmed/manual
 // (same semantics as the redis_keys legacy backfill — manual entry is born confirmed).
 func (s *Store) CreateDesign(kind DesignKind, row any) error {
+	if dup, err := s.designNaturalKeyTaken(kind, row); err != nil {
+		return err
+	} else if dup {
+		return ErrDesignDuplicateKey
+	}
 	switch kind {
 	case DesignKindEnum:
 		r, ok := row.(*model.EnumDesign)

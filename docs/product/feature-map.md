@@ -40,6 +40,8 @@ The B1-B8 workflow implements this group. Human gates sit at each step. Each ste
 | Draft design material | Produce AI drafts of design material from perceived material | Drafts are generated output. |
 | Check impact | Material graph impact analysis across features, cases, APIs, and releases | The graph traverses in both directions. |
 | Ask questions | Full-material chat with clickable citations | SSE streaming; answer view follows the active group. |
+| Supervise AI outputs | Dashboard inbox aggregates workflow gates, code delivery reviews, pending design versions, and defect drafts | Each row is filtered by the same permission its decision endpoint enforces. |
+| Follow a workflow | Initiators, gate approvers, and node assignees add followers; followers see changes and comment on node details | Followers cannot rerun, pause, approve, or reject. |
 | Search knowledge bases | Read-only `kbcli_search` returns reranked evidence from indexed knowledge bases | Sentia reads the evidence and writes the final answer. |
 
 ## Run agent tasks

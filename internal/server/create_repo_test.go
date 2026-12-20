@@ -331,3 +331,20 @@ func TestCreateRepoKbAddPermission(t *testing.T) {
 		t.Errorf("outsider POST /api/repos = %d %s, want 403 without kb:add or material:write", code, raw)
 	}
 }
+
+// TestWaitBackgroundBlocksUntilJobDone guards the Server background-job tracker:
+// WaitBackground must not return before a job started by goBackground finishes.
+func TestWaitBackgroundBlocksUntilJobDone(t *testing.T) {
+	s := &Server{}
+	done := make(chan struct{})
+	s.goBackground(func() {
+		time.Sleep(20 * time.Millisecond)
+		close(done)
+	})
+	s.WaitBackground()
+	select {
+	case <-done:
+	default:
+		t.Fatal("WaitBackground returned before the background job finished")
+	}
+}

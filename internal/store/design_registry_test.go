@@ -1,5 +1,5 @@
-// design_registry_test.go: DS-key issuance across all four kinds, idempotency, status transitions
-// and the projection back into the legacy design tables.
+// design_registry_test.go: DS-key issuance across all four kinds, idempotency, three-state status
+// transitions and the projection back into the legacy design tables.
 package store
 
 import (
@@ -80,8 +80,8 @@ func TestDesignRegistryEnsureAndStatus(t *testing.T) {
 		if r.Source == "" {
 			t.Fatalf("source must be filled: %+v", r)
 		}
-		if r.Kind == "api" && r.Status != DesignStatusHumanConfirmed {
-			t.Fatalf("manual API design should start human_confirmed, got %q", r.Status)
+		if r.Kind == "api" && r.Status != DesignStatusConfirmed {
+			t.Fatalf("manual API design should start confirmed, got %q", r.Status)
 		}
 		if !ValidDesignStatus(r.Status) {
 			t.Fatalf("status outside enum: %+v", r)
@@ -112,41 +112,38 @@ func TestDesignRegistryEnsureAndStatus(t *testing.T) {
 	if _, err := s.SetDesignStatus(draft.DesignID, "not_a_status"); err == nil {
 		t.Fatal("unknown status must be rejected")
 	}
-	if _, err := s.SetDesignStatus(draft.DesignID, DesignStatusDeprecated); !errors.Is(err, ErrDesignStatusTransition) {
-		t.Fatalf("draft -> deprecated must be rejected, got %v", err)
+	// Confirmed is terminal: no manual deprecate, no back-to-draft.
+	if _, err := s.SetDesignStatus(draft.DesignID, "deprecated"); err == nil {
+		t.Fatal("unknown status must be rejected")
 	}
-	confirmed, err := s.SetDesignStatus(draft.DesignID, DesignStatusHumanConfirmed)
-	if err != nil || confirmed.Status != DesignStatusHumanConfirmed {
-		t.Fatalf("draft -> human_confirmed failed: %+v err=%v", confirmed, err)
+	confirmed, err := s.SetDesignStatus(draft.DesignID, DesignStatusConfirmed)
+	if err != nil || confirmed.Status != DesignStatusConfirmed {
+		t.Fatalf("draft -> confirmed failed: %+v err=%v", confirmed, err)
 	}
-	// Legacy projection: human_confirmed writes 'confirmed' into the source row.
+	// Legacy projection: confirmed writes 'confirmed' into the source row.
 	if lit := s.designStatusLiteral(t, draft); lit != designStatusConfirmed {
 		t.Fatalf("source row status = %q, want confirmed", lit)
 	}
-	deprecated, err := s.SetDesignStatus(draft.DesignID, DesignStatusDeprecated)
-	if err != nil || deprecated.Status != DesignStatusDeprecated {
-		t.Fatalf("human_confirmed -> deprecated failed: %+v err=%v", deprecated, err)
+	if _, err := s.SetDesignStatus(draft.DesignID, DesignStatusDraft); !errors.Is(err, ErrDesignStatusTransition) {
+		t.Fatalf("confirmed -> draft must be rejected, got %v", err)
 	}
-	if lit := s.designStatusLiteral(t, draft); lit != DesignStatusDeprecated {
-		t.Fatalf("source row status = %q, want deprecated", lit)
-	}
-	// A deprecated same-key row must block a new AI draft (unique natural key protection).
+	// A confirmed same-key row now starts a new version instead of skipping the AI draft.
 	kind, _ := DesignKindOfRegistry(draft.Kind)
 	switch kind {
 	case DesignKindEnum:
-		_, a, err := s.UpsertDesignDraft(kind, &model.EnumDesign{RepoID: repo.ID, Code: "OrderStatus", Source: "ai"})
-		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("deprecated same-key row must skip upsert, got %q err=%v", a, err)
+		id, a, err := s.UpsertDesignDraft(kind, &model.EnumDesign{RepoID: repo.ID, Code: "OrderStatus", Source: "ai"})
+		if err != nil || a != UpsertActionVersionCreated || id <= 0 {
+			t.Fatalf("confirmed same-key row must start a version, got %q id=%d err=%v", a, id, err)
 		}
 	case DesignKindDatabase:
-		_, a, err := s.UpsertDesignDraft(kind, &model.DatabaseDesign{RepoID: repo.ID, Name: "orders", Source: "ai"})
-		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("deprecated same-key row must skip upsert, got %q err=%v", a, err)
+		id, a, err := s.UpsertDesignDraft(kind, &model.DatabaseDesign{RepoID: repo.ID, Name: "orders", Source: "ai"})
+		if err != nil || a != UpsertActionVersionCreated || id <= 0 {
+			t.Fatalf("confirmed same-key row must start a version, got %q id=%d err=%v", a, id, err)
 		}
 	case DesignKindRedisKey:
-		_, a, err := s.UpsertDesignDraft(kind, &model.RedisKeyDesign{RepoID: repo.ID, KeyPattern: "order:{id}:cache", Source: "ai"})
-		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("deprecated same-key row must skip upsert, got %q err=%v", a, err)
+		id, a, err := s.UpsertDesignDraft(kind, &model.RedisKeyDesign{RepoID: repo.ID, KeyPattern: "order:{id}:cache", Source: "ai"})
+		if err != nil || a != UpsertActionVersionCreated || id <= 0 {
+			t.Fatalf("confirmed same-key row must start a version, got %q id=%d err=%v", a, id, err)
 		}
 	}
 }

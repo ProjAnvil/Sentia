@@ -240,7 +240,7 @@ func (s *Server) handleConfirmRedisKey(c *fiber.Ctx) error {
 	}
 	// Mirror the transition into the unified status registry (best effort: the row is already
 	// committed; a failed mirror is reconciled on the next registry write).
-	_ = s.St.SyncDesignRegistryStatuses("cache", []int64{id}, store.DesignStatusHumanConfirmed)
+	_ = s.St.SyncDesignRegistryStatuses("cache", []int64{id}, store.DesignStatusConfirmed)
 	name, _ := redisKeyRowRef(cur)
 	s.St.Audit(u.ID, u.Name, "design.confirm", "redis_key", id, name)
 	s.touchGraph()
@@ -260,12 +260,11 @@ func (s *Server) handleRejectRedisKey(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	// Register the tombstone BEFORE deleting the source row: the mirror issues the DS key from
-	// the still-existing row, then marks it rejected. Rejection keeps the design's identity.
-	_ = s.St.SyncDesignRegistryStatuses("cache", []int64{id}, store.DesignStatusRejected)
 	if err := s.St.DeleteDesign(store.DesignKindRedisKey, id); err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
+	// Discarding a draft removes its identity and version row; no rejected tombstone state exists.
+	_ = s.St.DeleteDesignRegistry("cache", []int64{id})
 	s.St.RemoveIndex("redis_key", id)
 	name, _ := redisKeyRowRef(cur)
 	s.St.Audit(u.ID, u.Name, "design.reject", "redis_key", id, name)
@@ -439,11 +438,13 @@ func (s *Server) handleCreateDesign(kind store.DesignKind) fiber.Handler {
 			}
 		}
 		if err := s.St.CreateDesign(kind, row); err != nil {
-			if isUniqueViolation(err) {
+			if isUniqueViolation(err) || errors.Is(err, store.ErrDesignDuplicateKey) {
 				return errcode.FailWrap(c, err, errcode.DESIGN_DUPLICATE_KEY)
 			}
 			return bodyErr(c, err)
 		}
+		// A manual entry is v1 of a new design chain.
+		_ = s.St.EnsureDesignVersions()
 		s.St.Audit(u.ID, u.Name, "design.create", designEntityType(kind), designRowID(row), name)
 		s.touchGraph() // manual entry is born confirmed: the DEFINES edge lands via the rebuild
 		return c.JSON(row)
@@ -533,7 +534,7 @@ func (s *Server) handleConfirmDesign(kind store.DesignKind) fiber.Handler {
 			}
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
-		_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), []int64{id}, store.DesignStatusHumanConfirmed)
+		_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), []int64{id}, store.DesignStatusConfirmed)
 		name, _ := designRowRef(cur)
 		s.St.Audit(u.ID, u.Name, "design.confirm", designEntityType(kind), id, name)
 		s.touchGraph()
@@ -554,11 +555,10 @@ func (s *Server) handleRejectDesign(kind store.DesignKind) fiber.Handler {
 		if err != nil {
 			return err
 		}
-		// Register the tombstone BEFORE deleting the source row (see handleRejectRedisKey).
-		_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), []int64{id}, store.DesignStatusRejected)
 		if err := s.St.DeleteDesign(kind, id); err != nil {
 			return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 		}
+		_ = s.St.DeleteDesignRegistry(store.RegistrySlugOf(kind), []int64{id})
 		name, _ := designRowRef(cur)
 		s.St.Audit(u.ID, u.Name, "design.reject", designEntityType(kind), id, name)
 		s.touchGraph()
@@ -703,7 +703,7 @@ func (s *Server) handleConfirmDesignBatch(c *fiber.Ctx) error {
 	// Mirror each confirmed id into the unified status registry (one call per kind).
 	for kind, ids := range confirmedSets {
 		if len(ids) > 0 {
-			_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), ids, store.DesignStatusHumanConfirmed)
+			_ = s.St.SyncDesignRegistryStatuses(store.RegistrySlugOf(kind), ids, store.DesignStatusConfirmed)
 		}
 	}
 	// skipped covers every requested id that is not confirmed: already-confirmed, nonexistent,

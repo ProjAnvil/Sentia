@@ -42,7 +42,8 @@ var iaMenuWant = map[string]wantMenuRow{
 	"defects":    {"main.test", "project", "feature:read", 2, true},
 	// main.ops (operations): release records
 	"releases":     {"main.ops", "project", "feature:read", 1, true},
-	"execgov-runs": {"main.flagship", "global", "execgov:read", 4, true},
+	"execgov-runs":       {"main.flagship", "global", "execgov:read", 4, true},
+	"watched-workflows": {"main.flagship", "global", "feature:read", 5, true},
 	// main.meta (metadata): design block (design management) sorts 1-4, materials block (material management) sorts 5-8,
 	// org block (org structure) sort 9: standalone /org page visible to exactly admin+project_admin
 	// (material:write); writes stay page-gated on org:write (2026-11-21 org-menu ruling).

@@ -1,6 +1,6 @@
 // mcpdesign_test.go: HTTP-surface behavior tests for the Task 9 MCP write tools (sentia_design_upsert_draft /
 // sentia_design_list_drafts) — the upsert semantics of created → replaced →
-// (manual confirm) skipped_confirmed, plus draft-list filtering and
+// (manual confirm) version_created, plus draft-list filtering and
 // mcp.tool audit. DB/session setup is the same as mcpserver_test.go.
 package server
 
@@ -55,7 +55,7 @@ func listDrafts(t *testing.T, app *fiber.App, token, args string) map[string]any
 }
 
 // TestMCPDesignUpsertDraftLifecycle: full enum lifecycle: created → replaced →
-// skipped_confirmed after confirm (the original row untouched), a single row throughout. The repo row really exists
+// version_created after confirm (the original row untouched, a new draft version added). The repo row really exists
 // (the write side validates repo existence + entity:write; mcpTestApp's user is admin).
 func TestMCPDesignUpsertDraftLifecycle(t *testing.T) {
 	_, st, app, token := mcpTestApp(t)
@@ -90,15 +90,20 @@ func TestMCPDesignUpsertDraftLifecycle(t *testing.T) {
 	if err := st.ConfirmDesign(store.DesignKindEnum, rows[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if a := upsertDraft(t, app, token, v3); a != "skipped_confirmed" {
-		t.Fatalf("after confirmation the result should be skipped_confirmed, got %q", a)
+	if a := upsertDraft(t, app, token, v3); a != "version_created" {
+		t.Fatalf("after confirmation the result should be version_created, got %q", a)
 	}
 	list, _ = st.ListDesigns(store.DesignKindEnum, repoID)
-	if rows = list.([]model.EnumDesign); len(rows) != 1 || rows[0].Description != "v2" {
-		t.Fatalf("skipped_confirmed should not modify the original row: %+v", rows)
+	if rows = list.([]model.EnumDesign); len(rows) != 2 {
+		t.Fatalf("a new draft version should be added: %+v", rows)
 	}
-	if r := listDrafts(t, app, token, fmt.Sprintf(`{"repo_id":%d}`, repoID)); len(mustSlice(t, r, "enums")) != 0 {
-		t.Fatalf("after confirm, list_drafts should no longer list that enum: %v", r)
+	for _, r := range rows {
+		if r.Description == "v2" && r.Status != "confirmed" {
+			t.Fatalf("original row should stay confirmed: %+v", r)
+		}
+	}
+	if r := listDrafts(t, app, token, fmt.Sprintf(`{"repo_id":%d}`, repoID)); len(mustSlice(t, r, "enums")) != 1 {
+		t.Fatalf("after confirm, list_drafts should list the new version draft: %v", r)
 	}
 
 	// Audit: one mcp.tool entry per upsert call.

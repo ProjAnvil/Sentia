@@ -31,7 +31,6 @@
             <h3 class="text-lg font-bold">{{ title || '—' }}</h3>
             <span class="badge badge-sm badge-outline">{{ t(KIND_LABEL_KEY[meta.kind]) }}</span>
             <span class="badge badge-sm" :class="STATUS_BADGE_CLASS[status]">{{ t(STATUS_LABEL_KEY[status]) }}</span>
-            <span v-if="meta.source === 'ai'" class="badge badge-sm badge-outline">{{ t('designs.aiGenerated') }}</span>
             <div class="ml-auto flex items-center gap-2">
               <router-link class="btn btn-sm btn-ghost" :to="listPath">{{ t('designDetail.backToList') }}</router-link>
             </div>
@@ -55,13 +54,68 @@
               v-for="next in STATUS_TRANSITIONS[status]"
               :key="next"
               class="btn btn-sm"
-              :class="next === 'human_confirmed' ? 'btn-primary' : 'btn-outline'"
+              :class="next === 'confirmed' ? 'btn-primary' : 'btn-outline'"
               :denied="!canWrite"
               :denied-reason="deniedText"
               :disabled="statusBusy"
               @click="changeStatus(next)"
             >{{ t(`designDetail.action.${next}`) }}</DeniedButton>
             <span v-if="statusBusy" class="loading loading-spinner loading-sm"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Version iteration: one design, many versions. A new version makes the old one outdated. -->
+      <div class="card bg-base-100 shadow-sm mb-4">
+        <div class="card-body p-5 gap-3">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h4 class="font-semibold text-sm">{{ t('designDetail.versionsTitle') }}</h4>
+            <span class="text-xs text-base-content/50">{{ t('designDetail.versionsHint') }}</span>
+            <DeniedButton
+              class="btn btn-sm btn-outline ml-auto"
+              :denied="!canWrite || !currentVersion"
+              :denied-reason="deniedText"
+              :disabled="versionBusy"
+              data-testid="design-new-version"
+              @click="createVersion"
+            >{{ t('designDetail.newVersion') }}</DeniedButton>
+          </div>
+          <div v-if="!versions.length" class="text-xs text-base-content/50">{{ t('designDetail.versionsEmpty') }}</div>
+          <div v-else class="overflow-x-auto">
+            <table class="table table-sm" data-testid="design-version-table">
+              <thead>
+                <tr>
+                  <th>{{ t('designDetail.versionsTitle') }}</th>
+                  <th>{{ t('designs.status') }}</th>
+                  <th>{{ t('designDetail.versionCreatedAt') }}</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="v in versions" :key="v.id" :class="viewingRefId === v.ref_id ? 'bg-base-200' : ''">
+                  <td>
+                    <span class="font-mono text-xs">{{ t('designDetail.versionLabel', { n: v.version }) }}</span>
+                    <span v-if="v.is_current" class="badge badge-sm badge-success ml-2">{{ t('designDetail.versionCurrent') }}</span>
+                    <span v-else class="badge badge-sm badge-ghost ml-2">{{ t('designDetail.versionOutdated') }}</span>
+                    <span v-if="viewingRefId === v.ref_id" class="text-xs text-base-content/50 ml-2">{{ t('designDetail.versionViewing') }}</span>
+                  </td>
+                  <td><span class="badge badge-sm" :class="STATUS_BADGE_CLASS[normalizeDesignStatus(v.status)]">{{ t(STATUS_LABEL_KEY[normalizeDesignStatus(v.status)]) }}</span></td>
+                  <td class="text-xs">{{ fmtTime(v.created_at) }}</td>
+                  <td class="text-right">
+                    <button class="btn btn-xs btn-ghost" @click="viewVersion(v)">{{ t('designDetail.versionView') }}</button>
+                    <DeniedButton
+                      v-if="v.status !== 'confirmed'"
+                      class="btn btn-xs btn-primary"
+                      :denied="!canWrite"
+                      :denied-reason="deniedText"
+                      :disabled="versionBusy"
+                      data-testid="design-version-confirm"
+                      @click="confirmVersion(v)"
+                    >{{ t('designDetail.versionConfirm') }}</DeniedButton>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -199,7 +253,7 @@ import { enumPairsOf } from './enumPairs'
 import {
   DESIGN_ROUTES, KIND_LABEL_KEY, STATUS_BADGE_CLASS, STATUS_HINT_KEY, STATUS_LABEL_KEY,
   STATUS_TRANSITIONS, isDesignKind, normalizeDesignStatus,
-  type DesignKind, type DesignRegistryRow, type DesignStatus,
+  type DesignKind, type DesignRegistryRow, type DesignStatus, type DesignVersionRow,
 } from './status'
 
 // Monaco stays in its own lazy chunk: neither the design list nor this page's initial render
@@ -228,8 +282,13 @@ const statusBusy = ref(false)
 const editorFailed = ref(false)
 const sqlText = ref('')
 const sqlSeeded = ref(false)
+const versions = ref<DesignVersionRow[]>([])
+const viewingRefId = ref(0)
+const versionBusy = ref(false)
 
-const status = computed<DesignStatus>(() => normalizeDesignStatus(meta.value?.status))
+const currentVersion = computed(() => versions.value.find((v) => v.is_current) || null)
+const viewingVersion = computed(() => versions.value.find((v) => v.ref_id === viewingRefId.value) || null)
+const status = computed<DesignStatus>(() => normalizeDesignStatus(viewingVersion.value?.status || meta.value?.status))
 const enumPairs = computed(() => (meta.value?.kind === 'enum' ? enumPairsOf(detail.value?.values_json) : []))
 const title = computed(() => {
   const d = detail.value
@@ -246,7 +305,7 @@ const fmtTime = (v?: string) => {
 }
 
 function sourceUrl(m: DesignRegistryRow): string {
-  return `${DESIGN_ROUTES[m.kind].apiBase}/${m.ref_id}`
+  return `${DESIGN_ROUTES[m.kind].apiBase}/${viewingRefId.value || m.ref_id}`
 }
 
 function initEditors() {
@@ -265,16 +324,21 @@ async function load() {
   }
   loading.value = true
   error.value = null
+  const previousRef = viewingRefId.value
   meta.value = null
   detail.value = null
+  versions.value = []
   try {
     const { data: m } = await api.get(`/design/registry/${encodeURIComponent(props.designId)}`, { _silent: true })
     if (!m || m.kind !== props.kind) return // a DS id from another kind is not this page's entity
     meta.value = m
-    const [rRes, dbRes] = await Promise.all([
+    viewingRefId.value = previousRef || m.ref_id
+    const [rRes, dbRes, vRes] = await Promise.all([
       api.get('/repos', { _silent: true, _skipProject: true }).catch(() => ({ data: [] })),
       api.get('/databases', { _silent: true }).catch(() => ({ data: [] })),
+      api.get(`/design/registry/${encodeURIComponent(props.designId)}/versions`, { _silent: true }).catch(() => ({ data: [] })),
     ])
+    versions.value = Array.isArray(vRes.data) ? vRes.data : []
     repos.value = Array.isArray(rRes.data) ? rRes.data : []
     databases.value = Array.isArray(dbRes.data) ? dbRes.data : []
     // The registry row is the identity's source of truth: it outlives the source row
@@ -303,22 +367,15 @@ async function copyId() {
 }
 
 async function changeStatus(next: DesignStatus) {
-  if (!meta.value || statusBusy.value) return
-  if (next === 'rejected' || next === 'deprecated') {
-    const ok = await confirmDialog(
-      t('designDetail.statusConfirmText', { status: t(STATUS_LABEL_KEY[next]) }),
-      t('designDetail.statusConfirmTitle'),
-    )
-    if (!ok) return
-  }
+  const v = viewingVersion.value
+  if (!v || statusBusy.value) return
   statusBusy.value = true
   try {
-    const { data } = await api.put(
-      `/design/registry/${encodeURIComponent(meta.value.design_id)}/status`,
-      { status: next },
-      { _silent: true },
-    )
-    meta.value = { ...meta.value, ...data }
+    if (next === 'confirmed') {
+      await api.put(`/design/versions/${v.id}/confirm`, {}, { _silent: true })
+    } else {
+      await api.put(`/design/versions/${v.id}/status`, { status: next }, { _silent: true })
+    }
     toast(t('designDetail.statusChanged', { status: t(STATUS_LABEL_KEY[next]) }), 'success')
     await load()
   } catch (e) {
@@ -335,7 +392,7 @@ async function saveContent() {
   saving.value = true
   try {
     if (m.kind === 'db') {
-      await api.put(`${DESIGN_ROUTES.db.apiBase}/${m.ref_id}`, {
+      await api.put(`${DESIGN_ROUTES.db.apiBase}/${viewingRefId.value || m.ref_id}`, {
         id: d.id, repo_id: d.repo_id, database_id: d.database_id, name: d.name,
         description: d.description, tables_json: d.tables_json, ddl_sql: sqlText.value,
         status: d.status, source: d.source,
@@ -348,6 +405,61 @@ async function saveContent() {
     toast(errMsg(e), 'error')
   } finally {
     saving.value = false
+  }
+}
+
+// Version iteration: viewing a version swaps the content pane without leaving the design page.
+async function viewVersion(v: DesignVersionRow) {
+  if (!meta.value || viewingRefId.value === v.ref_id) return
+  viewingRefId.value = v.ref_id
+  detail.value = null
+  try {
+    const dRes = await api.get(sourceUrl(meta.value), { _silent: true })
+    detail.value = dRes.data?.data || dRes.data || null
+  } catch {
+    detail.value = null
+  }
+  initEditors()
+}
+
+async function createVersion() {
+  if (!meta.value || versionBusy.value) return
+  const ok = await confirmDialog(
+    t('designDetail.newVersionConfirmText'),
+    t('designDetail.newVersionConfirmTitle'),
+  )
+  if (!ok) return
+  versionBusy.value = true
+  try {
+    const { data } = await api.post(
+      `/design/registry/${encodeURIComponent(meta.value.design_id)}/versions`, {}, { _silent: true },
+    )
+    toast(t('designDetail.newVersionDone', { n: data.version }), 'success')
+    await load()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  } finally {
+    versionBusy.value = false
+  }
+}
+
+// Confirmation is always a human-triggered button; the AI surface only produces drafts.
+async function confirmVersion(v: DesignVersionRow) {
+  if (versionBusy.value) return
+  const ok = await confirmDialog(
+    t('designDetail.versionConfirmText', { n: v.version }),
+    t('designDetail.versionConfirmTitle'),
+  )
+  if (!ok) return
+  versionBusy.value = true
+  try {
+    await api.put(`/design/versions/${v.id}/confirm`, {}, { _silent: true })
+    toast(t('designDetail.versionConfirmed', { n: v.version }), 'success')
+    await load()
+  } catch (e) {
+    toast(errMsg(e), 'error')
+  } finally {
+    versionBusy.value = false
   }
 }
 </script>

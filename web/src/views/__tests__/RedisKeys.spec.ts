@@ -91,12 +91,12 @@ beforeEach(() => {
 })
 
 describe('RedisKeys — draft UI on the shared cells (spec §5.4)', () => {
-  it('draft row: draft + AI-generated badges and the confirm/reject pair; confirm POSTs /design/cache/:id/confirm and reloads', async () => {
+  it('draft row: draft badge and the confirm/reject pair; confirm POSTs /design/cache/:id/confirm and reloads', async () => {
     const w = mountPage()
     await flushPromises()
     const tr = rowOf(w, 'acct:balance:{uid}')
     expect(tr.find('.badge-warning').text()).toBe('草稿')
-    expect(tr.find('.badge-outline').text()).toBe('AI 生成')
+    expect(tr.find('.badge-outline').exists()).toBe(false)
     await tr.findAll('button').find((b) => b.text() === '确认')!.trigger('click')
     await flushPromises()
     expect(apiPost).toHaveBeenCalledWith('/design/cache/9/confirm')

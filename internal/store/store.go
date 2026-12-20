@@ -184,6 +184,7 @@ func (s *Store) migrateBase() error {
 		&model.SchemaSnapshot{}, &model.SchemaDiff{}, &model.RedisKeyDesign{},
 		&model.EnumDesign{}, &model.DatabaseDesign{}, // design materials v2 (Task 5)
 		&model.DesignRegistry{}, // design ID + lifecycle status (all four kinds)
+		&model.DesignVersion{},  // version chain for every design
 		&model.TestCase{}, &model.Template{}, &model.Feature{}, &model.Sprint{},
 		&model.Release{}, &model.ProbeResult{}, &model.Requirement{},
 		&model.RequirementRepo{}, &model.FeatureRepo{}, &model.SystemRequirement{}, // material linkage v2 (spec §9.2/§9.3)
@@ -191,6 +192,7 @@ func (s *Store) migrateBase() error {
 		&model.ReviewRun{}, &model.DefectDraft{}, // post-approval review runs and human-gated defect drafts
 		&model.DocComment{}, // forum-style comments on feature/spec/plan details (2026-11-20)
 		&model.WorkflowRun{}, &model.WorkflowNode{},
+		&model.WorkflowRunWatcher{}, &model.WorkflowNodeComment{}, // workflow followers + node comments
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatAttachment{}, &model.AgentNotification{},
 		&model.AgentToolPolicy{}, // per-user chat-agent tool policies (agent-tools spec §12)
 		&model.VecChunk{}, &model.AuditLog{},
@@ -350,18 +352,20 @@ ON %s(is_global) WHERE is_global = 1`, model.TableSysLLMProviders)).Error; err !
 		}
 		_ = s.db.Exec(`INSERT INTO sys_core_settings(key, value, is_secret, updated_at) VALUES('scale.updatedat.backfill','1',0,?)`, Now()).Error
 	}
-	// app_design_redis_keys natural-key unique index: created only when existing rows have no duplicates (never forced;
-	// UpsertDesignDraft keeps a query-based fallback decision).
-	var redisKeyDups int64
-	if err := s.db.Raw(`SELECT COUNT(*) FROM (
-		  SELECT repo_id, key_pattern FROM app_design_redis_keys GROUP BY repo_id, key_pattern HAVING COUNT(*) > 1)`).
-		Scan(&redisKeyDups).Error; err != nil {
-		return fmt.Errorf("redis_keys natural-key dedup: %w", err)
-	}
-	if redisKeyDups == 0 {
-		if err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_redis_keys_repo_pattern
-		  ON app_design_redis_keys(repo_id, key_pattern)`).Error; err != nil {
-			return fmt.Errorf("redis_keys unique index: %w", err)
+	// Natural-key indexes must be non-unique: one design owns several content rows (one per
+	// version). Old databases carry UNIQUE indexes from before versioning, so drop and rebuild
+	// them as plain indexes. UpsertDesignDraft enforces the "one open draft per design" rule.
+	for _, idx := range []struct{ table, name, cols string }{
+		{model.TableAppDesignEnums, "idx_enum_designs_repo_code", "repo_id, code"},
+		{model.TableAppDesignTables, "idx_database_designs_repo_name", "repo_id, name"},
+		{model.TableAppDesignRedisKeys, "idx_redis_keys_repo_pattern", "repo_id, key_pattern"},
+	} {
+		if err := s.db.Exec(fmt.Sprintf("DROP INDEX IF EXISTS %s", idx.name)).Error; err != nil {
+			return fmt.Errorf("drop legacy unique index %s: %w", idx.name, err)
+		}
+		if err := s.db.Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s(%s)",
+			idx.name, idx.table, idx.cols)).Error; err != nil {
+			return fmt.Errorf("create natural-key index %s: %w", idx.name, err)
 		}
 	}
 	return nil
@@ -704,6 +708,9 @@ func (s *Store) SeedMenuRegistryOnly() error {
 		// Execution Overview is a standalone Sentia capability that sits directly
 		// below Kanban in the flagship zone, not inside the operations module.
 		{Key: "execgov-runs", Label: "Execution Overview", Group: "main.flagship", Scope: "global", RequiredAction: "execgov:read", Sort: 4, Enabled: true},
+		// Workflow followers see changes and comment on node details; the page is
+		// visible to watchers/participants through HasWorkflowWatchAccess in VisibleMenus.
+		{Key: "watched-workflows", Label: "Watched Workflows", Group: "main.flagship", Scope: "global", RequiredAction: "feature:read", Sort: 5, Enabled: true},
 		// main.meta — the design block: apis → redis-keys → database-designs → enum-designs.
 		{Key: "apis", Label: "APIs", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 1, Enabled: true},
 		{Key: "redis-keys", Label: "Cache Design", Group: "main.meta", Scope: "project", RequiredAction: "feature:read", Sort: 2, Enabled: true},

@@ -12,7 +12,6 @@ import (
 	"sentia/internal/store"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -787,51 +786,10 @@ func (s *Server) handlePause(c *fiber.Ctx) error {
 // gates of actively paused runs stay out of the todo list (filtered store-side).
 func (s *Server) handleGatesPending(c *fiber.Ctx) error {
 	u := userOf(c)
-	ids, all := s.scopeProjectList(c, queryInt64(c, "project_id"))
-	if !all && u != nil {
-		if dep := s.St.DepartmentProjectIDs(u.ID); len(dep) > 0 {
-			allowed := map[int64]bool{}
-			for _, id := range dep {
-				allowed[id] = true
-			}
-			narrow := []int64{}
-			for _, id := range ids {
-				if allowed[id] {
-					narrow = append(narrow, id)
-				}
-			}
-			ids = narrow
-		}
-	}
-	rows, err := s.St.ListPendingGateNodesScoped(ids, all)
+	ids, all := s.inboxScope(c, queryInt64(c, "project_id"))
+	out, err := s.pendingGateRows(u, ids, all)
 	if err != nil {
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
-	}
-	repoNames := map[int64][]string{} // feature_id -> attached repo names (one lookup for many gates of the same feature)
-	out := make([]fiber.Map, 0, len(rows))
-	for _, g := range rows {
-		if u == nil || !s.gateRoleAllowed(u, g.GateRole) {
-			continue
-		}
-		names, ok := repoNames[g.FeatureID]
-		if !ok {
-			ids, _ := s.St.FeatureRepoIDs(g.FeatureID)
-			names = make([]string, 0, len(ids))
-			for _, rid := range ids {
-				if r, rerr := s.St.GetRepo(rid); rerr == nil {
-					names = append(names, r.Name)
-				}
-			}
-			repoNames[g.FeatureID] = names
-		}
-		out = append(out, fiber.Map{
-			"run_id": g.RunID, "run_key": g.RunKey, "node_id": g.NodeID, "step": g.Step, "title": g.Title,
-			"gate_role":  g.GateRole,
-			"project_id": g.ProjectID,
-			"feature_id": g.FeatureID, "feature_key": g.FeatureKey, "feature_title": g.FeatureTitle,
-			"repos":           names,
-			"waiting_seconds": int64(time.Since(g.UpdatedAt).Seconds()),
-		})
 	}
 	return c.JSON(out)
 }

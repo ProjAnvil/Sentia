@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// useDesignRegistry.spec.ts — the additive read plane that merges DS keys and the five-state
+// useDesignRegistry.spec.ts — the additive read plane that merges DS keys and the three-state
 // lifecycle enum into the four list pages. Registry status wins; a failed read degrades to the
 // row's legacy literal so no row ever disappears because of an auxiliary request.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -51,8 +51,8 @@ describe('useDesignRegistry', () => {
     const r = makeRegistry('cache')
     await flushPromises()
     expect(r.statusOf(42, 'draft')).toBe('draft')
-    expect(r.statusOf(42, 'confirmed')).toBe('human_confirmed')
-    expect(r.statusOf(42)).toBe('human_confirmed')
+    expect(r.statusOf(42, 'confirmed')).toBe('confirmed')
+    expect(r.statusOf(42)).toBe('confirmed')
   })
 
   it('a failed read leaves rows empty and keeps the legacy fallback usable', async () => {

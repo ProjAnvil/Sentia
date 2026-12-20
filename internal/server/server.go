@@ -86,6 +86,10 @@ type Server struct {
 	// repo consumers). graphMu guards graphPath and the reload swap.
 	graphMu   sync.Mutex
 	graphPath string
+	// bgWG tracks fire-and-forget jobs (e.g. post-registration auto-perception) that keep
+	// writing under DataDir after the HTTP response. Tests call WaitBackground from t.Cleanup
+	// so those jobs finish before t.TempDir removes the directory.
+	bgWG sync.WaitGroup
 	// migrateSlot is the storage-subtree migration slot (D7, storagemigrate.go):
 	// the in-memory state of the background move started by POST
 	// /settings/storage/migrate and served by GET /settings/storage/migration
@@ -334,6 +338,18 @@ func idParam(c *fiber.Ctx, name string) (int64, error) {
 
 // ---------- Routing ----------
 
+// goBackground runs fn on a goroutine tracked by bgWG.
+func (s *Server) goBackground(fn func()) {
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		fn()
+	}()
+}
+
+// WaitBackground blocks until every tracked background job has finished.
+func (s *Server) WaitBackground() { s.bgWG.Wait() }
+
 func (s *Server) Handler() *fiber.App {
 	app := fiber.New(fiber.Config{
 		BodyLimit: 32 << 20, // OpenAPI imports and PRD uploads
@@ -390,7 +406,7 @@ func (s *Server) Handler() *fiber.App {
 		// the generic feature:read gate must not hide the overview from a
 		// dedicated viewer or a project admin.
 		if p == "/api/auth/me" || p == "/api/onboarding" || strings.HasPrefix(p, "/api/chat") ||
-			strings.HasPrefix(p, "/api/execgov/") {
+			strings.HasPrefix(p, "/api/execgov/") || strings.HasPrefix(p, "/api/watch/") {
 			return c.Next()
 		}
 		// Agent executor settings own their gates: any project member may read
@@ -421,6 +437,11 @@ func (s *Server) Handler() *fiber.App {
 		// material:write-visible page, so padmin must read the tree — writes stay org:write.
 		if p == "/api/menus" || p == "/api/projects" || p == "/api/repos" || p == "/api/databases" || p == "/api/groups" || p == "/api/matrix" || p == "/api/org/tree" {
 			if s.St.Allowed(u, "feature:read") || s.St.Allowed(u, "material:write") {
+				return c.Next()
+			}
+			// Workflow followers/participants can lack feature:read. /api/menus only
+			// returns VisibleMenus rows, so the watch menu entry needs this one hatch.
+			if p == "/api/menus" && s.St.HasWorkflowWatchAccess(u.ID) {
 				return c.Next()
 			}
 		}
@@ -738,8 +759,18 @@ func (s *Server) Handler() *fiber.App {
 	api.Post("/runs/:id/pause", s.handlePause)
 	api.Post("/runs/:id/resume", s.handleResume)
 	api.Get("/gates/pending", s.handleGatesPending)
+	api.Get("/supervision/pending", s.handleSupervisionPending)
 	api.Post("/runs/:id/nodes/:node/rerun", s.handleRerunNode)
 	api.Get("/features/:id/artifacts", s.handleArtifacts)
+
+	// Workflow followers: read-only change feed, follower management, node comments.
+	api.Get("/watch/runs", s.handleWatchRuns)
+	api.Get("/watch/runs/:id", s.handleWatchRunDetail)
+	api.Get("/watch/runs/:id/candidates", s.handleWatchCandidates)
+	api.Post("/watch/runs/:id/watchers", s.handleWatchAdd)
+	api.Delete("/watch/runs/:id/watchers/:uid", s.handleWatchRemove)
+	api.Get("/watch/runs/:id/nodes/:node/comments", s.handleWatchNodeComments)
+	api.Post("/watch/runs/:id/nodes/:node/comments", s.handleWatchCreateNodeComment)
 
 	// Layer D: chatbot
 	api.Get("/chat/sessions", s.handleChatSessions)

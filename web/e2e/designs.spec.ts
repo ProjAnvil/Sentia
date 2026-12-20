@@ -72,11 +72,11 @@ test.describe('设计页（枚举/库表）', () => {
     await page.goto('/design/db')
     const row = page.locator('table tbody tr', { hasText: `e2e-库表草稿-${stamp}` })
     await expect(row).toBeVisible()
-    // Overview drops the two low-value columns; status keeps both badges on one line.
+    // Overview drops the two low-value columns; status is a single badge.
     await expect(page.getByRole('columnheader', { name: '说明', exact: true })).toHaveCount(0)
     await expect(page.getByRole('columnheader', { name: '表结构', exact: true })).toHaveCount(0)
     await expect(row.locator('.badge', { hasText: '草稿' })).toBeVisible()
-    await expect(row.locator('.badge', { hasText: 'AI 生成' })).toBeVisible()
+    await expect(row.locator('.badge', { hasText: 'AI 生成' })).toHaveCount(0)
     const badgeTops = await row.locator('td').nth(5).locator('.badge').evaluateAll(
       (els) => els.map((el) => Math.round(el.getBoundingClientRect().top)),
     )

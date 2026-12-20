@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { login, DEV, authHeaders, unwrap } from './helpers'
 
 // Unified design detail (/design/:kind/:designId): every design owns a DS key and a
-// five-state lifecycle status. These specs cover all four kinds plus the sidebar
+// three-state lifecycle status. These specs cover all four kinds plus the sidebar
 // active-menu mapping. Read-only assertions only — the shared e2e backend must not be
 // mutated by a detail-page visit.
 async function registryRows(page: Page, headers: Record<string, string>, kind: string) {
@@ -51,6 +51,10 @@ test.describe('Unified design detail (all four kinds)', () => {
     await expect(page).toHaveURL(new RegExp(`/design/db/${dsId}$`))
     await expect(page.locator('[data-testid="design-id"]')).toHaveText(dsId)
     await expect(page.getByText('设计状态', { exact: true })).toBeVisible()
+    // The detail page is a version-iteration page: one design, many versions.
+    await expect(page.getByRole('heading', { name: '版本迭代' })).toBeVisible()
+    await expect(page.locator('[data-testid="design-version-table"]')).toBeVisible()
+    await expect(page.locator('[data-testid="design-new-version"]')).toBeVisible()
 
     // SQL DDL replaces the JSON blob as the primary DB view; the JSON stays as a
     // collapsed read-only snapshot.

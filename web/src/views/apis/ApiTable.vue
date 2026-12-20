@@ -117,7 +117,7 @@ const checkedIds = defineModel<number[]>({ required: true })
 const { t } = useI18n()
 
 // The registry is keyed by the source API id. A missing row degrades to a dash and the
-// human_confirmed default (API designs are seeded as active); it never hides a table row.
+// confirmed default (API designs are seeded as active); it never hides a table row.
 const designByRef = computed(() => {
   const m = new Map<number, DesignRegistryRow>()
   for (const r of props.designRows) m.set(r.ref_id, r)

@@ -354,10 +354,10 @@ func (RedisKeyDesign) TableName() string { return TableAppDesignRedisKeys }
 // them to confirmed; natural key (repo_id, code).
 type EnumDesign struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	RepoID      int64     `json:"repo_id" gorm:"uniqueIndex:idx_enum_designs_repo_code"`
+	RepoID      int64     `json:"repo_id" gorm:"index:idx_enum_designs_repo_code"`
 	ProjectID   int64     `json:"project_id"`
 	Name        string    `json:"name" gorm:"size:255"`
-	Code        string    `json:"code" gorm:"size:255;uniqueIndex:idx_enum_designs_repo_code"`
+	Code        string    `json:"code" gorm:"size:255;index:idx_enum_designs_repo_code"`
 	Description string    `json:"description" gorm:"type:text"`
 	ValuesJSON  string    `json:"values_json" gorm:"type:text"`
 	Status      string    `json:"status" gorm:"size:16"` // draft | confirmed
@@ -373,9 +373,9 @@ func (EnumDesign) TableName() string { return TableAppDesignEnums }
 // (empty until a human writes it; the UI seeds it from TablesJSON on first open).
 type DatabaseDesign struct {
 	ID          int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	RepoID      int64     `json:"repo_id" gorm:"uniqueIndex:idx_database_designs_repo_name"`
+	RepoID      int64     `json:"repo_id" gorm:"index:idx_database_designs_repo_name"`
 	DatabaseID  int64     `json:"database_id"`
-	Name        string    `json:"name" gorm:"size:255;uniqueIndex:idx_database_designs_repo_name"`
+	Name        string    `json:"name" gorm:"size:255;index:idx_database_designs_repo_name"`
 	Description string    `json:"description" gorm:"type:text"`
 	TablesJSON  string    `json:"tables_json" gorm:"type:text"`
 	DDLSQL      string    `json:"ddl_sql" gorm:"column:ddl_sql;type:text"`
@@ -392,17 +392,41 @@ func (DatabaseDesign) TableName() string { return TableAppDesignTables }
 // stored in third-party Knot tables get their own identity and status. Status is the source of
 // truth; the three legacy design tables keep a projected literal for graph/perception semantics.
 type DesignRegistry struct {
-	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
-	DesignID  string    `json:"design_id" gorm:"size:16;uniqueIndex"`
-	Kind      string    `json:"kind" gorm:"size:16;uniqueIndex:idx_design_registry_kind_ref"`
-	RefID     int64     `json:"ref_id" gorm:"uniqueIndex:idx_design_registry_kind_ref"`
-	Status    string    `json:"status" gorm:"size:24"`
-	Source    string    `json:"source" gorm:"size:16"`
+	ID       int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	DesignID string `json:"design_id" gorm:"size:16;uniqueIndex"`
+	Kind     string `json:"kind" gorm:"size:16;uniqueIndex:idx_design_registry_kind_ref"`
+	RefID    int64  `json:"ref_id" gorm:"uniqueIndex:idx_design_registry_kind_ref"`
+	Status   string `json:"status" gorm:"size:24"`
+	Source   string `json:"source" gorm:"size:16"`
+	// Version and IsCurrent are the design version-chain projection. Version 0 means the row
+	// predates versioning and has not been backfilled yet; IsCurrent marks the design's live
+	// version. Legacy versions keep their status and simply become non-current.
+	Version   int       `json:"version" gorm:"not null;default:0"`
+	IsCurrent bool      `json:"is_current" gorm:"not null;default:0"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (DesignRegistry) TableName() string { return TableAppDesignRegistry }
+
+// DesignVersion is one row in a design's version chain. DesignID is the chain's identity (the
+// DS#### key of the first version). RefID points at the content row in the kind's source table.
+// Status is the closed three-state lifecycle (draft / in_review / confirmed); outdated versions
+// are marked by IsCurrent=false, never by a deprecated status.
+type DesignVersion struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	DesignID  string    `json:"design_id" gorm:"size:16;uniqueIndex:idx_design_versions_chain"`
+	Kind      string    `json:"kind" gorm:"size:16"`
+	Version   int       `json:"version" gorm:"uniqueIndex:idx_design_versions_chain"`
+	RefID     int64     `json:"ref_id"`
+	Status    string    `json:"status" gorm:"size:24"`
+	Source    string    `json:"source" gorm:"size:16"`
+	IsCurrent bool      `json:"is_current" gorm:"not null;default:0"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (DesignVersion) TableName() string { return TableAppDesignVersions }
 
 type TestCase struct {
 	ID            int64  `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -721,6 +745,34 @@ type WorkflowNode struct {
 }
 
 func (WorkflowNode) TableName() string { return TableAppFlowNodes }
+
+// WorkflowRunWatcher: a read-only follower of one workflow run. A participant
+// (initiator, gate decision maker, or node assignee) adds one. Watcher rows grant
+// access to the run's change feed and node comments only; no workflow action is
+// granted by this row.
+type WorkflowRunWatcher struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RunID     int64     `json:"run_id" gorm:"uniqueIndex:idx_flow_watchers_run_user,priority:1"`
+	UserID    int64     `json:"user_id" gorm:"uniqueIndex:idx_flow_watchers_run_user,priority:2"`
+	AddedBy   int64     `json:"added_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (WorkflowRunWatcher) TableName() string { return TableAppFlowRunWatchers }
+
+// WorkflowNodeComment: one comment on a node detail of a watched run. Comments
+// are the only write a watcher can make; node status decides whether the thread is open.
+type WorkflowNodeComment struct {
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	RunID     int64     `json:"run_id" gorm:"index:idx_flow_node_comments_target,priority:1"`
+	NodeID    string    `json:"node_id" gorm:"size:8;index:idx_flow_node_comments_target,priority:2"`
+	AuthorID  int64     `json:"author_id"`
+	Author    string    `json:"author" gorm:"size:255"`
+	Body      string    `json:"body" gorm:"type:text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (WorkflowNodeComment) TableName() string { return TableAppFlowNodeComments }
 
 // GateDecision: approve / reject.
 type GateDecision struct {

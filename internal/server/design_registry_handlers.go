@@ -21,6 +21,7 @@ func (s *Server) mountDesignRegistryRoutes(api fiber.Router) {
 	api.Get("/design/registry", s.handleDesignRegistryList)
 	api.Get("/design/registry/:designId", s.handleDesignRegistryGet)
 	api.Put("/design/registry/:designId/status", s.handleDesignRegistryStatus)
+	s.mountDesignVersionRoutes(api)
 }
 
 // handleDesignRegistryList: GET /api/design/registry?kind=db — lazily issues DS keys first, so a

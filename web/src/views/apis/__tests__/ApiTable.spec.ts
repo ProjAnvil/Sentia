@@ -18,7 +18,7 @@ const rows = [
 ]
 const designRows = [{
   id: 1, design_id: 'DS0001', kind: 'api' as const, ref_id: 1,
-  status: 'human_confirmed' as const, source: 'manual', created_at: '', updated_at: '',
+  status: 'confirmed' as const, source: 'manual', version: 1, is_current: true, created_at: '', updated_at: '',
 }]
 
 const baseProps = {
@@ -94,7 +94,7 @@ describe('ApiTable select-all header', () => {
     const { w } = { w: mountDirect(true) }
     const first = w.findAll('tbody tr')[0]
     expect(first.text()).toContain('DS0001')
-    expect(first.text()).toContain('人工已确认')
+    expect(first.text()).toContain('已确认')
     // The identity cell is plain text: it must not disturb row action labels.
     expect(first.findAll('button').map((b) => b.text())).toEqual(['api-a', '编辑', '复制'])
     expect(w.find('[data-testid="design-id-link"]').exists()).toBe(false)

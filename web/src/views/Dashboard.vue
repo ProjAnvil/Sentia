@@ -88,6 +88,53 @@
         </div>
       </div>
 
+      <!-- Supervision queue: AI outputs waiting for a human decision (deliveries, design
+           versions, defect drafts). Rendered only when something waits. -->
+      <div v-if="supervisedTotal" class="card bg-base-100 shadow-sm mb-4" data-testid="supervision-card">
+        <div class="card-body p-5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h3 class="font-bold">{{ t('dash.supervisionTitle', { n: supervisedTotal }) }}</h3>
+            <span class="text-xs text-base-content/50">{{ t('dash.pendingRefresh') }}</span>
+          </div>
+          <div
+            v-for="r in reviews"
+            :key="`review:${r.pipeline_id}`"
+            class="flex items-center gap-2 py-2 border-b border-base-200 last:border-0 flex-wrap text-sm"
+          >
+            <span class="badge badge-sm badge-outline">{{ t('dash.svReview') }}</span>
+            <button class="link link-primary" @click="goReview(r)">{{ r.feature_title }}</button>
+            <span class="text-base-content/60">{{ r.pipeline_key }}</span>
+            <span class="text-xs" :class="waitOverdue(r.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
+              {{ t('dash.waited', { dur: fmtWaitSeconds(r.waiting_seconds) }) }}{{ waitOverdue(r.waiting_seconds) ? t('dash.waitOverdue') : '' }}
+            </span>
+            <button class="btn btn-xs btn-primary ml-auto" @click="goReview(r)">{{ t('dash.goHandle') }}</button>
+          </div>
+          <div
+            v-for="d in designs"
+            :key="`design:${d.registry_design_id}`"
+            class="flex items-center gap-2 py-2 border-b border-base-200 last:border-0 flex-wrap text-sm"
+          >
+            <span class="badge badge-sm badge-outline">{{ t('dash.svDesign') }}</span>
+            <button class="link link-primary" @click="goDesign(d)">{{ d.title }}</button>
+            <span class="text-base-content/60">{{ d.kind }} · v{{ d.version }}</span>
+            <button class="btn btn-xs btn-primary ml-auto" @click="goDesign(d)">{{ t('dash.goHandle') }}</button>
+          </div>
+          <div
+            v-for="d in defectDrafts"
+            :key="`draft:${d.id}`"
+            class="flex items-center gap-2 py-2 border-b border-base-200 last:border-0 flex-wrap text-sm"
+          >
+            <span class="badge badge-sm badge-outline">{{ t('dash.svDefectDraft') }}</span>
+            <button class="link link-primary" @click="goDraft(d)">{{ d.title }}</button>
+            <span class="text-base-content/60">{{ d.feature_title }}</span>
+            <span class="text-xs" :class="waitOverdue(d.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
+              {{ t('dash.waited', { dur: fmtWaitSeconds(d.waiting_seconds) }) }}{{ waitOverdue(d.waiting_seconds) ? t('dash.waitOverdue') : '' }}
+            </span>
+            <button class="btn btn-xs btn-primary ml-auto" @click="goDraft(d)">{{ t('dash.goHandle') }}</button>
+          </div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="stat bg-base-100 shadow-sm place-items-center">
           <div class="stat-title text-xs">{{ featureStateName(String(k)) }}</div>
@@ -176,14 +223,18 @@ const { data, loading, error, reload } = useAsyncPage(async () => {
 // A separate useAsyncPage (errors silent — the main area already has an ErrorState; a failed pending card just hides) +
 // usePolling 30s low-frequency polling (_silent; visibility awareness and backoff are handled by the base).
 const { data: pendingData, reload: reloadPending } = useAsyncPage(async () => {
-  const { data } = await api.get('/gates/pending', { _silent: true })
-  return data || []
+  const { data } = await api.get('/supervision/pending', { _silent: true })
+  return data || {}
 }, { immediate: false })
 const pendingPolling = usePolling(() => reloadPending(), { interval: 30000 })
 pendingPolling.start()
 reloadPending()
 
-const pending = computed<any[]>(() => pendingData.value || [])
+const pending = computed<any[]>(() => pendingData.value?.gates || [])
+const reviews = computed<any[]>(() => pendingData.value?.reviews || [])
+const designs = computed<any[]>(() => pendingData.value?.designs || [])
+const defectDrafts = computed<any[]>(() => pendingData.value?.defect_drafts || [])
+const supervisedTotal = computed(() => reviews.value.length + designs.value.length + defectDrafts.value.length)
 
 // Assistance requests routed to me (agent-tools leftover #3): unread only, same
 // 30s silent polling shape as the gate card; mark-read hides the row.
@@ -212,6 +263,25 @@ function goPending(p: any) {
   else if (p?.run_id) q.run = String(p.run_id)
   if (p?.node_id) q.node = String(p.node_id)
   router.push({ path: '/workflows', query: q })
+}
+// Supervision links: delivery review opens the pipeline, design versions open the design
+// detail (kind + DS key), defect drafts open the drafts page.
+function goReview(r: any) {
+  if (r?.project_key && r?.pipeline_key) {
+    router.push(`/projects/${r.project_key}/pipelines/${r.pipeline_key}`)
+  } else {
+    router.push('/system-requirements')
+  }
+}
+function goDesign(d: any) {
+  if (d?.kind && d?.registry_design_id) {
+    router.push(`/design/${d.kind}/${d.registry_design_id}`)
+  } else {
+    router.push('/materials/databases')
+  }
+}
+function goDraft(_d: any) {
+  router.push('/defects/drafts')
 }
 // Ordering stays server-side (longest waiting first); with n>5, grouped by gate_role
 const pendingGroups = computed(() => {

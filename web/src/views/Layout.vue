@@ -362,7 +362,7 @@ const MENU_PATHS: Record<string, string> = {
   'redis-keys': '/design/cache', 'enum-designs': '/design/enum', 'database-designs': '/design/db',
   'test-cases': '/test-cases', defects: '/defects', sprints: '/sprints',
   releases: '/releases', chat: '/chat', 'knowledge-base': '/knowledge-base',
-  'execgov-runs': '/execgov/runs',
+  'execgov-runs': '/execgov/runs', 'watched-workflows': '/watched-workflows',
   projects: '/materials/projects', repos: '/materials/repos', databases: '/materials/databases',
   org: '/org',
 }
@@ -373,7 +373,7 @@ const MENU_ICONS: Record<string, string> = {
   workflows: 'workflow', kanban: 'kanban', tasks: 'list-checks', implementation: 'hammer',
   apis: 'braces', 'redis-keys': 'database-zap', 'database-designs': 'database', 'enum-designs': 'list-tree',
   projects: 'folder-kanban', repos: 'git-branch', databases: 'server',
-  org: 'share-2', 'execgov-runs': 'workflow',
+  org: 'share-2', 'execgov-runs': 'workflow', 'watched-workflows': 'eye',
 }
 // Static fallback (when /menus is unavailable): the 2026-11-19 IA shape (flagship + five modules);
 // chat keeps its grayed-without-chat:use policy (B2).

@@ -28,15 +28,18 @@ const (
 	EventDone      = "perception.done"
 )
 
-// designUpsertToolSuffix: the draft-sink tool matcher. Tools are reached through namespace
-// prefixes (partners/mcp gives the in-process agent the sentia_sentia_ double prefix; the HTTP
-// /mcp surface exposes the single-prefixed name), so matching is suffix-contains.
-const designUpsertToolSuffix = "design_upsert_draft"
+// Draft-sink tool matchers. Tools are reached through namespace prefixes (partners/mcp gives the
+// in-process agent the sentia_sentia_ double prefix; the HTTP /mcp surface exposes the
+// single-prefixed name), so matching is suffix-contains. Both draft-producing tools carry the
+// same {kind, id} payload. Near-miss names (design_list_drafts, repo_read_file, ...) must not match.
+const (
+	designUpsertToolSuffix        = "design_upsert_draft"
+	designCreateVersionToolSuffix = "design_create_version"
+)
 
-// isDesignUpsertTool reports whether a tool name refers to design_upsert_draft under any
-// namespace prefix. Near-miss names (design_list_drafts, repo_read_file, ...) must not match.
-func isDesignUpsertTool(name string) bool {
-	return strings.Contains(name, designUpsertToolSuffix)
+func isDesignDraftTool(name string) bool {
+	return strings.Contains(name, designUpsertToolSuffix) ||
+		strings.Contains(name, designCreateVersionToolSuffix)
 }
 
 // eventRecorder: the event middleware (AfterModel + WrapToolCall hooks) plus the draft-id sink.
@@ -103,11 +106,11 @@ func (r *eventRecorder) WrapToolCall(ctx context.Context, request middleware.Too
 }
 
 // collectDraft attributes one design draft id from a design_upsert_draft ToolMessage. Strict
-// attribution: only well-formed {kind, id>0} JSON payloads count — skipped_confirmed returns
-// id=0 (nothing was written), and plain-text payloads (error results) are ignored, as are
+// attribution: only well-formed {kind, id>0} JSON payloads count — id=0 means
+// nothing was written, plain-text payloads (error results) are ignored, as are
 // non-tool messages and other tools' results.
 func (r *eventRecorder) collectDraft(toolName string, msg messages.Message) {
-	if !isDesignUpsertTool(toolName) || msg.Role != messages.RoleTool {
+	if !isDesignDraftTool(toolName) || msg.Role != messages.RoleTool {
 		return
 	}
 	var out struct {

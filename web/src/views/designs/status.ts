@@ -1,12 +1,10 @@
 // Design lifecycle model, shared by every design page and the unified detail page.
-// The backend stores the same enum in app_design_registry; "confirmed" is the legacy literal
-// still written into the three local design tables and is normalized to human_confirmed here.
+// The backend stores the same three-state enum in app_design_registry and app_design_versions;
+// outdated versions carry is_current=false instead of a deprecated status.
 export const DESIGN_KINDS = ['api', 'cache', 'enum', 'db'] as const
 export type DesignKind = (typeof DESIGN_KINDS)[number]
 
-export const DESIGN_STATUSES = [
-  'draft', 'in_review', 'human_confirmed', 'rejected', 'deprecated',
-] as const
+export const DESIGN_STATUSES = ['draft', 'in_review', 'confirmed'] as const
 export type DesignStatus = (typeof DESIGN_STATUSES)[number]
 
 export interface DesignRegistryRow {
@@ -16,6 +14,21 @@ export interface DesignRegistryRow {
   ref_id: number
   status: DesignStatus
   source: string
+  version: number
+  is_current: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface DesignVersionRow {
+  id: number
+  design_id: string
+  kind: DesignKind
+  version: number
+  ref_id: number
+  status: DesignStatus
+  source: string
+  is_current: boolean
   created_at: string
   updated_at: string
 }
@@ -25,45 +38,33 @@ export function normalizeDesignStatus(raw?: string | null): DesignStatus {
   switch (raw) {
     case 'draft': return 'draft'
     case 'in_review': return 'in_review'
-    case 'rejected': return 'rejected'
-    case 'deprecated': return 'deprecated'
-    case 'confirmed':
-    case 'human_confirmed':
-    default: return 'human_confirmed'
+    default: return 'confirmed'
   }
 }
 
 export const STATUS_LABEL_KEY: Record<DesignStatus, string> = {
   draft: 'designDetail.status.draft',
   in_review: 'designDetail.status.in_review',
-  human_confirmed: 'designDetail.status.human_confirmed',
-  rejected: 'designDetail.status.rejected',
-  deprecated: 'designDetail.status.deprecated',
+  confirmed: 'designDetail.status.confirmed',
 }
 
 export const STATUS_BADGE_CLASS: Record<DesignStatus, string> = {
   draft: 'badge-warning',
   in_review: 'badge-info',
-  human_confirmed: 'badge-success',
-  rejected: 'badge-error',
-  deprecated: 'badge-ghost',
+  confirmed: 'badge-success',
 }
 
 export const STATUS_HINT_KEY: Record<DesignStatus, string> = {
   draft: 'designDetail.statusHint.draft',
   in_review: 'designDetail.statusHint.in_review',
-  human_confirmed: 'designDetail.statusHint.human_confirmed',
-  rejected: 'designDetail.statusHint.rejected',
-  deprecated: 'designDetail.statusHint.deprecated',
+  confirmed: 'designDetail.statusHint.confirmed',
 }
 
 /** Allowed transitions (mirror of the Go store). Same-status writes are idempotent no-ops. */
 export const STATUS_TRANSITIONS: Record<DesignStatus, DesignStatus[]> = {
-  draft: ['in_review', 'human_confirmed', 'rejected'],
-  in_review: ['draft', 'human_confirmed', 'rejected'],
-  human_confirmed: ['deprecated', 'draft'],
-  rejected: ['draft'],
-  deprecated: ['draft'],
+  draft: ['in_review', 'confirmed'],
+  in_review: ['confirmed'],
+  confirmed: [],
 }
 
 export function canTransitionDesignStatus(from: DesignStatus, to: DesignStatus): boolean {

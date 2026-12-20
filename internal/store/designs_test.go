@@ -1,5 +1,5 @@
 // designs_test.go: store-layer tests for design artifacts v2 (Task 5) — the draft upsert three states
-// (created/replaced/skipped_confirmed) for the three design kinds
+// (created/replaced/version_created) for the three design kinds
 // (enum/database/redis_key), the ConfirmDesign transition, backfilling the legacy
 // redis_keys columns with opportunistic unique-index creation, plus migration+Seed idempotency.
 package store
@@ -163,9 +163,9 @@ func TestUpsertDraftCreatedThenReplaced(t *testing.T) {
 	})
 }
 
-// TestUpsertSkipsConfirmed: when a confirmed row already exists for the key, upsert returns
-// skipped_confirmed and the original row is untouched, with no new row added.
-func TestUpsertSkipsConfirmed(t *testing.T) {
+// TestUpsertCreatesVersionForConfirmed: when a confirmed row already exists for the key, upsert
+// starts a new draft version and leaves the original row untouched.
+func TestUpsertCreatesVersionForConfirmed(t *testing.T) {
 	s := openDesignsStore(t)
 	repo := designsRepo(t, s, "pay-svc")
 
@@ -178,18 +178,22 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 		if err := s.ConfirmDesign(DesignKindEnum, 1); err != nil {
 			t.Fatal(err)
 		}
-		_, a, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
+		id, a, err := s.UpsertDesignDraft(DesignKindEnum, &model.EnumDesign{
 			RepoID: repo.ID, Code: "PayChannel", Description: "AI 重写", Source: "ai",
 		})
-		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("confirmed same key should be skipped_confirmed, got %q err=%v", a, err)
+		if err != nil || a != UpsertActionVersionCreated || id <= 0 {
+			t.Fatalf("confirmed same key should start a version, got %q id=%d err=%v", a, id, err)
 		}
-		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 1 {
-			t.Fatalf("should not add rows, got %d", n)
+		if n := countDesignRows(t, s, model.TableAppDesignEnums); n != 2 {
+			t.Fatalf("should add exactly one version row, got %d", n)
 		}
 		got, _ := s.GetDesign(DesignKindEnum, 1)
 		if e := got.(*model.EnumDesign); e.Description != "v1" || e.Status != "confirmed" {
 			t.Fatalf("confirmed row content should not change: %+v", e)
+		}
+		newRow, _ := s.GetDesign(DesignKindEnum, id)
+		if e := newRow.(*model.EnumDesign); e.Description != "AI 重写" || e.Status != "draft" {
+			t.Fatalf("new version should carry the AI content as a draft: %+v", e)
 		}
 	})
 
@@ -202,15 +206,19 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 		if err := s.ConfirmDesign(DesignKindDatabase, 1); err != nil {
 			t.Fatal(err)
 		}
-		_, a, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
+		id, a, err := s.UpsertDesignDraft(DesignKindDatabase, &model.DatabaseDesign{
 			RepoID: repo.ID, Name: "支付库", Description: "AI 重写", Source: "ai",
 		})
-		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("confirmed same key should be skipped_confirmed, got %q err=%v", a, err)
+		if err != nil || a != UpsertActionVersionCreated || id <= 0 {
+			t.Fatalf("confirmed same key should start a version, got %q id=%d err=%v", a, id, err)
 		}
 		got, _ := s.GetDesign(DesignKindDatabase, 1)
 		if d := got.(*model.DatabaseDesign); d.Description != "v1" || d.Status != "confirmed" {
 			t.Fatalf("confirmed row content should not change: %+v", d)
+		}
+		newRow, _ := s.GetDesign(DesignKindDatabase, id)
+		if d := newRow.(*model.DatabaseDesign); d.Description != "AI 重写" || d.Status != "draft" {
+			t.Fatalf("new version should carry the AI content as a draft: %+v", d)
 		}
 	})
 
@@ -223,15 +231,19 @@ func TestUpsertSkipsConfirmed(t *testing.T) {
 		if err := s.ConfirmDesign(DesignKindRedisKey, 1); err != nil {
 			t.Fatal(err)
 		}
-		_, a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
+		id, a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: repo.ID, KeyPattern: "pay:{id}:bal", Scenario: "AI 重写", Source: "ai",
 		})
-		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("confirmed same key should be skipped_confirmed, got %q err=%v", a, err)
+		if err != nil || a != UpsertActionVersionCreated || id <= 0 {
+			t.Fatalf("confirmed same key should start a version, got %q id=%d err=%v", a, id, err)
 		}
 		got, _ := s.GetDesign(DesignKindRedisKey, 1)
 		if k := got.(*model.RedisKeyDesign); k.Scenario != "v1" || k.Status != "confirmed" {
 			t.Fatalf("confirmed row content should not change: %+v", k)
+		}
+		newRow, _ := s.GetDesign(DesignKindRedisKey, id)
+		if k := newRow.(*model.RedisKeyDesign); k.Scenario != "AI 重写" || k.Status != "draft" {
+			t.Fatalf("new version should carry the AI content as a draft: %+v", k)
 		}
 	})
 }
@@ -409,7 +421,7 @@ func TestRedisKeyBackfill(t *testing.T) {
 		}
 	})
 
-	t.Run("duplicated legacy no index upsert still works", func(t *testing.T) {
+	t.Run("duplicated legacy plain index upsert still works", func(t *testing.T) {
 		path := t.TempDir() + "/legacy-dup.db"
 		legacyRedisKeysDB(t, path, []string{"user:{id}:profile", "user:{id}:profile"})
 
@@ -418,15 +430,15 @@ func TestRedisKeyBackfill(t *testing.T) {
 			t.Fatalf("migration should not fail on duplicate existing rows: %v", err)
 		}
 		defer s.Close()
-		if s.DB().Migrator().HasIndex(model.TableAppDesignRedisKeys, "idx_redis_keys_repo_pattern") {
-			t.Fatal("existing rows with duplicates should not get the unique index")
+		if !s.DB().Migrator().HasIndex(model.TableAppDesignRedisKeys, "idx_redis_keys_repo_pattern") {
+			t.Fatal("natural-key index should be rebuilt as a plain index")
 		}
-		// Duplicate-key old rows are already backfilled confirmed: same-key upsert → skipped_confirmed (query-based decision).
+		// Duplicate-key old rows are backfilled confirmed: same-key upsert starts a version.
 		_, a, err := s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{
 			RepoID: 1, KeyPattern: "user:{id}:profile", Scenario: "AI", Source: "ai",
 		})
-		if err != nil || a != UpsertActionSkippedConfirmed {
-			t.Fatalf("after duplicate existing rows are filled as confirmed, the same key should be skipped_confirmed, got %q err=%v", a, err)
+		if err != nil || a != UpsertActionVersionCreated {
+			t.Fatalf("after duplicate existing rows are filled as confirmed, the same key should start a version, got %q err=%v", a, err)
 		}
 		// The full draft upsert flow still works on a DB without the index (query-based, created→replaced).
 		_, a, err = s.UpsertDesignDraft(DesignKindRedisKey, &model.RedisKeyDesign{

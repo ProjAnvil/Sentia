@@ -45,6 +45,11 @@ func designTestApp(t *testing.T) (*Server, *store.Store, *fiber.App, string) {
 	gr := graph.New(st, "")
 	t.Cleanup(func() { gr.Close() })
 	s := &Server{St: st, DataDir: dir, G: gr}
+	// Registered last so it runs first: wait for fire-and-forget background jobs
+	// (e.g. post-registration auto-perception) before the store closes and before
+	// t.TempDir removes DataDir. Without this, a late writer makes TempDir cleanup
+	// fail with "directory not empty".
+	t.Cleanup(s.WaitBackground)
 	return s, st, s.Handler(), token
 }
 
