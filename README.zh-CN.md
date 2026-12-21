@@ -4,7 +4,7 @@
 
 Sentia 是开源的研发物料感知与交付平台。它把需求、代码、API、库表、用例、发布记录和聊天连在一个自托管应用里。单个 Go 二进制提供 REST API、SSE 流和内嵌 Vue 3 界面。数据存在 SQLite 里。
 
-> **项目阶段：v0.1.1，早期软件。** 请先用本地数据或非生产数据评估。共享使用前阅读[安全与限制](docs/product/security-and-limits.md)。
+> **项目阶段：v0.2.0，早期软件。** 请先用本地数据或非生产数据评估。共享使用前阅读[安全与限制](docs/product/security-and-limits.md)。
 
 ## 目录
 

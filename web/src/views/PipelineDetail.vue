@@ -13,7 +13,7 @@
     <template v-else>
       <div class="breadcrumbs breadcrumbs-text-sm mb-3">
         <ul>
-          <li><router-link to="/pipelines">{{ t('menu.pipelines') }}</router-link></li>
+          <li><router-link to="/implementation">{{ t('menu.implementation') }}</router-link></li>
           <li class="opacity-60" aria-current="page"><KeyBadge>{{ pipeline.key }}</KeyBadge></li>
         </ul>
       </div>

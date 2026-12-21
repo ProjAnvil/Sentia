@@ -17,7 +17,7 @@ test.describe('工作流页面', () => {
   test('QA: menu row navigates; list renders the demo waiting run; filter narrows; padmin has no row', async ({ page }) => {
     await login(page, QA)
     // menu row (main.flow, feature:read -> visible to all development roles) clicks into /workflows
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '工作流' }).click()
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '工作流', exact: true }).click()
     await expect(page).toHaveURL(/\/workflows$/)
 
     // demo run: waiting at the B1 gate — row badges / initiator / current stage (title only, no Bx code, no group badge)

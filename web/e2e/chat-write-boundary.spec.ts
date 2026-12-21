@@ -71,7 +71,9 @@ const WRITE_POLICY_TOOLS = [
 const MCP_TOOLS = [
   'kbcli_search',
   'sentia_context_overview',
+  'sentia_design_create_version',
   'sentia_design_list_drafts',
+  'sentia_design_list_versions',
   'sentia_design_upsert_draft',
   'sentia_get_run_status',
   'sentia_grep',

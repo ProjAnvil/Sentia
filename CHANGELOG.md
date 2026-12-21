@@ -1,0 +1,39 @@
+# Changelog
+
+Release sections are written in English.
+
+## v0.2.0 (unreleased)
+
+### Added
+
+- Design versioning: three statuses (`draft`, `in_review`, `confirmed`), version chains in `app_design_versions`, human-triggered confirmation, and AI-created draft versions. New MCP tools `sentia_design_list_versions` and `sentia_design_create_version`.
+- Human supervision inbox: `GET /api/supervision/pending` aggregates workflow gates, code delivery reviews, pending design versions, and defect drafts. Each row uses the same permission as its decision endpoint. Dashboard card links to each queue.
+- Workflow followers: participants add and remove followers. Followers read workflow changes and node state, and they can comment on nodes with details. They cannot rerun nodes or perform flow operations.
+- New view `watched-workflows`, watch and comment endpoints, and an e2e spec `web/e2e/workflow-followers.spec.ts`.
+- `Server` background-job tracking (`goBackground` / `WaitBackground`) with a regression test.
+
+### Changed
+
+- Upgrade `github.com/projanvil/woca/engine` to v0.4.6 and `github.com/projanvil/langchain-golang` to v0.19.0.
+- Natural-key indexes on the three design tables are now plain indexes. Duplicate detection for manual creation is query-based.
+- `/api/gates/pending` now checks `gate:confirm` in addition to the gate role.
+
+### Fixed
+
+- Race where a fire-and-forget repo-sensing goroutine wrote to `DataDir` after `t.TempDir()` removed it.
+- Race where `WatchedWorkflows.vue` did not select the first run after `useAsyncPage` dropped an older response.
+- `PipelineDetail.vue` breadcrumb pointed to `/pipelines`, which redirects to `/system-requirements`.
+
+### Upgrade notes
+
+`store.Open` drops legacy UNIQUE indexes on `app_design_enums`, `app_design_tables`, and `app_design_redis_keys`, then rebuilds them as plain indexes. `EnsureDesignVersions()` backfills version rows. Three tables are added: `app_design_versions`, `app_flow_run_watchers`, `app_flow_node_comments`. Back up the SQLite database before upgrading.
+
+## v0.1.1 - 2026-12-17
+
+- Migrate workflow orchestration to `langchain-golang/langgraph` and harden authorization with JWT, a live-token registry, permission snapshots, and declarative `/api` middleware.
+- Add conformance specs, auth coverage gate, CI workflow, JWT e2e tests, and release hygiene updates.
+- Upgrade `woca/engine` to v0.4.4 and `langchain-golang` to v0.17.0.
+
+## v0.1.0 - 2026-12-11
+
+First public release.

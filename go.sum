@@ -137,8 +137,8 @@ github.com/pjbgf/sha1cd v0.7.0/go.mod h1:pKR5Li+qTCo+ebqITZfwPlJGoCFCvSO00qxjbNt
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/projanvil/langchain-golang v0.17.0 h1:ImSHUo8+mj4A4ZoW9vbV1gzaAEZhgR0yrwUFEcktd+w=
-github.com/projanvil/langchain-golang v0.17.0/go.mod h1:EhzM+jpqIGMPqW/QmgXwd5uy7eOh+9ysoOy1eg/FWmc=
+github.com/projanvil/langchain-golang v0.19.0 h1:6u/FS8Njkp8u/JvlbH6SDrXdUCWZ8PX40bVcbFIdtLA=
+github.com/projanvil/langchain-golang v0.19.0/go.mod h1:EhzM+jpqIGMPqW/QmgXwd5uy7eOh+9ysoOy1eg/FWmc=
 github.com/projanvil/langchain-golang/langgraph/checkpoint/sqlite v0.3.10 h1:AM316h5ukgpVbSWnl00xl6GgvETx6SIfoZWT8yTz9lg=
 github.com/projanvil/langchain-golang/langgraph/checkpoint/sqlite v0.3.10/go.mod h1:vLE6QxCCi0qNcXndaE6rrnH3Y36rymmjZfGjcCXAjqg=
 github.com/projanvil/scv v0.15.1-0.20261213150637-e557c6b46209 h1:fH29Hh0N22nZEM6Q3FvfqLA7gH4k3tOcCOHVY1LaPVU=
@@ -147,8 +147,8 @@ github.com/projanvil/scv/engine v0.14.4 h1:Rl3Sd9cu94jyghS8Y5K7xmILKaia6NE9QuRQT
 github.com/projanvil/scv/engine v0.14.4/go.mod h1:tuzag0D8ZGArMcr0kEK+tuRRI4YcbgVF7cjraNfh9w4=
 github.com/projanvil/vectra v0.14.4 h1:M7HL4xwkUFE75yu6J/rAQVnpPkCdz6znXLOnQW5CguE=
 github.com/projanvil/vectra v0.14.4/go.mod h1:brpbmy7yEXGnhzG0yhu2CNBQl9Sc3VTBP9ZagU6zSFM=
-github.com/projanvil/woca/engine v0.4.4 h1:q+8cWvrVaGxHAETNg8pEo3KWoIiWb4rl+0TAv2QwBGA=
-github.com/projanvil/woca/engine v0.4.4/go.mod h1:FkZFcgil8jccCPy/hE0IEnQ7M27qJcIjo019pwWwxe8=
+github.com/projanvil/woca/engine v0.4.6 h1:+KW+MEiEw8qI8zOYdeAaXGfYzzlwAXf+63B67Pgyesc=
+github.com/projanvil/woca/engine v0.4.6/go.mod h1:YOUs7qda+m9jmCDistypMhuQIaqVIZBO8b33AO1Zs48=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/richardlehane/mscfb v1.0.9 h1:8xdd9auUvXbFoCw3L9h1spnQHZgjNsSX+ek46J6A9tE=
