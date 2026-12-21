@@ -45,6 +45,10 @@ func (s *Server) handleDesignVersionCreate(c *fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
 		}
+		if errors.Is(err, store.ErrDesignNoConfirmedVersion) {
+			return errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+				"a confirmed version is required before creating a new version")
+		}
 		return errcode.FailWrap(c, err, errcode.INTERNAL_ERROR, err)
 	}
 	s.St.Audit(u.ID, u.Name, "design.version.create", "design", v.ID,

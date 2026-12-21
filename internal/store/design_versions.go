@@ -20,6 +20,10 @@ import (
 // and therefore starts a new version instead of skipping it.
 const UpsertActionVersionCreated = "version_created"
 
+// ErrDesignNoConfirmedVersion is returned when a new version is requested for a
+// chain with no confirmed version (spec §5.1: a confirmed version is required).
+var ErrDesignNoConfirmedVersion = errors.New("store: design has no confirmed version")
+
 // designNaturalKey groups content rows that belong to the same design. Missing source rows
 // (tombstones) get a private key so they never join another design's chain.
 func (s *Store) designNaturalKey(kind string, refID int64) (string, error) {
@@ -114,12 +118,20 @@ func (s *Store) EnsureDesignVersions() error {
 			c := groups[key]
 			currentRef := int64(0)
 			for _, r := range c.rows {
-				if NormalizeDesignStatus(r.Status) == DesignStatusConfirmed {
+				status := NormalizeDesignStatus(r.Status)
+				if status == legacyDesignStatusRetired {
+					continue // retired legacy rows must not resurrect as current designs
+				}
+				if status == DesignStatusConfirmed {
 					currentRef = r.RefID
 				}
 			}
-			if currentRef == 0 && len(c.rows) > 0 {
-				currentRef = c.rows[len(c.rows)-1].RefID
+			if currentRef == 0 {
+				for _, r := range c.rows {
+					if NormalizeDesignStatus(r.Status) != legacyDesignStatusRetired {
+						currentRef = r.RefID
+					}
+				}
 			}
 			for i, r := range c.rows {
 				n := i + 1
@@ -303,6 +315,11 @@ func (s *Store) CreateDesignVersionForAI(slug string, refID int64, row any) (*mo
 	if err := s.EnsureDesignVersions(); err != nil {
 		return nil, 0, err
 	}
+	// The caller resolved a confirmed content row through a legacy confirm path;
+	// mirror that fact into the version chain before it becomes the new base.
+	if err := s.SyncDesignRegistryStatuses(slug, []int64{refID}, DesignStatusConfirmed); err != nil {
+		return nil, 0, err
+	}
 	var reg model.DesignRegistry
 	if err := s.db.Where("kind = ? AND ref_id = ?", slug, refID).First(&reg).Error; err != nil {
 		return nil, 0, err
@@ -362,11 +379,14 @@ func (s *Store) CreateDesignVersion(designID string, row any) (*model.DesignVers
 	if len(versions) == 0 {
 		return nil, 0, ErrNotFound
 	}
-	base := versions[len(versions)-1]
-	for _, v := range versions {
-		if v.Status == DesignStatusConfirmed {
-			base = v
+	var base *model.DesignVersion
+	for i := range versions {
+		if versions[i].Status == DesignStatusConfirmed {
+			base = &versions[i]
 		}
+	}
+	if base == nil {
+		return nil, 0, ErrDesignNoConfirmedVersion
 	}
 	kind, ok := DesignKindOfRegistry(base.Kind)
 	if !ok {

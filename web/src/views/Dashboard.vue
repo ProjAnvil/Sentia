@@ -277,7 +277,7 @@ function goDesign(d: any) {
   if (d?.kind && d?.registry_design_id) {
     router.push(`/design/${d.kind}/${d.registry_design_id}`)
   } else {
-    router.push('/materials/databases')
+    router.push('/design/db')
   }
 }
 function goDraft(_d: any) {

@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -487,6 +488,11 @@ func (s *Server) mcpRequireDesignWrite(ctx context.Context, repoID int64) *mcp.C
 			fmt.Sprintf("entity:write mcp sentia_design_upsert_draft repo=%d project=%d", repoID, repo.ProjectID))
 		return mcp.NewToolResultErrorf("[PERM_DENIED] permission denied: entity:write required")
 	}
+	if !s.St.IsSysAdmin(u) && !s.St.IsProjectMember(u.ID, repo.ProjectID) {
+		s.St.Audit(u.ID, u.Name, "rbac.denied", "action", 0,
+			fmt.Sprintf("entity:write mcp project membership repo=%d project=%d", repoID, repo.ProjectID))
+		return mcp.NewToolResultErrorf("[PERM_DENIED] permission denied: project membership required")
+	}
 	return nil
 }
 
@@ -533,8 +539,12 @@ func (s *Server) mcpDesignListDrafts(ctx context.Context, req mcp.CallToolReques
 }
 
 // mcpDesignListVersions lets an AI perceive existing designs and their version chains through
-// the database. Read-only: no project-overlay check beyond the /mcp authentication gate.
+// the database. Rows are scoped by the same project/action rule as the design confirm endpoint.
 func (s *Server) mcpDesignListVersions(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	u := store.MCPPrincipal(ctx)
+	if u == nil {
+		return mcp.NewToolResultError("[PERM_DENIED] principal missing: design version listing requires a session user"), nil
+	}
 	repoID := int64(req.GetInt("repo_id", 0))
 	designID := req.GetString("design_id", "")
 	s.mcpAudit(ctx, "sentia_design_list_versions", repoID, "design_id="+designID)
@@ -542,7 +552,20 @@ func (s *Server) mcpDesignListVersions(ctx context.Context, req mcp.CallToolRequ
 	if err != nil {
 		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to list design versions: %v", err), nil
 	}
-	return mcp.NewToolResultJSON(map[string]any{"versions": rows})
+	visible := make([]store.DesignVersionSummary, 0, len(rows))
+	for _, r := range rows {
+		projectID := int64(0)
+		if r.RepoID > 0 {
+			if repo, err := s.St.GetRepo(r.RepoID); err == nil {
+				projectID = repo.ProjectID
+			}
+		}
+		if !s.canActOnProject(u, "entity:write", projectID) {
+			continue
+		}
+		visible = append(visible, r)
+	}
+	return mcp.NewToolResultJSON(map[string]any{"versions": visible})
 }
 
 // mcpDesignCreateVersion is the explicit AI iteration entry: locate a confirmed design by natural
@@ -609,6 +632,9 @@ func (s *Server) mcpDesignCreateVersion(ctx context.Context, req mcp.CallToolReq
 	}
 	v, id, err := s.St.CreateDesignVersionForAI(store.RegistrySlugOf(dk), refID, row)
 	if err != nil {
+		if errors.Is(err, store.ErrDesignNoConfirmedVersion) {
+			return mcp.NewToolResultErrorf("[VALIDATION_INVALID_PARAM] no confirmed version: %v", err), nil
+		}
 		return mcp.NewToolResultErrorf("[INTERNAL_ERROR] failed to create version: %v", err), nil
 	}
 	return mcp.NewToolResultJSON(map[string]any{

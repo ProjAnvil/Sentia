@@ -46,7 +46,10 @@ func newGitFixture(t *testing.T) *gitFixture {
 		remote: filepath.Join(tmp, "remote.git"),
 		work:   filepath.Join(tmp, "work"),
 	}
-	runTestGit(t, "", "init", "--bare", fx.remote)
+	// Pin the fixture branch: CI runners default to master, while the workbench
+	// diff endpoints pass "main" as the base. The bare remote must expose main
+	// regardless of the host's init.defaultBranch.
+	runTestGit(t, "", "init", "--bare", "--initial-branch=main", fx.remote)
 	runTestGit(t, "", "clone", fx.remote, fx.work)
 	runTestGit(t, fx.work, "config", "user.email", "test@sentia.local")
 	runTestGit(t, fx.work, "config", "user.name", "Sentia Test")

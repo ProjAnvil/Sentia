@@ -44,6 +44,19 @@ func TestLegacyDesignDBUpgradesToVersionChains(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	retired := &model.EnumDesign{
+		RepoID: repo.ID, Code: "RetiredStatus", Name: "retired status",
+		ValuesJSON: `[0]`, Status: "deprecated", Source: "ai",
+	}
+	if err := s.DB().Create(retired).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Create(&model.DesignRegistry{
+		DesignID: "DS0002", Kind: "enum", RefID: retired.ID,
+		Status: "rejected", Source: "ai",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -90,5 +103,30 @@ func TestLegacyDesignDBUpgradesToVersionChains(t *testing.T) {
 		ValuesJSON: `[0,1]`, Status: DesignStatusDraft, Source: "ai",
 	}).Error; err != nil {
 		t.Fatalf("natural key must not be unique after upgrade: %v", err)
+	}
+	// Retired legacy designs stay retired: no confirmed status, no current flag,
+	// no row in the human supervision inbox, and no versionable source.
+	legacy, err := upgraded.ListDesignVersions("DS0002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legacy) != 1 || legacy[0].Status != legacyDesignStatusRetired || legacy[0].IsCurrent {
+		t.Fatalf("retired chain = %+v, want one non-current retired v1", legacy)
+	}
+	var retiredReg model.DesignRegistry
+	if err := upgraded.DB().Where("design_id = ?", "DS0002").First(&retiredReg).Error; err != nil {
+		t.Fatal(err)
+	}
+	if retiredReg.Status != legacyDesignStatusRetired || retiredReg.IsCurrent {
+		t.Fatalf("retired registry = %+v, want retired and non-current", retiredReg)
+	}
+	pending, err := upgraded.ListPendingDesignReviewsScoped(nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pending {
+		if p.DesignID == "DS0002" {
+			t.Fatalf("retired design must not enter the supervision inbox: %+v", p)
+		}
 	}
 }

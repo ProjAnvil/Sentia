@@ -2,7 +2,7 @@
 
 Release sections are written in English.
 
-## v0.2.0 (unreleased)
+## v0.2.0 - 2026-12-22
 
 ### Added
 
@@ -17,12 +17,17 @@ Release sections are written in English.
 - Upgrade `github.com/projanvil/woca/engine` to v0.4.6 and `github.com/projanvil/langchain-golang` to v0.19.0.
 - Natural-key indexes on the three design tables are now plain indexes. Duplicate detection for manual creation is query-based.
 - `/api/gates/pending` now checks `gate:confirm` in addition to the gate role.
+- `sentia_design_list_versions` now scopes rows by the same project/action rule as the design confirm endpoint. `sentia_design_create_version` also requires project membership.
+- Creating a new design version now requires a confirmed version, as the versioning spec requires.
 
 ### Fixed
 
 - Race where a fire-and-forget repo-sensing goroutine wrote to `DataDir` after `t.TempDir()` removed it.
 - Race where `WatchedWorkflows.vue` did not select the first run after `useAsyncPage` dropped an older response.
 - `PipelineDetail.vue` breadcrumb pointed to `/pipelines`, which redirects to `/system-requirements`.
+- Watcher comment endpoints returned a typed error but still stored the comment and audit row on closed or missing nodes.
+- Retired v0.1.1 designs (`rejected`/`deprecated`) were promoted to confirmed/current during version backfill. They now stay retired, non-current, and outside the supervision inbox.
+- CI git fixture now pins the base branch to `main`, so `TestGitShowAndLiveNumstat` passes on runners whose `init.defaultBranch` is `master`.
 
 ### Upgrade notes
 

@@ -34,10 +34,13 @@ func TestDesignStatusEnumIsThreeStates(t *testing.T) {
 	if CanTransitionDesignStatus(DesignStatusConfirmed, "deprecated") {
 		t.Fatal("manual deprecate must be removed")
 	}
-	if NormalizeDesignStatus("human_confirmed") != DesignStatusConfirmed ||
-		NormalizeDesignStatus("deprecated") != DesignStatusConfirmed ||
-		NormalizeDesignStatus("rejected") != DesignStatusConfirmed {
-		t.Fatal("legacy literals must normalize to confirmed")
+	if NormalizeDesignStatus("human_confirmed") != DesignStatusConfirmed {
+		t.Fatal("human_confirmed must normalize to confirmed")
+	}
+	if NormalizeDesignStatus("deprecated") != legacyDesignStatusRetired ||
+		NormalizeDesignStatus("rejected") != legacyDesignStatusRetired ||
+		ValidDesignStatus(legacyDesignStatusRetired) {
+		t.Fatal("retired literals must stay outside the three-state enum")
 	}
 }
 

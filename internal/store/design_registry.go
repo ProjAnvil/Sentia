@@ -77,16 +77,23 @@ func CanTransitionDesignStatus(from, to string) bool {
 	return false
 }
 
-// NormalizeDesignStatus maps a legacy source-row literal onto the product enum. Manual entries and
-// legacy rows carry "confirmed" (or ""), including the retired human_confirmed/rejected/deprecated
-// literals; AI drafts carry "draft".
+// legacyDesignStatusRetired marks a v0.1.1 rejected/deprecated row during backfill.
+// It is outside the three-state product enum (ValidDesignStatus) and can never be
+// reached by a transition, so retired designs stay non-current and unconfirmable.
+const legacyDesignStatusRetired = "retired"
+
+// NormalizeDesignStatus maps a legacy source-row literal onto the product enum.
+// "human_confirmed" was the old confirmed literal. "rejected"/"deprecated" are
+// retired rows: they keep their chain history but never become current/confirmed.
 func NormalizeDesignStatus(raw string) string {
 	switch raw {
 	case designStatusDraft:
 		return DesignStatusDraft
 	case DesignStatusInReview:
 		return DesignStatusInReview
-	default: // "confirmed", "", "human_confirmed", "rejected", "deprecated", unknown
+	case "rejected", "deprecated", legacyDesignStatusRetired:
+		return legacyDesignStatusRetired
+	default: // "confirmed", "", "human_confirmed", unknown
 		return DesignStatusConfirmed
 	}
 }

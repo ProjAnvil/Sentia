@@ -196,8 +196,11 @@ func (s *Store) UpsertDesignDraft(kind DesignKind, row any) (int64, string, erro
 // the first draft row id. Natural-key indexes are non-unique so one design can own several
 // versions; the callers keep at most one open draft per design.
 func (s *Store) probeDesignDraft(table string, key map[string]any) (confirmedRef, draftID int64, err error) {
+	// Only confirmed content rows can anchor a new version. Legacy retired
+	// literals (rejected/deprecated) are history, not versionable sources.
 	var ids []int64
-	if err = s.db.Table(table).Where(key).Where("status <> ?", designStatusDraft).
+	if err = s.db.Table(table).Where(key).
+		Where("status IN ?", []string{designStatusConfirmed, "human_confirmed", ""}).
 		Order("id ASC").Pluck("id", &ids).Error; err != nil {
 		return 0, 0, err
 	}

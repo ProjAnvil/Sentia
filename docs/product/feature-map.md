@@ -9,7 +9,7 @@ This document groups Sentia features by the jobs users perform. It lists current
 | Track projects and features | Projects with owning groups and cycles; feature lifecycle state machine | States move forward only. Illegal transitions are rejected and audited. |
 | Connect code | Git repositories and local paths; HEAD detection; incremental perception | Repo tokens are stored encrypted. |
 | Document interfaces | HTTP and RPC APIs; groups; markdown docs; nested parameter schema; examples; OpenAPI 3.x import and export | Import and export round-trip without loss. |
-| Track schemas | Database and cache designs; read-only DDL snapshots for SQLite, MySQL, PostgreSQL; manual Redis key design | DSNs are stored encrypted. |
+| Track schemas | Database, enum, and cache designs; read-only DDL snapshots for SQLite, MySQL, PostgreSQL; manual Redis key design; version chains with three states and human confirmation | DSNs are stored encrypted. AI creates draft versions only; a person confirms. |
 | Manage tests | Test case CRUD; links to requirement entries; execution results | Results feed acceptance. |
 | Reuse prompts | Versioned generation templates with an SDD structure | Built-in defaults are available. |
 | Plan cycles | Sprints attached to features | Minimal cycle management. |
@@ -49,7 +49,7 @@ The B1-B8 workflow implements this group. Human gates sit at each step. Each ste
 | Job | Features | Notes |
 | --- | --- | --- |
 | Dispatch isolated work | Send a frozen spec to an isolated git worktree branch | Branch pattern: `sentia/feature-*`. |
-| Execute coding tasks | A separate `sentia agent` runner claims tasks and runs the coding executor | `woca/engine v0.4.1` is the default; `claude` is the fallback and needs the Claude Code CLI on the host. |
+| Execute coding tasks | A separate `sentia agent` runner claims tasks and runs the coding executor | `woca/engine v0.4.6` is the default; `claude` is the fallback and needs the Claude Code CLI on the host. |
 | Review results | Pipeline view with logs, diff, and test report; approve or reject | Approval advances state. Rejection keeps a record for a rerun. |
 | Report defects during coding | `sentia_report_defect` host tool writes an open defect with source `agent` | Idempotent per pipeline run and title. |
 | Draft review findings | Read-only review mode plus `sentia_draft_defect`; a human confirms each draft | A draft is a topic with an evidence array. Evidence cards deep-link into the code browser. |

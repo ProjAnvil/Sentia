@@ -36,7 +36,7 @@ func (s *Server) watchIdentityOf(c *fiber.Ctx, runID int64) (*watchIdentity, err
 		return nil, errcode.New(errcode.PERM_DENIED, "login required")
 	}
 	if _, err := s.St.GetRun(runID); err != nil {
-		return nil, errcode.Fail(c, errcode.RUN_NOT_FOUND)
+		return nil, errcode.New(errcode.RUN_NOT_FOUND)
 	}
 	w := &watchIdentity{user: u}
 	w.watcher = s.St.IsRunWatcher(runID, u.ID)
@@ -226,13 +226,15 @@ func (s *Server) handleWatchRemove(c *fiber.Ctx) error {
 }
 
 // watchNodeOf checks node existence and whether its detail allows comments.
+// Return a typed error: errcode.Fail writes the response and returns nil, which
+// would let callers continue and persist an invalid comment.
 func (s *Server) watchNodeOf(c *fiber.Ctx, runID int64) (*model.WorkflowNode, error) {
 	node, err := s.St.GetNode(runID, c.Params("node"))
 	if err != nil {
-		return nil, errcode.Fail(c, errcode.RUN_NOT_FOUND)
+		return nil, errcode.New(errcode.RUN_NOT_FOUND)
 	}
 	if !store.NodeCommentAllowed(node.Status) {
-		return nil, errcode.Fail(c, errcode.VALIDATION_INVALID_PARAM,
+		return nil, errcode.New(errcode.VALIDATION_INVALID_PARAM,
 			"node detail has no comment thread")
 	}
 	return node, nil

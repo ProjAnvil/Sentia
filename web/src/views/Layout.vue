@@ -387,6 +387,7 @@ const FALLBACK: { key: string; label: string; group: string; sort: number }[] = 
   // Execution Overview is a standalone Sentia feature directly under Kanban,
   // not an operations sub-page.
   { key: 'execgov-runs', label: 'Execution Overview', group: 'main.flagship', sort: 4 },
+  { key: 'watched-workflows', label: 'Watched Workflows', group: 'main.flagship', sort: 5 },
   { key: 'sprints', label: 'Sprints', group: 'main.product', sort: 1 },
   { key: 'features', label: 'Features', group: 'main.product', sort: 2 },
   { key: 'system-requirements', label: 'System Requirements', group: 'main.dev', sort: 1 },

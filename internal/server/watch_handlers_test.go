@@ -151,10 +151,32 @@ func TestWorkflowWatchersReadOnlyWithComments(t *testing.T) {
 	if len(comments) != 1 || comments[0]["body"] != "watch note" {
 		t.Fatalf("comments = %v", comments)
 	}
-	// Pending nodes hold no detail yet.
+	// Pending nodes hold no detail yet. A rejected write must not store a row or audit.
 	if code, raw := designReq(t, app, followTok, "POST", base+"/nodes/B2/comments",
 		map[string]any{"body": "early"}); code == fiber.StatusOK {
 		t.Fatalf("follower commented on a pending node: %s", raw)
+	}
+	if code, raw := designReq(t, app, followTok, "POST", base+"/nodes/ZZ/comments",
+		map[string]any{"body": "orphan"}); code != fiber.StatusNotFound {
+		t.Fatalf("comment on missing node = %d %s, want 404", code, raw)
+	}
+	var stored int64
+	if err := st.DB().Model(&model.WorkflowNodeComment{}).Count(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored != 1 {
+		t.Fatalf("stored comments = %d, want 1 (valid comment only)", stored)
+	}
+	var commentAudits int64
+	if err := st.DB().Model(&model.AuditLog{}).
+		Where("action = ?", "workflow.node.comment").Count(&commentAudits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if commentAudits != 1 {
+		t.Fatalf("comment audits = %d, want 1", commentAudits)
+	}
+	if code, raw := designReq(t, app, followTok, "GET", "/api/watch/runs/999999", nil); code != fiber.StatusNotFound {
+		t.Fatalf("missing run detail = %d %s, want 404", code, raw)
 	}
 
 	// Menu reaches a follower without feature:read.

@@ -57,6 +57,14 @@ func TestDesignVersionEndpoints(t *testing.T) {
 	}
 	id := regs[0].DesignID
 
+	// A draft-only chain cannot start a new version (spec §5.1).
+	if code, raw = designReq(t, app, token, "POST", "/api/design/registry/"+id+"/versions", map[string]any{}); code != 400 {
+		t.Fatalf("create version on a draft-only chain = %d %s, want 400", code, raw)
+	}
+	if vs := listVersions(t, app, token, id); len(vs) != 1 || vs[0].Status != store.DesignStatusDraft {
+		t.Fatalf("rejected create must not add a version: %+v", vs)
+	}
+
 	// v1 draft -> in_review -> confirmed (human button).
 	if code, _ = designReq(t, app, token, "PUT", "/api/design/registry/"+id+"/status",
 		map[string]any{"status": store.DesignStatusConfirmed}); code != 200 {
@@ -119,6 +127,23 @@ func TestMCPDesignVersionTools(t *testing.T) {
 	}
 	if !strings.Contains(out.Result.Content[0].Text, "OrderStatus") {
 		t.Fatalf("list_versions should surface the existing design: %s", out.Result.Content[0].Text)
+	}
+	// A session without project membership must not enumerate the chain.
+	outsider, err := st.CreateUser("mcp-outsider@test.local", "mcp outsider", "pass123", false, nil, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsiderToken, err := st.CreateSession(outsider.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, raw = mcpPost(t, app, outsiderToken, "tools/call",
+		fmt.Sprintf(`{"name":"sentia_design_list_versions","arguments":{"repo_id":%d}}`, repoID))
+	if out.Error != nil || out.Result.IsError {
+		t.Fatalf("outsider list_versions failed: %+v raw=%s", out.Error, raw)
+	}
+	if strings.Contains(out.Result.Content[0].Text, "OrderStatus") {
+		t.Fatalf("outsider must not see another project's design chain: %s", out.Result.Content[0].Text)
 	}
 
 	// AI explicitly starts a new version draft.
