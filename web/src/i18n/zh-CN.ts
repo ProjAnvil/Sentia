@@ -308,7 +308,6 @@ export default {
     versionCurrent: '当前版本', versionOutdated: '历史版本', versionViewing: '正在查看',
     versionCreatedAt: '创建于', versionView: '查看',
     newVersion: '新增版本',
-    newVersionHint: '基于当前已确认版本创建草稿版本',
     newVersionConfirmTitle: '新增版本？',
     newVersionConfirmText: '将基于当前版本创建一个草稿版本，上一个版本自然过时。',
     newVersionDone: '已创建 v{n}',

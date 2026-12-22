@@ -212,7 +212,7 @@ func (s *Server) handleKBModelEnsure(c *fiber.Ctx) error {
 	s.kbModelSlot = slot
 	s.kbModelMu.Unlock()
 
-	go s.runKBModelEnsure(spec, slot, body.ProjectID, u.ID)
+	s.goBackground(func() { s.runKBModelEnsure(spec, slot, body.ProjectID, u.ID) })
 	return c.JSON(fiber.Map{"accepted": true, "kind": kind, "model": spec.Ref, "dir": spec.Dir})
 }
 

@@ -22,7 +22,11 @@ func (s *Server) mountDesignVersionRoutes(api fiber.Router) {
 
 // handleDesignVersionList: GET /api/design/registry/:designId/versions
 func (s *Server) handleDesignVersionList(c *fiber.Ctx) error {
-	rows, err := s.St.ListDesignVersions(c.Params("designId"))
+	designID := c.Params("designId")
+	if err := s.authorizeDesignVersionRead(c, designID); err != nil {
+		return err
+	}
+	rows, err := s.St.ListDesignVersions(designID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
@@ -111,11 +115,38 @@ func (s *Server) handleDesignVersionStatus(c *fiber.Ctx) error {
 	return c.JSON(v)
 }
 
+// authorizeDesignVersionRead narrows the version chain to feature:read holders of the owning
+// project. Designs without a project dimension (api/cache kinds or a deleted source row) fall
+// back to the global feature:read grant, which matches the /api group GET gate.
+func (s *Server) authorizeDesignVersionRead(c *fiber.Ctx, designID string) error {
+	r, err := s.St.GetDesignRegistry(designID)
+	if err != nil {
+		return errcode.Wrap(err, errcode.DESIGN_NOT_FOUND)
+	}
+	kind, ok := store.DesignKindOfRegistry(r.Kind)
+	if !ok {
+		_, err = s.require(c, "feature:read")
+		return err
+	}
+	row, err := s.St.GetDesign(kind, r.RefID)
+	if err != nil {
+		_, err = s.require(c, "feature:read")
+		return err
+	}
+	projectID := s.projectOfDesign(row)
+	if projectID <= 0 {
+		_, err = s.require(c, "feature:read")
+		return err
+	}
+	_, err = s.requireProject(c, "feature:read", projectID)
+	return err
+}
+
 // authorizeDesignVersionWrite resolves the owning repo's project through the design's registry row.
 func (s *Server) authorizeDesignVersionWrite(c *fiber.Ctx, designID string) (*model.User, error) {
 	r, err := s.St.GetDesignRegistry(designID)
 	if err != nil {
-		return nil, errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
+		return nil, errcode.Wrap(err, errcode.DESIGN_NOT_FOUND)
 	}
 	return s.authorizeDesignStatus(c, r)
 }
@@ -123,7 +154,7 @@ func (s *Server) authorizeDesignVersionWrite(c *fiber.Ctx, designID string) (*mo
 func (s *Server) authorizeVersionIDWrite(c *fiber.Ctx, versionID int64) (*model.User, error) {
 	r, err := s.St.RegistryOfVersion(versionID)
 	if err != nil {
-		return nil, errcode.FailWrap(c, err, errcode.DESIGN_NOT_FOUND)
+		return nil, errcode.Wrap(err, errcode.DESIGN_NOT_FOUND)
 	}
 	return s.authorizeDesignStatus(c, r)
 }

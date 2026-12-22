@@ -106,6 +106,74 @@ func TestDesignVersionEndpoints(t *testing.T) {
 	}
 }
 
+// TestDesignVersionListRequiresProjectMembership: the version chain is scoped to the owning
+// project. A product user with global feature:read but no membership gets 403; joining the
+// project restores the read.
+func TestDesignVersionListRequiresProjectMembership(t *testing.T) {
+	s, st, app, token := designTestApp(t)
+	if err := st.Seed(); err != nil {
+		t.Fatal(err)
+	}
+	repoID := designRepo(t, st)
+	if _, _, err := st.UpsertDesignDraft(store.DesignKindEnum, &model.EnumDesign{
+		RepoID: repoID, Code: "OrderStatus", Name: "订单状态", ValuesJSON: `[0]`, Source: "ai",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, raw := designReq(t, app, token, "GET", "/api/design/registry", nil)
+	if code != 200 {
+		t.Fatalf("registry list code=%d raw=%s", code, raw)
+	}
+	var regs []struct {
+		DesignID string `json:"design_id"`
+	}
+	_ = json.Unmarshal([]byte(raw), &regs)
+	if len(regs) == 0 {
+		t.Fatal("no registry rows")
+	}
+	path := "/api/design/registry/" + regs[0].DesignID + "/versions"
+
+	viewer, err := st.CreateUser("version-viewer@test.local", "version viewer", "pass123", false,
+		[]string{"product"}, model.CredentialStateNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vt, err := st.CreateSession(viewer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, raw = designReq(t, app, vt, "GET", path, nil); code != fiber.StatusForbidden {
+		t.Fatalf("non-member GET versions = %d %s, want 403", code, raw)
+	}
+	if err := st.SetProjectMember(s.projectOfRepo(repoID), viewer.ID, "maintainer"); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw = designReq(t, app, vt, "GET", path, nil); code != 200 {
+		t.Fatalf("member GET versions = %d %s, want 200", code, raw)
+	}
+}
+
+// TestDesignVersionMissingRegistryIsNotFound: an unknown design key must produce a single
+// DESIGN_NOT_FOUND response, not fall through to a second write or a nil-user panic.
+func TestDesignVersionMissingRegistryIsNotFound(t *testing.T) {
+	_, _, app, token := designTestApp(t)
+	cases := []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/api/design/registry/DS9999/versions", nil},
+		{"POST", "/api/design/registry/DS9999/versions", map[string]any{}},
+		{"PUT", "/api/design/versions/999999/confirm", nil},
+		{"PUT", "/api/design/versions/999999/status", map[string]any{"status": store.DesignStatusInReview}},
+	}
+	for _, tc := range cases {
+		code, raw := designReq(t, app, token, tc.method, tc.path, tc.body)
+		if code != fiber.StatusNotFound {
+			t.Errorf("%s %s = %d %s, want 404", tc.method, tc.path, code, raw)
+		}
+	}
+}
+
 func TestMCPDesignVersionTools(t *testing.T) {
 	_, st, app, token := mcpTestApp(t)
 	repoID := designRepo(t, st)

@@ -177,7 +177,7 @@ func New(st *store.Store, vault *secrets.Vault, e *workflow.Engine, b *chatbot.B
 		b.KickRun = func(ctx context.Context, runID int64) error { return e.Resume(ctx, runID) }
 	}
 	// Default SDD plugin (2026-11-19 ruling): best-effort superpowers install at boot (offline = warn + retry next start).
-	go s.ensureDefaultSDDPlugin()
+	s.goBackground(s.ensureDefaultSDDPlugin)
 	// Re-queue plugin work interrupted by a previous process shutdown.
 	s.resumePluginJobs()
 	// Sentinel-to-code binding (error-code spec §4.3/§4.4, 5 entries): store/sense exported sentinels
@@ -338,7 +338,10 @@ func idParam(c *fiber.Ctx, name string) (int64, error) {
 
 // ---------- Routing ----------
 
-// goBackground runs fn on a goroutine tracked by bgWG.
+// goBackground runs a finite fire-and-forget job on a goroutine tracked by bgWG, so
+// WaitBackground can drain it before a test closes the store and removes DataDir.
+// Process-lifetime loops (runSenseLoop, the perception consumer) stay untracked: they
+// stop only with the process ctx and would block Wait forever.
 func (s *Server) goBackground(fn func()) {
 	s.bgWG.Add(1)
 	go func() {
@@ -1022,10 +1025,12 @@ func (s *Server) Run() error {
 	// repo.senseIntervalMinutes cadence (0 = parked at the re-check cadence, disabled).
 	// Shares the consumer's process-lifetime ctx; the interval is hot-read each round,
 	// so settings-page changes apply without a restart.
+	// Process-lifetime loop: deliberately NOT tracked by bgWG (see goBackground).
 	go runSenseLoop(consumerCtx, s.senseLoopDeps())
 	// PRD transcription resume (PRD multiformat spec §4): a restart mid-batch continues
-	// every document whose ImagesDone cursor is behind — same process-lifetime ctx.
-	go s.resumePRDTranscription()
+	// every document whose ImagesDone cursor is behind. The resume loop is finite; the
+	// per-document jobs it spawns are tracked by bgWG through goBackground.
+	s.goBackground(s.resumePRDTranscription)
 	return s.Handler().Listen(s.Addr)
 }
 

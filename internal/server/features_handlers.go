@@ -422,7 +422,7 @@ func (s *Server) fireWebhook(releaseID int64) {
 		"checklist":    release.Checklist,
 		"payload":      json.RawMessage(release.PayloadJSON),
 	})
-	go func() {
+	s.goBackground(func() {
 		client := &http.Client{Timeout: 15 * time.Second}
 		resp, err := client.Post(url, "application/json", strings.NewReader(string(body)))
 		if err != nil {
@@ -435,7 +435,7 @@ func (s *Server) fireWebhook(releaseID int64) {
 			return
 		}
 		_ = s.St.SetReleaseWebhookStatus(releaseID, "delivered")
-	}()
+	})
 }
 
 func (s *Server) handleResendWebhook(c *fiber.Ctx) error {

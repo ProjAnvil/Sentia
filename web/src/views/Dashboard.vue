@@ -96,6 +96,10 @@
             <h3 class="font-bold">{{ t('dash.supervisionTitle', { n: supervisedTotal }) }}</h3>
             <span class="text-xs text-base-content/50">{{ t('dash.pendingRefresh') }}</span>
           </div>
+          <!-- Same polling source as the gate card: stale rows must not read as fresh. -->
+          <div v-if="pendingPolling.degraded.value" class="text-xs text-warning bg-warning/10 rounded px-2 py-1 inline-block">
+            {{ t('dash.pendingDegraded') }}
+          </div>
           <div
             v-for="r in reviews"
             :key="`review:${r.pipeline_id}`"
@@ -234,6 +238,8 @@ const pending = computed<any[]>(() => pendingData.value?.gates || [])
 const reviews = computed<any[]>(() => pendingData.value?.reviews || [])
 const designs = computed<any[]>(() => pendingData.value?.designs || [])
 const defectDrafts = computed<any[]>(() => pendingData.value?.defect_drafts || [])
+// Gates live in their own card above, so the supervision card counts the other three
+// queues only. The backend counts.total also includes gates — the two numbers differ by design.
 const supervisedTotal = computed(() => reviews.value.length + designs.value.length + defectDrafts.value.length)
 
 // Assistance requests routed to me (agent-tools leftover #3): unread only, same

@@ -102,7 +102,7 @@ func (s *Server) resumePRDTranscription() {
 // nil images (restart resume) re-extracts the stored original; a nil-list failure
 // degrades the whole remainder in one pass without any vision calls.
 func (s *Server) runPRDTranscription(doc *model.PRDDocument, images []prddoc.ExtractedImage) {
-	go func() {
+	s.goBackground(func() {
 		defer func() { _ = recover() }() // transcription must never take the process down
 		d := *doc
 		if images == nil {
@@ -147,7 +147,7 @@ func (s *Server) runPRDTranscription(doc *model.PRDDocument, images []prddoc.Ext
 			_ = s.St.UpdatePRDDocument(&d) // per-image small transaction: resume cursor + product land together
 		}
 		s.reindexPRDDocument(d.ID)
-	}()
+	})
 }
 
 // degradeRemaining finishes a document's cursor with placeholders and no vision calls

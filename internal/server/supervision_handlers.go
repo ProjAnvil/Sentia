@@ -174,7 +174,9 @@ func (s *Server) pendingDefectDraftRows(u *model.User, ids []int64, all bool) ([
 }
 
 // handleSupervisionPending: GET /api/supervision/pending — the supervised queues awaiting
-// the caller, each filtered by its own decision permission.
+// the caller, each filtered by its own decision permission. counts.total is the sum of all
+// four queues, including gates. The Dashboard supervision card renders only three of them
+// (reviews, designs, defect_drafts); gates have their own card, so its n excludes gates.
 func (s *Server) handleSupervisionPending(c *fiber.Ctx) error {
 	u := userOf(c)
 	if u == nil {

@@ -75,10 +75,10 @@ func (s *Server) startRegistryCatalogSync(id int64) {
 	if !s.claimPluginJob(key) {
 		return
 	}
-	go func() {
+	s.goBackground(func() {
 		defer s.releasePluginJob(key)
 		s.runRegistryCatalogSync(id)
-	}()
+	})
 }
 
 func (s *Server) runRegistryCatalogSync(id int64) {
@@ -142,10 +142,10 @@ func (s *Server) startPluginInstall(id int64) {
 	if !s.claimPluginJob(key) {
 		return
 	}
-	go func() {
+	s.goBackground(func() {
 		defer s.releasePluginJob(key)
 		s.runPluginInstall(id)
-	}()
+	})
 }
 
 func (s *Server) runPluginInstall(id int64) {

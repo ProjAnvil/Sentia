@@ -198,7 +198,7 @@ func (s *Server) startEmbedModelDownload(ref string) {
 	}
 	s.embedModelSlot = slot
 	s.embedModelMu.Unlock()
-	go s.runEmbedModelDownload(ref, slot)
+	s.goBackground(func() { s.runEmbedModelDownload(ref, slot) })
 }
 
 // runEmbedModelDownload is the background task: download+load the ref, then

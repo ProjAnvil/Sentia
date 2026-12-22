@@ -136,7 +136,7 @@ func (s *Server) handleStorageMigrate(c *fiber.Ctx) error {
 		State: migrateStateRunning, Target: target, Total: len(items), Started: time.Now(),
 	}
 	s.migrateMu.Unlock()
-	go s.runStorageMigration(srcRoot, target)
+	s.goBackground(func() { s.runStorageMigration(srcRoot, target) })
 	s.St.Audit(u.ID, u.Name, "settings.storage.migrate", "setting", 0, target)
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
 		"accepted": true, "state": migrateStateRunning, "target": target,

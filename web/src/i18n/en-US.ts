@@ -308,7 +308,6 @@ export default {
     versionCurrent: 'Current', versionOutdated: 'Outdated', versionViewing: 'Viewing',
     versionCreatedAt: 'Created', versionView: 'View',
     newVersion: 'New version',
-    newVersionHint: 'Create a draft version on top of the current confirmed version',
     newVersionConfirmTitle: 'Add a version?',
     newVersionConfirmText: 'A draft version will be created from the current version; the previous one becomes outdated.',
     newVersionDone: 'Created v{n}',
