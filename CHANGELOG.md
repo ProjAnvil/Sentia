@@ -2,6 +2,13 @@
 
 Release sections are written in English.
 
+## Unreleased
+
+### Changed
+
+- Upgrade `github.com/projanvil/woca/engine` to v0.4.8 and `github.com/projanvil/langchain-golang` to v0.19.2, which the engine requires.
+- `woca/engine v0.4.8` accepts `anthropic` or `openai` as the provider. Vendor gateways use a standard provider plus a base URL.
+
 ## v0.2.0 - 2026-12-22
 
 ### Added

@@ -85,7 +85,7 @@ B1-B8 工作流实现这条链路。每步都有人工 gate。每步把产出写
 ### Agent 执行与审查
 
 - 把冻结 spec 派进隔离 git worktree，分支名为 `sentia/feature-*`。
-- 默认用 `woca/engine v0.4.6` 跑编码任务。`claude-agent-sdk-golang` 作备选。系统管理员和项目管理员在设置页选择执行器。
+- 默认用 `woca/engine v0.4.8` 跑编码任务。`claude-agent-sdk-golang` 作备选。系统管理员和项目管理员在设置页选择执行器。
 - 跨轮保存 transcript。可中断进行中的轮次。可复用或清扫 worktree。
 - 编码 agent 用 `sentia_report_defect` 工具登记缺陷。
 - 在流水线视图审核结果。人工 gate 可批准或驳回。
@@ -233,7 +233,7 @@ sentia stop
 | 图谱 | `projanvil/vectra` |
 | Git | go-git v5 |
 | 知识库 | `ProjAnvil/kbcli/engine v0.8.0`，作为 Go 库内嵌 |
-| 编码执行器 | 默认 `projanvil/woca/engine v0.4.6`，备选 `ProjAnvil/claude-agent-sdk-golang v0.2.176` |
+| 编码执行器 | 默认 `projanvil/woca/engine v0.4.8`，备选 `ProjAnvil/claude-agent-sdk-golang v0.2.176` |
 | LLM | OpenAI 兼容 provider 注册表，未配置时规则降级 |
 | 日志 | 中央日志与按组件滚动日志，目录为 `<dataDir>/logs/components/` |
 
