@@ -86,14 +86,14 @@ func TestGoModPinsPublishedEngine(t *testing.T) {
 		t.Errorf("%s is %q, want %q", engineModule, got, "v0.8.0")
 	}
 	const langchainModule = "github.com/projanvil/langchain-golang"
-	// woca/engine v0.5.0 (the default coding executor) requires langchain-golang
-	// v0.20.0; keep the host module on that published version.
-	if got := versions[langchainModule]; got != "v0.20.0" {
-		t.Errorf("%s is %q, want %q", langchainModule, got, "v0.20.0")
+	// woca/engine v0.5.5 (the default coding executor) requires langchain-golang
+	// v0.21.0; keep the host module on that published version.
+	if got := versions[langchainModule]; got != "v0.21.0" {
+		t.Errorf("%s is %q, want %q", langchainModule, got, "v0.21.0")
 	}
 	const wocaEngineModule = "github.com/projanvil/woca/engine"
-	if got := versions[wocaEngineModule]; got != "v0.5.0" {
-		t.Errorf("%s is %q, want %q", wocaEngineModule, got, "v0.5.0")
+	if got := versions[wocaEngineModule]; got != "v0.5.5" {
+		t.Errorf("%s is %q, want %q", wocaEngineModule, got, "v0.5.5")
 	}
 	if replaces != 0 {
 		t.Errorf("go.mod has %d replace directive(s), want 0", replaces)

@@ -4,6 +4,19 @@ Release sections are written in English.
 
 ## Unreleased
 
+## v0.2.2 - 2027-01-01
+
+### Changed
+
+- Upgrade `github.com/projanvil/woca/engine` to v0.5.5 and `github.com/projanvil/langchain-golang` to v0.21.0, which the engine requires.
+- Refresh pinned dependency assertions, third-party notices, and product documentation to match the upgraded coding executor.
+- The engine's new interactive-app and workflow planes are gated by settings that default to off; its public integration surface is unchanged. No host-side adaptation was needed.
+
+### Validation
+
+- `go build ./...`, `go vet ./...`, `go test ./... -count=1` pass.
+- `go mod tidy` produces no further changes.
+
 ## v0.2.1 - 2026-12-27
 
 ### Changed
