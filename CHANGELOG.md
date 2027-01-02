@@ -4,6 +4,20 @@ Release sections are written in English.
 
 ## Unreleased
 
+## v0.2.3 - 2027-01-02
+
+### Changed
+
+- Upgrade `github.com/projanvil/woca/engine` to v0.5.7. `v0.5.6` adds the workflows authoring skill, its assembly gate and the `WorkflowRun` shell class; `v0.5.7` fixes static extras being dropped on a tool refresh and makes dependent assemblies follow settings rebuilds. `github.com/projanvil/langchain-golang` stays at v0.21.0.
+- Refresh pinned dependency assertions, third-party notices, and product documentation to match the upgraded coding executor.
+- Apply the 12-column grid and UIUX layout rules across web views.
+- The engine's new tool and skill gate on `workflows.enabled`, which defaults to off; its public integration surface is unchanged. No host-side adaptation was needed.
+
+### Validation
+
+- `go build ./...`, `go vet ./...`, `go test ./... -count=1` pass.
+- `go mod tidy -diff` is clean.
+
 ## v0.2.2 - 2027-01-01
 
 ### Changed
