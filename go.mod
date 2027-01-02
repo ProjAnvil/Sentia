@@ -23,7 +23,7 @@ require (
 	github.com/projanvil/langchain-golang v0.21.0
 	github.com/projanvil/scv/engine v0.14.4 // Last public supervisor for injected Sentia agents.
 	github.com/projanvil/vectra v0.14.4
-	github.com/projanvil/woca/engine v0.5.5
+	github.com/projanvil/woca/engine v0.5.7
 	github.com/rostamlabs/rembed v0.3.1-0.20260826212454-19d673b357bd
 	github.com/spf13/cobra v1.10.2
 	github.com/tetratelabs/wazero v1.12.0
