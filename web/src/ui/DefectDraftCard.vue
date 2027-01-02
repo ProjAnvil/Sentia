@@ -20,11 +20,11 @@
       </div>
 
       <section class="min-w-0">
-        <h4 class="text-xs font-semibold uppercase tracking-wide text-base-content/50 mb-2">
+        <h4 class="text-sm font-semibold mb-2">
           {{ t('defectDrafts.evidenceTitle', { n: evidence.length }) }}
         </h4>
         <div v-if="!evidence.length" class="alert alert-warning text-xs py-2">{{ t('defectDrafts.evidenceEmpty') }}</div>
-        <div v-else class="grid gap-2 md:grid-cols-2">
+        <div v-else class="grid gap-2 md:grid-cols-12 md:cols-2">
           <component
             :is="links[index] ? 'a' : 'div'"
             v-for="(item, index) in evidence"
@@ -34,7 +34,7 @@
             :rel="links[index] ? 'noopener noreferrer' : undefined"
             :aria-label="links[index] ? t('defectDrafts.openCode', { file: item.file_line }) : undefined"
             :data-testid="links[index] ? 'evidence-link' : 'evidence-plain'"
-            class="rounded-box border border-base-200 bg-base-200/40 p-3 flex flex-col gap-1.5 min-w-0"
+            class="rounded-box border border-base-200 bg-base-200/40 p-3 flex flex-col gap-2 min-w-0"
             :class="links[index] ? 'hover:border-primary hover:bg-base-200 transition-colors cursor-pointer' : 'opacity-70'"
           >
             <div class="flex items-center gap-2 min-w-0">

@@ -11,7 +11,7 @@
       <template v-else>
         <div v-if="!canWrite" class="alert alert-warning text-sm">{{ t('common.readonlyBanner') }}</div>
         <form class="flex flex-col gap-4" @submit.prevent="save">
-          <div class="overflow-x-auto">
+          <div class="overflow-x-auto table-card-rows">
             <table class="table table-sm">
               <thead>
                 <tr>

@@ -7,9 +7,7 @@
   <dialog
     ref="dlg"
     :open="inline || undefined"
-    :class="inline
-      ? 'relative w-full h-full max-w-none m-0 p-0 flex flex-col overflow-hidden rounded-box border border-base-200 bg-base-100 text-base-content'
-      : 'modal modal-end'"
+    :class="inline ? 'relative w-full h-full max-w-none m-0 p-0 flex flex-col overflow-hidden rounded-box border border-base-200 bg-base-100 text-base-content' : 'modal modal-end'"
     :aria-label="t('repoBrowser.browse')"
     @cancel.prevent="emit('close')"
   >
@@ -28,7 +26,7 @@
           </div>
           <template v-else-if="files.length">
             <p class="px-2 pb-1 text-xs text-base-content/40">{{ t('repoBrowser.fileCount', { n: files.length }) }}</p>
-            <ul class="menu p-0 gap-0.5 text-sm">
+            <ul class="menu p-0 gap-2 text-sm">
               <li v-for="n in visibleNodes" :key="n.path">
                 <button
                   class="min-h-8 py-1 w-full justify-start"

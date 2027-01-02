@@ -41,7 +41,7 @@ const prdTask = useLongTask(async () => {
 <template>
   <!-- Upload PRD (AppModal; A5 elapsed counter, cancelling doesn't abort the request) -->
   <AppModal :open="open" :title="t('fd.uploadPrd')" @close="emit('close')">
-    <div class="space-y-3">
+    <div class="flex flex-col gap-3">
       <input ref="prdFile" type="file" accept=".pdf,.docx,.xlsx,.txt,.md" class="file-input file-input-bordered w-full" />
       <div class="divider text-xs">{{ t('fd.or') }}</div>
       <input v-model="prdUrl" class="input input-bordered w-full" :placeholder="t('fd.prdUrlPh')" />

@@ -19,7 +19,7 @@
       :data-testid="'tpl-strategy'"
     >
       <p class="text-xs font-medium text-base-content/60 mb-2">{{ t('tpl.superTitle') }}</p>
-      <div class="space-y-2">
+      <div class="flex flex-col gap-2">
         <div v-for="k in routableKinds" :key="k" class="flex items-center gap-3">
           <template v-if="canWrite">
             <input
@@ -126,8 +126,8 @@
 
     <!-- S8: edit-with-live-preview editor — wide modal, left md source / right preview | diff vs previous version -->
     <AppModal :open="dlg" :title="form.id ? t('tpl.editTitle', { name: form.name }) : t('tpl.create')" max-w="max-w-5xl" @close="dlg = false">
-      <div class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
+      <div class="flex flex-col gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('tpl.name') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <input
@@ -148,7 +148,7 @@
             <p v-else class="text-sm py-2">{{ tplKindName(form.kind) }}<span class="text-xs text-base-content/40 ml-1">{{ t('tpl.kindLocked') }}</span></p>
           </fieldset>
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
           <!-- is_default only writable at create; afterwards the inline row action owns it
                (single write path, template-mgmt spec §2). -->
           <label v-if="!form.id" class="label cursor-pointer justify-start gap-2">
@@ -173,7 +173,7 @@
           {{ t('tpl.versionWarn', { version: (form.version || 1) + 1 }) }}
         </div>
         <!-- S8: variable placeholder chips, extracted live from the content being edited -->
-        <div v-if="variables.length" class="flex flex-wrap items-center gap-1.5" :aria-label="t('tpl.vars')">
+        <div v-if="variables.length" class="flex flex-wrap items-center gap-2" :aria-label="t('tpl.vars')">
           <span class="text-xs text-base-content/50">{{ t('tpl.vars') }}</span>
           <KeyBadge v-for="v in variables" :key="v">{{ v }}</KeyBadge>
         </div>

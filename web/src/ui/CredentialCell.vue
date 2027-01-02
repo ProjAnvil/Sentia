@@ -4,7 +4,7 @@
        re-masked after 30s; normal → ready badge only, no view affordance. -->
   <div class="whitespace-nowrap">
     <template v-if="state === 'init'">
-      <div class="flex items-center gap-1 flex-wrap">
+      <div class="flex items-center gap-2 flex-wrap">
         <span :data-testid="`org-credential-status-${userId}`" class="badge badge-warning badge-xs">{{ t('org.credentialInit') }}</span>
         <button
           v-if="!revealed"

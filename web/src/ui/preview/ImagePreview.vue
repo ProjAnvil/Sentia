@@ -3,7 +3,7 @@
        no external viewer dependency). Click the preview to enlarge; Esc/backdrop close ride
        AppModal's native <dialog> behavior. -->
   <div class="flex flex-col gap-2">
-    <div v-if="loading" class="py-10 text-center">
+    <div v-if="loading" class="py-8 text-center">
       <span class="loading loading-spinner loading-md"></span>
     </div>
     <ErrorState v-else-if="error" :error="error" :title="t('fd.prdPreviewLoadFailed')" @retry="load()" />

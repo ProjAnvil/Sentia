@@ -29,8 +29,8 @@
     <!-- Chips zone (multi): selected repos by id→name, resolved from EVERYTHING ever
          loaded (nameMap) — chips survive page loads and filter swaps; ids never loaded
          in this session (parent-seeded) fall back to #id. -->
-    <div v-if="mode === 'multi' && chips.length" class="flex flex-wrap gap-1 mb-3">
-      <span v-for="c in chips" :key="c.id" class="badge badge-outline gap-1">
+    <div v-if="mode === 'multi' && chips.length" class="flex flex-wrap gap-2 mb-3">
+      <span v-for="c in chips" :key="c.id" class="badge badge-outline gap-2">
         {{ c.name }}
         <button
           type="button" class="btn btn-ghost btn-xs btn-circle -mr-1"
@@ -41,7 +41,7 @@
 
     <!-- List: native inputs nested in <label> (modern-web-guidance D6). Items accumulate
          across load-more; a q/project change resets to the new page 1. -->
-    <div class="max-h-[50vh] overflow-y-auto flex flex-col gap-1">
+    <div class="max-h-[50vh] overflow-y-auto flex flex-col gap-2">
       <div v-if="loading && !items.length" class="text-sm text-base-content/50 py-4 text-center">
         <span class="loading loading-spinner loading-sm"></span>
       </div>

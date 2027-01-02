@@ -114,7 +114,7 @@ describe('SysreqTab', () => {
       specVersions: SPECS,
     })
     // stats bar: system layer name + count + repo group count
-    const stats = w.find('.flex.flex-wrap.gap-1\\.5')
+    const stats = w.find('.flex.flex-wrap.gap-2')
     expect(stats.text()).toContain('系统需求 3')
     expect(stats.text()).toContain('微服务 2')
 

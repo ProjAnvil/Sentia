@@ -19,7 +19,7 @@
 
       <!-- Identity card: DS id, title, kind, status, source -->
       <div class="card bg-base-100 shadow-sm mb-4">
-        <div class="card-body p-5 gap-3">
+        <div class="card-body p-4 gap-3">
           <div class="flex items-center gap-2 flex-wrap min-w-0">
             <button
               class="badge badge-ghost badge-sm font-mono cursor-pointer"
@@ -35,7 +35,7 @@
               <router-link class="btn btn-sm btn-ghost" :to="listPath">{{ t('designDetail.backToList') }}</router-link>
             </div>
           </div>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div class="grid grid-cols-12 cols-1 sm:cols-2 md:grid-cols-12 md:cols-4 gap-3 text-xs">
             <div><div class="text-base-content/50">{{ t('designDetail.kind') }}</div><div>{{ t(KIND_LABEL_KEY[meta.kind]) }}</div></div>
             <div><div class="text-base-content/50">{{ t('designDetail.source') }}</div><div>{{ meta.source === 'ai' ? t('designDetail.sourceAi') : t('designDetail.sourceManual') }}</div></div>
             <div><div class="text-base-content/50">{{ t('designDetail.createdAt') }}</div><div>{{ fmtTime(meta.created_at) }}</div></div>
@@ -46,7 +46,7 @@
 
       <!-- Status card: one status per design, with the enum's allowed transitions -->
       <div class="card bg-base-100 shadow-sm mb-4">
-        <div class="card-body p-5 gap-3">
+        <div class="card-body p-4 gap-3">
           <h4 class="font-semibold text-sm">{{ t('designDetail.statusTitle') }}</h4>
           <p class="text-xs text-base-content/60">{{ t(STATUS_HINT_KEY[status]) }}</p>
           <div class="flex items-center gap-2 flex-wrap">
@@ -67,7 +67,7 @@
 
       <!-- Version iteration: one design, many versions. A new version makes the old one outdated. -->
       <div class="card bg-base-100 shadow-sm mb-4">
-        <div class="card-body p-5 gap-3">
+        <div class="card-body p-4 gap-3">
           <div class="flex items-center gap-2 flex-wrap">
             <h4 class="font-semibold text-sm">{{ t('designDetail.versionsTitle') }}</h4>
             <span class="text-xs text-base-content/50">{{ t('designDetail.versionsHint') }}</span>
@@ -105,7 +105,7 @@
                     <button class="btn btn-xs btn-ghost" @click="viewVersion(v)">{{ t('designDetail.versionView') }}</button>
                     <DeniedButton
                       v-if="v.status !== 'confirmed'"
-                      class="btn btn-xs btn-primary"
+                      class="btn btn-primary btn-outline btn-sm min-h-10"
                       :denied="!canWrite"
                       :denied-reason="deniedText"
                       :disabled="versionBusy"
@@ -122,9 +122,9 @@
 
       <!-- Metadata + content -->
       <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5 gap-4">
+        <div class="card-body p-4 gap-4">
           <h4 class="font-semibold text-sm">{{ t('designDetail.metaTitle') }}</h4>
-          <div class="grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+          <div class="grid grid-cols-12 cols-1 sm:cols-2 md:grid-cols-12 md:cols-3 gap-3 text-xs">
             <div v-if="detail?.repo_id">
               <div class="text-base-content/50">{{ t('designDetail.repo') }}</div>
               <div>{{ repoName(detail.repo_id) }}</div>
@@ -160,7 +160,7 @@
               <h4 class="font-semibold text-sm">{{ t('designDetail.sqlTitle') }}</h4>
               <span class="text-xs text-base-content/50">{{ t('designDetail.sqlHint') }}</span>
               <button
-                class="btn btn-sm btn-primary ml-auto"
+                class="btn btn-sm btn-primary ml-auto btn-outline min-h-10"
                 :disabled="saving || !canWrite"
                 @click="saveContent"
               >
@@ -211,7 +211,7 @@
           <template v-else-if="meta.kind === 'cache'">
             <div class="divider my-1"></div>
             <h4 class="font-semibold text-sm">{{ t('designDetail.cacheTitle') }}</h4>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            <div class="grid grid-cols-12 cols-1 sm:cols-2 md:grid-cols-12 md:cols-4 gap-3 text-xs">
               <div><div class="text-base-content/50">TTL</div><div>{{ detail.ttl || '—' }}</div></div>
               <div><div class="text-base-content/50">{{ t('designDetail.valueStruct') }}</div><div>{{ detail.value_struct || '—' }}</div></div>
               <div><div class="text-base-content/50">{{ t('designDetail.serialization') }}</div><div>{{ detail.serialization || '—' }}</div></div>

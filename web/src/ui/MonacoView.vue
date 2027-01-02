@@ -3,7 +3,7 @@
        workbench's optional mode — DiffEditor for diffs, plain editor for full-content
        views. The ~2-3MB chunk loads lazily on first use (loadMonaco singleton); until
        then a skeleton holds the slot. Theme follows daisyUI's data-theme live. -->
-  <div class="flex flex-col gap-1.5">
+  <div class="flex flex-col gap-2">
     <template v-if="loading">
       <div v-for="i in 8" :key="i" class="skeleton h-5 w-full"></div>
     </template>

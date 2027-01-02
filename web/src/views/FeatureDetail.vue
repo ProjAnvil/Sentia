@@ -27,7 +27,7 @@
 
       <!-- Workflow runs/gates are NOT shown here (2026-11-18 ruling): the feature page
            is detail only; run progress and gate decisions live on /workflows. -->
-      <div class="mt-4 space-y-4">
+      <div class="flex flex-col mt-4 gap-4">
         <!-- Requirements + artifacts -->
         <div>
           <!-- Requirements card (batch3 task E step 10 decision: stays in the shell —
@@ -38,7 +38,7 @@
                RequirementsCard would add an inject component + spec with no behavior
                gain). -->
           <div class="card bg-base-100 shadow-sm">
-            <div class="card-body p-5">
+            <div class="card-body p-4 table-card-rows">
               <h4 class="font-semibold mb-2">{{ t('fd.reqTitle') }}</h4>
               <table class="table table-zebra table-sm">
                 <thead><tr><th>{{ t('fd.colTitle') }}</th><th>{{ t('fd.colAmbiguity') }}</th><th>{{ t('fd.colAttach') }}</th><th class="w-20">{{ t('fd.colCases') }}</th><th class="w-24"></th></tr></thead>
@@ -49,7 +49,7 @@
                     <td>
                       <span v-for="rr in r.repos || []" :key="rr.repo_id" class="badge badge-xs badge-outline mr-1">{{ rr.repo_name }}</span>
                     </td>
-                    <td>{{ r.case_count }}</td>
+                    <td class="tabular-nums text-right">{{ r.case_count }}</td>
                     <td class="whitespace-nowrap text-right">
                       <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" :title="canWrite ? t('fd.attachHint') : deniedText" @click="editRepos(r)">{{ t('fd.attach') }}</DeniedButton>
                       <DeniedButton class="btn btn-xs btn-ghost" :denied="!canWrite" :denied-reason="deniedText" @click="editReq(r)">{{ t('fd.edit') }}</DeniedButton>
@@ -62,7 +62,7 @@
           </div>
 
           <div class="card bg-base-100 shadow-sm">
-            <div class="card-body p-5">
+            <div class="card-body p-4">
               <div class="flex items-center gap-2 mb-2 flex-wrap">
                 <!-- B1: tabs role=tablist + arrow-key switching; UIUX-J mobile: overflow scrolls inside this box -->
                 <div class="overflow-x-auto">
@@ -78,7 +78,7 @@
                     >{{ tabLabel(tb) }}</button>
                   </div>
                 </div>
-                <div class="ml-auto flex items-center gap-1 flex-wrap">
+                <div class="ml-auto flex items-center gap-2 flex-wrap">
                   <template v-if="tab === 'spec'">
                     <!-- §9.4/§9.8: the backend returns specs flat; the frontend groups them by system-requirement shard -->
                     <select
@@ -97,7 +97,7 @@
                     <!-- A2: version-compare toggle (shown only with ≥2 versions in a group) -->
                     <button v-if="groupVersions.length > 1" class="btn btn-xs" :class="compareMode ? 'btn-primary' : ''" @click="toggleCompare">{{ compareMode ? t('fd.exitCompare') : t('fd.compare') }}</button>
                     <button v-if="!compareMode" class="btn btn-xs" @click="editSpec">{{ editingSpec ? t('common.cancel') : t('fd.edit') }}</button>
-                    <button v-if="!compareMode && editingSpec" class="btn btn-xs btn-primary" @click="saveSpec">{{ t('fd.saveNewVersion') }}</button>
+                    <button v-if="!compareMode && editingSpec" class="btn btn-primary btn-outline btn-sm min-h-10" @click="saveSpec">{{ t('fd.saveNewVersion') }}</button>
                   </template>
                   <!-- System requirements tab toolbar (§9.3): default split + create -->
                   <template v-if="tab === 'sysreq'">
@@ -110,7 +110,7 @@
                       @click="generateDefaults"
                     ><span v-if="generating" class="loading loading-spinner loading-xs"></span>{{ t('fd.generateDefaults') }}</DeniedButton>
                     <DeniedButton
-                      class="btn btn-xs btn-primary"
+                      class="btn btn-primary btn-outline btn-sm min-h-10"
                       :denied="!canWrite"
                       :denied-reason="deniedText"
                       @click="openSysreq()"
@@ -128,12 +128,12 @@
                       <option v-for="sr in sysreqs" :key="sr.id" :value="sr.id">{{ sr.repo_name }} · {{ sr.title }}</option>
                     </select>
                     <button class="btn btn-xs" @click="editPlan">{{ editingPlan ? t('common.cancel') : t('fd.edit') }}</button>
-                    <button v-if="editingPlan" class="btn btn-xs btn-primary" @click="savePlan">{{ t('fd.saveNewVersion') }}</button>
+                    <button v-if="editingPlan" class="btn btn-primary btn-outline btn-sm min-h-10" @click="savePlan">{{ t('fd.saveNewVersion') }}</button>
                   </template>
                   <!-- C2: "new test case" on the cases tab header -->
                   <DeniedButton
                     v-if="tab === 'cases'"
-                    class="btn btn-xs btn-primary"
+                    class="btn btn-primary btn-outline btn-sm min-h-10"
                     :denied="!canTestCase"
                     :denied-reason="caseDeniedText"
                     @click="openCaseCreate"
@@ -141,7 +141,7 @@
                   <!-- sidebar IA §4: executions tab header — new pipeline preselects this feature (PipelinesNew ?feature=<key>) -->
                   <button
                     v-if="tab === 'exec'"
-                    class="btn btn-xs btn-primary"
+                    class="btn btn-primary btn-outline btn-sm min-h-10"
                     :title="t('fd.execNewTitle', { key: feature.key })"
                     @click="router.push(`/implementation/new?feature=${feature.key}`)"
                   >{{ t('sysreq.execNew') }}</button>
@@ -207,7 +207,7 @@
              any project member (feature:read) may reply; markdown bodies, attachments,
              author-or-admin inline edit all live in the shared ui/CommentThread -->
         <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-5">
+          <div class="card-body p-4">
             <h4 class="font-semibold mb-2">{{ t('comments.sectionTitle') }}</h4>
             <CommentThread type="feature" :entity-id="feature.id" />
           </div>

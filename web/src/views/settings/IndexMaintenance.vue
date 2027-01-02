@@ -1,5 +1,5 @@
 <template>
-  <div class="max-w-3xl space-y-4">
+  <div class="flex flex-col max-w-3xl gap-4">
     <div>
       <h1 class="text-lg font-semibold">{{ t('settings.indexMaintenance.title') }}</h1>
       <p class="text-xs text-base-content/50">{{ t('settings.indexMaintenance.subtitle') }}</p>
@@ -10,11 +10,11 @@
          unattended re-scans of every repo, 0 = off. Hot key: the loop re-reads it every
          round, changes apply without a restart. -->
     <div class="card bg-base-100 shadow-sm">
-      <div class="card-body p-5">
+      <div class="card-body p-4">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('settings.indexMaintenance.legend') }}</legend>
           <p class="text-xs text-base-content/50 mb-3">{{ t('settings.indexMaintenance.hint') }}</p>
-          <div class="space-y-3">
+          <div class="flex flex-col gap-3">
             <div>
               <label for="sense-interval" class="label py-1">
                 <span class="label-text">{{ t('setting.repo.senseIntervalMinutes') }}</span>

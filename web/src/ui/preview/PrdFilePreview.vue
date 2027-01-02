@@ -6,7 +6,7 @@
        too — a broken preview never blocks retrieving the original). -->
   <AppModal :open="open" :title="file?.name || t('fd.prdPreview')" max-w="max-w-4xl" @close="emit('close')">
     <div class="min-h-40">
-      <div v-if="loading" class="py-10 text-center">
+      <div v-if="loading" class="py-8 text-center">
         <span class="loading loading-spinner loading-md"></span>
       </div>
       <ErrorState v-else-if="error" :error="error" :title="t('fd.prdPreviewLoadFailed')" @retry="load()" />

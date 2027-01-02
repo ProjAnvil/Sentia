@@ -58,7 +58,7 @@ onMounted(() => {
        stage dots (daisyUI status), status badge, time; row click → PipelineDetail;
        5s polling while the tab is active (same contract as PipelineDetail) -->
   <div>
-    <div v-if="execLoading && !execPipelines.length" class="py-10 text-center">
+    <div v-if="execLoading && !execPipelines.length" class="py-8 text-center">
       <span class="loading loading-spinner loading-md"></span>
     </div>
     <p v-else-if="execError" class="text-sm text-error py-6 text-center">
@@ -91,7 +91,7 @@ onMounted(() => {
               <div class="text-xs text-base-content/60 truncate max-w-48" :title="p.branch_name">{{ p.branch_name }}</div>
             </td>
             <td>
-              <div class="flex items-center gap-1.5">
+              <div class="flex items-center gap-2">
                 <span
                   v-for="(st, i) in PIPELINE_STAGES"
                   :key="st"

@@ -92,7 +92,7 @@ defineExpose({ planShardSR, editingPlan, editPlan, savePlan, confirmDiscard: pla
 <template>
   <!-- §9.4 g: B5 shard plan version list (reads the latest B5 node's OutputJSON.plans;
        the backend has no standalone plan-version endpoint, this is a read-only view of shard version numbers) -->
-  <div v-if="planShards.length" class="flex flex-wrap gap-1.5 mb-2">
+  <div v-if="planShards.length" class="flex flex-wrap gap-2 mb-2">
     <span
       v-for="p in planShards"
       :key="p.system_requirement_id"

@@ -75,7 +75,7 @@ async function saveSysreq() {
   <!-- System requirement create/edit (§9.3): feature required field hidden (it's the current PRD), repo required,
        requirement optional dropdown (ambiguous entries marked with ⚠) -->
   <AppModal :open="open" :title="sysreqForm.id ? t('fd.sysreqEdit') : t('fd.sysreqNew')" @close="emit('close')">
-    <div class="space-y-3">
+    <div class="flex flex-col gap-3">
       <p class="text-xs text-base-content/40 -mt-2">{{ t('fd.requiredHint', { title: featureTitle }) }}</p>
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('fd.fieldRepo') }}<span class="text-error" aria-hidden="true">*</span></legend>

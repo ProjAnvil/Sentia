@@ -101,7 +101,7 @@
     <!-- Entry (AppModal + useForm: key, purpose required; edit locks repo ownership and the
          natural key (repo_id, key_pattern) — the legacy PUT full-replaces content only) -->
     <AppModal :open="dlg" :title="editing ? t('rk.editTitle') : t('rk.entryTitle')" @close="dlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('rk.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('rk.colRepo') }}</legend>
@@ -131,7 +131,7 @@
           />
           <p v-if="errors.key_pattern" id="err-key_pattern" class="text-xs text-error mt-1" role="alert">{{ t('rk.errKey') }}</p>
         </fieldset>
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-3 gap-3">
           <fieldset class="fieldset"><legend class="fieldset-legend">TTL</legend><input v-model="form.ttl" class="input input-bordered w-full" placeholder="300s" /></fieldset>
           <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('rk.colValueStruct') }}</legend><input v-model="form.value_struct" class="input input-bordered w-full" placeholder="string / hash" /></fieldset>
           <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('rk.colSerialization') }}</legend><input v-model="form.serialization" class="input input-bordered w-full" placeholder="json / protobuf" /></fieldset>

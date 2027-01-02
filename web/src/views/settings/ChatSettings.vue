@@ -9,7 +9,7 @@
       </div>
 
       <div class="alert alert-info text-xs" role="note">
-        <div class="flex flex-col gap-1">
+        <div class="flex flex-col gap-2">
           <span>{{ t('settings.chatSettings.policyHint') }}</span>
           <span>{{ t('settings.chatSettings.effectHint') }}</span>
           <span>{{ t('settings.chatSettings.scopeNote') }}</span>
@@ -25,7 +25,7 @@
         <button type="button" class="btn btn-xs btn-outline" @click="load">{{ t('settings.chatSettings.retry') }}</button>
       </div>
       <template v-else>
-        <div class="flex flex-col gap-5">
+        <div class="flex flex-col gap-4">
           <section v-for="group in groups" :key="group.key">
             <h2 class="text-sm font-semibold">{{ group.title }}</h2>
             <p class="text-xs text-base-content/50 mb-2">{{ group.hint }}</p>

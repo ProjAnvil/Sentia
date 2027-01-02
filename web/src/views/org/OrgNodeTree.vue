@@ -10,7 +10,7 @@
        (.drop-ok/.drop-no ring states); the actions object arrives via inject
        (treeContext) so recursion forwards no emits. -->
   <ul
-    class="flex flex-col gap-0.5 w-full min-w-0 p-0"
+    class="flex flex-col gap-2 w-full min-w-0 p-0"
     :role="depth === 0 ? 'tree' : 'group'"
     :aria-label="depth === 0 ? t('org.treeTitle') : undefined"
   >
@@ -24,7 +24,7 @@
     >
       <!-- node row (drop target) -->
       <div
-        class="group flex items-center gap-1 w-full min-w-0 rounded px-1.5 py-1 hover:bg-base-200/60 transition-shadow"
+        class="group flex items-center gap-2 w-full min-w-0 rounded px-2 py-1 hover:bg-base-200/60 transition-shadow"
         :class="dropClass(node.id)"
         :data-drop="dropAttr(node.id)"
         :data-testid="`org-node-${node.id}`"
@@ -63,9 +63,9 @@
              visible on touch widths, hover/focus-reveal on lg+. -->
         <span
           v-if="canWrite"
-          class="flex items-center gap-0.5 shrink-0 transition-opacity opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+          class="flex items-center gap-2 shrink-0 transition-opacity opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
         >
-          <button class="btn btn-ghost btn-xs px-1.5" :data-testid="`org-node-add-${node.id}`" :title="t('org.addChild')" @click.stop="actions.addChild(node)">{{ t('org.addChild') }}</button>
+          <button class="btn btn-ghost btn-xs px-2" :data-testid="`org-node-add-${node.id}`" :title="t('org.addChild')" @click.stop="actions.addChild(node)">{{ t('org.addChild') }}</button>
           <div class="dropdown dropdown-end">
             <button
               tabindex="0"
@@ -91,13 +91,13 @@
            so deep nesting never pushes the right edge badges out of the pane) -->
       <div
         v-if="isExpanded(node.id)"
-        class="ml-3 pl-3 border-l border-base-300 my-0.5 flex flex-col gap-0.5 min-w-0"
+        class="ml-3 pl-3 border-l border-base-300 my-0.5 flex flex-col gap-2 min-w-0"
         :data-testid="`org-subtree-${node.id}`"
       >
         <div
           v-for="m in node.members || []"
           :key="m.user_id"
-          class="group/m flex items-center gap-2 rounded px-1.5 py-0.5 hover:bg-base-200/50"
+          class="group/m flex items-center gap-2 rounded px-2 py-1 hover:bg-base-200/50"
           :data-testid="`org-member-${node.id}-${m.user_id}`"
         >
           <input
@@ -122,7 +122,7 @@
             <span aria-hidden="true" class="text-xs">✕</span>
           </button>
         </div>
-        <div v-if="!(node.members || []).length" class="text-xs text-base-content/40 px-1.5 py-0.5">{{ t('org.noMembersInline') }}</div>
+        <div v-if="!(node.members || []).length" class="text-xs text-base-content/40 px-2 py-1">{{ t('org.noMembersInline') }}</div>
         <!-- truncated embed (cap 50): lazy-load the rest through the paginated endpoint —
              admin-only (the endpoint rides feature:read, which a read-only project admin
              does not hold; the embedded first page is their whole view) -->

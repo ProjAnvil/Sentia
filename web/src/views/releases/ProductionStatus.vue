@@ -33,10 +33,10 @@ async function confirm() {
 </script>
 
 <template>
-  <section class="rounded bg-base-200/60 p-3 text-xs space-y-1.5">
+  <section class="flex flex-col rounded bg-base-200/60 p-3 text-xs gap-2">
     <div class="flex flex-wrap items-center gap-2">
       <strong>{{ t('rel.production') }} · {{ t(`rel.state.${release.production_status}`) }}</strong>
-      <button v-if="next && canDeploy" class="btn btn-xs btn-primary" :disabled="busy" @click="confirm">
+      <button v-if="next && canDeploy" class="btn btn-primary btn-outline btn-sm min-h-10" :disabled="busy" @click="confirm">
         {{ t(`rel.confirm.${next}`, { version: release.version }) }}
       </button>
     </div>

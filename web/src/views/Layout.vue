@@ -9,7 +9,7 @@
       <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 btn btn-sm btn-primary">{{ t('layout.skipToMain') }}</a>
 
       <!-- Slim header (sidebar IA §2/D6): ☰ + page title + LLM badge only — project/language/user moved into the aside -->
-      <header class="h-14 flex items-center justify-between px-6 border-b border-base-300 bg-base-100">
+      <header class="h-14 flex items-center justify-between px-4 md:px-6 lg:px-8 border-b border-base-300 bg-base-100">
         <!-- shrink-0: below lg the ☰ toggle must never be squeezed away by a long title -->
         <div class="flex items-center gap-3 min-w-0 shrink-0">
           <label for="nav-drawer" class="btn btn-ghost btn-sm lg:hidden"><span aria-hidden="true">☰</span><span class="sr-only">{{ t('common.openNav') }}</span></label>
@@ -19,7 +19,7 @@
           <!-- LLM badge noise reduction (P2-4): visible and clickable only to configurators (llm:write / admin) -->
           <button
             v-if="canConfigureLlm"
-            class="btn btn-xs btn-ghost gap-1.5"
+            class="btn btn-xs btn-ghost gap-2"
             :title="auth.llmAvailable ? t('layout.llmOk') : t('layout.llmMissing')"
             @click="router.push('/settings/integrations')"
           >
@@ -30,24 +30,27 @@
         </div>
       </header>
 
-      <main id="main" ref="mainEl" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-6 bg-base-200">
-        <!-- :key = current project: switching projects remounts the page component so list data reloads for the new scope (§4.1) -->
-        <router-view :key="project.projectId" />
+      <main id="main" ref="mainEl" class="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain bg-base-200">
+        <!-- Centered content container: one max-w-7xl column with the fixed responsive gutter.
+             :key = current project: switching projects remounts the page component so list data reloads for the new scope (§4.1) -->
+        <div class="mx-auto w-full max-w-7xl px-4 md:px-6 lg:px-8 py-6">
+          <router-view :key="project.projectId" />
+        </div>
       </main>
     </div>
 
-    <!-- Side nav: drawer below <lg (auto-collapses on route change), persistent ≥lg with a w-56 ⇄ w-16 collapse rail.
+    <!-- Side nav: drawer below <lg (auto-collapses on route change), persistent ≥lg with a 240px (w-60) ⇄ w-16 collapse rail.
          Items from GET /menus (RBAC v2 single source of truth), grouped per the sidebar IA spec §2; static array as fallback -->
     <!-- Rail-mode temporary lg:overflow-visible (§14.1): daisyUI gives drawer-side overflow-y:auto at ≥lg (clipping the x axis too),
          which would clip the rail flyout panel; the rail holds only ~10 icons and never needs that scroll, non-rail keeps the default scroll behavior -->
     <div class="drawer-side z-40" :class="isRail ? 'lg:overflow-visible' : ''">
       <label for="nav-drawer" class="drawer-overlay" aria-hidden="true"></label>
       <aside
-      :class="isRail ? 'w-16' : 'w-56'"
+      :class="isRail ? 'w-16' : 'w-60'"
       class="h-full self-stretch shrink-0 bg-base-100 border-r border-base-300 flex flex-col transition-[width] duration-200 motion-reduce:transition-none"
       >
         <!-- Top area (h-14): logo → home, global project switcher, collapse toggle (≥lg only) -->
-        <div class="h-14 shrink-0 flex items-center gap-1 px-2 border-b border-base-300">
+        <div class="h-14 shrink-0 flex items-center gap-2 px-2 border-b border-base-300">
           <router-link
             to="/"
             class="btn btn-ghost btn-sm btn-square text-primary shrink-0"
@@ -66,7 +69,7 @@
             <div
               tabindex="0"
               role="button"
-              class="btn btn-xs btn-outline gap-1.5 w-full justify-between"
+              class="btn btn-xs btn-outline gap-2 w-full justify-between"
               :aria-label="t('common.projectScope')"
               aria-haspopup="true"
               :aria-expanded="switcherOpen"
@@ -102,7 +105,7 @@
              (org = the standalone /org page, 2026-11-21). Rail mode: module titles go sr-only, the
              meta group becomes one dropdown flyout. -->
         <nav
-          class="menu w-full flex-nowrap px-2 py-2 gap-1 flex-1 min-h-0"
+          class="menu w-full flex-nowrap px-2 py-2 gap-2 flex-1 min-h-0"
           :class="isRail ? 'overflow-visible' : 'overflow-y-auto'"
           :aria-label="t('layout.mainNav')"
         >
@@ -110,7 +113,7 @@
           <li v-for="item in nav.flagship" :key="item.path">
             <router-link
               :to="item.path"
-              :class="[linkClass(item), 'font-medium py-2.5']"
+              :class="[linkClass(item), 'font-medium py-3']"
               :aria-disabled="item.denied ? 'true' : undefined"
               :title="isRail ? undefined : item.denied || undefined"
               :data-tip="isRail ? item.name : undefined"
@@ -171,7 +174,7 @@
               </div>
               <ul
                 id="flyout-meta"
-                class="dropdown-content menu flex-nowrap bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-56 max-h-80 overflow-y-auto"
+                class="dropdown-content menu flex-nowrap bg-base-100 rounded-box z-30 p-1 shadow border border-base-200 w-60 max-h-80 overflow-y-auto"
               >
                 <li class="menu-title text-xs">{{ t('menu.group.meta') }}</li>
                 <li class="menu-title text-[11px] font-normal text-base-content/40">{{ t('menu.design') }}</li>
@@ -254,12 +257,12 @@
 
         <!-- Footer (sidebar IA §2/D6): settings link · group select · user row with logout
              (language select moved to Settings → General, spec 2026-11-13 §C) -->
-        <div class="border-t border-base-300 shrink-0 p-2 flex flex-col gap-1">
+        <div class="border-t border-base-300 shrink-0 p-2 flex flex-col gap-2">
           <template v-if="!isRail">
             <router-link
               v-if="hasSettings"
               to="/settings"
-              class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm hover:bg-base-200"
+              class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm hover:bg-base-200"
               :class="{ 'bg-base-200/70': isActive('/settings') }"
               @click="drawerOpen = false"
             >
@@ -297,7 +300,7 @@
             >
               <Icon name="settings" :size="18" />
             </router-link>
-            <span class="inline-flex justify-center py-1.5 tooltip tooltip-right mx-auto" :data-tip="auth.user?.name">
+            <span class="inline-flex justify-center py-2 tooltip tooltip-right mx-auto" :data-tip="auth.user?.name">
               <UserAvatar :name="auth.user?.name" size="sm" />
               <span class="sr-only">{{ auth.user?.name }}</span>
             </span>
@@ -497,7 +500,7 @@ function linkClass(item: NavItem) {
   }
 }
 
-// ---------- collapse rail (≥lg only, spec §6): w-56 ⇄ w-16, persisted + Ctrl/Cmd+B ----------
+// ---------- collapse rail (≥lg only, spec §6): 240px ⇄ w-16, persisted + Ctrl/Cmd+B ----------
 const RAIL_KEY = 'sentia_sidebar_collapsed'
 const railPref = ref(localStorage.getItem(RAIL_KEY) === '1')
 watch(railPref, (v) => localStorage.setItem(RAIL_KEY, v ? '1' : '0'))

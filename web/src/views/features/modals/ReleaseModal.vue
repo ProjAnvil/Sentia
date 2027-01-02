@@ -42,7 +42,7 @@ async function saveRelease() {
 <template>
   <!-- Release editing (AppModal); the editors exist only while the dialog is open -->
   <AppModal :open="open" max-w="max-w-4xl" :title="t('fd.relEditTitle', { version: relForm.version || '' })" @close="emit('close')">
-    <div v-if="open" class="space-y-3">
+    <div v-if="open" class="flex flex-col gap-3">
       <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('rel.noteTitle') }}</legend><MarkdownEditor v-model="relForm.release_note" min-height="200px" testid="md-editor-rel-note" /></fieldset>
       <ReleaseChecklist :release="relForm" :draft="relForm.checklist" />
     </div>

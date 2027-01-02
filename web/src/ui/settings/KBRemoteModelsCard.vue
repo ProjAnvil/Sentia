@@ -6,7 +6,7 @@
     </div>
     <p class="text-xs text-base-content/50">{{ t('kb.config.remote.subtitle') }}</p>
 
-    <div class="grid gap-3 md:grid-cols-2">
+    <div class="grid gap-3 md:grid-cols-12 md:cols-2">
       <!-- Remote embedding: engine.Options.RemoteEmbedders + CurrentEmbedder -->
       <div class="rounded-box border border-base-200 p-3 flex flex-col gap-2" data-testid="kb-remote-embed">
         <label class="flex items-center gap-2 cursor-pointer">
@@ -39,7 +39,7 @@
                     :disabled="!remoteCanSave" @click="clearKey('embed')">{{ t('kb.config.remote.apiKeyClear') }}</button>
           </div>
         </fieldset>
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-2">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('kb.config.remote.model') }}</legend>
             <input v-model.trim="form.embed.model" class="input input-bordered input-xs w-full"
@@ -120,7 +120,7 @@
                     :disabled="!remoteCanSave" @click="clearKey('rerank')">{{ t('kb.config.remote.apiKeyClear') }}</button>
           </div>
         </fieldset>
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-2">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('kb.config.remote.model') }}</legend>
             <input v-model.trim="form.rerank.model" class="input input-bordered input-xs w-full"

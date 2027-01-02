@@ -62,7 +62,7 @@
           <div>
             <h2 class="text-sm font-semibold">{{ t('docParser.modelsTitle') }}</h2>
             <p class="text-xs text-base-content/50">{{ t('docParser.modelsHint') }}</p>
-            <div class="flex flex-col gap-1 mt-2">
+            <div class="flex flex-col gap-2 mt-2">
               <label v-for="m in draft.models" :key="m.id" class="flex items-center gap-2 text-sm">
                 <input
                   v-model="visionOverrides[m.id]"

@@ -38,7 +38,7 @@ const argLines = (args: Record<string, unknown>) =>
       <div v-for="(a, i) in confirmation.actions" :key="i" class="text-xs bg-base-200/60 rounded-lg p-2">
         <div class="font-mono">{{ a.name }}</div>
         <p v-if="a.summary" class="text-base-content/70 line-clamp-2">{{ a.summary }}</p>
-        <ul v-if="argLines(a.args).length" class="mt-1 space-y-0.5 chat-muted">
+        <ul v-if="argLines(a.args).length" class="flex flex-col mt-1 gap-2 chat-muted">
           <li v-for="line in argLines(a.args)" :key="line" class="font-mono truncate">{{ line }}</li>
         </ul>
       </div>

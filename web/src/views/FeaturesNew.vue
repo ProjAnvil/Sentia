@@ -15,7 +15,7 @@
 
     <!-- (1) Manual entry: same fields as the former create modal -->
     <div v-if="mode === 'manual'" class="card bg-base-100 shadow-sm mt-4">
-      <div class="card-body p-5 space-y-3">
+      <div class="flex flex-col card-body p-4 gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('feat.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('feat.colProject') }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -53,7 +53,7 @@
           </select>
         </fieldset>
       </div>
-      <div class="card-actions justify-end p-5 pt-0">
+      <div class="card-actions justify-end p-4 pt-0">
         <button class="btn" @click="leave">{{ t('common.cancel') }}</button>
         <DeniedButton
           class="btn btn-primary"
@@ -69,7 +69,7 @@
 
     <!-- (2) PRD upload: the former kickoff modal's three-step flow, ported verbatim -->
     <div v-else class="card bg-base-100 shadow-sm mt-4">
-      <div class="card-body p-5 space-y-3">
+      <div class="flex flex-col card-body p-4 gap-3">
         <p class="text-xs text-base-content/50 -mt-2">{{ t('feat.kickoffDesc') }}</p>
 
         <!-- Three-step stepper: failures stop at the failed step; retries resume from it (reusing the feature created this session) -->
@@ -99,7 +99,7 @@
           <span>{{ kickErrorText }}</span>
         </div>
       </div>
-      <div class="card-actions justify-end p-5 pt-0">
+      <div class="card-actions justify-end p-4 pt-0">
         <button class="btn" @click="leave">{{ t('common.cancel') }}</button>
         <DeniedButton v-if="kickFailed" class="btn btn-outline" :denied="!canWrite" :denied-reason="deniedText" @click="kickoffStart">{{ retryText }}</DeniedButton>
         <button v-if="kickFailed && createdId" class="btn btn-ghost" @click="goFeaturePage">{{ t('feat.goFeatureUpload') }}</button>

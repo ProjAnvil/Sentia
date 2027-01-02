@@ -2,7 +2,7 @@
   <!-- Test-case create/edit dialog (C2): shared by the TestCases list and the FeatureDetail cases tab.
        Required feature dropdown + optional requirement dropdown; eliminates the feature_id:1 hardcode. -->
   <AppModal :open="open" :title="caseId ? t('tcdialog.editTitle') : t('tcdialog.createTitle')" max-w="max-w-2xl" @close="$emit('close')">
-    <div class="space-y-3">
+    <div class="flex flex-col gap-3">
       <p class="text-xs text-base-content/40 -mt-1">{{ t('tcdialog.requiredHint') }}</p>
 
       <!-- Feature: locked to read-only text in edit mode -->

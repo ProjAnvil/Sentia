@@ -37,7 +37,7 @@
       <div
         v-for="r in rows"
         :key="r.id"
-        class="card bg-base-100 shadow-sm mb-2"
+        class="border-b border-base-300 pb-4 mb-4"
         data-testid="wf-run-row"
       >
         <div class="card-body p-4">
@@ -56,9 +56,9 @@
             <span class="text-xs text-base-content/50">{{ t('workflows.colInitiator') }}：{{ r.created_by || '—' }} · {{ fmtDate(r.updated_at) }}</span>
             <!-- Hidden while expanded: the stage-actions row below is the single current-stage surface
                    (text-noise pass 2026-11-20: current-node/assignee was rendered twice when expanded) -->
-            <span v-if="r.current && !expanded[r.id]" class="text-xs text-base-content/70 ms-auto flex items-center gap-1 flex-wrap">
+            <span v-if="r.current && !expanded[r.id]" class="text-xs text-base-content/70 ms-auto flex items-center gap-2 flex-wrap">
               {{ t('workflows.currentNode') }}：<span class="font-medium">{{ stageTitle(r.current) }}</span>
-              <span v-if="r.current.assignee" class="inline-flex items-center gap-1" :title="t('workflows.assigneeBadge', { name: r.current.assignee })">
+              <span v-if="r.current.assignee" class="inline-flex items-center gap-2" :title="t('workflows.assigneeBadge', { name: r.current.assignee })">
                 <UserAvatar :name="r.current.assignee" size="xs" anonymous :ring="isAssignedToMe(r)" />
                 <span class="max-w-24 truncate">{{ r.current.assignee }}</span>
               </span>
@@ -97,12 +97,12 @@
             >
               <span class="text-xs text-base-content/50">{{ t('workflows.currentNode') }}：{{ stageTitle(currentNode(r)!) }}</span>
               <StatusBadge size="xs" :name="nodeStatusName(currentNode(r)!.status)" :cls="nodeStatusBadgeClass(currentNode(r)!.status)" />
-              <span v-if="currentNode(r)!.assignee" class="inline-flex items-center gap-1" :title="t('workflows.assigneeBadge', { name: currentNode(r)!.assignee })">
+              <span v-if="currentNode(r)!.assignee" class="inline-flex items-center gap-2" :title="t('workflows.assigneeBadge', { name: currentNode(r)!.assignee })">
                 <UserAvatar :name="currentNode(r)!.assignee" size="xs" anonymous :ring="isAssignedToMe(r)" />
                 <span class="text-xs max-w-24 truncate">{{ currentNode(r)!.assignee }}</span>
               </span>
               <DeniedButton v-if="currentNode(r)!.node_id === 'B7' && currentNode(r)!.status === 'waiting_gate' && !currentNode(r)!.acceptance_env"
-                class="btn btn-primary btn-xs" :denied="!canConfirm" :denied-reason="confirmDeniedText"
+                class="btn btn-primary btn-outline btn-sm min-h-10" :denied="!canConfirm" :denied-reason="confirmDeniedText"
                 @click="submitAcceptance(r)">{{ t('workflows.submitAcceptance') }}</DeniedButton>
               <DeniedButton
                 v-else-if="currentNode(r)!.status === 'waiting_gate'"
@@ -130,7 +130,7 @@
               >{{ t('workflows.pause') }}</DeniedButton>
               <DeniedButton
                 v-if="r.status === 'paused'"
-                class="btn btn-primary btn-xs"
+                class="btn btn-primary btn-outline btn-sm min-h-10"
                 :denied="!canWrite" :denied-reason="deniedText"
                 @click="resume(r)"
               >{{ t('workflows.resume') }}</DeniedButton>
@@ -169,7 +169,7 @@
                      requirement entries — NO microservice attribution at this stage (that mapping
                      is B2's output); entries stay editable while the run sits at B1 -->
                 <template v-if="selectedNode(r)!.node_id === 'B1'">
-                  <h5 class="text-xs font-semibold text-base-content/50 mb-2" data-testid="wf-prd-section">{{ t('workflows.prdSection') }}</h5>
+                  <h5 class="text-sm font-semibold mb-2" data-testid="wf-prd-section">{{ t('workflows.prdSection') }}</h5>
                   <div v-if="(stageData?.docs || []).length" class="overflow-x-auto rounded border border-base-200 mb-3">
                     <table class="table table-sm">
                       <thead><tr><th>{{ t('fd.colName') }}</th><th>{{ t('fd.prdColStatus') }}</th><th>{{ t('fd.prdColStats') }}</th></tr></thead>
@@ -199,7 +199,7 @@
                   </div>
                   <p v-else class="text-xs text-base-content/40 mb-3">{{ t('workflows.prdEmpty') }}</p>
 
-                  <h5 class="text-xs font-semibold text-base-content/50 mb-2" data-testid="wf-keypoints-section">{{ t('workflows.keyPointsSection') }}</h5>
+                  <h5 class="text-sm font-semibold mb-2" data-testid="wf-keypoints-section">{{ t('workflows.keyPointsSection') }}</h5>
                   <div class="overflow-x-auto rounded border border-base-200">
                     <table class="table table-sm">
                       <thead><tr><th>{{ t('workflows.reqColTitle') }}</th><th>{{ t('workflows.reqColDesc') }}</th><th v-if="stageEditable" class="w-24"></th></tr></thead>
@@ -225,8 +225,8 @@
                               <input v-model="editReq.title" class="input input-bordered input-xs flex-1 min-w-40" :aria-label="t('workflows.reqTitle')" required>
                               <textarea v-model="editReq.description" class="textarea textarea-bordered textarea-xs flex-[2] min-w-60" rows="2" :aria-label="t('workflows.reqDesc')" />
                               <input v-model="editReq.ambiguity" class="input input-bordered input-xs flex-1 min-w-32" :aria-label="t('workflows.reqAmbiguity')" :placeholder="t('workflows.reqAmbiguityPh')">
-                              <div class="flex gap-1">
-                                <button type="submit" class="btn btn-xs btn-primary" data-testid="wf-req-save">{{ t('workflows.reqSave') }}</button>
+                              <div class="flex gap-2">
+                                <button type="submit" class="btn btn-primary btn-outline btn-sm min-h-10" data-testid="wf-req-save">{{ t('workflows.reqSave') }}</button>
                                 <button type="button" class="btn btn-xs" @click="editReq = null">{{ t('workflows.reqCancel') }}</button>
                               </div>
                             </form>
@@ -272,10 +272,10 @@
                 <!-- B4: spec shards (latest per shard), two columns on wide screens; each card carries
                      its doc-status chip (docs-unification 2026-11-20: final / reviewing) -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B4'">
-                  <div class="grid gap-3 lg:grid-cols-2">
+                  <div class="grid gap-3 lg:grid-cols-12 lg:cols-2">
                     <div v-for="g in stageData?.specGroups || []" :key="g.srId" class="card bg-base-200/40 border border-base-200 shadow-none">
                       <div class="card-body p-4 gap-2">
-                        <div class="flex items-center gap-1.5">
+                        <div class="flex items-center gap-2">
                           <span class="font-medium text-xs">{{ g.repoName }} · {{ g.title }}</span>
                           <KeyBadge size="xs">v{{ g.versions[0]?.version }}</KeyBadge>
                           <span v-if="g.versions[0]" class="badge badge-xs" :class="g.versions[0].status === 'final' ? 'badge-success' : 'badge-warning'">
@@ -290,10 +290,10 @@
                 </template>
                 <!-- B5: plan shards; each card carries its doc-status chip (final / reviewing) -->
                 <template v-else-if="selectedNode(r)!.node_id === 'B5'">
-                  <div class="grid gap-3 lg:grid-cols-2">
+                  <div class="grid gap-3 lg:grid-cols-12 lg:cols-2">
                     <div v-for="p in stageData?.plans || []" :key="p.system_requirement_id" class="card bg-base-200/40 border border-base-200 shadow-none">
                       <div class="card-body p-4 gap-2">
-                        <div class="flex items-center gap-1.5">
+                        <div class="flex items-center gap-2">
                           <span class="font-medium text-xs">{{ p.repo_name }} · {{ p.title }}</span>
                           <KeyBadge size="xs">v{{ p.version }}</KeyBadge>
                           <span class="badge badge-xs" :class="p.status === 'final' ? 'badge-success' : 'badge-warning'">

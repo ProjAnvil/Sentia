@@ -36,7 +36,7 @@
         </span>
       </template>
       <DeniedButton
-        class="btn btn-primary btn-sm"
+        class="btn btn-primary btn-sm btn-outline min-h-10"
         :denied="!canWrite"
         :denied-reason="deniedText"
         :disabled="bulkBusy || reviewableRows.length === 0"
@@ -139,7 +139,7 @@
 
     <!-- Create/edit (AppModal + useForm: name required, TablesJSON validated via JSON.parse) -->
     <AppModal :open="dlg" :title="editing ? t('designs.editDatabase') : t('designs.createDatabase')" @close="dlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('designs.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('designs.repo') }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -154,7 +154,7 @@
           </select>
           <p v-if="errors.repo_id" class="text-xs text-error mt-1" role="alert">{{ t('designs.errRepo') }}</p>
         </fieldset>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('designs.name') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <!-- name is the natural key (repo, name), immutable after create -->

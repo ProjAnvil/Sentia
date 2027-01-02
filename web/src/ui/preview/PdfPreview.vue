@@ -2,7 +2,7 @@
   <!-- pdf.js render via vue-pdf-embed: essential build + shared pdfjs-dist instance, so the
        worker URL set once here is the one getDocument actually reads. -->
   <div class="flex flex-col gap-2">
-    <div v-if="loading" class="py-10 text-center">
+    <div v-if="loading" class="py-8 text-center">
       <span class="loading loading-spinner loading-md"></span>
     </div>
     <ErrorState v-else-if="err" :error="err" :title="t('fd.prdPreviewLoadFailed')" @retry="resetAndLoad()" />

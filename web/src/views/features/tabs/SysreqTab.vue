@@ -96,7 +96,7 @@ defineExpose({ openCreate: openSysreq, generateDefaults, generating })
 <template>
   <!-- System requirements tab (§9.3): microservice-level requirement units grouped by repo; input to B4 shard generation -->
   <div>
-    <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
+    <div class="flex flex-wrap gap-2 mb-3 text-xs">
       <span class="badge badge-sm badge-ghost">{{ requirementLayerName('system') }} {{ sysreqs.length }}</span>
       <span class="badge badge-sm badge-ghost">{{ t('fd.statRepos', { n: sysreqGroups.length }) }}</span>
     </div>

@@ -77,7 +77,7 @@ describe('AcceptanceTab', () => {
   it('sharded matrix: repo groups, per-shard coverage/fail rows, stats bar, entry summary, AI conclusion', () => {
     const { w } = mountTab(SHARDED)
     // stats bar
-    const stats = w.find('.flex.flex-wrap.gap-1\\.5')
+    const stats = w.find('.flex.flex-wrap.gap-2')
     expect(stats.text()).toContain('系统需求 3')
     expect(stats.text()).toContain('已覆盖 2')
     expect(stats.text()).toContain('未覆盖 1')

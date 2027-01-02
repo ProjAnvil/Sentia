@@ -1,42 +1,72 @@
 <template>
-  <div>
-    <!-- First-load skeleton: stat-card area + placeholders for resource/process metric cards below -->
+  <!-- One 12-column grid for the page. Every section spans the full row; inner
+       groups use the same 12-column grid so no row mixes two grid systems. -->
+  <div class="grid grid-cols-12 gap-4 lg:gap-6">
+    <!-- First-load skeleton: stat-card area + placeholders for the metric groups below -->
     <template v-if="loading">
-      <PageSkeleton variant="cards" :count="8" />
-      <div class="grid md:grid-cols-2 gap-3 mt-4">
-        <PageSkeleton variant="cards" :count="3" />
-        <PageSkeleton variant="cards" :count="3" />
+      <div class="col-span-12"><PageSkeleton variant="cards" :count="8" /></div>
+      <div class="col-span-12 grid grid-cols-12 gap-3">
+        <div class="col-span-12 md:col-span-6"><PageSkeleton variant="cards" :count="3" /></div>
+        <div class="col-span-12 md:col-span-6"><PageSkeleton variant="cards" :count="3" /></div>
       </div>
     </template>
 
-    <ErrorState v-else-if="error" :error="error" :title="t('dash.loadFailed')" @retry="reload" />
+    <div v-else-if="error" class="col-span-12">
+      <ErrorState :error="error" :title="t('dash.loadFailed')" @retry="reload" />
+    </div>
 
     <template v-else>
+      <!-- Core data first: the headline counters and the single primary action stay
+           inside the first viewport on desktop. -->
+      <section class="col-span-12">
+        <div class="grid grid-cols-12 gap-3">
+          <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="col-span-12 sm:col-span-6 lg:col-span-3 xl:col-span-2">
+            <div class="stat bg-base-100 shadow-sm rounded-lg h-full p-4">
+              <div class="stat-title text-xs text-left">{{ featureStateName(String(k)) }}</div>
+              <div class="stat-value text-2xl font-semibold text-right tabular-nums">{{ v }}</div>
+            </div>
+          </div>
+          <div class="col-span-12 sm:col-span-6 lg:col-span-3 xl:col-span-2">
+            <div class="stat bg-base-100 shadow-sm rounded-lg h-full p-4">
+              <div class="stat-title text-xs text-left">{{ t('stats.featureTotal') }}</div>
+              <div class="stat-value text-2xl font-semibold text-right tabular-nums">{{ stats.feature_total || 0 }}</div>
+            </div>
+          </div>
+        </div>
+        <!-- Single primary action, at the bottom-right end of the core-data block -->
+        <div class="flex justify-end mt-3">
+          <button
+            class="btn btn-primary btn-sm min-h-10"
+            @click="router.push('/features/new')"
+          >{{ t('feat.create') }}</button>
+        </div>
+      </section>
+
       <!-- First-use guide -->
-      <div v-if="onboarding && !onboarding.done" class="card bg-gradient-to-br from-primary/10 to-base-100 shadow-sm mb-4">
-        <div class="card-body p-5">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <h3 class="font-bold">{{ t('dash.welcomeTitle') }}</h3>
+      <section v-if="onboarding && !onboarding.done" class="col-span-12 card bg-base-100 shadow-sm">
+        <div class="card-body p-4">
+          <div class="flex items-center justify-between flex-wrap gap-3">
+            <h3 class="text-base font-semibold">{{ t('dash.welcomeTitle') }}</h3>
             <span class="text-xs text-base-content/50">{{ t('dash.welcomeHint') }}</span>
           </div>
-          <ul class="mt-3 space-y-2">
-            <li v-for="(s, i) in onboarding.steps" :key="s.key" class="flex items-center gap-3">
+          <ul class="mt-3 flex flex-col gap-3">
+            <li v-for="(s, i) in onboarding.steps" :key="s.key" class="flex items-center gap-3 flex-wrap">
               <span
                 class="w-6 h-6 rounded-full flex items-center justify-center text-xs shrink-0"
                 :class="s.done ? 'bg-success text-success-content' : 'bg-base-300 text-base-content/60'"
               >{{ s.done ? '✓' : Number(i) + 1 }}</span>
               <span class="text-sm" :class="s.done ? 'line-through text-base-content/40' : ''">{{ s.label }}</span>
               <span v-if="s.optional" class="badge badge-xs badge-ghost">{{ t('dash.optional') }}</span>
-              <router-link v-if="!s.done" :to="s.route" class="btn btn-xs btn-outline ml-auto">{{ t('dash.goSetup') }}</router-link>
+              <router-link v-if="!s.done" :to="s.route" class="btn btn-sm btn-outline ml-auto min-h-10">{{ t('dash.goSetup') }}</router-link>
             </li>
           </ul>
         </div>
-      </div>
+      </section>
 
       <!-- Agent-tools leftover #3: assistance requests routed to me from chat permission cards -->
-      <div v-if="assistNotes.length" class="card bg-base-100 shadow-sm mb-4">
-        <div class="card-body p-5">
-          <h3 class="font-bold">{{ t('dash.assistTitle', { n: assistNotes.length }) }}</h3>
+      <section v-if="assistNotes.length" class="col-span-12 card bg-base-100 shadow-sm">
+        <div class="card-body p-4">
+          <h3 class="text-base font-semibold">{{ t('dash.assistTitle', { n: assistNotes.length }) }}</h3>
           <div
             v-for="n in assistNotes"
             :key="n.id"
@@ -46,16 +76,16 @@
             <span>{{ t('dash.assistFrom', { name: n.from_user }) }}</span>
             <code class="text-xs">{{ JSON.parse(n.payload_json || '{}').action }}</code>
             <span v-if="JSON.parse(n.payload_json || '{}').message" class="text-base-content/60">{{ JSON.parse(n.payload_json).message }}</span>
-            <button class="btn btn-xs btn-ghost ml-auto" data-testid="assist-read" @click="readAssist(n)">{{ t('dash.assistRead') }}</button>
+            <button class="btn btn-sm btn-ghost ml-auto min-h-10" data-testid="assist-read" @click="readAssist(n)">{{ t('dash.assistRead') }}</button>
           </div>
         </div>
-      </div>
+      </section>
 
       <!-- C3: gate approvals awaiting me (zero pending renders nothing; 30s visibility-aware polling) -->
-      <div v-if="pending.length" class="card bg-base-100 shadow-sm mb-4">
-        <div class="card-body p-5">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <h3 class="font-bold">{{ t('dash.pendingTitle', { n: pending.length }) }}</h3>
+      <section v-if="pending.length" class="col-span-12 card bg-base-100 shadow-sm">
+        <div class="card-body p-4">
+          <div class="flex items-center justify-between flex-wrap gap-3">
+            <h3 class="text-base font-semibold">{{ t('dash.pendingTitle', { n: pending.length }) }}</h3>
             <span class="text-xs text-base-content/50">{{ t('dash.pendingRefresh') }}</span>
           </div>
           <!-- Degraded banner (reuses base semantics, compact) -->
@@ -79,21 +109,21 @@
               <span class="text-base-content/60">{{ p.title }}</span>
               <span v-for="r in (p.repos || []).slice(0, 2)" :key="r" class="badge badge-ghost badge-xs">{{ r }}</span>
               <span v-if="(p.repos || []).length > 2" class="badge badge-ghost badge-xs">+{{ p.repos.length - 2 }}</span>
-              <span class="text-xs" :class="waitOverdue(p.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
+              <span class="text-xs tabular-nums" :class="waitOverdue(p.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
                 {{ t('dash.waited', { dur: fmtWaitSeconds(p.waiting_seconds) }) }}{{ waitOverdue(p.waiting_seconds) ? t('dash.waitOverdue') : '' }}
               </span>
-              <button class="btn btn-xs btn-primary ml-auto" @click="goPending(p)">{{ t('dash.goHandle') }}</button>
+              <button class="btn btn-sm btn-primary btn-outline ml-auto min-h-10" @click="goPending(p)">{{ t('dash.goHandle') }}</button>
             </div>
           </template>
         </div>
-      </div>
+      </section>
 
       <!-- Supervision queue: AI outputs waiting for a human decision (deliveries, design
            versions, defect drafts). Rendered only when something waits. -->
-      <div v-if="supervisedTotal" class="card bg-base-100 shadow-sm mb-4" data-testid="supervision-card">
-        <div class="card-body p-5">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <h3 class="font-bold">{{ t('dash.supervisionTitle', { n: supervisedTotal }) }}</h3>
+      <section v-if="supervisedTotal" class="col-span-12 card bg-base-100 shadow-sm" data-testid="supervision-card">
+        <div class="card-body p-4">
+          <div class="flex items-center justify-between flex-wrap gap-3">
+            <h3 class="text-base font-semibold">{{ t('dash.supervisionTitle', { n: supervisedTotal }) }}</h3>
             <span class="text-xs text-base-content/50">{{ t('dash.pendingRefresh') }}</span>
           </div>
           <!-- Same polling source as the gate card: stale rows must not read as fresh. -->
@@ -108,10 +138,10 @@
             <span class="badge badge-sm badge-outline">{{ t('dash.svReview') }}</span>
             <button class="link link-primary" @click="goReview(r)">{{ r.feature_title }}</button>
             <span class="text-base-content/60">{{ r.pipeline_key }}</span>
-            <span class="text-xs" :class="waitOverdue(r.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
+            <span class="text-xs tabular-nums" :class="waitOverdue(r.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
               {{ t('dash.waited', { dur: fmtWaitSeconds(r.waiting_seconds) }) }}{{ waitOverdue(r.waiting_seconds) ? t('dash.waitOverdue') : '' }}
             </span>
-            <button class="btn btn-xs btn-primary ml-auto" @click="goReview(r)">{{ t('dash.goHandle') }}</button>
+            <button class="btn btn-sm btn-primary btn-outline ml-auto min-h-10" @click="goReview(r)">{{ t('dash.goHandle') }}</button>
           </div>
           <div
             v-for="d in designs"
@@ -121,7 +151,7 @@
             <span class="badge badge-sm badge-outline">{{ t('dash.svDesign') }}</span>
             <button class="link link-primary" @click="goDesign(d)">{{ d.title }}</button>
             <span class="text-base-content/60">{{ d.kind }} · v{{ d.version }}</span>
-            <button class="btn btn-xs btn-primary ml-auto" @click="goDesign(d)">{{ t('dash.goHandle') }}</button>
+            <button class="btn btn-sm btn-primary btn-outline ml-auto min-h-10" @click="goDesign(d)">{{ t('dash.goHandle') }}</button>
           </div>
           <div
             v-for="d in defectDrafts"
@@ -131,70 +161,63 @@
             <span class="badge badge-sm badge-outline">{{ t('dash.svDefectDraft') }}</span>
             <button class="link link-primary" @click="goDraft(d)">{{ d.title }}</button>
             <span class="text-base-content/60">{{ d.feature_title }}</span>
-            <span class="text-xs" :class="waitOverdue(d.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
+            <span class="text-xs tabular-nums" :class="waitOverdue(d.waiting_seconds) ? 'text-error font-medium' : 'text-base-content/50'">
               {{ t('dash.waited', { dur: fmtWaitSeconds(d.waiting_seconds) }) }}{{ waitOverdue(d.waiting_seconds) ? t('dash.waitOverdue') : '' }}
             </span>
-            <button class="btn btn-xs btn-primary ml-auto" @click="goDraft(d)">{{ t('dash.goHandle') }}</button>
+            <button class="btn btn-sm btn-primary btn-outline ml-auto min-h-10" @click="goDraft(d)">{{ t('dash.goHandle') }}</button>
           </div>
         </div>
-      </div>
+      </section>
 
-      <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-        <div v-for="(v, k) in stats.features_by_state || {}" :key="k" class="stat bg-base-100 shadow-sm place-items-center">
-          <div class="stat-title text-xs">{{ featureStateName(String(k)) }}</div>
-          <div class="stat-value text-2xl text-primary">{{ v }}</div>
-        </div>
-        <div class="stat bg-base-100 shadow-sm place-items-center">
-          <div class="stat-title text-xs">{{ t('stats.featureTotal') }}</div>
-          <div class="stat-value text-2xl text-primary">{{ stats.feature_total || 0 }}</div>
-        </div>
-      </div>
-
-      <div class="grid md:grid-cols-2 gap-3 mt-4">
-        <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-4">
-            <p>{{ t('dash.repoCount', { n: stats.repo_count || 0 }) }}</p>
-            <p>{{ t('dash.apiCount', { n: stats.api_count || 0 }) }}</p>
-            <p>{{ t('dash.probeCount', { n: stats.probe_count || 0 }) }}</p>
-          </div>
-        </div>
-        <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-4">
-            <p>{{ t('dash.releasedCount', { n: stats.cycle?.released || 0 }) }}</p>
-            <p>{{ t('dash.avgCycleDays', { n: fmtDays(stats.cycle?.avg_cycle_days) }) }}</p>
-            <p class="text-xs text-base-content/50">{{ t('dash.northStar') }}</p>
-          </div>
-        </div>
-      </div>
-
-      <h4 class="font-semibold mt-6 mb-2">{{ t('dash.processTitle') }}</h4>
-      <div class="grid md:grid-cols-3 gap-3">
-        <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-4 text-center">
-            <div class="text-2xl font-bold text-primary">{{ (stats.process?.gate_pass_rate ?? 0).toFixed(0) }}%</div>
-            <div class="text-xs text-base-content/60">{{ t('dash.gatePassRate', { approved: stats.process?.gate_approves || 0, total: (stats.process?.gate_approves || 0) + (stats.process?.gate_rejects || 0) }) }}</div>
-          </div>
-        </div>
-        <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-4 text-center">
-            <div class="text-2xl font-bold">{{ latestMonthCount }}</div>
-            <div class="text-xs text-base-content/60">{{ t('dash.monthlyWorkflows') }}</div>
-          </div>
-        </div>
-        <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-4 text-center">
-            <div class="text-2xl font-bold">{{ stats.process?.chatbot_weekly_active || 0 }}</div>
-            <div class="text-xs text-base-content/60">{{ t('dash.chatbotWeekly') }}</div>
-          </div>
-        </div>
-      </div>
-      <div v-if="(stats.process?.workflows_done_months || []).length" class="card bg-base-100 shadow-sm mt-3">
+      <!-- Resource + cycle metrics: one card, two 12-column halves split by a hairline -->
+      <section class="col-span-12 card bg-base-100 shadow-sm">
         <div class="card-body p-4">
-          <p v-for="m in stats.process.workflows_done_months" :key="m.month" class="text-sm">
-            {{ t('dash.monthWorkflow', { month: m.month, count: m.count }) }}
-          </p>
+          <div class="grid grid-cols-12 gap-4">
+            <div class="col-span-12 lg:col-span-6 flex flex-col gap-2">
+              <p>{{ t('dash.repoCount', { n: stats.repo_count || 0 }) }}</p>
+              <p>{{ t('dash.apiCount', { n: stats.api_count || 0 }) }}</p>
+              <p>{{ t('dash.probeCount', { n: stats.probe_count || 0 }) }}</p>
+            </div>
+            <div class="col-span-12 lg:col-span-6 flex flex-col gap-2 lg:border-l lg:border-base-200 lg:pl-6">
+              <p>{{ t('dash.releasedCount', { n: stats.cycle?.released || 0 }) }}</p>
+              <p>{{ t('dash.avgCycleDays', { n: fmtDays(stats.cycle?.avg_cycle_days) }) }}</p>
+              <p class="text-xs text-base-content/50 max-w-[65ch] leading-relaxed">{{ t('dash.northStar') }}</p>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
+
+      <!-- Process metrics: one heading level below the page sections, three equal cells -->
+      <section class="col-span-12 mt-8">
+        <h3 class="text-lg font-semibold mb-3">{{ t('dash.processTitle') }}</h3>
+        <div class="grid grid-cols-12 gap-3">
+          <div class="col-span-12 md:col-span-4 card bg-base-100 shadow-sm">
+            <div class="card-body p-4 text-left">
+              <div class="text-2xl font-semibold text-right tabular-nums">{{ (stats.process?.gate_pass_rate ?? 0).toFixed(0) }}%</div>
+              <div class="text-xs text-base-content/60">{{ t('dash.gatePassRate', { approved: stats.process?.gate_approves || 0, total: (stats.process?.gate_approves || 0) + (stats.process?.gate_rejects || 0) }) }}</div>
+            </div>
+          </div>
+          <div class="col-span-12 md:col-span-4 card bg-base-100 shadow-sm">
+            <div class="card-body p-4 text-left">
+              <div class="text-2xl font-semibold text-right tabular-nums">{{ latestMonthCount }}</div>
+              <div class="text-xs text-base-content/60">{{ t('dash.monthlyWorkflows') }}</div>
+            </div>
+          </div>
+          <div class="col-span-12 md:col-span-4 card bg-base-100 shadow-sm">
+            <div class="card-body p-4 text-left">
+              <div class="text-2xl font-semibold text-right tabular-nums">{{ stats.process?.chatbot_weekly_active || 0 }}</div>
+              <div class="text-xs text-base-content/60">{{ t('dash.chatbotWeekly') }}</div>
+            </div>
+          </div>
+        </div>
+        <div v-if="(stats.process?.workflows_done_months || []).length" class="card bg-base-100 shadow-sm mt-3">
+          <div class="card-body p-4">
+            <p v-for="m in stats.process.workflows_done_months" :key="m.month" class="text-sm max-w-[65ch] leading-relaxed">
+              {{ t('dash.monthWorkflow', { month: m.month, count: m.count }) }}
+            </p>
+          </div>
+        </div>
+      </section>
     </template>
   </div>
 </template>

@@ -20,7 +20,7 @@
       <!-- Header card: key (copyable) + name + project + URL + counts + write actions.
            Edit/delete live here only — the list page has no per-row actions. -->
       <div class="card bg-base-100 shadow-sm mb-4">
-        <div class="card-body p-5 gap-3">
+        <div class="card-body p-4 gap-3">
           <div class="flex items-center gap-2 flex-wrap min-w-0">
             <button
               class="badge badge-ghost badge-sm font-mono cursor-pointer"
@@ -167,7 +167,7 @@
     <!-- Edit form: reuse the list's register/edit contract (useForm + AppModal + FolderPicker).
          The token is never sent back in clear text; leaving it empty keeps the stored value. -->
     <AppModal :open="editDlg" :title="t('repoDetail.editTitle')" max-w="max-w-xl" @close="editDlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('repo.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('repo.colProject') }}</legend>
@@ -203,7 +203,7 @@
           <legend class="fieldset-legend">{{ t('repoDetail.tokenLegend') }}</legend>
           <input v-model="form.token" type="password" class="input input-bordered w-full" :placeholder="t('repoDetail.tokenPh')" />
         </fieldset>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('repoDetail.branchLegend') }}</legend>
             <input v-model="form.branch_strategy" class="input input-bordered w-full" placeholder="trunk-based / gitflow" />

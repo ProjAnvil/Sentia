@@ -6,7 +6,7 @@
     <!-- ① Left: sessions. Tool permissions are admin-owned in Settings → Chat Settings. -->
     <aside class="chat-sidebar" :aria-label="t('chat.sessionSelect')">
       <div class="chat-sidebar-header">
-        <button type="button" class="btn btn-primary btn-sm" @click="newSession">{{ t('chat.newSession') }}</button>
+        <button type="button" class="btn btn-primary btn-sm btn-outline min-h-10" @click="newSession">{{ t('chat.newSession') }}</button>
         <!-- <1024: the sidebar collapses into this top toolbar (same openSession handler) -->
         <select
           v-model.number="currentSession"
@@ -41,7 +41,7 @@
       :inert="overlayOpen || undefined"
       :aria-hidden="overlayOpen ? 'true' : undefined"
     >
-      <div v-if="opening" class="flex-1 overflow-y-auto p-4 space-y-4" role="status" :aria-label="t('chat.loadingAria')">
+      <div v-if="opening" class="flex flex-col flex-1 overflow-y-auto p-4 gap-4" role="status" :aria-label="t('chat.loadingAria')">
         <div class="chat chat-start"><div class="chat-bubble bg-base-200 skeleton h-10 w-3/5"></div></div>
         <div class="chat chat-end"><div class="chat-bubble bg-base-200 skeleton h-8 w-2/5"></div></div>
         <div class="chat chat-start"><div class="chat-bubble bg-base-200 skeleton h-12 w-2/3"></div></div>
@@ -55,13 +55,13 @@
       <div
         v-else
         ref="msgBox"
-        class="chat-log flex-1 overflow-y-auto p-4 space-y-4 relative"
+        class="flex flex-col chat-log flex-1 overflow-y-auto p-4 gap-4 relative"
         role="log"
         aria-live="polite"
         :aria-label="streaming ? t('chat.streamingAria') : undefined"
         @scroll="onScroll"
       >
-        <div v-if="!messages.length" class="chat-empty py-16 px-4">
+        <div v-if="!messages.length" class="chat-empty py-12 px-4">
           <p class="chat-fs-18 font-semibold">{{ t('chat.emptyTitle') }}</p>
           <p class="chat-fs-13 mt-1">{{ t('chat.emptyHint') }}</p>
         </div>
@@ -114,8 +114,8 @@
           </template>
           <template v-else>
             <div class="chat-bubble chat-user-bubble max-w-[80%] whitespace-pre-wrap chat-fs-14">{{ m.content }}</div>
-            <div v-if="m.attachments?.length" class="flex flex-wrap gap-1 justify-end mt-0.5">
-              <span v-for="a in m.attachments" :key="a.id" class="badge badge-sm badge-ghost gap-1">
+            <div v-if="m.attachments?.length" class="flex flex-wrap gap-2 justify-end mt-0.5">
+              <span v-for="a in m.attachments" :key="a.id" class="badge badge-sm badge-ghost gap-2">
                 <Icon name="paperclip" :size="12" />{{ a.name }}
               </span>
             </div>
@@ -134,8 +134,8 @@
       </div>
       <div class="chat-composer">
         <div class="chat-composer-toolbar" data-testid="chat-composer-toolbar">
-          <div v-if="pendingAttachments.length" class="flex flex-wrap gap-1 chat-composer-chips">
-            <span v-for="a in pendingAttachments" :key="a.id" class="badge badge-sm gap-1" data-testid="chat-attach-chip">
+          <div v-if="pendingAttachments.length" class="flex flex-wrap gap-2 chat-composer-chips">
+            <span v-for="a in pendingAttachments" :key="a.id" class="badge badge-sm gap-2" data-testid="chat-attach-chip">
               <Icon name="paperclip" :size="12" />{{ a.name }}
               <button type="button" class="btn btn-ghost btn-xs" :aria-label="t('chat.attachRemove')" @click="pendingAttachments = pendingAttachments.filter((x) => x.id !== a.id)">
                 <Icon name="x" :size="12" />
@@ -175,7 +175,7 @@
             :disabled="!canChat"
             @keydown.enter.exact.prevent="onEnterKey"
           ></textarea>
-          <div class="flex flex-col gap-1">
+          <div class="flex flex-col gap-2">
             <DeniedButton
               class="btn btn-primary"
               :denied="!canChat"
@@ -254,7 +254,7 @@
             @open-source="openEvidence"
             @jump="jump"
           />
-          <div v-else-if="drawerTab === 'impacts'" class="p-2 space-y-1">
+          <div v-else-if="drawerTab === 'impacts'" class="flex flex-col p-2 gap-2">
             <p v-if="!allImpacts.length" class="chat-fs-13 chat-muted py-4 text-center">{{ t('chat.impactsEmpty') }}</p>
             <button
               v-for="(it, k) in allImpacts"
@@ -270,15 +270,15 @@
               <span class="badge badge-ghost badge-xs shrink-0">{{ it.depth }}</span>
             </button>
           </div>
-          <div v-else class="p-3 space-y-3">
+          <div v-else class="flex flex-col p-3 gap-3">
             <div class="chat-memory-card">
-              <h4 class="chat-fs-12 chat-muted font-semibold">{{ t('chat.memorySummaryTitle') }}</h4>
+              <h4 class="text-sm font-semibold">{{ t('chat.memorySummaryTitle') }}</h4>
               <p v-if="sessionSummary" class="chat-fs-13 whitespace-pre-wrap" data-testid="memory-summary">{{ sessionSummary }}</p>
               <p v-else class="chat-fs-13 chat-muted">{{ t('chat.memoryEmpty') }}</p>
             </div>
             <div>
-              <h4 class="chat-fs-12 chat-muted font-semibold mb-1">{{ t('chat.recentMessages') }}</h4>
-              <ul class="space-y-1">
+              <h4 class="text-sm font-semibold mb-1">{{ t('chat.recentMessages') }}</h4>
+              <ul class="flex flex-col gap-2">
                 <li v-for="(m, i) in recentMessages" :key="i" class="chat-fs-13 flex gap-2 items-start">
                   <span class="badge badge-xs shrink-0" :class="m.role === 'user' ? 'badge-primary' : 'badge-ghost'">{{ m.role }}</span>
                   <span class="line-clamp-2 chat-muted">{{ m.content }}</span>

@@ -29,8 +29,8 @@
         <button role="tab" class="tab" :class="{ 'tab-active': mobilePane === 'structure' }" :aria-selected="mobilePane === 'structure'" :tabindex="mobilePane === 'structure' ? 0 : -1" @click="mobilePane = 'structure'">{{ t('org.mobileStructure') }}</button>
       </div>
 
-      <div class="min-w-0" :class="isDesktop && canOrg ? 'grid lg:grid-cols-[minmax(320px,5fr)_7fr] gap-4' : ''">
-        <section v-if="canOrg" v-show="isDesktop || mobilePane === 'members'" class="min-w-0 min-h-0 lg:max-h-[calc(100dvh-10.5rem)] flex flex-col">
+      <div class="min-w-0" :class="isDesktop && canOrg ? 'grid grid-cols-12 gap-4' : ''">
+        <section v-if="canOrg" v-show="isDesktop || mobilePane === 'members'" class="min-w-0 lg:col-span-5 min-h-0 lg:max-h-[calc(100dvh-10.5rem)] flex flex-col">
           <MembersPane
             :users="users"
             :loading="usersLoading"
@@ -55,7 +55,7 @@
           />
         </section>
 
-        <section v-show="isDesktop || mobilePane === 'structure' || !canOrg" class="min-w-0 min-h-0 lg:max-h-[calc(100dvh-10.5rem)] flex flex-col">
+        <section v-show="isDesktop || mobilePane === 'structure' || !canOrg" class="min-w-0 lg:col-span-7 min-h-0 lg:max-h-[calc(100dvh-10.5rem)] flex flex-col">
           <div
             class="card bg-base-100 shadow-sm flex flex-col min-h-0 flex-1 transition-shadow"
             :class="dragUserId != null ? 'ring-1 ring-primary/30' : ''"
@@ -68,7 +68,7 @@
                    but hold no org:write — the badge says "look, don't edit" instead of a
                    page of grayed buttons with no explanation -->
               <span v-if="!canOrg" class="badge badge-ghost badge-xs shrink-0" data-testid="org-readonly-badge">{{ t('org.readonlyBadge') }}</span>
-              <div class="flex items-center gap-1.5 min-w-0" data-testid="org-lead-legend">
+              <div class="flex items-center gap-2 min-w-0" data-testid="org-lead-legend">
                 <span class="badge badge-primary badge-soft badge-xs shrink-0">{{ t('org.legendLead') }}</span>
                 <span class="text-xs text-base-content/60 truncate">{{ t('org.legendText') }}</span>
               </div>
@@ -85,11 +85,11 @@
                 <div v-for="i in 4" :key="i" class="skeleton h-8 w-full"></div>
               </div>
               <ErrorState v-else-if="error" :error="error" @retry="reload" />
-              <div v-else-if="!tree.length" class="text-center py-10" data-testid="org-tree-empty">
+              <div v-else-if="!tree.length" class="text-center py-8" data-testid="org-tree-empty">
                 <div class="text-sm text-base-content/50 mb-1">{{ t('org.emptyTree') }}</div>
                 <div class="text-xs text-base-content/40 mb-4">{{ t('org.emptyTreeHint') }}</div>
                 <DeniedButton
-                  class="btn btn-primary btn-sm"
+                  class="btn btn-primary btn-sm btn-outline min-h-10"
                   :denied="!canOrg"
                   :denied-reason="orgDeniedText"
                   data-testid="org-tree-empty-create"
@@ -113,7 +113,7 @@
           <button class="btn btn-ghost btn-xs btn-square" :aria-label="t('common.close')" @click="pickUser = null">✕</button>
         </div>
         <div class="text-xs text-base-content/50">{{ t('org.pickNodeTitle') }}</div>
-        <ul class="menu menu-sm flex-nowrap p-0 gap-0.5 overflow-y-auto">
+        <ul class="menu menu-sm flex-nowrap p-0 gap-2 overflow-y-auto">
           <li v-if="!flatNodes.length"><span class="text-xs text-base-content/40">{{ t('org.emptyTree') }}</span></li>
           <li v-for="n in flatNodes" :key="n.id">
             <button
@@ -141,11 +141,11 @@
     <fieldset class="fieldset">
       <legend class="fieldset-legend">{{ t('org.typeLabel') }}</legend>
       <div class="flex gap-3">
-        <label class="label cursor-pointer gap-1.5">
+        <label class="label cursor-pointer gap-2">
           <input v-model="createDlg.type" type="radio" class="radio radio-sm" value="department" data-testid="org-create-type-department" />
           <span class="label-text text-sm">{{ t('org.typeDepartment') }}</span>
         </label>
-        <label class="label cursor-pointer gap-1.5">
+        <label class="label cursor-pointer gap-2">
           <input v-model="createDlg.type" type="radio" class="radio radio-sm" value="group" data-testid="org-create-type-group" />
           <span class="label-text text-sm">{{ t('org.typeGroup') }}</span>
         </label>
@@ -182,7 +182,7 @@
        the "(as root)" entry sends parent_id 0 -->
   <AppModal :open="moveDlg.open" :title="moveDlg.node ? t('org.moveTitle', { name: moveDlg.node.name }) : ''" data-testid="org-move-modal" @close="moveDlg.open = false">
     <p class="text-xs text-base-content/50 -mt-1 mb-2">{{ t('org.moveHint') }}</p>
-    <div class="max-h-72 overflow-y-auto rounded border border-base-200 p-2 flex flex-col gap-0.5" role="radiogroup" :aria-label="t('org.parentLabel')">
+    <div class="max-h-72 overflow-y-auto rounded border border-base-200 p-2 flex flex-col gap-2" role="radiogroup" :aria-label="t('org.parentLabel')">
       <label class="label cursor-pointer justify-start gap-2 py-1">
         <input v-model="moveDlg.target" type="radio" class="radio radio-sm" :value="ROOT_TARGET" data-testid="org-move-target-root" />
         <span class="label-text text-sm">{{ t('org.moveRoot') }}</span>
@@ -206,7 +206,7 @@
        default, manual password in an advanced fold; success reveals the plaintext
        exactly once before the modal closes. -->
   <AppModal :open="inviteDlg" :title="t('org.invite')" data-testid="org-invite-modal" @close="closeInvite">
-    <div v-if="!createdCred" class="space-y-3">
+    <div v-if="!createdCred" class="flex flex-col gap-3">
       <p class="text-xs text-base-content/40 -mt-2">{{ t('org.requiredHint') }}</p>
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('org.email') }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -252,7 +252,7 @@
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('org.groups') }}</legend>
         <div class="flex gap-3 flex-wrap">
-          <label v-for="g in groupNames" :key="g" class="label cursor-pointer gap-1">
+          <label v-for="g in groupNames" :key="g" class="label cursor-pointer gap-2">
             <input v-model="inviteForm.groups" type="checkbox" class="checkbox checkbox-sm" :value="g" />
             <span class="label-text text-sm">{{ g }}</span>
           </label>
@@ -261,7 +261,7 @@
     </div>
 
     <!-- created state: the generated credentials show exactly once here -->
-    <div v-else class="space-y-3" data-testid="org-invite-created">
+    <div v-else class="flex flex-col gap-3" data-testid="org-invite-created">
       <div role="status" class="alert alert-success text-sm">
         <span>{{ t('org.inviteCreatedHint') }}</span>
       </div>

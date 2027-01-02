@@ -158,7 +158,7 @@ function showImpact(type: string, id: number) {
 
 <template>
   <div class="card bg-base-100 shadow-sm">
-    <div class="card-body p-5">
+    <div class="card-body p-4">
       <div class="flex items-center gap-2 flex-wrap">
         <h3 class="text-lg font-bold"><KeyBadge class="align-middle">{{ feature.key }}</KeyBadge> {{ feature.title }}</h3>
         <StatusBadge :name="featureStateName(feature.state)" :cls="featureStateBadgeClass(feature.state)" />
@@ -205,8 +205,8 @@ function showImpact(type: string, id: number) {
       <!-- Microservice declaration area (§9.2): PRD-level feature_repos declarations ∪ entry-level requirement_repos inference -->
       <div class="flex items-start gap-2 mt-3 flex-wrap">
         <span class="text-xs text-base-content/50 mt-1.5 shrink-0" :title="t('fd.microTitle')">{{ t('fd.microservice') }}</span>
-        <div class="flex flex-wrap gap-1.5 items-center">
-          <span v-for="m in microRepos" :key="m.repo_id" class="flex items-center gap-1">
+        <div class="flex flex-wrap gap-2 items-center">
+          <span v-for="m in microRepos" :key="m.repo_id" class="flex items-center gap-2">
             <button
               class="badge badge-outline badge-sm hover:badge-primary"
               :title="t('fd.viewRepo', { name: m.repo_name }) + ' · ' + repoSourceName(m.declared && m.derived ? 'declared' : m.declared ? 'declared' : 'derived') + (m.declared && m.derived ? '+' + repoSourceName('derived') : '')"

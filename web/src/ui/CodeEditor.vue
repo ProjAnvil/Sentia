@@ -9,7 +9,7 @@
     :style="fill ? undefined : { height }"
   >
     <template v-if="state === 'loading'">
-      <div class="flex flex-col gap-1.5 py-1" role="status" aria-label="Loading editor">
+      <div class="flex flex-col gap-2 py-1" role="status" aria-label="Loading editor">
         <div v-for="i in 8" :key="i" class="skeleton h-5 w-full"></div>
       </div>
     </template>

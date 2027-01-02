@@ -1,6 +1,6 @@
 <template>
   <div class="card bg-base-100 shadow-sm" data-testid="agent-auto-review-card">
-    <div class="card-body p-5">
+    <div class="card-body p-4">
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('settings.agentAutoReview.legend') }}</legend>
         <p class="text-xs text-base-content/50 mb-3">{{ t('settings.agentAutoReview.hint') }}</p>

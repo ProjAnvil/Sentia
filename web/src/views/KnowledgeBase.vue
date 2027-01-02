@@ -6,19 +6,19 @@
     <div v-else-if="!project.projectId" class="alert alert-info">{{ t('kb.manage.selectProject') }}</div>
 
     <template v-else>
-      <section class="card bg-base-100 shadow-sm" :aria-label="t('kb.manage.title')">
-        <div class="card-body p-4 gap-4">
+      <section :aria-label="t('kb.manage.title')">
+        <div class="p-4 flex flex-col gap-4">
           <div>
             <h2 class="text-base font-semibold">{{ t('kb.manage.title') }}</h2>
             <p class="text-xs text-base-content/50">{{ t('kb.manage.subtitle') }}</p>
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+          <div class="grid grid-cols-12 cols-1 lg:grid-cols-12 lg:cols-2 gap-4 items-start">
             <section class="card bg-base-200/40" :aria-label="t('kb.manage.listTitle')">
               <div class="card-body p-3 gap-2">
                 <h3 class="text-sm font-semibold">{{ t('kb.manage.listTitle') }}</h3>
                 <p v-if="!baseRows.length" class="text-xs text-base-content/50">{{ t('kb.manage.empty') }}</p>
-                <div v-else class="overflow-x-auto">
+                <div v-else class="overflow-x-auto table-card-rows">
                   <table class="table table-sm">
                     <thead>
                       <tr>
@@ -48,7 +48,7 @@
                         <td class="text-xs">{{ formatTime(statusFor(b).built_at) }}</td>
                         <td class="whitespace-nowrap">
                           <DeniedButton
-                            class="btn btn-primary btn-xs"
+                            class="btn btn-primary btn-outline btn-sm min-h-10"
                             :denied="!canKbWrite"
                             :denied-reason="writeDeniedText"
                             :disabled="kbBusy === b.id"
@@ -129,7 +129,7 @@
                 </div>
                 <p class="text-xs text-base-content/50">{{ t('kb.add.standaloneHint') }}</p>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="grid grid-cols-12 cols-1 sm:grid-cols-12 sm:cols-2 gap-2">
                   <fieldset class="fieldset">
                     <legend class="fieldset-legend">{{ t('kb.add.localPathLabel') }}</legend>
                     <input
@@ -195,7 +195,7 @@
                 <p class="text-xs">
                   {{ t('kb.status.summary', { ready: countByStatus('ready'), changed: countByStatus('has_updates'), failed: countByStatus('failed') }) }}
                 </p>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <div class="grid grid-cols-12 cols-1 md:grid-cols-12 md:cols-2 gap-2">
                   <div v-for="s in kbStatuses" :key="s.kb" class="text-xs rounded border border-base-200 p-2">
                     <div class="flex items-center gap-2">
                       <span class="font-medium truncate">{{ s.kb }}</span>
@@ -249,7 +249,7 @@
 
       <DetailPanel :open="detailOpen" :title="t('kb.manage.detailTitle', { name: detailBase?.name || '' })" @close="detailOpen = false">
         <template v-if="detailBase">
-          <dl class="grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
+          <dl class="grid grid-cols-12 cols-dl gap-y-2 text-sm">
             <dt class="text-base-content/50">{{ t('kb.manage.detailRoot') }}</dt><dd class="break-all">{{ detailBase.root }}</dd>
             <dt class="text-base-content/50">{{ t('kb.manage.detailIndexPath') }}</dt><dd class="break-all">{{ detailStatus.kb }} · #{{ detailBase.index_id }}</dd>
             <dt class="text-base-content/50">{{ t('kb.manage.detailRevision') }}</dt><dd>{{ detailStatus.chunks }} {{ t('kb.docUnit') }}</dd>
@@ -268,7 +268,7 @@
         @close="evidenceOpen = false"
       >
         <template v-if="evidenceBase">
-          <dl class="grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
+          <dl class="grid grid-cols-12 cols-dl gap-y-2 text-sm">
             <dt class="text-base-content/50">{{ t('kb.evidence.kb') }}</dt>
             <dd class="break-all">{{ evidenceBase.name }} <span class="badge badge-ghost badge-xs">{{ evidenceBase.origin }}</span></dd>
             <dt class="text-base-content/50">{{ t('kb.evidence.path') }}</dt>

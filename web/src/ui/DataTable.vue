@@ -31,11 +31,12 @@
         <div class="ml-auto"><slot name="toolbar"></slot></div>
       </div>
 
-      <div class="card bg-base-100 shadow-sm">
-        <!-- Horizontal scrolling lives inside the card (table scrolls when columns are many / screens are narrow); pages no longer wrap their own overflow-x-auto.
+      <div class="card bg-base-100 shadow-sm" :class="cardRows ? 'table-card-rows' : ''">
+        <!-- Horizontal scrolling lives inside the card (tables with fewer than 5 columns keep it on mobile);
+             wider tables render as card rows below md (see .table-card-rows in style.css).
              D6: the scrollable table wrapper is a labelled, keyboard-focusable region (applies in BOTH modes) -->
         <div class="overflow-x-auto" role="region" tabindex="0" :aria-label="regionLabel ?? t('table.regionAria')">
-          <table class="table table-zebra" :class="size === 'sm' ? 'table-sm' : ''">
+          <table ref="tableEl" class="table table-zebra" :class="size === 'sm' ? 'table-sm' : ''">
             <thead>
               <tr><slot name="columns"></slot></tr>
             </thead>
@@ -72,7 +73,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUpdated, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PageSkeleton from './PageSkeleton.vue'
 import ErrorState from './ErrorState.vue'
@@ -151,6 +152,25 @@ const emit = defineEmits<{
 }>()
 
 const isServer = computed(() => props.mode === 'server')
+// Mobile layout: tables with 5+ columns become card rows instead of a squeezed
+// horizontal table; narrower tables keep the horizontal-scroll region.
+const cardRows = computed(() => (props.columns ?? 4) >= 5)
+const tableEl = ref<HTMLTableElement>()
+// Card rows need a field name per cell; copy the header text onto each td as a
+// presentational attribute. Row DOM comes from the parent's #row slot, so this
+// runs after mount and after every update (no behavior or data changes).
+function syncCardLabels() {
+  if (!cardRows.value || !tableEl.value) return
+  const labels = [...(tableEl.value.tHead?.rows[0]?.cells ?? [])].map(c => c.textContent?.trim() || '')
+  for (const tr of tableEl.value.tBodies[0]?.rows ?? []) {
+    if (tr.cells.length === 1 && tr.cells[0].hasAttribute('colspan')) continue
+    ;[...tr.cells].forEach((td, i) => {
+      if (labels[i]) td.setAttribute('data-label', labels[i])
+    })
+  }
+}
+onMounted(syncCardLabels)
+onUpdated(syncCardLabels)
 
 // ---------- Search (useDebouncedSearch local mode) ----------
 const searchCfg = computed(() =>

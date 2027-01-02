@@ -22,17 +22,12 @@
       <!-- dismiss = hide only: polling, adoptability and the terminal reload keep running -->
       <button type="button" class="btn btn-ghost btn-xs ml-auto" :aria-label="t('designs.perceive.dismiss')" @click="emit('dismiss')">✕</button>
     </div>
-    <div class="flex flex-wrap gap-1 mt-1.5">
+    <div class="flex flex-wrap gap-2 mt-1.5">
       <span
         v-for="r in perRepo"
         :key="r.repo_id"
         class="badge badge-sm whitespace-nowrap"
-        :class="{
-          'badge-success badge-soft': r.status === 'done',
-          'badge-info': r.status === 'running',
-          'badge-ghost opacity-50': r.status === 'queued',
-          'badge-error': r.status === 'failed',
-        }"
+        :class="{ 'badge-success badge-soft': r.status === 'done', 'badge-info': 'running', 'badge-ghost opacity-50': 'queued', 'badge-error': 'failed', }"
         :role="r.status === 'failed' ? 'alert' : undefined"
         :title="r.status === 'failed' ? (r.error || r.name) : undefined"
       >
@@ -86,7 +81,7 @@
       <!-- Failure detail (role=alert): the failed repos with the backend copy as tooltips,
            plus the retry entry — it re-dispatches the failed subset only, appended into the
            same batch via the composable's retryFailed (spec §5.3). -->
-      <div v-if="failedCount > 0" class="flex flex-wrap items-center gap-1.5 mt-1.5" role="alert">
+      <div v-if="failedCount > 0" class="flex flex-wrap items-center gap-2 mt-1.5" role="alert">
         <span
           v-for="r in failedRepos"
           :key="r.repo_id"
@@ -112,7 +107,7 @@
              regex (e.g. /Confirm all \(\d+\)/ or the zh equivalent), never exact text. -->
         <button
           type="button"
-          class="btn btn-xs btn-primary"
+          class="btn btn-primary btn-outline btn-sm min-h-10"
           :disabled="confirming"
           :aria-label="t('designs.perceive.confirmAll', { n: draftCount })"
           @click="emit('confirmAll')"

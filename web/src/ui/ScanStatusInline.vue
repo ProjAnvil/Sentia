@@ -15,17 +15,13 @@
       <p class="text-xs text-base-content/50 mt-0.5">
         {{ state.phase === 'locked' ? t('scv.lockedWait') : (hint || t('repo.perceptionRunning')) }}
       </p>
-      <div v-if="pills" class="flex flex-wrap gap-1 mt-0.5">
+      <div v-if="pills" class="flex flex-wrap gap-2 mt-0.5">
         <span
           v-for="p in pills.list"
           :key="p.key"
           :data-testid="`repo-scan-stage-${repoId}-${p.key}`"
           class="badge badge-xs"
-          :class="{
-            'badge-success badge-soft': p.status === 'done',
-            'badge-info': p.status === 'current',
-            'badge-ghost opacity-40': p.status === 'pending',
-          }"
+          :class="{ 'badge-success badge-soft': p.status === 'done', 'badge-info': 'current', 'badge-ghost opacity-40': 'pending', }"
         >
           <span v-if="p.status === 'current'" class="loading loading-spinner loading-xs mr-0.5"></span>
           {{ labelOf(p.key) }}

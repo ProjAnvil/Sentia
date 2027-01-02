@@ -49,7 +49,7 @@
           v-for="r in repos"
           :key="r.id"
           type="button"
-          class="block w-full text-left text-sm px-3 py-1.5 hover:bg-base-200/60"
+          class="block w-full text-left text-sm px-3 py-2 hover:bg-base-200/60"
           @click="emit('dispatch', [r.id])"
         >{{ r.name }}</button>
       </div>

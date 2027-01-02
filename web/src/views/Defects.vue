@@ -98,7 +98,7 @@
 
     <!-- Create dialog (spec §11 MVP): title + severity + feature required; status/source are server-set (open/manual) -->
     <AppModal :open="dlg" :title="t('defect.create')" max-w="max-w-2xl" @close="dlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-1">{{ t('defect.requiredHint') }}</p>
 
         <fieldset class="fieldset">

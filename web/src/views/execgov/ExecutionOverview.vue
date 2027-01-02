@@ -13,7 +13,7 @@
       <div v-for="i in 4" :key="i" class="skeleton h-16 w-full"></div>
     </div>
     <template v-else>
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+      <div class="grid grid-cols-12 cols-1 sm:cols-2 lg:grid-cols-12 lg:cols-4 gap-2">
         <div class="stat bg-base-100 border border-base-300 rounded-lg p-3">
           <div class="stat-title text-xs">{{ t('execgovOverview.running') }}</div>
           <div class="stat-value text-2xl" data-testid="execgov-stat-running">{{ stats.running }}</div>
@@ -35,17 +35,17 @@
       <div class="card bg-base-100 shadow-sm" data-testid="execgov-dashboard">
         <div class="card-body p-4 gap-3">
           <h2 class="text-sm font-semibold">{{ t('execgovOverview.dashboard') }}</h2>
-          <div class="grid md:grid-cols-2 gap-4">
+          <div class="grid md:grid-cols-12 md:cols-2 gap-4">
             <div>
               <div class="flex gap-4 text-xs text-base-content/60 mb-2">
-                <span class="inline-flex items-center gap-1"><i class="w-2 h-2 rounded-sm bg-success"></i>{{ t('execgovOverview.success') }}</span>
-                <span class="inline-flex items-center gap-1"><i class="w-2 h-2 rounded-sm bg-error"></i>{{ t('execgovOverview.failed') }}</span>
+                <span class="inline-flex items-center gap-2"><i class="w-2 h-2 rounded-sm bg-success"></i>{{ t('execgovOverview.success') }}</span>
+                <span class="inline-flex items-center gap-2"><i class="w-2 h-2 rounded-sm bg-error"></i>{{ t('execgovOverview.failed') }}</span>
               </div>
-              <div class="flex items-end gap-1 h-20 border-b border-base-300">
+              <div class="flex items-end gap-2 h-20 border-b border-base-300">
                 <div
                   v-for="p in outcomes"
                   :key="p.date"
-                  class="flex-1 flex flex-col justify-end items-center gap-[2px] h-full"
+                  class="flex-1 flex flex-col justify-end items-center gap-2 h-full"
                   data-testid="execgov-outcome-bar"
                   :title="`${p.date}: ${p.success} / ${p.failed}`"
                 >
@@ -102,7 +102,7 @@
             <button type="button" class="btn btn-sm" data-testid="execgov-refresh" @click="load">{{ t('execgovOverview.refresh') }}</button>
           </div>
 
-          <div class="overflow-x-auto">
+          <div class="overflow-x-auto table-card-rows">
             <table class="table table-sm">
               <thead>
                 <tr>
@@ -136,7 +136,7 @@
                   <td class="text-xs">{{ format(run.last_progress_at) }}</td>
                   <td class="text-xs tabular-nums" :data-testid="`execgov-duration-${run.id}`">{{ formatDuration(run) }}</td>
                   <td class="text-xs">{{ run.termination_reason || '-' }}</td>
-                  <td class="flex gap-1">
+                  <td class="flex gap-2">
                     <button type="button" class="btn btn-ghost btn-xs" :data-testid="`execgov-events-${run.id}`" @click="openEvents(run)">
                       {{ t('execgovOverview.events') }}
                     </button>
@@ -160,7 +160,7 @@
       <div v-if="selected" class="card bg-base-100 shadow-sm" data-testid="execgov-events-panel">
         <div class="card-body p-4">
           <h2 class="text-sm font-semibold">{{ t('execgovOverview.events') }} · {{ selected.id }}</h2>
-          <ul class="text-xs font-mono space-y-1 max-h-64 overflow-y-auto">
+          <ul class="flex flex-col text-xs font-mono gap-2 max-h-64 overflow-y-auto">
             <li v-for="ev in events" :key="ev.seq" data-testid="execgov-event-row">
               [{{ ev.seq }}] {{ ev.type }} {{ ev.channel }} {{ ev.payload }}
             </li>

@@ -7,7 +7,7 @@
   <template v-else-if="shownDetail">
     <div class="flex items-center gap-2 flex-wrap text-xs mb-3">
       <span class="badge badge-ghost badge-xs">{{ shownDetail.type }}</span>
-      <code class="bg-base-200 rounded px-1.5 py-0.5">{{ shownDetail.method ? shownDetail.method + ' ' : '' }}{{ shownDetail.endpoint }}</code>
+      <code class="bg-base-200 rounded px-2 py-1">{{ shownDetail.method ? shownDetail.method + ' ' : '' }}{{ shownDetail.endpoint }}</code>
       <span v-if="shownDetail.note" class="text-base-content/60" :title="shownDetail.note">{{ shownDetail.note }}</span>
     </div>
 

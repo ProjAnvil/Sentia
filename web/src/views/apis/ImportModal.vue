@@ -12,9 +12,9 @@
     </ul>
 
     <!-- Step 1: choose file -->
-    <div v-if="step === 'select'" class="space-y-3">
+    <div v-if="step === 'select'" class="flex flex-col gap-3">
       <div>
-        <div class="flex flex-wrap gap-1.5">
+        <div class="flex flex-wrap gap-2">
           <span class="badge badge-ghost badge-sm">OpenAPI 3.x</span>
           <span class="badge badge-ghost badge-sm">Postman v2.x</span>
           <span class="badge badge-ghost badge-sm">Knot JSON</span>
@@ -29,7 +29,7 @@
     </div>
 
     <!-- Step 2: dryRun preview confirmation -->
-    <div v-else class="space-y-3">
+    <div v-else class="flex flex-col gap-3">
       <div class="flex items-center gap-2 min-w-0">
         <span class="truncate font-mono text-xs">{{ file?.name }}</span>
         <span v-if="preview" class="badge badge-primary badge-sm shrink-0">{{ preview.format }}</span>

@@ -1,7 +1,7 @@
 <template>
   <!-- Create / rename group (ADR 0003 light entry). e2e anchors: placeholder "如：订单服务", footer "创建" (exact), #err-gname. -->
   <AppModal :open="dlg" :title="groupEdit ? t('apis.renameTitle') : t('apis.createGroup')" @close="dlg = false">
-    <div class="space-y-3">
+    <div class="flex flex-col gap-3">
       <p class="text-xs text-base-content/40 -mt-2">{{ t('apis.requiredHint') }}</p>
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('apis.groupNameLegend') }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -23,7 +23,7 @@
             <button type="button" class="btn btn-outline btn-sm" @click="openRepoPicker">{{ t('apis.pickRepos') }}</button>
             <span v-if="groupRepoIds.length" class="text-xs text-base-content/60">{{ t('apis.pickedN', { n: groupRepoIds.length }) }}</span>
           </div>
-          <div v-if="pickedNames.length" class="flex flex-wrap gap-1 mt-2">
+          <div v-if="pickedNames.length" class="flex flex-wrap gap-2 mt-2">
             <span v-for="r in pickedNames" :key="r.id" class="badge badge-ghost badge-sm">{{ r.name }}</span>
           </div>
         </template>

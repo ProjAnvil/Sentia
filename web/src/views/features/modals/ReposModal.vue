@@ -45,7 +45,7 @@ async function saveRepos() {
   <!-- B2 attach adjustment (AppModal) -->
   <AppModal :open="open" :title="t('fd.repoDlgTitle')" @close="emit('close')">
     <p class="text-xs text-base-content/50 mb-3">{{ t('fd.repoDlgHint') }}</p>
-    <div class="space-y-2 max-h-64 overflow-y-auto">
+    <div class="flex flex-col gap-2 max-h-64 overflow-y-auto">
       <label v-for="r in allRepos" :key="r.id" class="flex items-center gap-2">
         <input v-model="repoPick" type="checkbox" class="checkbox checkbox-sm" :value="r.id" />
         <span class="text-sm">{{ r.name }}</span>

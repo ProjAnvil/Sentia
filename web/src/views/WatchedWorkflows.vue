@@ -2,20 +2,20 @@
   <div>
     <div class="flex flex-wrap items-end gap-2 mb-3">
       <div class="min-w-0">
-        <h2 class="text-xl font-bold">{{ t('watched.title') }}</h2>
+        <h2 class="text-lg font-bold">{{ t('watched.title') }}</h2>
         <p class="text-xs text-base-content/50 mt-1">{{ t('watched.subtitle') }}</p>
       </div>
       <button class="btn btn-sm btn-ghost ml-auto" @click="refresh">{{ t('watched.refresh') }}</button>
     </div>
 
-    <div v-if="loading" class="py-10 flex items-center justify-center gap-2" role="status">
+    <div v-if="loading" class="py-8 flex items-center justify-center gap-2" role="status">
       <span class="loading loading-spinner"></span><span class="text-sm text-base-content/50">{{ t('common.loading') }}</span>
     </div>
     <ErrorState v-else-if="error" :error="error" :title="t('watched.loadFailed')" @retry="reloadRuns" />
     <div v-else-if="!runs.length" class="alert alert-info text-sm">{{ t('watched.empty') }}</div>
-    <div v-else class="grid md:grid-cols-3 gap-3">
+    <div v-else class="grid md:grid-cols-12 md:cols-3 gap-3">
       <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-3 gap-1">
+        <div class="card-body p-3 gap-2">
           <button
             v-for="r in runs"
             :key="r.run_id"
@@ -43,8 +43,8 @@
           <!-- Followers: participants add/remove; followers only see the list -->
           <div class="mt-3" data-testid="watched-followers">
             <p class="text-xs font-semibold text-base-content/60 mb-1">{{ t('watched.followers') }}</p>
-            <div class="flex flex-wrap gap-1">
-              <span v-for="w in detail.watchers" :key="w.user_id" class="badge badge-sm badge-ghost gap-1">
+            <div class="flex flex-wrap gap-2">
+              <span v-for="w in detail.watchers" :key="w.user_id" class="badge badge-sm badge-ghost gap-2">
                 {{ w.user_name }}
                 <button
                   v-if="detail.permissions.can_manage_watchers"
@@ -61,7 +61,7 @@
                 <option :value="0">{{ t('watched.pickUser') }}</option>
                 <option v-for="c in candidates" :key="c.user_id" :value="c.user_id">{{ c.user_name }}</option>
               </select>
-              <button class="btn btn-sm btn-primary" data-testid="watched-add" @click="addWatcher">{{ t('watched.add') }}</button>
+              <button class="btn btn-sm btn-primary btn-outline min-h-10" data-testid="watched-add" @click="addWatcher">{{ t('watched.add') }}</button>
             </div>
           </div>
 

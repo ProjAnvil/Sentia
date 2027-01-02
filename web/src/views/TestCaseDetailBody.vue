@@ -1,5 +1,5 @@
 <template>
-    <div class="space-y-4 break-words" data-testid="case-detail-body">
+    <div class="flex flex-col gap-4 break-words" data-testid="case-detail-body">
       <!-- Identity: key + result + created -->
       <div class="flex items-center gap-2 flex-wrap">
         <KeyBadge>{{ row.key || `#${row.id}` }}</KeyBadge>
@@ -9,7 +9,7 @@
       </div>
 
       <!-- Trace: requirement entry (B6 shard cases carry the system requirement too) -->
-      <dl class="grid gap-3 sm:grid-cols-2 text-sm">
+      <dl class="grid gap-3 sm:grid-cols-12 sm:cols-2 text-sm">
         <div>
           <dt class="text-xs text-base-content/60 mb-1">{{ t('tcdialog.feature') }}</dt>
           <dd><slot name="feature">{{ row.feature_id ? `#${row.feature_id}` : t('fd.none') }}</slot></dd>

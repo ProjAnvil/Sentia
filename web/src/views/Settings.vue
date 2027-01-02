@@ -1,11 +1,11 @@
 <template>
-  <div class="flex flex-col md:flex-row md:items-start gap-3 md:gap-6 flex-1 min-w-0">
+  <div class="grid grid-cols-12 gap-4 lg:gap-6 min-w-0">
     <!-- UIUX-J mobile: <md the aside stacks too tall on phones — the same menu items
          become a horizontal scrolling strip pinned above the section content. Category
          labels ride with the links so the IA survives without the collapsed rail. -->
     <nav
       v-if="menu.length"
-      class="flex overflow-x-auto md:hidden bg-base-100 border border-base-300 rounded-lg px-1"
+      class="col-span-12 flex overflow-x-auto md:hidden bg-base-100 border border-base-300 rounded-lg px-1"
       :aria-label="t('common.settingsSections')"
     >
       <template v-for="section in sections" :key="section.key">
@@ -32,10 +32,10 @@
     <aside
       v-if="menu.length"
       data-testid="settings-nav"
-      class="hidden md:block w-56 shrink-0 bg-base-100 border border-base-300 rounded-lg shadow-sm py-2"
+      class="hidden md:block md:col-span-4 lg:col-span-3 w-full lg:max-w-60 min-w-0 bg-base-100 border border-base-300 rounded-lg shadow-sm py-2"
     >
       <div class="px-4 pt-2 pb-1 text-xs font-semibold text-base-content/50">{{ t('common.settingsSections') }}</div>
-      <nav class="menu px-2 gap-1" :aria-label="t('common.settingsSections')">
+      <nav class="menu px-2 gap-2" :aria-label="t('common.settingsSections')">
         <template v-for="section in sections" :key="section.key">
           <li
             class="menu-title text-xs font-medium text-base-content/50 pt-2"
@@ -55,7 +55,7 @@
     </aside>
 
     <!-- Section pages -->
-    <div class="flex-1 min-w-0">
+    <div class="col-span-12 md:col-span-8 lg:col-span-9 min-w-0">
       <router-view />
     </div>
   </div>

@@ -1,9 +1,9 @@
 <template>
-  <section class="card bg-base-100 shadow-sm" data-testid="provider-manager">
-    <div class="card-body p-5 gap-4">
+  <section data-testid="provider-manager">
+    <div class="p-4 flex flex-col gap-4">
       <div class="flex items-center gap-2 flex-wrap">
         <h3 class="font-bold text-lg">{{ t('integ.provider.title') }}</h3>
-        <button class="btn btn-primary btn-sm ml-auto" data-testid="provider-add" @click="openCreate">
+        <button class="btn btn-primary btn-sm ml-auto btn-outline min-h-10" data-testid="provider-add" @click="openCreate">
           {{ t('integ.provider.add') }}
         </button>
       </div>
@@ -24,7 +24,7 @@
 
       <form v-if="formOpen" class="card bg-base-200/40 p-4 gap-3 flex flex-col" data-testid="provider-form" @submit.prevent="submit">
         <h4 class="font-semibold text-sm">{{ editingId ? t('integ.provider.editTitle') : t('integ.provider.formTitle') }}</h4>
-        <div class="grid gap-3 md:grid-cols-2">
+        <div class="grid gap-3 md:grid-cols-12 md:cols-2">
           <label class="fieldset">
             <span class="fieldset-legend">{{ t('integ.provider.name') }}</span>
             <input v-model="form.name" class="input input-bordered input-sm w-full" :aria-label="t('integ.provider.name')" />
@@ -55,7 +55,7 @@
         </div>
       </form>
 
-      <div class="overflow-x-auto">
+      <div class="overflow-x-auto table-card-rows">
         <table class="table table-sm">
           <thead>
             <tr>
@@ -80,7 +80,7 @@
                 </span>
               </td>
               <td>
-                <div class="flex gap-1">
+                <div class="flex gap-2">
                   <button class="btn btn-ghost btn-xs" :data-testid="`provider-edit-${p.id}`" @click="openEdit(p)">
                     {{ t('integ.provider.edit') }}
                   </button>

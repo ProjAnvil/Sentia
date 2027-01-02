@@ -1,6 +1,6 @@
 <template>
   <section class="card bg-base-100 shadow-sm" data-testid="feature-provider-bindings">
-    <div class="card-body p-5 gap-4">
+    <div class="card-body p-4 gap-4">
       <div>
         <h3 class="font-bold text-lg">{{ t('integ.feature.title') }}</h3>
         <p class="text-xs text-base-content/50">{{ t('integ.feature.subtitle') }}</p>

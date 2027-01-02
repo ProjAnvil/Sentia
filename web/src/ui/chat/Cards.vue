@@ -50,7 +50,7 @@ const jump = () => {
   <div v-if="isPermission()" class="alert alert-warning text-sm py-2 w-full max-w-[80%] flex items-start" data-testid="permission-card">
     <div class="flex-1">
       <p class="font-medium">{{ card.granted ? t('chat.permYouHold', { action: actionLabel(card.action) }) : t('chat.permMissing', { action: actionLabel(card.action) }) }}</p>
-      <ul v-if="card.holders?.length" class="mt-1 space-y-0.5">
+      <ul v-if="card.holders?.length" class="flex flex-col mt-1 gap-2">
         <li v-for="h in card.holders" :key="h.user_id" class="flex items-center gap-2">
           <span class="font-medium">{{ h.name }}</span>
           <span class="badge badge-ghost badge-xs">{{ h.role || t('chat.permMember') }}</span>
@@ -84,7 +84,7 @@ const jump = () => {
 
   <!-- plan preview -->
   <div v-else-if="isPlan()" class="card bg-base-100 border border-base-300 w-full max-w-[80%]" data-testid="plan-card">
-    <div class="card-body p-3 gap-1 text-sm">
+    <div class="card-body p-3 gap-2 text-sm">
       <h4 class="font-semibold">{{ t('chat.planTitle') }}</h4>
       <p><span class="font-mono">{{ card.feature_key }}</span> {{ card.feature_title }} <span class="badge badge-ghost badge-xs ml-1">{{ card.feature_state }}</span></p>
       <p v-if="card.prd_chars">{{ t('chat.planPrd', { name: card.prd_source, n: card.prd_chars }) }}</p>

@@ -140,7 +140,7 @@ async function del(d: PrdDoc) {
   <!-- Rendered only when documents exist (empty list = nothing to browse; the header's upload
        button is the affordance). Errors show inline with retry — the initial load is silent. -->
   <div v-if="docs.length || loadError" class="card bg-base-100 shadow-sm mt-4">
-    <div class="card-body p-5">
+    <div class="card-body p-4">
       <h4 class="font-semibold mb-2">{{ t('fd.prdDocsTitle') }}</h4>
 
       <div v-if="loading" class="py-6 text-center">

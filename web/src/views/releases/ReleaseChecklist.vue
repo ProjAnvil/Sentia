@@ -10,15 +10,15 @@ const items = computed(() => props.draft || draftChecklist(props.release))
 </script>
 
 <template>
-  <section class="space-y-2">
+  <section class="flex flex-col gap-2">
     <h4 class="text-sm font-semibold">{{ t('rel.checklist') }}</h4>
     <p v-if="draft" class="text-xs text-base-content/70">{{ t('rel.fill') }}</p>
-    <div class="grid gap-2" :class="draft ? 'sm:grid-cols-2' : ''">
+    <div class="grid grid-cols-12 gap-2" :class="draft ? 'sm:cols-2' : ''">
       <div v-for="key in releaseKeys" :key="key" :data-item="key"
-        class="min-w-0 rounded border border-base-300 p-2 text-xs" :class="{ 'sm:col-span-2': draft && key === 'rollback' }">
+        class="min-w-0 rounded border border-base-300 p-2 text-xs" :class="{ 'sm:col-span-12': draft && key === 'rollback' }">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <strong>{{ t(`rel.items.${key}`) }}</strong>
-          <label v-if="draft" class="flex items-center gap-1 cursor-pointer">
+          <label v-if="draft" class="flex items-center gap-2 cursor-pointer">
             <input v-model="items[key].blank" type="checkbox" class="checkbox checkbox-xs"
               :disabled="!!items[key].text.trim() && !items[key].blank"
               :aria-label="`${t(`rel.items.${key}`)} · ${t('rel.blank')}`" />

@@ -2,7 +2,7 @@
   <!-- Export (2026-11-18: microservice scope dropdown first, then group/checked refinement
        + format select + blob download). -->
   <AppModal :open="dlg" :title="t('apis.exportTitle')" @close="dlg = false">
-    <div class="space-y-3">
+    <div class="flex flex-col gap-3">
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('apis.exportRepoLegend') }}</legend>
         <select v-model.number="repoScope" class="select select-bordered w-full" data-testid="apis-export-repo">

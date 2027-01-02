@@ -1,13 +1,13 @@
 <template>
-  <div class="max-w-3xl space-y-4">
+  <div class="flex flex-col max-w-3xl gap-4">
     <div class="card bg-base-100 shadow-sm">
-      <div class="card-body p-5">
+      <div class="card-body p-4">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('settings.general.languageLegend') }}</legend>
           <p class="text-xs text-base-content/50 mb-3">{{ t('settings.general.languageHint') }}</p>
-          <div class="space-y-2">
+          <div class="flex flex-col gap-2">
             <!-- Whole label row is the click target; language names stay endonyms in every locale -->
-            <label class="label cursor-pointer justify-start gap-3 rounded-lg px-3 py-2.5 hover:bg-base-200/60">
+            <label class="label cursor-pointer justify-start gap-3 rounded-lg px-3 py-2 hover:bg-base-200/60">
               <input
                 type="radio"
                 name="ui-locale"
@@ -18,7 +18,7 @@
               />
               <span class="text-sm">中文</span>
             </label>
-            <label class="label cursor-pointer justify-start gap-3 rounded-lg px-3 py-2.5 hover:bg-base-200/60">
+            <label class="label cursor-pointer justify-start gap-3 rounded-lg px-3 py-2 hover:bg-base-200/60">
               <input
                 type="radio"
                 name="ui-locale"
@@ -44,7 +44,7 @@
     <!-- Data directory (D7): the current path is read-only; modification goes only through the
          migration wizard, which moves the subtree before repointing the setting -->
     <div class="card bg-base-100 shadow-sm">
-      <div class="card-body p-5">
+      <div class="card-body p-4">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('settings.storage.legend') }}</legend>
           <p class="text-xs text-base-content/50 mb-3">{{ t('settings.storage.hint') }}</p>
@@ -75,7 +75,7 @@
          background migration slot until terminal; done auto-closes, failed explains + retries -->
     <AppModal :open="wizardOpen" :title="t('settings.storage.wizardTitle')" @close="onWizardClose">
       <!-- input phase: new absolute path; 400 STORAGE_DATADIR_INVALID / 409 CONFLICT land inline -->
-      <div v-if="wizardPhase === 'input'" class="space-y-3">
+      <div v-if="wizardPhase === 'input'" class="flex flex-col gap-3">
         <p class="text-xs text-base-content/50">{{ t('settings.storage.wizardHint') }}</p>
         <div>
           <label for="datadir-new-path" class="label py-1">
@@ -110,7 +110,7 @@
       <div
         v-else-if="wizardPhase === 'progress'"
         data-testid="datadir-progress"
-        class="space-y-2"
+        class="flex flex-col gap-2"
         role="status"
         aria-live="polite"
       >
@@ -127,7 +127,7 @@
       </div>
       <!-- failed phase: raw slot error + the fresh-target hint (partially moved content is never
            auto-rolled back, D7); retry returns to the input phase with the path kept -->
-      <div v-else data-testid="datadir-failed" role="alert" class="space-y-2">
+      <div v-else data-testid="datadir-failed" role="alert" class="flex flex-col gap-2">
         <div class="alert alert-error text-sm flex-col items-start text-left">
           <span>{{ migrationLost ? t('settings.storage.lostCopy') : t('settings.storage.failedTitle') }}</span>
           <span v-if="migrationError" class="text-xs">{{ migrationError }}</span>

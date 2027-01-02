@@ -1,12 +1,12 @@
 <template>
   <div
     role="alert"
-    class="alert alert-error shadow-sm my-6 mx-auto max-w-xl flex-col items-center gap-2 text-center"
+    class="alert alert-error shadow-sm my-6 flex flex-col items-start gap-2 text-left"
     :data-code="error?.code || error?.response?.data?.code"
   >
     <span class="font-semibold">{{ title ?? t('errstate.title') }}</span>
     <span class="text-sm">{{ t('errstate.hint', { msg: errMsg(error) }) }}</span>
-    <div class="flex gap-2 mt-1">
+    <div class="flex gap-2">
       <slot name="action">
         <button class="btn btn-sm btn-outline" @click="$emit('retry')">{{ t('errstate.retry') }}</button>
       </slot>

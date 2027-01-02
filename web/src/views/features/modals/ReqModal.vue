@@ -34,7 +34,7 @@ async function saveReq() {
 <template>
   <!-- Requirement editing (AppModal) -->
   <AppModal :open="open" :title="t('fd.reqEditTitle')" @close="emit('close')">
-    <div class="space-y-3">
+    <div class="flex flex-col gap-3">
       <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.title') }}</legend><input v-model="reqForm.title" class="input input-bordered w-full" /></fieldset>
       <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.desc') }}</legend><textarea v-model="reqForm.description" class="textarea textarea-bordered w-full" rows="4"></textarea></fieldset>
       <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('fd.fieldAmbiguity') }}</legend><input v-model="reqForm.ambiguity" class="input input-bordered w-full" /></fieldset>

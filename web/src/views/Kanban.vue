@@ -65,7 +65,7 @@
           <span class="text-sm font-semibold truncate">{{ colTitle(colId) }}</span>
           <span class="badge badge-sm badge-ghost">{{ byColumn[colId]?.length || 0 }}</span>
         </header>
-        <div class="flex-1 overflow-y-auto p-2 space-y-2">
+        <div class="flex flex-col flex-1 overflow-y-auto p-2 gap-2">
           <p v-if="!byColumn[colId]?.length" class="text-xs text-base-content/40 px-1 py-2">{{ t('kanban.emptyColumn') }}</p>
           <!-- daisyUI card composition: card-border/card-sm for the box, card-body for
                spacing, card-title for the headline, card-actions for badges/footer. -->
@@ -74,15 +74,15 @@
             :key="c.key"
             role="button"
             tabindex="0"
-            class="card card-sm card-border bg-base-100 shadow-sm cursor-pointer hover:shadow-md transition-shadow"
+            class="card card-sm card-border bg-base-100 shadow-sm cursor-pointer hover:shadow-sm transition-shadow"
             :data-testid="`kanban-card-${c.key}`"
             :title="t('kanban.cardJumpHint', { title: c.title })"
             @click="jumpCard(c)"
             @keydown.enter.prevent="jumpCard(c)"
             @keydown.space.prevent="jumpCard(c)"
           >
-            <div class="card-body p-3 gap-1.5">
-              <div class="card-actions items-center gap-1.5">
+            <div class="card-body p-3 gap-2">
+              <div class="card-actions items-center gap-2">
                 <span class="badge badge-xs badge-outline font-mono">{{ c.key }}</span>
                 <StatusBadge v-if="badgeOf(c)" size="xs" :name="badgeOf(c)" :cls="badgeClass(c)" />
               </div>
@@ -105,7 +105,7 @@
               <p v-if="c.meta?.reject_reason" class="text-xs text-error line-clamp-2" :title="c.meta.reject_reason">
                 {{ c.meta.reject_reason }}
               </p>
-              <footer class="card-actions justify-between items-center gap-2 mt-auto pt-1.5 border-t border-base-200 text-xs text-base-content/50">
+              <footer class="card-actions justify-between items-center gap-2 mt-auto pt-2 border-t border-base-200 text-xs text-base-content/50">
                 <span class="truncate">{{ c.assignee || t('kanban.unassigned') }}</span>
                 <time :datetime="c.updated_at" class="shrink-0">{{ fmtDate(c.updated_at) }}</time>
               </footer>

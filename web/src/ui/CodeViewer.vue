@@ -6,7 +6,7 @@
        dynamic import (Vite splits separate chunks, dist no longer embeds the full 200+ language set);
        extensions outside the allowlist fall back to a plain <pre>, loading no chunk at all. -->
   <div class="shiki-wrap flex flex-col min-w-0 w-full">
-    <div v-if="loading" class="py-10 text-center">
+    <div v-if="loading" class="py-8 text-center">
       <span class="loading loading-spinner loading-sm"></span>
     </div>
     <!-- v-html: shiki output (content is entity-escaped by codeToHtml, no injection surface) -->

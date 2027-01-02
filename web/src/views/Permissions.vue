@@ -6,7 +6,7 @@
       <button role="tab" class="tab" :id="TAB_IDS[1]" :aria-selected="tab === 'menuvis'" :tabindex="tab === 'menuvis' ? 0 : -1" :class="{ 'tab-active': tab === 'menuvis' }" @click="openMenuVis()">{{ t('org.menuVisTab') }}</button>
     </div>
 
-    <div v-if="tab === 'matrix'" role="tabpanel" :aria-labelledby="TAB_IDS[0]" class="card bg-base-100 shadow-sm">
+    <div v-if="tab === 'matrix'" role="tabpanel" :aria-labelledby="TAB_IDS[0]" class="flex flex-col gap-4">
       <PageSkeleton v-if="loading" variant="table" :count="4" />
       <ErrorState v-else-if="error" :error="error" @retry="reload" />
       <div v-else-if="!roles.length" class="text-center text-base-content/40 py-8">{{ t('org.permissionsEmpty') }}</div>
@@ -25,7 +25,7 @@
         </div>
 
         <div v-if="!visibleGroups.length" class="text-center text-base-content/40 py-8">{{ t('org.permissionSearchEmpty') }}</div>
-        <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div v-else class="grid grid-cols-12 cols-1 gap-4 md:grid-cols-12 md:cols-2 xl:grid-cols-12 xl:cols-3">
           <section v-for="group in visibleGroups" :key="group.id" class="card border border-base-300 bg-base-50 shadow-sm">
             <div class="card-body p-4">
               <h3 class="card-title text-base mb-2">{{ t(group.labelKey) }}</h3>
@@ -64,7 +64,7 @@
           <tbody>
             <template v-for="g in mvGroups" :key="g.name">
               <tr class="bg-base-200/50">
-                <td :colspan="mvRoles.length + 1" class="font-semibold text-sm py-1.5">{{ menuGroupTitle(g.name) }}</td>
+                <td :colspan="mvRoles.length + 1" class="font-semibold text-sm py-2">{{ menuGroupTitle(g.name) }}</td>
               </tr>
               <tr v-for="m in g.menus" :key="m.key">
                 <td class="whitespace-nowrap">

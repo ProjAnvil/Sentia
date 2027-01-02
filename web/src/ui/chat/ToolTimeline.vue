@@ -98,7 +98,7 @@ function cycleDensity() {
 
 <template>
   <div v-if="rows.length" class="chat-tool-timeline text-xs" data-testid="tool-timeline">
-    <div class="flex items-center gap-1 flex-wrap">
+    <div class="flex items-center gap-2 flex-wrap">
       <button
         v-if="showSummary"
         class="chat-tool-summary chat-muted"

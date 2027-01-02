@@ -4,12 +4,12 @@
     <div
       v-if="isLive && files.length"
       role="status"
-      class="text-xs text-info bg-info/10 rounded px-3 py-1.5 mb-2"
+      class="text-xs text-info bg-info/10 rounded px-3 py-2 mb-2"
     >{{ t('pd.fileLiveBanner') }}</div>
 
-    <div class="grid lg:grid-cols-[280px_1fr] gap-3">
+    <div class="grid grid-cols-12 gap-3">
       <!-- Left: file list (live growth while coding; authoritative stat once terminal) -->
-      <div class="rounded border border-base-200 bg-base-100 min-w-0" role="listbox" :aria-label="t('pd.tabFiles')">
+      <div class="rounded border border-base-200 bg-base-100 min-w-0 col-span-12 lg:col-span-3" role="listbox" :aria-label="t('pd.tabFiles')">
         <div class="px-3 py-2 border-b border-base-200 text-xs text-base-content/50 flex items-center gap-2">
           {{ live ? t('pd.filesLive') : t('pd.filesFinal', { n: files.length }) }}
           <span v-if="live" class="loading loading-spinner loading-xs ml-auto"></span>
@@ -20,7 +20,7 @@
             :key="f.path"
             role="option"
             :aria-selected="selected === f.path"
-            class="w-full text-left rounded px-2 py-1.5 flex items-center gap-2"
+            class="w-full text-left rounded px-2 py-2 flex items-center gap-2"
             :class="selected === f.path ? 'bg-primary/10' : 'hover:bg-base-200/50'"
             :title="f.path"
             @click="select(f.path)"
@@ -41,7 +41,7 @@
       </div>
 
       <!-- Right: per-file viewer (diff / new / old) -->
-      <div class="rounded border border-base-200 bg-base-100 min-w-0 flex flex-col">
+      <div class="rounded border border-base-200 bg-base-100 min-w-0 col-span-12 lg:col-span-9 flex flex-col">
         <div class="px-3 py-2 border-b border-base-200 flex items-center gap-2 flex-wrap">
           <span class="font-mono text-xs truncate flex-1 min-w-0" :title="selected">{{ selected || '—' }}</span>
           <div v-if="body && !body.unavailable && !body.binary" class="flex items-center gap-2">
@@ -68,7 +68,7 @@
         </div>
         <div class="p-3 flex-1 overflow-auto">
           <p v-if="!selected" class="text-sm text-base-content/40 py-12 text-center">{{ t('pd.filePickHint') }}</p>
-          <div v-else-if="loading" class="flex flex-col gap-1.5">
+          <div v-else-if="loading" class="flex flex-col gap-2">
             <div v-for="i in 8" :key="i" class="skeleton h-5 w-full"></div>
           </div>
           <template v-else-if="body">

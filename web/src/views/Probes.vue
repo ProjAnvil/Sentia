@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="card bg-base-100 shadow-sm mb-4">
-      <div class="card-body p-5">
+      <div class="card-body p-4">
         <h3 class="font-bold text-lg">{{ t('probe.switchTitle') }}</h3>
         <p class="text-xs text-base-content/50 mb-3">{{ t('probe.switchDesc') }}</p>
         <div class="flex gap-4 flex-wrap">
@@ -22,7 +22,7 @@
     <div class="flex items-center justify-between mb-3 gap-3 flex-wrap">
       <p class="text-sm text-base-content/60">{{ t('probe.readonlyDesc') }}</p>
       <DeniedButton
-        class="btn btn-primary btn-sm"
+        class="btn btn-primary btn-sm btn-outline min-h-10"
         :disabled="probing"
         :denied="!canWrite"
         :denied-reason="deniedText"

@@ -12,18 +12,18 @@
         :key="g.id"
         role="button"
         tabindex="0"
-        class="group flex items-start gap-1 px-2 py-1.5 rounded cursor-pointer hover:bg-base-200 focus-visible:bg-base-200"
+        class="group flex items-start gap-2 px-2 py-2 rounded cursor-pointer hover:bg-base-200 focus-visible:bg-base-200"
         :class="g.id === currentId ? 'bg-primary/10' : ''"
         @click="$emit('select', g.id)"
         @keydown.enter.self.prevent="$emit('select', g.id)"
       >
         <div class="flex-1 min-w-0">
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-2">
             <span class="flex-1 min-w-0 truncate text-sm" :class="g.id === currentId ? 'font-medium text-primary' : ''">{{ g.name }}</span>
             <span class="badge badge-ghost badge-sm">{{ g.apis.length }}</span>
           </div>
           <!-- repo badges: at most 2 + "+n"; unattached shows the orphan warning (P1-2 single entry-point warning) -->
-          <div v-if="repoNamesOf(g.id).length" class="flex flex-wrap gap-0.5 mt-0.5">
+          <div v-if="repoNamesOf(g.id).length" class="flex flex-wrap gap-2 mt-0.5">
             <span v-for="(n, i) in repoNamesOf(g.id).slice(0, 2)" :key="i" class="badge badge-ghost badge-xs max-w-full truncate">{{ n }}</span>
             <span v-if="repoNamesOf(g.id).length > 2" class="badge badge-ghost badge-xs">+{{ repoNamesOf(g.id).length - 2 }}</span>
           </div>

@@ -1,6 +1,6 @@
 <template>
   <div class="xlsx-preview flex flex-col gap-2">
-    <div v-if="loading" class="py-10 text-center">
+    <div v-if="loading" class="py-8 text-center">
       <span class="loading loading-spinner loading-md"></span>
     </div>
     <ErrorState v-else-if="error" :error="error" :title="t('fd.prdPreviewLoadFailed')" @retry="resetAndLoad()" />

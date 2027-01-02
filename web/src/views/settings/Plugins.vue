@@ -1,5 +1,5 @@
 <template>
-  <div class="max-w-4xl space-y-4">
+  <div class="flex flex-col max-w-4xl gap-4">
     <div class="flex items-start justify-between gap-4 flex-wrap">
       <div>
         <h3 class="font-bold text-lg">{{ t('plugin.title') }}</h3>
@@ -14,8 +14,8 @@
     </div>
 
     <!-- Installed: paged server-side; background install rows render immediately -->
-    <div v-if="tab === 'installed'" class="card bg-base-100 shadow-sm">
-      <div class="card-body p-0">
+    <div v-if="tab === 'installed'">
+      <div class="p-0">
         <div class="p-3 flex items-center gap-2 flex-wrap">
           <input
             v-model="installedQuery"
@@ -28,7 +28,7 @@
         </div>
         <PageSkeleton v-if="loadingPlugins" variant="table" :count="4" />
         <ErrorState v-else-if="loadError" :error="loadError" :title="t('plugin.loadFailed')" @retry="loadAll" />
-        <div v-else class="overflow-x-auto">
+        <div v-else class="overflow-x-auto table-card-rows">
           <table class="table table-zebra">
             <thead>
               <tr>
@@ -41,7 +41,7 @@
             </thead>
             <tbody>
               <tr v-if="!installed.length">
-                <td colspan="5" class="text-center text-base-content/50 py-10">
+                <td colspan="5" class="text-center text-base-content/50 py-8">
                   {{ t('plugin.emptyInstalled') }}
                   <button class="btn btn-xs btn-ghost text-primary" @click="enterMarket">{{ t('plugin.goMarket') }}</button>
                 </td>
@@ -62,7 +62,7 @@
                 </td>
                 <td><span class="font-mono text-xs">{{ p.version || '—' }}</span></td>
                 <td>
-                  <div class="flex flex-col gap-1">
+                  <div class="flex flex-col gap-2">
                     <span class="badge badge-sm" :class="statusBadge(p.status).cls" :title="p.error || statusLabel(p.status)">
                       {{ statusLabel(p.status) }}
                     </span>
@@ -100,7 +100,7 @@
     </div>
 
     <!-- Marketplace: catalog pages come from the persisted background sync -->
-    <div v-else class="space-y-3">
+    <div v-else class="flex flex-col gap-3">
       <div v-if="registries.length" class="flex items-center gap-2 flex-wrap">
         <select v-model="registryId" class="select select-bordered select-sm min-w-48" :aria-label="t('plugin.sourceAria')">
           <option v-for="r in registries" :key="r.id" :value="r.id">{{ r.name }}</option>
@@ -116,10 +116,10 @@
       </div>
 
       <div v-if="!registries.length" class="card bg-base-100 shadow-sm">
-        <div class="card-body p-10 text-center">
+        <div class="card-body p-8 text-center">
           <h4 class="font-bold">{{ t('plugin.noSourceTitle') }}</h4>
           <p class="text-sm text-base-content/50">{{ t('plugin.noSourceDesc') }}</p>
-          <div><DeniedButton class="btn btn-primary btn-sm" :denied="!canWrite" :denied-reason="deniedText" @click="openAdd">{{ t('plugin.addSource') }}</DeniedButton></div>
+          <div><DeniedButton class="btn btn-primary btn-sm btn-outline min-h-10" :denied="!canWrite" :denied-reason="deniedText" @click="openAdd">{{ t('plugin.addSource') }}</DeniedButton></div>
         </div>
       </div>
 
@@ -137,13 +137,13 @@
             @keyup.enter="applyCatalogFilter"
           />
           <button class="btn btn-sm" @click="applyCatalogFilter">{{ t('common.search') }}</button>
-          <span v-if="catalogLoading || selectedRegistry?.status === 'pending' || selectedRegistry?.status === 'downloading'" class="text-xs text-base-content/50 inline-flex items-center gap-1">
+          <span v-if="catalogLoading || selectedRegistry?.status === 'pending' || selectedRegistry?.status === 'downloading'" class="text-xs text-base-content/50 inline-flex items-center gap-2">
             <span class="loading loading-spinner loading-xs"></span>{{ t('plugin.refreshHint') }}
           </span>
         </div>
 
         <div v-if="!catalog.length" class="card bg-base-100 shadow-sm">
-          <div class="card-body p-10 text-center text-base-content/50">
+          <div class="card-body p-8 text-center text-base-content/50">
             <p class="text-sm">
               {{ catalogLoading || selectedRegistry?.status !== 'ready'
                 ? t('plugin.fetchingCatalog')
@@ -151,7 +151,7 @@
             </p>
           </div>
         </div>
-        <div v-else class="grid md:grid-cols-2 gap-3">
+        <div v-else class="grid md:grid-cols-12 md:cols-2 gap-3">
           <div v-for="item in catalog" :key="item.name" class="card bg-base-100 shadow-sm">
             <div class="card-body p-4">
               <div class="flex items-start justify-between gap-2">
@@ -165,7 +165,7 @@
                   </div>
                   <p class="text-xs text-base-content/60 mt-1">{{ item.description || t('plugin.noDesc') }}</p>
                 </div>
-                <DeniedButton class="btn btn-primary btn-xs shrink-0" :denied="!canWrite" :denied-reason="deniedText" @click="openInstall(item)">{{ t('plugin.installBtn') }}</DeniedButton>
+                <DeniedButton class="btn btn-primary shrink-0 btn-outline btn-sm min-h-10" :denied="!canWrite" :denied-reason="deniedText" @click="openInstall(item)">{{ t('plugin.installBtn') }}</DeniedButton>
               </div>
             </div>
           </div>
@@ -182,7 +182,7 @@
     </div>
 
     <AppModal :open="addDlg" :title="t('plugin.addSourceTitle')" @close="addDlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('plugin.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('plugin.gitUrlLegend') }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -219,7 +219,7 @@
     </AppModal>
 
     <AppModal :open="installDlg" :title="t('plugin.installTitle', { name: installTarget?.name || '' })" @close="installDlg = false">
-      <div v-if="installTarget" class="space-y-2 text-sm">
+      <div v-if="installTarget" class="flex flex-col gap-2 text-sm">
         <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">{{ t('plugin.colVersion') }}</span><span class="font-mono">{{ installTarget.version || '—' }}</span></div>
         <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">{{ t('plugin.colSource') }}</span><span>{{ t('plugin.srcMarket') }}：{{ registryName(registryId) }}</span></div>
         <div class="flex gap-2"><span class="text-base-content/50 shrink-0 w-16">{{ t('plugin.descLegend') }}</span><span>{{ installTarget.description || t('plugin.noDesc') }}</span></div>

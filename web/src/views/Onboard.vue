@@ -2,7 +2,7 @@
   <!-- /onboard: first-use wizard (UI spec §4.1-§4.3). Full-screen page outside
        Layout; skippable via "maybe later" (localStorage flag, guard re-reads it). -->
   <div data-testid="onboard-page" class="bg-base-200 min-h-screen flex items-center justify-center p-4">
-    <div class="w-full max-w-5xl space-y-8">
+    <div class="flex flex-col w-full max-w-5xl gap-8">
       <ol data-testid="onboard-steps" class="steps steps-sm w-full">
         <li :class="{ 'step-primary': step !== 'choose' }" :aria-current="step === 'choose' ? 'step' : undefined">{{ t('onboard.stepChoose') }}</li>
         <li :class="{ 'step-primary': step === 'done' }" :aria-current="step === 'preset' ? 'step' : undefined">{{ t('onboard.stepConfigure') }}</li>
@@ -10,13 +10,13 @@
       </ol>
 
       <!-- Step 1: choose how to add members -->
-      <div v-if="step === 'choose'" class="space-y-6">
-        <div class="text-center">
-          <h1 class="text-3xl font-bold">{{ t('onboard.title') }}</h1>
+      <div v-if="step === 'choose'" class="flex flex-col gap-6">
+        <div class="text-left">
+          <h1 class="text-lg font-bold">{{ t('onboard.title') }}</h1>
           <p class="text-base-content/60 mt-2">{{ t('onboard.subtitle') }}</p>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="grid grid-cols-12 cols-1 md:grid-cols-12 md:cols-2 gap-4">
           <div data-testid="onboard-option-manual" class="card card-border bg-base-100">
             <div class="card-body">
               <h2 class="card-title">{{ t('onboard.optionManualTitle') }}</h2>
@@ -39,14 +39,14 @@
           </div>
         </div>
 
-        <div class="text-center space-y-1">
+        <div class="flex flex-col text-left gap-2">
           <button class="link link-hover text-base-content/60 text-sm" data-testid="onboard-skip" @click="skip">{{ t('onboard.later') }}</button>
           <p class="text-xs text-base-content/50">{{ t('onboard.laterHint') }}</p>
         </div>
       </div>
 
       <!-- Step 2: preset provisioning (back returns to Step 1) -->
-      <div v-else-if="step === 'preset'" class="space-y-4">
+      <div v-else-if="step === 'preset'" class="flex flex-col gap-4">
         <button class="btn btn-ghost btn-sm -ml-2" data-testid="preset-back" @click="step = 'choose'">
           ← {{ t('preset.back') }}
         </button>
@@ -54,15 +54,15 @@
       </div>
 
       <!-- Step 3: credential summary -->
-      <div v-else data-testid="preset-result" class="space-y-4">
-        <h2 class="card-title text-xl text-success">{{ t('preset.doneTitle') }}</h2>
+      <div v-else data-testid="preset-result" class="flex flex-col gap-4">
+        <h2 class="card-title text-lg font-semibold">{{ t('preset.doneTitle') }}</h2>
         <p class="text-sm text-base-content/60">{{ t('preset.doneDesc', { n: provisioned.length }) }}</p>
 
         <div role="alert" class="alert alert-warning text-sm">
           <span>{{ t('preset.securityNote') }}</span>
         </div>
 
-        <table data-testid="preset-result-table" class="table table-zebra table-sm bg-base-100 rounded">
+        <table data-testid="preset-result-table" class="table table-zebra table-sm bg-base-100 rounded table-card-rows">
           <thead>
             <tr>
               <th>{{ t('preset.name') }}</th>

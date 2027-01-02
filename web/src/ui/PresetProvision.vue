@@ -3,13 +3,13 @@
        plaintext passwords. No password element lives on the cards — the server
        generates on provision and echoes it once, we render it inline.
        Dual host: /onboard step and the members-page modal. -->
-  <div class="space-y-6">
+  <div class="flex flex-col gap-6">
     <div>
-      <h2 class="card-title text-xl">{{ t('preset.title') }}</h2>
+      <h2 class="card-title text-lg font-semibold">{{ t('preset.title') }}</h2>
       <p class="text-xs text-base-content/60 mt-1">{{ t('preset.hint') }}</p>
     </div>
 
-    <div data-testid="preset-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+    <div data-testid="preset-grid" class="grid grid-cols-12 cols-1 md:grid-cols-12 md:cols-2 lg:grid-cols-12 lg:cols-3 gap-3">
       <div
         v-for="p in PRESETS"
         :key="p.key"
@@ -21,7 +21,7 @@
             <component :is="iconFor(p.key)" class="w-5 h-5 text-base-content/70" aria-hidden="true" />
             <span class="font-medium">{{ t(`preset.role.${p.key}`) }}</span>
           </div>
-          <div class="flex gap-1 flex-wrap">
+          <div class="flex gap-2 flex-wrap">
             <span v-for="g in p.groups" :key="g" class="badge badge-ghost badge-sm">{{ t(`group.${g}`) }}</span>
           </div>
           <p v-if="p.key === 'development'" class="text-xs text-base-content/50">{{ t('preset.roleIncludeArchitect') }}</p>

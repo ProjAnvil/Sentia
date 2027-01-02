@@ -3,9 +3,9 @@
        e2e anchors: the group select is the modal's first select; placeholder option "选择分组…" disabled;
        #err-* role=alert rows; the save button stays enabled (submit-on-demand). -->
   <AppModal :open="dlg" :title="form.id ? t('apis.editTitle') : t('apis.createApi')" max-w="max-w-2xl" @close="dlg = false">
-    <div class="space-y-3">
+    <div class="flex flex-col gap-3">
       <p class="text-xs text-base-content/40 -mt-2">{{ t('apis.requiredHint') }}</p>
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('apis.groups') }}<span class="text-error" aria-hidden="true">*</span></legend>
           <!-- Create: explicit group pick (default = currently selected group; the disabled placeholder mirrors the defect-feature pattern) -->
@@ -37,7 +37,7 @@
           <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('apis.errName') }}</p>
         </fieldset>
       </div>
-      <div class="grid grid-cols-3 gap-3">
+      <div class="grid grid-cols-12 cols-1 sm:cols-3 gap-3">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('apis.colType') }}</legend>
           <select v-model="form.type" class="select select-bordered w-full"><option value="HTTP">HTTP</option><option value="RPC">RPC</option></select>

@@ -382,7 +382,7 @@ const panelTitle = computed(() => {
             {{ currentVersion.status === 'final' ? t('docs.statusFinal') : t('docs.statusReviewing') }}
           </span>
           <span class="text-xs text-base-content/50">{{ fmtDate(currentVersion?.created_at) }}</span>
-          <span class="ms-auto flex gap-1">
+          <span class="ms-auto flex gap-2">
             <template v-if="canWrite">
               <!-- Human-only finalize: offered while the selected version is still reviewing -->
               <button
@@ -452,7 +452,7 @@ const panelTitle = computed(() => {
               <Icon name="chevron-right" :size="16" />
             </button>
           </div>
-          <div class="flex-1 overflow-y-auto p-4 space-y-3" role="log" aria-live="polite">
+          <div class="flex flex-col flex-1 overflow-y-auto p-4 gap-3" role="log" aria-live="polite">
             <div v-for="(m, i) in reviseMessages" :key="i" :class="['chat', m.role === 'user' ? 'chat-end' : 'chat-start']">
               <div :class="['chat-bubble text-sm', m.role === 'user' ? 'chat-bubble-primary' : 'max-w-[85%]']"
                 class="whitespace-pre-wrap break-words">{{ m.text }}</div>

@@ -115,14 +115,14 @@ describe('Layout app shell', () => {
   it('rail toggle swaps the aside between the wide and icon forms', async () => {
     const w = mountLayout()
     const aside = () => w.find('aside')
-    expect(aside().classes()).toContain('w-56')
+    expect(aside().classes()).toContain('w-60')
     await w.find('button[title="收起侧栏"]').trigger('click')
     expect(aside().classes()).toContain('w-16')
     // The rail footer keeps the logout affordance (icon-only form)
     const railLogout = aside().find('button[aria-label="退出"]')
     expect(railLogout.exists()).toBe(true)
     await w.find('button[title="展开侧栏"]').trigger('click')
-    expect(aside().classes()).toContain('w-56')
+    expect(aside().classes()).toContain('w-60')
   })
 
   it('design detail routes activate their owning list menu item', async () => {

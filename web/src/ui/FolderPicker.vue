@@ -4,7 +4,7 @@
   <AppModal :open="open" :title="t('picker.title')" max-w="max-w-2xl" @close="$emit('close')">
     <div class="flex gap-2 min-h-[320px]">
       <!-- sidebar: quick-root favorites (returned by fs/browse when no path is given) -->
-      <ul class="menu w-36 shrink-0 bg-base-200 rounded-box p-1 self-start gap-0.5">
+      <ul class="menu w-36 shrink-0 bg-base-200 rounded-box p-1 self-start gap-2">
         <li v-for="r in roots" :key="r.path">
           <button
             class="text-sm"
@@ -16,7 +16,7 @@
       </ul>
 
       <!-- Right side: list view of the current directory -->
-      <div class="flex-1 min-w-0 flex flex-col gap-1">
+      <div class="flex-1 min-w-0 flex flex-col gap-2">
         <div class="flex items-center gap-2 text-xs text-base-content/50">
           <span class="truncate flex-1" :title="root">{{ root }}</span>
           <button class="btn btn-xs" :disabled="!parent || rootLoading" :title="t('picker.upTitle')" @click="jump(parent!)">{{ t('picker.up') }}</button>
@@ -27,7 +27,7 @@
           <ul v-else-if="visible.length" class="menu p-0">
             <li v-for="n in visible" :key="n.path">
               <div
-                class="flex items-center gap-1 w-full rounded"
+                class="flex items-center gap-2 w-full rounded"
                 :class="{ 'bg-primary/15': selected === n.path }"
                 :style="{ paddingLeft: (n.depth - 1) * 14 + 'px' }"
                 @click="selected = n.path"

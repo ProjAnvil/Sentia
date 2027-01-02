@@ -8,7 +8,7 @@
       <!-- Zero groups: dual-entry empty card (wireframe A-1). Toolbar/aside do not render in this
            state; the import entry says "import file" (not the toolbar's plain "import") per §G's naming note.
            Import auto-creates groups from the file, so grouping is no longer a forced first step. -->
-      <div v-if="!groups.length" class="card bg-base-100 shadow-sm py-16 text-center">
+      <div v-if="!groups.length" class="card bg-base-100 shadow-sm py-12 text-center">
         <div class="flex justify-center mb-3 text-base-content/40"><Icon name="braces" :size="36" /></div>
         <h3 class="font-bold text-lg mb-2">{{ t('apis.emptyNoGroupsTitle') }}</h3>
         <p class="text-sm text-base-content/60 mb-4">{{ t('apis.emptyNoGroupsDesc') }}</p>

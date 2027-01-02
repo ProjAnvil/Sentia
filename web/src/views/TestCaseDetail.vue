@@ -1,11 +1,11 @@
 <template>
-  <div class="max-w-5xl mx-auto">
+  <div class="max-w-none">
     <router-link to="/test-cases" class="btn btn-sm btn-ghost mb-3">← {{ t('tc.backToList') }}</router-link>
     <PageSkeleton v-if="loading" variant="detail" />
     <ErrorState v-else-if="error" :error="error" :title="t('tc.loadFailed')" @retry="reload" />
     <NotFoundState v-else-if="notFound || !data" :title="t('tc.notFound')" :desc="t('tc.unavailable')" />
     <article v-else class="card bg-base-100 shadow-sm">
-      <div class="card-body p-5">
+      <div class="card-body p-4">
         <h1 class="text-lg font-bold break-words">{{ data.row.title || t('tc.detailTitle') }}</h1>
         <TestCaseDetailBody :row="data.row" :busy="busy" @edit="editing = true">
           <template #feature>

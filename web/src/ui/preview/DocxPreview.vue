@@ -5,7 +5,7 @@
        would let those rules leak document-wide; inside the shadow tree they are scoped both
        ways (docx styles stay in, daisyUI/tailwind stay out). -->
   <div class="flex flex-col gap-2">
-    <div v-if="loading" class="py-10 text-center">
+    <div v-if="loading" class="py-8 text-center">
       <span class="loading loading-spinner loading-md"></span>
     </div>
     <ErrorState v-else-if="err" :error="err" :title="t('fd.prdPreviewLoadFailed')" @retry="resetAndLoad()" />

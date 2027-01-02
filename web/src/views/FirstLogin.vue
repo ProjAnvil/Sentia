@@ -5,11 +5,11 @@
     <div class="card bg-base-100 w-full max-w-md shadow-sm">
       <div class="card-body gap-4">
         <div>
-          <h1 class="card-title text-xl">{{ t('firstlogin.title') }}</h1>
+          <h1 class="card-title text-lg font-bold">{{ t('firstlogin.title') }}</h1>
           <p class="text-sm text-base-content/60 mt-1">{{ t('firstlogin.subtitle') }}</p>
         </div>
 
-        <form class="space-y-3" @submit.prevent="submit">
+        <form class="flex flex-col gap-3" @submit.prevent="submit">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('firstlogin.name') }}<span class="text-error" aria-hidden="true">*</span></legend>
             <input
@@ -48,7 +48,7 @@
             aria-hidden="true"
           />
 
-          <ul class="text-xs space-y-1" aria-live="polite">
+          <ul class="flex flex-col text-xs gap-2" aria-live="polite">
             <li data-testid="firstlogin-rule-len" :class="password.length >= 8 ? 'text-success' : 'text-base-content/60'">
               {{ password.length >= 8 ? '✓' : '○' }} {{ t('firstlogin.ruleLen') }}
             </li>

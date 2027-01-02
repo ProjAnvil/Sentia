@@ -32,7 +32,7 @@
           </td>
           <td>{{ fmtDate(row.start_date) }}</td>
           <td>{{ fmtDate(row.end_date) }}</td>
-          <td>{{ row.feature_count }}</td>
+          <td class="tabular-nums text-right">{{ row.feature_count }}</td>
           <td class="text-right whitespace-nowrap">
             <button class="btn btn-xs btn-ghost" @click="exportCSV(row)">{{ t('sprint.exportCsv') }}</button>
             <DeniedButton class="btn btn-xs btn-ghost text-error" :denied="!canWrite" :denied-reason="deniedText" @click="del(row)">{{ t('sprint.del') }}</DeniedButton>
@@ -74,7 +74,7 @@
     </DataTable>
 
     <AppModal :open="dlg" :title="t('sprint.create')" @close="dlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('sprint.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('sprint.project') }}</legend>
@@ -94,7 +94,7 @@
           <p v-if="errors.name" id="err-name" class="text-xs text-error mt-1" role="alert">{{ t('sprint.errName') }}</p>
         </fieldset>
         <!-- P2-5: native date inputs (keyboard and localization for free); end >= start field-level validation -->
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('sprint.colStart') }}</legend>
             <input

@@ -1,5 +1,5 @@
 <template>
-  <div class="max-w-4xl space-y-4">
+  <div class="flex flex-col max-w-4xl gap-4">
     <template v-if="isAdmin">
       <ProviderManager @changed="loadProviders" />
       <FeatureProviderBindings
@@ -12,7 +12,7 @@
     <p v-else class="alert alert-warning text-sm">{{ t('integ.adminOnly') }}</p>
 
     <div class="card bg-base-100 shadow-sm">
-      <div class="card-body p-5">
+      <div class="card-body p-4">
         <h3 class="font-bold text-lg">{{ t('integ.webhookTitle') }}</h3>
         <p class="text-xs text-base-content/50 mb-3">{{ t('integ.webhookDesc') }}</p>
         <div class="flex gap-2">

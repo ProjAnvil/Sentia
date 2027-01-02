@@ -56,7 +56,7 @@
         @click="openRun(r)"
         @keydown.enter.self="openRun(r)"
       >
-        <div class="card-body p-4 gap-1.5">
+        <div class="card-body p-4 gap-2">
           <div class="flex items-center gap-2 flex-wrap">
             <KeyBadge>{{ r.key || `#${r.id}` }}</KeyBadge>
             <span class="font-medium text-sm truncate max-w-72" :title="runTitle(r)">{{ runTitle(r) }}</span>
@@ -74,7 +74,7 @@
             <span :title="r.created_at">{{ fmtDate(r.created_at) }}</span>
             <template v-if="isLive(r.status)">
               <span>·</span>
-              <span class="flex items-center gap-1">
+              <span class="flex items-center gap-2">
                 <span class="loading loading-spinner loading-xs"></span>{{ t('pd.inProgress') }}
               </span>
             </template>

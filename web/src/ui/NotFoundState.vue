@@ -4,7 +4,7 @@
        interrupt screen-reader output — batch-1 final review M-6). -->
   <div
     :role="alert === false ? 'status' : 'alert'"
-    class="alert alert-warning shadow-sm my-6 mx-auto max-w-xl flex-col items-center gap-2 text-center"
+    class="alert alert-warning shadow-sm my-6 flex flex-col items-start gap-2 text-left"
   >
     <span class="font-semibold">⚠ {{ title }}</span>
     <span class="text-sm">{{ desc }}</span>

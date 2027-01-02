@@ -1,10 +1,10 @@
 <template>
   <div class="card bg-base-100 shadow-sm" data-testid="kb-embedding-card">
-    <div class="card-body p-5">
+    <div class="card-body p-4">
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('settings.general.embeddingLegend') }}</legend>
         <p class="text-xs text-base-content/50 mb-3">{{ t('settings.general.embeddingHint') }}</p>
-        <div class="space-y-3">
+        <div class="flex flex-col gap-3">
           <div>
             <label for="embed-provider" class="label py-1">
               <span class="label-text">{{ t('setting.llm.embed_provider') }}</span>
@@ -63,7 +63,7 @@
           <div
             v-if="embedDl.state === 'downloading'"
             data-testid="embed-model-progress"
-            class="space-y-1"
+            class="flex flex-col gap-2"
             role="status"
             aria-live="polite"
           >
@@ -107,7 +107,7 @@
             <span v-if="embedDl.error?.message" class="text-xs break-all">{{ embedDl.error.message }}</span>
             <button
               data-testid="embed-model-retry"
-              class="btn btn-primary btn-sm mt-1"
+              class="btn btn-primary btn-sm mt-1 btn-outline min-h-10"
               :disabled="embedRetrying"
               :aria-busy="embedRetrying ? 'true' : 'false'"
               @click="retryEmbedModelDownload"

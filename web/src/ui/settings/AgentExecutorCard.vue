@@ -1,6 +1,6 @@
 <template>
   <div class="card bg-base-100 shadow-sm" data-testid="agent-executor-card">
-    <div class="card-body p-5">
+    <div class="card-body p-4">
       <fieldset class="fieldset">
         <legend class="fieldset-legend">{{ t('settings.agentExecutor.legend') }}</legend>
         <p class="text-xs text-base-content/50 mb-3">{{ t('settings.agentExecutor.hint') }}</p>
@@ -12,9 +12,9 @@
           role="alert"
         >{{ loadError }}</div>
 
-        <div class="space-y-3">
+        <div class="flex flex-col gap-3">
           <!-- Project scope: show the system default and the resolved effective engine. -->
-          <div v-if="scope === 'project'" class="text-sm space-y-1">
+          <div v-if="scope === 'project'" class="flex flex-col text-sm gap-2">
             <p>
               <span class="opacity-60">{{ t('settings.agentExecutor.systemDefault') }}：</span>
               <span data-testid="agent-executor-system-value">{{ engineLabel(systemValue) }}</span>

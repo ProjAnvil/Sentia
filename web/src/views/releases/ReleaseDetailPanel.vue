@@ -5,7 +5,7 @@
   <DetailPanel :open="open" :title="detail?.release.version ? `${detail.release.version}` : t('rel.detailTitle')" @close="emit('close')">
     <div v-if="loading" class="text-xs text-base-content/40 py-8 text-center">{{ t('common.loading') }}</div>
     <div v-else-if="error" class="text-xs text-error py-4">{{ error }}</div>
-    <div v-else-if="detail" ref="mdRef" class="space-y-4" data-testid="release-detail-body">
+    <div v-else-if="detail" ref="mdRef" class="flex flex-col gap-4" data-testid="release-detail-body">
       <!-- Identity: key + version + status -->
       <div class="flex items-center gap-2 flex-wrap">
         <KeyBadge v-if="detail.release.key">{{ detail.release.key }}</KeyBadge>
@@ -17,7 +17,7 @@
       <p v-else class="text-xs text-base-content/70">{{ t('rel.opsHint') }}</p>
       <button v-if="detail.release.status === 'draft' && auth.can('gate:confirm')" class="btn btn-sm" @click="editing = true">{{ t('fd.edit') }}</button>
       <button v-if="detail.waiting_run_id && auth.can('gate:confirm') && (auth.user?.is_admin || auth.groups.includes('operations'))"
-        class="btn btn-sm btn-primary" :disabled="approving" @click="approveRelease">{{ t('rel.approve') }}</button>
+        class="btn btn-sm btn-primary btn-outline min-h-10" :disabled="approving" @click="approveRelease">{{ t('rel.approve') }}</button>
       <ReleaseModal :open="editing" :row="detail.release" @close="editing = false" @saved="refresh++; emit('changed')" />
 
       <!-- Feature cross-link (nested key URL when the chain resolves): parent link → NEW TAB (ruling #2) -->

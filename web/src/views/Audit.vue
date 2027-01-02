@@ -17,14 +17,14 @@
          The time range is NOT client-side anymore: the quick chips below refetch with a
          server-side since window (platform hardening T5). -->
     <div class="flex flex-wrap items-center gap-2 mb-3">
-      <label class="flex items-center gap-1">
+      <label class="flex items-center gap-2">
         <span class="text-xs text-base-content/60">{{ t('audit.user') }}</span>
         <select v-model="fUser" class="select select-bordered select-sm w-36">
           <option value="">{{ t('audit.all') }}</option>
           <option v-for="u in userOptions" :key="u" :value="u">{{ u }}</option>
         </select>
       </label>
-      <label class="flex items-center gap-1">
+      <label class="flex items-center gap-2">
         <span class="text-xs text-base-content/60">{{ t('audit.actionType') }}</span>
         <select v-model="fAction" class="select select-bordered select-sm w-40">
           <option value="">{{ t('audit.all') }}</option>
@@ -71,10 +71,10 @@
       </template>
       <template #row="{ row }">
         <tr>
-          <td>{{ row.id }}</td>
+          <td class="tabular-nums text-right">{{ row.id }}</td>
           <td class="text-xs whitespace-nowrap">{{ row.ts }}</td>
           <td>
-            <span class="inline-flex items-center gap-1">
+            <span class="inline-flex items-center gap-2">
               {{ row.user_name }}
               <!-- agent-tools (2026-11-21): the execution-surface badge — agent marks an
                    on-behalf-of chat-agent write, mcp an external MCP client call. -->

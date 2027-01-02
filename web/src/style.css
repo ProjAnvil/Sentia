@@ -243,7 +243,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   --chat-space-6: 24px;
   --chat-space-8: 32px;
   --chat-radius-button: 8px;
-  --chat-radius-card: 12px;
+  --chat-radius-card: 8px;
   --chat-radius-chip: 999px;
 
   color-scheme: light dark;
@@ -597,4 +597,135 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .code-jump-line {
   background-color: rgba(245, 158, 11, 0.16);
   border-left: 2px solid rgba(245, 158, 11, 0.85);
+}
+
+/* ---------- Layout system: two radii, one card shadow, touch targets, number alignment ----------
+ * Unlayered on purpose: these rules must win over the daisyUI @layer utilities that
+ * ship component-specific radii and shadows. Only layout and visual hierarchy change. */
+
+/* Two radius values site-wide: 0.5rem for boxes/fields/selectors, 9999px for pills. */
+:root {
+  --radius-box: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-selector: 0.5rem;
+}
+.rounded, .rounded-sm, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl, .rounded-3xl, .rounded-box {
+  border-radius: var(--radius-box);
+}
+
+/* Cards and floats never exceed shadow-sm; panels and dialogs keep their own elevation. */
+.card, .stat, .alert, .dropdown-content, .modal-box {
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+
+/* Button labels never wrap; the size classes stay as authored by daisyUI. */
+.btn { white-space: nowrap; }
+
+/* Numeric columns read as digits, not proportional glyphs. */
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
+/* Touch devices: keep small buttons visually small but give them a 40px+ hit area. */
+@media (hover: none) {
+  .btn { min-height: 40px; }
+  .btn-xs, .btn-sm, .link {
+    position: relative;
+  }
+  .btn-xs::after, .btn-sm::after, .link::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+}
+
+/* ---------- Wide tables on mobile: card rows instead of a squeezed grid ----------
+ * DataTable marks tables with 5+ columns (.table-card-rows). Below md the header
+ * is hidden, every tr becomes a card and every td becomes a labelled row; the
+ * label text is copied from thead into data-label by DataTable. Tables with
+ * fewer than 5 columns keep their horizontal-scroll region unchanged. */
+@media (max-width: 767px) {
+  .table-card-rows, .table-card-rows .overflow-x-auto { overflow-x: visible; }
+  .table-card-rows .table, table.table-card-rows { display: block; }
+  .overflow-x-auto:has(> table.table-card-rows) { overflow-x: visible; }
+  .table-card-rows thead { display: none; }
+  .table-card-rows tbody { display: grid; gap: 12px; padding: 12px; }
+  .table-card-rows tbody tr {
+    display: block;
+    background-color: var(--color-base-100, #fff);
+    border: 1px solid var(--color-base-300, #d4d4d4);
+    border-radius: var(--radius-box);
+    padding: 8px 12px;
+  }
+  .table-card-rows tbody td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    border: 0;
+    padding: 4px 0;
+    text-align: right;
+    min-width: 0;
+  }
+  .table-card-rows tbody td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    color: var(--color-base-content, #1f2937);
+    opacity: 0.6;
+    text-align: left;
+  }
+  .table-card-rows tbody td[colspan] { display: block; text-align: center; }
+  .table-card-rows tbody td[colspan]::before { content: none; }
+  .table-card-rows tbody td[data-label=""] { justify-content: flex-start; }
+  .table-card-rows tbody td[data-label=""]::before { content: none; }
+  .table-card-rows tbody tr[data-highlight] { border-color: var(--color-primary, #3b82f6); }
+}
+
+/* ---------- 12-column grid helpers ----------
+ * Every grid on a page uses grid-cols-12. cols-N assigns the equal span that
+ * the old grid-cols-N implied, so no view needs a second grid system. Only
+ * direct children without an explicit col-span class are affected. */
+.cols-1 > *:not([class*="col-span-"]) { grid-column: span 12 / span 12; }
+.cols-2 > *:not([class*="col-span-"]) { grid-column: span 6 / span 6; }
+.cols-3 > *:not([class*="col-span-"]) { grid-column: span 4 / span 4; }
+.cols-4 > *:not([class*="col-span-"]) { grid-column: span 3 / span 3; }
+.cols-5 > *:not([class*="col-span-"]) { grid-column: span 2 / span 2; }
+@media (min-width: 640px) {
+  .sm\:cols-2 > *:not([class*="col-span-"]) { grid-column: span 6 / span 6; }
+  .sm\:cols-3 > *:not([class*="col-span-"]) { grid-column: span 4 / span 4; }
+  .sm\:cols-4 > *:not([class*="col-span-"]) { grid-column: span 3 / span 3; }
+  .sm\:cols-5 > *:not([class*="col-span-"]) { grid-column: span 2 / span 2; }
+}
+@media (min-width: 768px) {
+  .md\:cols-2 > *:not([class*="col-span-"]) { grid-column: span 6 / span 6; }
+  .md\:cols-3 > *:not([class*="col-span-"]) { grid-column: span 4 / span 4; }
+  .md\:cols-4 > *:not([class*="col-span-"]) { grid-column: span 3 / span 3; }
+  .md\:cols-5 > *:not([class*="col-span-"]) { grid-column: span 2 / span 2; }
+}
+@media (min-width: 1024px) {
+  .lg\:cols-2 > *:not([class*="col-span-"]) { grid-column: span 6 / span 6; }
+  .lg\:cols-3 > *:not([class*="col-span-"]) { grid-column: span 4 / span 4; }
+  .lg\:cols-4 > *:not([class*="col-span-"]) { grid-column: span 3 / span 3; }
+}
+@media (min-width: 1280px) {
+  .xl\:cols-2 > *:not([class*="col-span-"]) { grid-column: span 6 / span 6; }
+  .xl\:cols-3 > *:not([class*="col-span-"]) { grid-column: span 4 / span 4; }
+  .xl\:cols-4 > *:not([class*="col-span-"]) { grid-column: span 3 / span 3; }
+}
+
+/* Definition lists inside detail panels: 3-column label, 9-column value on the
+   same 12-column grid (replaces the old [10rem_1fr] template). */
+.cols-dl > dt { grid-column: span 3 / span 3; }
+.cols-dl > dd { grid-column: span 9 / span 9; }
+
+/* Three heading tiers: size + weight only. Unlayered so component-level text-*
+   utilities cannot spawn a fourth tier. */
+h1 { font-size: 1.125rem; font-weight: 700; }
+h2 { font-size: 1rem; font-weight: 600; }
+h3, h4, h5, h6 { font-size: 0.875rem; font-weight: 600; }
+
+/* Numeric readouts: right-aligned fixed-width digits, never a color tier. */
+.stat-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-base-content, #1f2937);
 }

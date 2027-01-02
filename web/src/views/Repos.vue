@@ -50,7 +50,7 @@
       </div>
       <!-- Aggregate scan badge (D3): any in-flight scan (own or adopted, visible page or
            still polling off-page) collapses into one toolbar indicator -->
-      <span v-if="runningScans > 0" class="badge badge-info badge-sm gap-1">
+      <span v-if="runningScans > 0" class="badge badge-info badge-sm gap-2">
         <span class="loading loading-spinner loading-xs" :aria-hidden="true"></span>{{ t('repo.scanningN', { n: runningScans }) }}
       </span>
       <div class="ml-auto flex items-center gap-2">
@@ -85,7 +85,7 @@
       @clear="selection.clear()"
     >
       <DeniedButton
-        class="btn btn-primary btn-sm"
+        class="btn btn-primary btn-sm btn-outline min-h-10"
         :denied="!canWrite"
         :denied-reason="deniedText"
         :disabled="bulkBusy || !!scanningId"
@@ -176,10 +176,10 @@
           <td class="align-top min-w-0">
             <div class="w-40 sm:w-56 max-w-full break-all whitespace-normal font-mono text-xs leading-snug" :title="row.url">{{ row.url }}</div>
           </td>
-          <td class="whitespace-nowrap">{{ row.file_count }}</td>
+          <td class="whitespace-nowrap tabular-nums text-right">{{ row.file_count }}</td>
           <td class="max-w-64">
             <!-- P1-2: attach editing converges on the APIs page; read-only badges + jump here (P1-7 targeting) -->
-            <div class="flex flex-wrap gap-1">
+            <div class="flex flex-wrap gap-2">
               <button
                 v-for="g in groupsOf(row.id)"
                 :key="g.id"
@@ -190,18 +190,15 @@
               <span v-if="!groupsOf(row.id).length" class="text-xs text-base-content/30">—</span>
             </div>
           </td>
-          <td class="whitespace-nowrap">{{ row.api_count }}</td>
-          <td class="whitespace-nowrap">{{ row.db_count }}</td>
+          <td class="whitespace-nowrap tabular-nums text-right">{{ row.api_count }}</td>
+          <td class="whitespace-nowrap tabular-nums text-right">{{ row.db_count }}</td>
           <!-- Status column is read-only: retries and dispatch live in the bulk toolbar. -->
           <td class="min-w-48">
             <!-- D-2 structure badge: fresh/stale only; none/unavailable render nothing. -->
             <span
               v-if="row.structure_status === 'fresh' || row.structure_status === 'stale'"
               class="badge badge-xs"
-              :class="[
-                row.structure_status === 'fresh' ? 'badge-success badge-soft' : 'badge-warning',
-                row.structure_status === 'stale' ? 'tooltip tooltip-left' : '',
-              ]"
+              :class="[ row.structure_status === 'fresh' ? 'badge-success badge-soft' : 'badge-warning', row.structure_status === 'stale' ? 'tooltip tooltip-left' : '', ]"
               :data-tip="row.structure_status === 'stale' ? t('graph.stateStale') : undefined"
               :aria-label="row.structure_status === 'stale' ? t('graph.stateStale') : t('graph.stateFresh')"
             >{{ t('scv.badgeGraph') }}</span>
@@ -253,7 +250,7 @@
           @click="createTab = 'scv'; loadSCV()"
         >{{ t('repo.scv.tab') }}</button>
       </div>
-      <div v-if="!form.id && createTab === 'scv'" class="space-y-3">
+      <div v-if="!form.id && createTab === 'scv'" class="flex flex-col gap-3">
         <div>
           <h4 class="text-sm font-semibold">{{ t('repo.scv.title') }}</h4>
           <p class="text-xs text-base-content/50">{{ t('repo.scv.subtitle') }}</p>
@@ -275,7 +272,7 @@
                 <span v-if="repo.added" class="badge badge-ghost badge-sm">{{ t('repo.scv.added') }}</span>
                 <DeniedButton
                   v-else
-                  class="btn btn-primary btn-xs"
+                  class="btn btn-primary btn-outline btn-sm min-h-10"
                   :denied="!canCreate"
                   :denied-reason="createDeniedText"
                   :disabled="savingForm"
@@ -286,7 +283,7 @@
           </tbody>
         </table>
       </div>
-      <div v-else class="space-y-3">
+      <div v-else class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('repo.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('repo.colProject') }}</legend>
@@ -322,7 +319,7 @@
           <p v-if="errors.url" id="err-url" class="text-xs text-error mt-1" role="alert">{{ t(errors.url) }}</p>
         </fieldset>
         <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('repo.tokenLegend') }}</legend><input v-model="form.token" type="password" class="input input-bordered w-full" :placeholder="t('repo.tokenPh')" /></fieldset>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
           <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('repo.branchLegend') }}</legend><input v-model="form.branch_strategy" class="input input-bordered w-full" placeholder="trunk-based / gitflow" /></fieldset>
           <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('repo.defaultBranchLegend') }}</legend><input v-model="form.default_branch" class="input input-bordered w-full" placeholder="main" /></fieldset>
         </div>

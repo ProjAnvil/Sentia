@@ -85,7 +85,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true))
   >
     <div class="chat-panel-inner" data-testid="detail-panel">
       <header class="chat-panel-header">
-        <h2 class="chat-fs-14 font-semibold truncate flex-1 min-w-0">{{ props.title }}</h2>
+        <h2 class="text-sm font-semibold truncate flex-1 min-w-0">{{ props.title }}</h2>
         <span v-if="props.count != null" class="badge badge-ghost badge-sm">{{ props.count }}</span>
         <button
           type="button"

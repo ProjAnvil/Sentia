@@ -78,7 +78,7 @@ watch(
     <div
       v-if="status === 'loading'"
       data-testid="archive-detail-loading"
-      class="py-10 text-center text-sm text-base-content/60"
+      class="py-8 text-center text-sm text-base-content/60"
     >
       <span class="loading loading-spinner loading-md"></span>
       <p class="mt-2">{{ t('features.archive.detailLoading') }}</p>

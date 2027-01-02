@@ -3,7 +3,7 @@
        POST /repos to register (post-registration auto perception runs asynchronously on the backend). Two light phases, no step indicator. -->
   <AppModal :open="open" :title="t('scan.title')" max-w="max-w-3xl" @close="$emit('close')">
     <!-- Phase A: path input + owning project -->
-    <div v-if="stage === 'input'" class="space-y-3">
+    <div v-if="stage === 'input'" class="flex flex-col gap-3">
       <p class="text-xs text-base-content/40 -mt-2">
         {{ t('scan.desc') }}
       </p>
@@ -43,7 +43,7 @@
         <span v-if="scanHint" class="ml-2 text-base-content/40">{{ scanHint }}</span>
       </p>
       <div v-if="!items.length" class="text-sm text-base-content/40 py-6 text-center">{{ t('scan.empty') }}</div>
-      <div v-else class="max-h-[55vh] overflow-y-auto">
+      <div v-else class="max-h-[55vh] overflow-y-auto table-card-rows">
         <table class="table table-zebra table-sm">
           <thead>
             <tr>

@@ -120,7 +120,7 @@
 
     <!-- Register (AppModal + useForm: name/DSN required) -->
     <AppModal :open="dlg" :title="t('db.register')" @close="dlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('db.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('db.colRepo') }}</legend>
@@ -168,7 +168,7 @@
 
     <!-- Diff history (A2: structured added/removed/changed sections; DiffView line-level fallback when the shape doesn't fit) -->
     <AppModal :open="diffDlg" :title="t('db.diffHistory')" max-w="max-w-2xl" @close="diffDlg = false">
-      <div class="max-h-[60vh] overflow-y-auto space-y-3">
+      <div class="flex flex-col max-h-[60vh] overflow-y-auto gap-3">
         <div v-for="d in diffViews" :key="d.id" class="bg-base-200 rounded p-3">
           <div class="text-sm font-medium mb-1">v{{ d.from_version }} → v{{ d.to_version }}</div>
           <template v-if="d.structured">
@@ -198,7 +198,7 @@
     </AppModal>
 
     <AppModal :open="snapDlg" :title="t('db.snapshotHistory')" max-w="max-w-2xl" @close="snapDlg = false">
-      <div class="max-h-[60vh] overflow-y-auto space-y-3">
+      <div class="flex flex-col max-h-[60vh] overflow-y-auto gap-3">
         <details v-for="s in snaps" :key="s.id" class="collapse collapse-arrow bg-base-200">
           <summary class="collapse-title text-sm font-medium">v{{ s.version }} · {{ s.created_at }}</summary>
           <div class="collapse-content"><pre class="text-xs whitespace-pre-wrap">{{ pretty(s.schema_json) }}</pre></div>

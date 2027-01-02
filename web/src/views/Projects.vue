@@ -51,7 +51,7 @@
          renders when a successful load returned zero rows. -->
     <PageSkeleton v-if="loading" variant="table" :count="4" />
     <ErrorState v-else-if="error" :error="error" @retry="reload" />
-    <div v-else class="card bg-base-100 shadow-sm overflow-x-auto">
+    <div v-else class="card bg-base-100 shadow-sm overflow-x-auto table-card-rows">
       <table class="table table-zebra">
         <thead><tr>
           <th scope="col" class="w-10 selection-cell">
@@ -75,7 +75,7 @@
             :data-highlight="row.id === highlightId || undefined"
             :data-selected="selection.isSelected(row) || undefined"
           >
-            <td class="w-10 selection-cell">
+            <td class="w-10 selection-cell" data-label="">
               <SelectionCheckbox
                 :checked="selection.isSelected(row)"
                 :label="t('bulk.selectRowAria', { name: row.name })"
@@ -83,7 +83,7 @@
                 @toggle="(shift) => selection.toggle(row, shift)"
               />
             </td>
-            <td>
+            <td :data-label="t('common.colKey')">
               <!-- key badge: click copies (also the jumpEntity project target locator) -->
               <button
                 class="badge badge-ghost badge-sm font-mono cursor-pointer"
@@ -92,14 +92,14 @@
                 @click="copyKey(row.key)"
               >{{ row.key || `#${row.id}` }}</button>
             </td>
-            <td>
+            <td :data-label="t('proj.colName')">
               <!-- project home (/projects/:pkey) — the shareable detail page (human-key cutover) -->
               <router-link v-if="row.key" class="link link-hover" :to="`/projects/${row.key}`">{{ row.name }}</router-link>
               <template v-else>{{ row.name }}</template>
             </td>
-            <td>{{ row.group_name }}</td>
-            <td>{{ row.feature_count }}</td>
-            <td>
+            <td :data-label="t('proj.colGroup')">{{ row.group_name }}</td>
+            <td :data-label="t('proj.colFeatureCount')" class="tabular-nums">{{ row.feature_count }}</td>
+            <td :data-label="t('proj.colRepoCount')">
               <!-- Repo count is clickable: jumps to Repos with ?project= (the Layout syncer adopts it as the global scope, §4.2) -->
               <button class="link link-hover" :title="t('proj.viewRepos', { name: row.name })" @click="goRepos(row)">{{ row.repo_count }}</button>
             </td>
@@ -109,7 +109,7 @@
     </div>
 
     <AppModal :open="dlg" :title="form.id ? t('proj.editTitle') : t('proj.create')" @close="dlg = false">
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         <p class="text-xs text-base-content/40 -mt-2">{{ t('proj.requiredHint') }}</p>
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('proj.colName') }}<span class="text-error" aria-hidden="true">*</span></legend>
@@ -130,7 +130,7 @@
           </select>
         </fieldset>
         <!-- P2-5: native date inputs + end ≥ start validation -->
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-12 cols-1 sm:cols-2 gap-3">
           <fieldset class="fieldset"><legend class="fieldset-legend">{{ t('proj.start') }}</legend><input v-model="form.start_date" type="date" class="input input-bordered w-full" /></fieldset>
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('proj.end') }}</legend>
@@ -198,21 +198,21 @@
         </table>
       </div>
       <div class="divider text-xs my-2">{{ t('proj.addMember') }}</div>
-      <div class="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
-        <fieldset class="fieldset">
+      <div class="grid grid-cols-12 gap-2 items-end">
+        <fieldset class="fieldset col-span-12 md:col-span-5">
           <legend class="fieldset-legend">{{ t('proj.userLegend') }}</legend>
           <select v-model="memberForm.user_id" class="select select-bordered w-full">
             <option disabled value="">{{ t('proj.pickUser') }}</option>
             <option v-for="u in candidateUsers" :key="u.id" :value="u.id">{{ u.name }}（{{ u.email }}）</option>
           </select>
         </fieldset>
-        <fieldset class="fieldset">
+        <fieldset class="fieldset col-span-12 md:col-span-5">
           <legend class="fieldset-legend">{{ t('proj.colRole') }}</legend>
           <select v-model="memberForm.role" class="select select-bordered w-full">
             <option v-for="r in memberRoles" :key="r" :value="r">{{ t(`proj.role_${r}`) }}</option>
           </select>
         </fieldset>
-        <DeniedButton class="btn btn-primary" :denied="!canManageMembers" :denied-reason="deniedText" @click="addMember">{{ t('proj.addBtn') }}</DeniedButton>
+        <DeniedButton class="btn btn-primary col-span-12 md:col-span-2" :denied="!canManageMembers" :denied-reason="deniedText" @click="addMember">{{ t('proj.addBtn') }}</DeniedButton>
       </div>
       <div class="modal-action">
         <button class="btn" @click="memberDlg = false">{{ t('proj.close') }}</button>

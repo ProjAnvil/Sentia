@@ -5,7 +5,7 @@
        tap/click opens), a drawer trigger below lg (the drawer itself lives in OrgManage). -->
   <div class="card bg-base-100 shadow-sm flex flex-col min-h-0 flex-1" data-testid="org-members-pane">
     <div class="p-3 border-b border-base-300 flex flex-col gap-2">
-      <div class="flex items-center gap-1.5">
+      <div class="flex items-center gap-2">
         <h3 class="font-semibold text-sm flex-1">{{ t('org.membersTitle') }}</h3>
         <!-- Table-era affordances restored here (2026-11-20): the users table this
              pane replaced carried invite + provision-by-role entries -->
@@ -17,7 +17,7 @@
           @click="$emit('preset')"
         >{{ t('org.presetBtn') }}</DeniedButton>
         <DeniedButton
-          class="btn btn-primary btn-xs"
+          class="btn btn-primary btn-outline btn-sm min-h-10"
           :denied="!canWrite"
           :denied-reason="deniedReason"
           data-testid="org-invite-open"
@@ -37,9 +37,9 @@
       </label>
     </div>
 
-    <div class="flex-1 min-h-0 overflow-y-auto p-2 flex flex-col gap-0.5">
+    <div class="flex-1 min-h-0 overflow-y-auto p-2 flex flex-col gap-2">
       <!-- four-state contract: skeleton rows while loading, inline retry on failure -->
-      <div v-if="loading" class="flex flex-col gap-1.5 p-1">
+      <div v-if="loading" class="flex flex-col gap-2 p-1">
         <div v-for="i in 5" :key="i" class="skeleton h-11 w-full"></div>
       </div>
       <ErrorState v-else-if="error" :error="error" class="my-2" @retry="$emit('retry')" />
@@ -48,7 +48,7 @@
         <div
           v-for="u in users"
           :key="u.id"
-          class="group flex items-center gap-2 rounded px-1.5 py-1.5 hover:bg-base-200/50"
+          class="group flex items-center gap-2 rounded px-2 py-2 hover:bg-base-200/50"
           :class="canWrite ? 'cursor-grab' : ''"
           :draggable="canWrite"
           :data-testid="`org-user-row-${u.id}`"

@@ -16,7 +16,7 @@
 
     <!-- (1) Feature + spec version -->
     <div v-if="step === 1" class="card bg-base-100 shadow-sm mt-4">
-      <div class="card-body p-5 space-y-4">
+      <div class="flex flex-col card-body p-4 gap-4">
         <!-- E2: features fetch failure → inline ErrorState in step 1 (retry refetches only features) -->
         <div v-if="featuresError" role="alert" class="alert alert-error text-sm py-2">
           <span>{{ t('pn.featuresLoadFailed', { msg: featuresError }) }}</span>
@@ -41,16 +41,16 @@
           </p>
           <!-- §9.4: specs grouped by system requirement; a system-requirement reference may leave spec_version empty (at dispatch
                the backend takes its latest final version); when the feature has shards, the legacy full group is not a dispatch baseline -->
-          <div v-else-if="wizardSpecGroups.length" class="space-y-2">
+          <div v-else-if="wizardSpecGroups.length" class="flex flex-col gap-2">
             <div v-for="g in wizardSpecGroups" :key="g.srId" class="rounded border border-base-200">
-              <div class="text-xs font-semibold px-3 py-1.5 bg-base-200/50 rounded-t" :title="g.srId > 0 ? sysreqKeyOf(g.srId) : undefined">{{ specGroupLabel(g) }}</div>
+              <div class="text-xs font-semibold px-3 py-2 bg-base-200/50 rounded-t" :title="g.srId > 0 ? sysreqKeyOf(g.srId) : undefined">{{ specGroupLabel(g) }}</div>
               <div class="flex flex-col divide-y divide-base-200">
-                <label v-if="g.srId > 0" class="label cursor-pointer justify-start gap-2 px-3 py-1.5" :title="t('pn.shardRefTitle')">
+                <label v-if="g.srId > 0" class="label cursor-pointer justify-start gap-2 px-3 py-2" :title="t('pn.shardRefTitle')">
                   <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:`" />
                   <span class="label-text text-sm">{{ t('pn.autoLatestFinal') }}</span>
                   <span class="text-xs text-base-content/40">{{ t('pn.shardRefHint') }}</span>
                 </label>
-                <label v-for="v in g.versions" :key="v.version" class="label cursor-pointer justify-start gap-2 px-3 py-1.5">
+                <label v-for="v in g.versions" :key="v.version" class="label cursor-pointer justify-start gap-2 px-3 py-2">
                   <input v-model="specPick" type="radio" class="radio radio-xs radio-primary" :value="`${g.srId}:${v.version}`" />
                   <span class="label-text text-sm font-mono">v{{ v.version }}</span>
                   <span class="badge badge-xs" :class="v.status === 'final' ? 'badge-success' : 'badge-warning'">{{ v.status === 'final' ? t('pn.final') : t('pn.reviewing') }}</span>
@@ -66,7 +66,7 @@
 
     <!-- (2) Repo + baseline branch -->
     <div v-else-if="step === 2" class="card bg-base-100 shadow-sm mt-4">
-      <div class="card-body p-5 space-y-4">
+      <div class="flex flex-col card-body p-4 gap-4">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('pn.repoLegend') }}</legend>
           <!-- scale-readiness D4/T6: the full-list radio card grid is replaced by a
@@ -106,21 +106,18 @@
 
     <!-- (3) Runner -->
     <div v-else-if="step === 3" class="card bg-base-100 shadow-sm mt-4">
-      <div class="card-body p-5 space-y-4">
+      <div class="flex flex-col card-body p-4 gap-4">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">{{ t('pn.executorLegend') }}</legend>
           <div v-if="loadingExecutors" class="text-sm text-base-content/50 py-2 flex items-center gap-2">
             <span class="loading loading-spinner loading-xs"></span>{{ t('pn.probing') }}
           </div>
           <p v-else-if="!executors.length" class="text-sm text-base-content/50 py-2">{{ t('pn.noExecutors') }}</p>
-          <div v-else class="grid sm:grid-cols-2 gap-2">
+          <div v-else class="grid sm:grid-cols-12 sm:cols-2 gap-2">
             <label
               v-for="ex in executors" :key="ex.name"
               class="rounded border p-3 flex items-start gap-2"
-              :class="[
-                ex.available ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed',
-                executor === ex.name ? 'border-primary bg-primary/5' : 'border-base-200',
-              ]"
+              :class="[ ex.available ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed', executor === ex.name ? 'border-primary bg-primary/5' : 'border-base-200', ]"
             >
               <input v-model="executor" type="radio" class="radio radio-xs radio-primary mt-1" :value="ex.name" :disabled="!ex.available" />
               <div class="min-w-0">
@@ -136,7 +133,7 @@
 
     <!-- (4) Confirm -->
     <div v-else-if="step === 4" class="card bg-base-100 shadow-sm mt-4">
-      <div class="card-body p-5 space-y-3">
+      <div class="flex flex-col card-body p-4 gap-3">
         <h4 class="font-semibold">{{ t('pn.summaryTitle') }}</h4>
         <table class="table table-zebra table-sm">
           <tbody>

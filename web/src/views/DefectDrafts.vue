@@ -2,7 +2,7 @@
   <div>
     <div class="flex flex-wrap items-end gap-2 mb-3">
       <div class="min-w-0">
-        <h2 class="text-xl font-bold">{{ t('defectDrafts.title') }}</h2>
+        <h2 class="text-lg font-bold">{{ t('defectDrafts.title') }}</h2>
         <p class="text-xs text-base-content/50 mt-1">{{ t('defectDrafts.subtitle') }}</p>
       </div>
       <select
@@ -18,7 +18,7 @@
       <router-link class="btn btn-sm btn-ghost" to="/defects">{{ t('defectDrafts.backToList') }}</router-link>
     </div>
 
-    <div v-if="loading" class="py-10 flex items-center justify-center gap-2" role="status">
+    <div v-if="loading" class="py-8 flex items-center justify-center gap-2" role="status">
       <span class="loading loading-spinner"></span><span class="text-sm text-base-content/50">{{ t('common.loading') }}</span>
     </div>
     <ErrorState

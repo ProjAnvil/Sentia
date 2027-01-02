@@ -23,7 +23,7 @@
 
       <!-- Header card: key + title + severity/status badges + linkage chips + flow actions -->
       <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
           <div class="flex items-start gap-3 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap min-w-0">
               <h3 class="text-lg font-bold truncate"><KeyBadge class="align-middle">{{ defect.key }}</KeyBadge> {{ defect.title }}</h3>
@@ -66,7 +66,7 @@
           <!-- Linkage chips (spec §11): feature / repo always (when set); pipeline run + test case only when non-zero.
                Labels prefer the carried title/name; keys resolve through jumpEntity's cached bridges on click.
                The FEATURE chip is a parent link → NEW BROWSER TAB (ruling #2, 2026-11-20). -->
-          <div class="flex items-center gap-1.5 mt-2 flex-wrap">
+          <div class="flex items-center gap-2 mt-2 flex-wrap">
             <a
               v-if="defect.feature_id && featureHref"
               class="badge badge-ghost badge-sm hover:badge-primary"
@@ -98,7 +98,7 @@
               :title="t('defect.viewCase')"
               @click="jumpEntity(router, 'testcase', defect.test_case_id)"
             >{{ t('defect.caseChip', { key: caseKey || `#${defect.test_case_id}` }) }}</button>
-            <span v-if="defect.assignee" class="inline-flex items-center gap-1" :title="t('defect.assignee')">
+            <span v-if="defect.assignee" class="inline-flex items-center gap-2" :title="t('defect.assignee')">
               <UserAvatar :name="defect.assignee" size="xs" anonymous />
               <span class="text-xs">{{ defect.assignee }}</span>
             </span>
@@ -112,7 +112,7 @@
 
       <!-- Collaboration thread (2026-11-19): comments with images, full traceability -->
       <div class="card bg-base-100 shadow-sm mt-4">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
           <h4 class="font-semibold mb-2">{{ t('defect.commentsTitle') }}</h4>
           <ul v-if="comments.length">
             <li v-for="c in comments" :key="c.id" class="group flex gap-2 py-3 border-b border-base-200 last:border-0" :data-testid="`defect-comment-${c.id}`">
@@ -133,9 +133,9 @@
                 </div>
                 <template v-if="editingComment?.id === c.id">
                   <textarea v-model="editBody" rows="3" class="textarea textarea-bordered w-full text-sm mt-1"></textarea>
-                  <div class="flex justify-end gap-1 mt-1">
+                  <div class="flex justify-end gap-2 mt-1">
                     <button class="btn btn-xs" @click="editingComment = null">{{ t('defect.commentCancel') }}</button>
-                    <button class="btn btn-xs btn-primary" :disabled="commentEditBusy" @click="saveCommentEdit">{{ t('defect.commentSave') }}</button>
+                    <button class="btn btn-primary btn-outline btn-sm min-h-10" :disabled="commentEditBusy" @click="saveCommentEdit">{{ t('defect.commentSave') }}</button>
                   </div>
                 </template>
                 <p v-else class="text-sm whitespace-pre-wrap break-words mt-0.5">{{ c.body }}</p>
@@ -170,7 +170,7 @@
               @paste="onPaste"
             ></textarea>
             <div class="flex items-center gap-2 mt-1 flex-wrap">
-              <div v-if="commentFiles.length" class="flex gap-1 flex-wrap">
+              <div v-if="commentFiles.length" class="flex gap-2 flex-wrap">
                 <span v-for="(f, i) in commentFiles" :key="i" class="badge badge-ghost badge-sm">
                   {{ f.name }}
                   <button class="ml-1" :aria-label="t('common.close')" @click="commentFiles.splice(i, 1)">✕</button>
@@ -193,10 +193,10 @@
         </div>
       </div>
 
-      <div class="grid xl:grid-cols-2 gap-4 mt-4">
+      <div class="grid xl:grid-cols-12 xl:cols-2 gap-4 mt-4">
         <!-- Fields card: description + reproduction trio; edit modal gated by defect:write -->
         <div class="card bg-base-100 shadow-sm">
-          <div class="card-body p-5">
+          <div class="card-body p-4">
             <div class="flex items-center justify-between mb-2">
               <h4 class="font-semibold">{{ t('defect.detailsTitle') }}</h4>
               <DeniedButton
@@ -206,7 +206,7 @@
                 @click="openEdit"
               >{{ t('defect.edit') }}</DeniedButton>
             </div>
-            <dl class="text-sm space-y-3">
+            <dl class="flex flex-col text-sm gap-3">
               <div>
                 <dt class="text-xs text-base-content/50 mb-1">{{ t('defect.description') }}</dt>
                 <dd v-if="!defect.description" class="bg-base-200 rounded p-3">—</dd>
@@ -238,7 +238,7 @@
 
         <!-- Status history: simple list (badge + actor + time, spec §11 says no timeline) -->
         <div class="card bg-base-100 shadow-sm self-start">
-          <div class="card-body p-5">
+          <div class="card-body p-4">
             <h4 class="font-semibold mb-2">{{ t('defect.historyTitle') }}</h4>
             <ul v-if="events.length" class="text-sm">
               <li
@@ -291,7 +291,7 @@
 
       <!-- Edit dialog (defect:write): full-replace PUT (feature required, §14.5); status never changes here (transition endpoint owns it) -->
       <AppModal :open="editDlg" :title="t('defect.editTitle')" max-w="max-w-2xl" @close="editDlg = false">
-        <div class="space-y-3">
+        <div class="flex flex-col gap-3">
           <p class="text-xs text-base-content/40 -mt-1">{{ t('defect.requiredHint') }}</p>
           <fieldset class="fieldset">
             <legend class="fieldset-legend">{{ t('defect.colTitle') }}<span class="text-error" aria-hidden="true">*</span></legend>

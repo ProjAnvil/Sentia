@@ -19,7 +19,7 @@
       </div>
       <!-- Header card: key badge + feature link + spec version + executor + status + actions -->
       <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
           <div class="flex items-center gap-3 flex-wrap">
             <h3 class="text-lg font-bold">{{ t('pd.title', { key: pipeline.key }) }}</h3>
             <StatusBadge :name="pipelineStatusName(pipeline.status)" :cls="pipelineStatusBadgeClass(pipeline.status)" />
@@ -41,7 +41,7 @@
               <!-- E2: the "live" indicator = polling.active -->
               <span
                 v-if="polling.active.value"
-                class="text-xs text-base-content/40 flex items-center gap-1"
+                class="text-xs text-base-content/40 flex items-center gap-2"
                 :title="t('pd.liveTitle')"
               >
                 <span class="loading loading-spinner loading-xs"></span>{{ t('pd.live') }}
@@ -60,10 +60,10 @@
         </div>
       </div>
 
-      <div class="grid xl:grid-cols-4 gap-4 mt-4">
+      <div class="grid xl:grid-cols-12 xl:cols-4 gap-4 mt-4">
         <!-- Left column: four-stage progress bar -->
         <div class="xl:col-span-1 card bg-base-100 shadow-sm self-start">
-          <div class="card-body p-5">
+          <div class="card-body p-4">
             <h4 class="font-semibold mb-2">{{ t('pd.stagesTitle') }}</h4>
             <ul class="steps steps-vertical w-full">
               <li v-for="(st, i) in STAGES" :key="st" class="step" :class="stageClass(i)" data-content="">
@@ -90,7 +90,7 @@
 
         <!-- Right column: tabs (logs / test results / changes & write-back) -->
         <div class="xl:col-span-3 card bg-base-100 shadow-sm">
-          <div class="card-body p-5">
+          <div class="card-body p-4">
             <!-- B1: tabs arrow-key switching (role=tablist/tab + ArrowLeft/Right) -->
             <div
               ref="tablistEl"
@@ -120,7 +120,7 @@
               <div
                 v-if="polling.degraded.value"
                 role="status"
-                class="text-xs text-warning bg-warning/10 rounded px-3 py-1.5 mb-2 transition-all duration-200 ease-out"
+                class="text-xs text-warning bg-warning/10 rounded px-3 py-2 mb-2 transition-all duration-200 ease-out"
               >{{ t('pd.degraded') }}</div>
 
               <div class="relative">

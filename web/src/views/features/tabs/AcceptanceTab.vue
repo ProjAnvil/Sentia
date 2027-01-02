@@ -64,7 +64,7 @@ function reqLabel(requirementId: number, title?: string): string {
        Top-level rows = system requirements (grouped by repo) + requirement-entry summary. -->
   <div class="transition-all duration-200 ease-out">
     <!-- Stats bar -->
-    <div class="flex flex-wrap gap-1.5 mb-3 text-xs">
+    <div class="flex flex-wrap gap-2 mb-3 text-xs">
       <span class="badge badge-sm badge-ghost">{{ t('fd.statReqSharded', { n: sysreqs.length }) }}</span>
       <span class="badge badge-sm badge-success">{{ t('fd.statCovered', { n: coveredCount }) }}</span>
       <span class="badge badge-sm" :class="uncoveredCount ? 'badge-warning' : 'badge-ghost'">{{ t('fd.statUncovered', { n: uncoveredCount }) }}</span>
@@ -99,7 +99,7 @@ function reqLabel(requirementId: number, title?: string): string {
               </td>
               <td class="align-top">
                 <span v-if="!m.cases.length" class="text-xs text-base-content/40">{{ t('fd.noCases') }}</span>
-                <div v-else class="flex flex-wrap gap-1">
+                <div v-else class="flex flex-wrap gap-2">
                   <span
                     v-for="c in m.cases"
                     :key="c.id"
@@ -120,9 +120,9 @@ function reqLabel(requirementId: number, title?: string): string {
     </div>
     <!-- Requirement-entry summary (one level up from shards) -->
     <div class="mt-3">
-      <h5 class="text-xs font-semibold mb-2">{{ t('fd.reqSummaryTitle') }}</h5>
-      <ul class="text-xs space-y-1.5">
-        <li v-for="s in reqSummary" :key="s.req.id" class="flex items-center gap-1 flex-wrap">
+      <h5 class="text-sm font-semibold mb-2">{{ t('fd.reqSummaryTitle') }}</h5>
+      <ul class="flex flex-col text-xs gap-2">
+        <li v-for="s in reqSummary" :key="s.req.id" class="flex items-center gap-2 flex-wrap">
           <span>{{ s.req.title }}</span>
           <span v-if="s.req.ambiguity" class="text-warning" :title="s.req.ambiguity">⚠</span>
           <span class="text-base-content/50">：{{ s.total ? t('fd.reqSummaryLine', { total: s.total, covered: s.covered }) : t('fd.reqSummaryNone') }}</span>

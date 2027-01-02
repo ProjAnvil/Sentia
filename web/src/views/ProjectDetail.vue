@@ -19,7 +19,7 @@
 
       <!-- Header card: key badge (copyable) + name + group + entry links (daisyUI adoption spec: stats/status surface project health at a glance) -->
       <div class="card bg-base-100 shadow-sm mb-4">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
           <div class="flex items-center gap-2 flex-wrap min-w-0">
             <button
               class="badge badge-ghost badge-sm font-mono cursor-pointer"
@@ -62,7 +62,7 @@
 
       <!-- Members card (read-only here; add/remove stays on the projects management page) -->
       <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
           <h3 class="font-bold mb-2">{{ t('projd.membersTitle') }}</h3>
           <div v-if="!members.length" class="text-sm text-base-content/40 py-4 text-center">{{ t('projd.membersEmpty') }}</div>
           <ul v-else class="divide-y divide-base-200">

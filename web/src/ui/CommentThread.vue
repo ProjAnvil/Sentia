@@ -33,10 +33,10 @@
             <!-- Inline edit (author or admin): plain textarea, save/cancel -->
             <template v-if="editing?.id === c.id">
               <textarea v-model="editBody" rows="3" class="textarea textarea-bordered w-full text-sm mt-1"></textarea>
-              <div class="flex justify-end gap-1 mt-1">
+              <div class="flex justify-end gap-2 mt-1">
                 <button class="btn btn-xs" @click="editing = null">{{ t('comments.cancel') }}</button>
                 <button
-                  class="btn btn-xs btn-primary"
+                  class="btn btn-primary btn-outline btn-sm min-h-10"
                   :disabled="!editBody.trim() || editBusy"
                   :data-testid="`comment-edit-save-${c.id}`"
                   @click="saveEdit"
@@ -65,7 +65,7 @@
                   v-else
                   :href="attUrl(a) || undefined"
                   :download="a.name"
-                  class="badge badge-ghost badge-sm gap-1 hover:badge-primary"
+                  class="badge badge-ghost badge-sm gap-2 hover:badge-primary"
                   :title="t('comments.downloadAttachment', { name: a.name })"
                 >
                   <Icon name="file-text" :size="12" />{{ a.name }}
@@ -89,7 +89,7 @@
           @paste="onPaste"
         ></textarea>
         <div class="flex items-center gap-2 mt-1 flex-wrap">
-          <div v-if="files.length" class="flex gap-1 flex-wrap">
+          <div v-if="files.length" class="flex gap-2 flex-wrap">
             <span v-for="(f, i) in files" :key="i" class="badge badge-ghost badge-sm">
               {{ f.name }}
               <button class="ml-1" :aria-label="t('comments.removeFile', { name: f.name })" @click="files.splice(i, 1)">✕</button>

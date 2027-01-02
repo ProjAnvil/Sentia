@@ -17,11 +17,11 @@
     </div>
 
     <div class="flex flex-col gap-4">
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-2" :aria-label="t('kb.config.taskTabs')">
+    <div class="flex flex-col sm:flex-row gap-2" :aria-label="t('kb.config.taskTabs')">
       <button
         v-for="task in TASKS"
         :key="task.key"
-        class="btn btn-outline btn-sm h-auto flex-col items-start gap-0 py-2"
+        class="btn btn-outline btn-sm h-auto flex-1 min-w-0 flex-col items-start gap-2 py-2"
         :class="{ 'btn-active': activeTask === task.key }"
         @click="activeTask = task.key"
       >
@@ -46,7 +46,7 @@
           </h2>
           <p class="text-xs text-base-content/50">{{ t('kb.config.modelsHint') }}</p>
           <p class="text-xs text-base-content/60">{{ t('kb.config.modelsScope') }}</p>
-          <div class="grid gap-3 md:grid-cols-2">
+          <div class="grid gap-3 md:grid-cols-12 md:cols-2">
             <div class="rounded-box border border-base-200 p-3 flex flex-col gap-2">
               <h3 class="text-sm font-semibold">{{ t('kb.config.modelsEmbedderTitle') }}</h3>
               <div class="flex flex-wrap items-end gap-2">
@@ -188,7 +188,7 @@
                     <span class="font-medium">{{ labelFor(row.key) }}</span>
                     <span v-if="activeTask === 'advanced'" class="block font-mono text-xs text-base-content/40">{{ row.key }}</span>
                     <span v-if="row.index_affecting" class="badge badge-ghost badge-xs mt-1">{{ t('kb.config.indexAffecting') }}</span>
-                    <div v-if="row.locked_reason" class="flex items-center gap-1 mt-1">
+                    <div v-if="row.locked_reason" class="flex items-center gap-2 mt-1">
                       <span class="badge badge-ghost badge-xs">{{ t('kb.config.locked') }}</span>
                       <span class="text-xs text-base-content/60">{{ reasonText(row.locked_reason) }}</span>
                     </div>
@@ -235,7 +235,7 @@
                 <tr v-for="lock in hostOnlyLocks" :key="lock.reason">
                   <td>
                     <span class="font-medium">{{ reasonText(lock.reason) }}</span>
-                    <div class="flex items-center gap-1 mt-1">
+                    <div class="flex items-center gap-2 mt-1">
                       <span class="badge badge-ghost badge-xs">{{ t('kb.config.locked') }}</span>
                       <span class="text-xs text-base-content/60">{{ reasonText(lock.reason) }}</span>
                     </div>

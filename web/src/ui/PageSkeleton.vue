@@ -1,17 +1,17 @@
 <template>
   <div role="status" aria-live="polite" :aria-label="t('common.loading')">
     <!-- cards: mirrors the Dashboard stat-card grid -->
-    <div v-if="variant === 'cards'" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-      <div v-for="i in count" :key="i" class="stat place-items-center bg-base-100 shadow-sm">
+    <div v-if="variant === 'cards'" class="grid grid-cols-12 gap-3">
+      <div v-for="i in count" :key="i" class="stat rounded-lg bg-base-100 shadow-sm col-span-12 sm:col-span-6 lg:col-span-3 xl:col-span-2 p-4">
         <div class="skeleton h-3 w-16"></div>
         <div class="skeleton h-8 w-12"></div>
       </div>
     </div>
 
     <!-- detail: title row + body blocks -->
-    <div v-else-if="variant === 'detail'" class="space-y-4">
+    <div v-else-if="variant === 'detail'" class="flex flex-col gap-4">
       <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5 gap-3">
+        <div class="card-body p-4 gap-3">
           <div class="skeleton h-6 w-64"></div>
           <div class="flex gap-2">
             <div class="skeleton h-4 w-16"></div>

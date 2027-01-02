@@ -6,7 +6,7 @@
     {{ t('apis.searchNotice', { kw: keyword, total }) }}<template v-if="truncated">{{ t('apis.searchTruncated', { shown }) }}</template>{{ t('apis.searchJump') }}
   </p>
 
-  <div class="card bg-base-100 shadow-sm">
+  <div class="card bg-base-100 shadow-sm table-card-rows">
     <table class="table table-zebra">
       <thead>
         <tr>
@@ -32,7 +32,7 @@
           <td><input v-model="checkedIds" type="checkbox" class="checkbox checkbox-xs" :value="row.id" :aria-label="row.name" /></td>
           <td><button class="link link-hover" :title="t('apis.openDetailTitle')" data-testid="api-open" @click="$emit('open', row)">{{ row.name }}</button></td>
           <td>
-            <div class="flex flex-col items-start gap-1">
+            <div class="flex flex-col items-start gap-2">
               <DesignIdCell :design-id="designOf(row.id)?.design_id" />
               <DesignStatusCell :status="designStatusOf(row.id)" />
             </div>
